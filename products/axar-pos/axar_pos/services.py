@@ -1203,7 +1203,9 @@ def daily_summary(s: Session, tenant_id: str, business_date: date) -> dict:
 # ------------------------------------------------------------------------- receipt
 
 
-def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings) -> str:
+def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashier_name: str | None = None) -> str:
+    """``cashier_name``: the staff member's display name. The customer sees a
+    name, never the internal staff ID (the ID stays on the sale for audit)."""
     local = sale.created_at.astimezone(ZoneInfo(settings.business_timezone))
     width = 40
     out = [
@@ -1213,7 +1215,7 @@ def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings) -> str
         f"Tšekk nr {sale.receipt_label or sale.receipt_no}",
         f"{sale.register.location.name} · {sale.register.name}"[:width],
         f"Aeg {local:%d.%m.%Y %H:%M}",
-        f"Kassiir {sale.cashier_id}",
+        f"Kassiir {cashier_name or sale.cashier_id}"[:width],
         "-" * width,
     ]
     for ln in sale.lines:

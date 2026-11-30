@@ -946,7 +946,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/sales/{sale_id}/receipt.txt", response_class=PlainTextResponse)
     def receipt(sale_id: str, who: SalesReader, s: Db):
         sale = visible_sale(s, who, sale_id)
-        return services.render_receipt_text(sale, who.tenant_name, settings)
+        staff = s.scalar(select(auth.Staff).where(auth.Staff.tenant_id == who.tenant_id,
+                                                  auth.Staff.id == sale.cashier_id))
+        return services.render_receipt_text(sale, who.tenant_name, settings,
+                                            cashier_name=staff.display_name if staff else None)
 
     @app.get("/api/v1/reports/daily")
     def daily(who: Reporter, s: Db, business_date: date | None = None):

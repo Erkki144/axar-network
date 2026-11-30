@@ -253,3 +253,14 @@ def test_office_lists_registers_for_grants_and_the_till_cannot(shop):
     assert all(not r["code"].startswith("L1") or r["location"]["id"] == shop["loc"] for r in regs)
     r = shop["till"].get("/api/v1/admin/registers")
     assert r.status_code == 403 and r.json()["error"] == "wrong_realm"
+
+
+def test_receipt_shows_the_cashiers_name_not_the_internal_id(shop):
+    till = shop["till"]
+    open_drawer(till, shop["reg"])
+    sale = till.sell(shop["reg"])
+    assert sale.status_code == 201, sale.text
+    text = till.get(f"/api/v1/sales/{sale.json()['id']}/receipt.txt").text
+    assert "Kassiir Kati" in text
+    assert shop["cashier"] not in text            # the staff ID stays on the sale, not on paper
+    assert sale.json()["cashier_id"] == shop["cashier"]
