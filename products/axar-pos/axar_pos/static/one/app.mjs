@@ -975,7 +975,7 @@ async function closeDrawerDialog() {
           if (ap.needed) {
             if (!ap.approvalId) {
               const { data: a } = await api('/api/v1/auth/approvals', { method: 'POST', body: {
-                action: 'drawer_close', approver_id: ap.approverId, pin: ap.approverPin,
+                action: 'drawer_close', ...approverBody(ap),
                 request: { drawer_id: d.id, counted_cents: counted } } });
               ap.approvalId = a.approval_id; ap.approverPin = '';
             }
@@ -1068,7 +1068,7 @@ function renderCashMovement(c) {
   ok.type = 'button'; ok.id = 'confirm-cash-movement';
   const valid = () => m.state === 'unconfirmed' || (
     parseEuroInput(m.amount) > 0 && m.reason.trim().length >= 5 &&
-    (!needsApproval || Boolean(m.approvalId) || (m.approverId && /^\d{4,8}$/.test(m.approverPin))));
+    (!needsApproval || Boolean(m.approvalId) || approverReady(m)));
   ok.disabled = m.state === 'sending' || !valid();
   ok.addEventListener('click', submitCashMovement);
   c.append(ok);
@@ -1098,7 +1098,7 @@ async function submitCashMovement() {
   if (needsApproval && !m.approvalId) {
     try {
       const { data } = await api('/api/v1/auth/approvals', {method:'POST', body: {
-        action:'drawer_cash_out', approver_id:m.approverId, pin:m.approverPin,
+        action:'drawer_cash_out', ...approverBody(m),
         request:{drawer_id:m.drawerId, ...body}}});
       m.approvalId = data.approval_id;
     } catch (e) { m.error = 'Juhi kinnitust ei saanud: ' + e.message; m.state = retry ? 'unconfirmed' : 'error';
@@ -1659,7 +1659,7 @@ function renderRefund(c) {
   if (r.state === 'error') c.append(stateBox('error', `Tagastust ei salvestatud: ${r.error}`));
   const ok = el('button', 'primary-btn', r.state === 'unconfirmed' ? 'Proovi uuesti (sama tagastus)' : 'Kinnita tagastus'); ok.type = 'button'; ok.id = 'confirm-refund';
   const valid = () => r.state === 'unconfirmed' || (Object.values(r.qty).some((q) => q > 0) && r.reason.trim().length >= 3
-    && (AUTH.mode !== 'server' || Boolean(r.approvalId) || (r.approverId && /^\d{4,8}$/.test(r.approverPin))));
+    && (AUTH.mode !== 'server' || Boolean(r.approvalId) || approverReady(r)));
   ok.disabled = r.state === 'sending' || !valid();
   ok.addEventListener('click', submitRefund);
   c.append(ok);
@@ -1683,7 +1683,7 @@ async function submitRefund() {
     if (!r.approvalId) {
       try {
         const { data } = await api('/api/v1/auth/approvals', { method: 'POST', body: {
-          action: 'refund', approver_id: r.approverId, pin: r.approverPin,
+          action: 'refund', ...approverBody(r),
           request: { sale_id: r.saleId, ...body } } });
         r.approvalId = data.approval_id;
       } catch (e) {
@@ -1848,10 +1848,25 @@ function checkPendingJournal() {
 
 // ---------------------------------------------------------------- server auth
 
+/** #81: with the server's PIN index the approving manager types ONLY their
+ * PIN (no name list on the till); the server finds them and checks they are a
+ * different manager of this location. */
+const approverPinOnly = () => AUTH.deviceInfo?.pin_only === true;
+const approverReady = (st) => /^\d{4,8}$/.test(st.approverPin) && (approverPinOnly() || Boolean(st.approverId));
+const approverBody = (st) => ({ ...(approverPinOnly() ? {} : { approver_id: st.approverId }), pin: st.approverPin });
+
 /** Manager step-up fields: a DIFFERENT manager of this location + their PIN. */
 function approvalFields(state, onChange) {
   const box = el('div', 'approval-box'); box.id = 'approval-box';
   box.append(el('strong', null, 'Juhi kinnitus'));
+  if (approverPinOnly()) {
+    box.append(el('p', 'muted', 'Teine juht sisestab siia oma PIN-i.'));
+    const pin = el('input'); pin.id = 'approver-pin'; pin.type = 'password'; pin.inputMode = 'numeric';
+    pin.autocomplete = 'off'; pin.maxLength = 8; pin.setAttribute('aria-label', 'Juhi PIN');
+    pin.addEventListener('input', () => { state.approverPin = pin.value; state.approvalId = null; onChange(); });
+    box.append(pin);
+    return box;
+  }
   const sel = el('select'); sel.id = 'approver-select'; sel.setAttribute('aria-label', 'Kinnitav juht');
   sel.append(el('option', null, '– vali juht –'));
   sel.firstChild.value = '';

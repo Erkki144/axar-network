@@ -162,7 +162,10 @@ def test_refund_needs_another_managers_pin_in_the_ui(till, auth_server):
     till.locator('#modal-content button[aria-label^="Tagasta veel"]').first.click()
     till.fill("#refund-reason", "klient tagastas")
     expect(till.locator("#confirm-refund")).to_be_disabled()        # no manager approval yet
-    till.select_option("#approver-select", label="Mart")
+    expect(till.locator("#approver-select")).to_have_count(0)        # #81: no manager name list
+    till.fill("#approver-pin", "4829")                                 # her own PIN is not an approval
+    till.click("#confirm-refund")
+    expect(till.locator("#modal-content")).to_contain_text("juhi kinnitus ebaõnnestus")
     till.fill("#approver-pin", "1111")
     till.click("#confirm-refund")
     expect(till.locator("#modal-content")).to_contain_text("juhi kinnitus ebaõnnestus")

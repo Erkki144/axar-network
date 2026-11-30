@@ -238,13 +238,10 @@ def test_step_up_approval_and_money_still_work_after_pin_only_login(shop):
 
 
 def test_locked_till_screen_gets_no_list_of_cashiers(shop):
-    """#81: the PIN screen shows no names; the device info lists only the
-    managers a step-up (refund, cash-out, close) can be approved by."""
+    """#81: the PIN screen shows no names, not even the approving managers."""
     info = shop["w"].c.get("/api/v1/auth/device", headers={"X-Device-Token": shop["dev"]}).json()
     assert info["pin_only"] is True
-    ids = {x["id"] for x in info["staff"]}
-    assert shop["cashier"] not in ids and shop["cook"] not in ids
-    assert shop["manager"] in ids and all(x["can_approve"] for x in info["staff"])
+    assert info["staff"] == []          # no names at all: the approving manager also types only a PIN
 
 
 def test_office_lists_registers_for_grants_and_the_till_cannot(shop):
@@ -264,3 +261,40 @@ def test_receipt_shows_the_cashiers_name_not_the_internal_id(shop):
     assert "Kassiir Kati" in text
     assert shop["cashier"] not in text            # the staff ID stays on the sale, not on paper
     assert sale.json()["cashier_id"] == shop["cashier"]
+
+
+
+def test_manager_step_up_by_pin_alone_and_it_is_no_pin_oracle(shop):
+    """#81: the approving manager types only their PIN. The requester's own
+    PIN, a non-manager colleague's PIN and an unknown PIN all give the same
+    401, count against the device and create no approval."""
+    w, till = shop["w"], shop["till"]
+    open_drawer(till, shop["reg"])
+    sale = till.sell(shop["reg"]).json()
+    req = {"sale_id": sale["id"], "register_id": shop["reg"], "lines": [{"line_no": 1, "quantity": 1}],
+           "reason": "klient tagastas"}
+    bodies = set()
+    for pin in ("4829", "9164", "1357"):          # own PIN, the cook's PIN, nobody's PIN
+        r = till.post("/api/v1/auth/approvals", {"action": "refund", "pin": pin, "request": req})
+        assert r.status_code == 401, (pin, r.text)
+        bodies.add(r.text)
+    assert len(bodies) == 1
+    with w.app.state.session_factory() as s:
+        from axar_pos.db import bind_tenant
+        from axar_pos.models import Approval, Device
+
+        bind_tenant(s, "t-a")
+        assert s.scalar(select(func.count()).select_from(Approval)) == 0
+        assert s.scalar(select(Device.failed_pin_attempts)) == 3
+    r = till.post("/api/v1/auth/approvals", {"action": "refund", "pin": "7351", "request": req})
+    assert r.status_code == 201, r.text
+    assert r.json()["approver_role"] == "manager"
+    done = till.post(f"/api/v1/sales/{sale['id']}/refunds",
+                     {k: v for k, v in req.items() if k != "sale_id"},
+                     {"Idempotency-Key": "refund-pin-only", "X-Approval-Id": r.json()["approval_id"]})
+    assert done.status_code == 201, done.text
+    with w.app.state.session_factory() as s:
+        from axar_pos.models import Refund
+
+        bind_tenant(s, "t-a")
+        assert s.scalar(select(Refund.approved_by)) == shop["manager"]

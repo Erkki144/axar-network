@@ -278,7 +278,8 @@ class DrawerCloseApprovalRequest(Strict):
 
 class ApprovalIn(Strict):
     action: Literal["refund", "drawer_close", "drawer_cash_out"]
-    approver_id: Annotated[str, Field(min_length=1, max_length=36)]
+    # #81: omit = the manager types only their PIN (the server finds them).
+    approver_id: Annotated[str | None, Field(min_length=1, max_length=36)] = None
     pin: Annotated[str, Field(min_length=1, max_length=16)]
     request: dict
 
@@ -1282,12 +1283,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         loc = s.get(auth.Location, d.location_id)
         return {"device": device_out(d), "tenant_name": tenant.name, "location_name": loc.name,
                 "register_name": reg.name if reg else None, "pin_only": pepper is not None,
-                # #81: with PIN-only login the till gets no list of cashiers; only
-                # the managers who may approve a step-up (refund, cash-out, close).
-                "staff": [{"id": x.id, "display_name": x.display_name, "can_approve": approves}
-                          for x in staff
-                          if (approves := bool(auth.roles_at(x, d.location_id) & set(auth.MANAGER_ROLES)))
-                          or pepper is None]}
+                # #81: with the PIN index on, the till gets NO names at all: the
+                # cashier and the approving manager both type only their PIN.
+                # The list remains only for a server without AXAR_POS_SECRET_KEY.
+                "staff": [] if pepper is not None else
+                [{"id": x.id, "display_name": x.display_name,
+                  "can_approve": bool(auth.roles_at(x, d.location_id) & set(auth.MANAGER_ROLES))}
+                 for x in staff]}
 
     @app.post("/api/v1/auth/pin-login")
     def pin_login(body: PinLoginIn, request: Request, s: Db,
@@ -1343,7 +1345,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                                    r.reason_code, r.reason_text)
         a = auth.create_approval(s, who, device=d, action=body.action, request_hash=req_hash,
                                  approver_id=body.approver_id, pin=body.pin, now=settings.clock(),
-                                 ip=client_ip(request))
+                                 ip=client_ip(request), pepper=pepper)
         return {"approval_id": a.id, "expires_at": a.expires_at.isoformat(), "approver_role": a.approver_role}
 
     # ------------------------------------------------- back office (MFA only)

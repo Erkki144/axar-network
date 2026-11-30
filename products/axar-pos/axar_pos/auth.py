@@ -552,7 +552,7 @@ def _lock_device(s: Session, device: Device) -> Device:
 
 
 def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | None, now: datetime,
-                     ip: str | None) -> Staff:
+                     ip: str | None, event: str = "login.pin", allowed=None) -> Staff:
     """#81 PIN-only login: one blind-index lookup + one Argon2 verification.
 
     Never iterates over staff hashes. Missing, unknown, inactive or not
@@ -562,7 +562,7 @@ def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | No
     """
     device = _lock_device(s, device)
     if _locked(device.pin_locked_until, now):
-        audit(s, now, "login.pin", "locked", tenant_id=device.tenant_id, device_id=device.id, ip=ip,
+        audit(s, now, event, "locked", tenant_id=device.tenant_id, device_id=device.id, ip=ip,
               detail="mode=pin_only")
         s.commit()
         raise Locked("too many wrong PINs; try again later")
@@ -573,7 +573,7 @@ def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | No
                          .with_for_update().execution_options(populate_existing=True))
     ok = verify_secret(staff.pin_hash if staff is not None else None, pin)  # constant work either way
     usable = ok and staff is not None and not _locked(staff.pin_locked_until, now)
-    if usable and may_work_on(staff, device):
+    if usable and (allowed or (lambda x: may_work_on(x, device)))(staff):
         staff.failed_pin_attempts, staff.pin_locked_until = 0, None
         device.failed_pin_attempts, device.pin_locked_until = 0, None
         return staff
@@ -581,7 +581,7 @@ def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | No
     if device.failed_pin_attempts >= LOCK_AFTER:
         device.pin_locked_until = now + _backoff(device.failed_pin_attempts)
     reason = "not_granted" if usable else ("staff_locked" if ok and staff is not None else "no_match")
-    audit(s, now, "login.pin", "fail", tenant_id=device.tenant_id, device_id=device.id, ip=ip,
+    audit(s, now, event, "fail", tenant_id=device.tenant_id, device_id=device.id, ip=ip,
           staff_id=staff.id if ok and staff is not None else None, detail=f"mode=pin_only reason={reason}")
     s.commit()
     raise InvalidCredentials("wrong PIN")
@@ -682,11 +682,23 @@ def logout(s: Session, who: Principal, now: datetime) -> None:
 
 
 def create_approval(s: Session, who: Principal, *, device: Device, action: str, request_hash: str,
-                    approver_id: str, pin: str, now: datetime, ip: str | None) -> Approval:
+                    approver_id: str | None, pin: str, now: datetime, ip: str | None,
+                    pepper: bytes | None = None) -> Approval:
+    """approver_id None = #81: the manager types only their PIN; the server
+    finds them. A PIN that is wrong, not a manager's at this location, or the
+    requester's own gives one generic 401 and counts against the device, so
+    the step-up can never be used to discover colleagues' PINs."""
     if who.device_id != device.id:
         raise DeviceRequired("approvals are given on the requesting device")
-    approver = _verify_pin_for(s, device=device, staff_id=approver_id, pin=pin, now=now, ip=ip,
-                               event=f"approval.{action}")
+    if approver_id is None:
+        def is_other_manager(st: Staff) -> bool:
+            return (st.active and st.id != who.staff_id
+                    and bool(roles_at(st, device.location_id) & set(MANAGER_ROLES)))
+        approver = _identify_by_pin(s, device=device, pin=pin, pepper=pepper, now=now, ip=ip,
+                                    event=f"approval.{action}", allowed=is_other_manager)
+    else:
+        approver = _verify_pin_for(s, device=device, staff_id=approver_id, pin=pin, now=now, ip=ip,
+                                   event=f"approval.{action}")
     roles = roles_at(approver, device.location_id) & set(MANAGER_ROLES)
     if not roles or approver.id == who.staff_id:
         audit(s, now, f"approval.{action}", "denied", tenant_id=who.tenant_id, staff_id=approver.id,
