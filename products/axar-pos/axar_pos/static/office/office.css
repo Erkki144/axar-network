@@ -12,3 +12,12 @@ body.office-app { display: block; min-height: 100vh; }
 /* The shared design system styles buttons and nav as flex/full width; the office bar overrides that. */
 .office-app [hidden] { display: none !important; }
 .office-bar .secondary-btn { width: auto; flex: 0 0 auto; padding: 8px 16px; }
+/* #81 staff, PINs and till grants */
+.pin-once { font-size: 2rem; letter-spacing: .2em; margin: 0 8px; font-variant-numeric: tabular-nums; }
+.staff-create { margin: 12px 0; }
+.staff-create summary { cursor: pointer; font-weight: 600; }
+.staff-grants { border: 1px solid var(--line, #e3e7ea); border-radius: 8px; padding: 12px; margin-top: 8px; display: grid; gap: 6px; }
+.staff-grant { display: flex; gap: 8px; align-items: center; }
+.office-app .staff-grant input { width: auto; }
+.office-app .q-actions .secondary-btn { width: auto; }
+.office-app #staff-pin-once .secondary-btn { width: auto; }

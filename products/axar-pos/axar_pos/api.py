@@ -1395,6 +1395,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return [device_out(d) for d in s.scalars(select(auth.Device).where(auth.Device.tenant_id == who.tenant_id))
                 if "owner" in who.roles or None in who.location_ids or d.location_id in who.location_ids]
 
+    @app.get("/api/v1/admin/registers")
+    def admin_registers(who: Who, s: Db):
+        """#81 office: the tills a manager may grant staff to (the till's own
+        /api/v1/registers stays in the POS realm)."""
+        auth.require_admin(who)
+        return [{"id": r.id, "code": r.code, "name": r.name,
+                 "location": {"id": r.location.id, "code": r.location.code, "name": r.location.name}}
+                for r in services.list_registers(s, who.tenant_id)
+                if "owner" in who.roles or None in who.location_ids or r.location_id in who.location_ids]
+
     @app.post("/api/v1/admin/devices/{device_id}/revoke")
     def admin_revoke(device_id: str, who: Who, s: Db):
         return device_out(auth.revoke_device(s, who, device_id, settings.clock()))

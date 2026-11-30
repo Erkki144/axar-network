@@ -334,3 +334,58 @@ def test_pin_only_tap_journey_is_measured(browser, auth_server, width, height):
                                  "login_taps": login_taps, "login_ms": login_ms,
                                  "sale_taps_excl_amount": sale_taps, "page_errors": len(errors)}) + "\n")
     ctx.close()
+
+
+def _office_login(page, auth_server):
+    page.goto(f"{auth_server.base}/office/")
+    page.fill("#login-tenant", "demo")
+    page.fill("#login-user", "owner")
+    page.fill("#login-password", OWNER_PW)
+    step = int(time.time()) // 30 + 1                                   # newer than the fixture's login step
+    page.fill("#login-totp", auth.totp_at(auth_server.env["_TOTP"], step))
+    page.click("#login-submit")
+    page.click("#office-tab-staff")
+    expect(page.locator("#staff-list")).to_be_visible()
+
+
+def test_office_generates_a_pin_and_limits_tills_and_the_till_obeys(till, auth_server):
+    """#81 office side: the manager adds a person and the SERVER generates the
+    PIN (shown once); the manager takes a till away from a cashier and the
+    cashier's open till session ends at the next action; that PIN no longer
+    opens this till."""
+    login(till, "Kati", "4829")
+    expect(till.locator("#cashier-name")).to_have_text("Kati")
+    office = till.context.new_page()
+    _office_login(office, auth_server)
+    kati = office.locator("#staff-list li", has_text="Kati")
+    expect(kati.locator(".staff-info")).to_contain_text("PIN korras")
+    expect(kati.locator(".staff-info")).to_contain_text("kõik oma asukoha kassad")
+    expect(office.locator("#staff-legacy-warning")).to_have_count(0)
+
+    # New person: no PIN typed by the manager; the server picks a unique one.
+    office.click("#staff-create summary")
+    office.fill("#staff-new-name", "Liis")
+    office.select_option("#staff-new-role", "cashier")
+    office.click("#staff-new-save")
+    pin = office.locator("#staff-pin-value").inner_text()
+    if os.environ.get("AXAR_SHOT_DIR"):
+        office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-pin-once.png"), full_page=True)
+    assert pin.isdigit() and len(pin) == 6
+    office.click("#staff-pin-hide")
+    expect(office.locator("#staff-pin-value")).to_have_count(0)
+
+    # Kati may no longer work on Kassa 1.
+    kati.locator(".staff-edit-grants").click()
+    office.uncheck('#staff-grants input[data-register="KASSA1"]')
+    office.click("#staff-grants-save")
+    expect(office.locator("#staff-list li", has_text="Kati").locator(".staff-info")).to_contain_text("Kassa 2")
+    if os.environ.get("AXAR_SHOT_DIR"):                                 # evidence for the PR
+        office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-staff-grants.png"), full_page=True)
+
+    till.click('[data-mode="manager"]')                                 # any next action
+    expect(till.locator("#auth-title")).to_have_text("Sisselogimine")
+    login(till, "Kati", "4829")
+    expect(till.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
+    login(till, "Liis", pin)                                            # the generated PIN works here
+    expect(till.locator("#cashier-name")).to_have_text("Liis")
+    office.close()

@@ -245,3 +245,11 @@ def test_locked_till_screen_gets_no_list_of_cashiers(shop):
     ids = {x["id"] for x in info["staff"]}
     assert shop["cashier"] not in ids and shop["cook"] not in ids
     assert shop["manager"] in ids and all(x["can_approve"] for x in info["staff"])
+
+
+def test_office_lists_registers_for_grants_and_the_till_cannot(shop):
+    regs = shop["adm"].get("/api/v1/admin/registers").json()
+    assert {r["id"] for r in regs} >= {shop["reg"]} and all(r["location"]["id"] for r in regs)
+    assert all(not r["code"].startswith("L1") or r["location"]["id"] == shop["loc"] for r in regs)
+    r = shop["till"].get("/api/v1/admin/registers")
+    assert r.status_code == 403 and r.json()["error"] == "wrong_realm"
