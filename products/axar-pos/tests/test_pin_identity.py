@@ -235,3 +235,13 @@ def test_step_up_approval_and_money_still_work_after_pin_only_login(shop):
                   {"register_id": shop["reg"], "lines": [{"line_no": 1, "quantity": 1}], "reason": "vale toode"},
                   {"Idempotency-Key": "refund-without-manager"})
     assert r.status_code in (403, 428), r.text  # needs the manager's own PIN as a step-up
+
+
+def test_locked_till_screen_gets_no_list_of_cashiers(shop):
+    """#81: the PIN screen shows no names; the device info lists only the
+    managers a step-up (refund, cash-out, close) can be approved by."""
+    info = shop["w"].c.get("/api/v1/auth/device", headers={"X-Device-Token": shop["dev"]}).json()
+    assert info["pin_only"] is True
+    ids = {x["id"] for x in info["staff"]}
+    assert shop["cashier"] not in ids and shop["cook"] not in ids
+    assert shop["manager"] in ids and all(x["can_approve"] for x in info["staff"])

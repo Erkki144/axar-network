@@ -433,7 +433,16 @@ function renderDrawerStatus() {
 }
 
 function renderRegisterSelect() {
+  const isTill = AUTH.mode === 'server';
+  const reg = S.registers.find((r) => r.id === S.registerId);
+  const fixed = $('register-fixed-label');
+  fixed.hidden = !isTill;
+  fixed.textContent = (reg?.location.name || 'Asukoht') + ' · ' + (reg?.name || 'Kassa määramata');
+  // #81: the provisioned device fixes the register. A real till has no
+  // register picker in the DOM at all; only the demo keeps a testing switch.
   const sel = $('register-select');
+  if (isTill) { sel?.remove(); return; }
+  if (!sel) return;
   sel.replaceChildren();
   for (const r of S.registers) {
     const o = el('option', null, `${r.location.name} · ${r.name}`);
@@ -441,16 +450,6 @@ function renderRegisterSelect() {
     sel.append(o);
   }
   sel.value = String(S.registerId);
-  // The provisioned device fixes the register. There is no register picker
-  // in the authenticated cashier workspace; demo keeps a testing switch.
-  const isTill = AUTH.mode === 'server';
-  sel.disabled = isTill;
-  sel.hidden = isTill;
-  sel.style.display = isTill ? 'none' : '';
-  const fixed = $('register-fixed-label');
-  fixed.hidden = !isTill;
-  fixed.textContent = (S.registers.find((r) => r.id === S.registerId)?.location.name || 'Asukoht') +
-    ' · ' + (S.registers.find((r) => r.id === S.registerId)?.name || 'Kassa määramata');
 }
 
 function activateMode(next) {
@@ -1906,39 +1905,50 @@ async function showPinLogin(note = '') {
     return;
   }
   const info = AUTH.deviceInfo;
+  // #81: the PIN is the identity. With the server's PIN index on, the cashier
+  // types only the PIN; the name grid exists only for a pre-#81 server.
+  const pinOnly = info.pin_only === true;
   let chosen = null;
   showAuth((c) => {
     const h = el('h2', null, 'Sisselogimine'); h.id = 'auth-title';
-    c.append(h, el('p', 'muted', `${info.tenant_name} · ${info.location_name}${info.register_name ? ` · ${info.register_name}` : ''} · ${info.device.name}`));
+    const parts = [info.tenant_name, info.location_name, info.register_name, info.device.name].filter(Boolean);
+    const where = el('p', 'muted', [...new Set(parts)].join(' · '));
+    where.id = 'device-where';
+    c.append(h, where);
     if (note) c.append(stateBox('unconfirmed', note));
     const grid = el('div', 'staff-grid');
-    for (const st of info.staff) {
+    if (pinOnly) grid.hidden = true;
+    for (const st of pinOnly ? [] : info.staff) {
       const b = el('button', 'staff-btn', st.display_name); b.type = 'button'; b.dataset.staff = st.id;
       b.addEventListener('click', () => { chosen = st.id; grid.querySelectorAll('.staff-btn').forEach((x) => x.classList.toggle('selected', x === b)); pin.focus(); });
       grid.append(b);
     }
-    if (!info.staff.length) grid.append(el('p', 'muted', 'Selles asukohas pole PIN-iga töötajaid. Lisa need juhi vaates.'));
+    if (!pinOnly && !info.staff.length) grid.append(el('p', 'muted', 'Selles asukohas pole PIN-iga töötajaid. Lisa need juhi vaates.'));
     const pin = el('input'); pin.id = 'pin-input'; pin.type = 'password'; pin.inputMode = 'numeric'; pin.autocomplete = 'off';
     pin.maxLength = 8; pin.setAttribute('aria-label', 'PIN');
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const ok = el('button', 'primary-btn', 'Logi sisse'); ok.type = 'button'; ok.id = 'pin-submit';
+    let busy = false;
     const submit = async () => {
-      if (!chosen) { msg.textContent = 'Vali enda nimi.'; return; }
-      ok.disabled = true;
+      if (busy) return;
+      if (!pinOnly && !chosen) { msg.textContent = 'Vali enda nimi.'; return; }
+      if (pin.value.length < 4) { msg.textContent = 'Sisesta oma PIN.'; return; }
+      busy = true; ok.disabled = true;
       try {
-        const { data } = await api('/api/v1/auth/pin-login', { method: 'POST', body: { staff_id: chosen, pin: pin.value } });
+        const body = pinOnly ? { pin: pin.value } : { staff_id: chosen, pin: pin.value };
+        const { data } = await api('/api/v1/auth/pin-login', { method: 'POST', body });
         AUTH.session = data.token; writeStore(sessionStorage, SS_SESSION, AUTH.session);
         pin.value = '';
         await afterLogin();
       } catch (e) {
-        pin.value = ''; ok.disabled = false;
+        pin.value = ''; ok.disabled = false; busy = false;
         msg.textContent = e instanceof ApiError && e.status === 429 ? 'Liiga palju valesid PIN-e. Oota veidi ja proovi uuesti.'
           : e instanceof ApiError && e.status === 401 ? 'Vale PIN.' : e.message;
       }
     };
     ok.addEventListener('click', submit);
     pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-    pin.placeholder = 'PIN';
+    pin.placeholder = pinOnly ? 'Sisesta oma PIN' : 'PIN';
     // Large on-screen keypad for shared touch tills (the field still accepts a keyboard).
     const pad = el('div', 'pin-pad');
     for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', '✓']) {
@@ -1984,9 +1994,7 @@ function renderIdentity() {
   // No register picker is ever presented to a real cashier, including
   // a misconfigured or unbound till that cannot open the sales workspace.
   const till = AUTH.mode === 'server';
-  $('register-select').disabled = till;
-  $('register-select').hidden = till;
-  $('register-select').style.display = till ? 'none' : '';
+  if (till) $('register-select')?.remove();
   $('register-fixed-label').hidden = !till;
 }
 
@@ -2000,6 +2008,7 @@ async function afterLogin() {
 // ------------------------------------------------------------------------ boot
 
 async function selectRegister(id) {
+  if (AUTH.mode === 'server' || !$('register-select')) return; // a real till never switches register
   if (paymentLocked()) { $('register-select').value = String(S.registerId); announce('Pooleli makse: lõpeta see enne kassa vahetamist.'); return; }
   S.registerId = id;
   try { localStorage.setItem(LS_REGISTER, String(id)); } catch { /* ignore */ }

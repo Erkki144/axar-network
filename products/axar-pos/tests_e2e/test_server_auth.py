@@ -17,9 +17,8 @@ from playwright.sync_api import expect
 from axar_pos import auth, reconcile
 from conftest import ROOT, Server
 
-# Hangs on a Windows workstation (also on the base branch, 26.11.2026; cause not yet found).
-# CI (Linux) always runs it. Remove the skip once the Windows cause is fixed.
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="known Windows hang; runs in Linux CI")
+# The former Windows hang (26.11.2026) was the bootstrap CLI waiting on an
+# invisible console prompt for the optional owner PIN; it now gets empty stdin.
 from test_cashier_ui import add, open_drawer, pay, wait_quote
 
 KEY = base64.urlsafe_b64encode(b"e" * 32).decode()   # test-only server key
@@ -33,7 +32,8 @@ def _bootstrap(env):
                    cwd=ROOT, env=env, check=True)
     out = subprocess.run([sys.executable, "-m", "axar_pos.cli", "bootstrap", "--tenant", "demo",
                           "--owner-name", "Omanik", "--login", "owner"], cwd=ROOT, check=True,
-                         env={**env, "AXAR_POS_BOOTSTRAP_PASSWORD": OWNER_PW}, capture_output=True, text=True)
+                         env={**env, "AXAR_POS_BOOTSTRAP_PASSWORD": OWNER_PW}, capture_output=True, text=True,
+                         input="")  # never a console: the optional PIN prompt is skipped, not waited for
     env["_TOTP"] = next(l.split(": ")[1] for l in out.stdout.splitlines() if l.startswith("TOTP secret"))
 
 
@@ -70,9 +70,12 @@ def auth_server(tmp_path):
 
 
 def login(page, name, pin):
-    page.locator(".staff-btn", has_text=name).click()
-    page.fill("#pin-input", pin)
-    page.click("#pin-submit")
+    """#81: the cashier types ONLY the PIN on the keypad and confirms. The
+    name is not chosen (``name`` documents who the PIN belongs to)."""
+    expect(page.locator(".staff-btn")).to_have_count(0)        # no name grid
+    for k in pin:
+        page.click(f'.pin-key[aria-label="{k}"]')
+    page.click('.pin-key[aria-label="Logi sisse"]')
 
 
 @pytest.fixture
@@ -97,7 +100,7 @@ def test_enrol_pin_login_sell_and_wrong_pin(till, auth_server):
     login(till, "Kati", "4829")
     expect(till.locator("#auth-screen")).to_be_hidden()
     expect(till.locator("#cashier-name")).to_have_text("Kati")
-    expect(till.locator("#register-select")).to_be_disabled()      # bound to this device's register
+    expect(till.locator("#register-select")).to_have_count(0)      # bound to this device's register; no picker
     open_drawer(till)
     add(till, "Kohv")
     pay(till, "5,00")
@@ -108,14 +111,14 @@ def test_enrol_pin_login_sell_and_wrong_pin(till, auth_server):
 def test_provisioned_register_is_read_only_and_not_from_localstorage(till, auth_server):
     """#81: an authenticated till must display its assigned register, no picker."""
     login(till, "Kati", "4829")
-    expect(till.locator("#register-select")).to_be_hidden()
+    expect(till.locator("#register-select")).to_have_count(0)
     fixed = till.locator("#register-fixed-label")
     expect(fixed).to_be_visible()
     expect(fixed).to_contain_text("Kassa")
     initial_label = fixed.inner_text()
     till.evaluate("localStorage.setItem('axar.one.register', '999999')")
     till.reload()
-    expect(till.locator("#register-select")).to_be_hidden()
+    expect(till.locator("#register-select")).to_have_count(0)
     expect(fixed).to_have_text(initial_label)
     open_drawer(till)
     add(till, "Kohv")
@@ -141,7 +144,7 @@ def test_device_without_register_never_guesses_a_register(browser, auth_server):
         expect(page.locator("#view-root")).to_contain_text(
             "Kassa ei ole sellele seadmele õigesti määratud"
         )
-        expect(page.locator("#register-select")).to_be_hidden()
+        expect(page.locator("#register-select")).to_have_count(0)
         expect(page.locator("#product-grid .product")).to_have_count(0)
     finally:
         ctx.close()
@@ -191,7 +194,6 @@ def test_phone_mini_cart_keeps_total_and_pay_in_view(browser, auth_server):
     page.goto(f"{auth_server.base}/one/")
     page.fill("#enroll-code", auth_server.enroll_code())
     page.click("#enroll-submit")
-    page.locator(".staff-btn", has_text="Kati").click()
     for k in "4829":
         page.click(f'.pin-key[aria-label="{k}"]')
     page.click('.pin-key[aria-label="Logi sisse"]')
@@ -263,3 +265,72 @@ def test_office_needs_a_back_office_login_and_keeps_the_till_session(till, auth_
     office.click("#office-logout")
     expect(office.locator("#login-user")).to_be_visible()
     expect(till.locator("#cashier-name")).to_have_text("Mart")
+
+
+# ------------------------------------------------- #81 measured tap journey
+
+
+@pytest.mark.parametrize("width,height", [(1366, 768), (1024, 768)])
+def test_pin_only_tap_journey_is_measured(browser, auth_server, width, height):
+    """Owner P0 #81: PIN only, one input, the device's own register.
+
+    Counts every tap from the locked screen to a finished cash sale, the
+    errors on the way and the login latency, and writes them to
+    ``AXAR_TAP_REPORT`` (CI artifact) so the numbers are evidence, not claims."""
+    ctx = browser.new_context(viewport={"width": width, "height": height})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(f"{auth_server.base}/one/")
+    page.fill("#enroll-code", auth_server.enroll_code())
+    page.click("#enroll-submit")
+    expect(page.locator("#auth-title")).to_have_text("Sisselogimine")
+    expect(page.locator("#device-where")).to_contain_text("Kassa 1")   # informative, not a choice
+    expect(page.locator(".staff-btn")).to_have_count(0)
+    expect(page.locator("#auth-content select")).to_have_count(0)
+
+    taps = 0
+
+    def tap(sel):
+        nonlocal taps
+        page.click(sel)
+        taps += 1
+
+    # A wrong PIN first: generic answer, nothing opens.
+    for k in "1111":
+        tap(f'.pin-key[aria-label="{k}"]')
+    tap('.pin-key[aria-label="Logi sisse"]')
+    expect(page.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
+    wrong_taps, taps = taps, 0
+
+    for k in "4829":
+        tap(f'.pin-key[aria-label="{k}"]')
+    t0 = time.perf_counter()
+    tap('.pin-key[aria-label="Logi sisse"]')
+    expect(page.locator("#auth-screen")).to_be_hidden()
+    expect(page.locator("#cashier-name")).to_have_text("Kati")
+    login_ms = round((time.perf_counter() - t0) * 1000)
+    login_taps = taps
+    expect(page.locator("#register-fixed-label")).to_contain_text("Kassa 1")
+    expect(page.locator("#register-select")).to_have_count(0)
+    assert login_taps == len("4829") + 1        # the PIN and one confirm, nothing else
+
+    open_drawer(page)
+    taps = 0
+    tap('#product-grid button[aria-label^="Lisa ostukorvi: Kohv,"]')
+    wait_quote(page)
+    tap("#pay-button")
+    page.fill("#tender-input", "2,50")
+    tap("#confirm-payment")
+    expect(page.locator("#change-due")).to_have_text("Tagasi 0,00 €")
+    sale_taps = taps
+    assert errors == [], errors
+    report = os.environ.get("AXAR_TAP_REPORT")
+    if report:
+        import json
+
+        with open(report, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"viewport": f"{width}x{height}", "wrong_pin_taps": wrong_taps,
+                                 "login_taps": login_taps, "login_ms": login_ms,
+                                 "sale_taps_excl_amount": sale_taps, "page_errors": len(errors)}) + "\n")
+    ctx.close()
