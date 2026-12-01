@@ -30,6 +30,9 @@ class Settings:
     # Server auth (RFC-0002). 32 bytes, urlsafe base64; encrypts TOTP seeds.
     # Never commit it; set via the environment / secret store.
     secret_key: str | None = None
+    # First-run setup code for /setup/ (only while the database has no
+    # company). Unset = the server generates one and prints it at start-up.
+    setup_code: str | None = None
     # "dev" (default) or "pilot". The pilot profile refuses to start with
     # anything that is only acceptable on a developer machine (G-SEC-2).
     profile: str = "dev"
@@ -73,6 +76,7 @@ class Settings:
             demo_identity=os.environ.get("AXAR_POS_DEMO_IDENTITY") == "1",
             seed_demo_data=os.environ.get("AXAR_POS_SEED_DEMO") == "1",
             secret_key=os.environ.get("AXAR_POS_SECRET_KEY") or None,
+            setup_code=os.environ.get("AXAR_POS_SETUP_CODE") or None,
             profile=os.environ.get("AXAR_POS_PROFILE", "dev"),
             inprocess_worker=os.environ.get("AXAR_POS_INPROCESS_WORKER") == "1",
             edge_device_id=os.environ.get("AXAR_POS_EDGE_DEVICE_ID") or None,

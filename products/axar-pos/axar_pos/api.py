@@ -39,6 +39,7 @@ class NoCacheStatic(StaticFiles):
         return response
 
 from . import __version__, auth, catalog, events, realms, inventory, offline, orders, payments, reconcile, services, sync
+from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .models import DrawerCashMovement, DrawerSession, Refund, Register, Sale, Tenant
@@ -295,6 +296,18 @@ class StaffIn(Strict):
     pin: Annotated[str | None, Field(min_length=4, max_length=8)] = None
 
 
+class SetupIn(Strict):
+    """First-run setup: company, first outlet and its tills, owner's office login."""
+    setup_code: Annotated[str, Field(min_length=4, max_length=64)]
+    company_name: Annotated[str, Field(min_length=2, max_length=100)]
+    location_name: Annotated[str, Field(min_length=2, max_length=100)]
+    register_names: Annotated[list[Annotated[str, Field(min_length=1, max_length=60)]],
+                              Field(min_length=1, max_length=20)]
+    owner_name: Annotated[str, Field(min_length=2, max_length=100)]
+    login: Annotated[str, Field(min_length=3, max_length=64, pattern=r"^[a-z0-9._-]+$")]
+    password: Annotated[str, Field(min_length=12, max_length=200)]
+
+
 class PinIn(Strict):
     pin: Annotated[str, Field(min_length=4, max_length=8)]
 
@@ -522,6 +535,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Fail closed: header identity must never coexist with real auth.
         raise RuntimeError("AXAR_POS_DEMO_IDENTITY cannot be enabled when AXAR_POS_SECRET_KEY is set")
     box = auth.SecretBox(settings.secret_key) if settings.secret_key else None
+    # First run (no company yet, real sessions): a one-time code for /setup/,
+    # shown only in the server's own output, so only whoever runs the server
+    # can create the first company.
+    setup_state = {"code": None}
+    if box is not None and not settings.demo_identity:
+        with admin_factory() as s0:
+            if first_run.setup_needed(s0):
+                import secrets as _secrets
+
+                setup_state["code"] = settings.setup_code or _secrets.token_hex(4).upper()
+                banner = (f"AXAR ONE first-run setup: open /setup/ and enter the setup code "
+                          f"{setup_state['code']}")
+                log.warning(banner)
+                print(banner, flush=True)
+    setup_lock = __import__("threading").Lock()
     pepper = auth.pin_pepper(settings.secret_key)  # #81 blind PIN index; None = PIN-only login off
     login_limiter = auth.RateLimiter(limit=20, window_s=300)
 
@@ -687,7 +715,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/", include_in_schema=False)
     def ui_root():
-        return RedirectResponse("/one/", status_code=307)
+        return RedirectResponse("/setup/" if setup_state["code"] is not None else "/one/", status_code=307)
 
     @app.get("/classic", include_in_schema=False)
     def ui_classic():
@@ -707,6 +735,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return RedirectResponse("/office/", status_code=307)
 
     app.mount("/office", NoCacheStatic(directory=STATIC / "office", html=True), name="office")
+
+    @app.get("/setup", include_in_schema=False)
+    def ui_setup_slash():
+        return RedirectResponse("/setup/", status_code=307)
+
+    app.mount("/setup", NoCacheStatic(directory=STATIC / "setup", html=True), name="setup")
 
     def outlet_of(who: auth.Principal, s: Session, register_id: int | None) -> int | None:
         """The outlet whose prices apply: a till session's own location;
@@ -1267,6 +1301,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def auth_config():
         return {"mode": "demo" if settings.demo_identity else "server",
                 "back_office_login": box is not None}
+
+    @app.get("/api/v1/setup")
+    def setup_status():
+        """Whether this installation still needs its first company (owner
+        connection: the app role cannot count other tenants)."""
+        with admin_factory() as s:
+            needed = setup_state["code"] is not None and first_run.setup_needed(s)
+        return {"needed": needed,
+                "available": box is not None and not settings.demo_identity}
+
+    @app.post("/api/v1/setup", status_code=201)
+    def setup_run(body: SetupIn, request: Request):
+        throttle(request, "setup")
+        if setup_state["code"] is None:
+            raise first_run.SetupClosed("this installation is already set up; sign in to the office")
+        first_run.check_code(setup_state["code"], body.setup_code)
+        with setup_lock, admin_factory() as s:
+            if s.get_bind().dialect.name == "postgresql":
+                from sqlalchemy import text as _text
+
+                s.execute(_text("LOCK TABLE tenants IN EXCLUSIVE MODE"))
+            tenant, secret = first_run.run_setup(
+                s, company_name=body.company_name, location_name=body.location_name,
+                register_names=body.register_names, owner_name=body.owner_name, login=body.login,
+                password=body.password, box=box, pepper=pepper, now=settings.clock())
+        setup_state["code"] = None  # closed for good
+        return {"tenant_id": tenant.id, "company_name": tenant.name, "login": body.login,
+                "totp_secret": secret,
+                "otpauth_uri": auth.provisioning_uri(secret, f"{body.login}@{tenant.id}", "AXAR ONE")}
 
     @app.post("/api/v1/auth/devices/enroll", status_code=201)
     def enroll(body: EnrollIn, request: Request, s: Db):
