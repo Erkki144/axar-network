@@ -7,7 +7,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, update
@@ -18,6 +18,7 @@ from . import events
 from .config import Settings
 from .models import (
     DrawerSession,
+    DrawerCashMovement,
     OutboxEvent,
     Product,
     Refund,
@@ -283,7 +284,96 @@ def _expected_cash_expr():
         DrawerSession.opening_float_cents
         + DrawerSession.cash_sales_cents
         - DrawerSession.cash_refunds_cents
+        + DrawerSession.cash_in_cents
+        - DrawerSession.cash_out_cents
     )
+
+
+def cash_movement_hash(drawer_id: int, direction: str, amount_cents: int,
+                       reason_code: str, reason_text: str) -> str:
+    """Server-bound step-up proof and idempotency payload fingerprint."""
+    return _sha256(_canonical({"drawer_id": drawer_id, "direction": direction,
+                               "amount_cents": amount_cents, "reason_code": reason_code,
+                               "reason_text": reason_text.strip()}))
+
+
+def list_cash_movements(s: Session, tenant_id: str, drawer_id: int) -> list[DrawerCashMovement]:
+    get_drawer(s, tenant_id, drawer_id)
+    return list(s.scalars(select(DrawerCashMovement)
+                          .where(DrawerCashMovement.tenant_id == tenant_id,
+                                 DrawerCashMovement.drawer_session_id == drawer_id)
+                          .order_by(DrawerCashMovement.sequence_no).limit(1000)))
+
+
+def record_cash_movement(s: Session, tenant_id: str, drawer_id: int, *,
+                         direction: str, amount_cents: int, reason_code: str,
+                         reason_text: str, actor: str, idempotency_key: str,
+                         now: datetime, approval_id: str | None = None) -> DrawerCashMovement:
+    """Append a physical cash-custody movement, never revenue.
+
+    Insertion and the guarded drawer counter update share one transaction.
+    A repeated command key returns the same movement. Concurrent duplicate
+    inserts arbitrate on the database unique index (not a SELECT race).
+    """
+    reason_text = reason_text.strip()
+    if direction not in ("in", "out") or amount_cents <= 0:
+        raise DomainError("cash movement needs an in/out direction and positive amount")
+    if not reason_text:
+        raise DomainError("cash movement reason is required")
+    req_hash = cash_movement_hash(drawer_id, direction, amount_cents, reason_code, reason_text)
+    old = s.scalar(select(DrawerCashMovement).where(
+        DrawerCashMovement.tenant_id == tenant_id, DrawerCashMovement.idempotency_key == idempotency_key))
+    if old is not None:
+        if old.request_hash != req_hash:
+            raise IdempotencyConflict("the movement key was already used for a different operation")
+        return old
+
+    d = get_drawer(s, tenant_id, drawer_id)
+    from sqlalchemy.dialects import postgresql, sqlite
+    ins = (postgresql.insert if s.get_bind().dialect.name == "postgresql" else sqlite.insert)(DrawerCashMovement)
+    mid = str(uuid.uuid4())
+    seq = next_number(s, tenant_id, "drawer_cash", DrawerCashMovement, DrawerCashMovement.sequence_no)
+    stmt = ins.values(id=mid, tenant_id=tenant_id, register_id=d.register_id, sequence_no=seq,
+                      drawer_session_id=drawer_id, direction=direction, amount_cents=amount_cents,
+                      reason_code=reason_code, reason_text=reason_text, actor=actor,
+                      approval_id=approval_id, idempotency_key=idempotency_key,
+                      request_hash=req_hash, created_at=now).on_conflict_do_nothing(
+                          index_elements=[DrawerCashMovement.tenant_id, DrawerCashMovement.idempotency_key]
+                      ).returning(DrawerCashMovement.id)
+    inserted = s.execute(stmt).scalar_one_or_none()
+    if inserted is None:
+        old = s.scalar(select(DrawerCashMovement).where(
+            DrawerCashMovement.tenant_id == tenant_id, DrawerCashMovement.idempotency_key == idempotency_key))
+        if old is None or old.request_hash != req_hash:
+            raise IdempotencyConflict("the movement key was already used for a different operation")
+        return old
+
+    conditions = [DrawerSession.id == drawer_id,
+                  DrawerSession.tenant_id == tenant_id,
+                  DrawerSession.status == "open"]
+    if direction == "out":
+        conditions.append(_expected_cash_expr() >= amount_cents)
+    values = ({"cash_in_cents": DrawerSession.cash_in_cents + amount_cents}
+              if direction == "in" else
+              {"cash_out_cents": DrawerSession.cash_out_cents + amount_cents})
+    count = s.execute(update(DrawerSession).where(*conditions).values(**values)
+                      .execution_options(synchronize_session=False)).rowcount
+    if count != 1:
+        s.rollback()
+        if direction == "out" and d.status == "open":
+            raise InsufficientDrawerCash("not enough physical cash in the drawer")
+        raise NoOpenDrawer("the drawer is closed or unavailable")
+
+    # Reconcile the cached physical movement totals against the immutable ledger.
+    # These are physical cash custody events, NOT pos.sale.completed or VAT.
+    events.emit(s, tenant_id=tenant_id, type="drawer.cash.moved", payload={
+        "movement_id": mid, "drawer_id": drawer_id, "register_id": d.register_id,
+        "direction": direction, "amount_cents": amount_cents, "reason_code": reason_code,
+        "actor": actor, "approval_id": approval_id
+    }, aggregate_type="drawer_cash_movement", aggregate_id=mid, aggregate_version=1, now=now,
+       location_id=d.register.location_id)
+    s.commit()
+    return s.get(DrawerCashMovement, mid)
 
 
 def get_drawer(s: Session, tenant_id: str, drawer_id: int) -> DrawerSession:
@@ -381,6 +471,17 @@ def close_drawer(
             f"drawer refund total {d.cash_refunds_cents}/{d.refund_count} != "
             f"ledger {ref_total}/{ref_n}"
         )
+    # Physical cash IN/OUT is a distinct immutable ledger; do not close if
+    # somebody altered the cached drawer counters or dropped a movement.
+    for direction, expected in (("in", d.cash_in_cents), ("out", d.cash_out_cents)):
+        posted = s.scalar(select(func.coalesce(func.sum(DrawerCashMovement.amount_cents), 0))
+                          .where(DrawerCashMovement.tenant_id == tenant_id,
+                                 DrawerCashMovement.drawer_session_id == drawer_id,
+                                 DrawerCashMovement.direction == direction)) or 0
+        if int(posted) != int(expected):
+            s.rollback()
+            raise LedgerMismatch("physical cash custody movements disagree with drawer counters")
+
     variance = d.variance_cents
     if variance and variance_allowed is not None and not variance_allowed(s, d):
         s.rollback()
@@ -420,12 +521,18 @@ def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: in
 
 
 def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: date,
-                 sale_id: str | None) -> list[SaleLine]:
-    """Server-side pricing: catalog price × quantity, VAT by business date.
+                 sale_id: str | None, *, location_id: int | None = None,
+                 at: datetime | None = None) -> list[SaleLine]:
+    """Server-side pricing: outlet price × quantity, VAT by business date.
 
-    Single source of truth for both real sales and quotes. Returns unsaved
+    Single source of truth for both real sales and quotes. The unit price is
+    the approved price valid at ``at`` for the outlet ``location_id``
+    (``catalog.price_for``, P1-1a); ``at`` None = now. Returns unsaved
     SaleLine snapshots (never added to the session here).
     """
+    from . import catalog  # local: catalog imports this module
+
+    at = at or datetime.now(timezone.utc)
     out: list[SaleLine] = []
     for i, req in enumerate(lines, start=1):
         p = s.scalar(
@@ -439,7 +546,8 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             # Same response for "missing" and "belongs to another tenant".
             raise NotFound(f"product {req.product_id} not found")
         rate = tax_rate_for(s, p.tax_category, bdate)
-        gross = p.price_cents * req.quantity
+        unit = catalog.price_for(s, tenant_id, p, location_id, at)
+        gross = unit * req.quantity
         vat = vat_from_gross(gross, rate)
         out.append(SaleLine(
             sale_id=sale_id,
@@ -448,7 +556,7 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             product_id=p.id,
             sku=p.sku,
             name=p.name,
-            unit_price_cents=p.price_cents,
+            unit_price_cents=unit,
             quantity=req.quantity,
             gross_cents=gross,
             tax_category=p.tax_category,
@@ -460,14 +568,14 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
 
 
 def quote_cash_sale(s: Session, *, tenant_id: str, lines: list[LineRequest],
-                    settings: Settings, now: datetime) -> dict:
+                    settings: Settings, now: datetime, location_id: int | None = None) -> dict:
     """Read-only price preview with exactly the sale's pricing; writes nothing.
 
     The UI shows these server numbers instead of computing VAT/rounding itself.
     The authoritative amounts are still the ones returned by the sale.
     """
     bdate = business_date_for(now, settings)
-    priced = _price_lines(s, tenant_id, lines, bdate, None)
+    priced = _price_lines(s, tenant_id, lines, bdate, None, location_id=location_id, at=now)
     s.rollback()  # nothing to persist; release the transaction
     total = sum(ln.gross_cents for ln in priced)
     vat_total = sum(ln.vat_cents for ln in priced)
@@ -548,7 +656,7 @@ def create_cash_sale(
     sale_id = str(uuid.uuid4())
     correlation_id = str(uuid.uuid4())
 
-    sale_lines = _price_lines(s, tenant_id, lines, bdate, sale_id)
+    sale_lines = _price_lines(s, tenant_id, lines, bdate, sale_id, location_id=register.location_id, at=now)
     total = sum(ln.gross_cents for ln in sale_lines)
     vat_total = sum(ln.vat_cents for ln in sale_lines)
     cash_due = round_cash(total, settings.cash_rounding_step_cents)
@@ -1095,7 +1203,9 @@ def daily_summary(s: Session, tenant_id: str, business_date: date) -> dict:
 # ------------------------------------------------------------------------- receipt
 
 
-def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings) -> str:
+def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashier_name: str | None = None) -> str:
+    """``cashier_name``: the staff member's display name. The customer sees a
+    name, never the internal staff ID (the ID stays on the sale for audit)."""
     local = sale.created_at.astimezone(ZoneInfo(settings.business_timezone))
     width = 40
     out = [
@@ -1105,7 +1215,7 @@ def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings) -> str
         f"Tšekk nr {sale.receipt_label or sale.receipt_no}",
         f"{sale.register.location.name} · {sale.register.name}"[:width],
         f"Aeg {local:%d.%m.%Y %H:%M}",
-        f"Kassiir {sale.cashier_id}",
+        f"Kassiir {cashier_name or sale.cashier_id}"[:width],
         "-" * width,
     ]
     for ln in sale.lines:

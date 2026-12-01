@@ -11,7 +11,6 @@
 //   order version, so a stale device gets 409 and reloads instead of
 //   overwriting; paying a bill closes it in the same server transaction.
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
-import { createInventory } from './inventory.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
 // token (this enrolled till) and the staff session token from the PIN login.
@@ -36,7 +35,8 @@ const LS_REGISTER = 'axar.one.register';
 // Written BEFORE the POST, cleared only after a definitive server answer.
 const LS_PENDING = 'axar.one.pending.v1';
 const PENDING_PATHS = [/^\/api\/v1\/sales\/cash$/, /^\/api\/v1\/sales\/[0-9a-f-]{36}\/refunds$/,
-  /^\/api\/v1\/orders\/[0-9a-f-]{36}\/pay-cash$/, /^\/api\/v1\/orders\/[0-9a-f-]{36}\/payments$/];
+  /^\/api\/v1\/orders\/[0-9a-f-]{36}\/pay-cash$/, /^\/api\/v1\/orders\/[0-9a-f-]{36}\/payments$/,
+  /^\/api\/v1\/drawer\/\d+\/movements$/];
 const ICONS = { Kohv: ['☕', 'sand'], Toit: ['🥐', 'rose'], Joogid: ['💧', 'sky'], Muud: ['📦', 'lilac'] };
 
 // ------------------------------------------------------------------ HTTP layer
@@ -46,7 +46,7 @@ class ApiError extends Error {
 }
 class NetworkError extends Error {}
 
-async function api(path, { method = 'GET', body, headers = {} } = {}) {
+async function api(path, { method = 'GET', body, headers = {}, noLock = false } = {}) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   let res;
@@ -72,7 +72,7 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
     if (data && OFFLINE_MSG[data.error]) { msg = OFFLINE_MSG[data.error]; refreshOfflineBanner(); }
     // Session expired / locked / revoked: lock the till. Pending money state
     // (journal) stays and is resumed with the SAME key after the next login.
-    if (res.status === 401 && AUTH.mode === 'server' && !path.startsWith('/api/v1/auth/')) sessionLost();
+    if (res.status === 401 && AUTH.mode === 'server' && !noLock && !path.startsWith('/api/v1/auth/')) sessionLost();
     throw new ApiError(res.status, data?.error, msg);
   }
   return { data, status: res.status };
@@ -113,6 +113,7 @@ const S = {
   quote: null, quoteSig: '', quoteError: '', quoteSeq: 0, quoteTimer: null,
   payment: null,              // pending/last payment attempt
   refund: null,               // pending refund attempt
+  cashMove: null,             // pending physical cash movement (#68)
   recovery: null,             // blocking recovery of a persisted pending op
   storageOk: true,            // false => money operations are blocked
   locksOk: true,              // false => no cross-tab lock => money operations blocked
@@ -169,7 +170,8 @@ function validRecord(rec) {
   if (rec.v !== 1 || typeof rec.key !== 'string' || rec.key.length < 8 || rec.key.length > 128) return false;
   if (typeof rec.createdAt !== 'string' || Number.isNaN(Date.parse(rec.createdAt))) return false;
   const b = rec.body;
-  if (!b || !isInt(b.register_id, 1, Number.MAX_SAFE_INTEGER) || rec.registerId !== b.register_id) return false;
+  if (!b || !isInt(rec.registerId, 1, Number.MAX_SAFE_INTEGER)) return false;
+  if (rec.op !== 'cashmove' && (!isInt(b.register_id, 1, Number.MAX_SAFE_INTEGER) || rec.registerId !== b.register_id)) return false;
   const okLines = () => Array.isArray(b.lines) && b.lines.length > 0 && b.lines.length <= 200;
   if (rec.op === 'sale') {
     if (!isInt(b.tendered_cents, 0, 100_000_000) || !onlyKeys(rec.headers || {}, [])) return false;
@@ -193,6 +195,17 @@ function validRecord(rec) {
       && isInt(b.amount_cents, 1, 100_000_000) && (b.tendered_cents === undefined || isInt(b.tendered_cents, 0, 100_000_000))
       && (b.simulate === undefined || ['approved', 'declined', 'timeout'].includes(b.simulate))
       && (b.customer_name === undefined || (typeof b.customer_name === 'string' && b.customer_name.length <= 200));
+  }
+  if (rec.op === 'cashmove') {
+    const m = /^\/api\/v1\/drawer\/(\d+)\/movements$/.exec(rec.path);
+    return Boolean(m) && isInt(Number(m[1]), 1, Number.MAX_SAFE_INTEGER)
+      && onlyKeys(b, ['direction', 'amount_cents', 'reason_code', 'reason_text'])
+      && ['in', 'out'].includes(b.direction)
+      && isInt(b.amount_cents, 1, 100_000_000)
+      && ['SAFE_DROP','FLOAT_TOPUP','CASH_CORRECTION','BANK_DEPOSIT','OTHER'].includes(b.reason_code)
+      && typeof b.reason_text === 'string' && b.reason_text.trim().length >= 5 && b.reason_text.length <= 300
+      && onlyKeys(rec.headers || {}, ['X-Approval-Id'])
+      && (rec.headers?.['X-Approval-Id'] === undefined || UUID_RE.test(rec.headers['X-Approval-Id']));
   }
   if (rec.op === 'refund') {
     if (!okLines()) return false;
@@ -289,7 +302,7 @@ function scheduleQuote() {
   const seq = ++S.quoteSeq;
   S.quoteTimer = setTimeout(async () => {
     try {
-      const { data } = await api('/api/v1/sales/quote', { method: 'POST', body: { lines: requestLines(lines) } });
+      const { data } = await api('/api/v1/sales/quote', { method: 'POST', body: { lines: requestLines(lines), register_id: S.registerId } });
       if (seq !== S.quoteSeq) return;
       S.quote = data; S.quoteSig = sig;
     } catch (e) {
@@ -304,7 +317,7 @@ function scheduleQuote() {
 
 function renderBasket() {
   const panel = $('checkout-panel');
-  panel.hidden = S.mode === 'kitchen' || S.mode === 'manager' || S.mode === 'inventory';
+  panel.hidden = S.mode === 'kitchen' || S.mode === 'manager';
   document.querySelector('.app-shell').classList.toggle('no-checkout', panel.hidden);
   if (panel.hidden) return;
   const tableMode = S.mode === 'tables';
@@ -410,12 +423,26 @@ function renderDrawerStatus() {
     box.append(b);
   } else {
     const d = S.drawer;
-    box.append(el('span', null, `Vahetus #${d.id} avatud · ${d.sale_count} müüki · oodatav sularaha ${formatEuro(d.expected_cents)}`));
+    box.append(el('span', null, 'Vahetus #' + d.id + ' avatud · ' + d.sale_count + ' müüki · oodatav sularaha ' + formatEuro(d.expected_cents)));
+    const cashIn = el('button', 'secondary-btn', 'Sularaha sisse'); cashIn.type = 'button'; cashIn.id = 'cash-in';
+    cashIn.addEventListener('click', () => openCashMovementDialog('in'));
+    const cashOut = el('button', 'secondary-btn', 'Sularaha välja'); cashOut.type = 'button'; cashOut.id = 'cash-out';
+    cashOut.addEventListener('click', () => openCashMovementDialog('out'));
+    box.append(cashIn, cashOut);
   }
 }
 
 function renderRegisterSelect() {
+  const isTill = AUTH.mode === 'server';
+  const reg = S.registers.find((r) => r.id === S.registerId);
+  const fixed = $('register-fixed-label');
+  fixed.hidden = !isTill;
+  fixed.textContent = (reg?.location.name || 'Asukoht') + ' · ' + (reg?.name || 'Kassa määramata');
+  // #81: the provisioned device fixes the register. A real till has no
+  // register picker in the DOM at all; only the demo keeps a testing switch.
   const sel = $('register-select');
+  if (isTill) { sel?.remove(); return; }
+  if (!sel) return;
   sel.replaceChildren();
   for (const r of S.registers) {
     const o = el('option', null, `${r.location.name} · ${r.name}`);
@@ -426,7 +453,7 @@ function renderRegisterSelect() {
 }
 
 function activateMode(next) {
-  if (!['express', 'tables', 'kitchen', 'manager', 'inventory'].includes(next)) return;
+  if (!['express', 'tables', 'kitchen', 'manager'].includes(next)) return;
   S.mode = next; S.category = 'Kõik';
   document.querySelectorAll('.nav-item').forEach((b) => {
     const on = b.dataset.mode === next;
@@ -438,7 +465,6 @@ function activateMode(next) {
     tables: ['RESTORANI TÖÖLAUD', ['Laudade teenindus.', 'Üks selge voog.'], 'Lauaarved on serveris – kõik seadmed näevad sama arvet.', 'Arve tasumine teeb müügi ja sulgeb arve ühe serveritehinguna.'],
     kitchen: ['KÖÖGI TÖÖLAUD', ['Kõik tellimused.', 'Õiges järjekorras.'], 'Köögipiletid tulevad serverist ja uuenevad iseenesest.', 'Uued piletid on vanimast uuemani.'],
     manager: ['JUHI TÖÖLAUD', ['Päeva ülevaade.', 'Päris andmetest.'], 'Aruanne, müügid ja tagastused tulevad serverist.', 'Tagastus kasutab DEMO juhi rolli, mitte päris autentimist.'],
-    inventory: ['LADU', ['Arvest laoni.', 'Laost taldrikule.'], 'Ostuarved, laoseis ja retseptid.', 'Omahind on liikuv kaalutud keskmine.'],
   }[next];
   $('section-eyebrow').textContent = copy[0];
   const h = $('section-title'); h.replaceChildren(document.createTextNode(copy[1][0]), el('br'), el('em', null, copy[1][1]));
@@ -448,7 +474,6 @@ function activateMode(next) {
   if (next === 'kitchen') renderKitchen();
   else if (next === 'manager') renderManager();
   else if (next === 'tables') renderTables();
-  else if (next === 'inventory') inventoryUi.render($('view-root'));
   else renderExpress();
   renderBasket();
   scheduleQuote();
@@ -772,7 +797,7 @@ function liveFrame(frame) {
     if (type.startsWith('order.')) LIVE.pending.add('tables');
     else if (type.startsWith('kitchen.')) { LIVE.pending.add('kitchen'); LIVE.pending.add('tables'); }
     else if (type.startsWith('drawer.') || type.startsWith('pos.')) LIVE.pending.add('drawer');
-    else if (type.startsWith('stock.')) LIVE.pending.add('stock');
+    else if (type.startsWith('catalog.') || type.startsWith('pricing.')) LIVE.pending.add('catalog');
   }
   clearTimeout(LIVE.timer);
   LIVE.timer = setTimeout(applyLive, 80);   // coalesce bursts
@@ -785,7 +810,13 @@ async function applyLive() {
   if ((all || p.has('kitchen')) && S.mode === 'kitchen') await loadTickets();
   if (all || p.has('drawer')) await refreshDrawer();
   if ((all || p.has('tables')) && S.bill && !$('modal').hidden && ['input', 'error'].includes(S.bill.state)) await loadBill();
-  if ((all || p.has('stock')) && S.mode === 'inventory') await inventoryUi.refresh();
+  if (all || p.has('catalog')) {
+    try {
+      await loadProducts();
+      if (S.mode === 'express' && !$('product-grid')?.contains(document.activeElement)) renderExpress();
+      if (S.mode === 'express' || S.mode === 'tables') renderBasket();
+    } catch { /* the next event or reload retries */ }
+  }
 }
 
 function startPolling() {
@@ -875,15 +906,15 @@ function openModal(build) {
   if (focusable) focusable.focus();
 }
 function closeModal() {
-  if (S.payment?.state === 'sending' || S.refund?.state === 'sending' || S.bill?.state === 'sending') return; // never abandon an in-flight request
+  if (S.payment?.state === 'sending' || S.refund?.state === 'sending' || S.bill?.state === 'sending' || S.cashMove?.state === 'sending') return; // never abandon an in-flight request
+  if (S.cashMove && (S.cashMove.state === 'sending' || S.cashMove.state === 'unconfirmed')) return;
+  if (S.cashMove && S.cashMove.state !== 'done') S.cashMove = null;
   if (S.bill && S.bill.state !== 'unconfirmed') S.bill = null;
   if (S.recovery) return; // recovery screen is blocking until resolved
   $('modal').hidden = true;
   renderBasket();
   const pay = $('pay-button'); if (!pay.hidden && !pay.disabled) pay.focus();
 }
-const inventoryUi = createInventory({ api: (...a) => api(...a), el, stateBox: (...a) => stateBox(...a),
-  announce: (x) => announce(x), ApiError });
 const stateBox = (cls, text) => { const d = el('div', `pay-state ${cls}`, text); d.setAttribute('role', cls === 'error' || cls === 'unconfirmed' ? 'alert' : 'status'); return d; };
 
 // --------------------------------------------------------------------- drawer
@@ -944,7 +975,7 @@ async function closeDrawerDialog() {
           if (ap.needed) {
             if (!ap.approvalId) {
               const { data: a } = await api('/api/v1/auth/approvals', { method: 'POST', body: {
-                action: 'drawer_close', approver_id: ap.approverId, pin: ap.approverPin,
+                action: 'drawer_close', ...approverBody(ap),
                 request: { drawer_id: d.id, counted_cents: counted } } });
               ap.approvalId = a.approval_id; ap.approverPin = '';
             }
@@ -987,6 +1018,115 @@ async function refreshDrawer() {
     announce(e.message);
   }
   renderDrawerStatus(); renderTotals();
+}
+
+
+function openCashMovementDialog(direction) {
+  if (!S.drawer || !can('drawer')) return;
+  S.cashMove = { drawerId: S.drawer.id, direction, amount: '',
+    reasonCode: direction === 'out' ? 'SAFE_DROP' : 'FLOAT_TOPUP',
+    reason: '', approverId: '', approverPin: '', approvalId: null,
+    key: null, bodySig: null, state: 'input', error: '' };
+  openModal(renderCashMovement);
+}
+
+function renderCashMovement(c) {
+  const m = S.cashMove; if (!m) return;
+  c.replaceChildren();
+  const title = el('h2', null, m.direction === 'in' ? 'Sularaha sisse' : 'Sularaha välja / seifi');
+  title.id = 'dialog-title';
+  c.append(title, el('p', 'muted', 'See ei ole müük. Iga üleandmine lisatakse eraldi kassapäevikusse.'));
+  const locked = m.state === 'sending' || m.state === 'unconfirmed';
+  const row = el('div', 'form-row');
+  const amountLabel = el('label', 'section-label', 'Summa eurodes'); amountLabel.htmlFor = 'cash-move-amount';
+  const input = el('input'); input.id = 'cash-move-amount'; input.inputMode = 'decimal'; input.value = m.amount;
+  input.disabled = locked;
+  input.addEventListener('input', () => { m.amount = input.value; ok.disabled = !valid(); });
+  row.append(amountLabel, input); c.append(row);
+  const code = el('select'); code.id = 'cash-move-code'; code.disabled = locked;
+  for (const [value, label] of [['SAFE_DROP','Seifi üleandmine'], ['FLOAT_TOPUP','Vahetusraha täiendamine'],
+                                 ['BANK_DEPOSIT','Panka üleandmine'], ['CASH_CORRECTION','Kassa korrigeerimine'], ['OTHER','Muu']]) {
+    const opt = el('option', null, label); opt.value = value; code.append(opt);
+  }
+  code.value = m.reasonCode;
+  code.addEventListener('change', () => { m.reasonCode = code.value; m.approvalId = null; ok.disabled = !valid(); });
+  const cl = el('label', 'section-label', 'Põhjus'); cl.htmlFor = 'cash-move-code'; c.append(cl, code);
+  const rr = el('div', 'form-row');
+  const rl = el('label', 'section-label', 'Kirjeldus (vähemalt 5 märki)'); rl.htmlFor = 'cash-move-reason';
+  const reason = el('input'); reason.id = 'cash-move-reason'; reason.maxLength = 300; reason.disabled = locked;
+  reason.value = m.reason;
+  reason.addEventListener('input', () => { m.reason = reason.value; m.approvalId = null; ok.disabled = !valid(); });
+  rr.append(rl, reason); c.append(rr);
+  const needsApproval = m.direction === 'out' && AUTH.mode === 'server'
+    && !(AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
+  if (needsApproval && !locked) c.append(approvalFields(m, () => { ok.disabled = !valid(); }));
+  if (m.state === 'sending') c.append(stateBox('busy', 'Salvestan kassaliikumist…'));
+  if (m.state === 'unconfirmed') c.append(stateBox('unconfirmed',
+    'Serveri tulemus pole teada. Ära anna raha uuesti välja. Korda sama kirjega.'));
+  if (m.state === 'error') c.append(stateBox('error', m.error));
+  const ok = el('button', 'primary-btn', m.state === 'unconfirmed' ? 'Kontrolli sama tehingut' : 'Kinnita kassaliikumine');
+  ok.type = 'button'; ok.id = 'confirm-cash-movement';
+  const valid = () => m.state === 'unconfirmed' || (
+    parseEuroInput(m.amount) > 0 && m.reason.trim().length >= 5 &&
+    (!needsApproval || Boolean(m.approvalId) || approverReady(m)));
+  ok.disabled = m.state === 'sending' || !valid();
+  ok.addEventListener('click', submitCashMovement);
+  c.append(ok);
+}
+
+async function submitCashMovement() {
+  const m = S.cashMove; if (!m || m.state === 'sending') return;
+  if (!S.online && m.state !== 'unconfirmed') {
+    m.state = 'error'; m.error = 'Puudub kinnitatud serveriühendus. Ära liiguta sularaha offline-režiimis.';
+    renderCashMovement($('modal-content')); return;
+  }
+  const amount = parseEuroInput(m.amount);
+  if (!(amount > 0) || m.reason.trim().length < 5) return;
+  const body = {direction: m.direction, amount_cents: amount,
+                reason_code: m.reasonCode, reason_text: m.reason.trim()};
+  const bodySig = JSON.stringify(body);
+  if (m.state === 'unconfirmed' && bodySig !== m.bodySig) {
+    m.error = 'Tundmatu tulemusega tehingut ei tohi muuta'; renderCashMovement($('modal-content')); return;
+  }
+  if (!m.key || m.bodySig !== bodySig) {
+    m.key = newKey(); m.bodySig = bodySig; m.approvalId = null;
+  }
+  const retry = m.state === 'unconfirmed';
+  const needsApproval = m.direction === 'out' && AUTH.mode === 'server'
+    && !(AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
+  let headers = {};
+  if (needsApproval && !m.approvalId) {
+    try {
+      const { data } = await api('/api/v1/auth/approvals', {method:'POST', body: {
+        action:'drawer_cash_out', ...approverBody(m),
+        request:{drawer_id:m.drawerId, ...body}}});
+      m.approvalId = data.approval_id;
+    } catch (e) { m.error = 'Juhi kinnitust ei saanud: ' + e.message; m.state = retry ? 'unconfirmed' : 'error';
+      renderCashMovement($('modal-content')); return; }
+    finally { m.approverPin = ''; }
+  }
+  if (m.approvalId) headers['X-Approval-Id'] = m.approvalId;
+  m.state = 'sending'; renderCashMovement($('modal-content'));
+  const rec = {op:'cashmove', key:m.key, path:'/api/v1/drawer/' + m.drawerId + '/movements',
+    body, headers, registerId:S.registerId, createdAt:new Date().toISOString()};
+  const out = await runMoneyOperation(rec, null);
+  if (out.blocked) { m.state='error'; m.error=out.blocked; }
+  else if (out.data) { m.state='done'; await showCashMovementResult(out.data); return; }
+  else if (isUncertain(out.err)) { m.state='unconfirmed'; m.error=out.err.message; }
+  else { m.state='error'; m.error=out.err.message; m.key=null; m.bodySig=null; m.approvalId=null; }
+  renderCashMovement($('modal-content'));
+}
+
+async function showCashMovementResult(data) {
+  const c = $('modal-content'); c.replaceChildren();
+  const h = el('h2', null, 'Kassaliikumine kinnitatud'); h.id='dialog-title';
+  const msg = el('p', null, (data.direction === 'in' ? 'Sisse ' : 'Välja ') + formatEuro(data.amount_cents) +
+                ' · ' + data.reason_text);
+  const done = el('button', 'primary-btn', 'Valmis'); done.type='button';
+  done.addEventListener('click', () => { S.cashMove=null; closeModal(); });
+  c.append(h,msg,el('p','muted','Tehingu ID: ' + data.id),done);
+  await refreshDrawer();
+  done.focus();
 }
 
 // -------------------------------------------------------------------- payment
@@ -1104,7 +1244,7 @@ async function submitPayment() {
 // journal + Idempotency-Key as a sale.
 
 const METHOD_ET = { cash: 'Sularaha', card: 'Kaart', transfer: 'Ülekanne' };
-const PAY_STATUS_ET = { captured: 'laekunud', pending: 'ootab panka', unknown: 'teadmata', declined: 'keeldutud' };
+const PAY_STATUS_ET = { captured: 'laekunud', pending: 'ootab panka', unknown: 'teadmata', sending: 'terminalis', declined: 'keeldutud' };
 const roundCash5 = (c) => Math.floor((2 * c + 5) / 10) * 5; // == server round_cash(c, 5), c >= 0
 
 async function openBillPayment() {
@@ -1164,7 +1304,7 @@ function renderBill(c) {
     const li = el('li', `pay-${p.status}`);
     li.append(el('span', null, `${METHOD_ET[p.method]} ${formatEuro(p.amount_cents)}${p.rounding_cents ? ` (ümardus ${formatEuro(p.rounding_cents)})` : ''}`),
       el('span', 'muted', PAY_STATUS_ET[p.status] || p.status));
-    if (p.method === 'card' && p.status === 'unknown') {
+    if (p.method === 'card' && (p.status === 'unknown' || p.status === 'sending')) {
       const rb = el('button', 'secondary-btn', 'Küsi terminalist'); rb.type = 'button'; rb.dataset.reconcile = p.id;
       rb.addEventListener('click', () => reconcileCard(p.id, rb));
       li.append(rb);
@@ -1393,7 +1533,7 @@ function guardJournal(key, rec) {
   const cur = readPending();
   if (cur.state === 'corrupt' || cur.state === 'unreadable') return 'seadmes on loetamatu pooleli tehing – laadi leht uuesti';
   if (cur.state === 'ok' && cur.rec.key !== key) return 'teises aknas või varem on pooleli tehing – lõpeta see enne';
-  try { writePending({ ...rec, registerId: rec.body.register_id }); } catch {
+  try { writePending({ ...rec, registerId: rec.registerId || rec.body.register_id }); } catch {
     S.storageOk = false; renderTotals();
     return 'seadme salvestus ei tööta, tehingut ei saadetud (topelttehingu oht)';
   }
@@ -1519,7 +1659,7 @@ function renderRefund(c) {
   if (r.state === 'error') c.append(stateBox('error', `Tagastust ei salvestatud: ${r.error}`));
   const ok = el('button', 'primary-btn', r.state === 'unconfirmed' ? 'Proovi uuesti (sama tagastus)' : 'Kinnita tagastus'); ok.type = 'button'; ok.id = 'confirm-refund';
   const valid = () => r.state === 'unconfirmed' || (Object.values(r.qty).some((q) => q > 0) && r.reason.trim().length >= 3
-    && (AUTH.mode !== 'server' || Boolean(r.approvalId) || (r.approverId && /^\d{4,8}$/.test(r.approverPin))));
+    && (AUTH.mode !== 'server' || Boolean(r.approvalId) || approverReady(r)));
   ok.disabled = r.state === 'sending' || !valid();
   ok.addEventListener('click', submitRefund);
   c.append(ok);
@@ -1543,7 +1683,7 @@ async function submitRefund() {
     if (!r.approvalId) {
       try {
         const { data } = await api('/api/v1/auth/approvals', { method: 'POST', body: {
-          action: 'refund', approver_id: r.approverId, pin: r.approverPin,
+          action: 'refund', ...approverBody(r),
           request: { sale_id: r.saleId, ...body } } });
         r.approvalId = data.approval_id;
       } catch (e) {
@@ -1610,7 +1750,7 @@ function renderRecovery(c, note = '', cls = 'unconfirmed') {
   const box = el('div'); box.id = 'recovery';
   const bad = found.state === 'corrupt' || found.state === 'unreadable';
   const title = el('h2', null, bad ? 'Pooleli tehingu kirje on loetamatu'
-    : found.rec.op === 'refund' ? 'Pooleli tagastus' : 'Pooleli makse');
+    : found.rec.op === 'refund' ? 'Pooleli tagastus' : found.rec.op === 'cashmove' ? 'Pooleli sularahaliikumine' : 'Pooleli makse');
   title.id = 'dialog-title';
   box.append(title);
   if (bad) {
@@ -1631,7 +1771,8 @@ function renderRecovery(c, note = '', cls = 'unconfirmed') {
     box.append(discard);
   } else {
     const { rec } = found;
-    const what = rec.op === 'billpay'
+    const what = rec.op === 'cashmove' ? 'Kassa rahaliikumine ' + rec.body.direction.toUpperCase() + ' ' + formatEuro(rec.body.amount_cents) + '. Põhjus: ' + rec.body.reason_text
+      : rec.op === 'billpay'
       ? `Lauaarve osamakse: ${METHOD_ET[rec.body.method]} ${formatEuro(rec.body.amount_cents)}.`
       : rec.op === 'sale'
       ? `${rec.body.lines ? `Kassamüük, ${rec.body.lines.length} rida` : 'Lauaarve tasumine'}. Kliendilt vastu võetud ${formatEuro(rec.body.tendered_cents)}.`
@@ -1645,7 +1786,13 @@ function renderRecovery(c, note = '', cls = 'unconfirmed') {
     box.append(st);
     const retry = el('button', 'primary-btn', 'Proovi uuesti (sama tehing)'); retry.type = 'button'; retry.id = 'recover-retry';
     retry.addEventListener('click', () => recoverPending(retry));
-    box.append(retry);
+    if (AUTH.mode === 'server' && rec.registerId !== S.registerId) {
+      box.append(stateBox('error',
+        'See pooleli tehing kuulub teisele kassale. Turvalisuse huvides ei saa seda siin uuesti saata. ' +
+        'Ära võta raha teist korda vastu; palu juhil kontrollida algset kassat ja tehingu olekut.'));
+    } else {
+      box.append(retry);
+    }
   }
   c.append(box);
 }
@@ -1668,7 +1815,7 @@ async function recoverPending(btn) {
     if (S.refund?.key === rec.key) S.refund = null;
     if (!out.cleaned) { renderRecovery($('modal-content'), CLEANUP_WARNING, 'error'); return; } // journal kept
     S.recovery = null; $('close-modal').hidden = false;
-    if (rec.op === 'sale') await showReceipt(out.data); else await showRefundResult(out.data);
+    if (rec.op === 'sale') await showReceipt(out.data); else if (rec.op === 'cashmove') await showCashMovementResult(out.data); else await showRefundResult(out.data);
     return;
   }
   if (isUncertain(out.err)) { renderRecovery($('modal-content'), `Tulemus on endiselt teadmata (${out.err.message}). Proovi hetke pärast uuesti.`); return; }
@@ -1689,8 +1836,11 @@ function checkPendingJournal() {
   const found = readPending();
   if (found.state === 'none') return;
   // Our own in-flight attempt in this tab is handled by its own dialog.
-  if (found.state === 'ok' && [S.payment?.key, S.refund?.key, S.bill?.key].includes(found.rec.key)) return;
-  if (found.state === 'ok' && found.rec.registerId && S.registers.some((r) => r.id === found.rec.registerId)) {
+  if (found.state === 'ok' && [S.payment?.key, S.refund?.key, S.bill?.key, S.cashMove?.key].includes(found.rec.key)) return;
+  // Recovery data can be stale or belong to an earlier provisioned register.
+  // It must NEVER redirect a real cashier to another register.
+  if (AUTH.mode !== 'server' && found.state === 'ok' && found.rec.registerId &&
+      S.registers.some((r) => r.id === found.rec.registerId)) {
     S.registerId = found.rec.registerId; renderRegisterSelect(); refreshDrawer();
   }
   showRecovery(found);
@@ -1698,10 +1848,25 @@ function checkPendingJournal() {
 
 // ---------------------------------------------------------------- server auth
 
+/** #81: with the server's PIN index the approving manager types ONLY their
+ * PIN (no name list on the till); the server finds them and checks they are a
+ * different manager of this location. */
+const approverPinOnly = () => AUTH.deviceInfo?.pin_only === true;
+const approverReady = (st) => /^\d{4,8}$/.test(st.approverPin) && (approverPinOnly() || Boolean(st.approverId));
+const approverBody = (st) => ({ ...(approverPinOnly() ? {} : { approver_id: st.approverId }), pin: st.approverPin });
+
 /** Manager step-up fields: a DIFFERENT manager of this location + their PIN. */
 function approvalFields(state, onChange) {
   const box = el('div', 'approval-box'); box.id = 'approval-box';
   box.append(el('strong', null, 'Juhi kinnitus'));
+  if (approverPinOnly()) {
+    box.append(el('p', 'muted', 'Teine juht sisestab siia oma PIN-i.'));
+    const pin = el('input'); pin.id = 'approver-pin'; pin.type = 'password'; pin.inputMode = 'numeric';
+    pin.autocomplete = 'off'; pin.maxLength = 8; pin.setAttribute('aria-label', 'Juhi PIN');
+    pin.addEventListener('input', () => { state.approverPin = pin.value; state.approvalId = null; onChange(); });
+    box.append(pin);
+    return box;
+  }
   const sel = el('select'); sel.id = 'approver-select'; sel.setAttribute('aria-label', 'Kinnitav juht');
   sel.append(el('option', null, '– vali juht –'));
   sel.firstChild.value = '';
@@ -1755,39 +1920,50 @@ async function showPinLogin(note = '') {
     return;
   }
   const info = AUTH.deviceInfo;
+  // #81: the PIN is the identity. With the server's PIN index on, the cashier
+  // types only the PIN; the name grid exists only for a pre-#81 server.
+  const pinOnly = info.pin_only === true;
   let chosen = null;
   showAuth((c) => {
     const h = el('h2', null, 'Sisselogimine'); h.id = 'auth-title';
-    c.append(h, el('p', 'muted', `${info.tenant_name} · ${info.location_name}${info.register_name ? ` · ${info.register_name}` : ''} · ${info.device.name}`));
+    const parts = [info.tenant_name, info.location_name, info.register_name, info.device.name].filter(Boolean);
+    const where = el('p', 'muted', [...new Set(parts)].join(' · '));
+    where.id = 'device-where';
+    c.append(h, where);
     if (note) c.append(stateBox('unconfirmed', note));
     const grid = el('div', 'staff-grid');
-    for (const st of info.staff) {
+    if (pinOnly) grid.hidden = true;
+    for (const st of pinOnly ? [] : info.staff) {
       const b = el('button', 'staff-btn', st.display_name); b.type = 'button'; b.dataset.staff = st.id;
       b.addEventListener('click', () => { chosen = st.id; grid.querySelectorAll('.staff-btn').forEach((x) => x.classList.toggle('selected', x === b)); pin.focus(); });
       grid.append(b);
     }
-    if (!info.staff.length) grid.append(el('p', 'muted', 'Selles asukohas pole PIN-iga töötajaid. Lisa need juhi vaates.'));
+    if (!pinOnly && !info.staff.length) grid.append(el('p', 'muted', 'Selles asukohas pole PIN-iga töötajaid. Lisa need juhi vaates.'));
     const pin = el('input'); pin.id = 'pin-input'; pin.type = 'password'; pin.inputMode = 'numeric'; pin.autocomplete = 'off';
     pin.maxLength = 8; pin.setAttribute('aria-label', 'PIN');
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const ok = el('button', 'primary-btn', 'Logi sisse'); ok.type = 'button'; ok.id = 'pin-submit';
+    let busy = false;
     const submit = async () => {
-      if (!chosen) { msg.textContent = 'Vali enda nimi.'; return; }
-      ok.disabled = true;
+      if (busy) return;
+      if (!pinOnly && !chosen) { msg.textContent = 'Vali enda nimi.'; return; }
+      if (pin.value.length < 4) { msg.textContent = 'Sisesta oma PIN.'; return; }
+      busy = true; ok.disabled = true;
       try {
-        const { data } = await api('/api/v1/auth/pin-login', { method: 'POST', body: { staff_id: chosen, pin: pin.value } });
+        const body = pinOnly ? { pin: pin.value } : { staff_id: chosen, pin: pin.value };
+        const { data } = await api('/api/v1/auth/pin-login', { method: 'POST', body });
         AUTH.session = data.token; writeStore(sessionStorage, SS_SESSION, AUTH.session);
         pin.value = '';
         await afterLogin();
       } catch (e) {
-        pin.value = ''; ok.disabled = false;
+        pin.value = ''; ok.disabled = false; busy = false;
         msg.textContent = e instanceof ApiError && e.status === 429 ? 'Liiga palju valesid PIN-e. Oota veidi ja proovi uuesti.'
           : e instanceof ApiError && e.status === 401 ? 'Vale PIN.' : e.message;
       }
     };
     ok.addEventListener('click', submit);
     pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-    pin.placeholder = 'PIN';
+    pin.placeholder = pinOnly ? 'Sisesta oma PIN' : 'PIN';
     // Large on-screen keypad for shared touch tills (the field still accepts a keyboard).
     const pad = el('div', 'pin-pad');
     for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', '✓']) {
@@ -1829,9 +2005,12 @@ function renderIdentity() {
   $('cashier-initials').textContent = name.split(/\s+/).map((x) => x[0] || '').join('').slice(0, 2).toUpperCase();
   $('mode-pill').textContent = AUTH.mode === 'demo' ? '● DEMO' : `● ${(me?.roles || []).map((r) => ROLE_ET[r] || r).join(', ')}`;
   $('lock-top').hidden = AUTH.mode !== 'server';
-  document.querySelector('[data-mode="inventory"]').hidden = !can('inventory');
   $('lock-button').hidden = AUTH.mode !== 'server';
-  $('register-select').disabled = AUTH.mode === 'server' && Boolean(me?.register_id);
+  // No register picker is ever presented to a real cashier, including
+  // a misconfigured or unbound till that cannot open the sales workspace.
+  const till = AUTH.mode === 'server';
+  if (till) $('register-select')?.remove();
+  $('register-fixed-label').hidden = !till;
 }
 
 async function afterLogin() {
@@ -1844,12 +2023,23 @@ async function afterLogin() {
 // ------------------------------------------------------------------------ boot
 
 async function selectRegister(id) {
+  if (AUTH.mode === 'server' || !$('register-select')) return; // a real till never switches register
   if (paymentLocked()) { $('register-select').value = String(S.registerId); announce('Pooleli makse: lõpeta see enne kassa vahetamist.'); return; }
   S.registerId = id;
   try { localStorage.setItem(LS_REGISTER, String(id)); } catch { /* ignore */ }
   S.quote = null; S.quoteSig = '';
+  await loadProducts();
   await refreshDrawer();
   activateMode(S.mode);
+}
+
+/** The outlet's sellable products at its approved prices (P1-1a). Re-read on
+ * register change and when the office publishes a price or product change. */
+async function loadProducts() {
+  const q = S.registerId ? `?register_id=${S.registerId}` : '';
+  const { data } = await api(`/api/v1/products${q}`);
+  S.products = data;
+  S.quote = null; S.quoteSig = '';
 }
 
 // ------------------------------------------------------ offline limit (O1c)
@@ -1942,8 +2132,18 @@ async function loadWorkspace() {
   let saved = null;
   try { saved = Number(localStorage.getItem(LS_REGISTER)); } catch { /* ignore */ }
   const bound = AUTH.me?.register_id;
-  S.registerId = bound && S.registers.some((r) => r.id === bound) ? bound
-    : S.registers.some((r) => r.id === saved) ? saved : S.registers[0].id;
+  if (AUTH.mode === 'server') {
+    if (!Number.isInteger(bound) || !S.registers.some((r) => r.id === bound)) {
+      root.replaceChildren(stateBox('error',
+        'Kassa ei ole sellele seadmele õigesti määratud. Teenindaja ei saa kassat valida. ' +
+        'Palu juhil kontrollida seadme sidumist AXAR OFFICE-is.'));
+      return;
+    }
+    S.registerId = bound; // ONLY the server-authenticated device controls the till.
+  } else {
+    S.registerId = S.registers.some((r) => r.id === saved) ? saved : S.registers[0].id;
+  }
+  await loadProducts();
   renderRegisterSelect();
   renderIdentity();
   S.storageOk = storageWorks();

@@ -90,6 +90,8 @@ class Location(Base):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     code: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(200))
+    # P1-1a: the outlet's price list. NULL = base prices only (catalog.price_for).
+    price_list_id: Mapped[int | None] = mapped_column(ForeignKey("price_lists.id"), nullable=True)
 
     __table_args__ = (UniqueConstraint("tenant_id", "code"),)
 
@@ -146,8 +148,83 @@ class Product(Base):
     # none | recipe (ingredients, made to order) | item (finished/resale stock).
     stock_mode: Mapped[str] = mapped_column(String(8), default="none", server_default="none")
     stock_item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"), nullable=True)
+    # P1-1a product card (docs/discovery/catalog.md §2). ``price_cents`` above is
+    # the LEGACY price: used only while a product has no approved base version.
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("product_groups.id"), nullable=True)
+    short_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    kind: Mapped[str] = mapped_column(String(16), default="standard", server_default="standard")
+    hidden_at_till: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
+
+
+class ProductGroup(Base):
+    """Product group tree (P1-1a). Names a branch; carries defaults later."""
+
+    __tablename__ = "product_groups"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("product_groups.id"), nullable=True)
+    name: Mapped[str] = mapped_column(String(100))
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(default=True)
+
+
+class ProductBarcode(Base):
+    __tablename__ = "product_barcodes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    code: Mapped[str] = mapped_column(String(32))
+
+    __table_args__ = (UniqueConstraint("tenant_id", "code", name="uq_barcode_code"),)
+
+
+class PriceList(Base):
+    """An outlet price list; outlets point at it (``Location.price_list_id``)."""
+
+    __tablename__ = "price_lists"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    active: Mapped[bool] = mapped_column(default=True)
+
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_price_list_name"),)
+
+
+class PriceVersion(Base):
+    """One proposed or published price (ADR-0016). Never edited once decided:
+    draft -> approved | rejected | withdrawn. A new price is a new row.
+
+    ``price_list_id`` NULL = the product's base price (all outlets without an
+    override). ``price_cents`` NULL = "not sold" in that price list (only
+    allowed on a list, never on the base). Four eyes: ``approved_by`` must
+    differ from ``created_by`` (catalog.approve_price)."""
+
+    __tablename__ = "price_versions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    price_list_id: Mapped[int | None] = mapped_column(ForeignKey("price_lists.id"), nullable=True)
+    price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # VAT-inclusive
+    valid_from: Mapped[datetime]
+    status: Mapped[str] = mapped_column(String(12), default="draft")
+    reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    __table_args__ = (
+        Index("ix_price_versions_lookup", "tenant_id", "product_id", "price_list_id", "status", "valid_from"),
+    )
 
 
 class DrawerSession(Base):
@@ -165,6 +242,8 @@ class DrawerSession(Base):
     cash_sales_cents: Mapped[int] = mapped_column(BigInteger, default=0)
     sale_count: Mapped[int] = mapped_column(Integer, default=0)
     cash_refunds_cents: Mapped[int] = mapped_column(BigInteger, default=0)
+    cash_in_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    cash_out_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     refund_count: Mapped[int] = mapped_column(Integer, default=0)
     closed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(nullable=True)
@@ -184,6 +263,35 @@ class DrawerSession(Base):
             sqlite_where=text("status = 'open'"),
             postgresql_where=text("status = 'open'"),
         ),
+    )
+
+
+class DrawerCashMovement(Base):
+    """Immutable physical cash custody movement, separate from sales/VAT.
+
+    The row plus drawer running total are inserted/updated atomically. A
+    correction is a new movement, never a destructive edit of this row.
+    """
+    __tablename__ = "drawer_cash_movements"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    register_id: Mapped[int] = mapped_column(ForeignKey("registers.id"), index=True)
+    drawer_session_id: Mapped[int] = mapped_column(ForeignKey("drawer_sessions.id"), index=True)
+    sequence_no: Mapped[int] = mapped_column(Integer)  # monotonic per tenant; same-time moves order correctly
+    direction: Mapped[str] = mapped_column(String(3))  # in | out
+    amount_cents: Mapped[int] = mapped_column(BigInteger)
+    reason_code: Mapped[str] = mapped_column(String(32))
+    reason_text: Mapped[str] = mapped_column(String(300))
+    actor: Mapped[str] = mapped_column(String(64))
+    approval_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_drawer_cash_move_key"),
+        UniqueConstraint("tenant_id", "sequence_no", name="uq_drawer_cash_move_seq"),
     )
 
 
@@ -831,6 +939,11 @@ class Staff(Base):
     display_name: Mapped[str] = mapped_column(String(100))
     active: Mapped[bool] = mapped_column(default=True)
     pin_hash: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # #81 blind index: "<key id>:" + HMAC-SHA256(server pepper, tenant | PIN).
+    # Lets the server find the ONE staff member a PIN belongs to without
+    # trying every Argon2 hash; unique per tenant (the database enforces it).
+    # NULL = legacy PIN set before #81 (or deactivated): PIN-only login cannot find it.
+    pin_index: Mapped[str | None] = mapped_column(String(80), nullable=True)
     failed_pin_attempts: Mapped[int] = mapped_column(Integer, default=0)
     pin_locked_until: Mapped[datetime | None] = mapped_column(nullable=True)
     # Back-office (strong) login: only managers/owners get these.
@@ -843,11 +956,34 @@ class Staff(Base):
     created_at: Mapped[datetime]
 
     roles: Mapped[list["StaffRole"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+    register_grants: Mapped[list["StaffRegisterGrant"]] = relationship(lazy="selectin",
+                                                                       cascade="all, delete-orphan")
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "display_name", name="uq_staff_name"),
         UniqueConstraint("tenant_id", "login", name="uq_staff_login"),
+        UniqueConstraint("tenant_id", "pin_index", name="uq_staff_pin_index"),
     )
+
+
+class StaffRegisterGrant(Base):
+    """#81: the registers (tills) a staff member may work on, set in OFFICE.
+
+    No rows = the staff member works on every register of the locations where
+    they hold a role (pre-#81 behaviour). One or more rows = ONLY those
+    registers. The device decides the register; the grant decides whether
+    this person may log in on it. Checked at login and on every request."""
+
+    __tablename__ = "staff_register_grants"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    staff_id: Mapped[str] = mapped_column(ForeignKey("staff.id"), index=True)
+    register_id: Mapped[int] = mapped_column(ForeignKey("registers.id"))
+    created_by: Mapped[str] = mapped_column(String(36))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (UniqueConstraint("staff_id", "register_id", name="uq_staff_register_grant"),)
 
 
 class StaffRole(Base):
@@ -1072,6 +1208,7 @@ class EdgeSyncState(Base):
 
 
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+               DrawerCashMovement,
                BankTransaction, DeviceJournalEntry)
 
 
