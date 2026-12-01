@@ -45,6 +45,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       body.append(warn);
     }
     if (st.shownPin) body.append(pinOnce());
+    if (st.shownTotp) body.append(totpOnce());
     body.append(createForm(body));
     const list = el('ul', 'recon-list'); list.id = 'staff-list';
     for (const s of st.staff) list.append(row(s, body));
@@ -70,12 +71,14 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const loc = el('select'); loc.id = 'staff-new-location';
     const seen = new Map(st.registers.map((r) => [r.location.id, r.location.name]));
     for (const [id, n] of seen) { const o = el('option', null, n); o.value = String(id); loc.append(o); }
+    // A tenant-wide role (e.g. the manager who approves prices for every outlet).
+    const all = el('option', null, 'Kõik müügikohad'); all.value = 'all'; loc.append(all);
     const msg = el('div'); msg.setAttribute('role', 'status');
     const save = button('Lisa ja genereeri PIN', 'primary-btn', 'staff-new-save', async () => {
       if (!name.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta nimi.')); return; }
       try {
         const { data: created } = await call('/api/v1/admin/staff', { method: 'POST', body: {
-          display_name: name.value.trim(), roles: [{ role: role.value, location_id: Number(loc.value) }] } });
+          display_name: name.value.trim(), roles: [{ role: role.value, location_id: loc.value === 'all' ? null : Number(loc.value) }] } });
         const { data } = await call(`/api/v1/admin/staff/${created.id}/pin/generate`, { method: 'POST' });
         st.shownPin = { name: created.display_name, pin: data.pin };
         announce(`Töötaja ${created.display_name} lisatud`);
@@ -110,10 +113,45 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       st.open = st.open === s.id ? null : s.id; render(body);
     });
     const actions = el('div', 'q-actions'); actions.append(gen, edit);
+    if (s.roles.some((r) => r.role === 'manager' || r.role === 'owner')) {
+      actions.append(button(s.has_back_office_login ? 'Uus kontori parool' : 'Loo kontori sisselogimine',
+        'secondary-btn staff-office-login', null, () => { st.creds = st.creds === s.id ? null : s.id; render(body); }));
+    }
     li.append(actions);
+    if (st.creds === s.id) li.append(credentialsForm(s, body, msg));
     if (st.open === s.id) li.append(grantsEditor(s, body, msg));
     li.append(msg);
     return li;
+  }
+
+  /** A manager's own office login (password + authenticator). Owner only;
+   * the authenticator key is shown once and never stored in clear. */
+  function credentialsForm(s, body, msg) {
+    const box = el('fieldset', 'staff-grants'); box.id = 'staff-creds';
+    box.append(el('legend', null, `Kontori sisselogimine: ${s.display_name}`));
+    const login = el('input'); login.id = 'staff-creds-login'; login.value = s.login || '';
+    const pw = el('input'); pw.id = 'staff-creds-password'; pw.type = 'password'; pw.autocomplete = 'new-password';
+    const save = button('Salvesta', 'primary-btn', 'staff-creds-save', async () => {
+      try {
+        const { data } = await call(`/api/v1/admin/staff/${s.id}/credentials`, { method: 'PUT', body: {
+          login: login.value.trim(), password: pw.value } });
+        pw.value = ''; st.creds = null;
+        st.shownTotp = { name: s.display_name, login: login.value.trim(), secret: data.totp_secret };
+        await render(body);
+      } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+    });
+    box.append(field('Kasutajanimi (väiketähed)', login), field('Parool (vähemalt 12 märki)', pw), save,
+      el('p', 'muted', 'Juht lisab järgmisena näidatava võtme oma autentimisrakendusse. Vanad kontorisessioonid lõpevad.'));
+    return box;
+  }
+
+  function totpOnce() {
+    const b = el('div', 'state-box ok'); b.id = 'staff-totp-once';
+    const key = el('strong', 'pin-once', st.shownTotp.secret.replace(/(.{4})/g, '$1 ').trim()); key.id = 'staff-totp-value';
+    b.append(el('span', null, `${st.shownTotp.name} (kasutajanimi ${st.shownTotp.login}) — autentimisrakenduse võti: `), key,
+      el('p', 'muted', 'Näidatakse ainult üks kord. Rakenduses: Lisa konto → Sisesta võti käsitsi.'),
+      button('Peida', 'secondary-btn', 'staff-totp-hide', () => { st.shownTotp = null; b.remove(); }));
+    return b;
   }
 
   function grantsEditor(s, body, msg) {

@@ -116,6 +116,8 @@ def test_ui_has_no_client_side_money_authority():
         # outlets, tills and till devices (zero-to-sale journey)
         "'/api/v1/admin/enrollment-codes'", "`/api/v1/admin/devices/${d.id}/revoke`",
         "`/api/v1/admin/locations/${o.id}/registers`", "'/api/v1/admin/locations'",
+        # a manager's own office login (owner only; TOTP key shown once)
+        "`/api/v1/admin/staff/${s.id}/credentials`",
     ]), paths
     assert src.count("method: 'POST'") + src.count("method: 'PUT'") == len(writes)
     for money in ("/api/v1/sales/cash'", "/pay-cash`", "/refunds`", "/payments`"):

@@ -12,6 +12,11 @@ body.office-app { display: block; min-height: 100vh; }
 /* The shared design system styles buttons and nav as flex/full width; the office bar overrides that. */
 .office-app [hidden] { display: none !important; }
 .office-bar .secondary-btn { width: auto; flex: 0 0 auto; padding: 8px 16px; }
+/* daily report */
+.report-table { border-collapse: collapse; margin: 8px 0 16px; }
+.report-table th, .report-table td { text-align: left; padding: 6px 12px; border-bottom: 1px solid var(--line, #e3e7ea); }
+.report-table td { font-variant-numeric: tabular-nums; }
+.office-app #staff-totp-once .secondary-btn, .office-app #enroll-code-box .secondary-btn { width: auto; }
 /* #81 staff, PINs and till grants */
 .pin-once { font-size: 2rem; letter-spacing: .2em; margin: 0 8px; font-variant-numeric: tabular-nums; }
 .staff-create { margin: 12px 0; }
