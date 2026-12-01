@@ -19,6 +19,7 @@ if not exist ".axar-local\secret.key" (
 set /p AXAR_POS_SECRET_KEY=<".axar-local\secret.key"
 set AXAR_POS_DATABASE_URL=sqlite:///./.axar-local/axar.db
 set AXAR_POS_INPROCESS_WORKER=1
+set AXAR_POS_SETUP_CODE_FILE=%~dp0.axar-localsetup-code.txt
 set AXAR_POS_DEMO_IDENTITY=
 set AXAR_POS_SEED_DEMO=
 

@@ -33,6 +33,9 @@ class Settings:
     # First-run setup code for /setup/ (only while the database has no
     # company). Unset = the server generates one and prints it at start-up.
     setup_code: str | None = None
+    # Optional file the first-run code is also written to (local installs:
+    # the owner reads it there); deleted once setup succeeds.
+    setup_code_file: str | None = None
     # "dev" (default) or "pilot". The pilot profile refuses to start with
     # anything that is only acceptable on a developer machine (G-SEC-2).
     profile: str = "dev"
@@ -77,6 +80,7 @@ class Settings:
             seed_demo_data=os.environ.get("AXAR_POS_SEED_DEMO") == "1",
             secret_key=os.environ.get("AXAR_POS_SECRET_KEY") or None,
             setup_code=os.environ.get("AXAR_POS_SETUP_CODE") or None,
+            setup_code_file=os.environ.get("AXAR_POS_SETUP_CODE_FILE") or None,
             profile=os.environ.get("AXAR_POS_PROFILE", "dev"),
             inprocess_worker=os.environ.get("AXAR_POS_INPROCESS_WORKER") == "1",
             edge_device_id=os.environ.get("AXAR_POS_EDGE_DEVICE_ID") or None,

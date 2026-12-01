@@ -120,3 +120,16 @@ def test_an_installation_with_a_company_never_offers_setup(clock, database_urls)
 def test_demo_identity_has_no_setup(client):
     assert client.get("/api/v1/setup").json() == {"needed": False, "available": False}
     assert client.post("/api/v1/setup", json=BODY).status_code == 409
+
+
+def test_setup_code_file_for_local_installs_is_removed_after_setup(clock, database_urls, tmp_path):
+    app_url, admin_url = database_urls
+    f = tmp_path / "setup-code.txt"
+    app = create_app(Settings(database_url=app_url, admin_database_url=admin_url, secret_key=TEST_KEY,
+                              setup_code_file=str(f), clock=clock))
+    with TestClient(app) as c:
+        code = f.read_text(encoding="utf-8").strip()
+        assert len(code) == 8
+        assert c.post("/api/v1/setup", json={**BODY, "setup_code": code}).status_code == 201
+        assert not f.exists()
+    app.state.engine.dispose(); app.state.admin_engine.dispose()

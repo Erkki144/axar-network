@@ -554,6 +554,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                           f"{setup_state['code']}")
                 log.warning(banner)
                 print(banner, flush=True)
+                if settings.setup_code_file:
+                    Path(settings.setup_code_file).write_text(setup_state["code"], encoding="utf-8")
     setup_lock = __import__("threading").Lock()
     pepper = auth.pin_pepper(settings.secret_key)  # #81 blind PIN index; None = PIN-only login off
     login_limiter = auth.RateLimiter(limit=20, window_s=300)
@@ -1332,6 +1334,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 register_names=body.register_names, owner_name=body.owner_name, login=body.login,
                 password=body.password, box=box, pepper=pepper, now=settings.clock())
         setup_state["code"] = None  # closed for good
+        if settings.setup_code_file:
+            Path(settings.setup_code_file).unlink(missing_ok=True)
         return {"tenant_id": tenant.id, "company_name": tenant.name, "login": body.login,
                 "totp_secret": secret,
                 "otpauth_uri": auth.provisioning_uri(secret, f"{body.login}@{tenant.id}", "AXAR ONE")}
