@@ -4,6 +4,8 @@
 // installation and only with the one-time setup code printed by the server.
 
 const root = document.getElementById('setup-root');
+const FIELD_ET = { setup_code: 'seadistuskood', company_name: 'ettevõtte nimi', location_name: 'müügikoht',
+  register_names: 'kassad', owner_name: 'omaniku nimi', login: 'kasutajanimi', password: 'parool' };
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -32,7 +34,7 @@ async function call(path, body) {
       : data.error === 'weak_secret' ? 'Parool peab olema vähemalt 12 märki.'
       : data.error === 'setup_closed' ? 'See paigaldus on juba seadistatud. Logi sisse kontorisse.'
       : data.error === 'locked' ? 'Liiga palju katseid. Oota mõni minut.'
-      : Array.isArray(data.detail) ? 'Kontrolli välju: ' + data.detail.map((d) => d.loc?.slice(-1)[0]).join(', ')
+      : Array.isArray(data.detail) ? 'Kontrolli välju: ' + data.detail.map((d) => FIELD_ET[d.loc?.slice(-1)[0]] || d.loc?.slice(-1)[0]).join(', ')
       : data.message || `Viga ${res.status}`;
     throw new Error(msg);
   }
@@ -70,21 +72,42 @@ function showForm() {
   const pw2 = input('setup-password2', { type: 'password', autocomplete: 'new-password' });
   const msg = el('div'); msg.id = 'setup-msg';
   const go = el('button', 'primary-btn', 'Loo ettevõte'); go.type = 'button'; go.id = 'setup-submit';
+  /** Every problem is said in words, next to the button AND shown on screen:
+   * the message is scrolled into view and the wrong field gets the focus. */
+  const fail = (text, input) => {
+    msg.replaceChildren(box('error', text));
+    document.querySelectorAll('[aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid'));
+    if (input) { input.setAttribute('aria-invalid', 'true'); input.focus(); }
+    msg.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
   go.addEventListener('click', async () => {
     msg.replaceChildren();
     const names = tills.value.split(',').map((x) => x.trim()).filter(Boolean);
-    if (pw.value !== pw2.value) { msg.append(box('error', 'Paroolid ei ühti.')); return; }
-    if (!/^[a-z0-9._-]{3,64}$/.test(login.value.trim())) {
-      msg.append(box('error', 'Kasutajanimi: 3–64 väiketähte, numbrit või . _ -')); return;
-    }
-    go.disabled = true;
+    const checks = [
+      [code.value.trim().length >= 4, 'Sisesta seadistuskood (näed seda AXAR ONE mustas aknas).', code],
+      [company.value.trim().length >= 2, 'Sisesta ettevõtte nimi (vähemalt 2 märki).', company],
+      [loc.value.trim().length >= 2, 'Sisesta müügikoha nimi (vähemalt 2 märki).', loc],
+      [names.length >= 1, 'Sisesta vähemalt üks kassa, näiteks „Kassa 1“.', tills],
+      [owner.value.trim().length >= 2, 'Sisesta omaniku nimi (vähemalt 2 märki).', owner],
+      [/^[a-z0-9._-]{3,64}$/.test(login.value.trim()),
+        'Kasutajanimi: 3–64 märki, ainult väiketähed (ilma täpitähtedeta), numbrid või . _ -', login],
+      [pw.value.length >= 12, `Parool peab olema vähemalt 12 märki (praegu ${pw.value.length}).`, pw],
+      [pw.value === pw2.value, 'Paroolid ei ühti.', pw2],
+    ];
+    const bad = checks.find(([ok]) => !ok);
+    if (bad) { fail(bad[1], bad[2]); return; }
+    go.disabled = true; go.textContent = 'Loon ettevõtet…';
     try {
       const r = await call('/api/v1/setup', { setup_code: code.value.trim(), company_name: company.value.trim(),
-        location_name: loc.value.trim(), register_names: names.length ? names : ['Kassa 1'],
+        location_name: loc.value.trim(), register_names: names,
         owner_name: owner.value.trim(), login: login.value.trim(), password: pw.value });
       pw.value = ''; pw2.value = '';
       showDone(r);
-    } catch (e) { msg.append(box('error', e.message)); go.disabled = false; }
+      window.scrollTo(0, 0);
+    } catch (e) {
+      go.disabled = false; go.textContent = 'Loo ettevõte';
+      fail(e.message, /kood/i.test(e.message) ? code : null);
+    }
   });
   const form = el('div', 'office-login');
   form.append(
@@ -98,7 +121,7 @@ function showForm() {
     field('Omaniku kasutajanimi kontoris', login, 'Väiketähed, näiteks „mari“.'),
     field('Parool (vähemalt 12 märki)', pw),
     field('Parool uuesti', pw2),
-    go, msg);
+    msg, go);
   root.replaceChildren(form);
   code.focus();
 }

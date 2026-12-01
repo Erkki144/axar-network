@@ -85,6 +85,11 @@ def test_empty_server_to_closed_day_through_the_screens_only(browser, empty_serv
     office.goto(base + "/")
     expect(office.locator("h1")).to_have_text("Esmane seadistus")
     shot(office, "01-setup")
+    # A mistake is said in words, visibly, at the wrong field (owner saw "nothing happens").
+    office.click("#setup-submit")                                       # nothing filled in yet
+    expect(office.locator("#setup-msg")).to_contain_text("seadistuskood")
+    expect(office.locator("#setup-msg")).to_be_in_viewport()
+    expect(office.locator("#setup-code")).to_be_focused()
     office.fill("#setup-code", CODE)
     office.fill("#setup-company", "Mari Kohvik OÜ")
     office.fill("#setup-location", "Kesklinna kohvik")

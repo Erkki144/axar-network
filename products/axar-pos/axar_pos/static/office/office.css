@@ -27,3 +27,5 @@ body.office-app { display: block; min-height: 100vh; }
 .office-app .q-actions .secondary-btn { width: auto; }
 .office-app #staff-pin-once .secondary-btn { width: auto; }
 .till-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .office-app .till-row .secondary-btn, .office-app .q-actions .till-add { width: auto; } .outlet-card { margin-bottom: 12px; }
+/* invalid field */
+.office-app [aria-invalid="true"] { border-color: #c0392b !important; box-shadow: 0 0 0 2px rgba(192,57,43,.25); }
