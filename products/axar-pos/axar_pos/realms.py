@@ -65,6 +65,7 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/events/stream": READ,
     # --- sign-in plumbing
     "/api/v1/auth/config": AUTH,
+    "/api/v1/setup": AUTH,          # first run only; closed once a company exists
     "/api/v1/auth/devices/enroll": AUTH,
     "/api/v1/auth/device": AUTH,
     "/api/v1/auth/pin-login": AUTH,
