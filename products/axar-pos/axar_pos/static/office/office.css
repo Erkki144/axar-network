@@ -21,3 +21,4 @@ body.office-app { display: block; min-height: 100vh; }
 .office-app .staff-grant input { width: auto; }
 .office-app .q-actions .secondary-btn { width: auto; }
 .office-app #staff-pin-once .secondary-btn { width: auto; }
+.till-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .office-app .till-row .secondary-btn, .office-app .q-actions .till-add { width: auto; } .outlet-card { margin-bottom: 12px; }

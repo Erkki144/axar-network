@@ -40,6 +40,7 @@ class NoCacheStatic(StaticFiles):
 
 from . import __version__, auth, catalog, events, realms, inventory, offline, orders, payments, reconcile, services, sync
 from . import setup as first_run
+from . import outlets
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .models import DrawerCashMovement, DrawerSession, Refund, Register, Sale, Tenant
@@ -306,6 +307,10 @@ class SetupIn(Strict):
     owner_name: Annotated[str, Field(min_length=2, max_length=100)]
     login: Annotated[str, Field(min_length=3, max_length=64, pattern=r"^[a-z0-9._-]+$")]
     password: Annotated[str, Field(min_length=12, max_length=200)]
+
+
+class NameIn(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=100)]
 
 
 class PinIn(Strict):
@@ -1472,6 +1477,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                  "location": {"id": r.location.id, "code": r.location.code, "name": r.location.name}}
                 for r in services.list_registers(s, who.tenant_id)
                 if "owner" in who.roles or None in who.location_ids or r.location_id in who.location_ids]
+
+    @app.get("/api/v1/admin/locations")
+    def admin_locations(who: Who, s: Db):
+        """Outlets with their tills (office: where things are sold)."""
+        return outlets.list_outlets(s, who)
+
+    @app.post("/api/v1/admin/locations", status_code=201)
+    def admin_create_location(body: NameIn, who: Who, s: Db):
+        loc = outlets.create_outlet(s, who, body.name, settings.clock())
+        return {"id": loc.id, "code": loc.code, "name": loc.name, "registers": []}
+
+    @app.post("/api/v1/admin/locations/{location_id}/registers", status_code=201)
+    def admin_create_register(location_id: int, body: NameIn, who: Who, s: Db):
+        reg = outlets.create_register(s, who, location_id, body.name, settings.clock())
+        return {"id": reg.id, "code": reg.code, "name": reg.name, "location_id": reg.location_id}
 
     @app.post("/api/v1/admin/devices/{device_id}/revoke")
     def admin_revoke(device_id: str, who: Who, s: Db):

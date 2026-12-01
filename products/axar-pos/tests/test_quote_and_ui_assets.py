@@ -113,6 +113,9 @@ def test_ui_has_no_client_side_money_authority():
         # staff, PINs and till grants (#81): the server generates the PIN; grants are office-only
         "'/api/v1/admin/staff'", "`/api/v1/admin/staff/${created.id}/pin/generate`",
         "`/api/v1/admin/staff/${s.id}/pin/generate`", "`/api/v1/admin/staff/${s.id}/registers`",
+        # outlets, tills and till devices (zero-to-sale journey)
+        "'/api/v1/admin/enrollment-codes'", "`/api/v1/admin/devices/${d.id}/revoke`",
+        "`/api/v1/admin/locations/${o.id}/registers`", "'/api/v1/admin/locations'",
     ]), paths
     assert src.count("method: 'POST'") + src.count("method: 'PUT'") == len(writes)
     for money in ("/api/v1/sales/cash'", "/pay-cash`", "/refunds`", "/payments`"):
