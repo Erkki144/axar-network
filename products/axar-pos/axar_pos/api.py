@@ -300,7 +300,7 @@ class PinIn(Strict):
 
 
 class RegisterGrantsIn(Strict):
-    """#81: the tills this person may work on; [] = all at their role locations."""
+    """#81: the tills this person may work on, explicitly; [] = no till at all (never "all")."""
     register_ids: Annotated[list[Annotated[int, Field(strict=True, ge=1)]], Field(max_length=200)]
 
 
@@ -1283,6 +1283,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         loc = s.get(auth.Location, d.location_id)
         return {"device": device_out(d), "tenant_name": tenant.name, "location_name": loc.name,
                 "register_name": reg.name if reg else None, "pin_only": pepper is not None,
+                # #81 fail-closed: an unbound device, or one bound to an inactive or
+                # foreign register, cannot sell; the till says so before any PIN.
+                "register_ready": bool(reg and reg.active and reg.location_id == d.location_id),
                 # #81: with the PIN index on, the till gets NO names at all: the
                 # cashier and the approving manager both type only their PIN.
                 # The list remains only for a server without AXAR_POS_SECRET_KEY.

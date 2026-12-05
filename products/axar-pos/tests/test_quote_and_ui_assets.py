@@ -113,6 +113,7 @@ def test_ui_has_no_client_side_money_authority():
         # staff, PINs and till grants (#81): the server generates the PIN; grants are office-only
         "'/api/v1/admin/staff'", "`/api/v1/admin/staff/${created.id}/pin/generate`",
         "`/api/v1/admin/staff/${s.id}/pin/generate`", "`/api/v1/admin/staff/${s.id}/registers`",
+        "`/api/v1/admin/staff/${created.id}/registers`",  # #81: explicit grants for a new person
     ]), paths
     assert src.count("method: 'POST'") + src.count("method: 'PUT'") == len(writes)
     for money in ("/api/v1/sales/cash'", "/pay-cash`", "/refunds`", "/payments`"):
