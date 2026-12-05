@@ -55,6 +55,11 @@ def auth_server(tmp_path):
                        json={"display_name": name, "pin": pin, "roles": [{"role": role}]})
         assert r.status_code == 201, r.text
         staff[name] = r.json()["id"]
+        # #81 explicit grants: the office decides which tills each person may use.
+        regs = [x["id"] for x in httpx.get(f"{srv.base}/api/v1/admin/registers", headers=h).json()]
+        g = httpx.put(f"{srv.base}/api/v1/admin/staff/{staff[name]}/registers", headers=h,
+                      json={"register_ids": regs})
+        assert g.status_code == 200, g.text
 
     def code():
         # Owner back office would show this; here via API. Location/register of the demo seed.
@@ -140,10 +145,14 @@ def test_device_without_register_never_guesses_a_register(browser, auth_server):
         page.fill("#enroll-code", code)
         page.click("#enroll-submit")
         expect(page.locator("#auth-title")).to_have_text("Sisselogimine")
-        login(page, "Kati", "4829")
-        expect(page.locator("#view-root")).to_contain_text(
-            "Kassa ei ole sellele seadmele õigesti määratud"
-        )
+        # #81 fail-closed: told before any PIN, and no PIN entry at all.
+        expect(page.locator("#device-not-ready")).to_contain_text("Kassa ei ole sellele seadmele õigesti määratud")
+        expect(page.locator("#pin-input")).to_have_count(0)
+        # Even a direct API call with a valid PIN gets no session on this device.
+        token = page.evaluate("localStorage.getItem('axar.one.device.v1')")
+        r = httpx.post(f"{auth_server.base}/api/v1/auth/pin-login", json={"pin": "4829"},
+                       headers={"X-Device-Token": token})
+        assert r.status_code == 401
         expect(page.locator("#register-select")).to_have_count(0)
         expect(page.locator("#product-grid .product")).to_have_count(0)
     finally:
@@ -362,7 +371,7 @@ def test_office_generates_a_pin_and_limits_tills_and_the_till_obeys(till, auth_s
     _office_login(office, auth_server)
     kati = office.locator("#staff-list li", has_text="Kati")
     expect(kati.locator(".staff-info")).to_contain_text("PIN korras")
-    expect(kati.locator(".staff-info")).to_contain_text("kõik oma asukoha kassad")
+    expect(kati.locator(".staff-info")).to_contain_text("Kassad: Kassa 1, Kassa 2")  # explicit, never "all"
     expect(office.locator("#staff-legacy-warning")).to_have_count(0)
 
     # New person: no PIN typed by the manager; the server picks a unique one.
@@ -376,6 +385,8 @@ def test_office_generates_a_pin_and_limits_tills_and_the_till_obeys(till, auth_s
     assert pin.isdigit() and len(pin) == 6
     office.click("#staff-pin-hide")
     expect(office.locator("#staff-pin-value")).to_have_count(0)
+    # The new person got explicit grants for the chosen location's tills.
+    expect(office.locator("#staff-list li", has_text="Liis").locator(".staff-info")).to_contain_text("Kassa 1")
 
     # Kati may no longer work on Kassa 1.
     kati.locator(".staff-edit-grants").click()

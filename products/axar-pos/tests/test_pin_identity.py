@@ -52,9 +52,10 @@ def test_client_cannot_name_the_register_or_override_identity(shop):
     for extra in ({"register_id": other_reg}, {"tenant_id": "t-b"}, {"role": "owner"}):
         r = w.c.post(PIN_ONLY, json={"pin": "4829", **extra}, headers={"X-Device-Token": shop["dev"]})
         assert r.status_code == 422, (extra, r.text)
-    # A staff_id that does not own the PIN is refused (the PIN decides, not the client).
-    r = w.c.post(PIN_ONLY, json={"pin": "4829", "staff_id": shop["manager"]}, headers={"X-Device-Token": shop["dev"]})
-    assert r.status_code == 401
+    # Any client-named staff_id is refused before the PIN is even checked (the PIN decides).
+    for who in (shop["manager"], shop["cashier"]):
+        r = w.c.post(PIN_ONLY, json={"pin": "4829", "staff_id": who}, headers={"X-Device-Token": shop["dev"]})
+        assert r.status_code == 403 and r.json()["error"] == "pin_only_mode"
     # No device token: no login at all.
     assert w.c.post(PIN_ONLY, json={"pin": "4829"}).status_code in (401, 403)
 
@@ -142,6 +143,8 @@ def test_server_generated_pin_is_unique_and_shown_once(shop):
     assert r.status_code == 200, r.text
     pin = r.json()["pin"]
     assert pin.isdigit() and len(pin) == 6
+    assert pin_only(w, shop["dev"], pin).status_code == 401            # no till granted yet (explicit)
+    assert adm.put(f"/api/v1/admin/staff/{st}/registers", {"register_ids": [shop["reg"]]}).status_code == 200
     r = pin_only(w, shop["dev"], pin)
     assert r.status_code == 200
     staff = {x["id"]: x for x in adm.get("/api/v1/admin/staff").json()}
@@ -172,9 +175,11 @@ def test_register_grant_is_checked_at_login_and_on_every_request(shop):
     r = pin_only(w, dev2, "4829")
     assert r.status_code == 200
     assert Client(w.c, r.json()["token"], dev2).get("/api/v1/auth/me").json()["register_id"] == r2
-    # Empty list = every register at the role location again.
+    # Empty list = NO till (never "all"): the R2 session ends too.
+    till2 = Client(w.c, r.json()["token"], dev2)
     assert adm.put(f"/api/v1/admin/staff/{shop['cashier']}/registers", {"register_ids": []}).status_code == 200
-    assert pin_only(w, shop["dev"], "4829").status_code == 200
+    assert till2.get("/api/v1/auth/me").status_code == 401
+    assert pin_only(w, shop["dev"], "4829").status_code == 401 and pin_only(w, dev2, "4829").status_code == 401
 
 
 def test_grant_needs_a_role_there_and_stays_in_the_tenant(shop):
@@ -204,8 +209,11 @@ def test_role_removal_or_deactivation_ends_the_open_session_and_frees_the_pin(sh
 # ----------------------------------------------------- legacy migration
 
 
-def test_legacy_pin_gets_its_index_on_the_first_name_grid_login(shop):
-    w = shop["w"]
+def test_legacy_pin_cannot_bypass_pin_only_mode_and_gets_a_new_pin_in_office(shop):
+    """AION 05.12: the pre-#81 name-grid path (client-named staff_id) is closed
+    whenever PIN identity is configured, also for a legacy PIN without an
+    index. The office flags such people and issues a new PIN."""
+    w, adm = shop["w"], shop["adm"]
     with w.app.state.session_factory() as s:
         from axar_pos.db import bind_tenant
 
@@ -213,16 +221,15 @@ def test_legacy_pin_gets_its_index_on_the_first_name_grid_login(shop):
         st = s.get(Staff, shop["manager"])
         st.pin_index = None  # as before migration 0011
         s.commit()
-    assert pin_only(w, shop["dev"], "7351").status_code == 401  # not findable yet
-    staff = {x["id"]: x for x in shop["adm"].get("/api/v1/admin/staff").json()}
-    assert staff[shop["manager"]]["pin_indexed"] is False  # the office sees who still needs it
+    assert pin_only(w, shop["dev"], "7351").status_code == 401  # not findable
+    staff = {x["id"]: x for x in adm.get("/api/v1/admin/staff").json()}
+    assert staff[shop["manager"]]["pin_indexed"] is False  # the office sees who needs a new PIN
+    before = session_count(w)
     r = w.c.post(PIN_ONLY, json={"staff_id": shop["manager"], "pin": "7351"}, headers={"X-Device-Token": shop["dev"]})
-    assert r.status_code == 200
-    assert pin_only(w, shop["dev"], "7351").status_code == 200
-    with w.app.state.session_factory() as s:
-        assert s.scalar(select(func.count()).select_from(AuthEvent).where(
-            AuthEvent.event == "pin_index.backfill", AuthEvent.outcome == "ok")) == 1
-
+    assert r.status_code == 403 and r.json()["error"] == "pin_only_mode"
+    assert session_count(w) == before                          # no session, no backfill
+    new = adm.post(f"/api/v1/admin/staff/{shop['manager']}/pin/generate").json()["pin"]
+    assert pin_only(w, shop["dev"], new).status_code == 200
 
 def test_step_up_approval_and_money_still_work_after_pin_only_login(shop):
     """Manager step-up for refunds / cash-out is unchanged (owner: keep it)."""
@@ -298,3 +305,77 @@ def test_manager_step_up_by_pin_alone_and_it_is_no_pin_oracle(shop):
 
         bind_tenant(s, "t-a")
         assert s.scalar(select(Refund.approved_by)) == shop["manager"]
+
+
+
+# ------------------------------------------------ AION 05.12: fail-closed grants
+
+
+def test_no_grants_means_no_till_even_with_a_role_there(shop):
+    w, adm = shop["w"], shop["adm"]
+    sid = w.staff(adm, "Ilma kassata", [("cashier", shop["loc"])], "5173", grant=False)
+    assert pin_only(w, shop["dev"], "5173").status_code == 401
+    staff = {x["id"]: x for x in adm.get("/api/v1/admin/staff").json()}
+    assert staff[sid]["register_ids"] == []
+
+
+def test_last_grant_removed_revokes_the_open_session_on_its_next_request(shop):
+    w, adm, till = shop["w"], shop["adm"], shop["till"]
+    assert till.get("/api/v1/auth/me").status_code == 200
+    assert adm.put(f"/api/v1/admin/staff/{shop['cashier']}/registers", {"register_ids": []}).status_code == 200
+    r = till.post("/api/v1/drawer/open", {"register_id": shop["reg"], "opening_float_cents": 0})
+    assert r.status_code == 401
+    with w.app.state.session_factory() as s:
+        assert s.scalar(select(func.count()).select_from(AuthEvent).where(
+            AuthEvent.event == "session.revoked", AuthEvent.outcome == "grant")) == 1
+
+
+def test_unbound_device_sells_nothing(shop):
+    w, adm = shop["w"], shop["adm"]
+    unbound = w.device(adm, reg=None, name="Sidumata")
+    assert pin_only(w, unbound, "4829").status_code == 401
+
+
+def test_new_register_is_not_granted_implicitly(shop):
+    w, adm = shop["w"], shop["adm"]
+    from axar_pos.models import Register
+
+    with w.app.state.session_factory() as s:
+        from axar_pos.db import bind_tenant
+
+        bind_tenant(s, "t-a")
+        s.add(Register(tenant_id="t-a", location_id=shop["loc"], code="L1R9", name="Uus kassa"))
+        s.commit()
+    w.ids[("t-a", "L1", "R9")] = next(x["id"] for x in adm.get("/api/v1/admin/registers").json()
+                                      if x["code"] == "L1R9")
+    dev9 = w.device(adm, reg="R9", name="Uus")
+    assert pin_only(w, dev9, "4829").status_code == 401        # same location, role there, no grant
+    assert adm.put(f"/api/v1/admin/staff/{shop['cashier']}/registers",
+                   {"register_ids": [shop["reg"], w.ids[("t-a", "L1", "R9")]]}).status_code == 200
+    assert pin_only(w, dev9, "4829").status_code == 200
+
+
+def test_inactive_register_refuses_login_open_sessions_and_new_grants(shop):
+    w, adm, till = shop["w"], shop["adm"], shop["till"]
+    from axar_pos.models import Register
+
+    with w.app.state.session_factory() as s:
+        from axar_pos.db import bind_tenant
+
+        bind_tenant(s, "t-a")
+        s.get(Register, shop["reg"]).active = False
+        s.commit()
+    assert till.get("/api/v1/auth/me").status_code == 401           # open session ends
+    assert pin_only(w, shop["dev"], "4829").status_code == 401
+    r = adm.put(f"/api/v1/admin/staff/{shop['manager']}/registers", {"register_ids": [shop["reg"]]})
+    assert r.status_code == 422 and r.json()["error"] == "invalid_grant"
+
+
+def test_grant_for_another_location_or_tenant_never_opens_this_till(shop):
+    w, adm = shop["w"], shop["adm"]
+    # A person granted only on L1 cannot use an L2 device, and another tenant's PIN finds nobody here.
+    dev_l2 = w.device(adm, loc="L2", reg="R1", name="L2 kassa")
+    assert pin_only(w, dev_l2, "4829").status_code == 401
+    adm_b = w.admin("t-b")
+    w.staff(adm_b, "B", [("cashier", w.ids[("t-b", "L1")])], "6391")
+    assert pin_only(w, shop["dev"], "6391").status_code == 401

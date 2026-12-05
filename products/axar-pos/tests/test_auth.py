@@ -83,11 +83,21 @@ class World:
         assert r.status_code == 200, r.text
         return Client(self.c, r.json()["token"])
 
-    def staff(self, adm, name, roles, pin):
+    def staff(self, adm, name, roles, pin, grant=True):
+        """Create a person like the office does: roles, PIN and (#81, explicit)
+        the tills they may work on: here every active register at their role
+        locations. grant=False leaves them without any till."""
         r = adm.post("/api/v1/admin/staff", {"display_name": name, "pin": pin,
                                              "roles": [{"role": ro, "location_id": loc} for ro, loc in roles]})
         assert r.status_code == 201, r.text
-        return r.json()["id"]
+        sid = r.json()["id"]
+        if grant:
+            locs = {loc for _, loc in roles}
+            regs = [x["id"] for x in adm.get("/api/v1/admin/registers").json()
+                    if None in locs or x["location"]["id"] in locs]
+            g = adm.put(f"/api/v1/admin/staff/{sid}/registers", {"register_ids": regs})
+            assert g.status_code == 200, g.text
+        return sid
 
     def device(self, adm, tenant="t-a", loc="L1", reg="R1", name="Kassa"):
         body = {"location_id": self.ids[(tenant, loc)], "device_name": name,
@@ -99,8 +109,8 @@ class World:
         return r.json()["device_token"]
 
     def till(self, device_token, staff_id, pin):
-        r = self.c.post("/api/v1/auth/pin-login", json={"staff_id": staff_id, "pin": pin},
-                        headers={"X-Device-Token": device_token})
+        # #81: PIN only; the server finds the person (staff_id is kept for readability).
+        r = self.c.post("/api/v1/auth/pin-login", json={"pin": pin}, headers={"X-Device-Token": device_token})
         assert r.status_code == 200, r.text
         return Client(self.c, r.json()["token"], device_token)
 
@@ -241,7 +251,7 @@ def test_device_token_is_stored_hashed(shop):
 
 def test_correct_pin_from_unenrolled_or_foreign_device_is_rejected(shop, world):
     c = world.c
-    body = {"staff_id": shop["cashier"], "pin": "4829"}
+    body = {"pin": "4829"}
     assert c.post("/api/v1/auth/pin-login", json=body).status_code == 401
     assert c.post("/api/v1/auth/pin-login", json=body, headers={"X-Device-Token": "forged"}).status_code == 401
     adm_b = world.admin("t-b")
@@ -251,7 +261,7 @@ def test_correct_pin_from_unenrolled_or_foreign_device_is_rejected(shop, world):
 
 def test_pin_works_only_at_staff_location(shop, world):
     dev_l2 = world.device(shop["adm"], loc="L2")
-    r = world.c.post("/api/v1/auth/pin-login", json={"staff_id": shop["cashier"], "pin": "4829"},
+    r = world.c.post("/api/v1/auth/pin-login", json={"pin": "4829"},
                      headers={"X-Device-Token": dev_l2})
     assert r.status_code == 401
     staff = world.c.get("/api/v1/auth/device", headers={"X-Device-Token": dev_l2}).json()["staff"]
@@ -261,13 +271,13 @@ def test_pin_works_only_at_staff_location(shop, world):
 def test_pin_brute_force_locks_staff_and_device(shop, world):
     c, dev = world.c, shop["dev"]
     for _ in range(auth.LOCK_AFTER):
-        r = c.post("/api/v1/auth/pin-login", json={"staff_id": shop["cashier"], "pin": "0000"},
+        r = c.post("/api/v1/auth/pin-login", json={"pin": "0000"},
                    headers={"X-Device-Token": dev})
         assert r.status_code == 401
-    r = c.post("/api/v1/auth/pin-login", json={"staff_id": shop["cashier"], "pin": "4829"},
+    r = c.post("/api/v1/auth/pin-login", json={"pin": "4829"},
                headers={"X-Device-Token": dev})
     assert r.status_code == 429                                   # locked even with the right PIN
-    r = c.post("/api/v1/auth/pin-login", json={"staff_id": shop["manager"], "pin": "7351"},
+    r = c.post("/api/v1/auth/pin-login", json={"pin": "7351"},
                headers={"X-Device-Token": dev})
     assert r.status_code == 429                                   # the device is locked too
     world.clock.at += timedelta(seconds=31)
@@ -538,7 +548,7 @@ def test_cashier_closes_without_approval_when_count_matches(shop):
 
 
 def test_auth_events_are_recorded_and_append_only(shop, world):
-    world.c.post("/api/v1/auth/pin-login", json={"staff_id": shop["cashier"], "pin": "0000"},
+    world.c.post("/api/v1/auth/pin-login", json={"pin": "0000"},
                  headers={"X-Device-Token": shop["dev"]})
     events = shop["adm"].get("/api/v1/admin/auth-events").json()
     kinds = {(e["event"], e["outcome"]) for e in events}
@@ -591,14 +601,15 @@ def test_rls_hides_other_tenants_staff_on_postgres(shop, world):
 
 def test_concurrent_wrong_pins_are_all_counted(shop, world):
     """No lost updates: N parallel wrong PINs must count N failures on the
-    device and on the staff member (real race on PostgreSQL)."""
+    device (real race on PostgreSQL). #81 PIN-only: a wrong PIN names nobody,
+    so the device carries the lockout; no staff member's counter moves."""
     from concurrent.futures import ThreadPoolExecutor
 
     from axar_pos.models import Device
 
     n = 12
     world.clock.at = world.clock.at  # frozen clock: all attempts in the same window
-    body = {"staff_id": shop["cashier"], "pin": "0000"}
+    body = {"pin": "0000"}
 
     def attempt(_):
         return world.c.post("/api/v1/auth/pin-login", json=body, headers={"X-Device-Token": shop["dev"]}).status_code
@@ -610,9 +621,9 @@ def test_concurrent_wrong_pins_are_all_counted(shop, world):
         st = s.get(Staff, shop["cashier"])
         dev = s.scalar(select(Device).where(Device.token_hash == auth.token_hash(shop["dev"])))
     failed = codes.count(401)
-    assert st.failed_pin_attempts == failed and dev.failed_pin_attempts == failed, (codes, st.failed_pin_attempts,
-                                                                                     dev.failed_pin_attempts)
-    assert st.pin_locked_until is not None and dev.pin_locked_until is not None
+    assert st.failed_pin_attempts == 0 and dev.failed_pin_attempts == failed, (codes, st.failed_pin_attempts,
+                                                                                dev.failed_pin_attempts)
+    assert dev.pin_locked_until is not None
     # Parallel guesses cannot all slip past the lockout check: exactly
     # LOCK_AFTER are evaluated, the rest are refused as locked.
     assert failed == auth.LOCK_AFTER and codes.count(429) == n - auth.LOCK_AFTER, codes
@@ -774,7 +785,7 @@ def test_owner_changes_a_staff_pin_old_pin_stops_and_new_pin_works(shop, world):
     adm, dev = shop["adm"], shop["dev"]
     r = adm.put(f"/api/v1/admin/staff/{shop['cashier']}/pin", {"pin": "6157"})
     assert r.status_code == 204, r.text
-    old = world.c.post("/api/v1/auth/pin-login", json={"staff_id": shop["cashier"], "pin": "4829"},
+    old = world.c.post("/api/v1/auth/pin-login", json={"pin": "4829"},
                        headers={"X-Device-Token": dev})
     assert old.status_code == 401
     assert world.till(dev, shop["cashier"], "6157").get("/api/v1/auth/me").status_code == 200
