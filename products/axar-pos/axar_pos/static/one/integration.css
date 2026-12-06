@@ -128,3 +128,6 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .trace-list{margin:4px 0;padding-left:18px;display:grid;gap:4px}
 .q-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .q-actions input{flex:1 1 220px;min-height:44px}
+
+/* A field the user must fix (recipe quantities etc.) */
+.inv-line input.invalid,.inv-line select.invalid{border-color:#b42318;box-shadow:0 0 0 2px #fdecec}
