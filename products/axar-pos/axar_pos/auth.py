@@ -376,6 +376,8 @@ def _new_session(s: Session, *, staff: Staff, device: Device | None, kind: str, 
                        staff_id=staff.id, device_id=device.id if device else None, kind=kind, mfa=mfa,
                        created_at=now, last_seen_at=now, expires_at=now + absolute)
     s.add(sess)
+    if device is not None:
+        device.last_seen_at = now  # office "last used" (button audit G4): a login counts
     return sess, raw
 
 
@@ -477,7 +479,7 @@ def enroll_device(s: Session, *, code: str, ip: str | None, now: datetime) -> tu
     raw = token()
     dev = Device(id=str(uuid.uuid4()), tenant_id=ec.tenant_id, location_id=ec.location_id,
                  register_id=ec.register_id, name=ec.device_name, token_hash=token_hash(raw),
-                 enrolled_by=ec.created_by, created_at=now)
+                 enrolled_by=ec.created_by, created_at=now, last_seen_at=now)
     # Single use under concurrency: conditional UPDATE claims the code.
     res = s.execute(update(EnrollmentCode).where(EnrollmentCode.id == ec.id, EnrollmentCode.used_at.is_(None))
                     .values(used_at=now, device_id=dev.id).execution_options(synchronize_session=False))
