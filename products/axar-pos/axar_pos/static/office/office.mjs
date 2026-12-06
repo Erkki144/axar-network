@@ -41,7 +41,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   async function render(container) {
     root = container; root.replaceChildren();
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    for (const [k, label] of [['recon', 'Kooskõla'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'], ['devices', 'Seadmed'], ['shifts', 'Vahetused'], ['settings', 'Kassa seaded'], ['quarantine', 'Võrguühenduseta kirjed']]) {
+    for (const [k, label] of [['recon', 'Kooskõla'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'], ['devices', 'Seadmed'], ['shifts', 'Vahetused'], ['log', 'Tegevuste logi'], ['settings', 'Kassa seaded'], ['quarantine', 'Võrguühenduseta kirjed']]) {
       const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => { st.tab = k; render(root); });
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k));
       tabs.append(b);
@@ -54,6 +54,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'staff') await staffUi.render(body);
     else if (st.tab === 'devices') await devicesUi.render(body);
     else if (st.tab === 'shifts') await renderShifts(body);
+    else if (st.tab === 'log') await renderLog(body);
     else if (st.tab === 'settings') await renderSettings(body);
     else await renderQuarantine(body);
   }
@@ -210,6 +211,50 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       if (data.note) box.append(el('p', 'muted', `Sulgemise märkus: ${data.note}`));
     } catch (e) { box.append(stateBox('error', errText(e))); }
     return box;
+  }
+
+  // ------------------------------------------------------- activity log (G5)
+  // Every login, approval, PIN / till-grant change, device and settings change
+  // is stored append-only on the server; here it is readable afterwards.
+
+  const EVENT_ET = {
+    'bootstrap.owner': 'Omanik loodud', 'login.password': 'Kontori sisselogimine', 'login.pin': 'Kassa PIN-sisselogimine',
+    logout: 'Väljalogimine', 'session.revoked': 'Sessioon lõpetatud', 'device.enroll': 'Seade seotud',
+    'device.revoke': 'Seade tühistatud', 'enroll_code.create': 'Sidumiskood loodud', 'staff.create': 'Töötaja lisatud',
+    'staff.pin_set': 'PIN muudetud', 'staff.registers_set': 'Kassaõigused muudetud', 'staff.credentials_set': 'Kontori ligipääs antud',
+    'staff.deactivate': 'Töötaja deaktiveeritud', 'pos_settings.changed': 'Kassa seaded muudetud',
+    'receipt_series.changed': 'Tšekiseeria muudetud', 'card.late_approval': 'Kaardimakse hiline kinnitus',
+    'card.provider_mismatch': 'Kaardimakse lahknevus', 'sync.conflict': 'Võrguühenduseta kirje konflikt',
+    'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
+  };
+  const APPROVAL_ET = { refund: 'tagastus', drawer_close: 'kassa sulgemine vahega', drawer_cash_out: 'sularaha väljamakse' };
+  const OUTCOME_ET = { ok: 'korras', fail: 'ebaõnnestus', locked: 'lukustatud', denied: 'keelatud', refused: 'tagasi lükatud',
+    grant: 'õigus eemaldatud', conflict: 'konflikt' };
+  const eventEt = (e) => (e.startsWith('approval.') ? `Juhi kinnitus: ${APPROVAL_ET[e.slice(9)] || e.slice(9)}` : EVENT_ET[e] || e);
+  const stamp = (iso) => new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'medium' });
+
+  async function renderLog(body) {
+    const only = el('input'); only.type = 'checkbox'; only.id = 'log-problems'; only.checked = !!st.logProblems;
+    only.addEventListener('change', () => { st.logProblems = only.checked; renderLog(body); });
+    const lab = el('label', 'staff-grant'); lab.append(only, el('span', null, 'Ainult probleemid (ebaõnnestunud, keelatud, lukustatud)'));
+    body.replaceChildren(el('div', 'section-label', 'Tegevuste logi'),
+      el('p', 'muted', 'Sisselogimised, juhi kinnitused, PIN-i ja kassaõiguste muutused, seadmed ja seadete muudatused. ' +
+        'Logi täieneb ainult juurde; seda ei saa muuta ega kustutada. Viimased 200 kirjet.'), lab);
+    let rows;
+    try { ({ data: rows } = await call(`/api/v1/admin/auth-events?limit=200${st.logProblems ? '&problems_only=true' : ''}`)); }
+    catch (e) { body.append(stateBox('error', errText(e))); return; }
+    if (!rows.length) { body.append(stateBox('ok', 'Kirjeid pole.')); return; }
+    const list = el('ul', 'recon-list'); list.id = 'log-list';
+    for (const r of rows) {
+      const li = el('li', `recon-row ${r.outcome === 'ok' ? 'ok' : 'fail'}`); li.dataset.event = r.event;
+      const top = el('div', 'recon-top');
+      top.append(el('strong', null, eventEt(r.event)), el('small', null, `${stamp(r.at)} · ${OUTCOME_ET[r.outcome] || r.outcome}`));
+      const who = [r.staff_name && `kes: ${r.staff_name}`, r.device_name && `seade: ${r.device_name}`, r.detail_text]
+        .filter(Boolean).join(' · ');
+      li.append(top, el('p', 'muted log-info', who || '—'));
+      list.append(li);
+    }
+    body.append(list);
   }
 
   // ---------------------------------------------------------------- settings

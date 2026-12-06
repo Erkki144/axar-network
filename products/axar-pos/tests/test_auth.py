@@ -830,3 +830,24 @@ def test_office_shift_history_is_location_scoped_and_shows_movements(shop, world
     assert [(m["direction"], m["amount_cents"], m["actor_name"]) for m in detail["movements"]] == [("in", 1000, "Kati")]
     assert shop["till"].get(f"/api/v1/admin/drawers?business_date={day}").status_code in (401, 403)
     assert d1 is not None
+
+
+def test_office_activity_log_names_people_and_devices_and_filters_problems(shop, world):
+    """Button audit G5: the append-only log is readable in OFFICE with names,
+    not ids, and can show only the problems. Location managers may not read it."""
+    adm = shop["adm"]
+    assert adm.post(f"/api/v1/admin/staff/{shop['cook']}/deactivate").status_code == 200
+    r = world.c.post("/api/v1/auth/pin-login", json={"pin": "0000"}, headers={"X-Device-Token": shop["dev"]})
+    assert r.status_code == 401
+    rows = adm.get("/api/v1/admin/auth-events?limit=50").json()
+    off = next(x for x in rows if x["event"] == "staff.deactivate")
+    assert off["staff_name"] == "Omanik" and off["detail_text"] == "target=Kokk"
+    pin = next(x for x in rows if x["event"] == "login.pin" and x["outcome"] == "ok")
+    assert (pin["staff_name"], pin["device_name"]) == ("Kati", "Kassa")
+    problems = adm.get("/api/v1/admin/auth-events?problems_only=true").json()
+    assert problems and all(x["outcome"] != "ok" for x in problems)
+    assert any(x["event"] == "login.pin" and x["device_name"] == "Kassa" for x in problems)
+    secret = adm.put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                     {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)       # manager of L1 only
+    assert mgr.get("/api/v1/admin/auth-events").status_code == 403
