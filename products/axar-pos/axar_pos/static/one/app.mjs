@@ -1931,6 +1931,13 @@ async function showPinLogin(note = '') {
     where.id = 'device-where';
     c.append(h, where);
     if (note) c.append(stateBox('unconfirmed', note));
+    if (info.register_ready === false) {      // #81: no bound, active register = no selling, no PIN entry
+      const box = stateBox('error', 'Kassa ei ole sellele seadmele õigesti määratud. Teenindaja ei saa kassat valida. ' +
+        'Palu juhil kontrollida seadme sidumist AXAR OFFICE-is.');
+      box.id = 'device-not-ready';
+      c.append(box);
+      return;
+    }
     const grid = el('div', 'staff-grid');
     if (pinOnly) grid.hidden = true;
     for (const st of pinOnly ? [] : info.staff) {
@@ -2095,6 +2102,7 @@ function startOfflineBanner() {
 async function boot() {
   try {
     AUTH.mode = (await api('/api/v1/auth/config')).data.mode;
+    if (AUTH.mode === 'server') $('register-select')?.remove(); // #81: never present on a real till, not even before login
   } catch (e) {
     $('view-root').replaceChildren(stateBox('error', `Serveriga ei saanud ühendust: ${e.message}`));
     const retry = el('button', 'primary-btn', 'Proovi uuesti'); retry.type = 'button'; retry.addEventListener('click', boot);
