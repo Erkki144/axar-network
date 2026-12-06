@@ -129,7 +129,8 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
             continue
         out.append({"id": p.id, "sku": p.sku, "name": p.name, "short_name": p.short_name,
                     "price_cents": price, "tax_category": p.tax_category,
-                    "category": groups.get(p.group_id) or p.category, "version": p.version})
+                    "category": groups.get(p.group_id) or p.category, "version": p.version,
+                    "stock_mode": p.stock_mode})       # #48: the refund dialog offers only allowed dispositions
     return out
 
 

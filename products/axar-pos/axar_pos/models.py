@@ -451,6 +451,11 @@ class RefundLine(Base):
     vat_rate_bp: Mapped[int] = mapped_column(Integer)  # from the original line
     vat_cents: Mapped[int] = mapped_column(BigInteger)
     net_cents: Mapped[int] = mapped_column(BigInteger)
+    # #48 what happens to the returned goods: restock (sealed resale goods
+    # only, back into stock at the cost they left with) | waste (written off,
+    # reason required) | none (no physical stock movement, e.g. never served)
+    disposition: Mapped[str] = mapped_column(String(8), default="none", server_default="none")
+    waste_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     refund: Mapped[Refund] = relationship(back_populates="lines")
 
