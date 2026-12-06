@@ -38,7 +38,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   async function render(container) {
     root = container; root.replaceChildren();
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    for (const [k, label] of [['recon', 'Kooskõla'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'], ['settings', 'Kassa seaded'], ['quarantine', 'Võrguühenduseta kirjed']]) {
+    for (const [k, label] of [['recon', 'Kooskõla'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'], ['shifts', 'Vahetused'], ['settings', 'Kassa seaded'], ['quarantine', 'Võrguühenduseta kirjed']]) {
       const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => { st.tab = k; render(root); });
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k));
       tabs.append(b);
@@ -49,6 +49,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     if (st.tab === 'recon') renderRecon(body);
     else if (st.tab === 'catalog') await catalogUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
+    else if (st.tab === 'shifts') await renderShifts(body);
     else if (st.tab === 'settings') await renderSettings(body);
     else await renderQuarantine(body);
   }
@@ -148,6 +149,63 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const ul = el('ul', 'trace-list'); ul.id = 'trace-list';
     for (const x of items) ul.append(el('li', null, x));
     out.replaceChildren(ul);
+  }
+
+  // ------------------------------------------------------------------ shifts
+  // What the tills did with cash, viewable afterwards: every drawer session of a
+  // day with its close figures, and per session every cash-in / cash-out.
+
+  const MOVE_ET = { in: 'Sisse', out: 'Välja' };
+  const localDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(new Date());
+  const time = (iso) => (iso ? new Date(iso).toLocaleTimeString('et-EE', { hour: '2-digit', minute: '2-digit' }) : '—');
+
+  async function renderShifts(body) {
+    st.shiftDay = st.shiftDay || localDay();
+    const day = el('input'); day.type = 'date'; day.id = 'shift-day'; day.value = st.shiftDay;
+    day.addEventListener('change', () => { st.shiftDay = day.value; st.shift = null; renderShifts(body); });
+    body.replaceChildren(el('div', 'section-label', 'Kassavahetused'),
+      el('p', 'muted', 'Iga kassasahtli avamine ja sulgemine: algsumma, sularahamüük, tagastused, sularaha sisse ja välja, oodatud ja loetud summa ning vahe.'),
+      field('Päev', day));
+    let data;
+    try { ({ data } = await call(`/api/v1/admin/drawers?business_date=${encodeURIComponent(st.shiftDay)}`)); }
+    catch (e) { body.append(stateBox('error', errText(e))); return; }
+    if (!data.drawers.length) { body.append(stateBox('ok', 'Sel päeval ei avatud ühtegi kassasahtlit.')); return; }
+    const list = el('ul', 'recon-list'); list.id = 'shift-list';
+    for (const d of data.drawers) {
+      const bad = d.status === 'closed' && d.variance_cents !== 0;
+      const li = el('li', `recon-row ${d.status === 'open' ? 'warning' : bad ? 'fail' : 'ok'}`); li.dataset.drawer = String(d.id);
+      const top = el('div', 'recon-top');
+      top.append(el('strong', null, `${d.register.name} · ${d.location.name}`),
+        el('small', null, `${time(d.opened_at)}–${time(d.closed_at)} · ${d.status === 'open' ? 'avatud' : 'suletud'}` +
+          ` · avas ${d.opened_by_name}${d.closed_by_name ? `, sulges ${d.closed_by_name}` : ''}`));
+      li.append(top, el('p', 'muted shift-figures',
+        `Algsumma ${formatEuro(d.opening_float_cents)} · müük ${formatEuro(d.cash_sales_cents)} (${d.sale_count}) · ` +
+        `tagastused ${formatEuro(d.cash_refunds_cents)} (${d.refund_count}) · sisse ${formatEuro(d.cash_in_cents)} · ` +
+        `välja ${formatEuro(d.cash_out_cents)} · oodatud ${formatEuro(d.expected_cents)}` +
+        (d.status === 'closed' ? ` · loetud ${formatEuro(d.counted_cents)} · vahe ${formatEuro(d.variance_cents)}` : '')));
+      const open = button(st.shift === d.id ? 'Peida liikumised' : 'Näita liikumisi', 'secondary-btn shift-open', null,
+        () => { st.shift = st.shift === d.id ? null : d.id; renderShifts(body); });
+      li.append(open);
+      if (st.shift === d.id) li.append(await shiftDetail(d.id));
+      list.append(li);
+    }
+    body.append(list);
+  }
+
+  async function shiftDetail(id) {
+    const box = el('div', 'shift-detail'); box.id = 'shift-detail';
+    try {
+      const { data } = await call(`/api/v1/admin/drawers/${id}`);
+      if (!data.movements.length) { box.append(el('p', 'muted', 'Sularaha sisse- ega väljamakseid ei olnud.')); return box; }
+      const ul = el('ul', 'trace-list'); ul.id = 'shift-movements';
+      for (const m of data.movements) {
+        ul.append(el('li', null, `${time(m.created_at)} · ${MOVE_ET[m.direction] || m.direction} ${formatEuro(m.amount_cents)} · ` +
+          `${m.reason_code}${m.reason_text ? ` (${m.reason_text})` : ''} · ${m.actor_name}${m.approval_id ? ' · juhi kinnitusega' : ''}`));
+      }
+      box.append(ul);
+      if (data.note) box.append(el('p', 'muted', `Sulgemise märkus: ${data.note}`));
+    } catch (e) { box.append(stateBox('error', errText(e))); }
+    return box;
   }
 
   // ---------------------------------------------------------------- settings

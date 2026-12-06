@@ -1407,6 +1407,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return [device_out(d) for d in s.scalars(select(auth.Device).where(auth.Device.tenant_id == who.tenant_id))
                 if "owner" in who.roles or None in who.location_ids or d.location_id in who.location_ids]
 
+    # ------------------------------------------- shifts / drawer history (office)
+
+    def _names(s: Session, tenant_id: str) -> dict[str, str]:
+        return dict(s.execute(select(auth.Staff.id, auth.Staff.display_name)
+                              .where(auth.Staff.tenant_id == tenant_id)).all())
+
+    def _shift_out(d: DrawerSession, names: dict[str, str]) -> dict:
+        reg = d.register
+        return {**_drawer_out(d), "register": {"id": reg.id, "code": reg.code, "name": reg.name},
+                "location": {"id": reg.location.id, "name": reg.location.name},
+                "opened_by_name": names.get(d.opened_by, d.opened_by),
+                "closed_by_name": names.get(d.closed_by, d.closed_by) if d.closed_by else None}
+
+    @app.get("/api/v1/admin/drawers")
+    def admin_drawers(who: Who, s: Db, business_date: date | None = None):
+        """Every drawer session opened on a business day (local time), with its
+        close figures: what the till did is viewable afterwards in OFFICE.
+        A location manager sees only their locations."""
+        tenant_wide = who.demo or "owner" in who.roles or None in who.location_ids
+        # Office session with MFA; a location manager is checked against one of
+        # their own locations and then sees only those.
+        auth.require_admin(who) if tenant_wide else auth.require_admin(who, next(iter(who.location_ids), -1))
+        day = business_date or services.business_date_for(settings.clock(), settings)
+        rows = services.list_drawers_for_day(s, who.tenant_id, day, settings)
+        if not tenant_wide:
+            rows = [d for d in rows if d.register.location_id in who.location_ids]
+        names = _names(s, who.tenant_id)
+        return {"business_date": day.isoformat(), "drawers": [_shift_out(d, names) for d in rows]}
+
+    @app.get("/api/v1/admin/drawers/{drawer_id}")
+    def admin_drawer(drawer_id: int, who: Who, s: Db):
+        """One drawer session with every cash-in / cash-out movement."""
+        d = services.get_drawer(s, who.tenant_id, drawer_id)
+        auth.require_admin(who, d.register.location_id)
+        names = _names(s, who.tenant_id)
+        return {**_shift_out(d, names), "movements": [
+            {**_cash_movement_out(m), "actor_name": names.get(m.actor, m.actor)}
+            for m in services.list_cash_movements(s, who.tenant_id, drawer_id)]}
+
     @app.get("/api/v1/admin/registers")
     def admin_registers(who: Who, s: Db):
         """#81 office: the tills a manager may grant staff to (the till's own
