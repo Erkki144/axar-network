@@ -10,7 +10,7 @@ const ROLE_ET = { cashier: 'kassapidaja', waiter: 'teenindaja', kitchen: 'köök
 const TILL_ROLES = ['cashier', 'waiter', 'kitchen', 'manager'];
 
 export function createStaffOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const st = { staff: [], registers: [], open: null, shownPin: null };
+  const st = { staff: [], registers: [], open: null, shownPin: null, confirmOff: null };
 
   const locName = (id) => (id == null ? 'kõik asukohad'
     : st.registers.find((r) => r.location.id === id)?.location.name || `asukoht ${id}`);
@@ -112,7 +112,16 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const edit = button('Kassad', 'secondary-btn staff-edit-grants', null, () => {
       st.open = st.open === s.id ? null : s.id; render(body);
     });
-    const actions = el('div', 'q-actions'); actions.append(gen, edit);
+    // Leaving staff: two explicit steps; the server ends their sessions and frees the PIN.
+    const off = st.confirmOff === s.id
+      ? button('Kinnita deaktiveerimine', 'primary-btn staff-deactivate-confirm', null, async () => {
+        try {
+          await call(`/api/v1/admin/staff/${s.id}/deactivate`, { method: 'POST' });
+          st.confirmOff = null; announce(`${s.display_name} deaktiveeritud`); await render(body);
+        } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+      })
+      : button('Deaktiveeri', 'secondary-btn staff-deactivate', null, () => { st.confirmOff = s.id; render(body); });
+    const actions = el('div', 'q-actions'); actions.append(gen, edit, off);
     li.append(actions);
     if (st.open === s.id) li.append(grantsEditor(s, body, msg));
     li.append(msg);

@@ -403,3 +403,59 @@ def test_office_generates_a_pin_and_limits_tills_and_the_till_obeys(till, auth_s
     login(till, "Liis", pin)                                            # the generated PIN works here
     expect(till.locator("#cashier-name")).to_have_text("Liis")
     office.close()
+
+
+def test_office_enrols_and_revokes_a_device_and_deactivates_a_person(till, auth_server, browser):
+    """Button audit G4/G7: devices and leaving staff are managed from OFFICE and
+    stay visible there (also after a reload); the tills obey at once."""
+    login(till, "Kati", "4829")
+    expect(till.locator("#cashier-name")).to_have_text("Kati")
+    office = till.context.new_page()
+    _office_login(office, auth_server)
+    office.click("#office-tab-devices")
+    first = office.locator("#device-list li", has_text="Kassa 1")       # the fixture's till
+    expect(first).to_have_count(1)
+    expect(first.locator(".device-info")).not_to_contain_text("viimati kasutatud —")  # Kati's login counts
+
+    # New device for Kassa 2: a one-time code, shown once.
+    office.click("#device-create summary")
+    if os.environ.get("AXAR_SHOT_DIR"):
+        office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-devices.png"), full_page=True)
+    office.fill("#device-new-name", "Tahvel 2")
+    opt = office.locator("#device-new-register option", has_text="Kassa 2")
+    expect(opt).to_have_count(1)
+    office.select_option("#device-new-register", value=opt.get_attribute("value"))
+    office.click("#device-new-save")
+    code = office.locator("#device-code-value").inner_text()
+    ctx2 = browser.new_context(viewport={"width": 1024, "height": 768})
+    tablet = ctx2.new_page()
+    tablet.goto(f"{auth_server.base}/one/")
+    tablet.fill("#enroll-code", code)
+    tablet.click("#enroll-submit")
+    expect(tablet.locator("#auth-title")).to_have_text("Sisselogimine")
+
+    office.click("#office-tab-staff")                                    # away and back: read from the server
+    office.click("#office-tab-devices")
+    row = office.locator("#device-list li", has_text="Tahvel 2")
+    expect(row).to_contain_text("Kassa 2")
+    expect(row.locator(".device-info")).not_to_contain_text("Tühistatud")
+
+    # Revoke it: two steps; afterwards it is listed as revoked and cannot log in.
+    row.locator(".device-revoke").click()
+    office.locator("#device-list li", has_text="Tahvel 2").locator(".device-revoke-confirm").click()
+    expect(office.locator("#device-list li", has_text="Tahvel 2").locator(".device-info")).to_contain_text("Tühistatud")
+    login(tablet, "Mart", "7351")
+    expect(tablet.locator("#auth-content .dialog-error")).to_be_visible()
+    ctx2.close()
+
+    # Kati leaves: two steps; her open till session ends and her PIN no longer works.
+    office.click("#office-tab-staff")
+    kati = office.locator("#staff-list li", has_text="Kati")
+    kati.locator(".staff-deactivate").click()
+    office.locator("#staff-list li", has_text="Kati").locator(".staff-deactivate-confirm").click()
+    expect(office.locator("#staff-list li", has_text="Kati").locator(".staff-info")).to_contain_text("Deaktiveeritud")
+    till.click('[data-mode="manager"]')
+    expect(till.locator("#auth-title")).to_have_text("Sisselogimine")
+    login(till, "Kati", "4829")
+    expect(till.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
+    office.close()

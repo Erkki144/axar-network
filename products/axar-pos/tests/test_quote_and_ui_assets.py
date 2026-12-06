@@ -114,6 +114,9 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/admin/staff'", "`/api/v1/admin/staff/${created.id}/pin/generate`",
         "`/api/v1/admin/staff/${s.id}/pin/generate`", "`/api/v1/admin/staff/${s.id}/registers`",
         "`/api/v1/admin/staff/${created.id}/registers`",  # #81: explicit grants for a new person
+        # button audit G4/G7: devices (one-time enrolment code, revoke) and leaving staff
+        "'/api/v1/admin/enrollment-codes'", "`/api/v1/admin/devices/${d.id}/revoke`",
+        "`/api/v1/admin/staff/${s.id}/deactivate`",
     ]), paths
     assert src.count("method: 'POST'") + src.count("method: 'PUT'") == len(writes)
     for money in ("/api/v1/sales/cash'", "/pay-cash`", "/refunds`", "/payments`"):
