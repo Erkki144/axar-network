@@ -12,10 +12,18 @@ import { createStaffOffice } from './office-staff.mjs';
 import { createDevicesOffice } from './office-devices.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
+const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
+  ['devices', 'Seadmed'], ['settings', 'Kassa seaded'], ['log', 'Tegevuste logi'], ['quarantine', 'Võrguühenduseta kirjed']];
+// Per-viewer convenience only: the office reopens on the tab last used. Never data.
+const TAB_KEY = 'axar.office.tab';
+function recalled() {
+  try { const t = localStorage.getItem(TAB_KEY); return TABS.some(([k]) => k === t) ? t : 'recon'; } catch { return 'recon'; }
+}
+function remember(tab) { try { localStorage.setItem(TAB_KEY, tab); } catch { /* private mode: fine */ } }
 const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus' };
 
 export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId }) {
-  const st = { tab: 'recon', token: null, report: null, trace: null, busy: false };
+  const st = { tab: recalled(), token: null, report: null, trace: null, busy: false };
   let root = null;
 
   const opts = (extra = {}) => ({ ...extra, noLock: true,
@@ -41,13 +49,18 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   async function render(container) {
     root = container; root.replaceChildren();
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    for (const [k, label] of [['recon', 'Kooskõla'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'], ['devices', 'Seadmed'], ['shifts', 'Vahetused'], ['log', 'Tegevuste logi'], ['settings', 'Kassa seaded'], ['quarantine', 'Võrguühenduseta kirjed']]) {
-      const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => { st.tab = k; render(root); });
+    // Daily checks first (reconciliation, shifts), set-up after, rare reviews last.
+    for (const [k, label] of TABS) {
+      const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => {
+        st.tab = k; remember(k); render(root);
+      });
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k));
       tabs.append(b);
     }
+    tabs.classList.add('office-tabs');
     const body = el('section', 'inv-body'); body.id = 'office-body';
     root.append(tabs, body);
+    tabs.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
     if (needsLogin()) { renderLogin(body); return; }
     if (st.tab === 'recon') renderRecon(body);
     else if (st.tab === 'catalog') await catalogUi.render(body);
@@ -161,6 +174,30 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   // day with its close figures, and per session every cash-in / cash-out.
 
   const MOVE_ET = { in: 'Sisse', out: 'Välja' };
+  const REASON_ET = { SAFE_DROP: 'Seifi üleandmine', FLOAT_TOPUP: 'Vahetusraha täiendamine', BANK_DEPOSIT: 'Panka üleandmine',
+    CASH_CORRECTION: 'Kassa korrigeerimine', OTHER: 'Muu' };
+
+  /** The shift's figures as label / amount pairs, readable at a glance on a phone too. */
+  function figures(d) {
+    const dl = el('dl', 'shift-figures');
+    const add = (key, label, cents, extra = '') => {
+      const w = el('div', 'fig'); w.dataset.fig = key;
+      w.append(el('dt', null, label), el('dd', null, `${formatEuro(cents)}${extra}`));
+      dl.append(w);
+    };
+    add('float', 'Algsumma', d.opening_float_cents);
+    add('sales', 'Sularahamüük', d.cash_sales_cents, ` (${d.sale_count})`);
+    add('refunds', 'Tagastused', d.cash_refunds_cents, ` (${d.refund_count})`);
+    add('in', 'Sisse', d.cash_in_cents);
+    add('out', 'Välja', d.cash_out_cents);
+    add('expected', 'Oodatud', d.expected_cents);
+    if (d.status === 'closed') {
+      add('counted', 'Loetud', d.counted_cents);
+      add('variance', 'Vahe', d.variance_cents);
+      dl.lastChild.classList.add(d.variance_cents === 0 ? 'fig-ok' : 'fig-bad');
+    }
+    return dl;
+  }
   const localDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(new Date());
   const time = (iso) => (iso ? new Date(iso).toLocaleTimeString('et-EE', { hour: '2-digit', minute: '2-digit' }) : '—');
 
@@ -168,9 +205,20 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     st.shiftDay = st.shiftDay || localDay();
     const day = el('input'); day.type = 'date'; day.id = 'shift-day'; day.value = st.shiftDay;
     day.addEventListener('change', () => { st.shiftDay = day.value; st.shift = null; renderShifts(body); });
+    const shift = (n) => () => {
+      const d = new Date(`${st.shiftDay}T12:00:00`); d.setDate(d.getDate() + n);
+      st.shiftDay = d.toISOString().slice(0, 10); st.shift = null; renderShifts(body);
+    };
+    const nav = el('div', 'day-nav');
+    const prev = button('◀', 'secondary-btn day-step', 'shift-prev', shift(-1)); prev.setAttribute('aria-label', 'Eelmine päev');
+    const next = button('▶', 'secondary-btn day-step', 'shift-next', shift(1)); next.setAttribute('aria-label', 'Järgmine päev');
+    nav.append(prev, field('Päev', day), next);
+    if (st.shiftDay !== localDay()) nav.append(button('Täna', 'secondary-btn', 'shift-today', () => {
+      st.shiftDay = localDay(); st.shift = null; renderShifts(body);
+    }));
     body.replaceChildren(el('div', 'section-label', 'Kassavahetused'),
       el('p', 'muted', 'Iga kassasahtli avamine ja sulgemine: algsumma, sularahamüük, tagastused, sularaha sisse ja välja, oodatud ja loetud summa ning vahe.'),
-      field('Päev', day));
+      nav);
     let data;
     try { ({ data } = await call(`/api/v1/admin/drawers?business_date=${encodeURIComponent(st.shiftDay)}`)); }
     catch (e) { body.append(stateBox('error', errText(e))); return; }
@@ -181,13 +229,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const li = el('li', `recon-row ${d.status === 'open' ? 'warning' : bad ? 'fail' : 'ok'}`); li.dataset.drawer = String(d.id);
       const top = el('div', 'recon-top');
       top.append(el('strong', null, `${d.register.name} · ${d.location.name}`),
-        el('small', null, `${time(d.opened_at)}–${time(d.closed_at)} · ${d.status === 'open' ? 'avatud' : 'suletud'}` +
+        el('small', null, `${d.status === 'open' ? `avatud alates ${time(d.opened_at)}` : `${time(d.opened_at)}–${time(d.closed_at)}`}` +
           ` · avas ${d.opened_by_name}${d.closed_by_name ? `, sulges ${d.closed_by_name}` : ''}`));
-      li.append(top, el('p', 'muted shift-figures',
-        `Algsumma ${formatEuro(d.opening_float_cents)} · müük ${formatEuro(d.cash_sales_cents)} (${d.sale_count}) · ` +
-        `tagastused ${formatEuro(d.cash_refunds_cents)} (${d.refund_count}) · sisse ${formatEuro(d.cash_in_cents)} · ` +
-        `välja ${formatEuro(d.cash_out_cents)} · oodatud ${formatEuro(d.expected_cents)}` +
-        (d.status === 'closed' ? ` · loetud ${formatEuro(d.counted_cents)} · vahe ${formatEuro(d.variance_cents)}` : '')));
+      li.append(top, figures(d));
       const open = button(st.shift === d.id ? 'Peida liikumised' : 'Näita liikumisi', 'secondary-btn shift-open', null,
         () => { st.shift = st.shift === d.id ? null : d.id; renderShifts(body); });
       li.append(open);
@@ -205,7 +249,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const ul = el('ul', 'trace-list'); ul.id = 'shift-movements';
       for (const m of data.movements) {
         ul.append(el('li', null, `${time(m.created_at)} · ${MOVE_ET[m.direction] || m.direction} ${formatEuro(m.amount_cents)} · ` +
-          `${m.reason_code}${m.reason_text ? ` (${m.reason_text})` : ''} · ${m.actor_name}${m.approval_id ? ' · juhi kinnitusega' : ''}`));
+          `${REASON_ET[m.reason_code] || m.reason_code}${m.reason_text ? ` (${m.reason_text})` : ''} · ${m.actor_name}` +
+          `${m.approval_id ? ' · juhi kinnitusega' : ''}`));
       }
       box.append(ul);
       if (data.note) box.append(el('p', 'muted', `Sulgemise märkus: ${data.note}`));
@@ -231,6 +276,20 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const OUTCOME_ET = { ok: 'korras', fail: 'ebaõnnestus', locked: 'lukustatud', denied: 'keelatud', refused: 'tagasi lükatud',
     grant: 'õigus eemaldatud', conflict: 'konflikt' };
   const eventEt = (e) => (e.startsWith('approval.') ? `Juhi kinnitus: ${APPROVAL_ET[e.slice(9)] || e.slice(9)}` : EVENT_ET[e] || e);
+  const PIN_REASON_ET = { no_match: 'PIN ei sobinud', not_granted: 'tal pole selles kassas õigust',
+    staff_locked: 'töötaja on ajutiselt lukus' };
+  /** Technical detail ("mode=pin_only reason=no_match") in plain words; unknown parts stay as they are. */
+  function detailEt(text) {
+    if (!text) return '';
+    return text.split(' ').map((part) => {
+      const [k, v] = part.split('=');
+      if (k === 'mode') return '';
+      if (k === 'reason') return PIN_REASON_ET[v] || v;
+      if (k === 'target') return `kellele: ${v}`;
+      if (k === 'registers') return v === 'none' ? 'kassad: mitte ühtegi' : `kassad: ${v}`;
+      return part;
+    }).filter(Boolean).join(' · ');
+  }
   const stamp = (iso) => new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'medium' });
 
   async function renderLog(body) {
@@ -249,7 +308,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const li = el('li', `recon-row ${r.outcome === 'ok' ? 'ok' : 'fail'}`); li.dataset.event = r.event;
       const top = el('div', 'recon-top');
       top.append(el('strong', null, eventEt(r.event)), el('small', null, `${stamp(r.at)} · ${OUTCOME_ET[r.outcome] || r.outcome}`));
-      const who = [r.staff_name && `kes: ${r.staff_name}`, r.device_name && `seade: ${r.device_name}`, r.detail_text]
+      const who = [r.staff_name && `kes: ${r.staff_name}`, r.device_name && `seade: ${r.device_name}`, detailEt(r.detail_text)]
         .filter(Boolean).join(' · ');
       li.append(top, el('p', 'muted log-info', who || '—'));
       list.append(li);
