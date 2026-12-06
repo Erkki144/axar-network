@@ -1619,10 +1619,18 @@ function sendToKitchen() {
 async function openRefundDialog(saleId) {
   let sale;
   try { ({ data: sale } = await api(`/api/v1/sales/${saleId}`)); } catch (e) { announce(e.message); return; }
-  S.refund = { saleId, sale, qty: {}, reason: '', key: null, bodySig: null, state: 'input', error: '', result: null,
+  S.refund = { saleId, sale, qty: {}, disp: {}, reason: '', key: null, bodySig: null, state: 'input', error: '', result: null,
     approverId: '', approverPin: '', approvalId: null };
   openModal(renderRefund);
 }
+
+// #48 per-line disposition: which choices a product's stock mode allows.
+const DISPOSITION_OPTIONS = {
+  item: [['restock', 'Tagasi lattu (müügikõlblik, kontrollitud)'], ['waste', 'Maha kanda (põhjus = tagastuse põhjus)'],
+    ['none', 'Laos ei liigu (kaupa ei väljastatud)']],
+  recipe: [['waste', 'Maha kanda (põhjus = tagastuse põhjus)'], ['none', 'Laos ei liigu (toitu ei valmistatud)']],
+};
+const stockModeOf = (ln) => S.products.find((p) => p.id === ln.product_id)?.stock_mode || 'none';
 
 function renderRefund(c) {
   const r = S.refund;
@@ -1646,6 +1654,18 @@ function renderRefund(c) {
     ctr.append(minus, el('span', 'qty-count', String(n)), plus);
     row.append(info, ctr);
     c.append(row);
+    // #48: what happens to the returned goods. Only for stock-tracked products;
+    // sealed goods may go back to stock, prepared food never does. The server
+    // enforces the same rules; the cashier must choose (no hidden default).
+    const options = DISPOSITION_OPTIONS[stockModeOf(ln)];
+    if (n > 0 && options) {
+      const sel = el('select', 'refund-disposition'); sel.dataset.line = String(ln.line_no); sel.disabled = locked;
+      sel.setAttribute('aria-label', `Mis saab tagastatud kaubast: ${ln.name}`);
+      sel.append(Object.assign(el('option', null, '– vali, mis saab kaubast –'), { value: '' }));
+      for (const [v, text] of options) { const o = el('option', null, text); o.value = v; o.selected = r.disp[ln.line_no] === v; sel.append(o); }
+      sel.addEventListener('change', () => { r.disp[ln.line_no] = sel.value; ok.disabled = !valid(); });
+      c.append(sel);
+    }
   }
   const fr = el('div', 'form-row');
   const label = el('label', 'section-label', 'Põhjus (kohustuslik)'); label.htmlFor = 'refund-reason';
@@ -1658,7 +1678,10 @@ function renderRefund(c) {
   if (r.state === 'unconfirmed') c.append(stateBox('unconfirmed', `Tagastuse olek on teadmata (${r.error}). Ära maksa raha uuesti välja – vajuta „Proovi uuesti“.`));
   if (r.state === 'error') c.append(stateBox('error', `Tagastust ei salvestatud: ${r.error}`));
   const ok = el('button', 'primary-btn', r.state === 'unconfirmed' ? 'Proovi uuesti (sama tagastus)' : 'Kinnita tagastus'); ok.type = 'button'; ok.id = 'confirm-refund';
+  const chosen = () => r.sale.lines.every((ln) => !(r.qty[ln.line_no] > 0) || !DISPOSITION_OPTIONS[stockModeOf(ln)]
+    || Boolean(r.disp[ln.line_no]));
   const valid = () => r.state === 'unconfirmed' || (Object.values(r.qty).some((q) => q > 0) && r.reason.trim().length >= 3
+    && chosen()
     && (AUTH.mode !== 'server' || Boolean(r.approvalId) || approverReady(r)));
   ok.disabled = r.state === 'sending' || !valid();
   ok.addEventListener('click', submitRefund);
@@ -1668,7 +1691,11 @@ function renderRefund(c) {
 async function submitRefund() {
   const r = S.refund;
   if (!r || r.state === 'sending' || r.state === 'done') return;
-  const lines = Object.entries(r.qty).filter(([, q]) => q > 0).map(([n, q]) => ({ line_no: Number(n), quantity: q }));
+  const lines = Object.entries(r.qty).filter(([, q]) => q > 0).map(([n, q]) => {
+    const d = r.disp[n] || 'none';
+    return { line_no: Number(n), quantity: q, ...(d === 'none' ? {} : { disposition: d }),
+      ...(d === 'waste' ? { waste_reason: r.reason.trim() } : {}) };
+  });
   const body = { register_id: S.registerId, lines, reason: r.reason.trim() };
   const bodySig = JSON.stringify(body);
   if (r.state === 'unconfirmed') {
