@@ -1566,15 +1566,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return inbox_out(sync.dismiss(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
                                       note=body.note, now=settings.clock()))
 
+    def _readable(detail: str | None, names: dict[str, str]) -> str | None:
+        """The same detail with staff ids replaced by their names (e.g. target=...)."""
+        if not detail:
+            return detail
+        for sid, name in names.items():
+            if sid in detail:
+                detail = detail.replace(sid, name)
+        return detail
+
     @app.get("/api/v1/admin/auth-events")
-    def admin_events(who: Who, s: Db, limit: Annotated[int, Query(ge=1, le=500)] = 100):
+    def admin_events(who: Who, s: Db, limit: Annotated[int, Query(ge=1, le=500)] = 100,
+                     problems_only: bool = False):
         auth.require_admin(who)
         if "owner" not in who.roles and None not in who.location_ids:
             raise services.Forbidden("the audit log needs an owner or tenant-wide manager")
-        rows = s.scalars(select(auth.AuthEvent).where(auth.AuthEvent.tenant_id == who.tenant_id)
-                         .order_by(auth.AuthEvent.id.desc()).limit(limit))
+        q = select(auth.AuthEvent).where(auth.AuthEvent.tenant_id == who.tenant_id)
+        if problems_only:
+            q = q.where(auth.AuthEvent.outcome != "ok")
+        rows = list(s.scalars(q.order_by(auth.AuthEvent.id.desc()).limit(limit)))
+        # Button audit G5: names, so OFFICE shows who and which till, not ids.
+        names = _names(s, who.tenant_id)
+        devices = dict(s.execute(select(auth.Device.id, auth.Device.name)
+                                 .where(auth.Device.tenant_id == who.tenant_id)).all())
         return [{"at": e.at.isoformat(), "event": e.event, "outcome": e.outcome, "staff_id": e.staff_id,
-                 "device_id": e.device_id, "detail": e.detail} for e in rows]
+                 "staff_name": names.get(e.staff_id) if e.staff_id else None,
+                 "device_id": e.device_id, "device_name": devices.get(e.device_id) if e.device_id else None,
+                 "detail": e.detail, "detail_text": _readable(e.detail, names)} for e in rows]
 
     # ------------------------------------------------------ inventory (#14)
 

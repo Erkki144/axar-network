@@ -14,7 +14,7 @@ Every write endpoint already has a unit test; the gaps below are about
 | Button / action | API | Stored in | Viewable later |
 |---|---|---|---|
 | Seadme sidumine (enrol) | `POST /auth/devices/enroll` | `devices` | office Seadmed (register, last use) |
-| PIN-sisselogimine | `POST /auth/pin-login` | `auth_sessions`, `auth_events` | audit API only (G5) |
+| PIN-sisselogimine | `POST /auth/pin-login` | `auth_sessions`, `auth_events` | office Tegevuste logi |
 | Ava kassa | `POST /drawer/open` | `drawer_sessions` | till while open; **office Vahetused (new)** |
 | Sisse / välja (sularaha) | `POST /drawer/{id}/movements` | `drawer_cash_movements` | till while open; **office Vahetused (new)** |
 | Sulge vahetus (Edasi → Kinnita) | `POST /drawer/{id}/close` | `drawer_sessions` (counted, variance) | **office Vahetused (new)**, reconciliation R-checks |
@@ -44,7 +44,7 @@ Every write endpoint already has a unit test; the gaps below are about
 | G1/G2 | Closed drawers and cash movements were visible only while the drawer was open | **fixed in this PR** (office Vahetused + e2e after reload) |
 | G3 | Receivables / bank import: API exists, no office screen | next PR |
 | G4 | Devices: enrolment code, list, revoke only via API | **fixed**: office Seadmed (one-time code, list with register and last use, two-step revoke) |
-| G5 | Audit log: stored, no screen | next PR |
+| G5 | Audit log: stored, no screen | **fixed**: office Tegevuste logi (names instead of ids, problems-only filter; owner or tenant-wide manager) |
 | G7 | Staff deactivate: API exists, no button | **fixed**: two-step Deaktiveeri in Töötajad; sessions end, PIN freed |
 | G8 | Inventory production / returns / extra warehouse / sell-item setup: API only | later PR |
 | G9 | Waste report (refund waste, PR #92): rows exist on the stock card, no summary | after #92 |

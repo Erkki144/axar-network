@@ -459,3 +459,25 @@ def test_office_enrols_and_revokes_a_device_and_deactivates_a_person(till, auth_
     login(till, "Kati", "4829")
     expect(till.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
     office.close()
+
+
+def test_office_activity_log_shows_who_did_what_and_the_problems(till, auth_server):
+    """Button audit G5: logins, wrong PINs and office changes are readable in
+    OFFICE afterwards, with names, and can be narrowed to the problems."""
+    login(till, "Kati", "0000")                                          # wrong PIN
+    expect(till.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
+    login(till, "Kati", "4829")
+    expect(till.locator("#cashier-name")).to_have_text("Kati")
+    office = till.context.new_page()
+    _office_login(office, auth_server)
+    office.click("#office-tab-log")
+    ok = office.locator('#log-list li[data-event="login.pin"]', has_text="korras").first
+    expect(ok).to_contain_text("Kassa PIN-sisselogimine")
+    expect(ok.locator(".log-info")).to_contain_text("kes: Kati · seade: Kassa 1")
+    expect(office.locator('#log-list li[data-event="login.password"]').first).to_contain_text("Omanik")
+    office.check("#log-problems")
+    expect(office.locator("#log-list li.ok")).to_have_count(0)
+    expect(office.locator('#log-list li[data-event="login.pin"]').first).to_contain_text("ebaõnnestus")
+    if os.environ.get("AXAR_SHOT_DIR"):
+        office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-log.png"), full_page=True)
+    office.close()
