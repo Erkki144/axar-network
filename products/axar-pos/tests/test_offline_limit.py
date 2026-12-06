@@ -116,6 +116,6 @@ def test_a_till_that_never_connected_cannot_sell(edge, clock):
 def test_the_central_server_is_never_limited(central, app, clock):
     clock.at += 500 * H
     assert central.sell([("KOHV", 1)], 1000).status_code == 201
-    assert central.get("/api/v1/sync/status").status_code == 404
+    assert central.get("/api/v1/sync/status").json() == {"edge": False}
     with app.state.session_factory() as s:
         assert s.scalar(select(func.count()).select_from(EdgeSyncState)) == 0

@@ -851,18 +851,29 @@ async function renderManager() {
   // refunds) is loaded independently so a cashier can still request refunds.
   let bdate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(new Date());
   try {
-    if (!can('reports')) throw new ApiError(403, 'forbidden', 'no report permission'); // do not even ask
-    const { data: rep } = await api('/api/v1/reports/daily');
-    if (S.mode !== 'manager') return;
-    bdate = rep.business_date;
-    stats.replaceChildren();
-    for (const [label, value, note] of [
-      ['Müük', formatEuro(rep.total_cents), `${rep.sale_count} tšekki`],
-      ['Tagastused', formatEuro(rep.refund_total_cents), `${rep.refund_count} tagastust`],
-      ['Sularaha neto', formatEuro(rep.net_cash_cents), 'laekunud − tagastatud'],
-      ['Käibemaks neto', formatEuro(rep.net_vat_cents), rep.business_date],
-    ]) {
-      const d = el('div', 'stat'); d.append(el('small', null, label), el('strong', null, value), el('p', null, note)); stats.append(d);
+    if (!can('reports')) {                       // do not even ask; show the cashier's own shift instead
+      stats.replaceChildren();
+      const d = S.drawer;
+      for (const [label, value, note] of d ? [
+        ['Sularaha kassas (oodatud)', formatEuro(d.expected_cents), `vahetusraha ${formatEuro(d.opening_float_cents)}`],
+        ['Sularahamüük', formatEuro(d.cash_sales_cents), 'selles vahetuses'],
+        ['Tagastused', formatEuro(d.cash_refunds_cents), 'selles vahetuses'],
+      ] : [['Vahetus', 'suletud', 'ava kassa kiirmüügi vaates']]) {
+        const box = el('div', 'stat'); box.append(el('small', null, label), el('strong', null, value), el('p', null, note)); stats.append(box);
+      }
+    } else {
+      const { data: rep } = await api('/api/v1/reports/daily');
+      if (S.mode !== 'manager') return;
+      bdate = rep.business_date;
+      stats.replaceChildren();
+      for (const [label, value, note] of [
+        ['Müük', formatEuro(rep.total_cents), `${rep.sale_count} tšekki`],
+        ['Tagastused', formatEuro(rep.refund_total_cents), `${rep.refund_count} tagastust`],
+        ['Sularaha neto', formatEuro(rep.net_cash_cents), 'laekunud − tagastatud'],
+        ['Käibemaks neto', formatEuro(rep.net_vat_cents), rep.business_date],
+      ]) {
+        const d = el('div', 'stat'); d.append(el('small', null, label), el('strong', null, value), el('p', null, note)); stats.append(d);
+      }
     }
   } catch (e) {
     if (S.mode !== 'manager') return;
@@ -876,17 +887,28 @@ async function renderManager() {
     if (!sales.length) { salesBox.append(el('p', 'muted-p', 'Täna pole veel müüke.')); return; }
     const table = el('table', 'sales-table');
     const thead = el('thead'); const hr = el('tr');
-    for (const [h, cls] of [['Tšekk', ''], ['Aeg', ''], ['Kassa', ''], ['Summa', 'num'], ['', '']]) hr.append(el('th', cls, h));
+    for (const [h, cls] of [['Tšekk', ''], ['Aeg', ''], ['Kassa', ''], ['Makse', ''], ['Summa', 'num'], ['', '']]) hr.append(el('th', cls, h));
     thead.append(hr);
     const tbody = el('tbody');
     for (const sale of [...sales].reverse()) {
       const tr = el('tr'); tr.dataset.sale = sale.id;
       const time = new Intl.DateTimeFormat('et-EE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' }).format(new Date(sale.created_at));
       const reg = S.registers.find((r) => r.id === sale.register_id);
-      const b = el('button', null, 'Tagasta…'); b.type = 'button'; b.setAttribute('aria-label', `Tagasta tšekk ${sale.receipt_no}`);
-      b.addEventListener('click', () => openRefundDialog(sale.id));
-      const td = el('td'); td.append(b);
-      tr.append(el('td', null, `#${sale.receipt_no}`), el('td', null, time), el('td', null, reg ? reg.name : String(sale.register_id)), el('td', 'num', formatEuro(sale.total_cents)), td);
+      const td = el('td'); const acts = el('div', 'sale-actions'); td.append(acts);
+      const again = el('button', 'sale-receipt', 'Tšekk'); again.type = 'button';
+      again.setAttribute('aria-label', `Näita tšekki ${sale.receipt_no}`);
+      again.addEventListener('click', () => openReceiptCopy(sale));
+      acts.append(again);
+      if (sale.payment_method === 'cash') {
+        const b = el('button', null, 'Tagasta…'); b.type = 'button'; b.setAttribute('aria-label', `Tagasta tšekk ${sale.receipt_no}`);
+        b.addEventListener('click', () => openRefundDialog(sale.id));
+        acts.append(b);
+      } else {
+        // Said BEFORE a manager types a PIN: card / transfer money goes back through the terminal or bank (later slice).
+        acts.append(el('small', 'muted refund-later', 'Tagastus kassast pole võimalik (kaart/ülekanne)'));
+      }
+      tr.append(el('td', null, `#${sale.receipt_no}`), el('td', null, time), el('td', null, reg ? reg.name : String(sale.register_id)),
+        el('td', null, METHOD_ET[sale.payment_method] || sale.payment_method), el('td', 'num', formatEuro(sale.total_cents)), td);
       tbody.append(tr);
     }
     table.append(thead, tbody);
@@ -967,7 +989,10 @@ async function closeDrawerDialog() {
       c.replaceChildren(title, el('p', null, `Loetud ${formatEuro(counted)} · oodatud ${formatEuro(d.expected_cents)} · vahe ${formatEuro(preview)}`));
       const confirm = el('button', 'primary-btn', 'Kinnita sulgemine'); confirm.type = 'button'; confirm.id = 'confirm-close';
       const err = el('div', 'dialog-error'); err.setAttribute('role', 'alert');
-      const ap = { needed: false, approverId: '', approverPin: '', approvalId: null };
+      // Known up front (same rule as the server): a cashier closing with a variance needs a manager's PIN.
+      // Ask for it now instead of after a refused attempt; the server still decides.
+      const isManager = AUTH.mode === 'demo' || (AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
+      const ap = { needed: preview !== 0 && !isManager, approverId: '', approverPin: '', approvalId: null };
       confirm.addEventListener('click', async () => {
         confirm.disabled = true;
         try {
@@ -1001,6 +1026,10 @@ async function closeDrawerDialog() {
           confirm.disabled = false;
         }
       });
+      if (ap.needed) {
+        c.append(approvalFields(ap, () => {}));
+        err.textContent = 'Kassas on vahe – sulgemise kinnitab juht oma PIN-iga.';
+      }
       c.append(err, confirm);
     });
     c.append(title, info, row, msg, next);
@@ -1243,7 +1272,7 @@ async function submitPayment() {
 // that changed meanwhile. Each tender goes through the same crash-safe
 // journal + Idempotency-Key as a sale.
 
-const METHOD_ET = { cash: 'Sularaha', card: 'Kaart', transfer: 'Ülekanne' };
+const METHOD_ET = { cash: 'Sularaha', card: 'Kaart', transfer: 'Ülekanne', mixed: 'Segamakse' };
 const PAY_STATUS_ET = { captured: 'laekunud', pending: 'ootab panka', unknown: 'teadmata', sending: 'terminalis', declined: 'keeldutud' };
 const roundCash5 = (c) => Math.floor((2 * c + 5) / 10) * 5; // == server round_cash(c, 5), c >= 0
 
@@ -1573,9 +1602,22 @@ async function showReceipt(sale, warning = '') {
     const { data } = await api(`/api/v1/sales/${sale.id}/receipt.txt`);
     receipt.textContent = data;
   } catch (e) {
-    receipt.textContent = `Makse on salvestatud, aga tšeki laadimine ebaõnnestus (${e.message}). Tšeki saab hiljem uuesti avada juhi vaatest.`;
+    receipt.textContent = `Makse on salvestatud, aga tšeki laadimine ebaõnnestus (${e.message}). Tšeki saab hiljem uuesti avada vaatest „Vahetus“ (nupp „Tšekk“).`;
   }
   done.focus();
+}
+
+
+/** A copy of an earlier receipt (the text the server stored), e.g. when the customer asks again. */
+function openReceiptCopy(sale) {
+  openModal(async (c) => {
+    const title = el('h2', null, `Tšekk #${sale.receipt_label || sale.receipt_no} · koopia`); title.id = 'dialog-title';
+    const receipt = el('pre', 'receipt', 'Laadin tšekki…'); receipt.id = 'receipt-copy';
+    const done = el('button', 'primary-btn', 'Sulge'); done.type = 'button'; done.addEventListener('click', closeModal);
+    c.append(title, receipt, done);
+    try { receipt.textContent = (await api(`/api/v1/sales/${sale.id}/receipt.txt`)).data; }
+    catch (e) { receipt.textContent = `Tšekki ei saanud laadida: ${e.message}`; }
+  });
 }
 
 // --------------------------------------------------------------------- tables
@@ -2100,9 +2142,9 @@ async function refreshOfflineBanner() {
   let st;
   try {
     const res = await fetch('/api/v1/sync/status', { headers: authHeaders(), cache: 'no-store' });
-    if (res.status === 404) { OFFLINE.edge = false; box.hidden = true; clearInterval(OFFLINE.timer); return; }
     if (!res.ok) return;                 // e.g. not logged in yet: keep the last state
     st = await res.json();
+    if (st.edge === false) { OFFLINE.edge = false; box.hidden = true; clearInterval(OFFLINE.timer); return; }
   } catch { return; }                    // no connection to the till's own server: keep the last state
   OFFLINE.edge = true;
   let text = '', kind = '';

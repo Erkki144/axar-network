@@ -131,3 +131,5 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 
 /* A field the user must fix (recipe quantities etc.) */
 .inv-line input.invalid,.inv-line select.invalid{border-color:#b42318;box-shadow:0 0 0 2px #fdecec}
+.sales-table .sale-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.sales-table .refund-later{font-size:11px;color:#6d7f7b;max-width:180px;line-height:1.3}

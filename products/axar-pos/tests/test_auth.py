@@ -841,7 +841,7 @@ def test_office_activity_log_names_people_and_devices_and_filters_problems(shop,
     assert r.status_code == 401
     rows = adm.get("/api/v1/admin/auth-events?limit=50").json()
     off = next(x for x in rows if x["event"] == "staff.deactivate")
-    assert off["staff_name"] == "Omanik" and off["detail_text"] == "target=Kokk"
+    assert off["staff_name"] == "Omanik" and off["detail_text"] == "kellele: Kokk"
     pin = next(x for x in rows if x["event"] == "login.pin" and x["outcome"] == "ok")
     assert (pin["staff_name"], pin["device_name"]) == ("Kati", "Kassa")
     problems = adm.get("/api/v1/admin/auth-events?problems_only=true").json()
