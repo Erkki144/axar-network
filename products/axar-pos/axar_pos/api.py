@@ -219,6 +219,9 @@ class DrawerOpenIn(Strict):
 class RefundLineIn(Strict):
     line_no: Id
     quantity: Qty
+    # #48: what happens to the returned goods (server rules in services._check_disposition)
+    disposition: Literal["restock", "waste", "none"] = "none"
+    waste_reason: Annotated[str | None, Field(max_length=200)] = None
 
 
 class CashRefundIn(Strict):
@@ -461,7 +464,8 @@ def _refund_out(r: Refund) -> dict:
             {"line_no": ln.line_no, "sale_line_id": ln.sale_line_id, "sku": ln.sku,
              "name": ln.name, "unit_price_cents": ln.unit_price_cents,
              "quantity": ln.quantity, "gross_cents": ln.gross_cents,
-             "vat_rate_bp": ln.vat_rate_bp, "vat_cents": ln.vat_cents, "net_cents": ln.net_cents}
+             "vat_rate_bp": ln.vat_rate_bp, "vat_cents": ln.vat_cents, "net_cents": ln.net_cents,
+             "disposition": ln.disposition, "waste_reason": ln.waste_reason}
             for ln in r.lines
         ],
     }
@@ -891,7 +895,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not who.demo:
             visible_sale(s, who, sale_id)
         now = settings.clock()
-        lines = [services.RefundLineRequest(x.line_no, x.quantity) for x in body.lines]
+        lines = [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in body.lines]
         role, approved_by, before_commit = who.role, None, None
         if not who.demo:
             existing = services._find_refund_by_key(s, who.tenant_id, idempotency_key)
@@ -1333,7 +1337,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not who.can("refund.request"):
                 raise services.Forbidden("your role may not request refunds")
             req_hash = services._refund_request_hash(
-                r.sale_id, r.register_id, [services.RefundLineRequest(x.line_no, x.quantity) for x in r.lines],
+                r.sale_id, r.register_id, [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in r.lines],
                 r.reason)
         elif body.action == "drawer_close":
             r = DrawerCloseApprovalRequest.model_validate(body.request)

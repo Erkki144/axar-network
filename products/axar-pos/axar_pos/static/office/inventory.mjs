@@ -9,6 +9,7 @@ const KIND_ET = {
   receipt: 'Vastuvõtt', supplier_return: 'Tagastus tarnijale', sale_consumption: 'Müük',
   production_consumption: 'Tootmisse', production_output: 'Toodang',
   invoice_adjustment: 'Arve hinnavahe (laos)', cogs_adjustment: 'Arve hinnavahe (kulu)',
+  refund_restock: 'Tagastus lattu (müügikõlblik)',   // #48
 };
 const VAT_RATES = [[2400, '24 %'], [1300, '13 %'], [900, '9 %'], [0, '0 %']];
 

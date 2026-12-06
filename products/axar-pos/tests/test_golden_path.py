@@ -17,7 +17,7 @@ server's own calculations.
 What does not exist yet is marked xfail(strict=True), so it shows up in every
 run and turns red the day it starts to work (the marker must then go):
 creating locations/registers from OFFICE (#27), stock transfers (#14), and
-refund restock / write-off (#48).
+invoice credit notes (#48; per-line refund restock / write-off exists).
 """
 
 from __future__ import annotations
@@ -172,7 +172,7 @@ def test_stock_transfer_between_warehouses(path):
     assert r.status_code == 201
 
 
-@pytest.mark.xfail(strict=True, reason="#48: a refund cannot restock or write off (per-line disposition) yet")
-def test_refund_line_can_be_restocked_or_written_off(path):
-    r = path["adm"].get("/api/v1/inventory/dispositions")
+@pytest.mark.xfail(strict=True, reason="#48 remaining: credit notes / invoice correction (restock & write-off exist)")
+def test_invoice_credit_note_exists(path):
+    r = path["adm"].get("/api/v1/credit-notes")
     assert r.status_code == 200

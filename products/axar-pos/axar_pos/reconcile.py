@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from . import events, inventory, services
 from .consumers import BOOKS_EVENTS
 from .models import (
+    QTY_SCALE,
     CustomerInvoice,
     DeadLetter,
     DeviceInbox,
@@ -354,7 +355,50 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
     sales = set(s.scalars(select(Sale.id).where(Sale.tenant_id == tenant_id)))
     for sale_id in set(moved) - sales:
         f.fail(sale_id=sale_id, reason="stock movement for a sale that does not exist")
+    _refund_restocks(s, tenant_id, f, applied)
     return f
+
+
+def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: set[str]) -> None:
+    """R9 part 2 (#48): every refund line marked "restock" whose refund event
+    was applied put the goods back exactly once, only lines marked restock
+    did, and no sale line got back more than it gave out."""
+    ref_events = {ev.aggregate_id: ev.id for ev in s.scalars(select(OutboxEvent).where(
+        OutboxEvent.tenant_id == tenant_id, OutboxEvent.type == "pos.refund.completed"))}
+    back = defaultdict(int)       # (refund_id, line_no) -> movements
+    for ref_id, ref_line in s.execute(select(StockMovement.ref_id, StockMovement.ref_line).where(
+            StockMovement.tenant_id == tenant_id, StockMovement.kind == "refund_restock")):
+        back[(ref_id, int(ref_line))] += 1
+    given = defaultdict(int)      # (sale_id, line_no) -> qty_micro consumed
+    for ref_id, ref_line, q in s.execute(select(StockMovement.ref_id, StockMovement.ref_line, StockMovement.qty_micro)
+                                         .where(StockMovement.tenant_id == tenant_id,
+                                                StockMovement.kind == "sale_consumption")):
+        given[(ref_id, int(ref_line) // 100)] += -int(q)
+    restocked = defaultdict(int)  # (sale_id, line_no) -> qty_micro back
+    marked = set()
+    rows = s.execute(select(RefundLine, SaleLine).join(SaleLine, SaleLine.id == RefundLine.sale_line_id)
+                     .where(RefundLine.tenant_id == tenant_id, RefundLine.disposition == "restock"))
+    for rl, sl in rows:
+        f.checked += 1
+        key = (rl.refund_id, rl.line_no)
+        marked.add(key)
+        if ref_events.get(rl.refund_id) not in applied:
+            f.wait(refund_id=rl.refund_id, line_no=rl.line_no, reason="restock not applied yet")
+            continue
+        if not given.get((sl.sale_id, sl.line_no)):
+            f.wait(refund_id=rl.refund_id, line_no=rl.line_no,
+                   reason="restock asked, but the sale never took this item from stock")
+            continue
+        if back.get(key, 0) != 1:
+            f.fail(refund_id=rl.refund_id, line_no=rl.line_no, movements=back.get(key, 0),
+                   reason="restocked line must have exactly one stock movement")
+        restocked[(sl.sale_id, sl.line_no)] += rl.quantity * QTY_SCALE
+    for key in set(back) - marked:
+        f.fail(refund_id=key[0], line_no=key[1], reason="stock put back for a line not marked restock")
+    for key, q in restocked.items():
+        if q > given.get(key, 0):
+            f.fail(sale_id=key[0], line_no=key[1], restocked_micro=q, consumed_micro=given.get(key, 0),
+                   reason="more put back than the sale took out")
 
 
 def _stock_ledger(s: Session, tenant_id: str) -> _Finding:

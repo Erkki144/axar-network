@@ -522,6 +522,45 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
     return total
 
 
+def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datetime) -> int:
+    """#48: refund lines with disposition "restock" (sealed resale goods only,
+    enforced when the refund is made) go back into the warehouse they left,
+    at the cost they left with, and that cost leaves COGS again.
+
+    Called by the ``stock.consume`` consumer for ``pos.refund.completed``.
+    Events are applied in commit order, so the sale's consumption is already
+    there. Idempotent: the unique movement reference (refund, line, item).
+    A sale that never took the item from stock (it was not stock-tracked
+    then) has nothing to put back: skipped, and reconciliation R9 shows it.
+    Returns the value restocked (cents)."""
+    from .models import Refund, RefundLine, SaleLine
+
+    refund = s.scalar(select(Refund).where(Refund.id == refund_id, Refund.tenant_id == tenant_id))
+    if refund is None:
+        return 0
+    rows = s.execute(select(RefundLine, SaleLine).join(SaleLine, SaleLine.id == RefundLine.sale_line_id)
+                     .where(RefundLine.refund_id == refund_id, RefundLine.tenant_id == tenant_id,
+                            RefundLine.disposition == "restock").order_by(RefundLine.line_no)).all()
+    total, touched = 0, {}
+    for rl, sl in rows:
+        out = s.scalar(select(StockMovement).where(
+            StockMovement.tenant_id == tenant_id, StockMovement.kind == "sale_consumption",
+            StockMovement.ref_type == "sale", StockMovement.ref_id == sl.sale_id,
+            StockMovement.ref_line == sl.line_no * 100))
+        if out is None or out.qty_micro >= 0:
+            continue
+        qty = rl.quantity * QTY_SCALE
+        cost = muldiv(out.cogs_cents, qty, -out.qty_micro)          # the unit cost it left with
+        bal = _lock_balances(s, tenant_id, [(out.item_id, out.warehouse_id)])[(out.item_id, out.warehouse_id)]
+        _move(s, bal, kind="refund_restock", qty=qty, value=cost, cogs=-cost, ref_type="refund", ref_id=refund_id,
+              ref_line=rl.line_no, bdate=refund.business_date, now=now)
+        touched.setdefault(out.warehouse_id, []).append(out.item_id)
+        total += cost
+    for wh_id, items in touched.items():
+        _stock_changed(s, tenant_id, wh_id, items, "refund", refund_id, now)
+    return total
+
+
 # ------------------------------------------------------ reports & reconciliation
 
 

@@ -812,6 +812,11 @@ def list_sales(s: Session, tenant_id: str, business_date: date | None = None) ->
 class RefundLineRequest:
     line_no: int
     quantity: int
+    disposition: str = "none"          # #48: restock | waste | none
+    waste_reason: str | None = None
+
+
+DISPOSITIONS = ("restock", "waste", "none")
 
 
 def refund_state(s: Session, tenant_id: str, sale_id: str) -> dict[int, RefundAllocation]:
@@ -824,6 +829,26 @@ def refund_state(s: Session, tenant_id: str, sale_id: str) -> dict[int, RefundAl
     return {r.sale_line_id: r for r in rows}
 
 
+def _check_disposition(s: Session, tenant_id: str, sl: SaleLine, req: RefundLineRequest) -> None:
+    """#48 rules, enforced on the server whatever the till sends:
+    - restock only for a stocked ITEM (sealed resale goods); prepared food
+      (recipe) is never put back as raw ingredients;
+    - waste needs a reason and only applies to stocked products;
+    - a product without stock tracking can only be "none"."""
+    if req.disposition not in DISPOSITIONS:
+        raise InvalidRefund(f"line {req.line_no}: disposition must be restock, waste or none")
+    mode = s.scalar(select(Product.stock_mode).where(Product.id == sl.product_id, Product.tenant_id == tenant_id))
+    if req.disposition == "restock" and mode != "item":
+        raise InvalidRefund(f"line {req.line_no}: only sealed stocked goods can go back to stock"
+                            + (" (prepared food is written off, never restocked as ingredients)"
+                               if mode == "recipe" else ""))
+    if req.disposition == "waste":
+        if mode not in ("item", "recipe"):
+            raise InvalidRefund(f"line {req.line_no}: this product is not stock-tracked; use disposition none")
+        if len((req.waste_reason or "").strip()) < 3:
+            raise InvalidRefund(f"line {req.line_no}: a write-off needs a reason")
+
+
 def _refund_request_hash(sale_id: str, register_id: int, lines: list[RefundLineRequest],
                          reason: str) -> str:
     return _sha256(_canonical({
@@ -831,7 +856,11 @@ def _refund_request_hash(sale_id: str, register_id: int, lines: list[RefundLineR
         "register_id": register_id,
         "payment_method": "cash",
         "reason": reason,
-        "lines": sorted([ln.line_no, ln.quantity] for ln in lines),
+        # #48: the disposition is part of the request (an approval for "restock"
+        # does not authorise "waste"); "none" keeps the pre-#48 hash unchanged.
+        "lines": sorted([ln.line_no, ln.quantity] + ([] if ln.disposition == "none" and not ln.waste_reason
+                                                      else [ln.disposition, ln.waste_reason or ""])
+                        for ln in lines),
     }))
 
 
@@ -931,6 +960,7 @@ def _create_cash_refund(
         alloc = allocations.get(sl.id)
         if alloc is None:
             raise LedgerMismatch(f"no refund allocation for sale line {sl.id}")
+        _check_disposition(s, tenant_id, sl, req)
         seen_qty = alloc.refunded_quantity
         remaining = alloc.original_quantity - seen_qty
         if req.quantity > remaining:
@@ -985,6 +1015,8 @@ def _create_cash_refund(
             vat_rate_bp=sl.vat_rate_bp,
             vat_cents=vat,
             net_cents=gross - vat,
+            disposition=req.disposition,
+            waste_reason=(req.waste_reason or "").strip()[:200] or None,
         ))
 
     total = sum(x.gross_cents for x in refund_lines)
