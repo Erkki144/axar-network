@@ -792,3 +792,41 @@ def test_owner_changes_a_staff_pin_old_pin_stops_and_new_pin_works(shop, world):
     ev = adm.get("/api/v1/admin/auth-events").json()
     rows = ev if isinstance(ev, list) else ev.get("events", [])
     assert any("pin" in (x.get("event") or "") and x.get("outcome") == "ok" for x in rows), rows[:5]
+
+
+# ------------------------------------------- shifts in OFFICE (button audit)
+
+
+def test_office_shift_history_is_location_scoped_and_shows_movements(shop, world):
+    """What the till did with cash stays viewable in OFFICE: the drawer list for
+    the day and each drawer's cash movements. A location manager sees only
+    their location; a till session sees nothing."""
+    loc2 = world.ids[("t-a", "L2")]
+    reg2 = world.ids[("t-a", "L2", "R1")]
+    d1 = open_drawer(shop["till"], shop["reg"])
+    did = shop["till"].get(f"/api/v1/registers/{shop['reg']}/drawer").json()["drawer"]["id"]
+    r = shop["till"].post(f"/api/v1/drawer/{did}/movements",
+                          {"direction": "in", "amount_cents": 1000, "reason_code": "FLOAT_TOPUP",
+                           "reason_text": "Vahetusraha"},
+                          {"Idempotency-Key": str(uuid.uuid4())})
+    assert r.status_code in (200, 201), r.text
+    cash2 = world.staff(shop["adm"], "Liis", [("cashier", loc2)], "6183")
+    open_drawer(world.till(world.device(shop["adm"], loc="L2"), cash2, "6183"), reg2)
+
+    day = world.clock().date().isoformat()
+    owner = shop["adm"].get(f"/api/v1/admin/drawers?business_date={day}").json()
+    assert {d["register"]["id"] for d in owner["drawers"]} == {shop["reg"], reg2}
+    mine = next(d for d in owner["drawers"] if d["id"] == did)
+    assert (mine["opened_by_name"], mine["location"]["id"]) == ("Kati", shop["loc"])
+
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                             {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)       # manager of L1 only
+    assert [d["id"] for d in mgr.get(f"/api/v1/admin/drawers?business_date={day}").json()["drawers"]] == [did]
+    other = next(d["id"] for d in owner["drawers"] if d["id"] != did)
+    assert mgr.get(f"/api/v1/admin/drawers/{other}").status_code == 403
+
+    detail = mgr.get(f"/api/v1/admin/drawers/{did}").json()
+    assert [(m["direction"], m["amount_cents"], m["actor_name"]) for m in detail["movements"]] == [("in", 1000, "Kati")]
+    assert shop["till"].get(f"/api/v1/admin/drawers?business_date={day}").status_code in (401, 403)
+    assert d1 is not None

@@ -59,3 +59,49 @@ def test_unknown_cash_out_reply_retries_same_command(phone, server):
     assert len(requests) == 2 and requests[0] == requests[1]
     rid = server.api("/api/v1/registers")[0]["id"]
     assert server.api(f"/api/v1/registers/{rid}/drawer")["drawer"]["expected_cents"] == 8000
+
+
+def test_a_closed_shift_and_its_cash_movements_are_viewable_in_office_after_reload(phone, server):
+    """Button audit: what the till did with cash is stored and viewable later
+    in OFFICE (Vahetused), also after a page reload."""
+    from test_cashier_ui import add, pay
+
+    phone.click("#open-drawer")
+    phone.fill("#float-input", "50,00")
+    phone.click("#confirm-open-drawer")
+    phone.click("#cash-in")
+    phone.fill("#cash-move-amount", "10,00")
+    phone.fill("#cash-move-reason", "Vahetusraha")
+    phone.click("#confirm-cash-movement")
+    phone.get_by_role("button", name="Valmis").click()
+    add(phone, "Kohv", 2)
+    pay(phone, "5,00")
+    phone.click("#next-customer")
+    phone.click("#cash-out")
+    phone.fill("#cash-move-amount", "20,00")
+    phone.fill("#cash-move-reason", "Seifi")
+    phone.click("#confirm-cash-movement")
+    phone.get_by_role("button", name="Valmis").click()
+    phone.click('[data-mode="manager"]')
+    phone.click("#close-drawer")
+    phone.fill("#counted-input", "45,00")                      # 50 + 10 + 5 - 20 = 45,00
+    phone.click("#close-next")
+    phone.click("#confirm-close")
+    expect(phone.locator("#modal-content")).to_contain_text("Kassa suletud")
+
+    office = phone.context.new_page()
+    office.goto(f"{server.base}/office/")
+    office.wait_for_selector("#office-tab-shifts")
+    office.reload()                                            # viewable after a reload, not only in memory
+    office.click("#office-tab-shifts")
+    row = office.locator("#shift-list .recon-row").first
+    expect(row).to_have_class("recon-row ok")                  # closed without a variance
+    for text in ("Algsumma 50,00 €", "müük 5,00 €", "sisse 10,00 €", "välja 20,00 €",
+                 "oodatud 45,00 €", "loetud 45,00 €", "vahe 0,00 €"):
+        expect(row).to_contain_text(text)
+    row.locator(".shift-open").click()
+    mv = office.locator("#shift-movements li")
+    expect(mv).to_have_count(2)
+    expect(mv.nth(0)).to_contain_text("Sisse 10,00 €")
+    expect(mv.nth(1)).to_contain_text("Välja 20,00 €")
+    office.close()

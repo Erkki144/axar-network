@@ -297,6 +297,19 @@ def cash_movement_hash(drawer_id: int, direction: str, amount_cents: int,
                                "reason_text": reason_text.strip()}))
 
 
+def list_drawers_for_day(s: Session, tenant_id: str, day: date, settings: Settings) -> list[DrawerSession]:
+    """Drawer sessions opened on a local business day, by register then time."""
+    from datetime import time as dtime
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo(settings.business_timezone)
+    start = datetime.combine(day, dtime.min, tzinfo=tz)
+    end = datetime.combine(day + timedelta(days=1), dtime.min, tzinfo=tz)
+    return list(s.scalars(select(DrawerSession).where(
+        DrawerSession.tenant_id == tenant_id, DrawerSession.opened_at >= start, DrawerSession.opened_at < end)
+        .order_by(DrawerSession.register_id, DrawerSession.opened_at)))
+
+
 def list_cash_movements(s: Session, tenant_id: str, drawer_id: int) -> list[DrawerCashMovement]:
     get_drawer(s, tenant_id, drawer_id)
     return list(s.scalars(select(DrawerCashMovement)
