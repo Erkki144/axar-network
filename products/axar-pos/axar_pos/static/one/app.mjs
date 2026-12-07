@@ -1489,8 +1489,22 @@ async function withKitchenFirst(open) {
     sendToKitchen();
     await S.orderQueue;
     if (unsentStationLines(cartLines()).length) return;
+    // The send bumps the order version, so the server quote must be fetched again
+    // before payment opens (payment refuses a quote for an older version).
+    if (!(await freshQuote())) return;
   }
   return open();
+}
+
+/** Resolves true once the server quote matches the current cart (max ~5 s). */
+async function freshQuote() {
+  scheduleQuote();
+  for (let i = 0; i < 50; i++) {
+    if (S.quote && S.quoteSig === cartSig(cartLines())) return true;
+    if (S.quoteError) return false;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
 }
 
 function newBill(orderId, cartKeyValue, method, split, state) {
