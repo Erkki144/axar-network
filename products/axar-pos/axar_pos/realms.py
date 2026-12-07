@@ -46,6 +46,7 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/orders/{order_id}": POS,
     "/api/v1/orders/{order_id}/lines": POS,
     "/api/v1/orders/{order_id}/kitchen": POS,
+    "/api/v1/orders/{order_id}/void": POS,
     "/api/v1/sales/{sale_id}/kitchen": POS,      # counter sale: paid first, then made (owner 07.12)
     "/api/v1/orders/{order_id}/pay-cash": POS,
     "/api/v1/orders/{order_id}/bill": POS,

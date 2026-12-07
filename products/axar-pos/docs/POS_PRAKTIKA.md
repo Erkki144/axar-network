@@ -90,13 +90,28 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 | 1 | **Modifikaatorid ja märkused** („ilma sibulata“, „kaerapiim +0,50“, küpsusaste) | ilma nendeta helistab ettekandja kööki või kirjutab paberile | toote juures on modifikaatorite grupid. Kohustuslikud (*forced*: vali 1) avanevad kohe toote lisamisel, valikulised (*optional*) on nupu taga. Hind võib muutuda. Rida läheb piletile koos modifikaatoritega |
 | 2 | **Käigud: hoia / saada** (*course, hold & fire*) | eelroog ja pearoog ei tohi tulla korraga | real on käigu number. „Saada“ saadab 1. käigu, teised jäävad ootele („HOIA“). Ettekandja vajutab „Fire käik 2“ |
 | 3 | **Istekohad ja arve jagamine toodete järgi** | seltskond maksab „igaüks oma“ | rida saab istekoha numbri. „Jaga arve“ teeb istekohtade kaupa eraldi arved või lohistab tooteid arvete vahel |
-| 4 | **Tühistus vs kompensatsioon põhjusega** (*void* enne kööki, *comp* pärast) | kao- ja pettusekontroll | void saadetud real nõuab juhataja PIN-i ja põhjust, köök saab „TÜHISTATUD“ pileti. Comp jätab rea alles 0-hinnaga ja läheb aruandesse eraldi |
+| 4 | **Tühistus vs kompensatsioon põhjusega** (tühistus tehtud, vt 4.1) (*void* enne kööki, *comp* pärast) | kao- ja pettusekontroll | void saadetud real nõuab juhataja PIN-i ja põhjust, köök saab „TÜHISTATUD“ pileti. Comp jätab rea alles 0-hinnaga ja läheb aruandesse eraldi |
 | 5 | **Laua üleviimine / arvete ühendamine** | laudu vahetatakse pidevalt | „Tõsta“ viib kogu arve või read teise lauda, „Ühenda“ liidab kaks arvet |
 | 6 | **Köögiekraani tagasikutsumine ja olekud** | köök vajutab kogemata „valmis“ | olekud: uus → töös → valmis → välja antud. „Kutsu tagasi“ (*recall*) toob viimased valmis piletid tagasi. Taimeri läved seadistatakse |
 | 7 | **Saalikaart** | ettekandja näeb, kus mis toimub | lauad joonistatakse nagu saalis, värviga (vaba / tellinud / söövad / ootab arvet) ja ajaga |
 | 8 | **Allahindlused** (protsent / summa, real / arvel) | sooduskampaaniad, töötajahind | eelseadistatud allahindlused ja õigused, suurem allahindlus nõuab juhatajat |
 | 9 | **Jootraha** | Eestis väiksem, aga kaardiga sage | terminal küsib jootraha, see läheb eraldi kontole ja vahetuse aruandesse |
 | 10 | **Tellimuse number kliendiekraanile** | letis on number kõige olulisem | „valmis“ olekus number kuvatakse ootajate ekraanil |
+
+### 4.1 Tühistus pärast kööki saatmist (07.12, PR pos-void)
+
+- Laua arvel on köögis olevat toodet enam „−“ nupuga vähendada ei saa. Real on nupp **„⊘ Tühista“**.
+- Tühistamise aken küsib koguse (kuni köögile saadetud kogus) ja põhjuse: *Klient loobus*, *Köök tegi
+  vea*, *Vale toode* või *Muu põhjus*. „Muu“ puhul tuleb põhjus kirja panna.
+- Kui tühistab ettekandja või kassapidaja, kinnitab selle **teine juht oma PIN-iga**. Kinnitus kehtib
+  just sellele tootele, kogusele ja põhjusele ning ainult üks kord. Juht ise tühistab ilma teise
+  inimeseta.
+- Köögiekraanile tuleb punane **TÜHISTUS** kaart läbi kriipsutatud ridadega („Selge, ei tee“).
+- Iga tühistus salvestub tabelisse `order_voids`: kes, kes kinnitas, põhjus ja aeg. Kirjeid muuta ega
+  kustutada ei saa. Kontroll R11 nõuab, et iga tühistuspilet vastaks tühistuskirjele ja köögi
+  netokogus võrduks saadetud kogusega.
+- **Veel tegemata:** kompensatsioon (*comp*), kus rida jääb arvele 0-hinnaga, ja tühistuste aruanne
+  päeva lõpus.
 
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 

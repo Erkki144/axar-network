@@ -422,12 +422,26 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
     """R11: a settled order points to a sale with the same lines; what went to
     the kitchen equals the order's sent quantities."""
     f = _Finding("R11.orders_kitchen", "Tellimus = müük; köögi tšekid = saadetud kogused")
+    from .models import OrderVoid
+
     ticket_qty = defaultdict(int)
-    for order_id, pid, q in s.execute(
-            select(KitchenTicket.order_id, KitchenTicketLine.product_id, KitchenTicketLine.quantity)
+    void_qty: dict[str, tuple] = {}
+    for tid, kind, order_id, pid, q in s.execute(
+            select(KitchenTicket.id, KitchenTicket.kind, KitchenTicket.order_id,
+                   KitchenTicketLine.product_id, KitchenTicketLine.quantity)
             .join(KitchenTicketLine, KitchenTicketLine.ticket_id == KitchenTicket.id)
             .where(KitchenTicket.tenant_id == tenant_id)):
-        ticket_qty[(order_id, int(pid))] += int(q)
+        # a void ticket takes back what an earlier ticket sent (owner 07.12 "tühistus")
+        ticket_qty[(order_id, int(pid))] += -int(q) if kind == "void" else int(q)
+        if kind == "void":
+            void_qty[tid] = (order_id, int(pid), int(q))
+    for v in s.scalars(select(OrderVoid).where(OrderVoid.tenant_id == tenant_id)):
+        f.checked += 1
+        if void_qty.pop(v.ticket_id, None) != (v.order_id, v.product_id, v.quantity):
+            f.fail(void_id=v.id, ticket_id=v.ticket_id, reason="void record and void ticket differ")
+    for tid in void_qty:
+        f.fail(ticket_id=tid, reason="void ticket without a void record (reason, approver)")
+    on_lines: set[tuple] = set()
     covered = defaultdict(int)
     for oid, amount in s.execute(select(Payment.order_id, Payment.amount_cents).where(
             Payment.tenant_id == tenant_id, Payment.status.in_(SETTLING))):
@@ -435,6 +449,7 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
     for o in s.scalars(select(Order).where(Order.tenant_id == tenant_id)):
         f.checked += 1
         for ln in o.lines:
+            on_lines.add((o.id, ln.product_id))
             if ticket_qty.get((o.id, ln.product_id), 0) != ln.sent_quantity or ln.sent_quantity > ln.quantity:
                 f.fail(order_id=o.id, product_id=ln.product_id, ordered=ln.quantity, sent=ln.sent_quantity,
                        on_tickets=ticket_qty.get((o.id, ln.product_id), 0))
@@ -453,6 +468,9 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
             got = sorted((ln.product_id, ln.quantity) for ln in sale.lines) if sale else None
             if got != want:
                 f.fail(order_id=o.id, sale_id=o.sale_id, order_lines=want, sale_lines=got)
+    for (oid, pid), net in ticket_qty.items():
+        if oid is not None and (oid, pid) not in on_lines and net != 0:  # fully voided line: tickets net to 0
+            f.fail(order_id=oid, product_id=pid, ordered=0, sent=0, on_tickets=net)
     return f
 
 

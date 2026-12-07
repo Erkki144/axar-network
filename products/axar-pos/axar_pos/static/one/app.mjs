@@ -107,6 +107,7 @@ const S = {
   products: [], registers: [], registerId: null, drawer: null,
   mode: 'express', category: 'Kõik',
   tables: [], tablesError: '', tableId: null, order: null, // server-side table bills
+  voiding: null, // open void dialog; an unknown outcome keeps its key until answered
   orderBusy: false, orderQueue: Promise.resolve(), orderGen: 0, orderMsg: { text: '', cls: '' },
   bill: null, // table bill payment dialog (C3)
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
@@ -384,6 +385,114 @@ function openNoteDialog(p) {
   });
 }
 
+// ------------------------------------------------ void after the kitchen has it
+// Owner 07.12: an item the kitchen already has leaves the bill only as a void: a reason,
+// a DIFFERENT manager's PIN (unless a manager does it), and a void ticket to the kitchen.
+const VOID_REASONS = [['CUSTOMER_CHANGED', 'Klient loobus'], ['KITCHEN_ERROR', 'Köök tegi vea'],
+  ['WRONG_ITEM', 'Vale toode'], ['OTHER', 'Muu põhjus']];
+const voidNeedsApproval = () => AUTH.mode === 'server'
+  && !(AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
+
+function openVoidDialog(p) {
+  if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne arve muutmist.'); return; }
+  if (S.mode !== 'tables' || !S.order || !(sentQuantity(p.id) > 0)) return;
+  const prev = S.voiding;   // an unanswered void is retried with the SAME key, never started again
+  if (prev && prev.state === 'unconfirmed' && prev.orderId === S.order.id && prev.product.id === p.id) {
+    openModal((c) => renderVoid(c)); return;
+  }
+  S.voiding = { orderId: S.order.id, product: p, qty: 1, reason: '', text: '', key: null, sig: null, body: null,
+    approverId: '', approverPin: '', approvalId: null, state: 'edit', error: '' };
+  openModal((c) => renderVoid(c));
+}
+
+function renderVoid(c) {
+  const v = S.voiding; if (!v) return;
+  c.replaceChildren();
+  const sent = Math.max(1, sentQuantity(v.product.id));
+  const locked = v.state === 'sending' || v.state === 'unconfirmed';
+  const title = el('h2', null, `Tühista: ${v.product.name}`); title.id = 'dialog-title';
+  c.append(title, el('p', 'muted', `Köök on selle juba saanud (${sent} tk). Köögile läheb tühistuspilet ja tühistus jääb aruandesse koos põhjusega.`));
+  const ctr = el('div', 'cart-controls void-qty');
+  const minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.setAttribute('aria-label', 'Vähem');
+  const plus = el('button', 'qty-btn', '+'); plus.type = 'button'; plus.setAttribute('aria-label', 'Rohkem');
+  const count = el('span', 'qty-count', String(v.qty)); count.id = 'void-qty';
+  minus.disabled = locked || v.qty <= 1; plus.disabled = locked || v.qty >= sent;
+  minus.addEventListener('click', () => { v.qty = Math.max(1, v.qty - 1); renderVoid(c); });
+  plus.addEventListener('click', () => { v.qty = Math.min(sent, v.qty + 1); renderVoid(c); });
+  ctr.append(el('span', 'section-label', 'Kogus'), minus, count, plus);
+  const chips = el('div', 'note-chips void-reasons'); chips.setAttribute('role', 'group'); chips.setAttribute('aria-label', 'Põhjus');
+  for (const [code, label] of VOID_REASONS) {
+    const b = el('button', v.reason === code ? 'selected' : null, label); b.type = 'button';
+    b.dataset.reason = code; b.setAttribute('aria-pressed', String(v.reason === code)); b.disabled = locked;
+    b.addEventListener('click', () => { v.reason = code; renderVoid(c); });
+    chips.append(b);
+  }
+  c.append(ctr, el('div', 'section-label', 'Põhjus (kohustuslik)'), chips);
+  const ok = el('button', 'primary-btn danger', v.state === 'unconfirmed' ? 'Proovi uuesti (sama tühistus)'
+    : `Tühista ${v.qty} × ${v.product.name}`); ok.type = 'button'; ok.id = 'void-confirm';
+  const valid = () => v.state === 'unconfirmed' || (Boolean(v.reason) && (v.reason !== 'OTHER' || v.text.trim().length >= 3)
+    && (!voidNeedsApproval() || Boolean(v.approvalId) || approverReady(v)));
+  if (v.reason === 'OTHER') {
+    const t = el('input', 'tender-input'); t.id = 'void-text'; t.maxLength = 300; t.autocomplete = 'off';
+    t.placeholder = 'Kirjelda põhjust'; t.value = v.text; t.disabled = locked;
+    t.addEventListener('input', () => { v.text = t.value; ok.disabled = !valid(); });
+    c.append(t);
+  }
+  if (voidNeedsApproval() && !locked) c.append(approvalFields(v, () => { ok.disabled = !valid(); }));
+  if (v.state === 'sending') c.append(stateBox('busy', 'Saadan tühistust…'));
+  if (v.state === 'unconfirmed') c.append(stateBox('unconfirmed', `Tühistuse olek on teadmata (${v.error}). Vajuta „Proovi uuesti“ – topelttühistust ei teki.`));
+  if (v.state === 'error') c.append(stateBox('error', `Tühistust ei tehtud: ${v.error}`));
+  ok.disabled = v.state === 'sending' || !valid();
+  ok.addEventListener('click', submitVoid);
+  c.append(ok);
+}
+
+function submitVoid() {
+  const v = S.voiding;
+  if (!v || v.state === 'sending') return;
+  S.orderQueue = S.orderQueue.then(async () => {
+    const o = S.order;
+    if (!o || o.id !== v.orderId) { v.state = 'error'; v.error = 'arve on vahetunud'; renderVoid($('modal-content')); return; }
+    const want = { product_id: v.product.id, quantity: v.qty, reason_code: v.reason,
+      ...(v.reason === 'OTHER' ? { reason_text: v.text.trim() } : {}) };
+    const sig = JSON.stringify(want);
+    const retry = v.state === 'unconfirmed';
+    if (!retry && (!v.key || v.sig !== sig)) { v.key = newKey(); v.sig = sig; v.approvalId = null; }
+    if (!retry) v.body = { version: o.version, ...want };   // a retry re-sends exactly the same request
+    v.state = 'sending'; v.error = '';
+    renderVoid($('modal-content'));
+    const headers = { 'Idempotency-Key': v.key };
+    if (voidNeedsApproval()) {
+      if (!v.approvalId) {
+        try {
+          const { data } = await api('/api/v1/auth/approvals', { method: 'POST', body: {
+            action: 'order_void', ...approverBody(v), request: { order_id: o.id, ...want } } });
+          v.approvalId = data.approval_id;
+        } catch (e) {
+          v.state = retry ? 'unconfirmed' : 'error'; v.error = `juhi kinnitus ebaõnnestus: ${e.message}`;
+          renderVoid($('modal-content')); return;
+        } finally { v.approverPin = ''; }
+      }
+      headers['X-Approval-Id'] = v.approvalId;
+    }
+    S.orderBusy = true;
+    try {
+      const { data } = await api(`/api/v1/orders/${o.id}/void`, { method: 'POST', body: v.body, headers });
+      if (S.order?.id === data.order.id) S.order = data.order;
+      S.voiding = null; closeModal();
+      setOrderMessage(`Tühistatud ${data.void.quantity} × ${data.void.name}. Köögile saadeti tühistuspilet #${data.ticket.ticket_no}.`, 'ok');
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'order_changed') {
+        v.state = 'error'; v.error = 'arvet muudeti teises seadmes – vaata arve üle ja proovi uuesti'; v.key = null; v.approvalId = null;
+        S.orderGen++; await reloadOrder();
+      } else if (isUncertain(e)) { v.state = 'unconfirmed'; v.error = e.message; }   // keep the key: no double void
+      else { v.state = 'error'; v.error = e.message; v.key = null; v.approvalId = null; }
+      if (S.voiding === v) renderVoid($('modal-content'));
+    } finally { S.orderBusy = false; }
+    refreshTableView();
+  }).catch(() => { S.orderBusy = false; });
+}
+
 // ------------------------------------------- free amount ("vaba summa")
 // An open-price product: the cashier types the amount on a keypad. The server
 // checks it is a real open-price product and within the POS limit, and computes
@@ -515,6 +624,15 @@ function renderBasket() {
       if (nb.disabled) nb.title = 'Köök on selle juba saanud – märkust ei saa muuta';
       nb.addEventListener('click', () => openNoteDialog(p));
       ctr.append(nb);
+    }
+    if (tableMode && sent > 0) {  // the kitchen has it: it leaves the bill only as a void with a reason
+      const vb = el('button', 'void-btn', '⊘ Tühista'); vb.type = 'button';
+      vb.dataset.void = String(p.id);
+      vb.setAttribute('aria-label', `Tühista köögis olev toode: ${p.name}`);
+      vb.disabled = S.orderBusy;
+      vb.addEventListener('click', () => openVoidDialog(p));
+      ctr.append(vb);
+      if (minus.disabled) minus.title = 'Köök on selle juba saanud – kasuta „Tühista“';
     }
     const detail = p.open_price ? `vaba summa ${formatEuro(linePrice(p.id))}` : `${formatEuro(p.price_cents)} / tk`;
     body.append(el('div', 'cart-name', p.name));
@@ -969,24 +1087,25 @@ function renderTicketGrid() {
   if (!open.length && !ready.length && !S.ticketsError) grid.append(el('p', 'muted-p', st === 'bar' ? 'Baaril tellimusi pole.' : 'Köögipileteid pole.'));
   for (const tk of [...open, ...ready]) {
     const done = tk.status === 'ready';
-    const card = el('article', `ticket${done ? ' done' : ''}${tk.express ? ' counter' : ''}`); card.dataset.ticket = String(tk.ticket_no);
+    const card = el('article', `ticket${done ? ' done' : ''}${tk.express ? ' counter' : ''}${tk.void ? ' void' : ''}`); card.dataset.ticket = String(tk.ticket_no);
     const mins = Math.max(0, Math.floor((Date.now() - Date.parse(tk.created_at)) / 60000));
     // Ticket timer colours like a kitchen display: yellow from 8 min, red from 15.
     const age = el('small', `ticket-age${!done && mins >= 15 ? ' late' : !done && mins >= 8 ? ' warn' : ''}`, done ? 'VALMIS' : mins < 1 ? 'just nüüd' : `${mins} min`);
     const head = el('div', 'ticket-head');
     const name = el('strong');
+    if (tk.void) name.append(el('span', 'ticket-kind void', 'TÜHISTUS'));   // stop making these
     if (tk.express) { const k = el('span', 'ticket-kind', 'LETT'); name.append(k, `Tellimus #${tk.ticket_no}`); }
     else name.append(`${tk.table_name} · #${tk.ticket_no}`);
     head.append(name, age);
     const list = el('ul', 'ticket-list');
     for (const it of tk.lines) {
       if (st !== 'all' && (it.station || 'kitchen') !== st) continue;
-      const li = el('li', null, `${it.quantity} × ${it.name}`);
+      const li = el('li', tk.void ? 'voided' : null, `${it.quantity} × ${it.name}`);
       if (it.station) li.append(el('span', `station-tag ${it.station}`, it.station === 'bar' ? 'BAAR' : 'KÖÖK'));
       if (it.note) li.append(el('div', 'ticket-note', `↳ ${it.note}`));
       list.append(li);
     }
-    const b = el('button', `ticket-ready${done ? ' done' : ''}`, done ? 'Valmis ✓' : 'Märgi valmis'); b.type = 'button';
+    const b = el('button', `ticket-ready${done ? ' done' : ''}`, done ? (tk.void ? 'Nähtud ✓' : 'Valmis ✓') : tk.void ? 'Selge, ei tee' : 'Märgi valmis'); b.type = 'button';
     b.disabled = done;
     if (!done && !can('kitchen.update')) { // only kitchen staff / managers mark tickets ready
       b.hidden = true;
