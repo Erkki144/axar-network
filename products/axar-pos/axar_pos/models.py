@@ -587,6 +587,11 @@ class DiningTable(Base):
     code: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(100))
     active: Mapped[bool] = mapped_column(default=True)
+    # "table": a real table in the room. "express": one hidden table per register
+    # that carries the express sale's card / split payment through the same,
+    # already tested bill flow (day simulation S1). Never shown as a table.
+    kind: Mapped[str] = mapped_column(String(16), default="table", server_default="table")
+    register_id: Mapped[int | None] = mapped_column(ForeignKey("registers.id"), nullable=True)
 
     __table_args__ = (UniqueConstraint("tenant_id", "code"),)
 

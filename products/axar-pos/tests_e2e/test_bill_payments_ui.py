@@ -121,3 +121,23 @@ def test_lost_tender_answer_recovers_once_after_reload(phone, server):
     expect(phone.locator(".pay-state.ok")).to_contain_text("Pooleli makse lõpetati")
     assert phone.evaluate(f"localStorage.getItem('{PENDING}')") is None
     assert len(calls) == 1
+
+
+def test_express_sale_paid_by_card_after_a_decline(phone, server):
+    """Day simulation S1: a walk-in customer pays by card without a table."""
+    open_drawer(phone)
+    add(phone, "Kohv", 2); wait_quote(phone)
+    expect(phone.locator("#split-button")).to_be_visible()
+    phone.click("#split-button")
+    expect(phone.locator("#bill-total")).to_have_text("5,00 €")
+    tender(phone, "card", "5,00", simulate="declined")
+    expect(phone.locator("#modal-content")).to_contain_text("kaart keeldus")
+    tender(phone, "card", "5,00")                                    # second card works
+    expect(phone.locator("#receipt")).to_contain_text("5,00")
+    phone.click("#next-customer")
+    expect(phone.locator("#basket-count")).to_have_text("0")        # basket emptied for the next customer
+    phone.click('[data-mode="tables"]')
+    expect(phone.locator("#table-grid")).not_to_contain_text("Kiirmüük")   # never a table in the room
+
+    s = sales(server)
+    assert len(s) == 1 and s[0]["total_cents"] == 500 and s[0]["payment_method"] == "card"

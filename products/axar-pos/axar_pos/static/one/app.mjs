@@ -108,6 +108,7 @@ const S = {
   tables: [], tablesError: '', tableId: null, order: null, // server-side table bills
   orderBusy: false, orderQueue: Promise.resolve(), orderGen: 0, orderMsg: { text: '', cls: '' },
   bill: null, // table bill payment dialog (C3)
+  expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
   tickets: [], ticketsError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
   walkin: {},                 // registerId -> {productId: qty}, memory only
   quote: null, quoteSig: '', quoteError: '', quoteSeq: 0, quoteTimer: null,
@@ -405,7 +406,9 @@ function renderTotals() {
   const partly = S.mode === 'tables' && S.order?.status === 'partially_paid';
   pay.firstChild.textContent = resuming ? 'Lõpeta pooleli makse ' : partly ? 'Maksa ülejäänu ' : 'Võta sularaha ';
   const split = $('split-button');
-  split.hidden = S.mode !== 'tables';
+  // Express (S1): card / transfer go through the register's hidden express bill.
+  split.hidden = S.mode !== 'tables' && S.mode !== 'express';
+  split.textContent = S.mode === 'express' ? 'Kaart / ülekanne / jaga' : 'Jaga arve / kaart / ülekanne';
   split.disabled = pay.disabled && !resuming;
 }
 
@@ -1287,6 +1290,35 @@ async function openBillPayment() {
   await loadBill();
 }
 
+/**
+ * Express card / transfer / split (day simulation S1). The register has one
+ * hidden express table on the server; the walk-in basket becomes its order and
+ * the SAME bill flow as a table runs: terminal, declines, lost answers and the
+ * crash journal are all already proven there. A partly paid express bill keeps
+ * its frozen lines and simply continues.
+ */
+async function openExpressBill() {
+  if (S.mode !== 'express' || !S.registerId || S.orderBusy) return;
+  if (S.bill?.state === 'unconfirmed' && S.bill.orderId === S.expressOrderId) { openModal(renderBill); await loadBill(); return; }
+  const lines = requestLines(cartLines());
+  S.orderBusy = true;
+  openModal((c) => c.replaceChildren(stateBox('busy', 'Valmistan arvet…')));
+  try {
+    let { data: order } = await api(`/api/v1/registers/${S.registerId}/express-order`, { method: 'POST' });
+    if (order.status === 'open') {
+      if (!lines.length) throw new Error('ostukorv on tühi');
+      ({ data: order } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines } }));
+    }
+    S.expressOrderId = order.id;
+    S.bill = { orderId: order.id, cartKey: `order:${order.id}`, data: null, method: 'card', amount: null, tendered: null,
+      simulate: 'approved', customer: '', key: null, bodySig: null, body: null, state: 'loading', error: '', note: '' };
+    openModal(renderBill);
+    await loadBill();
+  } catch (e) {
+    openModal((c) => c.replaceChildren(stateBox('error', `Arvet ei saanud luua: ${e.message}`)));
+  } finally { S.orderBusy = false; }
+}
+
 async function loadBill() {
   const b = S.bill; if (!b) return;
   try {
@@ -1486,6 +1518,7 @@ async function billPaid(orderId, data, note = '') {
   refreshDrawer();
   if (bill.sale_id) {
     clearPaidCart(`order:${orderId}`);
+    if (orderId === S.expressOrderId) { S.expressOrderId = null; clearPaidCart(`walkin:${S.registerId}`); }
     S.bill = null;
     try {
       const { data: sale } = await api(`/api/v1/sales/${bill.sale_id}`);
@@ -2237,7 +2270,7 @@ $('register-select').addEventListener('change', (e) => selectRegister(Number(e.t
 // pending tender) always continues in the split-payment dialog.
 const startPayment = () => (S.mode === 'tables' && (S.order?.status === 'partially_paid' || S.bill?.state === 'unconfirmed')
   ? openBillPayment() : openPayment());
-$('split-button').addEventListener('click', openBillPayment);
+$('split-button').addEventListener('click', () => (S.mode === 'express' ? openExpressBill() : openBillPayment()));
 $('pay-button').addEventListener('click', startPayment);
 $('lock-button').addEventListener('click', lockTill);
 $('lock-top').addEventListener('click', lockTill);

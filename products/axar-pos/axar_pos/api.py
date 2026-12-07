@@ -1003,6 +1003,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         same_location(who, orders.get_table(s, who.tenant_id, table_id).location_id)
         return order_out(orders.open_order(s, who.tenant_id, table_id, who.cashier_id, settings.clock()))
 
+    @app.post("/api/v1/registers/{register_id}/express-order")
+    def express_order(register_id: int, who: Seller, s: Db):
+        """Day simulation S1: the express sale's card / split payment. Get-or-create
+        the open order on this register's hidden express table; the till then sets
+        its lines and pays it through the normal bill flow."""
+        till_register(who, register_id)
+        reg = services.get_register(s, who.tenant_id, register_id)
+        same_location(who, reg.location_id)
+        t = orders.express_table(s, who.tenant_id, reg)
+        return order_out(orders.open_order(s, who.tenant_id, t.id, who.cashier_id, settings.clock()))
+
     @app.get("/api/v1/orders/{order_id}")
     def order_get(order_id: str, who: Waiter, s: Db):
         return order_out(visible_order(s, who, order_id))
