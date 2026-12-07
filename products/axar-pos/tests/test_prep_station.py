@@ -63,8 +63,8 @@ def test_express_card_sale_reaches_the_kitchen_after_payment_exactly_once(a, app
     paid = pay(a, o["id"], "card", 2 * 199 + 1599, 2 * 199 + 1599)
     sale_id = paid.json()["bill"]["sale_id"]
     assert paid.status_code == 201 and sale_id, paid.text
-    r = kitchen_from_sale(a, sale_id)
-    assert r.status_code == 201, r.text
+    r = kitchen_from_sale(a, sale_id)                                    # #68: already written with the sale
+    assert r.status_code == 200, r.text
     t = r.json()["ticket"]
     assert t["express"] is True and t["sale_id"] == sale_id and t["order_id"] is None
     assert [(ln["name"], ln["quantity"], ln["station"]) for ln in t["lines"]] == [("Saiake", 2, "kitchen")]

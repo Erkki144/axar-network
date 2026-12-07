@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from . import events, services
 from .config import Settings
 from .models import (DiningTable, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderVoid, Product, Refund,
-                     Sale)
+                     Register, Sale, SaleLine)
 from .services import Conflict, DomainError, IdempotencyConflict, NotFound
 
 
@@ -261,11 +261,45 @@ class TableSale(Conflict):
     code = "table_sale"
 
 
+def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime) -> KitchenTicket | None:
+    """Add the kitchen / bar ticket of a counter sale to the CURRENT transaction (no commit).
+
+    #68 P0: called just before the sale commits, so money and the ticket are one atomic
+    write: a browser closed right after the payment can no longer leave a paid order that
+    the kitchen never sees. Returns None when nothing on the sale is made at a station or
+    when the ticket already exists (key ``sale:<id>``)."""
+    key = f"sale:{sale_id}"
+    if s.scalar(select(KitchenTicket.id).where(KitchenTicket.tenant_id == tenant_id,
+                                               KitchenTicket.idempotency_key == key)) is not None:
+        return None
+    s.flush()
+    sale = s.scalar(select(Sale).where(Sale.id == sale_id, Sale.tenant_id == tenant_id))
+    lines = list(s.scalars(select(SaleLine).where(SaleLine.sale_id == sale_id).order_by(SaleLine.line_no)))
+    stations = dict(s.execute(select(Product.id, Product.prep_station).where(
+        Product.tenant_id == tenant_id, Product.id.in_([ln.product_id for ln in lines]))).all())
+    made = [ln for ln in lines if stations.get(ln.product_id)]
+    if not made:
+        return None
+    no = services.next_number(s, tenant_id, "kitchen_ticket", KitchenTicket, KitchenTicket.ticket_no)
+    reg = s.scalar(select(Register).where(Register.id == sale.register_id))
+    ticket = KitchenTicket(id=str(uuid.uuid4()), tenant_id=tenant_id, location_id=reg.location_id,
+                           order_id=None, sale_id=sale_id, kind="counter", ticket_no=no,
+                           table_name=f"Leti tellimus · {reg.name}", status="new", idempotency_key=key,
+                           created_at=now)
+    s.add(ticket)
+    for ln in made:
+        s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=ln.name,
+                                quantity=ln.quantity, station=stations[ln.product_id], note=ln.note))
+    _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
+    return ticket
+
+
 def send_sale_to_kitchen(s: Session, tenant_id: str, sale_id: str, now: datetime) -> tuple[KitchenTicket, bool]:
     """Counter (express) sale: the customer pays first, then what is made goes to the kitchen or bar
-    (quick-service pattern). Exactly one ticket per sale: the sale id is the idempotency key, so a retry
-    after a lost answer returns the same ticket. A table bill is never sent from its receipt: its items
-    went to the kitchen from the open bill."""
+    (quick-service pattern). Exactly one ticket per sale: the sale id is the idempotency key. Since
+    #68 the ticket is normally written WITH the sale, so this call replays it (the till shows the
+    number); for an older sale without one it creates it. A table bill is never sent from its
+    receipt: its items went to the kitchen from the open bill."""
     sale = s.scalar(select(Sale).where(Sale.id == sale_id, Sale.tenant_id == tenant_id))
     if sale is None:
         raise NotFound("sale not found")
@@ -277,22 +311,9 @@ def send_sale_to_kitchen(s: Session, tenant_id: str, sale_id: str, now: datetime
     order = s.scalar(select(Order).where(Order.tenant_id == tenant_id, Order.sale_id == sale.id))
     if order is not None and order.table.kind != "express":
         raise TableSale("a table bill goes to the kitchen from the open bill, not from its receipt")
-    stations = dict(s.execute(select(Product.id, Product.prep_station).where(
-        Product.tenant_id == tenant_id, Product.id.in_([ln.product_id for ln in sale.lines]))).all())
-    made = [ln for ln in sale.lines if stations.get(ln.product_id)]
-    if not made:
+    ticket = counter_ticket_in_tx(s, tenant_id, sale.id, now)
+    if ticket is None:
         raise NothingToSend("nothing on this sale is made in the kitchen or at the bar")
-    no = services.next_number(s, tenant_id, "kitchen_ticket", KitchenTicket, KitchenTicket.ticket_no)
-    reg = sale.register
-    ticket = KitchenTicket(id=str(uuid.uuid4()), tenant_id=tenant_id, location_id=reg.location_id,
-                           order_id=None, sale_id=sale.id, kind="counter", ticket_no=no,
-                           table_name=f"Leti tellimus · {reg.name}", status="new", idempotency_key=key,
-                           created_at=now)
-    s.add(ticket)
-    for ln in made:
-        s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=ln.name,
-                                quantity=ln.quantity, station=stations[ln.product_id], note=ln.note))
-    _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
     try:
         s.commit()
     except IntegrityError:
