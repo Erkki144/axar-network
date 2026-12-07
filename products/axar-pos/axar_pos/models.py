@@ -665,12 +665,14 @@ class Order(Base):
     location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
     table_id: Mapped[int] = mapped_column(ForeignKey("dining_tables.id"), index=True)
     # open | partially_paid | paid | invoiced (closed; remainder is a receivable) | voided
+    # | merged (owner 07.12: its lines went to ``merged_into``; its tickets/voids stay as history)
     status: Mapped[str] = mapped_column(String(16), default="open")
     version: Mapped[int] = mapped_column(Integer, default=1)
     opened_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
     sale_id: Mapped[str | None] = mapped_column(ForeignKey("sales.id"), nullable=True, unique=True)
+    merged_into: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True)
 
     lines: Mapped[list["OrderLine"]] = relationship(
         back_populates="order", order_by="OrderLine.id", lazy="selectin"

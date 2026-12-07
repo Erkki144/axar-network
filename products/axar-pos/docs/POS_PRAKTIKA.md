@@ -91,7 +91,7 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 | 2 | **Käigud: hoia / saada** (*course, hold & fire*) | eelroog ja pearoog ei tohi tulla korraga | real on käigu number. „Saada“ saadab 1. käigu, teised jäävad ootele („HOIA“). Ettekandja vajutab „Fire käik 2“ |
 | 3 | **Istekohad ja arve jagamine toodete järgi** | seltskond maksab „igaüks oma“ | rida saab istekoha numbri. „Jaga arve“ teeb istekohtade kaupa eraldi arved või lohistab tooteid arvete vahel |
 | 4 | **Tühistus vs kompensatsioon põhjusega** (tühistus tehtud, vt 4.1) (*void* enne kööki, *comp* pärast) | kao- ja pettusekontroll | void saadetud real nõuab juhataja PIN-i ja põhjust, köök saab „TÜHISTATUD“ pileti. Comp jätab rea alles 0-hinnaga ja läheb aruandesse eraldi |
-| 5 | **Laua üleviimine / arvete ühendamine** | laudu vahetatakse pidevalt | „Tõsta“ viib kogu arve või read teise lauda, „Ühenda“ liidab kaks arvet |
+| 5 | **Laua üleviimine / arvete ühendamine** (tehtud, vt 4.3) | laudu vahetatakse pidevalt | „Tõsta“ viib kogu arve või read teise lauda, „Ühenda“ liidab kaks arvet |
 | 6 | **Köögiekraani tagasikutsumine ja olekud** | köök vajutab kogemata „valmis“ | olekud: uus → töös → valmis → välja antud. „Kutsu tagasi“ (*recall*) toob viimased valmis piletid tagasi. Taimeri läved seadistatakse |
 | 7 | **Saalikaart** | ettekandja näeb, kus mis toimub | lauad joonistatakse nagu saalis, värviga (vaba / tellinud / söövad / ootab arvet) ja ajaga |
 | 8 | **Allahindlused** (protsent / summa, real / arvel) (lauas tehtud, vt 4.2) | sooduskampaaniad, töötajahind | eelseadistatud allahindlused ja õigused, suurem allahindlus nõuab juhatajat |
@@ -128,6 +128,26 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
   Kontroll R2 nõuab, et iga müügirea summa võrduks hind × kogus − soodustus.
 - **Veel tegemata:** soodustus kiirmüügis (letis), soodustus kogu arvele ja soodustuste aruanne
   päeva lõpus.
+
+### 4.3 Laua tõstmine ja arvete ühendamine (07.12, PR pos-table-transfer)
+
+- Laua arve all on nupp **„⇄ Tõsta teise lauda / ühenda arved“**. See avab sama koha laudade valiku.
+- **Vaba laud:** kogu arve liigub sinna koos köögiinfoga, ka osaliselt tasutud arve. Kui laual on
+  ainult tühi arve (keegi puudutas lauda, ridu pole), suletakse see ja laud loetakse vabaks.
+- **Laud, kus on arve:** selle laua read liidetakse sihtlaua arvele ja tasutakse ühe arvena. Sama
+  toode liidetakse üheks reaks (kogused ja köögile saadetud kogused liituvad). Kui samal tootel on
+  arvetel erinev märkus, soodustus või hind, keeldub server ühendamast ja ettekandja ühtlustab need
+  enne. Osaliselt tasutud arvet ei ühendata, sest selle raha kuulub ühele arvele.
+- Ühendatud arve võlg on alati täpselt kahe arve summa. Soodustus ümardatakse rea kaupa: 2 × 1,99 €
+  50 % soodustusega on eraldi 1,98 €, ühe reana 1,99 €. Sellist ühendamist server ei tee (AION #126) ja
+  kassa soovitab arved eraldi tasuda. Käibemaks arvutatakse lõpliku rea pealt, täpselt nagu sama
+  koguse otse sisestamisel.
+- Raha ei liigu. Köögipiletid ja tühistused jäävad algse arve juurde ajalukku. Ühendatud arve saab
+  oleku `merged` ja viite sihtarvele (`merged_into`). Kontroll R11 arvestab nende pileteid arve all,
+  kus read nüüd on. R11 annab vea, kui ühendatud arvel on veel ridu.
+- Mõlemad toimingud kasutavad arve versiooni. Kui arvet muudeti vahepeal teises seadmes, ei muutu
+  midagi ja kassa palub uuesti proovida.
+- **Veel tegemata:** üksikute toodete tõstmine teisele arvele (jagamine toodete kaupa).
 
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 

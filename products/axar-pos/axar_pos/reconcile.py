@@ -433,6 +433,17 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
     f = _Finding("R11.orders_kitchen", "Tellimus = müük; köögi tšekid = saadetud kogused")
     from .models import OrderVoid
 
+    # A merged bill's tickets count under the bill that now holds its lines (owner 07.12).
+    merged = dict(s.execute(select(Order.id, Order.merged_into).where(
+        Order.tenant_id == tenant_id, Order.merged_into.is_not(None))).all())
+
+    def holder(oid):
+        seen = set()
+        while oid in merged and oid not in seen:
+            seen.add(oid)
+            oid = merged[oid]
+        return oid
+
     ticket_qty = defaultdict(int)
     void_qty: dict[str, tuple] = {}
     for tid, kind, order_id, pid, q in s.execute(
@@ -441,7 +452,7 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
             .join(KitchenTicketLine, KitchenTicketLine.ticket_id == KitchenTicket.id)
             .where(KitchenTicket.tenant_id == tenant_id)):
         # a void ticket takes back what an earlier ticket sent (owner 07.12 "tühistus")
-        ticket_qty[(order_id, int(pid))] += -int(q) if kind == "void" else int(q)
+        ticket_qty[(holder(order_id), int(pid))] += -int(q) if kind == "void" else int(q)
         if kind == "void":
             void_qty[tid] = (order_id, int(pid), int(q))
     for v in s.scalars(select(OrderVoid).where(OrderVoid.tenant_id == tenant_id)):
@@ -457,6 +468,9 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
         covered[oid] += int(amount)
     for o in s.scalars(select(Order).where(Order.tenant_id == tenant_id)):
         f.checked += 1
+        if o.status == "merged" and (o.lines or o.merged_into is None):
+            f.fail(order_id=o.id, merged_into=o.merged_into, lines=len(o.lines),
+                   reason="a merged bill keeps no lines and names the bill that holds them")
         for ln in o.lines:
             on_lines.add((o.id, ln.product_id))
             if ticket_qty.get((o.id, ln.product_id), 0) != ln.sent_quantity or ln.sent_quantity > ln.quantity:

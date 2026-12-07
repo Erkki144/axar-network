@@ -14,6 +14,7 @@ Invariants:
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import uuid
@@ -514,3 +515,127 @@ def set_discount(s: Session, tenant_id: str, order_id: str, expected_version: in
         before_commit(s)
     s.commit()
     return get_order(s, tenant_id, order_id)
+
+
+# ------------------------------------------------------- move and merge bills
+# Owner 07.12 ("tõsta lauda", "ühenda arved"): guests change tables; two tables pay together.
+# No money moves. Kitchen tickets and voids are history and never rewritten: a merged bill
+# keeps its own tickets, and R11 counts them under the bill that now holds the lines.
+
+class TableOccupied(Conflict):
+    code = "table_occupied"
+
+
+class LinesConflict(Conflict):
+    code = "lines_conflict"
+
+
+def move_order(s: Session, tenant_id: str, order_id: str, expected_version: int, *, table_id: int,
+               now: datetime) -> Order:
+    """The whole bill (also a partly paid one) goes to a FREE table of the same place."""
+    order = get_order(s, tenant_id, order_id)
+    target = get_table(s, tenant_id, table_id)
+    if target.location_id != order.location_id:
+        raise InvalidOrder("the table is in another place")
+    if target.id == order.table_id:
+        raise InvalidOrder("the bill is already at this table")
+    occ = open_order_for_table(s, tenant_id, target.id)
+    if occ is not None:
+        # A bill opened by just tapping the table (no lines, no money) does not make it busy:
+        # it is closed as merged into the bill that arrives, so the table keeps one bill.
+        if occ.status != "open" or occ.lines:
+            raise TableOccupied(f"{target.name} already has a bill: merge them instead")
+        res = s.execute(update(Order).where(
+            Order.id == occ.id, Order.tenant_id == tenant_id, Order.status == "open", Order.version == occ.version,
+        ).values(status="merged", merged_into=order_id, version=Order.version + 1, updated_at=now)
+            .execution_options(synchronize_session=False))
+        if res.rowcount != 1:
+            s.rollback()
+            raise TableOccupied(f"{target.name} already has a bill: merge them instead")
+        events.emit(s, tenant_id=tenant_id, type="order.changed", payload={
+            "order_id": occ.id, "table_id": target.id, "status": "merged", "merged_into": order_id,
+            "version": occ.version + 1}, aggregate_type="order", aggregate_id=occ.id,
+            aggregate_version=occ.version + 1, now=now, location_id=occ.location_id)
+    from_table = order.table_id
+    res = s.execute(update(Order).where(
+        Order.id == order_id, Order.tenant_id == tenant_id, Order.status.in_(("open", "partially_paid")),
+        Order.version == expected_version,
+    ).values(table_id=target.id, version=Order.version + 1, updated_at=now).execution_options(synchronize_session=False))
+    if res.rowcount != 1:
+        s.rollback()
+        current = get_order(s, tenant_id, order_id)
+        if current.status not in ("open", "partially_paid"):
+            raise OrderNotOpen(f"order is {current.status}")
+        raise OrderChanged(f"order changed on another device (version {current.version})")
+    events.emit(s, tenant_id=tenant_id, type="order.changed", payload={
+        "order_id": order_id, "table_id": target.id, "from_table_id": from_table, "status": order.status,
+        "version": expected_version + 1}, aggregate_type="order", aggregate_id=order_id,
+        aggregate_version=expected_version + 1, now=now, location_id=order.location_id)
+    try:
+        s.commit()
+    except IntegrityError:   # another device opened a bill at that table at the same moment
+        s.rollback()
+        raise TableOccupied(f"{target.name} already has a bill: merge them instead")
+    return get_order(s, tenant_id, order_id)
+
+
+def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int, *, target_id: str,
+                 target_version: int, now: datetime) -> Order:
+    """All lines of the open ``source`` bill join the open ``target`` bill (same place).
+
+    The same product on both bills becomes one line (quantities and sent quantities add
+    up) when its note, discount and typed price agree; otherwise nothing is merged
+    (409 lines_conflict) – the waiter aligns them first. Bills with payments are not
+    merged: their money belongs to one bill."""
+    if source_id == target_id:
+        raise InvalidOrder("a bill cannot be merged into itself")
+    src, dst = get_order(s, tenant_id, source_id), get_order(s, tenant_id, target_id)
+    if src.location_id != dst.location_id:
+        raise InvalidOrder("the bills are in different places")
+    for o in (src, dst):
+        if o.status == "partially_paid":
+            raise OrderNotOpen(f"{o.table.name}: a partly paid bill is not merged")
+    have = {ln.product_id: ln for ln in dst.lines}
+    for ln in src.lines:
+        other = have.get(ln.product_id)
+        if other is not None and ((ln.note, ln.discount_pct, ln.discount_reason, ln.unit_price_cents)
+                                  != (other.note, other.discount_pct, other.discount_reason, other.unit_price_cents)
+                                  or ln.unit_price_cents is not None):
+            raise LinesConflict("the same item differs on the two bills (note, discount or amount): align them first")
+    # Money invariant (AION #126): the merged bill owes exactly what the two bills owed.
+    # A discount is rounded per line, so 2 × (1,99 at 50 %) = 1,98 apart but 1,99 as one
+    # line: such a merge would change the customer's debt and is refused, not re-priced.
+    def owed(reqs):
+        return sum(x.gross_cents for x in services._price_lines(s, tenant_id, reqs, now.date(), None,
+                                                                 location_id=dst.location_id, at=now))
+    joined = {ln.product_id: services.line_request(ln) for ln in dst.lines}
+    for ln in src.lines:
+        req = services.line_request(ln)
+        if ln.product_id in joined:
+            req = dataclasses.replace(joined[ln.product_id], quantity=joined[ln.product_id].quantity + ln.quantity)
+        joined[ln.product_id] = req
+    before = owed([services.line_request(ln) for ln in src.lines]) + owed([services.line_request(ln) for ln in dst.lines])
+    if owed(list(joined.values())) != before:
+        raise LinesConflict("merging would change the amount owed (discount rounding): pay the bills separately")
+    # Lock both headers in a fixed order (id) so two opposite merges cannot deadlock.
+    for oid, ver in sorted(((source_id, source_version), (target_id, target_version))):
+        _bump(s, tenant_id, oid, ver, now)
+    moved = 0
+    for ln in list(src.lines):
+        other = have.get(ln.product_id)
+        moved += ln.quantity
+        if other is None:
+            ln.order_id = target_id
+        else:
+            other.quantity += ln.quantity
+            other.sent_quantity += ln.sent_quantity
+            s.delete(ln)
+    s.execute(update(Order).where(Order.id == source_id, Order.tenant_id == tenant_id)
+              .values(status="merged", merged_into=target_id).execution_options(synchronize_session=False))
+    for o, ver in ((src, source_version + 1), (dst, target_version + 1)):
+        events.emit(s, tenant_id=tenant_id, type="order.changed", payload={
+            "order_id": o.id, "table_id": o.table_id, "status": "merged" if o is src else "open",
+            "version": ver, **({"merged_into": target_id} if o is src else {"merged_from": source_id})},
+            aggregate_type="order", aggregate_id=o.id, aggregate_version=ver, now=now, location_id=o.location_id)
+    s.commit()
+    return get_order(s, tenant_id, target_id)

@@ -337,6 +337,19 @@ class OrderDiscountIn(Strict):
     reason_text: Annotated[str, Field(max_length=140)] | None = None
 
 
+class OrderMoveIn(Strict):
+    """Owner 07.12: the whole bill to a free table of the same place."""
+    version: Version
+    table_id: Id
+
+
+class OrderMergeIn(Strict):
+    """Owner 07.12: this open bill joins ``target_order_id`` (both versions checked)."""
+    version: Version
+    target_order_id: Annotated[str, Field(min_length=1, max_length=36)]
+    target_version: Version
+
+
 class DiscountApprovalRequest(Strict):
     order_id: Annotated[str, Field(min_length=1, max_length=36)]
     product_id: Id
@@ -1073,7 +1086,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # amounts come from the server quote and the sale.
         return {
             "id": o.id, "table_id": o.table_id, "table_name": o.table.name, "status": o.status,
-            "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id,
+            "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id, "merged_into": o.merged_into,
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
             "lines": [{"product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
                        "unit_price_cents": ln.unit_price_cents, "note": ln.note,
@@ -1200,6 +1213,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 actor=who.staff_id or who.cashier_id, approved_by=approved_by, now=now,
                                 before_commit=before_commit)
         return order_out(o)
+
+    @app.post("/api/v1/orders/{order_id}/move")
+    def order_move(order_id: str, body: OrderMoveIn, who: Waiter, s: Db):
+        """Guests changed tables: the bill moves with them (no money moves)."""
+        visible_order(s, who, order_id)
+        orders.get_table(s, who.tenant_id, body.table_id)
+        return order_out(orders.move_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
+                                           now=settings.clock()))
+
+    @app.post("/api/v1/orders/{order_id}/merge")
+    def order_merge(order_id: str, body: OrderMergeIn, who: Waiter, s: Db):
+        """Two tables pay together: this bill's lines join the target bill (no money moves)."""
+        visible_order(s, who, order_id)
+        visible_order(s, who, body.target_order_id)
+        return order_out(orders.merge_orders(s, who.tenant_id, order_id, body.version,
+                                             target_id=body.target_order_id, target_version=body.target_version,
+                                             now=settings.clock()))
 
     @app.post("/api/v1/orders/{order_id}/kitchen")
     def order_kitchen(order_id: str, body: OrderVersionIn, who: Waiter, s: Db,
