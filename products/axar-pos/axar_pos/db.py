@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from sqlalchemy import create_engine, event, select, text
+from sqlalchemy import create_engine, event, null, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -106,6 +106,12 @@ def bind_tenant(s: Session, tenant_id: str) -> None:
 DEMO_TABLES = [(f"L{i:02d}", f"Laud {i:02d}") for i in range(1, 5)] + \
     [(f"T{i:02d}", f"Terrass {i:02d}") for i in range(1, 5)]
 
+# Where each menu category is made: coffee at the bar, food in the kitchen, bottled drinks and goods at the
+# counter (no ticket).
+# None = handed over at the counter. Written as SQL NULL: a plain None would let the
+# column default ("kitchen") fill in.
+DEMO_STATIONS = {"Kohv": "bar", "Toit": "kitchen", "Joogid": None, "Muud": None}
+
 DEMO_PRODUCTS = [  # sku, name, price (cents, VAT incl.), tax category, menu category
     ("KOHV", "Kohv", 250, "standard", "Kohv"),
     ("LATTE", "Latte", 380, "standard", "Kohv"),
@@ -138,8 +144,8 @@ def seed_demo(factory: sessionmaker[Session], tenant_id: str = "demo") -> None:
             s.add(Warehouse(tenant_id=tenant_id, location_id=loc.id, code="LADU1", name="Kohviku ladu",
                             is_default=True))
             for sku, name, price, cat, menu in DEMO_PRODUCTS:
-                s.add(Product(tenant_id=tenant_id, sku=sku, name=name,
-                              price_cents=price, tax_category=cat, category=menu))
+                s.add(Product(tenant_id=tenant_id, sku=sku, name=name, price_cents=price, tax_category=cat,
+                              category=menu, prep_station=DEMO_STATIONS[menu] or null()))
             # open price ("vaba summa"): the cashier types the amount, VAT 24 %
             s.add(Product(tenant_id=tenant_id, sku="VABA24", name="Vaba summa (KM 24%)", price_cents=0,
-                          tax_category="standard", category="Muud", kind="open_price"))
+                          tax_category="standard", category="Muud", kind="open_price", prep_station=null()))

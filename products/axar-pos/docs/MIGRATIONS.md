@@ -30,5 +30,6 @@ number, so the history is one straight line.
 | 0008 | `payments_c3` | PR #26 (stacked on O1c) | open |
 | 0009–0016 | catalog, drawer, PIN, grants, refunds, express, day closures, sold out | `main` | released |
 | 0017 | `ai_proposals` | PR CORE-P0 AI proposals | open |
+| 0018 | `products.prep_station`, `kitchen_ticket_lines.station`, counter `kitchen_tickets` | PR pos-pay-kitchen (owner 07.12) | open |
 
 When a PR merges, update this table in the same PR.

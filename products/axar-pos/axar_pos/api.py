@@ -149,6 +149,7 @@ class ProductCreateIn(Strict):
     stock_mode: Literal["none", "item", "recipe"] = "none"
     barcodes: Annotated[list[str], Field(max_length=20)] = []
     reason: Annotated[str | None, Field(max_length=200)] = None
+    prep_station: Literal["kitchen", "bar", "none"] = "kitchen"
 
 
 class ProductUpdateIn(Strict):
@@ -163,6 +164,7 @@ class ProductUpdateIn(Strict):
     active: bool | None = None
     stock_mode: Literal["none", "item", "recipe"] | None = None
     barcodes: Annotated[list[str] | None, Field(max_length=20)] = None
+    prep_station: Literal["kitchen", "bar", "none"] | None = None
 
 
 class PriceListIn(Strict):
@@ -1030,7 +1032,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"id": t.id, "ticket_no": t.ticket_no, "order_id": t.order_id, "table_name": t.table_name,
                 "status": t.status, "created_at": t.created_at.isoformat(),
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
-                "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": ln.quantity} for ln in t.lines]}
+                "express": t.kind == "counter", "sale_id": t.sale_id,
+                "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": ln.quantity,
+                           "station": ln.station} for ln in t.lines]}
 
     @app.get("/api/v1/tables")
     def tables(who: Waiter, s: Db):
@@ -1087,6 +1091,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=200 if replayed else 201, content={
             "ticket": ticket_out(ticket), "order": order_out(orders.get_order(s, who.tenant_id, order_id))},
             headers={"Idempotent-Replayed": "true" if replayed else "false"})
+
+    @app.post("/api/v1/sales/{sale_id}/kitchen")
+    def sale_kitchen(sale_id: str, who: Seller, s: Db):
+        """Counter sale paid first, then made (owner 07.12). One ticket per sale; a retry replays it."""
+        sale = s.scalar(select(Sale).where(Sale.id == sale_id, Sale.tenant_id == who.tenant_id))
+        if sale is None:
+            raise services.NotFound("sale not found")
+        same_location(who, sale.register.location_id)
+        ticket, replayed = orders.send_sale_to_kitchen(s, who.tenant_id, sale_id, settings.clock())
+        return JSONResponse(status_code=200 if replayed else 201, content={"ticket": ticket_out(ticket)},
+                            headers={"Idempotent-Replayed": "true" if replayed else "false"})
 
     @app.post("/api/v1/orders/{order_id}/pay-cash")
     def order_pay(order_id: str, body: PayOrderIn, who: Seller, s: Db,
