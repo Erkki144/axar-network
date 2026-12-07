@@ -35,7 +35,7 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn
 const slug = (s) => s.normalize('NFKD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toUpperCase().slice(0, 24) || 'ITEM';
 
 export function createInventory({ api, el, stateBox, announce, ApiError }) {
-  const st = { tab: 'invoices', items: [], suppliers: [], warehouses: [], offers: [], recipeOffer: null, card: null };
+  const st = { tab: 'invoices', items: [], suppliers: [], warehouses: [], offers: [], recipeOffer: null, card: null, stockWarehouse: '', stockQty: '' };
   let root = null;
 
   async function loadMasters() {
@@ -45,6 +45,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     st.items = items.data; st.suppliers = suppliers.data; st.warehouses = warehouses.data; st.offers = offers.data;
   }
   const item = (id) => st.items.find((x) => x.id === id);
+  const warehouseName = (id) => st.warehouses.find((w) => w.id === id)?.name ?? `Ladu #${id}`;
   const errText = (e) => (e instanceof ApiError && e.code === 'duplicate_document' ? 'Selle tarnija sama numbriga arve on juba olemas.'
     : e instanceof ApiError && e.code === 'already_posted' ? 'See arve on juba kinnitatud.' : e.message);
 
@@ -201,41 +202,86 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
 
   async function renderStock(body) {
     const gen = ++stockGen;
-    const { data: rows } = await api('/api/v1/inventory/stock');
+    let rows;
+    try { ({ data: rows } = await api('/api/v1/inventory/stock')); }
+    catch (e) {
+      if (gen === stockGen) body.replaceChildren(stateBox('error', `Laoseisu ei saanud laadida: ${errText(e)}`));
+      return;
+    }
     if (gen !== stockGen) return;
     body.replaceChildren(el('div', 'section-label', 'Laoseis'),
-      el('p', 'muted', 'Väärtus on liikuva kaalutud keskmise omahinnaga (km-ta). Müügid kantakse laost maha automaatselt.'));
-    if (!rows.length) { body.append(el('p', 'muted-p', 'Laos pole veel midagi. Kinnita esimene ostuarve.')); return; }
-    const table = el('table', 'sales-table inv-stock'); const th = el('thead'); const hr = el('tr');
-    for (const h of ['Kaup', 'Kogus', 'Väärtus', 'Keskmine hind', '']) hr.append(el('th', null, h));
-    th.append(hr); const tb = el('tbody');
-    let total = 0;
-    for (const r of rows) {
-      total += r.value_cents;
-      const tr = el('tr'); tr.dataset.item = r.sku; if (r.negative) tr.classList.add('negative');
-      const open = el('button', null, 'Laokaart'); open.type = 'button'; open.setAttribute('aria-label', `Laokaart: ${r.name}`);
-      open.addEventListener('click', () => { st.card = r; renderCard(body); });
-      const td = el('td'); td.append(open);
-      tr.append(el('td', null, r.name), el('td', 'num', formatQty(r.qty_micro, r.uom) + (r.negative ? ' ⚠' : '')),
-        el('td', 'num', formatEuro(r.value_cents)), el('td', 'num', r.unit_cost_micro ? unitCost(r.unit_cost_micro, r.uom) : '—'), td);
-      tb.append(tr);
+      el('p', 'muted', 'Hetkeseis liikuva kaalutud keskmise omahinnaga (km-ta).'));
+    const filters = el('div', 'inv-head');
+    const wh = el('select', 'inv-select');
+    wh.append(option('', 'Kõik laod', !st.stockWarehouse));
+    const known = new Map(st.warehouses.map((w) => [w.id, w.name]));
+    for (const r of rows) if (!known.has(r.warehouse_id)) known.set(r.warehouse_id, warehouseName(r.warehouse_id));
+    if (st.stockWarehouse && !known.has(Number(st.stockWarehouse))) st.stockWarehouse = '';
+    for (const [id, name] of known) wh.append(option(id, name, st.stockWarehouse === String(id)));
+    const qty = el('select', 'inv-select');
+    for (const [id, label] of [['', 'Kõik kogused'], ['plus', 'Positiivne'], ['zero', 'Null'], ['minus', 'Negatiivne']])
+      qty.append(option(id, label, st.stockQty === id));
+    filters.append(field('Ladu', wh), field('Kogus', qty));
+    const report = el('div');
+    body.append(filters, report);
+    function show() {
+      const shown = rows.filter((r) =>
+        (!st.stockWarehouse || String(r.warehouse_id) === st.stockWarehouse)
+        && (!st.stockQty || (st.stockQty === 'plus' ? r.qty_micro > 0
+          : st.stockQty === 'zero' ? r.qty_micro === 0 : r.qty_micro < 0)));
+      report.replaceChildren();
+      if (!shown.length) {
+        report.append(el('p', 'muted-p', rows.length ? 'Valitud filtritega saldosid ei ole.' : 'Laos pole veel midagi. Kinnita esimene ostuarve.'));
+        return;
+      }
+      const table = el('table', 'sales-table inv-stock'); const th = el('thead'); const hr = el('tr');
+      for (const name of ['Kaup', 'Ladu', 'Kogus', 'Väärtus', 'Keskmine hind', '']) hr.append(el('th', null, name));
+      th.append(hr); const tb = el('tbody');
+      let total = 0;
+      for (const r of shown) {
+        total += r.value_cents;
+        const name = warehouseName(r.warehouse_id);
+        const tr = el('tr'); tr.dataset.item = r.sku; if (r.negative) tr.classList.add('negative');
+        const open = el('button', null, 'Laokaart'); open.type = 'button';
+        open.setAttribute('aria-label', `Laokaart: ${r.name}, ${name}`);
+        open.addEventListener('click', () => { st.card = r; renderCard(body); });
+        const td = el('td'); td.append(open);
+        tr.append(el('td', null, r.name), el('td', null, name),
+          el('td', 'num', formatQty(r.qty_micro, r.uom) + (r.negative ? ' ⚠' : '')),
+          el('td', 'num', formatEuro(r.value_cents)), el('td', 'num', r.unit_cost_micro ? unitCost(r.unit_cost_micro, r.uom) : '—'), td);
+        tb.append(tr);
+      }
+      table.append(th, tb);
+      const caption = st.stockWarehouse || st.stockQty ? 'Kuvatud ridade väärtus' : 'Laovaru kokku';
+      report.append(table, el('p', 'inv-total', `${caption} ${formatEuro(total)}`));
     }
-    table.append(th, tb);
-    body.append(table, el('p', 'inv-total', `Laovaru kokku ${formatEuro(total)}`));
+    wh.addEventListener('change', () => { st.stockWarehouse = wh.value; show(); });
+    qty.addEventListener('change', () => { st.stockQty = qty.value; show(); });
+    show();
   }
 
   async function renderCard(body) {
     const gen = ++stockGen;
     const r = st.card;
-    const { data: moves } = await api(`/api/v1/inventory/items/${r.item_id}/card`);
+    let moves;
+    try { ({ data: moves } = await api(`/api/v1/inventory/items/${r.item_id}/card`)); }
+    catch (e) {
+      if (gen === stockGen) {
+        st.card = null;
+        announce(`Laokaarti ei saanud laadida: ${errText(e)}`);
+      }
+      return;
+    }
     if (gen !== stockGen) return;
     body.replaceChildren();
     const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.addEventListener('click', () => { st.card = null; renderStock(body); });
-    body.append(back, el('div', 'section-label', `Laokaart: ${r.name}`));
+    body.append(back, el('div', 'section-label', `Laokaart: ${r.name} · ${warehouseName(r.warehouse_id)}`));
+    const here = moves.filter((m) => m.warehouse_id === r.warehouse_id);
+    if (!here.length) { body.append(el('p', 'muted-p', 'Selle kauba liikumisi selles laos ei ole.')); return; }
     const table = el('table', 'sales-table inv-card'); const th = el('thead'); const hr = el('tr');
     for (const h of ['Kuupäev', 'Liik', 'Kogus', 'Väärtus', 'Omahinda (kulu)']) hr.append(el('th', null, h));
     th.append(hr); const tb = el('tbody');
-    for (const m of moves) {
+    for (const m of here) {
       const tr = el('tr'); tr.dataset.kind = m.kind;
       tr.append(el('td', null, m.business_date), el('td', null, KIND_ET[m.kind] || m.kind),
         el('td', 'num', m.qty_micro ? formatQty(m.qty_micro, r.uom) : '—'), el('td', 'num', formatEuro(m.value_cents)),
