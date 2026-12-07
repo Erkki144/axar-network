@@ -65,3 +65,11 @@ ja viimati kasutatud vahekaart jäetakse meelde.
 - Ülejäänud enne esimest päris kliendipäeva vajalikud oskused: kaardi- ja ülekandemakse tagastus,
   päeva sulgemise aruanne (Z) ja vahearuanne (X), „otsas“ märge, allahindlus ning lisandid.
   Loetelu on dokumendis `DAY_SIMULATION_2026-12-07.md`.
+
+## Omaniku tagasiside 07.12 (kuvatõmmis kassast)
+
+| # | Omaniku märkus | Mis muutus |
+|---|---|---|
+| T1 | Loosungeid pole vaja. | Kassa ülaosast eemaldati „Kiire teenindus. Vähem samme.“, alapealkiri ja „Teadmiseks“ kaart. Tooted on kohe ülal. |
+| T2 | Kassa peab olema kohapõhine: ülal paremal ei tohi saada kassat valida. Teenindaja logib sisse oma koodiga. | Kassa valikut pole enam üheski režiimis. Asukoht ja kassa on näha vasakul ülal. Päris kassa seotakse kontoris loodud ühekordse sidumiskoodiga ühe koha ja kassaga ning teenindaja logib sisse PIN-iga. Seda saab arvutis käivitada ühe käsuga `python scripts\start_real_till.py`. Demos saab testimiseks kasutada lehe aadressis `?kassa=KOOD`, kassas endas seda valikut pole. |
+| T3 | Nupud „Sularaha sisse“ ja „Sularaha välja“ peavad olema eraldi: ülemises reas nupuna, mis avab akna, ja loogiliselt korraldatud. | Ülemises reas on suletud kassa korral nupp „Ava kassa“. Avatud kassa korral on seal nupp „Kassa avatud · summa ▾“, mis avab akna „Kassa ja vahetus“: sularaha kassas, „Sularaha sisse“, „Sularaha välja / seifi“ ja „Sulge vahetus ja loe raha“. Paremal paneelil on nüüd ainult tellimus. |

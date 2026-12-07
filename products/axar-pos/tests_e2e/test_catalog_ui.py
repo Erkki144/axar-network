@@ -102,9 +102,9 @@ def test_new_product_four_eyes_live_till_and_outlet_price(shop):
     regs = {r["code"]: r["id"] for r in srv.api("/api/v1/registers")}
     p.goto(f"{srv.base}/one/")
     p.wait_for_selector("#product-grid .product")
-    p.select_option("#register-select", str(regs["SADAM1"]))
+    p.goto(f"{srv.base}/one/?kassa=SADAM1"); p.wait_for_selector("#product-grid .product")
     expect(tile(p, "Seljanka")).to_contain_text("6,90 €", timeout=10_000)
-    p.select_option("#register-select", str(regs["KASSA1"]))
+    p.goto(f"{srv.base}/one/?kassa=KASSA1"); p.wait_for_selector("#product-grid .product")
     expect(tile(p, "Seljanka")).to_contain_text("6,50 €", timeout=10_000)
 
     # 5. an earlier sale keeps its price after a base price change

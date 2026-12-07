@@ -151,3 +151,19 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 }
 .nav-item small { font-size: 12px; }
 .search-wrap input{height:100%}
+/* Owner 07.12: drawer actions in the top row (chip opens "Kassa ja vahetus"); no slogans. */
+.top-right .drawer-status{min-height:0;display:flex;align-items:center}
+.drawer-chip{min-height:44px;border-radius:12px;border:1px solid #b8d7ca;background:#f3faf5;color:#205f56;font-weight:800;font-size:13px;padding:0 14px;white-space:nowrap}
+.drawer-chip.closed{background:#185c55;color:#fff;border-color:#185c55}
+.drawer-chip strong{font-variant-numeric:tabular-nums}
+.drawer-figure{display:flex;justify-content:space-between;align-items:baseline;margin:16px 0;padding:14px 16px;border-radius:12px;background:#f2f7f4}
+.drawer-figure strong{font-size:24px;font-variant-numeric:tabular-nums;color:#185b54}
+.drawer-actions{display:grid;gap:10px}
+.drawer-actions .secondary-btn{margin-top:0}
+.workspace-body{padding-top:24px}
+.register-fixed-label strong,.register-fixed-label small{display:block}
+@media (max-width:640px){
+  .drawer-chip .chip-label,.drawer-chip .chip-caret{display:none}
+  .drawer-chip{padding:0 12px}
+  .workspace-body{padding-top:18px}
+}
