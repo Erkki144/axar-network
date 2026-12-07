@@ -54,11 +54,16 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# Owner 07.12: a short kitchen note per line. Trimmed, one line, no control characters.
+Note = Annotated[str, Field(min_length=1, max_length=140, pattern=r"^[^\x00-\x1f\x7f]*\S[^\x00-\x1f\x7f]*$")] | None
+
+
 class SaleLineIn(Strict):
     product_id: Annotated[int, Field(strict=True, ge=1)]
     quantity: Qty
     # open-price product only ("vaba summa"); the server checks kind and limit
     unit_price_cents: Annotated[int, Field(strict=True, ge=1, le=10_000_000)] | None = None
+    note: Note = None   # kitchen note ("ilma sibulata"); never changes the price
 
 
 Id = Annotated[int, Field(strict=True, ge=1)]
@@ -71,6 +76,7 @@ class OrderLineIn(Strict):
     product_id: Annotated[int, Field(strict=True, ge=1)]
     quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
     unit_price_cents: Annotated[int, Field(strict=True, ge=1, le=10_000_000)] | None = None
+    note: Note = None
 
 
 class SoldOutIn(Strict):
@@ -878,7 +884,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return services.quote_cash_sale(
             s,
             tenant_id=who.tenant_id,
-            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents) for ln in body.lines],
+            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note) for ln in body.lines],
             settings=settings,
             now=settings.clock(),
             location_id=outlet_of(who, s, body.register_id),
@@ -898,7 +904,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             register_id=body.register_id,
             cashier_id=who.cashier_id,
             idempotency_key=idempotency_key,
-            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents) for ln in body.lines],
+            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note) for ln in body.lines],
             tendered_cents=body.tendered_cents,
             settings=settings,
             now=settings.clock(),
@@ -1024,7 +1030,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id,
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
             "lines": [{"product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
-                       "unit_price_cents": ln.unit_price_cents}
+                       "unit_price_cents": ln.unit_price_cents, "note": ln.note}
                       for ln in o.lines],
         }
 
@@ -1034,7 +1040,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
                 "express": t.kind == "counter", "sale_id": t.sale_id,
                 "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": ln.quantity,
-                           "station": ln.station} for ln in t.lines]}
+                           "station": ln.station, "note": ln.note} for ln in t.lines]}
 
     @app.get("/api/v1/tables")
     def tables(who: Waiter, s: Db):
@@ -1079,7 +1085,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def order_lines(order_id: str, body: OrderLinesIn, who: Waiter, s: Db):
         visible_order(s, who, order_id)
         o = orders.set_lines(s, who.tenant_id, order_id, body.version,
-                             [(x.product_id, x.quantity, x.unit_price_cents) for x in body.lines], settings.clock())
+                             [(x.product_id, x.quantity, x.unit_price_cents, x.note) for x in body.lines],
+                             settings.clock())
         return order_out(o)
 
     @app.post("/api/v1/orders/{order_id}/kitchen")

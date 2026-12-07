@@ -151,22 +151,26 @@ def _bump(s: Session, tenant_id: str, order_id: str, expected_version: int, now:
 
 def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
               lines: list[tuple], now: datetime) -> Order:
-    """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents])]``.
+    """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents[, note]])]``.
 
     The third element is the typed amount of an open-price product ("vaba
-    summa"). A product marked sold out at this place may not be ADDED or
-    increased; a line already on the bill stays payable."""
+    summa"), the fourth a kitchen note ("ilma sibulata"). A product marked sold
+    out at this place may not be ADDED or increased; a line already on the bill
+    stays payable. The note of a line the kitchen already has is locked: the
+    kitchen would never see the change."""
     from . import availability
 
     order = get_order(s, tenant_id, order_id)
     wanted: dict[int, int] = {}
     prices: dict[int, int | None] = {}
+    notes: dict[int, str | None] = {}
     for item in lines:
         pid, qty = item[0], item[1]
         if pid in wanted:
             raise InvalidOrder(f"product {pid} listed twice")
         wanted[pid] = qty
         prices[pid] = item[2] if len(item) > 2 else None
+        notes[pid] = (item[3].strip() or None) if len(item) > 3 and item[3] else None
     for pid in wanted:
         p = s.scalar(select(Product).where(Product.id == pid, Product.tenant_id == tenant_id,
                                            Product.active.is_(True)))
@@ -181,16 +185,20 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
         if wanted.get(pid, 0) < ln.sent_quantity:
             s.rollback()
             raise InvalidOrder(f"cannot go below {ln.sent_quantity} already sent to the kitchen")
+        if pid in wanted and ln.sent_quantity and notes[pid] != ln.note:
+            s.rollback()
+            raise NoteLocked("the kitchen already has this item; its note can no longer change")
     for pid, ln in current.items():
         if pid not in wanted:
             s.delete(ln)
         else:
             ln.quantity = wanted[pid]
             ln.unit_price_cents = prices[pid]
+            ln.note = notes[pid]
     for pid, qty in wanted.items():
         if pid not in current:
             s.add(OrderLine(order_id=order_id, tenant_id=tenant_id, product_id=pid, quantity=qty, sent_quantity=0,
-                            unit_price_cents=prices[pid]))
+                            unit_price_cents=prices[pid], note=notes[pid]))
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     s.commit()
     return get_order(s, tenant_id, order_id)
@@ -225,7 +233,8 @@ def send_to_kitchen(s: Session, tenant_id: str, order_id: str, expected_version:
     for ln in unsent:
         name = s.scalar(select(Product.name).where(Product.id == ln.product_id))
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=name,
-                                quantity=ln.quantity - ln.sent_quantity, station=stations[ln.product_id]))
+                                quantity=ln.quantity - ln.sent_quantity, station=stations[ln.product_id],
+                                note=ln.note))
         ln.sent_quantity = ln.quantity
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
@@ -240,6 +249,10 @@ def send_to_kitchen(s: Session, tenant_id: str, order_id: str, expected_version:
         raise Conflict("concurrent kitchen send; reload the order and retry")
     s.refresh(ticket)
     return ticket, False
+
+
+class NoteLocked(Conflict):
+    code = "note_locked"
 
 
 class TableSale(Conflict):
@@ -276,7 +289,7 @@ def send_sale_to_kitchen(s: Session, tenant_id: str, sale_id: str, now: datetime
     s.add(ticket)
     for ln in made:
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=ln.name,
-                                quantity=ln.quantity, station=stations[ln.product_id]))
+                                quantity=ln.quantity, station=stations[ln.product_id], note=ln.note))
     _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
     try:
         s.commit()
@@ -331,7 +344,7 @@ def pay_order_cash(s: Session, *, tenant_id: str, order_id: str, expected_versio
     # Lock order (C3): bill row first, then the drawer inside the sale — the
     # same order as split payments, so the two paths cannot deadlock.
     s.execute(select(Order.id).where(Order.id == order_id, Order.tenant_id == tenant_id).with_for_update())
-    lines = [services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents) for ln in order.lines]
+    lines = [services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note) for ln in order.lines]
 
     def close_order(sess: Session, sale: Sale) -> None:
         res = sess.execute(update(Order).where(

@@ -519,6 +519,7 @@ class LineRequest:
     product_id: int
     quantity: int
     unit_price_cents: int | None = None   # open-price product only ("vaba summa")
+    note: str | None = None               # kitchen note ("ilma sibulata"), not a price input
 
 
 def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: int,
@@ -529,6 +530,7 @@ def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: in
         "tendered_cents": tendered_cents,
         # an open-price line adds its typed amount; other lines keep their old shape
         "lines": [[ln.product_id, ln.quantity] + ([ln.unit_price_cents] if ln.unit_price_cents is not None else [])
+                  + ([{"note": ln.note}] if ln.note else [])   # only when present: old hashes unchanged
                   for ln in lines],
     }
     if extra:  # only added when present, so existing hashes are unchanged
@@ -575,6 +577,7 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             name=p.name,
             unit_price_cents=unit,
             quantity=req.quantity,
+            note=req.note or None,
             gross_cents=gross,
             tax_category=p.tax_category,
             vat_rate_bp=rate,

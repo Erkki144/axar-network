@@ -405,6 +405,8 @@ class SaleLine(Base):
     name: Mapped[str] = mapped_column(String(200))
     unit_price_cents: Mapped[int] = mapped_column(BigInteger)
     quantity: Mapped[int] = mapped_column(Integer)
+    # Kitchen note carried from the basket (counter sale → kitchen ticket); not printed on the receipt.
+    note: Mapped[str | None] = mapped_column(String(140), nullable=True)
     gross_cents: Mapped[int] = mapped_column(BigInteger)
     tax_category: Mapped[str] = mapped_column(String(32))
     vat_rate_bp: Mapped[int] = mapped_column(Integer)
@@ -691,6 +693,8 @@ class OrderLine(Base):
     # Open-price product only ("vaba summa"): the amount the cashier typed,
     # checked against the POS limit by the server. NULL for priced products.
     unit_price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Owner 07.12: a note for the kitchen ("ilma sibulata"). Locked once the line was sent.
+    note: Mapped[str | None] = mapped_column(String(140), nullable=True)
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
@@ -733,6 +737,7 @@ class KitchenTicketLine(Base):
     name: Mapped[str] = mapped_column(String(200))
     quantity: Mapped[int] = mapped_column(Integer)
     station: Mapped[str | None] = mapped_column(String(16), nullable=True)   # kitchen | bar
+    note: Mapped[str | None] = mapped_column(String(140), nullable=True)     # "ilma sibulata"
 
 
 # ------------------------------------------------------------ payments (C3, #15)
