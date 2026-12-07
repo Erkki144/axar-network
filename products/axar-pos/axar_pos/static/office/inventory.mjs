@@ -212,13 +212,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     body.replaceChildren(el('div', 'section-label', 'Laoseis'),
       el('p', 'muted', 'Hetkeseis liikuva kaalutud keskmise omahinnaga (km-ta).'));
     const filters = el('div', 'inv-head');
-    const wh = el('select', 'inv-select');
+    const wh = el('select', 'inv-select'); wh.setAttribute('aria-label', 'Ladu');
     wh.append(option('', 'Kõik laod', !st.stockWarehouse));
     const known = new Map(st.warehouses.map((w) => [w.id, w.name]));
     for (const r of rows) if (!known.has(r.warehouse_id)) known.set(r.warehouse_id, warehouseName(r.warehouse_id));
     if (st.stockWarehouse && !known.has(Number(st.stockWarehouse))) st.stockWarehouse = '';
     for (const [id, name] of known) wh.append(option(id, name, st.stockWarehouse === String(id)));
-    const qty = el('select', 'inv-select');
+    const qty = el('select', 'inv-select'); qty.setAttribute('aria-label', 'Kogus');
     for (const [id, label] of [['', 'Kõik kogused'], ['plus', 'Positiivne'], ['zero', 'Null'], ['minus', 'Negatiivne']])
       qty.append(option(id, label, st.stockQty === id));
     filters.append(field('Ladu', wh), field('Kogus', qty));
