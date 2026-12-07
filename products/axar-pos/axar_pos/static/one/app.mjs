@@ -1489,10 +1489,10 @@ async function withKitchenFirst(open) {
     sendToKitchen();
     await S.orderQueue;
     if (unsentStationLines(cartLines()).length) return;
-    // The send bumps the order version, so the server quote must be fetched again
-    // before payment opens (payment refuses a quote for an older version).
-    if (!(await freshQuote())) return;
   }
+  // A kitchen send (here or from another device, seen via the live stream) bumps
+  // the order version, so the quote must match it before payment opens.
+  if (S.mode === 'tables' && S.order?.status === 'open' && !(await freshQuote())) return;
   return open();
 }
 
