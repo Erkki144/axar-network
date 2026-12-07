@@ -288,7 +288,12 @@ def repo_overview() -> str:
 
 
 class ModelError(Exception):
-    """A model call failed; the message is safe to post (no key, explains what the owner can do)."""
+    """A model call failed; the message is safe to post (no key, explains what the owner can do).
+    ``transient`` = overload, quota or server error: nothing to fix, try again later."""
+
+    def __init__(self, message: str, transient: bool = False):
+        super().__init__(message)
+        self.transient = transient
 
 
 def _https_post(url: str, headers: dict, body: bytes, timeout: int = 300) -> tuple[int, bytes]:
@@ -320,6 +325,8 @@ def explain_gemini_error(status: int, raw: bytes, model: str) -> str:
     elif status == 429:
         hint = (f"mudeli `{model}` kvoot on täis (tasuta võtme minuti- või päevapiir): proovi hiljem või vali "
                 "GEMINI_MODEL muutujaga mõni Flash mudel")
+    elif status >= 500:
+        hint = f"Gemini mudel `{model}` on ajutiselt üle koormatud või maas (Google'i poolne tõrge)"
     else:
         hint = f"Gemini API vastas HTTP {status}"
     return f"{hint}. (HTTP {status}: {msg})"
@@ -353,9 +360,9 @@ def call_gemini(instruction: str, context: str, env: dict,
                 sleep(10 * (attempt + 1) ** 2)
                 continue
             break
-        if status != 404:                       # only a missing default model falls through to the next one
+        if status not in (404, *RETRY_STATUS):   # a missing, overloaded or quota-limited model falls through
             break
-    raise ModelError(last.replace(key, "[REDACTED]"))
+    raise ModelError(last.replace(key, "[REDACTED]"), status in RETRY_STATUS)
 
 
 def _gemini_text(raw: bytes, model: str) -> str:
@@ -418,8 +425,10 @@ def step_think(env: dict, call_model: Callable[[str, str, dict], str] = call_gem
     except ModelError as e:
         # Fail visibly in the thread instead of a silent red job: the post step publishes this note.
         print(f"::error::{run.agent} model call failed: {redact(str(e))}", file=sys.stderr)
+        todo = ("seadistuses pole viga: kirjuta mõne minuti pärast uuesti" if e.transient
+                else "paranda Gemini seadistus ja kirjuta uuesti")
         text = (f"⚠️ {run.agent} ei vastanud: {e}\n\n"
-                f"HANDOFF: owner paranda Gemini seadistus ja kirjuta uuesti `/{run.agent} {run.task}`")
+                f"HANDOFF: owner {todo} `/{run.agent} {run.task}`")
     with open(env.get("AXAR_ANSWER_PATH", "answer.txt"), "w", encoding="utf-8") as f:
         f.write(redact(text))
     return 0
