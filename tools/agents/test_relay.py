@@ -327,9 +327,31 @@ def test_gemini_errors_are_explained_and_never_leak_the_key(status, body, expect
 def test_gemini_quota_retries_with_backoff_then_explains():
     slept = []
     post = FakePost(*[(429, err_body(429, "Resource has been exhausted"))] * 3)
-    with pytest.raises(relay.ModelError, match="kvoot"):
-        relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY}, post=post, sleep=slept.append)
-    assert len(post.calls) == 3 and slept == [10, 40]          # no fallback to another model on quota
+    with pytest.raises(relay.ModelError, match="kvoot") as e:
+        relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY, "GEMINI_MODEL": "m1"}, post=post, sleep=slept.append)
+    assert len(post.calls) == 3 and slept == [10, 40] and e.value.transient   # owner-chosen model: no fallback
+
+
+def test_gemini_overload_on_the_default_falls_back_to_the_second_model():
+    """#60 run 47858789188: gemini-flash-latest answered 503 'high demand' three times."""
+    busy = (503, err_body(503, "This model is currently experiencing high demand."))
+    post = FakePost(busy, busy, busy, (200, ok_body("ok")))
+    assert relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY}, post=post, sleep=lambda s: None) == "ok"
+    assert "gemini-2.5-flash" in post.calls[3][0]
+
+
+def test_gemini_overload_everywhere_is_transient_and_says_so():
+    post = FakePost(*[(503, err_body(503, "high demand"))] * 6)
+    with pytest.raises(relay.ModelError, match="ajutiselt") as e:
+        relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY}, post=post, sleep=lambda s: None)
+    assert e.value.transient and len(post.calls) == 6
+
+
+def test_gemini_invalid_key_is_not_transient_and_tries_no_other_model():
+    post = FakePost((400, err_body(400, "API key not valid", "API_KEY_INVALID")))
+    with pytest.raises(relay.ModelError) as e:
+        relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY}, post=post, sleep=lambda s: None)
+    assert not e.value.transient and len(post.calls) == 1
 
 
 def test_gemini_transient_error_then_success():
@@ -357,11 +379,11 @@ def test_think_turns_a_model_failure_into_a_visible_owner_note(tmp_path, monkeyp
     run = {"agent": "gemini", "task": "audit", "note": "", "number": 60, "hop": 1, "actor": "o", "key": "k"}
 
     def broken(i, c, env):
-        raise relay.ModelError("mudeli kvoot on täis")
+        raise relay.ModelError("mudeli kvoot on täis", transient=True)
     env = {"AXAR_RUN": json.dumps(run), "GITHUB_REPOSITORY": "o/r", "AXAR_ANSWER_PATH": str(answer)}
     assert relay.step_think(env, broken) == 0
     text = answer.read_text()
-    assert "gemini ei vastanud" in text and "kvoot" in text
+    assert "gemini ei vastanud" in text and "kvoot" in text and "seadistuses pole viga" in text
     assert relay.next_dispatch(relay.Run(**run), text, 6) == {"label": "needs-owner"}   # never chains to an agent
 
 
