@@ -55,7 +55,8 @@ MAX_CONTEXT = 400_000
 MODEL_ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "GEMINI_API_KEY", "GEMINI_MODEL")
 # Gemini is called over its REST API (no CLI): one request, a clear error, no agentic tools on the runner.
 # Flash works on a free API key; Pro often has a zero free quota and made the CLI retry for minutes (#60).
-GEMINI_DEFAULT_MODELS = ("gemini-flash-latest", "gemini-2.5-flash")
+# gemini-2.5-flash is closed to new keys (404 on #60, 2026-12-07); Google points to gemini-3.5-flash-lite.
+GEMINI_DEFAULT_MODELS = ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash-lite")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 MODEL_NAME = re.compile(r"^[a-z0-9][a-z0-9.\-]{0,63}$")
 RETRY_STATUS = (429, 500, 502, 503, 504)
@@ -226,7 +227,17 @@ def build_prompt(run: Run, thread: str, extra: str) -> tuple[str, str]:
     return redact(head), ctx
 
 
+# A model call that failed is not an agent turn: its note carries a marker MARK does not count, so failed
+# attempts never use up the thread's hop limit. Such a note never dispatches anyone (see step_post), and the
+# sentinel is stripped from real model output, so a model cannot use it to dodge hop counting.
+FAILED = "<!-- axar-model-failed -->"
+
+
 def answer_body(run: Run, agent: str, text: str) -> str:
+    if text.startswith(FAILED):
+        note = redact(text[len(FAILED):]).strip()[:2000]
+        return (f"<!-- axar-agent-error:{agent} -->\n**{agent.capitalize()}** · `{run.task}` · ei vastanud "
+                f"(ei loe sammuks)\n\n{note}")
     text = redact(text).strip()[:60_000]
     return (f"<!-- axar-agent:{agent} hop={run.hop} -->\n**{agent.capitalize()}** · `{run.task}` · samm "
             f"{run.hop} · nõuandev, ei ühenda ega avalda midagi\n\n{text}")
@@ -349,20 +360,24 @@ def call_gemini(instruction: str, context: str, env: dict,
         "generationConfig": {"temperature": 0.2, "maxOutputTokens": 8192},
     }).encode()
     headers = {"Content-Type": "application/json", "x-goog-api-key": key}
-    last = ""
+    last, transient = "", ""
     for model in models:
         for attempt in range(3):
             status, raw = post(GEMINI_URL.format(model=model), headers, body)
             if status == 200:
                 return _gemini_text(raw, model)
             last = explain_gemini_error(status, raw, model)
+            if status in RETRY_STATUS:
+                transient = last                    # an overload is the real story, not a later 404
             if status in RETRY_STATUS and attempt < 2:
                 sleep(10 * (attempt + 1) ** 2)
                 continue
             break
         if status not in (404, *RETRY_STATUS):   # a missing, overloaded or quota-limited model falls through
             break
-    raise ModelError(last.replace(key, "[REDACTED]"), status in RETRY_STATUS)
+    if transient:
+        raise ModelError(transient.replace(key, "[REDACTED]"), True)
+    raise ModelError(last.replace(key, "[REDACTED]"))
 
 
 def _gemini_text(raw: bytes, model: str) -> str:
@@ -421,13 +436,13 @@ def step_think(env: dict, call_model: Callable[[str, str, dict], str] = call_gem
         "\n\n" + repo_overview() if run.task == "audit" or not is_pr else "")
     instruction, context = build_prompt(run, thread, extra)
     try:
-        text = call_model(instruction, context, env)
+        text = call_model(instruction, context, env).replace(FAILED, "")
     except ModelError as e:
         # Fail visibly in the thread instead of a silent red job: the post step publishes this note.
         print(f"::error::{run.agent} model call failed: {redact(str(e))}", file=sys.stderr)
         todo = ("seadistuses pole viga: kirjuta mõne minuti pärast uuesti" if e.transient
                 else "paranda Gemini seadistus ja kirjuta uuesti")
-        text = (f"⚠️ {run.agent} ei vastanud: {e}\n\n"
+        text = (f"{FAILED}⚠️ {run.agent} ei vastanud: {e}\n\n"
                 f"HANDOFF: owner {todo} `/{run.agent} {run.task}`")
     with open(env.get("AXAR_ANSWER_PATH", "answer.txt"), "w", encoding="utf-8") as f:
         f.write(redact(text))
@@ -441,6 +456,9 @@ def step_post(env: dict) -> int:
         text = f.read()
     gh("api", f"repos/{repo}/issues/{run.number}/comments", "-F", "body=@-",
        input_text=answer_body(run, run.agent, text))
+    if text.startswith(FAILED):                 # a failed call asks the owner, never another agent
+        gh("api", f"repos/{repo}/issues/{run.number}/labels", "-f", "labels[]=needs-owner")
+        return 0
     nxt = next_dispatch(run, text, int(env.get("AXAR_AGENTS_MAX_HOPS") or 6))
     if nxt and "label" in nxt:
         gh("api", f"repos/{repo}/issues/{run.number}/labels", "-f", f"labels[]={nxt['label']}")

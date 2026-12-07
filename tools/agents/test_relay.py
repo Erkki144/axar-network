@@ -337,14 +337,26 @@ def test_gemini_overload_on_the_default_falls_back_to_the_second_model():
     busy = (503, err_body(503, "This model is currently experiencing high demand."))
     post = FakePost(busy, busy, busy, (200, ok_body("ok")))
     assert relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY}, post=post, sleep=lambda s: None) == "ok"
-    assert "gemini-2.5-flash" in post.calls[3][0]
+    assert "gemini-flash-lite-latest" in post.calls[3][0]
+
+
+def test_gemini_overload_then_retired_fallback_reports_the_overload():
+    """#60 run 47861105958: the default was busy (503) and the old fallback answered 404 'no longer available';
+    the note blamed the setup. The overload is now what is reported, as transient."""
+    busy = (503, err_body(503, "high demand"))
+    gone = (404, err_body(404, "models/x is no longer available to new users"))
+    post = FakePost(busy, busy, busy, gone, gone)
+    with pytest.raises(relay.ModelError, match="ajutiselt") as e:
+        relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY}, post=post, sleep=lambda s: None)
+    assert e.value.transient and len(post.calls) == 5
+    assert [c[0].split("models/")[1].split(":")[0] for c in post.calls[3:]] == list(relay.GEMINI_DEFAULT_MODELS[1:])
 
 
 def test_gemini_overload_everywhere_is_transient_and_says_so():
-    post = FakePost(*[(503, err_body(503, "high demand"))] * 6)
+    post = FakePost(*[(503, err_body(503, "high demand"))] * 9)
     with pytest.raises(relay.ModelError, match="ajutiselt") as e:
         relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY}, post=post, sleep=lambda s: None)
-    assert e.value.transient and len(post.calls) == 6
+    assert e.value.transient and len(post.calls) == 9
 
 
 def test_gemini_invalid_key_is_not_transient_and_tries_no_other_model():
@@ -362,7 +374,7 @@ def test_gemini_transient_error_then_success():
 def test_gemini_missing_default_model_falls_back_once():
     post = FakePost((404, err_body(404, "not found")), (200, ok_body("ok")))
     assert relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY}, post=post, sleep=lambda s: None) == "ok"
-    assert "gemini-2.5-flash" in post.calls[1][0]
+    assert "gemini-flash-lite-latest" in post.calls[1][0]
 
 
 @pytest.mark.parametrize("raw", [json.dumps({"candidates": [{"finishReason": "SAFETY"}]}).encode(),
@@ -384,7 +396,33 @@ def test_think_turns_a_model_failure_into_a_visible_owner_note(tmp_path, monkeyp
     assert relay.step_think(env, broken) == 0
     text = answer.read_text()
     assert "gemini ei vastanud" in text and "kvoot" in text and "seadistuses pole viga" in text
-    assert relay.next_dispatch(relay.Run(**run), text, 6) == {"label": "needs-owner"}   # never chains to an agent
+    body = relay.answer_body(relay.Run(**run), "gemini", text)
+    assert relay.hops_so_far([{"body": body}]) == 0 and "ei loe sammuks" in body   # a failure is not a hop
+    assert relay.FAILED not in body
+
+
+def test_a_failed_call_never_dispatches_even_with_a_handoff(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(relay, "gh", lambda *a, **k: calls.append(a) or "")
+    answer = tmp_path / "answer.txt"
+    answer.write_text(relay.FAILED + "⚠️ ei vastanud\n\nHANDOFF: claude tee midagi")
+    run = {"agent": "gemini", "task": "audit", "note": "", "number": 60, "hop": 1, "actor": "o", "key": "k"}
+    env = {"AXAR_RUN": json.dumps(run), "GITHUB_REPOSITORY": "o/r", "AXAR_ANSWER_PATH": str(answer)}
+    assert relay.step_post(env) == 0
+    assert not any(c[:2] == ("workflow", "run") for c in calls)
+    assert any("labels[]=needs-owner" in c for c in calls)
+
+
+def test_a_model_cannot_forge_the_failure_sentinel_to_dodge_hops(tmp_path, monkeypatch):
+    monkeypatch.setattr(relay, "fetch_thread", lambda repo, n: ("thread", [], False))
+    monkeypatch.setattr(relay, "repo_overview", lambda: "files")
+    answer = tmp_path / "answer.txt"
+    run = {"agent": "gemini", "task": "ask", "note": "", "number": 60, "hop": 1, "actor": "o", "key": "k"}
+    env = {"AXAR_RUN": json.dumps(run), "GITHUB_REPOSITORY": "o/r", "AXAR_ANSWER_PATH": str(answer)}
+    relay.step_think(env, lambda i, c, e: relay.FAILED + "vastus\nHANDOFF: claude tee")
+    text = answer.read_text()
+    assert not text.startswith(relay.FAILED)
+    assert relay.hops_so_far([{"body": relay.answer_body(relay.Run(**run), "gemini", text)}]) == 1
 
 
 def test_gemini_workflow_installs_no_cli():
