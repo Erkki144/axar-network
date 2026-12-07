@@ -50,8 +50,30 @@ class InvalidOrder(DomainError):
 
 
 def list_tables(s: Session, tenant_id: str) -> list[DiningTable]:
+    """Real tables only; the hidden express table of each register is not a table in the room."""
     return list(s.scalars(select(DiningTable).where(
-        DiningTable.tenant_id == tenant_id, DiningTable.active.is_(True)).order_by(DiningTable.code)))
+        DiningTable.tenant_id == tenant_id, DiningTable.active.is_(True), DiningTable.kind == "table")
+        .order_by(DiningTable.code)))
+
+
+def express_table(s: Session, tenant_id: str, register) -> DiningTable:
+    """Get-or-create the register's hidden express table (day simulation S1)."""
+    q = select(DiningTable).where(DiningTable.tenant_id == tenant_id, DiningTable.kind == "express",
+                                  DiningTable.register_id == register.id)
+    t = s.scalar(q)
+    if t is not None:
+        return t
+    t = DiningTable(tenant_id=tenant_id, location_id=register.location_id, code=f"EXPRESS-{register.id}",
+                    name=f"Kiirmüük · {register.name}", kind="express", register_id=register.id)
+    s.add(t)
+    try:
+        s.commit()
+    except IntegrityError:  # the same till asked twice at once
+        s.rollback()
+        t = s.scalar(q)
+        if t is None:
+            raise
+    return t
 
 
 def get_table(s: Session, tenant_id: str, table_id: int) -> DiningTable:

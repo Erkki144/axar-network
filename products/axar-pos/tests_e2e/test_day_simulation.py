@@ -4,7 +4,8 @@ Owner request (07.12): build the object in the mind, run it, watch how the
 parts work together, find the faults, fix them, and only then build it. This
 is that run, kept as a test so every change is simulated again:
 
-cashier PIN login -> open the drawer -> express cash sale -> table order paid
+cashier PIN login -> open the drawer -> express cash sale -> express card
+sale -> table order paid
 by card -> the sales list shows how each sale was paid and offers a receipt
 copy -> a card sale is NOT offered as a cash refund (said before any manager
 PIN is typed) -> cash refund approved by the manager's PIN -> the cashier
@@ -40,6 +41,13 @@ def test_a_whole_day_runs_without_a_single_failed_request(till, auth_server):
     expect(p.locator("#change-due")).to_have_text("Tagasi 0,00 €")
     p.click("#next-customer")
 
+    # Express by card (S1): no table needed, the basket empties after the receipt.
+    add(p, "Kohv"); wait_quote(p)
+    p.click("#split-button"); p.click("#method-card"); p.click("#bill-confirm")
+    expect(p.locator("#receipt")).to_contain_text("2,50")
+    p.click("#next-customer")
+    expect(p.locator("#basket-count")).to_have_text("0")
+
     # Table: two coffees paid by (simulated) card.
     p.click('[data-mode="tables"]')
     p.locator("#table-grid .table-card").first.click()
@@ -52,7 +60,7 @@ def test_a_whole_day_runs_without_a_single_failed_request(till, auth_server):
     p.click('[data-mode="manager"]')
     expect(p.locator("#report")).to_contain_text("Sularaha kassas (oodatud)")
     expect(p.locator("#report .pay-state.error")).to_have_count(0)
-    card_row = p.locator("#sales-list tr", has_text="Kaart")
+    card_row = p.locator("#sales-list tr", has_text="Kaart").first
     expect(card_row).to_contain_text("Tagastus kassast pole võimalik")
     expect(card_row.locator("button", has_text="Tagasta")).to_have_count(0)
     card_row.locator("button.sale-receipt").click()                   # receipt copy for the customer

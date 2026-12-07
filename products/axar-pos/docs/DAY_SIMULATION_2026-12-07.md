@@ -22,7 +22,7 @@ ehitada.* Siin on selle töö tulemus.
 
 | # | Mis juhtus simulatsioonis | Mõju | Seis |
 |---|---|---|---|
-| S1 | Kiirmüügis on ainult „Võta sularaha“. Kaardiga saab maksta ainult laua arvel. | Iga kaardiga maksev kiirmüügi klient. | **Järgmine PR** (konstruktsiooni muutus, vt allpool) |
+| S1 | Kiirmüügis on ainult „Võta sularaha“. Kaardiga saab maksta ainult laua arvel. | Iga kaardiga maksev kiirmüügi klient. | **Parandatud (eraldi PR):** nupp „Kaart / ülekanne / jaga“ kiirmüügis, sama arvevoog kui laual |
 | S2 | Kaardimüügil oli nupp „Tagasta…“. Juht sisestas PIN-i ja alles seejärel tuli inglisekeelne viga „only cash sales can be refunded…“. Juhi kinnitus kulus asjata. | Segadus kliendi ees, juhi aeg. | **Parandatud:** kaardi- ja ülekandemüügil pole tagastusnuppu, selle asemel on selgitus |
 | S3 | Müükide nimekirjas ei olnud näha, kuidas klient maksis. | Juht ei saa vastata küsimusele „kas ma maksin kaardiga?“. | **Parandatud:** veerg „Makse“ |
 | S4 | Tšeki laadimise veateade ütles „tšeki saab hiljem avada juhi vaatest“, aga sellist nuppu polnud. | Lubadus, mida süsteem ei täitnud. | **Parandatud:** nupp „Tšekk“ (koopia) igal müügil |
@@ -50,6 +50,18 @@ vaate filtrit ja nuppu „Kaart“ kiirmüügis. See tuleb eraldi PR-ina koos
 simulatsiooniga, et seda saaks enne põhiharusse viimist eraldi läbi
 mängida.
 
+**Tehtud:**
+- migratsioon `0014` (`dining_tables.kind`, `register_id`);
+- `POST /api/v1/registers/{id}/express-order` (ainult kassa realm, kassa ja asukoha kontroll);
+- laudade nimekiri ei näita kiirmüügi lauda;
+- kassas nupp „Kaart / ülekanne / jaga“.
+
+Pärast tšekki tühjeneb ostukorv. Keeldutud kaardi korral jääb arve avatuks ja klient saab maksta uuesti
+või teisiti. Testid:
+- `tests/test_express_card.py` (SQLite ja PostgreSQL/RLS);
+- brauseris `test_express_sale_paid_by_card_after_a_decline`;
+- päeva simulatsioonis lisandus kiirmüük kaardiga.
+
 ## Puuduvad oskused ja anded
 
 Need on asjad, mida kohvik pärisoperatsioonis vajab, aga mille peale pole
@@ -58,7 +70,7 @@ esimest päris kliendipäeva.
 
 ### P1: enne esimest päris kliendipäeva
 
-1. **Kaardimakse kiirmüügis** (S1, järgmine PR).
+1. ~~**Kaardimakse kiirmüügis**~~ (S1): tehtud, vt allpool.
 2. **Kaardi- ja ülekandemakse tagastus** terminali või panga kaudu. Praegu saab kassast tagastada
    ainult sularaha.
 3. **Päeva sulgemine (Z-aruanne) ja vahearuanne (X):** kõik kassad, summad makseviiside ja
