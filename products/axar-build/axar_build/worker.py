@@ -1,8 +1,10 @@
 """Zero-cost deterministic worker.
 
 Takes the next ready task, sends a heartbeat, asks the built-in `mock-local`
-adapter for a structured handoff, and completes the task. The result is marked
-`simulated: true`: this worker writes no code and opens no pull request.
+adapter (through the model gateway, so the call is in the ledger) for a structured handoff, and leaves the task in HANDOFF on its branch
+`claude/axb-NNNN`. The result is marked `simulated: true`: this worker writes no
+code and opens no pull request. A pull request on that branch (by a person or a
+runner) moves the task on through the GitHub webhook.
 
     python -m axar_build.worker --once            # one task
     python -m axar_build.worker --loop --idle 5   # until stopped (Ctrl+C or kill switch)
@@ -11,17 +13,19 @@ adapter for a structured handoff, and completes the task. The result is marked
 from __future__ import annotations
 
 import argparse
+import json
 import socket
 import time
 from datetime import datetime, timezone
 
-from . import adapters, queue
+from . import gateway, queue
 from .db import make_session_factory
 from .models import Command
 
 
-def run_once(factory, worker_id: str, now=None) -> dict:
+def run_once(factory, worker_id: str, now=None, gw: gateway.Gateway | None = None) -> dict:
     now_fn = now or (lambda: datetime.now(timezone.utc))
+    gw = gw or gateway.Gateway()
     with factory() as s:
         queue.heartbeat(s, now_fn(), worker_id, "mock-local")
         try:
@@ -37,8 +41,9 @@ def run_once(factory, worker_id: str, now=None) -> dict:
     with factory() as s:
         queue.heartbeat(s, now_fn(), worker_id, "mock-local", key)
         try:
-            handoff = adapters.mock_handoff(text)
-            queue.complete(s, now_fn(), worker_id, key, handoff)
+            _, reply = gw.call(s, now_fn(), worker_id, gateway.MOCK, gateway.ModelRequest("classify", text), key)
+            handoff = json.loads(reply.text)
+            queue.complete(s, now_fn(), worker_id, key, handoff, state="HANDOFF")
         except Exception as e:                      # noqa: BLE001 - bounded retry via fail()
             s.rollback()
             queue.fail(s, now_fn(), worker_id, key, str(e))

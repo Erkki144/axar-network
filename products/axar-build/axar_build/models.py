@@ -18,9 +18,12 @@ class Base(DeclarativeBase):
     pass
 
 
-# Task states follow products/axar-pos/docs/BUILD_HANDOFF.md.
-TASK_STATES = ("BACKLOG", "READY", "IMPLEMENTING", "CI_CHECK", "INDEPENDENT_REVIEW", "HUMAN_APPROVAL",
-               "DONE", "FAILED", "CANCELLED")
+# Task states follow products/axar-pos/docs/BUILD_HANDOFF.md. HANDOFF = triaged, waiting for an
+# implementation runner to open a PR on the task's branch (the zero-cost worker stops here).
+# QUARANTINED = merged on GitHub without an owner approval bound to that PR and SHA: dependants
+# stay blocked until a person resolves it.
+TASK_STATES = ("BACKLOG", "READY", "IMPLEMENTING", "HANDOFF", "CI_CHECK", "INDEPENDENT_REVIEW", "HUMAN_APPROVAL",
+               "QUARANTINED", "DONE", "FAILED", "CANCELLED")
 TERMINAL = ("DONE", "FAILED", "CANCELLED")
 
 
@@ -82,7 +85,6 @@ class TaskDependency(Base):
 class Approval(Base):
     """A human decision on a gate. Recording an approval never merges, deploys or pays by itself."""
     __tablename__ = "approvals"
-    __table_args__ = (UniqueConstraint("task_id", "gate"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
     gate: Mapped[str] = mapped_column(String(30))           # merge | deploy | paid_model
@@ -90,6 +92,69 @@ class Approval(Base):
     by: Mapped[str] = mapped_column(String(80))
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class TaskLink(Base):
+    """The task's pull request on GitHub (one per task). GitHub stays canonical; this is the mapping."""
+    __tablename__ = "task_links"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), unique=True)
+    repo: Mapped[str] = mapped_column(String(200))
+    pr_number: Mapped[int] = mapped_column(Integer)
+    pr_url: Mapped[str] = mapped_column(String(300))
+    pr_author: Mapped[str] = mapped_column(String(80))
+    branch: Mapped[str] = mapped_column(String(200))
+    base_ref: Mapped[str] = mapped_column(String(200))
+    head_sha: Mapped[str] = mapped_column(String(64))
+    pr_updated_at: Mapped[str] = mapped_column(String(40), default="")   # GitHub's ISO time: orders deliveries
+    failed_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)  # a red head counts one attempt
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("repo", "pr_number"),)
+
+
+class CheckResult(Base):
+    """One finished check run on one exact head SHA (append-only; a re-run is a new row)."""
+    __tablename__ = "check_results"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    check_run_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    head_sha: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(200))
+    conclusion: Mapped[str] = mapped_column(String(30))
+    completed_at: Mapped[str] = mapped_column(String(40))     # GitHub's ISO time: latest result per name wins
+    url: Mapped[str] = mapped_column(String(300))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PrReview(Base):
+    """A submitted review bound to the commit it reviewed. `dismissed` is the only field that changes."""
+    __tablename__ = "pr_reviews"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    review_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    reviewer: Mapped[str] = mapped_column(String(80))
+    state: Mapped[str] = mapped_column(String(30))            # approved | changes_requested | commented
+    commit_id: Mapped[str] = mapped_column(String(64))
+    submitted_at: Mapped[str] = mapped_column(String(40))
+    dismissed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class MergeBinding(Base):
+    """A merge approval is valid only for this exact PR and head SHA."""
+    __tablename__ = "merge_bindings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    approval_id: Mapped[int] = mapped_column(ForeignKey("approvals.id"), unique=True)
+    pr_number: Mapped[int] = mapped_column(Integer)
+    head_sha: Mapped[str] = mapped_column(String(64))
+
+
+class WebhookDelivery(Base):
+    """Every GitHub delivery id is processed once; a redelivery is acknowledged and ignored."""
+    __tablename__ = "webhook_deliveries"
+    delivery_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    event: Mapped[str] = mapped_column(String(40))
+    outcome: Mapped[str] = mapped_column(String(80))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class Heartbeat(Base):
@@ -122,6 +187,30 @@ class AuditEvent(Base):
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class ModelCall(Base):
+    """One request through the model gateway. Stores a hash of the (redacted) prompt, never the prompt.
+
+    status: reserved -> ok | failed, or refused (never sent). The estimate is reserved against the budget
+    before the call and replaced by the actual cost afterwards."""
+    __tablename__ = "model_calls"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_key: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    actor: Mapped[str] = mapped_column(String(80))
+    model: Mapped[str] = mapped_column(String(40))
+    purpose: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(12))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    prompt_sha256: Mapped[str] = mapped_column(String(64))
+    redactions: Mapped[int] = mapped_column(Integer, default=0)
+    reserved_cents: Mapped[int] = mapped_column(BigInteger, default=0)
+    cost_cents: Mapped[int] = mapped_column(BigInteger, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class AppendOnlyViolation(RuntimeError):
     pass
 
@@ -129,6 +218,6 @@ class AppendOnlyViolation(RuntimeError):
 @event.listens_for(Session, "before_flush")
 def _append_only(session, _ctx, _instances):
     for obj in list(session.dirty) + list(session.deleted):
-        if isinstance(obj, (AuditEvent, Approval, Command, Attachment)) and (
+        if isinstance(obj, (AuditEvent, Approval, Command, Attachment, CheckResult, MergeBinding)) and (
                 obj in session.deleted or session.is_modified(obj)):
             raise AppendOnlyViolation(f"{type(obj).__name__} rows are append-only")

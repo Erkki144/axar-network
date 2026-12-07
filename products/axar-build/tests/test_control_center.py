@@ -9,7 +9,7 @@ import hashlib
 import pytest
 from sqlalchemy import select
 
-from axar_build import adapters, auth, queue, worker
+from axar_build import adapters, auth, gateway, queue, worker
 from axar_build.models import AppendOnlyViolation, AuditEvent, Task
 
 
@@ -126,30 +126,38 @@ def test_end_to_end_command_queue_worker_status_is_labelled_simulated(operator, 
     r = worker.run_once(factory, "mock@ci", clock)
     assert r == {"status": "done", "task": key}
     t = viewer.get(f"/api/tasks/{key}").json()
-    assert t["state"] == "DONE" and t["simulated"] is True
+    assert t["state"] == "HANDOFF" and t["simulated"] is True and t["branch"] == "claude/axb-0001"
     assert t["result"]["adapter"] == "mock-local" and set(t["result"]["areas"]) >= {"books", "payments"}
     assert t["result"]["risk"] == "high" and t["result"]["needs_owner_gate"] == ["deploy"]
     st = viewer.get("/api/status").json()
-    assert st["counts"] == {"DONE": 1}
+    assert st["counts"] == {"HANDOFF": 1}
     assert st["workers"][0]["worker_id"] == "mock@ci" and st["workers"][0]["alive"] is True
     clock.tick(minutes=5)
     assert viewer.get("/api/status").json()["workers"][0]["alive"] is False
     assert worker.run_once(factory, "mock@ci", clock) == {"status": "idle"}
-    assert actions(factory, key) == ["command.received", "github.mapped", "task.leased", "task.completed"]
+    assert actions(factory, key) == ["command.received", "github.mapped", "task.leased", "model.call",
+                                   "task.handoff"]
+    calls = viewer.get(f"/api/tasks/{key}").json()["model_calls"]
+    assert [(c["model"], c["purpose"], c["cost_cents"], c["simulated"]) for c in calls] == [
+        ("mock-local", "classify", 0, True)]
 
 
 def test_model_connections_report_actual_state_and_paid_calls_need_budget():
-    states = {m["name"]: m["state"] for m in adapters.connection_states(0, False, env={})}
+    states = {m["name"]: m["state"] for m in gateway.connection_states(0, False, env={})}
     assert states == {"mock-local": "ready", "ollama": "not_configured", "claude": "not_configured",
                       "gemini": "not_configured", "openai": "not_configured"}
-    env = {"AXAR_BUILD_ANTHROPIC_KEY": "x", "AXAR_BUILD_OLLAMA_URL": "http://127.0.0.1:11434"}
-    states = {m["name"]: m["state"] for m in adapters.connection_states(0, False, env=env)}
+    env = {"AXAR_BUILD_ANTHROPIC_KEY": "x", "AXAR_BUILD_OLLAMA_URL": "http://127.0.0.1:11434",
+           "AXAR_BUILD_OLLAMA_MODEL": "m", "AXAR_BUILD_CLAUDE_MODEL": "m"}
+    states = {m["name"]: m["state"] for m in gateway.connection_states(500, False, env=env)}
+    assert states["claude"] == "no_price"                         # never guesses a price
+    env["AXAR_BUILD_PRICE_CLAUDE"] = "300,1500"
+    states = {m["name"]: m["state"] for m in gateway.connection_states(0, False, env=env)}
     assert states["claude"] == "disabled"                         # key present but budget 0
-    assert states["ollama"] == "configured_not_wired"            # never claimed as connected
-    states = {m["name"]: m["state"] for m in adapters.connection_states(500, False, env=env)}
-    assert states["claude"] == "configured_not_wired"
+    assert states["ollama"] == "transport_disabled"               # never claimed as connected
+    states = {m["name"]: m["state"] for m in gateway.connection_states(500, False, env=env)}
+    assert states["claude"] == "transport_disabled"               # this build makes no external calls
     # the API never returns a credential value
-    assert "x" not in str([m["reason"] for m in adapters.connection_states(0, False, env=env)]).split()
+    assert "x" not in str([m["reason"] for m in gateway.connection_states(0, False, env=env)]).split()
 
 
 def test_rbac_viewer_reads_operator_acts_owner_controls_and_refusals_are_audited(owner, operator, viewer, client,
@@ -168,11 +176,11 @@ def test_rbac_viewer_reads_operator_acts_owner_controls_and_refusals_are_audited
 
 def test_approval_is_recorded_once_and_does_nothing_else(owner, operator, factory):
     key = operator.command("Ühenda PR").json()["key"]
-    r = owner.post(f"/api/tasks/{key}/approvals", {"gate": "merge", "decision": "approved", "note": "ok"})
+    r = owner.post(f"/api/tasks/{key}/approvals", {"gate": "deploy", "decision": "approved", "note": "ok"})
     assert r.status_code == 201 and r.json()["approvals"] == [
-        {"gate": "merge", "decision": "approved", "by": "owner", "note": "ok"}]
+        {"gate": "deploy", "decision": "approved", "by": "owner", "note": "ok"}]
     assert r.json()["state"] == "READY"                                # approval does not move or merge anything
-    again = owner.post(f"/api/tasks/{key}/approvals", {"gate": "merge", "decision": "rejected"})
+    again = owner.post(f"/api/tasks/{key}/approvals", {"gate": "deploy", "decision": "rejected"})
     assert again.status_code == 409
     with factory() as s:
         ev = s.scalars(select(AuditEvent).where(AuditEvent.action == "approval.approved")).one()

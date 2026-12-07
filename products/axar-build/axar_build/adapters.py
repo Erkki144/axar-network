@@ -1,8 +1,6 @@
-"""Model adapters and the GitHub issue mapper.
+"""The zero-cost mock-local classifier and the GitHub issue mapper.
 
-Every connection reports its ACTUAL state. Nothing is shown as connected
-unless it is. External model calls are disabled until the owner approves
-credentials, permissions and a budget (default budget: 0 cents).
+Model providers, routing and the budget guard are in gateway.py.
 """
 
 from __future__ import annotations
@@ -10,55 +8,12 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
 from typing import Callable, Protocol
 
 from .redact import redact
 
-# ----------------------------------------------------------------- models
-
-
-@dataclass(frozen=True)
-class ModelSpec:
-    name: str
-    provider: str
-    paid: bool
-    env_key: str | None          # credential env var NAME (value never read into responses)
-    role: str                    # routing by demonstrated capability, to be benchmarked
-
-
-MODELS = (
-    ModelSpec("mock-local", "local", False, None, "deterministic classification and handoff (zero cost)"),
-    ModelSpec("ollama", "ollama", False, "AXAR_BUILD_OLLAMA_URL", "low-risk classification (local)"),
-    ModelSpec("claude", "anthropic", True, "AXAR_BUILD_ANTHROPIC_KEY", "implementation"),
-    ModelSpec("gemini", "google", True, "AXAR_BUILD_GEMINI_KEY", "independent long-context architecture / UI review"),
-    ModelSpec("openai", "openai", True, "AXAR_BUILD_OPENAI_KEY", "independent review (benchmark first)"),
-)
-
-
-class PaidCallRefused(Exception):
-    code = "paid_call_refused"
-
-
-def connection_states(budget_cents: int, stopped: bool, env=os.environ) -> list[dict]:
-    """What each adapter can do right now. Only `mock-local` is ever 'ready' without owner action."""
-    out = []
-    for m in MODELS:
-        has_cred = bool(m.env_key and env.get(m.env_key))
-        if stopped:
-            state, why = "stopped", "kill switch is on"
-        elif m.name == "mock-local":
-            state, why = "ready", "built in, no network, no cost"
-        elif not has_cred:
-            state, why = "not_configured", f"no credential ({m.env_key} not set)"
-        elif m.paid and budget_cents <= 0:
-            state, why = "disabled", "budget is 0; owner approval required"
-        else:
-            # A credential is present but this build never calls the provider: no adapter is wired yet.
-            state, why = "configured_not_wired", "credential present; live adapter not implemented in this PR"
-        out.append({"name": m.name, "provider": m.provider, "paid": m.paid, "role": m.role,
-                    "state": state, "reason": why})
-    return out
+# ------------------------------------------------------------ mock-local
+# Model connections, routing, prices and the budget guard live in gateway.py.
 
 
 AREAS = [
