@@ -63,6 +63,12 @@ class ModelCallBody(BaseModel):
     max_output_tokens: int = Field(default=1024, ge=1, le=32_000)
 
 
+class AgentBody(BaseModel):
+    agent: Literal["gemini", "claude"]
+    task: Literal["review", "audit", "ask"] = "ask"
+    note: str = Field(default="", max_length=1000)
+
+
 class ApprovalBody(BaseModel):
     gate: Literal["merge", "deploy", "paid_model"]
     decision: Literal["approved", "rejected"]
@@ -197,6 +203,14 @@ def create_app(session_factory=None, mapper=None, clock=None, env=None, model_tr
             except gateway.ModelRefused as e:
                 raise queue.BuildError(str(e), e.code, 502 if e.code == "call_failed" else 409)
             return {"call": gateway.call_out(row), "text": reply.text}
+
+    @app.post("/api/tasks/{key}/agents", status_code=201)
+    def send_to_agent(key: str, body: AgentBody, w: auth.Who = Depends(need("operator"))):
+        """Posts `/gemini …` or `/claude …` on the task's GitHub thread; the agent relay picks it up."""
+        with factory() as s:
+            out = queue.dispatch_agent(s, mapper, now(), w.name, key, body.agent, body.task, body.note)
+            s.commit()
+            return out
 
     @app.put("/api/control/stop")
     def stop(body: StopBody, w: auth.Who = Depends(need("owner"))):

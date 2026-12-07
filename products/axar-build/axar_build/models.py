@@ -148,6 +148,23 @@ class MergeBinding(Base):
     head_sha: Mapped[str] = mapped_column(String(64))
 
 
+class AgentMessage(Base):
+    """An answer an AI agent (Gemini, Claude, AION/Codex) posted on the task's GitHub issue or PR.
+    Only the redacted excerpt is kept; GitHub stays canonical."""
+    __tablename__ = "agent_messages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    comment_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    agent: Mapped[str] = mapped_column(String(20))
+    author: Mapped[str] = mapped_column(String(80))
+    hop: Mapped[int] = mapped_column(Integer, default=0)
+    url: Mapped[str] = mapped_column(String(300), default="")
+    handoff_to: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    handoff_note: Mapped[str] = mapped_column(Text, default="")
+    excerpt: Mapped[str] = mapped_column(Text, default="")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class WebhookDelivery(Base):
     """Every GitHub delivery id is processed once; a redelivery is acknowledged and ignored."""
     __tablename__ = "webhook_deliveries"
@@ -218,6 +235,6 @@ class AppendOnlyViolation(RuntimeError):
 @event.listens_for(Session, "before_flush")
 def _append_only(session, _ctx, _instances):
     for obj in list(session.dirty) + list(session.deleted):
-        if isinstance(obj, (AuditEvent, Approval, Command, Attachment, CheckResult, MergeBinding)) and (
+        if isinstance(obj, (AuditEvent, Approval, Command, Attachment, CheckResult, MergeBinding, AgentMessage)) and (
                 obj in session.deleted or session.is_modified(obj)):
             raise AppendOnlyViolation(f"{type(obj).__name__} rows are append-only")

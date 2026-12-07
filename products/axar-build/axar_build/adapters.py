@@ -56,6 +56,8 @@ class IssueMapper(Protocol):
 
     def create_issue(self, title: str, body: str, labels: list[str]) -> int: ...
 
+    def comment(self, number: int, body: str) -> int | None: ...
+
 
 class DryRunGitHub:
     """Default: records what WOULD be sent, never touches the network. Issue numbers are local (negative)."""
@@ -67,6 +69,10 @@ class DryRunGitHub:
     def create_issue(self, title, body, labels):
         self.sent.append({"title": title, "body": body, "labels": labels})
         return -len(self.sent)
+
+    def comment(self, number, body):
+        self.sent.append({"comment_on": number, "body": body})
+        return None
 
 
 class RestGitHub:
@@ -90,6 +96,15 @@ class RestGitHub:
         if status != 201:
             raise RuntimeError(f"GitHub refused the issue (HTTP {status})")
         return int(data["number"])
+
+    def comment(self, number, body):
+        body, _ = redact(body)
+        status, data = self._transport("POST", f"https://api.github.com/repos/{self.repo}/issues/{int(number)}/comments",
+                                       {"Authorization": f"Bearer {self._token}",
+                                        "Accept": "application/vnd.github+json"}, {"body": body})
+        if status != 201:
+            raise RuntimeError(f"GitHub refused the comment (HTTP {status})")
+        return int(data["id"])
 
 
 def _urllib_transport(method, url, headers, body):

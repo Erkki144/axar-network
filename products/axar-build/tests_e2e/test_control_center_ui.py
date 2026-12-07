@@ -141,6 +141,16 @@ def test_phone_command_to_queue_to_worker_to_status(server, browser):
     expect(page.locator("#ci-runs")).to_contain_text("build-e2e · success")
     expect(page.locator("#review-state")).to_contain_text("erkki")
     expect(page.locator("#detail")).to_contain_text("claude/axb-0001")
+    # send the task to Gemini from the phone; Gemini's answer comes back through the webhook
+    page.click('#detail button[data-agent="gemini-review"]')
+    expect(page.locator("#command-status")).to_contain_text("gemini review → #7")
+    assert github(server, "issue_comment", {"action": "created", "issue": {"number": 7}, "comment": {
+        "id": 77, "user": {"login": "github-actions[bot]"}, "html_url": "https://github.com/Erkki144/axar-network/pull/7#c",
+        "body": "<!-- axar-agent:gemini hop=1 -->\nBlokeerivaid leide pole.\nHANDOFF: owner kinnita ühendamine"}}
+    ) == "agent:gemini"
+    row1.click()
+    expect(page.locator('#agent-messages li[data-agent="gemini"]')).to_contain_text("Blokeerivaid leide pole")
+    expect(page.locator('#agent-messages li[data-agent="gemini"]')).to_contain_text("ootab sind")
     page.screenshot(path=str(SHOTS / "phone-3-done.png"), full_page=True)
     # no sideways scroll on a phone
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")

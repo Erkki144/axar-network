@@ -299,6 +299,40 @@ def record_approval(s: Session, now: datetime, actor: str, key: str, gate: str, 
     return a
 
 
+# ------------------------------------------------------------------ agents
+
+AGENTS = ("gemini", "claude")
+AGENT_TASKS = ("review", "audit", "ask")
+
+
+def dispatch_agent(s: Session, mapper, now: datetime, actor: str, key: str, agent: str, task: str,
+                   note: str) -> dict:
+    """Asks an agent to work on the task by posting `/gemini review …` or `/claude …` on the task's PR (if
+    linked) or issue. The GitHub relay (docs/agents/COLLABORATION.md) does the rest; answers come back
+    through the webhook. In dry-run mode the comment is only recorded."""
+    if agent not in AGENTS or task not in AGENT_TASKS:
+        raise BuildError("agent must be gemini or claude; task review, audit or ask")
+    if control(s).stopped:
+        raise Stopped("kill switch is on: agents are not started")
+    t = task_by_key(s, key)
+    if t.state in TERMINAL:
+        raise Conflict(f"{key} is {t.state}")
+    link = s.scalar(select(TaskLink).where(TaskLink.task_id == t.id))
+    number = link.pr_number if link else t.github_issue
+    if number is None or (mapper.mode == "live" and (t.github_mode != "live" and link is None)):
+        raise Conflict(f"{key} has no GitHub issue or PR to post on", "no_github_thread")
+    note = redact(note)[0][:1000].replace("\n", " ")
+    body = (f"/{agent} {task} {note}".rstrip() +
+            f"\n\n_AXAR BUILD {key} · saatis {actor} · nõuandev; ükski agent ei ühenda ega avalda._")
+    try:
+        comment_id = mapper.comment(number, body)
+    except Exception as e:                      # noqa: BLE001 - recorded, nothing changes
+        audit(s, now, actor, "agent.dispatch_failed", key, agent=agent, error=redact(str(e))[0][:300])
+        raise BuildError("GitHub refused the comment", "github_failed", 502)
+    audit(s, now, actor, "agent.dispatched", key, agent=agent, task=task, on=number, mode=mapper.mode)
+    return {"agent": agent, "task": task, "on": number, "mode": mapper.mode, "comment_id": comment_id}
+
+
 # ------------------------------------------------------------------ views
 
 
@@ -331,6 +365,11 @@ def task_out(s: Session, t: Task, detail: bool = False, cfg=None) -> dict:
         out["result"] = t.result
         out["approvals"] = [{"gate": a.gate, "decision": a.decision, "by": a.by, "note": a.note}
                             for a in s.scalars(select(Approval).where(Approval.task_id == t.id))]
+        from .models import AgentMessage
+        out["agent_messages"] = [
+            {"agent": m.agent, "author": m.author, "hop": m.hop, "url": m.url, "handoff_to": m.handoff_to,
+             "handoff_note": m.handoff_note, "excerpt": m.excerpt, "at": _aware(m.at).isoformat()}
+            for m in s.scalars(select(AgentMessage).where(AgentMessage.task_id == t.id).order_by(AgentMessage.id))]
         from .gateway import call_out
         from .models import ModelCall
         out["model_calls"] = [call_out(r) for r in s.scalars(select(ModelCall).where(ModelCall.task_key == t.key)
