@@ -249,7 +249,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .ticket-note{font-weight:800;color:#a53030;line-height:1.4;padding-left:16px}
 
 /* Owner 07.12: void of an item the kitchen already has */
-.void-btn { min-height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid #c0392b; background: #fff;
+.void-btn { min-height: 48px; padding: 0 10px; border-radius: 8px; border: 1px solid #c0392b; background: #fff;
   color: #a93226; font-weight: 600; cursor: pointer; }
 .void-btn:disabled { opacity: .5; cursor: not-allowed; }
 .void-qty { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
@@ -264,3 +264,23 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .ticket.void { background: #3b1a17; }
   .ticket-list li.voided { color: #f1948a; }
 }
+
+/* Owner 07.12: line discounts */
+.discount-btn { min-height: 48px; padding: 0 10px; border-radius: 8px; border: 1px solid #1e8449; background: #fff;
+  color: #1e8449; font-weight: 600; cursor: pointer; }
+.discount-btn.has-discount { background: #1e8449; color: #fff; }
+.discount-btn:disabled { opacity: .5; cursor: not-allowed; }
+.cart-discount { color: #1e8449; font-size: .9em; font-weight: 600; }
+.discount-pcts button.selected, .discount-reasons button.selected { background: #1e8449; color: #fff; border-color: #1e8449; }
+@media (prefers-color-scheme: dark) {
+  .discount-btn { background: transparent; color: #82e0aa; border-color: #82e0aa; }
+  .discount-btn.has-discount { background: #1e8449; color: #fff; }
+  .cart-discount { color: #82e0aa; }
+}
+
+/* the line's secondary actions wrap under the quantity buttons (phone width) */
+.cart-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.cart-actions .note-btn { margin-left: 0; }
+/* note, discount and actions run full width under the name/quantity grid; long titles wrap */
+.cart-body > .cart-note, .cart-body > .cart-discount, .cart-body > .cart-actions { grid-column: 1 / -1; }
+.dialog h2#dialog-title { padding-right: 52px; overflow-wrap: anywhere; }

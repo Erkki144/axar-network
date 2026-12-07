@@ -139,6 +139,15 @@ def _sale_totals(s: Session, tenant_id: str) -> _Finding:
                 or sale.net_cents + sale.vat_cents != sale.total_cents:
             f.fail(sale_id=sale.id, sale=[sale.total_cents, sale.vat_cents, sale.net_cents], lines=[g, v, n],
                    line_count=c)
+    # owner 07.12: a line's gross is its base minus exactly its (half-up) discount
+    for sid, no, unit, qty, pct, off, gross in s.execute(
+            select(SaleLine.sale_id, SaleLine.line_no, SaleLine.unit_price_cents, SaleLine.quantity,
+                   SaleLine.discount_pct, SaleLine.discount_cents, SaleLine.gross_cents)
+            .where(SaleLine.tenant_id == tenant_id)):
+        base = int(unit) * int(qty)
+        if int(off or 0) != services.discount_cents(base, pct) or int(gross) != base - int(off or 0):
+            f.fail(sale_id=sid, line_no=no, base_cents=base, discount_pct=pct, discount_cents=off,
+                   gross_cents=gross, reason="line gross is not unit × qty − discount")
     return f
 
 

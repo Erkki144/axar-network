@@ -383,6 +383,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     hours.max = String(cur.offline_limit_max_hours); hours.value = String(cur.offline_limit_hours);
     const openMax = el('input'); openMax.id = 'open-price-max'; openMax.inputMode = 'decimal';
     openMax.value = centsToInput(cur.open_price_max_cents);
+    const discFree = el('input'); discFree.id = 'discount-free-pct'; discFree.type = 'number'; discFree.min = '0'; discFree.max = '100';
+    discFree.value = String(cur.discount_free_pct ?? 10);
     const msg = el('div'); msg.id = 'settings-msg'; msg.setAttribute('role', 'status');
     const save = button('Salvesta', 'primary-btn', 'settings-save', async () => {
       const v = Number(hours.value);
@@ -393,11 +395,16 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       if (maxCents === null || maxCents < 100) {
         msg.replaceChildren(stateBox('error', 'Vaba summa ülempiir: sisesta summa vähemalt 1,00 €, nt 200,00.')); return;
       }
+      const pct = Number(discFree.value);
+      if (!Number.isInteger(pct) || pct < 0 || pct > 100) {
+        msg.replaceChildren(stateBox('error', 'Soodustuse piir: sisesta täisarv 0–100 (%).')); return;
+      }
       try {
-        const { data } = await call('/api/v1/admin/pos-settings', { method: 'PUT', body: { offline_limit_hours: v, open_price_max_cents: maxCents } });
+        const { data } = await call('/api/v1/admin/pos-settings', { method: 'PUT', body: { offline_limit_hours: v, open_price_max_cents: maxCents, discount_free_pct: pct } });
         hours.value = String(data.offline_limit_hours);
         openMax.value = centsToInput(data.open_price_max_cents);
-        msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)}. Kassad saavad uue piirangu järgmisel ühendusel.`));
+        discFree.value = String(data.discount_free_pct);
+        msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhita kuni ${data.discount_free_pct} %. Kassad saavad uue piirangu järgmisel ühendusel.`));
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
     body.replaceChildren(el('div', 'section-label', 'Võrguühenduseta müük'),
@@ -405,7 +412,10 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       field('Piirang (tundi)', hours),
       el('div', 'section-label', 'Vaba summa'),
       el('p', 'muted', 'Suurim summa, mille kassapidaja võib vaba summaga tootele (nt „Muu kaup“) ise sisestada. Suurem summa lükatakse tagasi.'),
-      field('Ülempiir (€)', openMax), save, msg);
+      field('Ülempiir (€)', openMax),
+      el('div', 'section-label', 'Soodustused'),
+      el('p', 'muted', 'Suurim soodustus (%), mille ettekandja või kassapidaja annab ise. Suurema kinnitab teine juht oma PIN-iga. 0 = alati juhi kinnitusega.'),
+      field('Ilma juhita kuni (%)', discFree), save, msg);
   }
 
   // -------------------------------------------------------------- quarantine

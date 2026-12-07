@@ -520,6 +520,31 @@ class LineRequest:
     quantity: int
     unit_price_cents: int | None = None   # open-price product only ("vaba summa")
     note: str | None = None               # kitchen note ("ilma sibulata"), not a price input
+    discount_pct: int | None = None       # owner 07.12: % off this line (1..100), with a reason
+    discount_reason: str | None = None
+
+
+DISCOUNT_REASONS = ("STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER")
+DISCOUNT_LABELS = {"STAFF": "töötaja", "REGULAR": "püsiklient", "COMPLAINT": "heastamine",
+                   "PROMO": "kampaania", "OTHER": ""}
+
+
+class InvalidDiscount(DomainError):
+    status_code = 422
+    code = "invalid_discount"
+
+
+def discount_cents(base_cents: int, pct: int | None) -> int:
+    """Half-up share of the line base (unit × qty); 100 % takes it all."""
+    if not pct:
+        return 0
+    return (base_cents * pct + 50) // 100
+
+
+def line_request(ln) -> "LineRequest":
+    """The pricing request for an order line (one place: payments, close, reconcile)."""
+    return LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
+                       getattr(ln, "discount_pct", None), getattr(ln, "discount_reason", None))
 
 
 def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: int,
@@ -531,6 +556,7 @@ def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: in
         # an open-price line adds its typed amount; other lines keep their old shape
         "lines": [[ln.product_id, ln.quantity] + ([ln.unit_price_cents] if ln.unit_price_cents is not None else [])
                   + ([{"note": ln.note}] if ln.note else [])   # only when present: old hashes unchanged
+                  + ([{"discount": [ln.discount_pct, ln.discount_reason]}] if ln.discount_pct else [])
                   for ln in lines],
     }
     if extra:  # only added when present, so existing hashes are unchanged
@@ -566,7 +592,12 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
         rate = tax_rate_for(s, p.tax_category, bdate)
         typed = availability.check_open_price(s, tenant_id, p, req.unit_price_cents)
         unit = typed if typed is not None else catalog.price_for(s, tenant_id, p, location_id, at)
-        gross = unit * req.quantity
+        pct = req.discount_pct or None
+        if pct is not None:
+            if not (isinstance(pct, int) and 1 <= pct <= 100) or req.discount_reason not in DISCOUNT_REASONS:
+                raise InvalidDiscount("a discount is 1-100 % with a known reason")
+        off = discount_cents(unit * req.quantity, pct)
+        gross = unit * req.quantity - off
         vat = vat_from_gross(gross, rate)
         out.append(SaleLine(
             sale_id=sale_id,
@@ -578,6 +609,9 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             unit_price_cents=unit,
             quantity=req.quantity,
             note=req.note or None,
+            discount_pct=pct,
+            discount_reason=req.discount_reason if pct else None,
+            discount_cents=off,
             gross_cents=gross,
             tax_category=p.tax_category,
             vat_rate_bp=rate,
@@ -611,6 +645,7 @@ def quote_cash_sale(s: Session, *, tenant_id: str, lines: list[LineRequest],
             {"line_no": ln.line_no, "product_id": ln.product_id, "sku": ln.sku,
              "name": ln.name, "unit_price_cents": ln.unit_price_cents,
              "quantity": ln.quantity, "gross_cents": ln.gross_cents,
+             "discount_pct": ln.discount_pct, "discount_cents": ln.discount_cents,
              "vat_rate_bp": ln.vat_rate_bp, "vat_cents": ln.vat_cents}
             for ln in priced
         ],
@@ -983,7 +1018,9 @@ def _create_cash_refund(
         # VAT refunded after k of n units = half_up(line_vat * k / n). Each
         # refund takes (target after) − (already refunded). Monotonic, exact at
         # 100 %, and never front- or back-loads VAT onto one refund.
-        gross = sl.unit_price_cents * req.quantity
+        # Gross the same way as VAT: a discounted line refunds what was really paid
+        # (without a discount this is exactly unit × qty, as before).
+        gross = allocate_half_up(sl.gross_cents, seen_qty + req.quantity, sl.quantity) - alloc.refunded_gross_cents
         vat = allocate_half_up(sl.vat_cents, seen_qty + req.quantity,
                                sl.quantity) - alloc.refunded_vat_cents
         if not 0 <= vat <= gross:
@@ -1278,7 +1315,11 @@ def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashie
     for ln in sale.lines:
         out.append(ln.name[:width])
         qty = f"  {ln.quantity} x {format_eur(ln.unit_price_cents)}"
-        out.append(f"{qty}{format_eur(ln.gross_cents):>{width - len(qty)}}")
+        off = ln.discount_cents or 0
+        out.append(f"{qty}{format_eur(ln.gross_cents + off):>{width - len(qty)}}")
+        if off:   # owner 07.12: the discount is shown, with its reason, under the line
+            why = f"  Soodustus {ln.discount_pct}% {DISCOUNT_LABELS.get(ln.discount_reason, '')}".rstrip()[:width - 12]
+            out.append(f"{why}{format_eur(-off):>{width - len(why)}}")
     out.append("-" * width)
 
     def row(label: str, cents: int) -> str:
