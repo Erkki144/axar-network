@@ -36,7 +36,7 @@ issue või PR, iga agent loeb sama lõime ja vastab samasse lõime, järgmise ag
 | PR-i kood ei käivitu kunagi | töövood käivituvad `issue_comment`, `pull_request_target` ja dispatch'iga ainult `main`-ist; checkout alati vaikeharu; PR-i diff loetakse API kaudu **andmena** | `test_workflows_never_run_pr_code…`, `test_dispatch_only_from_default_branch` |
 | Mudel ei näe GitHubi tõendit | kolm tööd: `gate` (kirjutab ledgerisse, võtit pole) → `think` (ainult lugemisõigus, mudeli protsessi keskkonnas ainult mudeli võti) → `post` (kirjutab, võtit pole) | `test_model_process_never_sees…`, `test_gemini_key_lives_only…` |
 | Ainult tellimus, mitte tasuline API | Claude ainult `CLAUDE_CODE_OAUTH_TOKEN`; `ANTHROPIC_API_KEY` teed pole | `test_workflows_never_run_pr_code…` |
-| Võltsitud markerid ja võõrad | agendi vastust järgitakse ainult lubatud botilt; võõras või inimene ei käivita | `test_forged_marker…`, `test_owner_command_and_strangers` |
+| Võltsitud markerid ja võõrad | agendi markerit järgitakse ainult **selle agendi enda botilt** (Gemini = `github-actions[bot]`, Claude = `claude[bot]`, AION = Codex); vigane või liiga suur `hop` ei kehti; bot ei saa käsuga (`/claude …`) agenti käivitada; võõras või inimene ei võltsi sammu | `test_forged_marker…`, `test_a_marker_is_followed_only_from_that_agents_own_bot`, `test_bots_cannot_start_agents_with_a_bare_command`, `test_owner_command_and_strangers` |
 | Peatamislüliti | `AXAR_AGENTS_STOPPED=1` | `test_kill_switch` |
 | Saladused | eemaldatakse kõigest, mis mudelile läheb või postitatakse | `test_secrets_never_reach…` |
 

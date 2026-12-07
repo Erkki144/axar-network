@@ -38,8 +38,13 @@ from typing import Callable
 AGENTS = ("gemini", "claude", "aion")
 TASKS = ("review", "audit", "ask")
 TRUSTED_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
-AGENT_BOTS = ("claude[bot]", "chatgpt-codex-connector[bot]", "github-actions[bot]")
-MARK = re.compile(r"<!-- axar-agent:(\w+) hop=(\d+) -->")
+# Which bot may speak for which agent (AION review of #108): Gemini answers are posted by this relay
+# (github-actions[bot]), Claude's by the Claude GitHub App, AION's by Codex. A marker from any other
+# account, or an agent's marker from another agent's bot, is never followed.
+AGENT_IDENTITY = {"gemini": "github-actions[bot]", "claude": "claude[bot]", "aion": "chatgpt-codex-connector[bot]"}
+AGENT_BOTS = tuple(AGENT_IDENTITY.values())
+MARK = re.compile(r"<!-- axar-agent:(\w+) hop=(\d+) -->")            # counting: any marker counts as a hop
+STRICT_MARK = re.compile(r"<!-- axar-agent:(gemini|claude|aion) hop=(\d{1,2}) -->")
 LEDGER_MARK = re.compile(r"<!-- axar-ledger day=(\d{4}-\d{2}-\d{2}) key=([\w:.#-]+) -->")
 COMMAND = re.compile(r"^\s*/(gemini|claude|aion)\b[ \t]*(review|audit|ask)?[ \t]*(.*)$", re.I | re.M)
 HANDOFF = re.compile(r"^\s*HANDOFF:\s*(gemini|claude|aion|owner)\b[ \t]*(.*)$", re.I | re.M)
@@ -110,17 +115,21 @@ def parse_event(event_name: str, event: dict, env: dict) -> Run:
         c = event["comment"]
         login, assoc = c["user"]["login"], c.get("author_association", "NONE")
         number = event["issue"]["number"]
-        mark = MARK.search(c["body"])
-        if mark:                       # another agent's answer: follow only its explicit handoff, only from bots
+        if MARK.search(c["body"]):     # another agent's answer: follow only its explicit handoff, only from its bot
+            mark = STRICT_MARK.search(c["body"])
+            if not mark or AGENT_IDENTITY.get(mark.group(1)) != login:
+                raise Skip("agent marker not from that agent's own bot")
             h = HANDOFF.search(c["body"])
-            if login not in AGENT_BOTS or not h or h.group(1).lower() not in AGENTS[:2]:
+            if not h or h.group(1).lower() not in AGENTS[:2]:
                 raise Skip("agent answer without a handoff we run")
             return Run(h.group(1).lower(), "ask", redact(h.group(2).strip())[:500], number, 0, login,
                        f"comment:{c['id']}")
         m = COMMAND.search(c["body"])
         if not m:
             raise Skip("no /gemini or /claude command")
-        if assoc not in TRUSTED_ASSOCIATIONS and login not in AGENT_BOTS:
+        if assoc not in TRUSTED_ASSOCIATIONS or login.endswith("[bot]"):
+            # bots continue a chain only through their marker + HANDOFF above; a bot's text may carry
+            # injected commands, so a bare /gemini or /claude from a bot starts nothing
             raise Skip(f"{login} ({assoc}) may not start agents")
         agent = m.group(1).lower()
         if agent == "aion":
