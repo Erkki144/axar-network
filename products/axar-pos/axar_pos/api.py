@@ -1343,8 +1343,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/kitchen/tickets")
     def kitchen_tickets(who: KitchenReader, s: Db):
-        return [ticket_out(t) for t in orders.list_tickets(s, who.tenant_id)
-                if who.location_id is None or t.location_id == who.location_id]
+        return [ticket_out(t) for t in orders.list_tickets(s, who.tenant_id, who.location_id)]
 
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/ready")
     def kitchen_ready(ticket_id: str, who: KitchenUser, s: Db):

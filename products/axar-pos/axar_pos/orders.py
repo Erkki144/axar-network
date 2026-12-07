@@ -327,9 +327,23 @@ def send_sale_to_kitchen(s: Session, tenant_id: str, sale_id: str, now: datetime
     return ticket, False
 
 
-def list_tickets(s: Session, tenant_id: str, limit: int = 50) -> list[KitchenTicket]:
-    return list(s.scalars(select(KitchenTicket).where(KitchenTicket.tenant_id == tenant_id)
-                          .order_by(KitchenTicket.ticket_no.desc()).limit(limit)))
+OPEN_TICKET_CAP = 500     # a kitchen queue longer than this is an incident, not a screen
+READY_HISTORY = 20       # recently finished tickets shown for "kutsu tagasi" / handing out
+
+
+def list_tickets(s: Session, tenant_id: str, location_id: int | None = None) -> list[KitchenTicket]:
+    """The kitchen screen of ONE place (AION #127): every unfinished ticket of that place plus its
+    last finished ones. The place filter is applied in the query BEFORE any limit, so a busy
+    kitchen elsewhere can never push an unfinished ticket off this screen. None = whole tenant
+    (demo identity / an owner without a place)."""
+    base = select(KitchenTicket).where(KitchenTicket.tenant_id == tenant_id)
+    if location_id is not None:
+        base = base.where(KitchenTicket.location_id == location_id)
+    open_ = list(s.scalars(base.where(KitchenTicket.status != "ready")
+                           .order_by(KitchenTicket.ticket_no.desc()).limit(OPEN_TICKET_CAP)))
+    done = list(s.scalars(base.where(KitchenTicket.status == "ready")
+                          .order_by(KitchenTicket.ticket_no.desc()).limit(READY_HISTORY)))
+    return sorted(open_ + done, key=lambda t: t.ticket_no, reverse=True)
 
 
 def get_ticket(s: Session, tenant_id: str, ticket_id: str) -> KitchenTicket:

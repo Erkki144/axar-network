@@ -40,3 +40,25 @@ def test_each_point_of_sale_sends_to_its_own_kitchen_only(world):
     # a till of the other place cannot pull the ticket of this sale either
     r = peng_till.post(f"/api/v1/sales/{lion.json()['id']}/kitchen", {})
     assert r.status_code in (403, 404), r.text
+
+
+def test_a_busy_kitchen_elsewhere_never_pushes_an_unfinished_ticket_off_this_screen(world):
+    """AION #127: A has one unfinished ticket, then B sells 55 newer ones. A still sees its own;
+    B sees all 55 unfinished; finished history is short and separate."""
+    adm = world.admin()
+    lion_till, lion_kds, lion_reg = place(world, adm, "L1", "4829", "9164")
+    peng_till, peng_kds, peng_reg = place(world, adm, "L2", "5372", "6481")
+    open_drawer(lion_till, lion_reg)
+    open_drawer(peng_till, peng_reg)
+    mine = lion_till.sell(lion_reg).json()["id"]
+    for _ in range(55):
+        assert peng_till.sell(peng_reg).status_code == 201
+    assert [t["sale_id"] for t in lion_kds.get("/api/v1/kitchen/tickets").json()] == [mine]
+    peng = peng_kds.get("/api/v1/kitchen/tickets").json()
+    assert len(peng) == 55 and all(t["status"] == "new" for t in peng)
+    for t in peng[:30]:                                                  # B finishes 30
+        assert peng_kds.post(f"/api/v1/kitchen/tickets/{t['id']}/ready", {}).status_code == 200
+    peng = peng_kds.get("/api/v1/kitchen/tickets").json()
+    assert sum(t["status"] == "new" for t in peng) == 25                 # every unfinished one stays
+    assert sum(t["status"] == "ready" for t in peng) == 20               # short "ready" history
+    assert [t["sale_id"] for t in lion_kds.get("/api/v1/kitchen/tickets").json()] == [mine]
