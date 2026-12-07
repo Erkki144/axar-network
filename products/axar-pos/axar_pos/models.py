@@ -156,6 +156,11 @@ class Product(Base):
     hidden_at_till: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     description: Mapped[str | None] = mapped_column(String(500), nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # Where it is made (owner 07.12, "kööki infot ei saa saata"): kitchen | bar, or NULL = handed over
+    # at the counter (bottled water, a book) and never put on a kitchen ticket. Like a prep-station
+    # route in a real restaurant POS.
+    prep_station: Mapped[str | None] = mapped_column(String(16), nullable=True, default="kitchen",
+                                                     server_default="kitchen")
 
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
 
@@ -698,7 +703,11 @@ class KitchenTicket(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
-    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
+    # A table ticket belongs to its open order; a counter ticket (express sale, paid first like a
+    # quick-service POS) belongs to its sale and has no order (owner 07.12).
+    order_id: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), index=True, nullable=True)
+    sale_id: Mapped[str | None] = mapped_column(ForeignKey("sales.id"), nullable=True, unique=True)
+    kind: Mapped[str] = mapped_column(String(8), default="table", server_default="table")  # table | counter
     ticket_no: Mapped[int] = mapped_column(Integer)
     table_name: Mapped[str] = mapped_column(String(100))
     status: Mapped[str] = mapped_column(String(16), default="new")  # new|ready
@@ -723,6 +732,7 @@ class KitchenTicketLine(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
     name: Mapped[str] = mapped_column(String(200))
     quantity: Mapped[int] = mapped_column(Integer)
+    station: Mapped[str | None] = mapped_column(String(16), nullable=True)   # kitchen | bar
 
 
 # ------------------------------------------------------------ payments (C3, #15)

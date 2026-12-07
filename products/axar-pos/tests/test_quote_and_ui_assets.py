@@ -108,6 +108,7 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/auth/login'", "'/api/v1/auth/logout'", "'/api/v1/admin/pos-settings'",
         # office application (#76): its own login / logout
         "'/api/v1/auth/login'", "'/api/v1/auth/logout'",
+        "`/api/v1/sales/${sale.id}/kitchen`",  # 07.12: paid counter sale -> kitchen ticket (no money moves)
         "`/api/v1/sync/quarantine/${r.id}/retry`", "`/api/v1/sync/quarantine/${r.id}/dismiss`",
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "'/api/v1/catalog/groups'",

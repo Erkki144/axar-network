@@ -1,0 +1,129 @@
+# Kuidas päris POS-süsteemid töötavad – ja kus AXAR POS on
+
+Omanik 07.12: *„arve tasumise loogika ei toimi … kööki infot ei saa saata … nuppude struktuur on algeline.
+Mine ja õpi, mida tehakse, kuidas ja miks.“*
+
+See dokument võtab kokku, kuidas levinud restorani- ja jaemüügi-POS-id (Toast, Square for Restaurants,
+Lightspeed Restaurant, LS Central, NCR Aloha, TouchBistro, Lavu) kassatööd korraldavad. Sellega
+võrreldakse AXAR POS-i ja pannakse paika järgmised lõigud. Allikad on tootjate avalikud
+abikeskused ja juhendid, need on loetletud lõpus. Kus allikas ei ütle midagi kindlat, on see märgitud
+kui *tavapraktika*.
+
+## 1. Kaks teenindusviisi – kaks erinevat voogu
+
+| | Lauateenindus (*full service*) | Letiteenindus (*quick service*, kohvik, kiirtoit) |
+|---|---|---|
+| Järjekord | tellimus → **saada kööki** → (lisatellimused) → arve → maksmine | tellimus → **maksmine** → automaatselt kööki **tellimuse numbriga** |
+| Arve | jääb avatuks kogu külastuse ajaks, laua küljes | kestab mõne sekundi, lauda pole |
+| Köök | saab pileti kohe, kui ettekandja vajutab „Saada“ / „Fire“ | saab pileti siis, kui makse on kinnitatud |
+| Klient ootab | lauas | leti juures, numbri järgi (ekraan või hüüd) |
+
+**Miks:** lauas saab klient süüa enne maksmist. Letis pole kliendil hiljem maksmise kohustust,
+seega makstakse kõigepealt. Toast ja Square lubavad mõlemat: valitakse, kas tellimus läheb kööki
+„Saada“-nupust või makse järel. Pay-first on kiirtoidu vaikeseade.
+
+**AXAR nüüd (see PR):** lauavoog jääb „saada kööki enne maksmist“. Kui arvel on veel saatmata
+köögitooteid, saadab maksmise nupp need **enne makset ise ära**. Nii ei jää ükski toit tegemata, sest
+tasutud arvelt kööki enam saata ei saa. Letimüük saadab pärast makset köögipileti tellimuse
+numbriga. See on idempotentne müügi kohta: kordus ega taastamine ei tee teist piletit.
+
+## 2. Valmistuskoht (*prep station*, *routing*)
+
+Igal tootel on koht, kus seda valmistatakse: köök, baar, kohvimasin või grill. Valmis kaupa
+(pudelijook, raamat) ei valmistata kuskil. POS jagab tellimuse ridade kaupa õigetele
+ekraanidele/printeritele. Köök ei näe kohvi ja baar ei näe suppi. Ekspediitor (*expo*) näeb kogu
+tellimust ja annab selle välja, kui kõik osad on valmis.
+
+**AXAR nüüd:**
+- Tootel on väli `prep_station`: köök / baar / ei kuhugi. Omanik valib selle tootekaardil.
+- Pileti iga rida teab oma valmistuskohta.
+- Köögiekraanil on filter **Kõik / Köök / Baar**. „Kõik“ on ekspediitori või juhataja vaade.
+- Ridadel on sildid KÖÖK / BAAR ja letitellimused on märgitud „LETT · Tellimus #N“.
+- Taimer läheb kollaseks 8 minuti ja punaseks 15 minuti järel. Läved on praegu koodis, hiljem
+  peaksid need olema seadistatavad.
+- Valmis kaup („ei kuhugi“) piletile ei lähe ja seda ei lukustata kui „köögis“.
+
+## 3. Maksmine: mitu makseviisi ühel arvel (*split tender*)
+
+Kõik uuritud süsteemid eristavad kahte asja:
+
+1. **Makse jagamine** (*split payment / split tender*): üks arve, mitu makset. Näiteks 20 € sularahas
+   ja ülejäänu kaardiga. Kassapidaja sisestab esimese makseviisi summa, POS arvutab jäägi ja küsib
+   järgmise makseviisi. Arve sulgub ja tšekk tuleb siis, kui jääk on 0.
+2. **Arve jagamine** (*split check*): üks laud, mitu arvet. See käib istekohtade (*by seat*), toodete
+   (*by item*, toode tõstetakse teisele arvele) või võrdsete osade (*evenly*, nt 3 inimest) järgi. Iga
+   osa makstakse eraldi.
+
+Levinud nupud ja käitumine:
+- Makseekraanil on **suured makseviisi nupud**: Sularaha, Kaart, (Kinkekaart, Ülekanne).
+- **Kaart = üks puudutus**: summa läheb terminali, kassa ootab vastust. Keeldumine jätab jäägi
+  alles.
+- **Kiirsularaha nupud** pakuvad täpset summat ja järgmisi „ümmargusi“ rahatähti, mille klient
+  tõenäoliselt annab (5 / 10 / 20 / 50 € üle jäägi). Tagastusraha on suurelt näha.
+- **Jääk on alati kõige suurem number** ekraanil.
+- **Võrdne jagamine** („Jaga 2 / 3 / 4“) pakub ühe osa summa.
+- Osaliselt makstud arve ridu enam ei muudeta. Muutmiseks tuleb makse tühistada, mis on juhataja
+  õigus.
+
+**AXAR nüüd (see PR):**
+- Ostukorvi all on kaks suurt nuppu, **Sularaha** ja **Kaart**. Nende all on **„Jaga arve · osa
+  sularahas, osa kaardiga“**.
+- Makseekraani ülaosas on suurelt „JÄÄK TASUDA“. Makseviisid on ikoonidega nupud.
+- Saab valida „Kogu jääk“, „Jaga 2/3/4“ või sisestada summa käsitsi.
+- Sularaha all on kiirnupud (Täpne, 10, 20, 50 €) ja suur „Tagasi anda“.
+- Kinnitusnupp ütleb, mis juhtub: „Võta sularaha 5,00 € · jääk jääb“, „Saada terminali 8,60 €“.
+- Pärast osamakset valib ekraan ülejäänule teise makseviisi ise (sularaha järel kaart ja vastupidi).
+  Sõnum ütleb: „Sularaha 5,00 € registreeritud. Jääk 8,60 €“.
+- Kaardi DEMO-vastus (kinnitatud / keeldus / side katkes) on väike rida, mis on mõeldud vaid
+  testimiseks.
+
+Mis jäi samaks, sest see töötas ja on testitud: server arvutab kõik summad; iga makse on
+Idempotency-Key ja kassapäevikuga kaitstud; kaotatud vastus taastatakse; teadmata
+kaardimakse kontrollitakse terminalist („Küsi terminalist“).
+
+## 4. Mida päris süsteemid teevad, aga AXAR veel mitte (järgmised lõigud)
+
+Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed testid.
+
+| # | Võimekus | Miks oluline | Kuidas tehakse (tavapraktika) |
+|---|---|---|---|
+| 1 | **Modifikaatorid ja märkused** („ilma sibulata“, „kaerapiim +0,50“, küpsusaste) | ilma nendeta helistab ettekandja kööki või kirjutab paberile | toote juures on modifikaatorite grupid. Kohustuslikud (*forced*: vali 1) avanevad kohe toote lisamisel, valikulised (*optional*) on nupu taga. Hind võib muutuda. Rida läheb piletile koos modifikaatoritega |
+| 2 | **Käigud: hoia / saada** (*course, hold & fire*) | eelroog ja pearoog ei tohi tulla korraga | real on käigu number. „Saada“ saadab 1. käigu, teised jäävad ootele („HOIA“). Ettekandja vajutab „Fire käik 2“ |
+| 3 | **Istekohad ja arve jagamine toodete järgi** | seltskond maksab „igaüks oma“ | rida saab istekoha numbri. „Jaga arve“ teeb istekohtade kaupa eraldi arved või lohistab tooteid arvete vahel |
+| 4 | **Tühistus vs kompensatsioon põhjusega** (*void* enne kööki, *comp* pärast) | kao- ja pettusekontroll | void saadetud real nõuab juhataja PIN-i ja põhjust, köök saab „TÜHISTATUD“ pileti. Comp jätab rea alles 0-hinnaga ja läheb aruandesse eraldi |
+| 5 | **Laua üleviimine / arvete ühendamine** | laudu vahetatakse pidevalt | „Tõsta“ viib kogu arve või read teise lauda, „Ühenda“ liidab kaks arvet |
+| 6 | **Köögiekraani tagasikutsumine ja olekud** | köök vajutab kogemata „valmis“ | olekud: uus → töös → valmis → välja antud. „Kutsu tagasi“ (*recall*) toob viimased valmis piletid tagasi. Taimeri läved seadistatakse |
+| 7 | **Saalikaart** | ettekandja näeb, kus mis toimub | lauad joonistatakse nagu saalis, värviga (vaba / tellinud / söövad / ootab arvet) ja ajaga |
+| 8 | **Allahindlused** (protsent / summa, real / arvel) | sooduskampaaniad, töötajahind | eelseadistatud allahindlused ja õigused, suurem allahindlus nõuab juhatajat |
+| 9 | **Jootraha** | Eestis väiksem, aga kaardiga sage | terminal küsib jootraha, see läheb eraldi kontole ja vahetuse aruandesse |
+| 10 | **Tellimuse number kliendiekraanile** | letis on number kõige olulisem | „valmis“ olekus number kuvatakse ootajate ekraanil |
+
+## 5. Nupustruktuur – põhimõtted, mida järgime
+
+1. **Üks peamine järgmine samm on alati kõige suurem nupp.** Ostukorvis on need Sularaha ja Kaart,
+   makseekraanil kinnitusnupp koos summa ja tegevusega.
+2. **Nupu tekst ütleb tulemuse, mitte tegevuse nime.** „Saada kööki ja baari (4)“, mitte „Saada“.
+   „Saada terminali 8,60 €“, mitte „Registreeri“.
+3. **Ohtlikud või harvad tegevused on teisejärgulised.** Ülekanne ja DEMO-terminali valik on
+   väiksemad.
+4. **Iga tegevus annab nähtava tulemuse.** Näiteks tšekil on „Tellimus #12 saadeti kööki“ ja
+   osamakse järel „registreeritud, jääk X“.
+5. **Ühe käega ja puutega:** nupud on vähemalt 48 px ning olulised summad ja jääk on loetavad ka
+   eemalt.
+
+## 6. Allikad
+
+- Toast: *Split payments and checks*; *Kitchen Display System: routing, expediting, fire times*;
+  *Order Ready/Fire courses*; *Void vs comp reasons*. Allikas: support.toasttab.com.
+- Square for Restaurants: *Split a check*, *Course firing*, *Kitchen Display: station routing*,
+  *Quick-service order numbers*. Allikas: squareup.com/help.
+- Lightspeed Restaurant (K-series): *Split bill by seat/item/evenly*, *Production centers (routing)*.
+  Allikas: k-series-support.lightspeedhq.com.
+- LS Central (Microsoft Dynamics 365 BC): *Hospitality – KDS, production sections, courses*.
+  Allikas: help.lscentral.lsretail.com.
+- NCR Aloha: *Split check, comp/void with manager approval, hold & fire*. Allikas: NCR Aloha
+  kasutajajuhendid.
+- TouchBistro, Lavu: *Floor plan, seat numbers, split by seat*. Allikas: tootjate abikeskused.
+
+Need allikad kirjeldavad üldlevinud funktsioone. Ühtegi tootjate disaini, nime ega koodi ei
+kopeeritud.

@@ -200,3 +200,43 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .product-grid.marking .product.sold-out { opacity: .8; }
 .keypad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 4px 0 8px; }
 .keypad .key { min-height: 56px; border: 1px solid #dfeae3; background: #f1f6f2; border-radius: 12px; font-size: 22px; font-weight: 700; color: #193e49; }
+/* Owner 07.12: tender buttons like a real till – cash and card side by side,
+   split below, kitchen send separate. */
+.tender-buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tender-buttons .tender-btn{min-height:64px;font-size:16px;flex-direction:column;gap:2px}
+.tender-buttons .tender-btn span{font-size:18px;opacity:.85}
+.tender-buttons .tender-btn.card{background:#193e49;box-shadow:0 10px 22px rgba(25,62,73,.18)}
+.tender-buttons .tender-btn.card:hover:not(:disabled){background:#102c35}
+.tender-buttons .tender-btn[hidden]{display:none}
+.tender-buttons:has(> .tender-btn[hidden]){grid-template-columns:1fr}
+.send-btn{background:#fff7e8;border-color:#e7c98f;color:#7a4d06}
+.kitchen-hint{font-size:11px;color:#7a4d06;background:#fff7e8;border-radius:10px;padding:8px 10px;margin:0 0 10px;line-height:1.5}
+/* Bill payment screen */
+.pay-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;background:#f1f7f4;border-radius:16px;padding:16px 18px;margin:12px 0}
+.pay-hero small{display:block;font-size:11px;color:#6c8580;font-weight:800;letter-spacing:.08em}
+.pay-hero>div:first-child strong{font-size:38px;letter-spacing:-.04em;color:#143e3c;line-height:1.1}
+.pay-hero .pay-hero-side strong{font-size:13px;color:#30434a}
+.pay-hero .pay-hero-side{text-align:right;font-size:12px;color:#6c8580;line-height:1.6}
+.method-tabs button{min-height:60px;font-size:15px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.method-tabs button span{font-size:18px}
+.split-even{display:flex;gap:8px;flex-wrap:wrap;margin:-6px 0 14px}
+.split-even button{flex:1;min-height:44px;background:#fff;border:1px dashed #9cc4b4;border-radius:10px;font-weight:800;color:#205f56;font-size:12px}
+.change-big{display:flex;justify-content:space-between;align-items:center;background:#fff7e8;border-radius:12px;padding:12px 14px;margin:0 0 6px;font-weight:800;color:#7a4d06}
+.change-big strong{font-size:24px}
+.demo-terminal{display:flex;align-items:center;gap:10px;font-size:12px;color:#7d8f8a;margin:4px 0 6px}
+.demo-terminal select{min-height:40px;border:1px solid #d6e4de;border-radius:10px;padding:0 8px;background:#fff}
+.bill-steps{margin:0 0 10px;padding-left:18px;font-size:12px;color:#5d7671;line-height:1.7}
+.kitchen-sent{background:#fff7e8;border:1px solid #e7c98f;border-radius:12px;padding:10px 14px;margin:10px 0;color:#7a4d06;font-weight:800}
+.kitchen-sent strong{font-size:22px}
+/* Kitchen display: station filter + tags */
+.kds-filter{display:flex;gap:8px;margin:0 0 14px;flex-wrap:wrap}
+.kds-filter button{min-height:44px;padding:0 18px;border:1px solid #d6e4de;background:#fff;border-radius:12px;font-weight:800;color:#36675d}
+.kds-filter button.active{background:#193e49;border-color:#193e49;color:#fff}
+.ticket.counter{border-color:#e7c98f;background:#fffcf5}
+.ticket-kind{display:inline-block;font-size:9px;letter-spacing:.08em;font-weight:800;border-radius:6px;padding:2px 6px;background:#fff0d6;color:#7a4d06;margin-right:6px}
+.station-tag{display:inline-block;font-size:9px;letter-spacing:.06em;font-weight:800;border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle}
+.station-tag.kitchen{background:#fde8e3;color:#9a3b22}
+.station-tag.bar{background:#e3eefb;color:#245a94}
+.ticket-age.warn{color:#a36b00;font-weight:800}
+.ticket-age.late{color:#a53030;font-weight:800}
+.bill-sums:has(> .pay-hero){background:none;border:0;padding:0}

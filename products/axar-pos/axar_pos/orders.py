@@ -210,9 +210,12 @@ def send_to_kitchen(s: Session, tenant_id: str, order_id: str, expected_version:
             raise IdempotencyConflict("Idempotency-Key was already used for another order")
         return existing, True
     order = get_order(s, tenant_id, order_id)
-    unsent = [ln for ln in order.lines if ln.quantity > ln.sent_quantity]
+    stations = dict(s.execute(select(Product.id, Product.prep_station).where(
+        Product.tenant_id == tenant_id, Product.id.in_([ln.product_id for ln in order.lines]))).all())
+    # Only what is made somewhere goes on a ticket; counter items (bottled water) never do.
+    unsent = [ln for ln in order.lines if ln.quantity > ln.sent_quantity and stations.get(ln.product_id)]
     if not unsent:
-        raise NothingToSend("everything on this order was already sent")
+        raise NothingToSend("nothing on this order is waiting for the kitchen or the bar")
     _bump(s, tenant_id, order_id, expected_version, now)
     no = services.next_number(s, tenant_id, "kitchen_ticket", KitchenTicket, KitchenTicket.ticket_no)
     ticket = KitchenTicket(id=str(uuid.uuid4()), tenant_id=tenant_id, location_id=order.location_id,
@@ -222,7 +225,7 @@ def send_to_kitchen(s: Session, tenant_id: str, order_id: str, expected_version:
     for ln in unsent:
         name = s.scalar(select(Product.name).where(Product.id == ln.product_id))
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=name,
-                                quantity=ln.quantity - ln.sent_quantity))
+                                quantity=ln.quantity - ln.sent_quantity, station=stations[ln.product_id]))
         ln.sent_quantity = ln.quantity
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
@@ -235,6 +238,55 @@ def send_to_kitchen(s: Session, tenant_id: str, order_id: str, expected_version:
         if again is not None and again.order_id == order_id:
             return again, True
         raise Conflict("concurrent kitchen send; reload the order and retry")
+    s.refresh(ticket)
+    return ticket, False
+
+
+class TableSale(Conflict):
+    code = "table_sale"
+
+
+def send_sale_to_kitchen(s: Session, tenant_id: str, sale_id: str, now: datetime) -> tuple[KitchenTicket, bool]:
+    """Counter (express) sale: the customer pays first, then what is made goes to the kitchen or bar
+    (quick-service pattern). Exactly one ticket per sale: the sale id is the idempotency key, so a retry
+    after a lost answer returns the same ticket. A table bill is never sent from its receipt: its items
+    went to the kitchen from the open bill."""
+    sale = s.scalar(select(Sale).where(Sale.id == sale_id, Sale.tenant_id == tenant_id))
+    if sale is None:
+        raise NotFound("sale not found")
+    key = f"sale:{sale.id}"
+    existing = s.scalar(select(KitchenTicket).where(KitchenTicket.tenant_id == tenant_id,
+                                                    KitchenTicket.idempotency_key == key))
+    if existing is not None:
+        return existing, True
+    order = s.scalar(select(Order).where(Order.tenant_id == tenant_id, Order.sale_id == sale.id))
+    if order is not None and order.table.kind != "express":
+        raise TableSale("a table bill goes to the kitchen from the open bill, not from its receipt")
+    stations = dict(s.execute(select(Product.id, Product.prep_station).where(
+        Product.tenant_id == tenant_id, Product.id.in_([ln.product_id for ln in sale.lines]))).all())
+    made = [ln for ln in sale.lines if stations.get(ln.product_id)]
+    if not made:
+        raise NothingToSend("nothing on this sale is made in the kitchen or at the bar")
+    no = services.next_number(s, tenant_id, "kitchen_ticket", KitchenTicket, KitchenTicket.ticket_no)
+    reg = sale.register
+    ticket = KitchenTicket(id=str(uuid.uuid4()), tenant_id=tenant_id, location_id=reg.location_id,
+                           order_id=None, sale_id=sale.id, kind="counter", ticket_no=no,
+                           table_name=f"Leti tellimus · {reg.name}", status="new", idempotency_key=key,
+                           created_at=now)
+    s.add(ticket)
+    for ln in made:
+        s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=ln.name,
+                                quantity=ln.quantity, station=stations[ln.product_id]))
+    _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
+    try:
+        s.commit()
+    except IntegrityError:
+        s.rollback()
+        again = s.scalar(select(KitchenTicket).where(KitchenTicket.tenant_id == tenant_id,
+                                                     KitchenTicket.idempotency_key == key))
+        if again is not None:
+            return again, True
+        raise Conflict("concurrent kitchen send; retry")
     s.refresh(ticket)
     return ticket, False
 

@@ -11,6 +11,7 @@ import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 
 const STATUS_ET = { draft: 'Ootab kinnitust', approved: 'Kinnitatud', rejected: 'Tagasi lükatud', withdrawn: 'Tagasi võetud' };
 const TAX_ET = { standard: 'Tavamäär', reduced: 'Vähendatud määr', zero: '0 %' };
+const STATION_OPTIONS = [['kitchen', 'Köök'], ['bar', 'Baar'], ['none', 'Ei kuhugi (valmis toode, nt pudelijook)']];
 
 export function createCatalogOffice({ call, el, stateBox, announce, button, field, errText }) {
   const st = { q: '', product: null, groups: [], lists: [] };
@@ -133,6 +134,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
     const hidden = el('input'); hidden.type = 'checkbox'; hidden.id = 'card-hidden'; hidden.checked = p.hidden_at_till;
     const active = el('input'); active.type = 'checkbox'; active.id = 'card-active'; active.checked = p.active;
     const codes = el('input'); codes.id = 'card-barcodes'; codes.value = p.barcodes.join(', ');
+    const station = select('card-station', STATION_OPTIONS, p.prep_station || 'none');
     const msg = el('div'); msg.id = 'card-msg'; msg.setAttribute('role', 'status');
     const save = button('Salvesta tootekaart', 'primary-btn', 'card-save', async () => {
       if (!active.checked && p.active) {
@@ -145,7 +147,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
         await call(`/api/v1/catalog/products/${p.id}`, { method: 'PUT', body: {
           version: p.version, name: name.value.trim(), short_name: short.value.trim() || null,
           group_id: group.value ? Number(group.value) : null, tax_category: tax.value,
-          hidden_at_till: hidden.checked, active: active.checked,
+          hidden_at_till: hidden.checked, active: active.checked, prep_station: station.value,
           barcodes: codes.value.split(',').map((x) => x.trim()).filter(Boolean) } });
         announce('Tootekaart salvestati'); await openProduct(body, p.id);
       } catch (e) { msg.replaceChildren(stateBox('error', e.status === 409 ? `${e.message}` : errText(e))); }
@@ -155,7 +157,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
     const lab = (input, text) => { const l = el('label', 'cat-check'); l.append(input, el('span', null, text)); return l; };
     flags.append(lab(active, 'Aktiivne'), lab(hidden, 'Peida kassast'));
     card.replaceChildren(head, field('Nimi', name), field('Lühinimi', short), field('Rühm', group),
-      field('Käibemaks', tax), field('Vöötkoodid (komaga)', codes), flags, save, msg, pricesBox(body, p));
+      field('Käibemaks', tax), field('Valmistatakse (kuhu tellimus läheb)', station), field('Vöötkoodid (komaga)', codes), flags, save, msg, pricesBox(body, p));
   }
 
   function pricesBox(body, p) {
@@ -223,6 +225,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
     const price = el('input'); price.id = 'new-price'; price.placeholder = '0,00'; price.inputMode = 'decimal';
     const group = select('new-group', groupOptions(), '');
     const tax = select('new-tax', Object.entries(TAX_ET), 'standard');
+    const station = select('new-station', STATION_OPTIONS, 'kitchen');
     // "Vaba summa": the cashier types the amount at the till (within the POS settings limit)
     const open = el('input'); open.type = 'checkbox'; open.id = 'new-open-price';
     open.addEventListener('change', () => { price.disabled = open.checked; if (open.checked) price.value = ''; });
@@ -234,7 +237,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
       try {
         const { data } = await call('/api/v1/catalog/products', { method: 'POST', body: {
           sku: sku.value.trim(), name: name.value.trim(), base_price_cents: cents,
-          group_id: group.value ? Number(group.value) : null, tax_category: tax.value,
+          group_id: group.value ? Number(group.value) : null, tax_category: tax.value, prep_station: station.value,
           ...(open.checked ? { kind: 'open_price' } : {}) } });
         msg.replaceChildren(stateBox('ok', open.checked
           ? `Toode ${data.product.sku} lisati vaba summaga: kassas saab seda kohe müüa, summa sisestab kassapidaja.`
@@ -243,7 +246,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
     box.append(el('div', 'section-label', 'Uus toode'), field('Tootenumber', sku), field('Nimi', name),
-      field('Põhihind (KM-ga)', price), openLab, field('Rühm', group), field('Käibemaks', tax), go, msg);
+      field('Põhihind (KM-ga)', price), openLab, field('Rühm', group), field('Käibemaks', tax), field('Valmistatakse', station), go, msg);
     return box;
   }
 

@@ -1,0 +1,103 @@
+"""Owner 07.12 ("osa saan maksta sulas ja osa kaardiga. kööki infot ei saa saata"):
+the till works like a real one – Cash and Card side by side, a split bill (part cash, the
+rest by card) in a few taps, counter orders reach the kitchen / bar with an order number
+once paid, and the kitchen screen shows each station only its own items."""
+
+from __future__ import annotations
+
+from playwright.sync_api import expect
+
+from test_cashier_ui import add, open_drawer, sales, wait_quote
+
+
+def tickets(server):
+    return server.api("/api/v1/kitchen/tickets")
+
+
+def test_counter_sale_paid_cash_goes_to_kitchen_and_bar_with_an_order_number(phone, server):
+    open_drawer(phone)
+    add(phone, "Latte"); add(phone, "Võileib"); add(phone, "Mineraalvesi 0,5 l"); wait_quote(phone)
+    expect(phone.locator("#kitchen-hint")).to_contain_text("köögile ja baarile")
+    phone.click("#pay-button"); phone.fill("#tender-input", "20,00"); phone.click("#confirm-payment")
+    expect(phone.locator("#order-number")).to_have_text("#1")
+    expect(phone.locator("#kitchen-sent")).to_contain_text("saadeti kööki ja baari")
+    t = tickets(server)
+    assert len(t) == 1 and t[0]["express"] is True and t[0]["order_id"] is None
+    assert sorted((ln["name"], ln["station"]) for ln in t[0]["lines"]) == [("Latte", "bar"), ("Võileib", "kitchen")]
+
+
+def test_card_button_charges_the_whole_basket_and_sends_it_to_the_bar(phone, server):
+    open_drawer(phone)
+    add(phone, "Kohv", 2); wait_quote(phone)
+    phone.click("#card-button")
+    expect(phone.locator("#bill-confirm")).to_have_text("Saada terminali 5,00 €")
+    phone.click("#bill-confirm")
+    expect(phone.locator("#kitchen-sent")).to_contain_text("saadeti baari")
+    s = sales(server)
+    assert len(s) == 1 and s[0]["payment_method"] == "card"
+    assert len(tickets(server)) == 1
+
+
+def test_counter_items_only_never_make_a_ticket(phone, server):
+    open_drawer(phone)
+    add(phone, "Mineraalvesi 0,5 l"); wait_quote(phone)
+    expect(phone.locator("#kitchen-hint")).to_be_hidden()
+    phone.click("#pay-button"); phone.fill("#tender-input", "5,00"); phone.click("#confirm-payment")
+    expect(phone.locator("#receipt")).to_contain_text("1,80")
+    expect(phone.locator("#kitchen-sent")).to_have_count(0)
+    assert tickets(server) == []
+
+
+def test_table_split_five_euro_cash_then_the_rest_by_card(phone, server):
+    open_drawer(phone)
+    phone.click('[data-mode="tables"]')
+    phone.locator("#table-grid .table-card", has_text="Laud 01").click()
+    add(phone, "Päevasupp", 2); add(phone, "Mineraalvesi 0,5 l"); wait_quote(phone)    # 11,80 + 1,80
+    expect(phone.locator("#send-button")).to_contain_text("Saada kööki (2)")         # water is not made anywhere
+    phone.click("#split-button")                                                     # unsent food goes out first
+    expect(phone.locator("#bill-remaining")).to_have_text("13,60 €")
+    phone.fill("#bill-amount", "5,00")
+    expect(phone.locator("#cash-quick")).to_contain_text("Täpne 5,00 €")
+    phone.locator("#cash-quick button", has_text="10,00 €").click()
+    expect(phone.locator("#bill-change")).to_have_text("5,00 €")
+    phone.click("#bill-confirm")
+    expect(phone.locator("#bill-remaining")).to_have_text("8,60 €")
+    expect(phone.locator("#method-card")).to_have_attribute("aria-pressed", "true")  # the rest: card preselected
+    expect(phone.locator("#bill-confirm")).to_have_text("Saada terminali 8,60 €")
+    phone.click("#bill-confirm")
+    expect(phone.locator("#receipt")).to_contain_text("13,60")
+    s = sales(server)
+    assert len(s) == 1 and s[0]["payment_method"] == "mixed" and s[0]["total_cents"] == 1360
+    t = tickets(server)
+    assert len(t) == 1 and [ln["name"] for ln in t[0]["lines"]] == ["Päevasupp"]
+
+
+def test_even_split_buttons_share_the_bill(phone, server):
+    open_drawer(phone)
+    phone.click('[data-mode="tables"]')
+    phone.locator("#table-grid .table-card", has_text="Laud 02").click()
+    add(phone, "Kohv", 4); wait_quote(phone)                                         # 10,00
+    phone.click("#split-button")
+    phone.click("#method-card")
+    phone.click('[data-split="2"]')
+    expect(phone.locator("#bill-amount")).to_have_value("5,00")
+    phone.click("#bill-confirm")
+    expect(phone.locator("#bill-remaining")).to_have_text("5,00 €")
+
+
+def test_kitchen_screen_filters_by_station(tablet, server):
+    open_drawer(tablet)
+    add(tablet, "Latte"); add(tablet, "Võileib"); wait_quote(tablet)
+    tablet.click("#pay-button"); tablet.fill("#tender-input", "10,00"); tablet.click("#confirm-payment")
+    expect(tablet.locator("#order-number")).to_be_visible()
+    tablet.click("#next-customer")
+    tablet.click('[data-mode="kitchen"]')
+    card = tablet.locator("#kds-grid .ticket").first
+    expect(card).to_contain_text("Tellimus #1")
+    expect(card).to_contain_text("LETT")
+    tablet.click('[data-station="bar"]')
+    expect(card).to_contain_text("Latte")
+    expect(card).not_to_contain_text("Võileib")
+    tablet.click('[data-station="kitchen"]')
+    expect(card).to_contain_text("Võileib")
+    expect(card).not_to_contain_text("Latte")

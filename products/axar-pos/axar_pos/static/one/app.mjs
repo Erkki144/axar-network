@@ -455,13 +455,32 @@ function renderBasket() {
   }
   $('send-button').hidden = !tableMode;
   if (tableMode) {
-    const unsent = lines.some((x) => x.quantity > sentQuantity(x.product.id));
+    // Only items a station makes go to the kitchen / bar (bottled drinks, retail do not).
+    const unsent = unsentStationLines(lines);
+    const any = lines.some((x) => x.product.prep_station);
     const retry = S.kitchenPending && S.kitchenPending.orderId === S.order?.id;
-    $('send-button').disabled = !S.order || S.orderBusy || !unsent;
+    $('send-button').disabled = !S.order || S.orderBusy || !unsent.length;
     $('send-button').textContent = !lines.length ? 'Saada kööki ↗'
-      : unsent ? (retry ? 'Proovi uuesti: saada kööki ↗' : 'Saada kööki ↗') : 'Kõik tooted kööki saadetud ✓';
+      : unsent.length ? `${retry ? 'Proovi uuesti: saada' : 'Saada'} ${stationWord(unsent)} (${unsent.reduce((n, x) => n + x.quantity - sentQuantity(x.product.id), 0)}) ↗`
+        : any ? 'Kõik tooted kööki saadetud ✓' : 'Pole köögi ega baari tooteid';
   }
+  const hint = $('kitchen-hint');
+  const counterStation = !tableMode && lines.filter((x) => x.product.prep_station);
+  hint.hidden = !(counterStation && counterStation.length);
+  if (!hint.hidden) hint.textContent = `Pärast makset läheb tellimus automaatselt ${stationWord(counterStation, 'le')} – kliendile tšekil tellimuse number.`;
   renderTotals();
+}
+
+/** Lines with items a station still has to make (quantity beyond what was sent). */
+function unsentStationLines(lines) {
+  return lines.filter((x) => x.product.prep_station && x.quantity > sentQuantity(x.product.id));
+}
+
+/** "kööki", "baari" or "kööki ja baari" (suffix 'le' → "köögile", "baarile", "köögile ja baarile"). */
+function stationWord(lines, suffix = '') {
+  const st = new Set(lines.map((x) => x.product.prep_station).filter(Boolean));
+  const k = suffix ? 'köögile' : 'kööki', b = suffix ? 'baarile' : 'baari';
+  return st.has('kitchen') && st.has('bar') ? `${k} ja ${b}` : st.has('bar') ? b : k;
 }
 
 /** Phone: the basket sits below the menu, so a sticky bar keeps count, total
@@ -501,11 +520,17 @@ function renderTotals() {
   const orderReady = S.mode !== 'tables' || (S.order && !S.orderBusy);
   pay.disabled = !S.storageOk || !S.locksOk || Boolean(S.recovery) || (!(S.drawer && ready && lines.length && orderReady) && !resuming);
   const partly = S.mode === 'tables' && S.order?.status === 'partially_paid';
-  pay.firstChild.textContent = resuming ? 'Lõpeta pooleli makse ' : partly ? 'Maksa ülejäänu ' : 'Võta sularaha ';
+  pay.firstChild.textContent = resuming ? 'Lõpeta pooleli makse ' : partly ? 'Maksa ülejäänu ' : 'Sularaha ';
+  const tills = S.mode === 'tables' || S.mode === 'express';
+  // Card: the whole (remaining) amount straight to the terminal. Hidden while a
+  // pending payment must be finished first, so the cashier sees one clear next step.
+  const card = $('card-button');
+  card.hidden = !tills || resuming;
+  card.disabled = pay.disabled;
   const split = $('split-button');
   // Express (S1): card / transfer go through the register's hidden express bill.
-  split.hidden = S.mode !== 'tables' && S.mode !== 'express';
-  split.textContent = S.mode === 'express' ? 'Kaart / ülekanne / jaga' : 'Jaga arve / kaart / ülekanne';
+  split.hidden = !tills;
+  split.textContent = partly ? 'Jääk: sularaha, kaart või ülekanne' : 'Jaga arve · osa sularahas, osa kaardiga';
   split.disabled = pay.disabled && !resuming;
 }
 
@@ -835,8 +860,20 @@ function mutateOrder(apply, okMsg = '') {
 function renderKitchen() {
   const root = $('view-root'); root.replaceChildren();
   if (AUTH.mode === 'demo') root.append(el('div', 'demo-banner', identityNote()));
+  // Each station sees only what it makes (expo / manager: "Kõik").
+  const filter = el('div', 'kds-filter'); filter.id = 'kds-filter'; filter.setAttribute('role', 'group'); filter.setAttribute('aria-label', 'Valmistuskoht');
+  for (const [v, txt] of [['all', 'Kõik'], ['kitchen', 'Köök'], ['bar', 'Baar']]) {
+    const fb = el('button', (S.kdsStation || 'all') === v ? 'active' : '', txt); fb.type = 'button'; fb.dataset.station = v;
+    fb.setAttribute('aria-pressed', String((S.kdsStation || 'all') === v));
+    fb.addEventListener('click', () => {
+      S.kdsStation = v;
+      filter.querySelectorAll('button').forEach((x) => { x.classList.toggle('active', x === fb); x.setAttribute('aria-pressed', String(x === fb)); });
+      renderTicketGrid();
+    });
+    filter.append(fb);
+  }
   const grid = el('div', 'kds-grid'); grid.id = 'kds-grid';
-  root.append(grid);
+  root.append(filter, grid);
   renderTicketGrid();
   loadTickets();
 }
@@ -852,17 +889,29 @@ function renderTicketGrid() {
   grid.replaceChildren();
   if (S.ticketsError) grid.append(stateBox('error', `Pileteid ei saanud serverist laadida: ${S.ticketsError}`));
   // Open tickets oldest first (cook in order), then the most recent ready ones.
-  const open = S.tickets.filter((x) => x.status !== 'ready').sort((a, b) => a.ticket_no - b.ticket_no);
-  const ready = S.tickets.filter((x) => x.status === 'ready').slice(0, 12);
-  if (!open.length && !ready.length && !S.ticketsError) grid.append(el('p', 'muted-p', 'Köögipileteid pole.'));
+  const st = S.kdsStation || 'all';
+  const mine = (tk) => st === 'all' || tk.lines.some((l) => (l.station || 'kitchen') === st);
+  const open = S.tickets.filter((x) => x.status !== 'ready' && mine(x)).sort((a, b) => a.ticket_no - b.ticket_no);
+  const ready = S.tickets.filter((x) => x.status === 'ready' && mine(x)).slice(0, 12);
+  if (!open.length && !ready.length && !S.ticketsError) grid.append(el('p', 'muted-p', st === 'bar' ? 'Baaril tellimusi pole.' : 'Köögipileteid pole.'));
   for (const tk of [...open, ...ready]) {
     const done = tk.status === 'ready';
-    const card = el('article', `ticket${done ? ' done' : ''}`); card.dataset.ticket = String(tk.ticket_no);
+    const card = el('article', `ticket${done ? ' done' : ''}${tk.express ? ' counter' : ''}`); card.dataset.ticket = String(tk.ticket_no);
     const mins = Math.max(0, Math.floor((Date.now() - Date.parse(tk.created_at)) / 60000));
-    const age = el('small', `ticket-age${!done && mins >= 15 ? ' late' : ''}`, done ? 'VALMIS' : mins < 1 ? 'just nüüd' : `${mins} min`);
-    const head = el('div', 'ticket-head'); head.append(el('strong', null, `${tk.table_name} · #${tk.ticket_no}`), age);
+    // Ticket timer colours like a kitchen display: yellow from 8 min, red from 15.
+    const age = el('small', `ticket-age${!done && mins >= 15 ? ' late' : !done && mins >= 8 ? ' warn' : ''}`, done ? 'VALMIS' : mins < 1 ? 'just nüüd' : `${mins} min`);
+    const head = el('div', 'ticket-head');
+    const name = el('strong');
+    if (tk.express) { const k = el('span', 'ticket-kind', 'LETT'); name.append(k, `Tellimus #${tk.ticket_no}`); }
+    else name.append(`${tk.table_name} · #${tk.ticket_no}`);
+    head.append(name, age);
     const list = el('ul', 'ticket-list');
-    for (const it of tk.lines) list.append(el('li', null, `${it.quantity} × ${it.name}`));
+    for (const it of tk.lines) {
+      if (st !== 'all' && (it.station || 'kitchen') !== st) continue;
+      const li = el('li', null, `${it.quantity} × ${it.name}`);
+      if (it.station) li.append(el('span', `station-tag ${it.station}`, it.station === 'bar' ? 'BAAR' : 'KÖÖK'));
+      list.append(li);
+    }
     const b = el('button', `ticket-ready${done ? ' done' : ''}`, done ? 'Valmis ✓' : 'Märgi valmis'); b.type = 'button';
     b.disabled = done;
     if (!done && !can('kitchen.update')) { // only kitchen staff / managers mark tickets ready
@@ -1400,7 +1449,7 @@ async function submitPayment() {
     if (retry) p.state = 'unconfirmed'; else { p.state = 'error'; p.key = null; p.bodySig = null; }
   } else if (out.data) {
     p.state = 'done'; p.sale = out.data;
-    await showReceipt(out.data, out.cleaned ? '' : CLEANUP_WARNING);
+    await showReceipt(out.data, out.cleaned ? '' : CLEANUP_WARNING, { kitchen: !p.orderId });
     refreshDrawer();
     return;
   } else if (isUncertain(out.err)) {
@@ -1430,12 +1479,44 @@ const METHOD_ET = { cash: 'Sularaha', card: 'Kaart', transfer: 'Ülekanne', mixe
 const PAY_STATUS_ET = { captured: 'laekunud', pending: 'ootab panka', unknown: 'teadmata', sending: 'terminalis', declined: 'keeldutud' };
 const roundCash5 = (c) => Math.floor((2 * c + 5) / 10) * 5; // == server round_cash(c, 5), c >= 0
 
-async function openBillPayment() {
+/**
+ * Table service: what is still waiting for the kitchen / bar goes out before the
+ * bill is paid (a paid order can no longer be sent). If the send fails the
+ * payment does not open – the cashier sees why and retries.
+ */
+async function withKitchenFirst(open) {
+  if (S.mode === 'tables' && S.order?.status === 'open' && unsentStationLines(cartLines()).length) {
+    sendToKitchen();
+    await S.orderQueue;
+    if (unsentStationLines(cartLines()).length) return;
+  }
+  // A kitchen send (here or from another device, seen via the live stream) bumps
+  // the order version, so the quote must match it before payment opens.
+  if (S.mode === 'tables' && S.order?.status === 'open' && !(await freshQuote())) return;
+  return open();
+}
+
+/** Resolves true once the server quote matches the current cart (max ~5 s). */
+async function freshQuote() {
+  scheduleQuote();
+  for (let i = 0; i < 50; i++) {
+    if (S.quote && S.quoteSig === cartSig(cartLines())) return true;
+    if (S.quoteError) return false;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
+}
+
+function newBill(orderId, cartKeyValue, method, split, state) {
+  return { orderId, cartKey: cartKeyValue, data: null, method, split: Boolean(split), amount: null, tendered: null,
+    simulate: 'approved', customer: '', key: null, bodySig: null, body: null, state, error: '', note: '' };
+}
+
+async function openBillPayment(method = 'cash', split = false) {
   const order = S.order;
   if (S.mode !== 'tables' || !order || S.orderBusy) return;
   if (!(S.bill && S.bill.orderId === order.id && S.bill.state === 'unconfirmed')) {
-    S.bill = { orderId: order.id, cartKey: cartKey(), data: null, method: 'cash', amount: null, tendered: null,
-      simulate: 'approved', customer: '', key: null, bodySig: null, body: null, state: 'loading', error: '', note: '' };
+    S.bill = newBill(order.id, cartKey(), method, split || order.status === 'partially_paid', 'loading');
   }
   openModal(renderBill);
   await loadBill();
@@ -1448,7 +1529,7 @@ async function openBillPayment() {
  * crash journal are all already proven there. A partly paid express bill keeps
  * its frozen lines and simply continues.
  */
-async function openExpressBill() {
+async function openExpressBill(method = 'card', split = false) {
   if (S.mode !== 'express' || !S.registerId || S.orderBusy) return;
   if (S.bill?.state === 'unconfirmed' && S.bill.orderId === S.expressOrderId) { openModal(renderBill); await loadBill(); return; }
   const lines = requestLines(cartLines());
@@ -1461,8 +1542,7 @@ async function openExpressBill() {
       ({ data: order } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines } }));
     }
     S.expressOrderId = order.id;
-    S.bill = { orderId: order.id, cartKey: `order:${order.id}`, data: null, method: 'card', amount: null, tendered: null,
-      simulate: 'approved', customer: '', key: null, bodySig: null, body: null, state: 'loading', error: '', note: '' };
+    S.bill = newBill(order.id, `order:${order.id}`, method, split || order.status === 'partially_paid', 'loading');
     openModal(renderBill);
     await loadBill();
   } catch (e) {
@@ -1492,23 +1572,48 @@ function billDue(b) {
   return final ? roundCash5(b.amount) : b.amount;
 }
 
+const METHOD_ICON = { cash: '€', card: '▭', transfer: '⇄' };
+
+/** Cash notes a customer is likely to hand over for `due` (exact first). */
+function cashSuggestions(due) {
+  const out = [due];
+  for (const step of [500, 1000, 2000, 5000, 10000]) {
+    const v = Math.ceil(due / step) * step;
+    if (v > due && !out.includes(v)) out.push(v);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
 function renderBill(c) {
   const b = S.bill;
   c.replaceChildren();
-  const title = el('h2', null, 'Arve tasumine'); title.id = 'dialog-title';
-  c.append(title, el('p', 'muted', 'Summad arvutab server. Kaart ja pank on SIMULEERITUD – päris raha ei liigu.'));
   const d = b.data;
+  const partly = d && d.status === 'partially_paid';
+  const heading = b.split || partly ? (partly ? 'Arve jääk' : 'Jaga arve') : b.method === 'card' ? 'Kaardimakse' : 'Arve tasumine';
+  const title = el('h2', null, heading); title.id = 'dialog-title';
+  c.append(title, el('p', 'muted', 'Summad arvutab server. Kaart ja pank on SIMULEERITUD – päris raha ei liigu.'));
   if (!d) { c.append(b.state === 'error' ? stateBox('error', `Arvet ei saanud laadida: ${b.error}`) : stateBox('busy', 'Laadin arvet…')); return; }
+
+  // The one number the cashier needs: what is still to pay.
+  const hero = el('div', 'pay-hero');
+  const left = el('div'); const rem = el('strong', null, formatEuro(d.remaining_cents)); rem.id = 'bill-remaining';
+  left.append(el('small', null, 'JÄÄK TASUDA'), rem);
+  const side = el('div', 'pay-hero-side');
+  const tot = el('strong', null, formatEuro(d.total_cents)); tot.id = 'bill-total';
+  const paid = el('strong', null, formatEuro(d.paid_cents)); paid.id = 'bill-paid';
+  const l1 = el('div'); l1.append('Arve kokku ', tot);
+  const l2 = el('div'); l2.append('Tasutud ', paid);
+  side.append(l1, l2);
+  hero.append(left, side);
   const sums = el('div', 'bill-sums'); sums.id = 'bill-sums';
+  sums.append(hero);
   const sum = (id, label, cents, cls = '') => {
     const row = el('div', `summary-line ${cls}`); const v = el('strong', null, formatEuro(cents)); v.id = id;
     row.append(el('span', null, label), v); sums.append(row);
   };
-  sum('bill-total', 'Arve kokku', d.total_cents);
-  sum('bill-paid', 'Tasutud', d.paid_cents);
   if (d.pending_transfer_cents) sum('bill-pending', 'Ülekandega (ootab panka)', d.pending_transfer_cents);
   if (d.in_flight_cents) sum('bill-inflight', 'Kaardimakse olek teadmata', d.in_flight_cents, 'bad');
-  sum('bill-remaining', 'Jääk tasuda', d.remaining_cents, 'grand');
   c.append(sums);
 
   const list = el('ul', 'bill-payments'); list.id = 'bill-payments';
@@ -1523,53 +1628,75 @@ function renderBill(c) {
     }
     list.append(li);
   }
-  if (d.payments.length) c.append(el('div', 'section-label', 'Maksed'), list);
+  if (d.payments.length) c.append(el('div', 'section-label', 'Juba makstud'), list);
 
   if (d.status !== 'open' && d.status !== 'partially_paid') {
     c.append(stateBox('ok', d.status === 'invoiced' ? 'Arve on tasutud; ülekande osa ootab panka.' : 'Arve on tasutud.'));
     return;
   }
   if (d.in_flight_cents) c.append(stateBox('unconfirmed', 'Kaardimakse vastus jäi saamata. Ära küsi kliendilt sama summat uuesti – vajuta „Küsi terminalist“.'));
-  if (d.status === 'partially_paid') c.append(el('p', 'muted', 'Osaliselt tasutud arve ridu enam ei muudeta.'));
+  if (b.note) c.append(stateBox('ok', b.note));
+  if (b.split && !d.payments.length) {
+    const steps = el('ol', 'bill-steps');
+    steps.append(el('li', null, 'Vali makseviis ja summa, mida klient sellega maksab (nt 20 € sularahas).'),
+      el('li', null, 'Kinnita – jääk arvutatakse kohe ümber.'),
+      el('li', null, 'Maksa jääk teise makseviisiga. Tšekk tuleb, kui arve on tasutud.'));
+    c.append(steps);
+  }
+  if (partly) c.append(el('p', 'muted', 'Osaliselt tasutud arve ridu enam ei muudeta.'));
 
   const locked = b.state === 'sending' || b.state === 'unconfirmed';
   const methods = el('div', 'method-tabs'); methods.setAttribute('role', 'group'); methods.setAttribute('aria-label', 'Makseviis');
   for (const m of ['cash', 'card', 'transfer']) {
-    const mb = el('button', m === b.method ? 'active' : '', METHOD_ET[m]); mb.type = 'button'; mb.id = `method-${m}`;
+    const mb = el('button', m === b.method ? 'active' : ''); mb.type = 'button'; mb.id = `method-${m}`;
+    const ic = el('span', null, METHOD_ICON[m]); ic.setAttribute('aria-hidden', 'true');
+    mb.append(ic, METHOD_ET[m]);
     mb.setAttribute('aria-pressed', String(m === b.method)); mb.disabled = locked;
-    mb.addEventListener('click', () => { b.method = m; renderBill(c); });
+    mb.addEventListener('click', () => { b.method = m; b.tendered = null; renderBill(c); });
     methods.append(mb);
   }
   c.append(methods);
 
   const row = el('div', 'form-row');
-  const lab = el('label', 'section-label', 'Summa (€)'); lab.htmlFor = 'bill-amount';
+  const lab = el('label', 'section-label', `Summa, mida klient maksab ${b.method === 'cash' ? 'sularahas' : b.method === 'card' ? 'kaardiga' : 'ülekandega'} (€)`);
+  lab.htmlFor = 'bill-amount';
   const amount = el('input', 'tender-input'); amount.id = 'bill-amount'; amount.inputMode = 'decimal';
   amount.value = centsToInput(b.amount ?? d.remaining_cents); amount.disabled = locked;
   row.append(lab, amount);
   const quick = el('div', 'quick-amounts');
-  const half = Math.floor(d.remaining_cents / 2 / 5) * 5;
-  for (const [label, cents] of [['Kogu jääk', d.remaining_cents], ['Pool', half]]) {
-    if (cents <= 0) continue;
-    const qb = el('button', null, label); qb.type = 'button'; qb.disabled = locked;
-    qb.addEventListener('click', () => { amount.value = centsToInput(cents); update(); });
-    quick.append(qb);
+  const allBtn = el('button', null, `Kogu jääk ${formatEuro(d.remaining_cents)}`); allBtn.type = 'button'; allBtn.disabled = locked;
+  allBtn.addEventListener('click', () => setAmount(d.remaining_cents));
+  quick.append(allBtn);
+  // Even split ("Jaga 2/3/4"): one guest's share; cash shares in whole 5 cents.
+  const even = el('div', 'split-even');
+  for (const n of [2, 3, 4]) {
+    let share = Math.ceil(d.remaining_cents / n);
+    if (b.method === 'cash') share = Math.ceil(share / 5) * 5;
+    share = Math.min(share, d.remaining_cents);
+    if (share <= 0 || share === d.remaining_cents) continue;
+    const eb = el('button', null, `Jaga ${n} · ${formatEuro(share)}`); eb.type = 'button'; eb.disabled = locked;
+    eb.dataset.split = String(n);
+    eb.addEventListener('click', () => setAmount(share));
+    even.append(eb);
   }
   c.append(row, quick);
+  if (even.childElementCount) c.append(even);
 
-  let tender = null, change = null, cust = null, sim = null;
+  let tender = null, change = null, cust = null, sim = null, cashQuick = null;
   if (b.method === 'cash') {
     const tr = el('div', 'form-row');
     const tl = el('label', 'section-label', 'Kliendilt saadud (€)'); tl.htmlFor = 'bill-tendered';
     tender = el('input', 'tender-input'); tender.id = 'bill-tendered'; tender.inputMode = 'decimal'; tender.disabled = locked;
     tender.value = centsToInput(b.tendered ?? billDue(b));
     tr.append(tl, tender);
-    const cl = el('div', 'summary-line'); change = el('strong'); change.id = 'bill-change';
-    cl.append(el('span', null, 'Tagastusraha'), change);
-    c.append(tr, cl);
+    cashQuick = el('div', 'quick-amounts'); cashQuick.id = 'cash-quick';
+    const cl = el('div', 'change-big'); change = el('strong'); change.id = 'bill-change';
+    cl.append(el('span', null, 'Tagasi anda'), change);
+    c.append(tr, cashQuick, cl);
   } else if (b.method === 'card') {
-    const sr = el('div', 'form-row');
-    const sl = el('label', 'section-label', 'DEMO terminali vastus'); sl.htmlFor = 'bill-simulate';
+    c.append(el('p', 'muted', 'Summa läheb makseterminali, klient maksab kaardi või telefoniga. Kassa ootab terminali vastust.'));
+    const sr = el('div', 'demo-terminal');
+    const sl = el('label', null, 'DEMO terminal vastab:'); sl.htmlFor = 'bill-simulate';
     sim = el('select'); sim.id = 'bill-simulate'; sim.disabled = locked;
     for (const [v, txt] of [['approved', 'Kinnitatud'], ['declined', 'Keeldutud'], ['timeout', 'Vastus kadus (side katkes)']]) {
       const o = el('option', null, txt); o.value = v; o.selected = v === b.simulate; sim.append(o);
@@ -1585,43 +1712,74 @@ function renderBill(c) {
   }
   const msg = el('div', 'dialog-error'); msg.id = 'bill-error'; msg.setAttribute('role', 'alert');
   c.append(msg);
-  if (b.note) c.append(stateBox('ok', b.note));
-  if (b.state === 'sending') c.append(stateBox('busy', 'Saadan makse serverisse…'));
+  if (b.state === 'sending') c.append(stateBox('busy', b.method === 'card' ? 'Ootan terminali vastust…' : 'Saadan makse serverisse…'));
   if (b.state === 'unconfirmed') c.append(stateBox('unconfirmed', `Makse olek on teadmata (${b.error}). Server võis selle juba salvestada – ära võta raha uuesti, vajuta „Proovi uuesti“. Sama makset ei registreerita kaks korda.`));
   if (b.state === 'error' && b.error) c.append(stateBox('error', `Makset ei salvestatud: ${b.error}`));
   const confirm = el('button', 'primary-btn'); confirm.type = 'button'; confirm.id = 'bill-confirm';
-  confirm.textContent = b.state === 'unconfirmed' ? 'Proovi uuesti (sama makse)' : b.state === 'sending' ? 'Saadan…'
-    : `Registreeri ${METHOD_ET[b.method].toLowerCase()}`;
   c.append(confirm);
 
+  function confirmLabel() {
+    if (b.state === 'unconfirmed') return 'Proovi uuesti (sama makse)';
+    if (b.state === 'sending') return 'Saadan…';
+    const a = b.amount != null ? formatEuro(b.method === 'cash' ? billDue(b) : b.amount) : '';
+    const last = b.amount === d.remaining_cents;
+    if (b.method === 'cash') return `Võta sularaha ${a}${last ? '' : ' · jääk jääb'}`;
+    if (b.method === 'card') return `Saada terminali ${a}`;
+    return `Koosta arve ${a}`;
+  }
+  function setAmount(cents) {
+    amount.value = centsToInput(cents);
+    b.amount = cents;
+    if (tender) { b.tendered = null; tender.value = centsToInput(billDue(b)); }
+    paintCashQuick(); update();
+  }
+  function paintCashQuick() {
+    if (!cashQuick || locked) return;
+    cashQuick.replaceChildren();
+    const due = billDue(b);
+    if (!due) return;
+    cashSuggestions(due).forEach((v, i) => {
+      const qb = el('button', null, i === 0 ? `Täpne ${formatEuro(v)}` : formatEuro(v)); qb.type = 'button';
+      qb.addEventListener('click', () => { tender.value = centsToInput(v); update(); });
+      cashQuick.append(qb);
+    });
+  }
   function update() {
-    if (locked) { confirm.disabled = b.state === 'sending'; return; }
+    if (locked) { confirm.disabled = b.state === 'sending'; confirm.textContent = confirmLabel(); return; }
     const cents = parseEuroInput(amount.value);
     confirm.disabled = true;
-    if (cents === null || cents <= 0) { msg.textContent = 'Sisesta korrektne summa, nt 20,00'; return; }
-    if (cents > d.remaining_cents) { msg.textContent = `Summa ületab jäägi (${formatEuro(d.remaining_cents)}).`; return; }
+    const fail = (t) => { msg.textContent = t; confirm.textContent = confirmLabel(); if (change) change.textContent = '—'; };
+    if (cents === null || cents <= 0) return fail('Sisesta korrektne summa, nt 20,00');
+    if (cents > d.remaining_cents) return fail(`Summa ületab jäägi (${formatEuro(d.remaining_cents)}).`);
     b.amount = cents;
     if (b.method === 'cash') {
       const final = cents === d.remaining_cents && d.in_flight_cents === 0;
-      if (!final && cents % 5) { msg.textContent = 'Sularaha osamakse peab olema 5 sendi kordne.'; change.textContent = '—'; return; }
+      if (!final && cents % 5) return fail('Sularaha osamakse peab olema 5 sendi kordne.');
       const due = billDue(b);
       const tc = parseEuroInput(tender.value);
-      if (tc === null) { msg.textContent = 'Sisesta saadud summa'; change.textContent = '—'; return; }
+      if (tc === null) return fail('Sisesta saadud summa');
       b.tendered = tc;
-      if (tc < due) { msg.textContent = `Sularahast ei piisa (vaja ${formatEuro(due)}).`; change.textContent = '—'; return; }
+      if (tc < due) return fail(`Sularahast ei piisa (vaja ${formatEuro(due)}).`);
       change.textContent = formatEuro(tc - due);
     }
     if (b.method === 'transfer') {
       b.customer = cust.value;
-      if (cust.value.trim().length < 2) { msg.textContent = 'Sisesta maksja nimi.'; return; }
+      if (cust.value.trim().length < 2) return fail('Sisesta maksja nimi.');
     }
-    msg.textContent = ''; confirm.disabled = false;
+    msg.textContent = ''; confirm.disabled = false; confirm.textContent = confirmLabel();
   }
-  amount.addEventListener('input', () => { if (b.method === 'cash' && tender) { const x = parseEuroInput(amount.value); if (x !== null) { b.amount = x; tender.value = centsToInput(billDue(b)); } } update(); });
+  amount.addEventListener('input', () => {
+    const x = parseEuroInput(amount.value);
+    if (x !== null) { b.amount = x; if (tender) tender.value = centsToInput(billDue(b)); }
+    paintCashQuick(); update();
+  });
   tender?.addEventListener('input', update);
   cust?.addEventListener('input', update);
   confirm.addEventListener('click', submitBillPayment);
+  if (b.amount == null) b.amount = d.remaining_cents;
+  paintCashQuick();
   update();
+  if (!locked && b.method === 'card' && !confirm.disabled) confirm.focus();
 }
 
 async function submitBillPayment() {
@@ -1669,24 +1827,27 @@ async function billPaid(orderId, data, note = '') {
   refreshDrawer();
   if (bill.sale_id) {
     clearPaidCart(`order:${orderId}`);
-    if (orderId === S.expressOrderId) { S.expressOrderId = null; clearPaidCart(`walkin:${S.registerId}`); }
+    const express = orderId === S.expressOrderId;
+    if (express) { S.expressOrderId = null; clearPaidCart(`walkin:${S.registerId}`); }
     S.bill = null;
     try {
       const { data: sale } = await api(`/api/v1/sales/${bill.sale_id}`);
       if ($('modal').hidden) openModal(() => {});
-      await showReceipt(sale, bill.status === 'invoiced' ? 'Ülekande osa on arvel ja ootab panka.' : '');
+      await showReceipt(sale, bill.status === 'invoiced' ? 'Ülekande osa on arvel ja ootab panka.' : '', { kitchen: express });
     } catch (e) {
       openModal((c) => c.replaceChildren(stateBox('ok', `Arve on tasutud (tšeki laadimine ebaõnnestus: ${e.message}).`)));
     }
     return;
   }
   if (!S.bill || S.bill.orderId !== orderId) {
-    S.bill = { orderId, cartKey: `order:${orderId}`, data: null, method: 'cash', amount: null, tendered: null,
-      simulate: 'approved', customer: '', key: null, bodySig: null, body: null, state: 'input', error: '', note: '' };
+    S.bill = newBill(orderId, `order:${orderId}`, 'cash', true, 'input');
   }
   const b = S.bill;
-  b.data = bill; b.state = 'input'; b.amount = bill.remaining_cents; b.tendered = null;
-  b.note = note || (payment.status === 'declined' ? '' : `${METHOD_ET[payment.method]} ${formatEuro(payment.amount_cents)} registreeritud.`);
+  b.data = bill; b.state = 'input'; b.amount = bill.remaining_cents; b.tendered = null; b.split = true;
+  // Typical split: part cash, the rest by card (and vice versa) – preselect the other method.
+  if (payment.status !== 'declined' && payment.method !== 'transfer') b.method = payment.method === 'cash' ? 'card' : 'cash';
+  b.note = note || (payment.status === 'declined' ? ''
+    : `${METHOD_ET[payment.method]} ${formatEuro(payment.amount_cents)} registreeritud. Jääk ${formatEuro(bill.remaining_cents)} – vali, kuidas klient maksab ülejäänu.`);
   if (payment.status === 'declined') { b.state = 'error'; b.error = 'kaart keeldus – küsi teist makseviisi'; }
   if ($('modal').hidden) openModal(renderBill); else renderBill($('modal-content'));
   announce(b.note || 'Kaart keeldus');
@@ -1770,7 +1931,31 @@ function clearPaidCart(key) {
   return true;
 }
 
-async function showReceipt(sale, warning = '') {
+/**
+ * Counter service (quick-service flow): once the sale is paid, the items a
+ * station makes go to the kitchen / bar with the order number the customer
+ * gets. Idempotent per sale on the server, so a retry or a recovered sale
+ * never makes a second ticket.
+ */
+async function sendSaleToKitchen(sale, box) {
+  box.replaceChildren(el('span', null, 'Saadan tellimust kööki…'));
+  try {
+    const { data } = await api(`/api/v1/sales/${sale.id}/kitchen`, { method: 'POST' });
+    const t = data.ticket;
+    const where = stationWord(t.lines.map((l) => ({ product: { prep_station: l.station } })));
+    const no = el('strong', null, `#${t.ticket_no}`); no.id = 'order-number';
+    box.replaceChildren(el('span', null, 'Tellimus '), no, el('span', null, ` saadeti ${where}. Ütle kliendile number.`));
+    announce(`Tellimus ${t.ticket_no} saadeti ${where}`);
+  } catch (e) {
+    if (e instanceof ApiError && ['nothing_to_send', 'table_sale'].includes(e.code)) { box.remove(); return; }
+    box.replaceChildren(el('span', null, `Kööki saatmine ebaõnnestus (${e.message}). `));
+    const again = el('button', 'secondary-btn', 'Saada uuesti kööki'); again.type = 'button'; again.id = 'kitchen-retry';
+    again.addEventListener('click', () => sendSaleToKitchen(sale, box));
+    box.append(again);
+  }
+}
+
+async function showReceipt(sale, warning = '', opts = {}) {
   const c = $('modal-content');
   c.replaceChildren();
   const title = el('h2', null, 'Makse kinnitatud'); title.id = 'dialog-title';
@@ -1780,7 +1965,10 @@ async function showReceipt(sale, warning = '') {
   done.addEventListener('click', () => { S.payment = null; closeModal(); });
   c.append(title, el('p', 'muted', `Tšekk nr ${sale.receipt_label || sale.receipt_no} · server kinnitas makse.`), change);
   if (warning) c.append(stateBox('unconfirmed', warning));
+  let kitchen = null;
+  if (opts.kitchen) { kitchen = el('div', 'kitchen-sent'); kitchen.id = 'kitchen-sent'; kitchen.setAttribute('role', 'status'); c.append(kitchen); }
   c.append(receipt, done);
+  if (kitchen) await sendSaleToKitchen(sale, kitchen);
   announce(`Makse kinnitatud. Tagasi ${formatEuro(sale.change_cents)}`);
   try {
     const { data } = await api(`/api/v1/sales/${sale.id}/receipt.txt`);
@@ -2068,7 +2256,7 @@ async function recoverPending(btn) {
     if (S.refund?.key === rec.key) S.refund = null;
     if (!out.cleaned) { renderRecovery($('modal-content'), CLEANUP_WARNING, 'error'); return; } // journal kept
     S.recovery = null; $('close-modal').hidden = false;
-    if (rec.op === 'sale') await showReceipt(out.data); else if (rec.op === 'cashmove') await showCashMovementResult(out.data); else await showRefundResult(out.data);
+    if (rec.op === 'sale') await showReceipt(out.data, '', { kitchen: rec.path === '/api/v1/sales/cash' }); else if (rec.op === 'cashmove') await showCashMovementResult(out.data); else await showRefundResult(out.data);
     return;
   }
   if (isUncertain(out.err)) { renderRecovery($('modal-content'), `Tulemus on endiselt teadmata (${out.err.message}). Proovi hetke pärast uuesti.`); return; }
@@ -2404,9 +2592,10 @@ async function loadWorkspace() {
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => activateMode(b.dataset.mode)));
 // Tables: one-shot cash stays the quick path; a partially paid bill (or a
 // pending tender) always continues in the split-payment dialog.
-const startPayment = () => (S.mode === 'tables' && (S.order?.status === 'partially_paid' || S.bill?.state === 'unconfirmed')
-  ? openBillPayment() : openPayment());
-$('split-button').addEventListener('click', () => (S.mode === 'express' ? openExpressBill() : openBillPayment()));
+const startPayment = () => withKitchenFirst(() => (S.mode === 'tables' && (S.order?.status === 'partially_paid' || S.bill?.state === 'unconfirmed')
+  ? openBillPayment() : openPayment()));
+$('split-button').addEventListener('click', () => withKitchenFirst(() => (S.mode === 'express' ? openExpressBill('cash', true) : openBillPayment('cash', true))));
+$('card-button').addEventListener('click', () => withKitchenFirst(() => (S.mode === 'express' ? openExpressBill('card') : openBillPayment('card'))));
 $('pay-button').addEventListener('click', startPayment);
 $('lock-button').addEventListener('click', lockTill);
 $('lock-top').addEventListener('click', lockTill);

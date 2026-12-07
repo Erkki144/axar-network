@@ -41,9 +41,13 @@
         <div class="summary-line rounding"><span>Sularaha ümardus</span><span id="rounding">0,00 €</span></div>
         <div class="total-line"><span>Maksta</span><strong id="total">0,00 €</strong></div>
         <p class="quote-state" id="quote-state" role="status"></p>
-        <button id="pay-button" class="primary-btn" disabled>Võta sularaha <span aria-hidden="true">→</span></button>
-        <button id="split-button" class="secondary-btn" type="button" hidden>Jaga arve / kaart / ülekanne</button>
-        <button id="send-button" class="secondary-btn" hidden>Saada kööki <span aria-hidden="true">↗</span></button>
+        <p class="kitchen-hint" id="kitchen-hint" hidden></p>
+        <div class="tender-buttons" role="group" aria-label="Makseviis">
+          <button id="pay-button" class="primary-btn tender-btn" disabled>Sularaha <span aria-hidden="true">€</span></button>
+          <button id="card-button" class="primary-btn tender-btn card" type="button" disabled hidden>Kaart <span aria-hidden="true">▭</span></button>
+        </div>
+        <button id="split-button" class="secondary-btn" type="button" hidden>Jaga arve · osa sularahas, osa kaardiga</button>
+        <button id="send-button" class="secondary-btn send-btn" hidden>Saada kööki <span aria-hidden="true">↗</span></button>
         <p class="payment-warning">Simuleeritud maksed (sularaha, DEMO-kaardi terminal, pank) – pärismakseid ei töödelda.</p>
       </div>
     </aside>
