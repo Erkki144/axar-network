@@ -240,3 +240,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .ticket-age.warn{color:#a36b00;font-weight:800}
 .ticket-age.late{color:#a53030;font-weight:800}
 .bill-sums:has(> .pay-hero){background:none;border:0;padding:0}
+/* Kitchen note per line ("ilma sibulata") */
+.note-btn{min-height:48px;padding:0 12px;border:1px dashed #c9b27a;background:#fffaf0;border-radius:10px;font-size:11px;font-weight:800;color:#7a4d06;margin-left:auto}
+.note-btn.has-note{border-style:solid;background:#fff0d6}
+.cart-note{font-size:11px;font-weight:800;color:#7a4d06;margin-top:3px}
+.note-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.note-chips button{min-height:44px;padding:0 12px;border:1px solid #e7c98f;background:#fffaf0;border-radius:22px;font-weight:700;color:#7a4d06}
+.ticket-note{font-weight:800;color:#a53030;line-height:1.4;padding-left:16px}

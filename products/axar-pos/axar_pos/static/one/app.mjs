@@ -113,6 +113,7 @@ const S = {
   tickets: [], ticketsError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
   walkin: {},                 // registerId -> {productId: qty}, memory only
   walkinPrice: {},            // registerId -> {productId: typed cents}, open-price products only
+  walkinNote: {},             // registerId -> {productId: kitchen note} ("ilma sibulata")
   markSoldOut: false,         // "Märgi otsas" mode: a tap marks / unmarks a product sold out
   quote: null, quoteSig: '', quoteError: '', quoteSeq: 0, quoteTimer: null,
   payment: null,              // pending/last payment attempt
@@ -159,9 +160,26 @@ function currentPrices() {
   }
   return (S.walkinPrice[S.registerId] ||= {});
 }
-const withPrice = (pid, qty, prices) => (prices[pid] != null ? { product_id: pid, quantity: qty, unit_price_cents: prices[pid] }
-  : { product_id: pid, quantity: qty });
-const requestLines = (lines) => lines.map((x) => withPrice(x.product.id, x.quantity, { [x.product.id]: linePrice(x.product.id) }));
+/** Kitchen note of a line ("ilma sibulata"): on the server bill (tables) or this device's basket. */
+function lineNote(pid) {
+  if (S.mode === 'tables') return S.order?.lines.find((l) => l.product_id === pid)?.note ?? null;
+  return S.walkinNote[S.registerId]?.[pid] ?? null;
+}
+function currentNotes() {
+  if (S.mode === 'tables') {
+    const out = {};
+    for (const ln of S.order?.lines || []) if (ln.note) out[ln.product_id] = ln.note;
+    return out;
+  }
+  return (S.walkinNote[S.registerId] ||= {});
+}
+const withPrice = (pid, qty, prices, notes = {}) => ({
+  product_id: pid, quantity: qty,
+  ...(prices[pid] != null ? { unit_price_cents: prices[pid] } : {}),
+  ...(notes[pid] ? { note: notes[pid] } : {}),
+});
+const requestLines = (lines) => lines.map((x) => withPrice(x.product.id, x.quantity,
+  { [x.product.id]: linePrice(x.product.id) }, { [x.product.id]: lineNote(x.product.id) }));
 const cartSig = (lines) => JSON.stringify([S.registerId, S.mode === 'tables' ? [S.order?.id, S.order?.version] : null, requestLines(lines)]);
 const paymentLocked = () => Boolean(
   (S.payment && ['sending', 'unconfirmed'].includes(S.payment.state))
@@ -318,10 +336,53 @@ function changeQuantity(id, delta) {
     return true;
   };
   if (S.mode === 'tables') { mutateOrder(apply); return; }
+  if (((currentCart()[id] || 0) + delta) <= 0) delete currentNotes()[id];   // a removed line forgets its note
   if (apply(currentCart())) cartChanged();
 }
 
 function cartChanged() { renderBasket(); scheduleQuote(); }
+
+// ------------------------------------------------- kitchen note per line
+// Owner 07.12: "ilma sibulata". Quick chips for the usual requests plus free text;
+// on a table bill the note is saved on the server line (locked once the kitchen has it).
+const NOTE_CHIPS = ['ilma sibulata', 'gluteenivaba', 'laktoosivaba', 'vegan', 'kaasa', 'vähem vürtsikas', 'kaste eraldi', 'kiire'];
+
+function openNoteDialog(p) {
+  if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
+  openModal((c) => {
+    c.replaceChildren();
+    const title = el('h2', null, `Märkus köögile`); title.id = 'dialog-title';
+    c.append(title, el('p', 'muted', `${p.name} – köök näeb seda piletil rea all.`));
+    const input = el('input', 'tender-input'); input.id = 'note-input'; input.maxLength = 140; input.autocomplete = 'off';
+    input.placeholder = 'nt ilma sibulata'; input.value = lineNote(p.id) || '';
+    const chips = el('div', 'note-chips');
+    for (const t of NOTE_CHIPS) {
+      const b = el('button', null, t); b.type = 'button';
+      b.addEventListener('click', () => {
+        const cur = input.value.trim();
+        if (!cur.split(', ').includes(t)) input.value = (cur ? `${cur}, ${t}` : t).slice(0, 140);
+        input.focus();
+      });
+      chips.append(b);
+    }
+    const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
+    const save = el('button', 'primary-btn', 'Salvesta märkus'); save.type = 'button'; save.id = 'note-save';
+    const clear = el('button', 'secondary-btn', 'Eemalda märkus'); clear.type = 'button'; clear.id = 'note-clear';
+    clear.hidden = !lineNote(p.id);
+    const apply = (value) => {
+      const v = value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 140) || null;
+      const set = (cart, prices, notes) => { if (!cart[p.id]) return false; if (v) notes[p.id] = v; else delete notes[p.id]; return true; };
+      if (S.mode === 'tables') mutateOrder(set, v ? `Märkus lisatud: ${v}` : 'Märkus eemaldatud');
+      else if (set(currentCart(), currentPrices(), currentNotes())) cartChanged();
+      closeModal();
+    };
+    save.addEventListener('click', () => apply(input.value));
+    clear.addEventListener('click', () => apply(''));
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(input.value); });
+    c.append(input, chips, msg, save, clear);
+    input.focus();
+  });
+}
 
 // ------------------------------------------- free amount ("vaba summa")
 // An open-price product: the cashier types the amount on a keypad. The server
@@ -445,9 +506,20 @@ function renderBasket() {
     plus.addEventListener('click', () => changeQuantity(p.id, 1));
     ctr.append(minus, el('span', 'qty-count', String(quantity)), plus);
     const sent = sentQuantity(p.id);
+    const note = lineNote(p.id);
+    if (p.prep_station) {     // only items someone makes take a kitchen note
+      const nb = el('button', `note-btn${note ? ' has-note' : ''}`, note ? '✎ Muuda' : '✎ Märkus'); nb.type = 'button';
+      nb.dataset.note = String(p.id);
+      nb.setAttribute('aria-label', `Märkus köögile: ${p.name}`);
+      nb.disabled = tableMode && sent > 0;
+      if (nb.disabled) nb.title = 'Köök on selle juba saanud – märkust ei saa muuta';
+      nb.addEventListener('click', () => openNoteDialog(p));
+      ctr.append(nb);
+    }
     const detail = p.open_price ? `vaba summa ${formatEuro(linePrice(p.id))}` : `${formatEuro(p.price_cents)} / tk`;
-    body.append(el('div', 'cart-name', p.name),
-      el('div', 'cart-detail', `${detail}${tableMode && sent ? ` · köögis ${sent}` : ''}${p.sold_out ? ' · OTSAS' : ''}`), ctr);
+    body.append(el('div', 'cart-name', p.name));
+    if (note) body.append(el('div', 'cart-note', `↳ ${note}`));
+    body.append(el('div', 'cart-detail', `${detail}${tableMode && sent ? ` · köögis ${sent}` : ''}${p.sold_out ? ' · OTSAS' : ''}`), ctr);
     // Line gross from the server quote when available (price × qty is display only).
     const ql = S.quote && S.quoteSig === cartSig(lines) ? S.quote.lines.find((l) => l.product_id === p.id && l.quantity === quantity) : null;
     row.append(el('span', 'cart-icon', icon), body, el('strong', 'cart-price', ql ? formatEuro(ql.gross_cents) : '…'));
@@ -827,8 +899,9 @@ function mutateOrder(apply, okMsg = '') {
     if (gen !== S.orderGen || !S.order || paymentLocked()) return;
     const cart = currentCart();
     const prices = currentPrices();
-    if (!apply(cart, prices)) { refreshTableView(); return; }
-    const lines = Object.entries(cart).filter(([, q]) => q > 0).map(([pid, q]) => withPrice(Number(pid), q, prices));
+    const notes = currentNotes();
+    if (!apply(cart, prices, notes)) { refreshTableView(); return; }
+    const lines = Object.entries(cart).filter(([, q]) => q > 0).map(([pid, q]) => withPrice(Number(pid), q, prices, notes));
     const order = S.order;
     S.orderBusy = true; renderBasket();
     try {
@@ -910,6 +983,7 @@ function renderTicketGrid() {
       if (st !== 'all' && (it.station || 'kitchen') !== st) continue;
       const li = el('li', null, `${it.quantity} × ${it.name}`);
       if (it.station) li.append(el('span', `station-tag ${it.station}`, it.station === 'bar' ? 'BAAR' : 'KÖÖK'));
+      if (it.note) li.append(el('div', 'ticket-note', `↳ ${it.note}`));
       list.append(li);
     }
     const b = el('button', `ticket-ready${done ? ' done' : ''}`, done ? 'Valmis ✓' : 'Märgi valmis'); b.type = 'button';
@@ -1924,6 +1998,7 @@ function clearPaidCart(key) {
     loadTables().then(() => { if (S.mode === 'tables') renderTableGrid(); });
   } else if (key.startsWith('walkin:')) {
     S.walkin[key.split(':')[1]] = {};
+    S.walkinNote[key.split(':')[1]] = {};
   } // legacy 'table:' keys (device-local demo bills of PR #12): nothing left to clean
   S.quote = null; S.quoteSig = '';
   if (S.mode === 'tables') renderTableGrid();
