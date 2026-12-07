@@ -1,0 +1,71 @@
+name: gemini
+
+# Independent Gemini review/audit through GitHub (docs/agents/COLLABORATION.md).
+# Starts only on: `/gemini review|audit|ask ...` comments by the owner/collaborators or allow-listed agent
+# bots; PRs marked ready for review or labelled `gemini-review`; or a dispatch from another agent.
+# Off until the owner adds the GEMINI_API_KEY secret. Kill switch: repo variable AXAR_AGENTS_STOPPED=1.
+# Read-only on code (Gemini runs in plan mode); writes only comments and labels. Never merges or deploys.
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request:
+    types: [ready_for_review, labeled]
+  workflow_dispatch:
+    inputs:
+      number: { description: "Issue or PR number", required: true }
+      task: { description: "review | audit | ask", default: "ask" }
+      note: { description: "What to do", default: "" }
+      hop: { description: "Relay step (set by agents)", default: "1" }
+      agent: { description: "Agent", default: "gemini" }
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  actions: write          # dispatch claude.yml on an explicit HANDOFF
+
+concurrency:
+  group: gemini-${{ github.event.issue.number || github.event.pull_request.number || inputs.number }}
+  cancel-in-progress: false
+
+jobs:
+  gemini:
+    if: >-
+      vars.AXAR_AGENTS_STOPPED != '1' &&
+      (github.event_name != 'issue_comment' || contains(github.event.comment.body, '/gemini') ||
+       contains(github.event.comment.body, 'HANDOFF: gemini'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AXAR_AGENTS_STOPPED: ${{ vars.AXAR_AGENTS_STOPPED }}
+      AXAR_AGENTS_MAX_HOPS: ${{ vars.AXAR_AGENTS_MAX_HOPS }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Key present?
+        id: key
+        env:
+          HAS_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "GEMINI_API_KEY secret is not set; nothing to do (see docs/agents/COLLABORATION.md)."
+          fi
+          echo "ok=$HAS_KEY" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.key.outputs.ok == 'true'
+        with:
+          node-version: "22"
+      - name: Install Gemini CLI (pinned)
+        if: steps.key.outputs.ok == 'true'
+        run: npm install -g @google/gemini-cli@0.72.1
+      - name: Relay
+        if: steps.key.outputs.ok == 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python3 tools/agents/relay.py
+

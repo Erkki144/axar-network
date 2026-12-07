@@ -1,0 +1,50 @@
+# AXAR BLUEPRINT — indeks
+
+Üks sisenemispunkt kõigile agentidele ja inimestele. **See fail ainult viitab**; sisu elab ühes kohas
+(kanoniline allikas tabelis). Kui dokumendid on vastuolus, kehtib kood + testid, siis kanoniline dokument.
+GitHub on kanoniline; Notion võib olla ainult lugemiseks peegel.
+
+## 1. Reeglid agentidele
+
+| Teema | Kanoniline allikas |
+|---|---|
+| Kõigi agentide reeglid, koostöö, handoff | [`AGENTS.md`](../../AGENTS.md), [`docs/agents/COLLABORATION.md`](../agents/COLLABORATION.md) |
+| POS-i reeglid ja rahainvariandid | [`products/axar-pos/AGENTS.md`](../../products/axar-pos/AGENTS.md) |
+| Agentide koordineerimine (claim, review, tõendid) | [ADR-0008](../../products/axar-one/architecture/adr/ADR-0008-agent-coordination.md) |
+| AI on ainult nõuandev | [ADR-0007](../../products/axar-one/architecture/adr/ADR-0007-ai-advisory-only.md) |
+
+## 2. Arhitektuur
+
+| Teema | Kanoniline allikas |
+|---|---|
+| Süsteemi kontekst, moodulid, tarne-DAG | [`products/axar-one/architecture/`](../../products/axar-one/architecture/README.md) (01–13) |
+| Otsused (ADR-0001…0016) | [`architecture/adr/`](../../products/axar-one/architecture/adr/); ADR-0001 = [`axar-pos/docs/ARCHITECTURE.md`](../../products/axar-pos/docs/ARCHITECTURE.md) |
+| Ohumudel ja turvariskid | [`10-threat-model-sec0.md`](../../products/axar-one/architecture/10-threat-model-sec0.md) |
+| Kassa olek: mis on tehtud vs plaanis, teekaart A–D | [`ARCHITECTURE_STATUS_2026-12-07.md`](../../products/axar-pos/docs/ARCHITECTURE_STATUS_2026-12-07.md) |
+| Süsteemi inventuur, integratsioonimaatriks, tarneplaan | [`docs/AXAR_ONE_SYSTEM_INVENTORY.md`](../AXAR_ONE_SYSTEM_INVENTORY.md), [`INTEGRATION_MATRIX.md`](../INTEGRATION_MATRIX.md), [`DELIVERY_ROADMAP.md`](../DELIVERY_ROADMAP.md) |
+| Kontori nõuded | [`BACKOFFICE_REQUIREMENTS_ET.md`](../BACKOFFICE_REQUIREMENTS_ET.md) |
+| Turu-uuring (CompuCash jt), ilma kopeerimiseta | [`docs/discovery/`](../discovery/README.md) |
+
+## 3. Tooted
+
+| Toode | Kood | Juhend |
+|---|---|---|
+| AXAR POS (kassa + kontor) | `products/axar-pos/` | [README](../../products/axar-pos/README.md), viilud `docs/SLICE_*.md` |
+| AXAR BUILD (arenduse juhtpaneel, järjekord, mudelivärav) | `products/axar-build/` | [README](../../products/axar-build/README.md) |
+| Agentide relee (Gemini/Claude/AION GitHubis) | `tools/agents/`, `.github/workflows/gemini.yml`, `claude.yml` | [COLLABORATION.md](../agents/COLLABORATION.md) |
+| Veebileht (Next.js) | repo juur (`src/`, `package.json`) | juur-`AGENTS.md` (Next.js hoiatus) |
+
+## 4. Operatsioonid ja turve
+
+| Teema | Kanoniline allikas |
+|---|---|
+| `main` kaitse ja nõutud kontrollid | [`ops/BRANCH_PROTECTION.md`](../../products/axar-one/ops/BRANCH_PROTECTION.md) |
+| Privaatseks muutmise mõju | [`ops/REPO_VISIBILITY_PRIVATE.md`](../../products/axar-one/ops/REPO_VISIBILITY_PRIVATE.md) |
+| Varundus, migratsioonid, võtmete roteerimine | `products/axar-pos/docs/OPERATIONS_BACKUP.md`, `MIGRATIONS.md`, `runbooks/` |
+| CI | `.github/workflows/` (axar-pos, axar-build, security, gemini, claude) |
+
+## 5. Ülesannete register ja otsused
+
+- Ülesanded: GitHubi issue'd (omaniku suunised: **#60**, **#81**). Sildid vt [COLLABORATION.md](../agents/COLLABORATION.md).
+- Omaniku avatud otsused: [`ARCHITECTURE_STATUS_2026-12-07.md`](../../products/axar-pos/docs/ARCHITECTURE_STATUS_2026-12-07.md) lõpp ja
+  [`architecture/README.md`](../../products/axar-one/architecture/README.md) „Open owner decisions“.
