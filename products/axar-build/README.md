@@ -1,0 +1,56 @@
+# AXAR BUILD — CONTROL CENTER (esimene samm)
+
+Arenduse juhtpaneel ühes kohas: käsk → püsiv järjekord → GitHubi issue → worker → olek.
+See on **arenduse juhtkiht** ja on POS-ist/OFFICE-ist lahus: oma andmebaas, oma tõendid, ei näe ühegi firma andmeid
+(`db.py` keeldub POS-i andmebaasist).
+
+## Mis töötab (testidega tõestatud)
+
+| Võimekus | Kus | Tõend |
+|---|---|---|
+| Käsuaken: tekst, manused (≤5 × 1 MB, sha256), dikteerimine kui brauser toetab | `static/`, `POST /api/commands` | `tests/`, `tests_e2e/` |
+| Püsiv ülesande ID `AXB-0001`, idempotentsusvõti | `queue.submit_command` | `test_same_idempotency_key…` |
+| Sõltuvuste järjekord, tsükli keeld | `queue.add_dependency`, `lease_next` | `test_dependencies_block…` |
+| Töö broneerimine (lease) + heartbeat, aegumine, piiratud kordused (3) | `queue.lease_next/heartbeat/fail` | `test_lease_expiry…`, `test_postgres_concurrent_lease…` (PostgreSQL `SKIP LOCKED`) |
+| GitHubi issue sidumine: vaikimisi **kuiv käivitus**, päris ainult lipu + tõendiga | `adapters.DryRunGitHub/RestGitHub` | `test_live_github_mapper…` |
+| Mudeliühendused näitavad **päris olekut** (mock-local valmis; claude/gemini/openai/ollama „seadistamata“) | `adapters.connection_states` | `test_model_connections…` |
+| Eelarve vaikimisi 0 €, tasuline mudel välja lülitatud | `Control.budget_cents` | sama |
+| Peatamislüliti (põhjusega) peatab järjekorra ja workeri | `PUT /api/control/stop` | `test_kill_switch…`, e2e |
+| Rollid: vaataja / operaator / omanik, keeldumised auditeeritud | `auth.py` | `test_rbac…` |
+| Saladuste eemaldus enne salvestust, GitHubi ja kuvamist | `redact.py` | `test_secrets_are_redacted…` |
+| Kinnitused (merge / deploy / tasuline mudel) — **ainult salvestatakse**, midagi ei ühendata ega avaldata | `POST /api/tasks/{key}/approvals` | `test_approval_is_recorded_once…` |
+| Ainult lisatav auditilogi | `models._append_only` | `test_cancel_and_audit_log…` |
+| Null-kuluga kohalik worker (klassifitseerib käsu, tulemus märgitud **simuleeritud**) | `worker.py` | `test_end_to_end…` |
+
+## Käivitamine (kohalik)
+
+```bash
+cd products/axar-build
+pip install -r requirements-dev.txt
+AXAR_BUILD_DEV=1 uvicorn axar_build.api:app --host 127.0.0.1 --port 8090
+# brauseris http://127.0.0.1:8090  → tõend dev-owner | dev-operator | dev-viewer
+python -m axar_build.worker --once          # või nupp „Käivita kohalik worker üks kord“
+python -m pytest                            # 19 testi (SQLite)
+AXAR_BUILD_TEST_PG=postgresql+psycopg://…/axar_build_test python -m pytest   # 20 testi (PostgreSQL)
+python -m pytest tests_e2e                  # brauser, telefoni- ja lauaarvuti ekraanipildid tests_e2e/shots/
+```
+
+Päris kasutuses: `AXAR_BUILD_DATABASE_URL=postgresql+psycopg://…` ja `AXAR_BUILD_TOKENS="nimi:roll:sha256(tõend)"`
+(ainult räsid; `AXAR_BUILD_DEV` välja).
+
+## Mis EI tööta veel (ausalt)
+
+- **Ükski päris AI-mudel ei ole ühendatud.** Adapterite olek on nähtav, aga kõne teeb ainult `mock-local`. Tasulised kõned vajavad
+  omaniku eelarvet, võtit ja eraldi adapterit (järgmine PR, alguses mock-testidega).
+- **Worker ei kirjuta koodi ega ava PR-i.** Pidev Claude'i jooksutaja vajab: (1) masinat/runnerit, kus see töötab, (2) GitHubi
+  tõendit õigustega `issues:write`, `contents:write` ainult `claude/*` harudele, `pull_requests:write`, (3) mudeli API võtit ja eelarvet.
+- GitHubi issue'd luuakse ainult siis, kui `AXAR_BUILD_GITHUB_LIVE=1` + `AXAR_BUILD_GITHUB_TOKEN` + `AXAR_BUILD_GITHUB_REPO` on seatud.
+- Juhtpaneel ei ole kuskil avaldatud — ainult kohalik käivitus. Avaldamine vajab omaniku luba ja majutust.
+- Notioni peeglit pole (valikuline, hiljem ainult lugemiseks).
+
+## Järgmised sammud (issue #60 omaniku kommentaarid 07.12)
+
+1. CI tulemuste ja PR-ide sidumine ülesandega (GitHub Actions → webhook → `CI_CHECK` / `INDEPENDENT_REVIEW` olekud).
+2. Mudeliadapterite liides (Claude, Gemini, OpenAI, Ollama) mock-transpordiga, eelarvevalvur, võrdlustest enne marsruutimist.
+3. AXAR BLUEPRINT: olemasolevate arhitektuuridokumentide üks indekseeritud allikas (ilma dubleerimiseta).
+4. Turuvõrdlus (CompuCash, Square, Odoo POS, Lavu, TouchBistro) avalikest dokumentidest, ilma kopeerimiseta.

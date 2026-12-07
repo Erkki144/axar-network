@@ -1,0 +1,68 @@
+"""Zero-cost deterministic worker.
+
+Takes the next ready task, sends a heartbeat, asks the built-in `mock-local`
+adapter for a structured handoff, and completes the task. The result is marked
+`simulated: true`: this worker writes no code and opens no pull request.
+
+    python -m axar_build.worker --once            # one task
+    python -m axar_build.worker --loop --idle 5   # until stopped (Ctrl+C or kill switch)
+"""
+
+from __future__ import annotations
+
+import argparse
+import socket
+import time
+from datetime import datetime, timezone
+
+from . import adapters, queue
+from .db import make_session_factory
+from .models import Command
+
+
+def run_once(factory, worker_id: str, now=None) -> dict:
+    now_fn = now or (lambda: datetime.now(timezone.utc))
+    with factory() as s:
+        queue.heartbeat(s, now_fn(), worker_id, "mock-local")
+        try:
+            t = queue.lease_next(s, now_fn(), worker_id)
+        except queue.Stopped as e:
+            s.commit()
+            return {"status": "stopped", "reason": str(e)}
+        s.commit()
+        if t is None:
+            return {"status": "idle"}
+        key = t.key
+        text = s.get(Command, t.command_id).text if t.command_id else t.title
+    with factory() as s:
+        queue.heartbeat(s, now_fn(), worker_id, "mock-local", key)
+        try:
+            handoff = adapters.mock_handoff(text)
+            queue.complete(s, now_fn(), worker_id, key, handoff)
+        except Exception as e:                      # noqa: BLE001 - bounded retry via fail()
+            s.rollback()
+            queue.fail(s, now_fn(), worker_id, key, str(e))
+        queue.heartbeat(s, now_fn(), worker_id, "mock-local")
+        s.commit()
+    return {"status": "done", "task": key}
+
+
+def main(argv=None) -> None:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--once", action="store_true")
+    p.add_argument("--loop", action="store_true")
+    p.add_argument("--idle", type=float, default=5.0)
+    p.add_argument("--worker-id", default=f"mock@{socket.gethostname()}")
+    a = p.parse_args(argv)
+    factory = make_session_factory()
+    while True:
+        r = run_once(factory, a.worker_id)
+        print(r, flush=True)
+        if a.once or not a.loop or r["status"] == "stopped":
+            return
+        if r["status"] == "idle":
+            time.sleep(a.idle)
+
+
+if __name__ == "__main__":
+    main()

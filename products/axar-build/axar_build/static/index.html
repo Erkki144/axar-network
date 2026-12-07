@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="et">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AXAR CONTROL CENTER</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>AXAR CONTROL CENTER</h1>
+  <span id="stop-badge" class="badge" hidden></span>
+  <span id="who" class="who"></span>
+</header>
+
+<main id="login" class="login" hidden>
+  <form id="login-form" class="card">
+    <h2>Sisselogimine</h2>
+    <p class="muted">Juhtpaneeli tõend (mitte kassa PIN). Kohalikus arendusrežiimis: dev-owner, dev-operator või dev-viewer.</p>
+    <label for="token">Tõend</label>
+    <input id="token" type="password" autocomplete="off" required>
+    <button id="login-btn" type="submit" class="primary">Logi sisse</button>
+    <p id="login-error" class="error" role="alert"></p>
+  </form>
+</main>
+
+<main id="app" class="grid" hidden>
+  <section class="card inbox" aria-labelledby="inbox-h">
+    <h2 id="inbox-h">Käsk</h2>
+    <form id="command-form">
+      <label for="command-text">Mida teha?</label>
+      <textarea id="command-text" rows="4" required placeholder="Nt: lisa kassasse lisandid ja köögimärkused"></textarea>
+      <div class="row">
+        <label class="grow">Projekt
+          <select id="command-project"><option>axar-pos</option><option>axar-one</option><option>axar-build</option><option>website</option></select>
+        </label>
+        <label class="grow">Sõltub (nt AXB-0001)
+          <input id="command-deps" autocomplete="off" placeholder="AXB-0001, AXB-0002">
+        </label>
+      </div>
+      <div class="row">
+        <label class="file">Manused (kuni 5 × 1 MB)<input id="command-files" type="file" multiple></label>
+        <button id="voice-btn" type="button" hidden>Dikteeri</button>
+      </div>
+      <div class="row end">
+        <span id="command-status" class="muted" role="status"></span>
+        <button id="command-send" type="submit" class="primary">Saada</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card status" aria-labelledby="status-h">
+    <h2 id="status-h">Ühendused</h2>
+    <div id="status-body"></div>
+    <div id="owner-controls" class="owner" hidden>
+      <h3>Omaniku lülitid</h3>
+      <div class="row">
+        <input id="stop-reason" placeholder="Põhjus (kohustuslik peatamisel)">
+        <button id="stop-btn" type="button" class="danger">Peata kõik</button>
+        <button id="resume-btn" type="button">Jätka</button>
+      </div>
+      <div class="row">
+        <label class="grow">Tasuliste mudelite eelarve (senti)
+          <input id="budget-input" type="number" min="0" step="100">
+        </label>
+        <button id="budget-btn" type="button">Salvesta eelarve</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card tasks" aria-labelledby="tasks-h">
+    <div class="row between">
+      <h2 id="tasks-h">Ülesanded</h2>
+      <button id="worker-btn" type="button">Käivita kohalik worker üks kord</button>
+    </div>
+    <ul id="task-list" class="tasks-list"></ul>
+    <p id="tasks-empty" class="muted" hidden>Ülesandeid veel pole. Saada esimene käsk.</p>
+  </section>
+
+  <section id="detail" class="card detail" aria-labelledby="detail-h" hidden>
+    <div class="row between"><h2 id="detail-h"></h2><button id="detail-close" type="button">Sulge</button></div>
+    <div id="detail-body"></div>
+  </section>
+</main>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>
