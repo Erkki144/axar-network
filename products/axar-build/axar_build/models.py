@@ -178,7 +178,7 @@ class AgentDispatch(Base):
     task: Mapped[str] = mapped_column(String(20))
     number: Mapped[int] = mapped_column(Integer)
     body: Mapped[str] = mapped_column(Text)
-    active: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True)  # "<task_id>:<agent>" while open
+    active: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True)  # "<task_id>:<agent>" while open or sent within the cooldown
     status: Mapped[str] = mapped_column(String(12), default="pending")
     comment_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     actor: Mapped[str] = mapped_column(String(80))
