@@ -73,8 +73,7 @@ esimest päris kliendipäeva.
 1. ~~**Kaardimakse kiirmüügis**~~ (S1): tehtud, vt allpool.
 2. **Kaardi- ja ülekandemakse tagastus** terminali või panga kaudu. Praegu saab kassast tagastada
    ainult sularaha.
-3. **Päeva sulgemine (Z-aruanne) ja vahearuanne (X):** kõik kassad, summad makseviiside ja
-   käibemaksumäärade lõikes, prinditav ja hiljem vaadatav.
+3. ~~**Päeva sulgemine (Z-aruanne) ja vahearuanne (X)**~~: tehtud, vt `docs/CLOSING_REPORTS_X_Z.md`.
 4. **Tšekiprinter (ESC/POS) ja rahasahtli avamine.** Printer on kavas ühendada; vaja on
    adapterit ja printimise testi.
 5. **„Otsas“ märge** tootele otse kassas, et teenindaja ei müüks seda, mida enam pole.

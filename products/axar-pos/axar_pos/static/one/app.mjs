@@ -11,6 +11,7 @@
 //   order version, so a stale device gets 409 and reloads instead of
 //   overwriting; paying a bill closes it in the same server transaction.
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
+import { printReport, reportView, xMeta } from './closing-report.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
 // token (this enrolled till) and the staff session token from the PIN login.
@@ -449,9 +450,33 @@ function openDrawerMenu() {
     const btn = (id, text, cls, fn) => { const b = el('button', cls, text); b.type = 'button'; b.id = id; b.addEventListener('click', fn); acts.append(b); };
     btn('cash-in', 'Sularaha sisse', 'secondary-btn', () => openCashMovementDialog('in'));
     btn('cash-out', 'Sularaha välja / seifi', 'secondary-btn', () => openCashMovementDialog('out'));
+    btn('x-report', 'Vahearuanne (X)', 'secondary-btn', openXReport);
     btn('menu-close-drawer', 'Sulge vahetus ja loe raha', 'primary-btn', closeDrawerDialog);
     c.append(fig, acts);
   });
+}
+
+// Interim (X) report: the shift so far by payment method. Reads only, prints any time.
+async function openXReport() {
+  if (!S.drawer) return;
+  const id = S.drawer.id;
+  openModal((c) => {
+    const title = el('h2', null, 'Vahearuanne (X)'); title.id = 'dialog-title';
+    c.append(title, stateBox('busy', 'Laen aruannet…'));
+  });
+  const c = $('modal-content');
+  try {
+    const { data } = await api(`/api/v1/drawer/${id}/x-report`);
+    const title = el('h2', 'sr-only', 'Vahearuanne (X)'); title.id = 'dialog-title';
+    const acts = el('div', 'report-actions');
+    const pr = el('button', 'primary-btn', 'Prindi'); pr.type = 'button'; pr.id = 'x-print'; pr.addEventListener('click', printReport);
+    const back = el('button', 'secondary-btn', 'Tagasi'); back.type = 'button'; back.id = 'x-back'; back.addEventListener('click', openDrawerMenu);
+    acts.append(pr, back);
+    c.replaceChildren(title, reportView(data, xMeta(data)), acts);
+    pr.focus();
+  } catch (e) {
+    c.append(stateBox('error', e.message));
+  }
 }
 
 function renderRegisterSelect() {
@@ -961,7 +986,9 @@ function openDrawerDialog() {
         closeModal();
         announce('Kassa avatud');
       } catch (e) {
-        msg.textContent = e.message; ok.disabled = false;
+        msg.textContent = e instanceof ApiError && e.code === 'day_closed'
+          ? 'Selle koha tänane päev on juba suletud (Z). Uut vahetust täna avada ei saa.' : e.message;
+        ok.disabled = false;
         if (e instanceof ApiError && e.code === 'drawer_already_open') { await refreshDrawer(); closeModal(); }
       }
     });

@@ -119,6 +119,8 @@ def test_ui_has_no_client_side_money_authority():
         # button audit G4/G7: devices (one-time enrolment code, revoke) and leaving staff
         "'/api/v1/admin/enrollment-codes'", "`/api/v1/admin/devices/${d.id}/revoke`",
         "`/api/v1/admin/staff/${s.id}/deactivate`",
+        # Z report: closes a business day (office, freezes figures; moves no money)
+        "'/api/v1/admin/day-closures'",
     ]), paths
     assert src.count("method: 'POST'") + src.count("method: 'PUT'") == len(writes)
     for money in ("/api/v1/sales/cash'", "/pay-cash`", "/refunds`", "/payments`"):
@@ -129,7 +131,8 @@ def test_ui_has_no_client_side_money_authority():
 
 def test_till_and_office_are_separate_applications():
     """#76: the till bundle has no office code or navigation; the office bundle
-    has no till money operations. Shared: design system and format helpers."""
+    has no till money operations. Shared: design system, format helpers and the
+    read-only X/Z report view."""
     till_html = (STATIC_ONE / "index.html").read_text(encoding="utf-8")
     till_js = "\n".join(p.read_text(encoding="utf-8") for p in STATIC_ONE.glob("*.mjs"))
     for forbidden in ('data-mode="office"', 'data-mode="inventory"'):
@@ -143,7 +146,8 @@ def test_till_and_office_are_separate_applications():
                       "/api/v1/auth/pin-login", "/api/v1/tables"):
         assert forbidden not in office_js, forbidden
     imports = [l for l in office_js.splitlines() if l.startswith("import ")]
-    assert all("'./" in l or "'../one/format.mjs'" in l for l in imports), imports
+    # shared display-only helpers: money formatting and the X/Z report view
+    assert all("'./" in l or "'../one/format.mjs'" in l or "'../one/closing-report.mjs'" in l for l in imports), imports
 
 
 def test_office_and_pos_urls(client):

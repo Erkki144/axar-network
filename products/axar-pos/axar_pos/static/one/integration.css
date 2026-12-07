@@ -167,3 +167,24 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .drawer-chip{padding:0 12px}
   .workspace-body{padding-top:18px}
 }
+
+/* X / Z closing reports (till modal and office) */
+.closing-report { display: grid; gap: 12px; }
+.closing-report .report-title { margin: 0; font-size: 20px; }
+.closing-report .report-sub, .closing-report .report-note, .closing-report .report-foot { margin: 0; color: var(--muted, #5b6470); }
+.report-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.report-table caption { text-align: left; font-weight: 700; padding: 4px 0; }
+.report-table th, .report-table td { padding: 6px 4px; border-bottom: 1px solid var(--line, #dde2e8); text-align: left; font-weight: 400; }
+.report-table thead th { font-size: 13px; color: var(--muted, #5b6470); }
+.report-table .num { text-align: right; white-space: nowrap; }
+.report-table tfoot th, .report-table tfoot td { font-weight: 700; border-bottom: 0; }
+.report-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.z-place { display: grid; gap: 10px; }
+.z-blockers { margin: 0; padding-left: 20px; }
+@media print {
+  body.printing-report * { visibility: hidden !important; }
+  body.printing-report .print-area, body.printing-report .print-area * { visibility: visible !important; }
+  body.printing-report .print-area { position: absolute; inset: 0 auto auto 0; width: 100%; color: #000; background: #fff; }
+}
+.closing-report { max-width: 760px; }
+.z-section { display: grid; gap: 10px; margin: 8px 0 18px; }
