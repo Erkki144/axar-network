@@ -22,7 +22,7 @@ function recalled() {
 function remember(tab) { try { localStorage.setItem(TAB_KEY, tab); } catch { /* private mode: fine */ } }
 const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus' };
 
-export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId }) {
+export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, me = () => null }) {
   const st = { tab: recalled(), token: null, report: null, trace: null, busy: false };
   let root = null;
 
@@ -50,7 +50,10 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     root = container; root.replaceChildren();
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
     // Daily checks first (reconciliation, shifts), set-up after, rare reviews last.
-    for (const [k, label] of TABS) {
+    // A tab the server would refuse is not offered at all (the server still decides).
+    const shown = TABS.filter(([k]) => k !== 'log' || me()?.audit_log !== false);
+    if (!shown.some(([k]) => k === st.tab)) st.tab = 'recon';
+    for (const [k, label] of shown) {
       const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => {
         st.tab = k; remember(k); render(root);
       });

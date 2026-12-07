@@ -851,3 +851,6 @@ def test_office_activity_log_names_people_and_devices_and_filters_problems(shop,
                      {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
     mgr = world.admin(login="mart", password=MGR_PW, secret=secret)       # manager of L1 only
     assert mgr.get("/api/v1/admin/auth-events").status_code == 403
+    # The office offers the tab only to whom the server will show it (no red 403 screen).
+    assert mgr.get("/api/v1/auth/me").json()["audit_log"] is False
+    assert adm.get("/api/v1/auth/me").json()["audit_log"] is True

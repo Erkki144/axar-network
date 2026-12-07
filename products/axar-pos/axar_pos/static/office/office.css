@@ -46,3 +46,17 @@ body.office-app { display: block; min-height: 100vh; }
 .day-nav .inv-field { flex: 0 1 220px; }
 .day-nav .day-step { min-width: 48px; font-size: 16px; }
 .day-nav .secondary-btn { width: auto; margin: 6px 0; min-height: 44px; }
+
+/* Simulation 07.12 (ergonomics): compact header on a phone, 44px tap targets. */
+@media (max-width: 640px) {
+  .office-bar { padding: 8px 16px; gap: 8px 12px; }
+  .office-bar .brand-name, .office-bar .office-tag { display: none; }
+  .office-nav .category-btn { min-height: 40px; padding: 0 14px; }
+  .office-who { order: 5; width: 100%; font-size: 13px; }
+}
+.office-app details > summary { min-height: 44px; display: flex; align-items: center; padding: 0 4px; }
+.office-app .cat-list { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; }
+.office-app .cat-list .cat-open { width: 100%; min-height: 44px; text-align: left; padding: 0 14px;
+  border: 1px solid #d5e3de; border-radius: 10px; background: #fff; font-size: 15px; color: #1b303c; cursor: pointer; }
+.office-app .cat-list .cat-open:hover, .office-app .cat-list .cat-open:focus-visible { border-color: #2e7d6b; }
+.office-app .outlet-list { min-height: 44px; padding: 0 10px; border: 1px solid #c5d8d1; border-radius: 10px; background: #fff; font-size: 15px; }

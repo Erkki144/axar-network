@@ -1336,7 +1336,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"tenant_id": who.tenant_id, "tenant_name": who.tenant_name, "staff_id": who.staff_id,
                 "display_name": who.staff_name, "roles": sorted(who.roles), "kind": who.kind, "mfa": who.mfa,
                 "device_id": who.device_id, "location_id": who.location_id, "register_id": who.register_id,
-                "permissions": sorted(p for p in auth.PERMISSIONS if who.can(p)), "demo": who.demo}
+                "permissions": sorted(p for p in auth.PERMISSIONS if who.can(p)), "demo": who.demo,
+                # the office shows the activity-log tab only to whom the server will show it
+                "audit_log": "owner" in who.roles or None in who.location_ids}
 
     @app.post("/api/v1/auth/approvals", status_code=201)
     def approve(body: ApprovalIn, request: Request, who: Who, s: Db,
