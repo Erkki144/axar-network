@@ -205,12 +205,12 @@ def create_app(session_factory=None, mapper=None, clock=None, env=None, model_tr
             return {"call": gateway.call_out(row), "text": reply.text}
 
     @app.post("/api/tasks/{key}/agents", status_code=201)
-    def send_to_agent(key: str, body: AgentBody, w: auth.Who = Depends(need("operator"))):
-        """Posts `/gemini …` or `/claude …` on the task's GitHub thread; the agent relay picks it up."""
-        with factory() as s:
-            out = queue.dispatch_agent(s, mapper, now(), w.name, key, body.agent, body.task, body.note)
-            s.commit()
-            return out
+    def send_to_agent(key: str, body: AgentBody, w: auth.Who = Depends(need("operator")),
+                      idempotency_key: str = Header(min_length=8, max_length=80)):
+        """Posts `/gemini …` or `/claude …` on the task's GitHub thread; the agent relay picks it up.
+        Durable and idempotent (queue.dispatch_agent). Live posting is off until AXAR_BUILD_AGENT_DISPATCH=1."""
+        return queue.dispatch_agent(factory, mapper, now(), w.name, key, body.agent, body.task, body.note,
+                                    idempotency_key, env.get("AXAR_BUILD_AGENT_DISPATCH") == "1")
 
     @app.put("/api/control/stop")
     def stop(body: StopBody, w: auth.Who = Depends(need("owner"))):

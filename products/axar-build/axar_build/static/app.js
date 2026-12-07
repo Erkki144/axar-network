@@ -164,7 +164,21 @@ async function openTask(key, scroll) {
     for (const [agent, task, label] of [['gemini', 'review', 'Gemini: ülevaatus'], ['gemini', 'audit', 'Gemini: audit'], ['claude', 'ask', 'Claude: tee ära']]) {
       const b = el('button', null, label); b.type = 'button'; b.dataset.agent = `${agent}-${task}`;
       b.addEventListener('click', async () => {
-        try { const r = await call('POST', `/api/tasks/${t.key}/agents`, { agent, task, note: '' }); $('command-status').textContent = `Saadetud: ${agent} ${task} → #${r.on}${r.mode === 'dry_run' ? ' (kuiv käivitus)' : ''}`; await openTask(t.key, false); } catch (e) { $('command-status').textContent = e.message; }
+        // One key per intended dispatch: a retry after an unclear answer reuses it, so the server checks GitHub
+        // first and never posts twice. The button stays disabled while the request is open.
+        const slot = `${t.key}:${agent}:${task}`;
+        S.dispatchKeys = S.dispatchKeys || {};
+        S.dispatchKeys[slot] = S.dispatchKeys[slot] || (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        b.disabled = true; b.setAttribute('aria-busy', 'true');
+        try {
+          const r = await call('POST', `/api/tasks/${t.key}/agents`, { agent, task, note: '' }, { 'Idempotency-Key': S.dispatchKeys[slot] });
+          delete S.dispatchKeys[slot];
+          $('command-status').textContent = `Saadetud: ${agent} ${task} → #${r.on}${r.mode === 'dry_run' ? ' (kuiv käivitus)' : ''}${r.replay ? ' (juba saadetud)' : ''}`;
+          await openTask(t.key, false);
+        } catch (e) {
+          if (e.code !== 'github_ambiguous' && e.code !== 'dispatch_in_progress') delete S.dispatchKeys[slot];
+          $('command-status').textContent = e.code === 'github_ambiguous' ? 'GitHub ei kinnitanud. Proovi uuesti — topelt ei saadeta.' : e.message;
+        } finally { b.disabled = false; b.removeAttribute('aria-busy'); }
       });
       row.append(b);
     }

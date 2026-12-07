@@ -9,8 +9,19 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import (JSON, BigInteger, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text,
-                        UniqueConstraint, event)
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+    event,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 
@@ -146,6 +157,34 @@ class MergeBinding(Base):
     approval_id: Mapped[int] = mapped_column(ForeignKey("approvals.id"), unique=True)
     pr_number: Mapped[int] = mapped_column(Integer)
     head_sha: Mapped[str] = mapped_column(String(64))
+
+
+class AgentDispatch(Base):
+    """A durable intent to ask an agent to work on a task (AION review of #108).
+
+    Written and committed BEFORE the GitHub comment is posted, with a unique request key and a unique
+    ``active`` slot per (task, agent): a double click, two concurrent requests or a retry after a crash
+    can never post twice. The comment carries ``<!-- axar-dispatch:<id> -->`` so an ambiguous send
+    (timeout after GitHub accepted, crash before the local commit) is reconciled by finding that marker
+    before anything is posted again.
+
+    status: pending -> sent | refused | ambiguous (-> sent after reconcile)."""
+    __tablename__ = "agent_dispatches"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    request_key: Mapped[str] = mapped_column(String(80), unique=True)
+    request_hash: Mapped[str] = mapped_column(String(64))
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    agent: Mapped[str] = mapped_column(String(20))
+    task: Mapped[str] = mapped_column(String(20))
+    number: Mapped[int] = mapped_column(Integer)
+    body: Mapped[str] = mapped_column(Text)
+    active: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True)  # "<task_id>:<agent>" while open
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    comment_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    actor: Mapped[str] = mapped_column(String(80))
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class AgentMessage(Base):

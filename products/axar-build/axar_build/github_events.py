@@ -30,8 +30,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import queue
-from .models import (TERMINAL, AgentMessage, Approval, CheckResult, Heartbeat, MergeBinding, PrReview, Task,
-                     TaskLink, WebhookDelivery)
+from .models import (
+    TERMINAL,
+    AgentMessage,
+    Approval,
+    CheckResult,
+    Heartbeat,
+    MergeBinding,
+    PrReview,
+    Task,
+    TaskLink,
+    WebhookDelivery,
+)
 from .redact import redact
 
 KEY_IN_BRANCH = re.compile(r"^claude/(axb-\d{4,})(?:[-/].*)?$", re.I)
@@ -40,10 +50,25 @@ GREEN = ("success",)
 NEUTRAL_NOT_GREEN = ("skipped", "neutral")     # explicit policy: a skipped required check is not green
 
 
-DEFAULT_AGENT_BOTS = ("github-actions[bot]", "claude[bot]", "chatgpt-codex-connector[bot]")
 CODEX_BOT = "chatgpt-codex-connector[bot]"
-AGENT_MARK = re.compile(r"<!-- axar-agent:(gemini|claude|aion) hop=(\d+) -->")
+# Which account may speak for which agent (AION review of #108): a marker is believed only from that agent's
+# own bot. Gemini answers are posted by the relay workflow, Claude by the Claude GitHub App, AION by Codex.
+DEFAULT_AGENT_IDENTITIES = (("gemini", "github-actions[bot]"), ("claude", "claude[bot]"), ("aion", CODEX_BOT))
+DEFAULT_AGENT_BOTS = tuple(dict.fromkeys(b for _, b in DEFAULT_AGENT_IDENTITIES))
+AGENT_MARK = re.compile(r"<!-- axar-agent:(gemini|claude|aion) hop=(\d{1,2}) -->")
+ANY_MARK = re.compile(r"axar-agent:", re.I)
+MAX_HOP = 50
 HANDOFF = re.compile(r"^\s*HANDOFF:\s*(gemini|claude|aion|owner)\b[ \t]*(.*)$", re.I | re.M)
+
+
+def _identities(items) -> tuple[tuple[str, str], ...]:
+    """AXAR_BUILD_AGENT_BOTS="gemini:github-actions[bot],claude:claude[bot],aion:chatgpt-codex-connector[bot]"."""
+    out = []
+    for item in items:
+        agent, _, login = item.partition(":")
+        if agent.strip().lower() in ("gemini", "claude", "aion") and login.strip():
+            out.append((agent.strip().lower(), login.strip().lower()))
+    return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -52,7 +77,7 @@ class GithubConfig:
     base: str = "main"
     required_checks: tuple[str, ...] = ()       # empty = never promoted past CI_CHECK
     reviewers: tuple[str, ...] = ()             # empty = no review counts
-    agent_bots: tuple[str, ...] = DEFAULT_AGENT_BOTS
+    agent_identities: tuple[tuple[str, str], ...] = DEFAULT_AGENT_IDENTITIES   # (agent, bot login)
     secret: str = field(default="", repr=False)
 
     @classmethod
@@ -61,13 +86,21 @@ class GithubConfig:
         return cls(repo=env.get("AXAR_BUILD_GITHUB_REPO", ""), base=env.get("AXAR_BUILD_BASE_BRANCH", "main"),
                    required_checks=split(env.get("AXAR_BUILD_REQUIRED_CHECKS")),
                    reviewers=tuple(r.lower() for r in split(env.get("AXAR_BUILD_REVIEWERS"))),
-                   agent_bots=tuple(b.lower() for b in split(env.get("AXAR_BUILD_AGENT_BOTS"))) or DEFAULT_AGENT_BOTS,
+                   agent_identities=_identities(split(env.get("AXAR_BUILD_AGENT_BOTS"))) or DEFAULT_AGENT_IDENTITIES,
                    secret=env.get("AXAR_BUILD_WEBHOOK_SECRET", ""))
+
+    @property
+    def agent_bots(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(b for _, b in self.agent_identities))
+
+    def may_speak_for(self, login: str, agent: str) -> bool:
+        return (agent, login) in self.agent_identities
 
     def public(self) -> dict:
         return {"repo": self.repo or None, "base": self.base, "required_checks": list(self.required_checks),
                 "reviewers": list(self.reviewers), "webhook": bool(self.secret),
-                "agent_bots": list(self.agent_bots)}
+                "agent_bots": list(self.agent_bots),
+                "agent_identities": [f"{a}:{b}" for a, b in self.agent_identities]}
 
 
 def verify_signature(secret: str, body: bytes, header: str | None) -> bool:
@@ -139,10 +172,18 @@ def _agent_comment(s, now, cfg, p) -> str:
     mark = AGENT_MARK.search(body)
     if mark:
         agent, hop = mark.group(1), int(mark.group(2))
-    elif login == CODEX_BOT:
+        if hop > MAX_HOP:
+            return "ignored:bad_hop"
+    elif ANY_MARK.search(body):                     # a marker that does not parse (oversized hop, unknown agent)
+        queue.audit(s, now, login, "agent.marker_refused", None, reason="malformed")
+        return "ignored:malformed_marker"
+    elif cfg.may_speak_for(login, "aion"):
         agent, hop = "aion", 0
     else:
         return "ignored:not_agent"
+    if not cfg.may_speak_for(login, agent):         # e.g. Codex wearing a Gemini marker
+        queue.audit(s, now, login, "agent.marker_refused", None, reason="identity_mismatch", claimed=agent)
+        return "ignored:identity_mismatch"
     number = int(issue.get("number") or 0)
     found = _link(s, cfg, number)
     t = found[0] if found else s.scalar(select(Task).where(Task.github_issue == number, Task.github_mode == "live"))

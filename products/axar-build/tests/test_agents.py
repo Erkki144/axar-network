@@ -4,16 +4,20 @@ the task's GitHub thread) and record the agents' answers that come back through 
 from __future__ import annotations
 
 import itertools
+import uuid
 
 import pytest
-from fastapi.testclient import TestClient
-
 from axar_build import adapters
 from axar_build.api import create_app
 from conftest import Api
+from fastapi.testclient import TestClient
 from test_github_webhook import ENV, URL, opened, out, send
 
 _cid = itertools.count(5000)
+
+
+def rk() -> str:
+    return str(uuid.uuid4())
 
 
 class LiveRecorder:
@@ -45,7 +49,7 @@ def hc(factory, github, clock):
 def test_send_to_agent_posts_a_relay_command_on_the_pr(hc, github):
     opened(hc)                                               # AXB-0001 linked to PR #7
     op = Api(hc, "dev-operator")
-    r = op.post("/api/tasks/AXB-0001/agents", {"agent": "gemini", "task": "review", "note": "vaata raha"})
+    r = op.post("/api/tasks/AXB-0001/agents", {"agent": "gemini", "task": "review", "note": "vaata raha"}, key=rk())
     assert r.status_code == 201 and r.json()["on"] == 7 and r.json()["mode"] == "dry_run"
     sent = github.sent[-1]
     assert sent["comment_on"] == 7 and sent["body"].startswith("/gemini review vaata raha")
@@ -56,11 +60,11 @@ def test_send_to_agent_posts_a_relay_command_on_the_pr(hc, github):
 def test_live_mapper_posts_the_comment_on_the_mapped_issue_and_redacts(factory, clock):
     rec = LiveRecorder()
     mapper = adapters.RestGitHub("Erkki144/axar-network", "t", rec)
-    c = TestClient(create_app(factory, mapper, clock, env=ENV))
+    c = TestClient(create_app(factory, mapper, clock, env={**ENV, "AXAR_BUILD_AGENT_DISPATCH": "1"}))
     op = Api(c, "dev-operator")
     key = op.command("Audit kassast").json()["key"]
     secret = "ghp_" + "z" * 30
-    r = op.post(f"/api/tasks/{key}/agents", {"agent": "claude", "task": "ask", "note": f"võti {secret} paranda"})
+    r = op.post(f"/api/tasks/{key}/agents", {"agent": "claude", "task": "ask", "note": f"võti {secret} paranda"}, key=rk())
     assert r.status_code == 201 and r.json()["on"] == 41 and r.json()["mode"] == "live"
     url, body = rec.calls[-1]
     assert url.endswith("/issues/41/comments") and body["body"].startswith("/claude ask")
@@ -70,12 +74,12 @@ def test_live_mapper_posts_the_comment_on_the_mapped_issue_and_redacts(factory, 
 def test_kill_switch_viewer_and_terminal_tasks_cannot_dispatch(hc):
     opened(hc)
     owner, viewer = Api(hc, "dev-owner"), Api(hc, "dev-viewer")
-    assert viewer.post("/api/tasks/AXB-0001/agents", {"agent": "gemini"}).status_code == 403
+    assert viewer.post("/api/tasks/AXB-0001/agents", {"agent": "gemini"}, key=rk()).status_code == 403
     owner.put("/api/control/stop", {"stopped": True, "reason": "paus"})
-    assert owner.post("/api/tasks/AXB-0001/agents", {"agent": "gemini"}).status_code == 423
+    assert owner.post("/api/tasks/AXB-0001/agents", {"agent": "gemini"}, key=rk()).status_code == 423
     owner.put("/api/control/stop", {"stopped": False})
     owner.post("/api/tasks/AXB-0001/cancel", {"reason": "ei"})
-    assert owner.post("/api/tasks/AXB-0001/agents", {"agent": "gemini"}).status_code == 409
+    assert owner.post("/api/tasks/AXB-0001/agents", {"agent": "gemini"}, key=rk()).status_code == 409
 
 
 def test_agent_answer_is_recorded_with_handoff_and_heartbeat_but_never_moves_the_task(hc):

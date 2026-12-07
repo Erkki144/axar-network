@@ -6,14 +6,30 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .models import (TERMINAL, Approval, Attachment, AuditEvent, CheckResult, Command, Control, Heartbeat,
-                     MergeBinding, PrReview, Task, TaskDependency, TaskLink)
+from .models import (
+    TERMINAL,
+    AgentDispatch,
+    Approval,
+    Attachment,
+    AuditEvent,
+    CheckResult,
+    Command,
+    Control,
+    Heartbeat,
+    MergeBinding,
+    PrReview,
+    Task,
+    TaskDependency,
+    TaskLink,
+)
 from .redact import redact
 
 MAX_ATTACHMENT = 1_000_000
@@ -305,32 +321,116 @@ AGENTS = ("gemini", "claude")
 AGENT_TASKS = ("review", "audit", "ask")
 
 
-def dispatch_agent(s: Session, mapper, now: datetime, actor: str, key: str, agent: str, task: str,
-                   note: str) -> dict:
-    """Asks an agent to work on the task by posting `/gemini review …` or `/claude …` on the task's PR (if
-    linked) or issue. The GitHub relay (docs/agents/COLLABORATION.md) does the rest; answers come back
-    through the webhook. In dry-run mode the comment is only recorded."""
+DISPATCH_STALE = timedelta(minutes=2)       # a pending intent older than this may have crashed mid-send
+DISPATCH_COOLDOWN = timedelta(minutes=10)   # one dispatch per (task, agent) in this window
+
+
+def _dispatch_out(d: AgentDispatch, mode: str, replay: bool = False) -> dict:
+    return {"id": d.id, "agent": d.agent, "task": d.task, "on": d.number, "mode": mode, "status": d.status,
+            "comment_id": d.comment_id, "replay": replay}
+
+
+def dispatch_agent(factory, mapper, now: datetime, actor: str, key: str, agent: str, task: str, note: str,
+                   request_key: str, live_enabled: bool) -> dict:
+    """Asks an agent to work on the task by posting `/gemini …` or `/claude …` on the task's PR (if linked) or
+    issue; the GitHub relay (docs/agents/COLLABORATION.md) does the rest.
+
+    Two phases (AION review of #108): a durable intent is committed first (unique request key, one open
+    slot per task+agent), then the comment is posted with a stable marker. A send whose outcome is unknown
+    (timeout, crash before the local commit) is reconciled by looking for that marker before anything is
+    posted again. The kill switch and the task state are re-checked right before sending."""
     if agent not in AGENTS or task not in AGENT_TASKS:
         raise BuildError("agent must be gemini or claude; task review, audit or ask")
-    if control(s).stopped:
-        raise Stopped("kill switch is on: agents are not started")
-    t = task_by_key(s, key)
-    if t.state in TERMINAL:
-        raise Conflict(f"{key} is {t.state}")
-    link = s.scalar(select(TaskLink).where(TaskLink.task_id == t.id))
-    number = link.pr_number if link else t.github_issue
-    if number is None or (mapper.mode == "live" and (t.github_mode != "live" and link is None)):
-        raise Conflict(f"{key} has no GitHub issue or PR to post on", "no_github_thread")
+    if not 8 <= len(request_key or "") <= 80:
+        raise BuildError("Idempotency-Key must be 8-80 characters")
+    if mapper.mode == "live" and not live_enabled:
+        raise Conflict("live agent dispatch is off until the owner enables it (AXAR_BUILD_AGENT_DISPATCH=1)",
+                       "dispatch_disabled")
     note = redact(note)[0][:1000].replace("\n", " ")
-    body = (f"/{agent} {task} {note}".rstrip() +
-            f"\n\n_AXAR BUILD {key} · saatis {actor} · nõuandev; ükski agent ei ühenda ega avalda._")
-    try:
-        comment_id = mapper.comment(number, body)
-    except Exception as e:                      # noqa: BLE001 - recorded, nothing changes
-        audit(s, now, actor, "agent.dispatch_failed", key, agent=agent, error=redact(str(e))[0][:300])
-        raise BuildError("GitHub refused the comment", "github_failed", 502)
-    audit(s, now, actor, "agent.dispatched", key, agent=agent, task=task, on=number, mode=mapper.mode)
-    return {"agent": agent, "task": task, "on": number, "mode": mapper.mode, "comment_id": comment_id}
+    rhash = hashlib.sha256(json.dumps([key, agent, task, note]).encode()).hexdigest()
+    with factory() as s:
+        d = s.scalar(select(AgentDispatch).where(AgentDispatch.request_key == request_key))
+        if d is not None:
+            if d.request_hash != rhash:
+                raise Conflict("this Idempotency-Key was used for another request", "idempotency_key_reused")
+            if d.status == "sent":
+                return _dispatch_out(d, mapper.mode, replay=True)
+            if d.status == "refused":
+                raise Conflict(f"this dispatch was refused: {d.error}", "dispatch_refused")
+            if d.status == "pending" and now - _aware(d.created_at) < DISPATCH_STALE:
+                raise Conflict("this dispatch is still being sent", "dispatch_in_progress")
+            return _send(factory, mapper, now, actor, d.id, reconcile=True)
+        if control(s).stopped:
+            raise Stopped("kill switch is on: agents are not started")
+        t = task_by_key(s, key)
+        if t.state in TERMINAL:
+            raise Conflict(f"{key} is {t.state}")
+        link = s.scalar(select(TaskLink).where(TaskLink.task_id == t.id))
+        number = link.pr_number if link else t.github_issue
+        if number is None or (mapper.mode == "live" and (t.github_mode != "live" and link is None)):
+            raise Conflict(f"{key} has no GitHub issue or PR to post on", "no_github_thread")
+        recent = s.scalar(select(AgentDispatch).where(
+            AgentDispatch.task_id == t.id, AgentDispatch.agent == agent, AgentDispatch.status == "sent",
+            AgentDispatch.updated_at > now - DISPATCH_COOLDOWN))
+        if recent is not None:
+            raise Conflict(f"{agent} was already asked about {key}; wait for the answer", "already_dispatched")
+        did = str(uuid.uuid4())
+        body = (f"/{agent} {task} {note}".rstrip() +
+                f"\n\n_AXAR BUILD {key} · saatis {actor} · nõuandev; ükski agent ei ühenda ega avalda._"
+                f"\n<!-- axar-dispatch:{did} -->")
+        s.add(AgentDispatch(id=did, request_key=request_key, request_hash=rhash, task_id=t.id, agent=agent,
+                            task=task, number=number, body=body, active=f"{t.id}:{agent}", status="pending",
+                            actor=actor, created_at=now, updated_at=now))
+        audit(s, now, actor, "agent.dispatch_intent", key, agent=agent, task=task, on=number, dispatch=did)
+        try:
+            s.commit()
+        except IntegrityError:
+            s.rollback()
+            raise Conflict(f"{agent} is already being asked about {key}", "dispatch_in_progress") from None
+    return _send(factory, mapper, now, actor, did, reconcile=False)
+
+
+def _send(factory, mapper, now: datetime, actor: str, did: str, reconcile: bool) -> dict:
+    with factory() as s:
+        d = s.get(AgentDispatch, did)
+        t = s.get(Task, d.task_id)
+
+        def finish(status: str, error: str = "", comment_id: int | None = None, action: str = "") -> None:
+            d.status, d.error, d.updated_at = status, error[:300], now
+            if comment_id is not None:
+                d.comment_id = comment_id
+            if status in ("sent", "refused"):
+                d.active = None
+            audit(s, now, actor, action or f"agent.dispatch_{status}", t.key, agent=d.agent, dispatch=d.id,
+                  on=d.number, **({"error": error[:300]} if error else {}))
+            s.commit()
+
+        if control(s).stopped:                                   # owner stopped everything since the intent
+            finish("refused", "kill switch is on")
+            raise Stopped("kill switch is on: agents are not started")
+        if t.state in TERMINAL:
+            finish("refused", f"task is {t.state}")
+            raise Conflict(f"{t.key} is {t.state}")
+        marker = f"<!-- axar-dispatch:{d.id} -->"
+        if reconcile:
+            try:
+                found = mapper.find_comment(d.number, marker,
+                                            (_aware(d.created_at) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+            except Exception as e:                               # noqa: BLE001 - still unknown; never repost
+                finish("ambiguous", redact(str(e))[0])
+                raise BuildError("GitHub did not answer; retry with the same Idempotency-Key", "github_ambiguous",
+                                 502) from None
+            if found is not None:
+                finish("sent", comment_id=found, action="agent.dispatch_reconciled")
+                return _dispatch_out(d, mapper.mode, replay=True)
+        try:
+            comment_id = mapper.comment(d.number, d.body)
+        except Exception as e:                                   # noqa: BLE001 - GitHub may have accepted it
+            finish("ambiguous", redact(str(e))[0])
+            raise BuildError("GitHub did not confirm the comment; retry with the same Idempotency-Key "
+                             "(it checks GitHub first and never posts twice)", "github_ambiguous", 502) from None
+        finish("sent", comment_id=comment_id, action="agent.dispatched")
+        return _dispatch_out(d, mapper.mode)
 
 
 # ------------------------------------------------------------------ views
