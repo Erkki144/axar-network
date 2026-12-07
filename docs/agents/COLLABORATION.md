@@ -25,18 +25,23 @@ issue või PR, iga agent loeb sama lõime ja vastab samasse lõime, järgmise ag
    - `HANDOFF: owner <otsus>` → ootab omanikku.
 4. Pärast `AXAR_AGENTS_MAX_HOPS` (vaikimisi 6) agendi vastust lõimes peatub ahel ja lisab sildi `needs-owner`.
 
-## Kaitsed (kontrollitakse enne iga mudelikõnet)
+## Kaitsed (AION P0 audit #107; kõik vaikimisi suletud, kontrollitakse `gate` sammus enne mudelit)
 
-- **Peatamislüliti**: repo muutuja `AXAR_AGENTS_STOPPED=1` (Settings → Secrets and variables → Actions → Variables)
-  peatab kõik agendid kohe.
-- Käivitada saavad ainult omanik/kaastöötajad ja lubatud agendibotid (`claude[bot]`, `chatgpt-codex-connector[bot]`).
-  Võõra kommentaar ei käivita midagi; markeri kopeerimisega ei saa agendi sammu võltsida.
-- Forkidest tulnud PR-e ei vaadata repo saladustega.
-- Saladused eemaldatakse kõigest, mis mudelile läheb ja mis kommentaari postitatakse.
-- Gemini töötab `--approval-mode plan` (ainult lugemine); kirjutab ainult kommentaare ja silte.
-- Claude töötab mustand-PR-idega `claude/*` harudes. **Ükski agent ei ühenda ega avalda**: `main` on kaitstud
-  (`products/axar-one/ops/BRANCH_PROTECTION.md`), ühendab ainult omanik.
-- Ilma saladuseta (`GEMINI_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`) töövoog lõpeb kohe ja midagi ei kutsuta.
+| Kaitse | Kuidas | Test (`tools/agents/test_relay.py`) |
+|---|---|---|
+| Võti üksi ei luba midagi | repo muutuja `AXAR_AGENT_GEMINI_ENABLED=1` / `AXAR_AGENT_CLAUDE_ENABLED=1` (omaniku eraldi luba) | `test_keys_alone_enable_nothing…`, `test_gate_says_no_when_not_enabled` |
+| Eelarve | `AXAR_AGENTS_DAILY_RUNS` käivitust ööpäevas **kõigi agentide peale kokku** (vaikimisi 0 = mitte ühtegi); broneeritakse enne mudelit ledger-issue'sse (`AXAR_AGENTS_LEDGER_ISSUE`) ühe repo-ülese `concurrency` grupi all — kaks käivitust ei saa sama vaba kohta võtta | `test_daily_budget…`, `test_gate_think_post_end_to_end` |
+| Iga päästik üks kord | ledgeri võti (kommentaari id / PR+SHA / dispatch+samm) | `test_duplicate_trigger_runs_once`, `test_ledger_entry_round_trips` |
+| Sammude piir püsivalt | sammud loetakse lõimes olevatest agendivastustest; dispatch peab kandma täpselt järgmist sammu; piiri (`AXAR_AGENTS_MAX_HOPS`, vaikimisi 6) järel `needs-owner` | `test_durable_hops_direct_dispatch_beyond_limit_or_with_a_forged_hop` |
+| PR-i kood ei käivitu kunagi | töövood käivituvad `issue_comment`, `pull_request_target` ja dispatch'iga ainult `main`-ist; checkout alati vaikeharu; PR-i diff loetakse API kaudu **andmena** | `test_workflows_never_run_pr_code…`, `test_dispatch_only_from_default_branch` |
+| Mudel ei näe GitHubi tõendit | kolm tööd: `gate` (kirjutab ledgerisse, võtit pole) → `think` (ainult lugemisõigus, mudeli protsessi keskkonnas ainult mudeli võti) → `post` (kirjutab, võtit pole) | `test_model_process_never_sees…`, `test_gemini_key_lives_only…` |
+| Ainult tellimus, mitte tasuline API | Claude ainult `CLAUDE_CODE_OAUTH_TOKEN`; `ANTHROPIC_API_KEY` teed pole | `test_workflows_never_run_pr_code…` |
+| Võltsitud markerid ja võõrad | agendi vastust järgitakse ainult lubatud botilt; võõras või inimene ei käivita | `test_forged_marker…`, `test_owner_command_and_strangers` |
+| Peatamislüliti | `AXAR_AGENTS_STOPPED=1` | `test_kill_switch` |
+| Saladused | eemaldatakse kõigest, mis mudelile läheb või postitatakse | `test_secrets_never_reach…` |
+
+Ükski agent ei ühenda ega avalda: `main` on kaitstud, ühendab ainult omanik. AXAR BUILD mudelivärava eelarve (sentides)
+on eraldi ja seal pole võrgutransporti; GitHubi agentide kulu piirab käivituste arv päevas.
 
 ## Ühine mälu ja ülesannete register
 
@@ -59,7 +64,10 @@ issue või PR, iga agent loeb sama lõime ja vastab samasse lõime, järgmise ag
 3. **AION (Codex)** — ChatGPT → Codex → *Settings → Code review / Connectors → GitHub*: ühenda ainult
    `Erkki144/axar-network` ja lülita sisse automaatsed ülevaatused või kasuta PR-is `@codex review`.
 4. **Sildid** (juba loodud): `agent:claude`, `agent:gemini`, `agent:aion`, `needs-owner`, `gemini-review`.
-5. Proovi: kirjuta issue #60 alla `/gemini audit` ja oota umbes 2–5 minutit vastust.
+5. **Luba ja eelarve** (repo *Settings → Secrets and variables → Actions → Variables*) — alles siis hakkab midagi tööle:
+   `AXAR_AGENT_GEMINI_ENABLED=1`, `AXAR_AGENT_CLAUDE_ENABLED=1` (kumbki eraldi), `AXAR_AGENTS_DAILY_RUNS=5`
+   (näiteks), `AXAR_AGENTS_LEDGER_ISSUE=<issue number>` (loo tühi issue „AXAR agentide ledger“).
+6. Proovi: kirjuta issue #60 alla `/gemini audit` ja oota umbes 2–5 minutit vastust.
 
 ## Mida see ei tee
 

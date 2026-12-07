@@ -1,71 +1,117 @@
 name: gemini
 
 # Independent Gemini review/audit through GitHub (docs/agents/COLLABORATION.md).
-# Starts only on: `/gemini review|audit|ask ...` comments by the owner/collaborators or allow-listed agent
-# bots; PRs marked ready for review or labelled `gemini-review`; or a dispatch from another agent.
-# Off until the owner adds the GEMINI_API_KEY secret. Kill switch: repo variable AXAR_AGENTS_STOPPED=1.
-# Read-only on code (Gemini runs in plan mode); writes only comments and labels. Never merges or deploys.
+# Default OFF. Runs only when ALL hold: owner opt-in AXAR_AGENT_GEMINI_ENABLED=1, a daily run budget
+# AXAR_AGENTS_DAILY_RUNS > 0 reserved in the ledger issue AXAR_AGENTS_LEDGER_ISSUE, the kill switch
+# AXAR_AGENTS_STOPPED is not 1, a trusted trigger, and the hop limit. A key alone enables nothing.
+# Security (AION P0 audit on #107): the harness always runs from the DEFAULT branch (`pull_request_target`,
+# `issue_comment`, dispatch on main) - a PR's own code is never executed; the PR diff is read as data.
+# The model step has a read-only token and an environment holding only the model key; writes happen in a
+# separate job without the key.
 
 on:
   issue_comment:
     types: [created]
-  pull_request:
+  pull_request_target:
     types: [ready_for_review, labeled]
   workflow_dispatch:
     inputs:
       number: { description: "Issue or PR number", required: true }
       task: { description: "review | audit | ask", default: "ask" }
       note: { description: "What to do", default: "" }
-      hop: { description: "Relay step (set by agents)", default: "1" }
+      hop: { description: "Relay step (set by agents; must be the next hop)", required: true }
       agent: { description: "Agent", default: "gemini" }
 
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
-  actions: write          # dispatch claude.yml on an explicit HANDOFF
-
-concurrency:
-  group: gemini-${{ github.event.issue.number || github.event.pull_request.number || inputs.number }}
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
-  gemini:
+  gate:
     if: >-
-      vars.AXAR_AGENTS_STOPPED != '1' &&
+      vars.AXAR_AGENTS_STOPPED != '1' && vars.AXAR_AGENT_GEMINI_ENABLED == '1' &&
+      (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) &&
       (github.event_name != 'issue_comment' || contains(github.event.comment.body, '/gemini') ||
        contains(github.event.comment.body, 'HANDOFF: gemini'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
+    concurrency:
+      group: axar-agents-ledger          # repository-wide: budget reservations never race
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      ok: ${{ steps.gate.outputs.ok }}
+      run: ${{ steps.gate.outputs.run }}
     env:
       GH_TOKEN: ${{ github.token }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       AXAR_AGENTS_STOPPED: ${{ vars.AXAR_AGENTS_STOPPED }}
+      AXAR_AGENT_GEMINI_ENABLED: ${{ vars.AXAR_AGENT_GEMINI_ENABLED }}
+      AXAR_AGENTS_DAILY_RUNS: ${{ vars.AXAR_AGENTS_DAILY_RUNS }}
+      AXAR_AGENTS_LEDGER_ISSUE: ${{ vars.AXAR_AGENTS_LEDGER_ISSUE }}
       AXAR_AGENTS_MAX_HOPS: ${{ vars.AXAR_AGENTS_MAX_HOPS }}
-      GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - name: Key present?
-        id: key
-        env:
-          HAS_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
-        run: |
-          if [ "$HAS_KEY" != "true" ]; then
-            echo "GEMINI_API_KEY secret is not set; nothing to do (see docs/agents/COLLABORATION.md)."
-          fi
-          echo "ok=$HAS_KEY" >> "$GITHUB_OUTPUT"
+      - id: gate
+        run: python3 tools/agents/relay.py gate gemini
+
+  think:
+    needs: gate
+    if: needs.gate.outputs.ok == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
-        if: steps.key.outputs.ok == 'true'
         with:
           node-version: "22"
       - name: Install Gemini CLI (pinned)
-        if: steps.key.outputs.ok == 'true'
         run: npm install -g @google/gemini-cli@0.72.1
-      - name: Relay
-        if: steps.key.outputs.ok == 'true'
+      - name: Think (model sees only its key; GitHub token is read-only and not passed to it)
         env:
+          GH_TOKEN: ${{ github.token }}
+          AXAR_RUN: ${{ needs.gate.outputs.run }}
+          AXAR_ANSWER_PATH: answer.txt
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python3 tools/agents/relay.py
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: python3 tools/agents/relay.py think
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gemini-answer
+          path: answer.txt
+          retention-days: 3
 
+  post:
+    needs: [gate, think]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AXAR_RUN: ${{ needs.gate.outputs.run }}
+      AXAR_ANSWER_PATH: answer.txt
+      AXAR_AGENTS_MAX_HOPS: ${{ vars.AXAR_AGENTS_MAX_HOPS }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: gemini-answer
+      - run: python3 tools/agents/relay.py post
