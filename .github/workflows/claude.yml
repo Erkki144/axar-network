@@ -44,7 +44,7 @@ jobs:
         env:
           HAS_KEY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
         run: echo "ok=$HAS_KEY" >> "$GITHUB_OUTPUT"
-      - uses: anthropics/claude-code-action@v1      # pin to a commit SHA before merging (security.yml policy)
+      - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f   # v1 (pinned)
         if: steps.key.outputs.ok == 'true'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
