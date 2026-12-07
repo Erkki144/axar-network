@@ -150,7 +150,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
         announce('Tootekaart salvestati'); await openProduct(body, p.id);
       } catch (e) { msg.replaceChildren(stateBox('error', e.status === 409 ? `${e.message}` : errText(e))); }
     });
-    const head = el('div', 'section-label', `Tootekaart: ${p.sku} · ${p.name}`);
+    const head = el('div', 'section-label', `Tootekaart: ${p.sku} · ${p.name}${p.kind === 'open_price' ? ' · vaba summa' : ''}`);
     const flags = el('div', 'cat-flags');
     const lab = (input, text) => { const l = el('label', 'cat-check'); l.append(input, el('span', null, text)); return l; };
     flags.append(lab(active, 'Aktiivne'), lab(hidden, 'Peida kassast'));
@@ -223,20 +223,27 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
     const price = el('input'); price.id = 'new-price'; price.placeholder = '0,00'; price.inputMode = 'decimal';
     const group = select('new-group', groupOptions(), '');
     const tax = select('new-tax', Object.entries(TAX_ET), 'standard');
+    // "Vaba summa": the cashier types the amount at the till (within the POS settings limit)
+    const open = el('input'); open.type = 'checkbox'; open.id = 'new-open-price';
+    open.addEventListener('change', () => { price.disabled = open.checked; if (open.checked) price.value = ''; });
+    const openLab = el('label', 'cat-check'); openLab.append(open, el('span', null, 'Vaba summa – kassapidaja sisestab hinna'));
     const msg = el('div'); msg.id = 'new-msg'; msg.setAttribute('role', 'status');
     const go = button('Lisa toode', 'primary-btn', 'new-submit', async () => {
-      const cents = parseEuroInput(price.value);
+      const cents = open.checked ? 0 : parseEuroInput(price.value);
       if (!sku.value.trim() || !name.value.trim() || cents === null) { msg.replaceChildren(stateBox('error', 'Täida tootenumber, nimi ja hind.')); return; }
       try {
         const { data } = await call('/api/v1/catalog/products', { method: 'POST', body: {
           sku: sku.value.trim(), name: name.value.trim(), base_price_cents: cents,
-          group_id: group.value ? Number(group.value) : null, tax_category: tax.value } });
-        msg.replaceChildren(stateBox('ok', `Toode ${data.product.sku} lisati. Hind ${formatEuro(cents)} ootab teise inimese kinnitust; enne seda kassas seda ei müüda.`));
+          group_id: group.value ? Number(group.value) : null, tax_category: tax.value,
+          ...(open.checked ? { kind: 'open_price' } : {}) } });
+        msg.replaceChildren(stateBox('ok', open.checked
+          ? `Toode ${data.product.sku} lisati vaba summaga: kassas saab seda kohe müüa, summa sisestab kassapidaja.`
+          : `Toode ${data.product.sku} lisati. Hind ${formatEuro(cents)} ootab teise inimese kinnitust; enne seda kassas seda ei müüda.`));
         st.product = data.product.id; announce('Toode lisati'); await render(body);
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
     box.append(el('div', 'section-label', 'Uus toode'), field('Tootenumber', sku), field('Nimi', name),
-      field('Põhihind (KM-ga)', price), field('Rühm', group), field('Käibemaks', tax), go, msg);
+      field('Põhihind (KM-ga)', price), openLab, field('Rühm', group), field('Käibemaks', tax), go, msg);
     return box;
   }
 

@@ -160,6 +160,22 @@ class Product(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
 
 
+class ProductAvailability(Base):
+    """A product marked sold out ("otsas") at one place. The row exists while
+    it is sold out; marking it available again deletes the row. No money."""
+
+    __tablename__ = "product_availability"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    sold_out_at: Mapped[datetime]
+    sold_out_by: Mapped[str] = mapped_column(String(64))
+
+    __table_args__ = (UniqueConstraint("tenant_id", "location_id", "product_id", name="uq_product_sold_out"),)
+
+
 class ProductGroup(Base):
     """Product group tree (P1-1a). Names a branch; carries defaults later."""
 
@@ -633,6 +649,9 @@ class OrderLine(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
     quantity: Mapped[int] = mapped_column(Integer)
     sent_quantity: Mapped[int] = mapped_column(Integer, default=0)  # already sent to kitchen
+    # Open-price product only ("vaba summa"): the amount the cashier typed,
+    # checked against the POS limit by the server. NULL for priced products.
+    unit_price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
@@ -1198,6 +1217,8 @@ class PosSettings(Base):
 
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
     offline_limit_hours: Mapped[int] = mapped_column(Integer, default=72)
+    # Highest amount a cashier may type for an open-price product ("vaba summa").
+    open_price_max_cents: Mapped[int] = mapped_column(BigInteger, default=20000, server_default="20000")
     updated_at: Mapped[datetime]
     updated_by: Mapped[str] = mapped_column(String(64))
 

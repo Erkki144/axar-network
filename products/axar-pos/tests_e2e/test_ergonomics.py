@@ -65,6 +65,9 @@ def run(browser, server, w, h, tag):
     if p.locator("#close-modal").is_visible():
         p.click("#close-modal")
     open_drawer(p)
+    p.click("#sold-out-mode"); p.wait_for_selector("#sold-out-note"); shot("till-sold-out-mode"); p.click("#sold-out-mode")
+    p.locator("#product-grid .product", has_text="Vaba summa").first.click(); p.wait_for_selector("#free-amount")
+    shot("till-free-amount"); p.click("#close-modal")
     add(p, "Kohv"); add(p, "Latte"); wait_quote(p); shot("till-express-basket")
     p.click("#drawer-menu"); p.wait_for_selector("#cash-in"); shot("till-drawer-menu")
     p.click("#cash-in"); p.wait_for_selector("#cash-move-amount"); shot("till-cash-in")

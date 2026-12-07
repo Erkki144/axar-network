@@ -69,7 +69,8 @@ def test_failed_contact_does_not_extend_the_window(edge, central, app, clock):
 
 def test_manager_sets_the_limit_and_the_till_gets_it_on_the_next_contact(edge, central, app, clock):
     m = central.as_role("manager")
-    assert m.get("/api/v1/admin/pos-settings").json() == {"offline_limit_hours": 72, "offline_limit_max_hours": 72}
+    assert m.get("/api/v1/admin/pos-settings").json() == {"offline_limit_hours": 72, "offline_limit_max_hours": 72,
+                                                       "open_price_max_cents": 20000}
     for bad in (0, 73, 500):
         assert m.put("/api/v1/admin/pos-settings", {"offline_limit_hours": bad}).status_code == 422
     r = m.put("/api/v1/admin/pos-settings", {"offline_limit_hours": 12})

@@ -44,7 +44,7 @@ from .models import (
 )
 from .services import Conflict, DomainError, Forbidden, NotFound, tax_rate_for
 
-PRODUCT_KINDS = ("standard", "system", "gift_card")
+PRODUCT_KINDS = ("standard", "system", "gift_card", "open_price")   # open_price: the cashier types the amount
 STOCK_MODES = ("none", "item", "recipe")
 TAX_CATEGORIES = ("standard", "reduced", "zero")
 MAX_PRICE_CENTS = 10_000_000  # 100 000 € per unit: a typo guard, not a business rule
@@ -119,15 +119,24 @@ def price_for(s: Session, tenant_id: str, product: Product, location_id: int | N
 
 
 def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: datetime) -> list[dict]:
-    """What a till may sell: active, not hidden, with an approved price here."""
+    """What a till may sell: active, not hidden, with an approved price here
+    (an open-price product needs none: the cashier types the amount).
+    ``sold_out``: marked "otsas" at this place."""
+    from . import availability
+
+    gone = availability.sold_out_ids(s, tenant_id, location_id)
+    limit = availability.open_price_limit(s, tenant_id)
     groups = {g.id: g.name for g in s.scalars(select(ProductGroup).where(ProductGroup.tenant_id == tenant_id))}
     out = []
     for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True),
                                              Product.hidden_at_till.is_(False)).order_by(Product.name)):
-        price, _src, _vid = resolve(s, tenant_id, p, location_id, at)
-        if price is None:
+        open_price = p.kind == availability.OPEN_PRICE
+        price = None if open_price else resolve(s, tenant_id, p, location_id, at)[0]
+        if price is None and not open_price:
             continue
         out.append({"id": p.id, "sku": p.sku, "name": p.name, "short_name": p.short_name,
+                    "open_price": open_price, "sold_out": p.id in gone,
+                    "open_price_max_cents": limit if open_price else None,
                     "price_cents": price, "tax_category": p.tax_category,
                     "category": groups.get(p.group_id) or p.category, "version": p.version,
                     "stock_mode": p.stock_mode})       # #48: the refund dialog offers only allowed dispositions
@@ -294,7 +303,7 @@ def create_product(s: Session, tenant_id: str, *, actor: str, now: datetime, sku
                    base_price_cents: int, group_id: int | None = None, tax_category: str = "standard",
                    kind: str = "standard", short_name: str | None = None, description: str | None = None,
                    hidden_at_till: bool = False, stock_mode: str = "none", barcodes: list[str] | None = None,
-                   reason: str | None = None) -> tuple[Product, PriceVersion]:
+                   reason: str | None = None) -> tuple[Product, PriceVersion | None]:
     """A new product starts with a base-price DRAFT: it is sold nowhere until a
     second person approves that price."""
     sku = (sku or "").strip().upper()
@@ -311,8 +320,10 @@ def create_product(s: Session, tenant_id: str, *, actor: str, now: datetime, sku
     s.add(p)
     s.flush()
     _set_barcodes(s, tenant_id, p.id, barcodes or [])
-    v = propose_price(s, tenant_id, actor=actor, now=now, product_id=p.id, price_list_id=None,
-                      price_cents=base_price_cents, reason=reason or "uus toode")
+    # an open-price product has no price to approve: the cashier types it, within the POS limit
+    v = None if kind == "open_price" else propose_price(
+        s, tenant_id, actor=actor, now=now, product_id=p.id, price_list_id=None,
+        price_cents=base_price_cents, reason=reason or "uus toode")
     _emit_product(s, p, now, "created")
     return p, v
 
@@ -340,6 +351,11 @@ def update_product(s: Session, tenant_id: str, product_id: int, *, now: datetime
     _validate(fields)
     if fields.get("group_id") is not None:
         _group(s, tenant_id, fields["group_id"])
+    if "kind" in fields and (fields["kind"] == "open_price") != (p.kind == "open_price"):
+        from .models import SaleLine
+        if s.scalar(select(SaleLine.id).where(SaleLine.tenant_id == tenant_id, SaleLine.product_id == p.id).limit(1)):
+            raise Conflict("this product has been sold: create a new product instead of switching it "
+                           "to or from an open price (the sale history must keep its meaning)")
     was_active = p.active
     for k, v in fields.items():
         if k == "name":

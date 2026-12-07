@@ -97,7 +97,7 @@ async function api(path, { method = 'GET', body, headers = {}, noLock = false } 
 // a 423 therefore proves "nothing recorded with this key".
 const DEFINITIVE_CODES = new Set(['no_open_drawer', 'insufficient_tender', 'insufficient_drawer_cash',
   'over_refund', 'invalid_refund', 'not_found', 'order_changed', 'approval_invalid',
-  'offline_limit_exceeded', 'clock_moved_back']);
+  'offline_limit_exceeded', 'clock_moved_back', 'sold_out']);
 const isDefinitive = (e) => e instanceof ApiError && (e.status === 422 || (DEFINITIVE_CODES.has(e.code) && [403, 404, 409, 422, 423].includes(e.status)));
 const isUncertain = (e) => !isDefinitive(e);
 
@@ -112,6 +112,8 @@ const S = {
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
   tickets: [], ticketsError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
   walkin: {},                 // registerId -> {productId: qty}, memory only
+  walkinPrice: {},            // registerId -> {productId: typed cents}, open-price products only
+  markSoldOut: false,         // "Märgi otsas" mode: a tap marks / unmarks a product sold out
   quote: null, quoteSig: '', quoteError: '', quoteSeq: 0, quoteTimer: null,
   payment: null,              // pending/last payment attempt
   refund: null,               // pending refund attempt
@@ -144,7 +146,22 @@ function cartLines(cart = currentCart()) {
     .map(([pid, qty]) => ({ product: product(Number(pid)), quantity: qty }))
     .filter((x) => x.product && x.quantity > 0);
 }
-const requestLines = (lines) => lines.map((x) => ({ product_id: x.product.id, quantity: x.quantity }));
+/** Typed amount of an open-price product ("vaba summa") on the current basket or bill. */
+function linePrice(pid) {
+  if (S.mode === 'tables') return S.order?.lines.find((l) => l.product_id === pid)?.unit_price_cents ?? null;
+  return S.walkinPrice[S.registerId]?.[pid] ?? null;
+}
+function currentPrices() {
+  if (S.mode === 'tables') {
+    const out = {};
+    for (const ln of S.order?.lines || []) if (ln.unit_price_cents != null) out[ln.product_id] = ln.unit_price_cents;
+    return out;
+  }
+  return (S.walkinPrice[S.registerId] ||= {});
+}
+const withPrice = (pid, qty, prices) => (prices[pid] != null ? { product_id: pid, quantity: qty, unit_price_cents: prices[pid] }
+  : { product_id: pid, quantity: qty });
+const requestLines = (lines) => lines.map((x) => withPrice(x.product.id, x.quantity, { [x.product.id]: linePrice(x.product.id) }));
 const cartSig = (lines) => JSON.stringify([S.registerId, S.mode === 'tables' ? [S.order?.id, S.order?.version] : null, requestLines(lines)]);
 const paymentLocked = () => Boolean(
   (S.payment && ['sending', 'unconfirmed'].includes(S.payment.state))
@@ -181,7 +198,8 @@ function validRecord(rec) {
       // 'table:r:i' = device-local demo bill of PR #12; accepted so an old
       // pending record can still be resolved after an upgrade.
       return onlyKeys(b, ['register_id', 'lines', 'tendered_cents']) && okLines()
-        && b.lines.every((l) => onlyKeys(l, ['product_id', 'quantity']) && isInt(l.product_id, 1, Number.MAX_SAFE_INTEGER) && isInt(l.quantity, 1, 999))
+        && b.lines.every((l) => onlyKeys(l, ['product_id', 'quantity', 'unit_price_cents']) && isInt(l.product_id, 1, Number.MAX_SAFE_INTEGER) && isInt(l.quantity, 1, 999)
+          && (l.unit_price_cents === undefined || isInt(l.unit_price_cents, 1, 10_000_000)))
         && typeof rec.cartKey === 'string' && /^(walkin:\d+|table:\d+:\d+)$/.test(rec.cartKey);
     }
     const m = /^\/api\/v1\/orders\/([0-9a-f-]{36})\/pay-cash$/.exec(rec.path);
@@ -263,9 +281,12 @@ function setOnline(on) {
 // --------------------------------------------------------------- cart + quote
 
 function addProduct(id) {
-  if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
   const p = product(id);
   if (!p) return;
+  if (S.markSoldOut) { toggleSoldOut(p); return; }
+  if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
+  if (p.sold_out) { soldOutNotice(`${p.name} on otsas. Märgi see uuesti müüki nupust „Märgi otsas“.`); return; }
+  if (p.open_price) { openFreeAmountDialog(p); return; }
   if (S.mode === 'tables') {
     mutateOrder((c) => { const n = (c[id] || 0) + 1; if (n > 999) return false; c[id] = n; return true; }, `${p.name} lisatud`);
     return;
@@ -280,6 +301,15 @@ function addProduct(id) {
 
 function changeQuantity(id, delta) {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
+  const p = product(id);
+  if (p?.open_price) {            // a typed amount: + adds another amount, − removes the line
+    if (delta > 0) { openFreeAmountDialog(p); return; }
+    const drop = (c, pr) => { if (sentQuantity(id) > 0) { setOrderMessage('Kööki saadetud rida ei saa eemaldada.', 'error'); return false; } delete c[id]; delete pr[id]; return true; };
+    if (S.mode === 'tables') { mutateOrder(drop); return; }
+    if (drop(currentCart(), currentPrices())) cartChanged();
+    return;
+  }
+  if (delta > 0 && p?.sold_out) { soldOutNotice(`${p.name} on otsas.`); return; }
   const apply = (c) => {
     const n = (c[id] || 0) + delta;
     if (n < sentQuantity(id)) { setOrderMessage('Kööki saadetud kogust ei saa vähendada.', 'error'); return false; }
@@ -292,6 +322,71 @@ function changeQuantity(id, delta) {
 }
 
 function cartChanged() { renderBasket(); scheduleQuote(); }
+
+// ------------------------------------------- free amount ("vaba summa")
+// An open-price product: the cashier types the amount on a keypad. The server
+// checks it is a real open-price product and within the POS limit, and computes
+// the VAT; the same product added again adds to its amount (one line per bill).
+
+function openFreeAmountDialog(p) {
+  const limit = p.open_price_max_cents;
+  const before = linePrice(p.id) || 0;
+  openModal((c) => {
+    const title = el('h2', null, p.name); title.id = 'dialog-title';
+    const hint = el('p', 'muted', `Sisesta summa (km sees). Ülempiir ${formatEuro(limit)}${before ? ` · ostukorvis juba ${formatEuro(before)}` : ''}.`);
+    const label = el('label', 'section-label', 'Summa (€)'); label.htmlFor = 'free-amount';
+    const input = el('input', 'tender-input'); input.id = 'free-amount'; input.inputMode = 'decimal'; input.autocomplete = 'off';
+    const pad = el('div', 'keypad'); pad.setAttribute('aria-label', 'Numbriklahvid');
+    for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', '⌫']) {
+      const b = el('button', 'key', k); b.type = 'button';
+      if (k === '⌫') b.setAttribute('aria-label', 'Kustuta');
+      b.addEventListener('click', () => {
+        input.value = k === '⌫' ? input.value.slice(0, -1) : (input.value + k).slice(0, 10);
+        input.focus();
+      });
+      pad.append(b);
+    }
+    const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
+    const ok = el('button', 'primary-btn', 'Lisa ostukorvi'); ok.type = 'button'; ok.id = 'free-amount-add';
+    const add = () => {
+      const cents = parseEuroInput(input.value);
+      if (cents === null || cents < 1) { msg.textContent = 'Sisesta summa, nt 12,40'; return; }
+      if (before + cents > limit) { msg.textContent = `Summa kokku ${formatEuro(before + cents)} ületab kassa seadetes lubatud ${formatEuro(limit)}.`; return; }
+      const put = (c, pr) => { c[p.id] = 1; pr[p.id] = before + cents; return true; };
+      closeModal();
+      if (S.mode === 'tables') { mutateOrder(put, `${p.name} ${formatEuro(cents)} lisatud`); return; }
+      put(currentCart(), currentPrices());
+      cartChanged();
+      announce(`${p.name} ${formatEuro(cents)} lisatud`);
+    };
+    ok.addEventListener('click', add);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+    c.append(title, hint, label, input, pad, msg, ok);
+  });
+  $('free-amount')?.focus();
+}
+
+// --------------------------------------------------- sold out ("otsas")
+// A cashier marks a product sold out at this place; every till of the place
+// shows it greyed out and the server refuses to sell more of it.
+
+function soldOutNotice(text) {
+  announce(text);
+  if (S.mode === 'tables') { setOrderMessage(text, 'error'); return; }
+  const n = $('sold-out-note'); if (n) { n.textContent = text; n.hidden = false; }
+}
+
+async function toggleSoldOut(p) {
+  const want = !p.sold_out;
+  try {
+    const { data } = await api(`/api/v1/registers/${S.registerId}/sold-out`, { method: 'PUT', body: { product_id: p.id, sold_out: want } });
+    p.sold_out = data.sold_out;
+    announce(`${p.name}: ${p.sold_out ? 'märgitud otsas' : 'jälle müügis'}`);
+  } catch (e) {
+    soldOutNotice(`Ei saanud muuta: ${e.message}`);
+  }
+  paintProduct(p);
+}
 
 function scheduleQuote() {
   clearTimeout(S.quoteTimer);
@@ -350,8 +445,9 @@ function renderBasket() {
     plus.addEventListener('click', () => changeQuantity(p.id, 1));
     ctr.append(minus, el('span', 'qty-count', String(quantity)), plus);
     const sent = sentQuantity(p.id);
+    const detail = p.open_price ? `vaba summa ${formatEuro(linePrice(p.id))}` : `${formatEuro(p.price_cents)} / tk`;
     body.append(el('div', 'cart-name', p.name),
-      el('div', 'cart-detail', `${formatEuro(p.price_cents)} / tk${tableMode && sent ? ` · köögis ${sent}` : ''}`), ctr);
+      el('div', 'cart-detail', `${detail}${tableMode && sent ? ` · köögis ${sent}` : ''}${p.sold_out ? ' · OTSAS' : ''}`), ctr);
     // Line gross from the server quote when available (price × qty is display only).
     const ql = S.quote && S.quoteSig === cartSig(lines) ? S.quote.lines.find((l) => l.product_id === p.id && l.quantity === quantity) : null;
     row.append(el('span', 'cart-icon', icon), body, el('strong', 'cart-price', ql ? formatEuro(ql.gross_cents) : '…'));
@@ -490,13 +586,14 @@ function renderRegisterSelect() {
 
 function activateMode(next) {
   if (!['express', 'tables', 'kitchen', 'manager'].includes(next)) return;
-  S.mode = next; S.category = 'Kõik';
+  S.mode = next; S.category = 'Kõik'; S.markSoldOut = false;
   document.querySelectorAll('.nav-item').forEach((b) => {
     const on = b.dataset.mode === next;
     b.classList.toggle('active', on);
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   startPolling();
+  if (next === 'express' || next === 'tables') refreshSoldOut();   // marks made on another till of this place
   if (next === 'kitchen') renderKitchen();
   else if (next === 'manager') renderManager();
   else if (next === 'tables') renderTables();
@@ -513,10 +610,16 @@ function renderProductGrid(root) {
   const input = el('input'); input.id = 'product-search'; input.type = 'search'; input.placeholder = 'Otsi toodet... (/)';
   input.setAttribute('aria-label', 'Otsi toodet'); input.autocomplete = 'off';
   search.append(el('span', null, '⌕'), input);
-  toolbar.append(head, search);
+  const mark = el('button', `outline-button sold-out-toggle${S.markSoldOut ? ' active' : ''}`, S.markSoldOut ? 'Valmis' : 'Märgi otsas');
+  mark.type = 'button'; mark.id = 'sold-out-mode'; mark.setAttribute('aria-pressed', String(S.markSoldOut));
+  mark.addEventListener('click', () => { S.markSoldOut = !S.markSoldOut; const r = $('product-module'); const parent = r.parentNode; r.remove(); renderProductGrid(parent); });
+  toolbar.append(head, search, mark);
+  const note = el('p', 'sold-out-note', S.markSoldOut ? 'Puuduta toodet, mis on otsas – või otsas toodet, mis on jälle müügis. Muudatus kehtib kõigis selle koha kassades.' : '');
+  note.id = 'sold-out-note'; note.setAttribute('role', 'status'); note.hidden = !S.markSoldOut;
   const cats = el('div', 'category-bar'); cats.id = 'category-bar';
   const grid = el('div', 'product-grid'); grid.id = 'product-grid';
-  wrapper.append(toolbar, cats, grid);
+  if (S.markSoldOut) grid.classList.add('marking');
+  wrapper.append(toolbar, note, cats, grid);
   root.append(wrapper);
   const categories = ['Kõik', ...new Set(S.products.map((p) => p.category))];
   for (const c of categories) {
@@ -528,14 +631,32 @@ function renderProductGrid(root) {
     const [icon, tone] = ICONS[p.category] || ICONS.Muud;
     const b = el('button', 'product'); b.type = 'button';
     b.dataset.product = String(p.id); b.dataset.category = p.category; b.dataset.name = p.name.toLocaleLowerCase('et');
-    b.setAttribute('aria-label', `Lisa ostukorvi: ${p.name}, ${formatEuro(p.price_cents)}`);
     const media = el('div', `product-media ${tone}`, icon); media.setAttribute('aria-hidden', 'true');
-    b.append(media, el('span', 'product-name', p.name), el('span', 'product-price', formatEuro(p.price_cents)));
+    b.append(media, el('span', 'product-name', p.name), el('span', 'product-price'));
     b.addEventListener('click', () => addProduct(p.id));
     grid.append(b);
+    paintProduct(p, b);
   }
   input.addEventListener('input', filterProducts);
   filterProducts();
+}
+
+/** Price text, sold-out badge and label of one product tile. */
+function paintProduct(p, b = document.querySelector(`#product-grid .product[data-product="${p.id}"]`)) {
+  if (!b) return;
+  const price = p.open_price ? 'Vaba summa' : formatEuro(p.price_cents);
+  b.classList.toggle('sold-out', Boolean(p.sold_out));
+  b.querySelector('.product-price').textContent = p.sold_out ? `OTSAS · ${price}` : price;
+  b.setAttribute('aria-label', S.markSoldOut
+    ? `${p.sold_out ? 'Märgi jälle müüki' : 'Märgi otsas'}: ${p.name}`
+    : `Lisa ostukorvi: ${p.name}, ${price}${p.sold_out ? ' (otsas)' : ''}`);
+}
+
+/** Re-read sold-out marks (another till may have changed them). */
+async function refreshSoldOut() {
+  try { await loadProducts(); } catch { return; }
+  S.products.forEach((p) => paintProduct(p));
+  renderBasket();
 }
 
 function filterProducts() {
@@ -680,8 +801,9 @@ function mutateOrder(apply, okMsg = '') {
   S.orderQueue = S.orderQueue.then(async () => {
     if (gen !== S.orderGen || !S.order || paymentLocked()) return;
     const cart = currentCart();
-    if (!apply(cart)) { refreshTableView(); return; }
-    const lines = Object.entries(cart).filter(([, q]) => q > 0).map(([pid, q]) => ({ product_id: Number(pid), quantity: q }));
+    const prices = currentPrices();
+    if (!apply(cart, prices)) { refreshTableView(); return; }
+    const lines = Object.entries(cart).filter(([, q]) => q > 0).map(([pid, q]) => withPrice(Number(pid), q, prices));
     const order = S.order;
     S.orderBusy = true; renderBasket();
     try {
@@ -698,6 +820,9 @@ function mutateOrder(apply, okMsg = '') {
       } else if (e instanceof ApiError && e.code === 'order_not_open') {
         await reloadOrder();
         if (S.order?.status === 'partially_paid') setOrderMessage('Arve on osaliselt tasutud – ridu enam ei muudeta. Jätka maksmist.', 'error');
+      } else if (e instanceof ApiError && e.code === 'sold_out') {
+        await reloadOrder(); await refreshSoldOut();
+        setOrderMessage('Toode on selles kohas otsas – rohkem seda lisada ei saa.', 'error');
       } else {
         setOrderMessage(`Arvet ei salvestatud: ${e.message}`, 'error');
       }
@@ -1283,6 +1408,7 @@ async function submitPayment() {
   } else {
     p.state = 'error'; p.error = out.err.message; p.key = null; p.bodySig = null;
     if (out.err.code === 'no_open_drawer') refreshDrawer();
+    if (out.err.code === 'sold_out') { p.error = 'mõni toode on vahepeal otsas märgitud – eemalda see ostukorvist'; refreshSoldOut(); }
     if (out.err.code === 'order_changed') {
       p.error = 'arvet muudeti teises seadmes või see on juba tasutud – kontrolli arvet ja alusta maksmist uuesti';
       reloadOrder().then(refreshTableView);
