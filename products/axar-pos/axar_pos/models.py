@@ -1217,9 +1217,33 @@ class EdgeSyncState(Base):
     offline_limit_hours: Mapped[int] = mapped_column(Integer)
 
 
+class DayClosure(Base):
+    """Z report: one place, one business day, closed once (append-only).
+
+    The figures are frozen as canonical JSON with its SHA-256; reconciliation
+    rule R15 recomputes them from the immutable sales, refunds and drawers.
+    """
+    __tablename__ = "day_closures"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"), index=True)
+    business_date: Mapped[date] = mapped_column(Date)
+    z_no: Mapped[int] = mapped_column(Integer)                 # per place: Z1, Z2, ...
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    report_json: Mapped[str] = mapped_column(Text)
+    report_hash: Mapped[str] = mapped_column(String(64))
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "location_id", "business_date", name="uq_day_closure_day"),
+        UniqueConstraint("tenant_id", "location_id", "z_no", name="uq_day_closure_no"),
+    )
+
+
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
-               BankTransaction, DeviceJournalEntry)
+               BankTransaction, DeviceJournalEntry, DayClosure)
 
 
 class AppendOnlyViolation(RuntimeError):

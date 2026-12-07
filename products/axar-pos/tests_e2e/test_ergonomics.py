@@ -81,6 +81,8 @@ def run(browser, server, w, h, tag):
     p.locator("#sales-list button", has_text="Tagasta").first.click(); p.wait_for_timeout(400); shot("till-refund-dialog")
     if p.locator("#close-modal").is_visible():
         p.click("#close-modal")
+    p.click("#drawer-menu"); p.click("#x-report"); p.wait_for_selector("#closing-report"); shot("till-x-report")
+    p.click("#close-modal")
     p.click("#close-drawer"); p.wait_for_timeout(300); shot("till-close-drawer")
     if p.locator("#close-modal").is_visible():
         p.click("#close-modal")
@@ -88,6 +90,8 @@ def run(browser, server, w, h, tag):
     p.goto(f"{server.base}/office/"); p.wait_for_timeout(1200)
     for k in ["recon", "shifts", "catalog", "staff", "devices", "settings", "log", "quarantine"]:
         p.evaluate(f"localStorage.setItem('axar.office.tab','{k}')"); p.goto(f"{server.base}/office/"); p.wait_for_timeout(1200); shot(f"office-{k}")
+    p.evaluate("localStorage.setItem('axar.office.tab','shifts')"); p.goto(f"{server.base}/office/")
+    p.locator("[id^=z-preview-], [id^=z-show-]").first.click(); p.wait_for_selector("#closing-report"); shot("office-z-preview")
     p.click("#area-inventory"); p.wait_for_timeout(1000)
     for k in ["invoices", "stock", "recipes"]:
         p.click(f'[data-tab="{k}"]'); p.wait_for_timeout(900); shot(f"inv-{k}")

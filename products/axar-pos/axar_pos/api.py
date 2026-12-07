@@ -39,7 +39,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, catalog, events, realms, inventory, offline, orders, payments, reconcile, services, sync
+from . import __version__, auth, catalog, closing, events, realms, inventory, offline, orders, payments, reconcile, services, sync
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .models import DrawerCashMovement, DrawerSession, Refund, Register, Sale, Tenant
@@ -210,6 +210,11 @@ class ReceiptSeriesIn(Strict):
     ``prefix`` null = labels off. ``next_number`` can only move forward."""
     prefix: Annotated[str | None, Field(pattern=r"^[A-Z0-9]{1,8}$")] = None
     next_number: Annotated[int, Field(strict=True, ge=1, le=99_999_999)]
+
+
+class DayCloseIn(Strict):
+    location_id: Id
+    business_date: date
 
 
 class DrawerOpenIn(Strict):
@@ -755,9 +760,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/drawer/open", status_code=201)
     def drawer_open(body: DrawerOpenIn, who: DrawerUser, s: Db):
         till_register(who, body.register_id)
+        now = settings.clock()
+        reg = services.get_register(s, who.tenant_id, body.register_id)
+        if closing.is_closed(s, who.tenant_id, reg.location_id, services.business_date_for(now, settings)):
+            raise closing.DayAlreadyClosed("today's business day is already closed (Z) for this place")
         d = services.open_drawer(s, who.tenant_id, body.register_id, who.cashier_id,
-                                 body.opening_float_cents, settings.clock())
+                                 body.opening_float_cents, now)
         return _drawer_out(d)
+
+    @app.get("/api/v1/drawer/{drawer_id}/x-report")
+    def drawer_x_report(drawer_id: int, who: DrawerUser, s: Db):
+        """Interim (X) report of one shift: reads only, may be printed any time."""
+        d = services.get_drawer(s, who.tenant_id, drawer_id)
+        till_register(who, d.register_id)
+        names = _names(s, who.tenant_id)
+        out = closing.x_report(s, who.tenant_id, drawer_id, settings.clock())
+        out["drawer"]["opened_by_name"] = names.get(d.opened_by, d.opened_by)
+        return out
 
     @app.post("/api/v1/drawer/{drawer_id}/close")
     def drawer_close(drawer_id: int, body: DrawerCloseIn, who: DrawerUser, s: Db,
@@ -1460,6 +1479,57 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             {**_cash_movement_out(m), "actor_name": names.get(m.actor, m.actor)}
             for m in services.list_cash_movements(s, who.tenant_id, drawer_id)]}
 
+    # ------------------------------------------------- day closing (Z, office)
+
+    def _z_scope(who) -> set[int] | None:
+        """None = every place of the tenant; else the manager's own places."""
+        if who.demo or "owner" in who.roles or None in who.location_ids:
+            auth.require_admin(who)
+            return None
+        auth.require_admin(who, next(iter(who.location_ids), -1))
+        return {x for x in who.location_ids if x is not None}
+
+    def _z_out(c, names: dict[str, str]) -> dict:
+        return {**closing.closure_out(c), "created_by_name": names.get(c.created_by, c.created_by)}
+
+    @app.get("/api/v1/admin/day-closures/preview")
+    def admin_day_close_preview(location_id: int, who: Who, s: Db, business_date: date | None = None):
+        """What the Z would say now, and what still blocks it (open shifts)."""
+        auth.require_admin(who, location_id)
+        day = business_date or services.business_date_for(settings.clock(), settings)
+        out = closing.preview(s, who.tenant_id, location_id, day, settings)
+        if out["closure"]:
+            out["closure"]["created_by_name"] = _names(s, who.tenant_id).get(out["closure"]["created_by"],
+                                                                             out["closure"]["created_by"])
+        return out
+
+    @app.post("/api/v1/admin/day-closures", status_code=201)
+    def admin_day_close(body: DayCloseIn, who: Who, s: Db):
+        """Close one place's business day (Z). Once only; needs every shift closed."""
+        auth.require_admin(who, body.location_id)
+        now = settings.clock()
+        c = closing.close_day(s, who.tenant_id, body.location_id, body.business_date, who.staff_id, now, settings)
+        auth.audit(s, now, "day.closed", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                   device_id=who.device_id, session_id=who.session_id,
+                   detail=json.dumps({"location_id": c.location_id, "business_date": body.business_date.isoformat(),
+                                      "z_no": c.z_no, "hash": c.report_hash}))
+        s.commit()
+        return _z_out(c, _names(s, who.tenant_id))
+
+    @app.get("/api/v1/admin/day-closures")
+    def admin_day_closures(who: Who, s: Db, limit: Annotated[int, Query(ge=1, le=366)] = 60):
+        names = _names(s, who.tenant_id)
+        return [_z_out(c, names) for c in closing.list_closures(s, who.tenant_id, _z_scope(who), limit)]
+
+    @app.get("/api/v1/admin/day-closures/{closure_id}")
+    def admin_day_closure(closure_id: int, who: Who, s: Db):
+        from .models import DayClosure
+        c = s.get(DayClosure, closure_id)
+        if c is None or c.tenant_id != who.tenant_id:
+            raise services.NotFound("day closure not found")
+        auth.require_admin(who, c.location_id)
+        return _z_out(c, _names(s, who.tenant_id))
+
     @app.get("/api/v1/admin/registers")
     def admin_registers(who: Who, s: Db):
         """#81 office: the tills a manager may grant staff to (the till's own
@@ -1468,7 +1538,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return [{"id": r.id, "code": r.code, "name": r.name,
                  "location": {"id": r.location.id, "code": r.location.code, "name": r.location.name}}
                 for r in services.list_registers(s, who.tenant_id)
-                if "owner" in who.roles or None in who.location_ids or r.location_id in who.location_ids]
+                if who.demo or "owner" in who.roles or None in who.location_ids or r.location_id in who.location_ids]
 
     @app.post("/api/v1/admin/devices/{device_id}/revoke")
     def admin_revoke(device_id: str, who: Who, s: Db):

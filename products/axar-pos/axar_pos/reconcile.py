@@ -619,6 +619,24 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
     }
 
 
+def _day_closures(s: Session, tenant_id: str) -> _Finding:
+    """R15: every Z report is intact and still matches the documents it froze."""
+    from . import closing
+    from .models import DayClosure
+
+    f = _Finding("R15.day_closures", "Päeva sulgemise (Z) aruanne = tollased müügid, tagastused ja vahetused")
+    for c in s.scalars(select(DayClosure).where(DayClosure.tenant_id == tenant_id).order_by(DayClosure.id)):
+        f.checked += 1
+        stored, now = closing.recompute(s, tenant_id, c)
+        if stored != c.report_hash:
+            f.fail(z_no=c.z_no, location_id=c.location_id, business_date=c.business_date.isoformat(),
+                   what="report text changed", report_hash=c.report_hash, text_hash=stored)
+        elif now != c.report_hash:
+            f.fail(z_no=c.z_no, location_id=c.location_id, business_date=c.business_date.isoformat(),
+                   what="documents changed after closing", report_hash=c.report_hash, recomputed_hash=now)
+    return f
+
+
 # Every invariant, in report order. Tests and screens count rules from here.
 RULES = (
     _drawers,
@@ -635,4 +653,5 @@ RULES = (
     _receivables,
     _sync_inbox,
     _sale_prices,
+    _day_closures,
 )

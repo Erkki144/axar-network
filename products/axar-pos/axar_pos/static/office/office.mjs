@@ -7,6 +7,7 @@
 // password + TOTP). The office session token lives in memory only and never
 // replaces the till's own session.
 import { formatEuro } from '../one/format.mjs';
+import { previewMeta, printReport, reportView, zMeta } from '../one/closing-report.mjs';
 import { createCatalogOffice } from './office-catalog.mjs';
 import { createStaffOffice } from './office-staff.mjs';
 import { createDevicesOffice } from './office-devices.mjs';
@@ -225,6 +226,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     let data;
     try { ({ data } = await call(`/api/v1/admin/drawers?business_date=${encodeURIComponent(st.shiftDay)}`)); }
     catch (e) { body.append(stateBox('error', errText(e))); return; }
+    body.append(await dayClosing(body));
     if (!data.drawers.length) { body.append(stateBox('ok', 'Sel päeval ei avatud ühtegi kassasahtlit.')); return; }
     const list = el('ul', 'recon-list'); list.id = 'shift-list';
     for (const d of data.drawers) {
@@ -243,6 +245,71 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     }
     body.append(list);
   }
+
+  // ------------------------------------------------ day closing (Z report)
+  // One Z per place and business day, once every shift is closed. After it no
+  // till of that place may open a shift for that day; the figures are frozen.
+
+  async function dayClosing(body) {
+    const box = el('section', 'z-section'); box.id = 'z-section';
+    box.append(el('div', 'section-label', 'Päeva sulgemine (Z)'));
+    let places;
+    try {
+      const { data: regs } = await call('/api/v1/admin/registers');
+      places = [...new Map(regs.map((r) => [r.location.id, r.location])).values()];
+    } catch (e) { box.append(stateBox('error', errText(e))); return box; }
+    for (const loc of places) {
+      const item = el('div', 'z-place recon-row'); item.dataset.location = String(loc.id);
+      let p;
+      try {
+        ({ data: p } = await call(`/api/v1/admin/day-closures/preview?location_id=${loc.id}&business_date=${encodeURIComponent(st.shiftDay)}`));
+      } catch (e) { item.append(el('strong', null, loc.name), stateBox('error', errText(e))); box.append(item); continue; }
+      const top = el('div', 'recon-top');
+      top.append(el('strong', null, loc.name));
+      const acts = el('div', 'report-actions');
+      const show = st.zShow === loc.id;
+      if (p.closure) {
+        item.classList.add('ok');
+        top.append(el('small', null, `Z${p.closure.z_no} tehtud · ${p.closure.created_by_name} · ${zStamp(p.closure.created_at)}`));
+        acts.append(button(show ? 'Peida Z' : 'Näita Z-aruannet', 'secondary-btn', `z-show-${loc.id}`,
+          () => { st.zShow = show ? null : loc.id; renderShifts(body); }));
+        if (show) acts.append(button('Prindi', 'secondary-btn', `z-print-${loc.id}`, printReport));
+        item.append(top, acts);
+        if (show) item.append(reportView(p.closure.report, zMeta(p.closure)));
+      } else if (p.blockers.length) {
+        item.classList.add('warning');
+        top.append(el('small', null, 'Päeva ei saa veel sulgeda: sulge enne kõik vahetused kassas.'));
+        const ul = el('ul', 'z-blockers'); p.blockers.forEach((b) => ul.append(el('li', null, b)));
+        acts.append(button(show ? 'Peida eelvaade' : 'Eelvaade', 'secondary-btn', `z-preview-${loc.id}`,
+          () => { st.zShow = show ? null : loc.id; renderShifts(body); }));
+        item.append(top, ul, acts);
+        if (show) item.append(reportView(p, previewMeta(p)));
+      } else {
+        top.append(el('small', null, `${p.sale_count} müüki · neto ${formatEuro(p.net_cents)} · vahe ${formatEuro(p.variance_cents)}`));
+        acts.append(button(show ? 'Peida eelvaade' : 'Eelvaade', 'secondary-btn', `z-preview-${loc.id}`,
+          () => { st.zShow = show ? null : loc.id; st.zConfirm = null; renderShifts(body); }));
+        if (st.zConfirm === loc.id) {
+          const go = button(`Kinnita: sulge ${loc.name} päev`, 'primary-btn', `z-confirm-${loc.id}`, async () => {
+            go.disabled = true;
+            try {
+              await call('/api/v1/admin/day-closures', { method: 'POST', body: { location_id: loc.id, business_date: st.shiftDay } });
+              st.zConfirm = null; st.zShow = loc.id; announce?.(`${loc.name}: päev suletud.`);
+              await renderShifts(body);
+            } catch (e) { go.disabled = false; item.append(stateBox('error', errText(e))); }
+          });
+          acts.append(go, button('Loobu', 'secondary-btn', `z-cancel-${loc.id}`, () => { st.zConfirm = null; renderShifts(body); }));
+          item.append(top, el('p', 'muted', 'Pärast sulgemist ei saa selle koha kassad sel päeval enam vahetust avada ega müüa. Aruannet ei saa muuta.'), acts);
+        } else {
+          acts.append(button('Sulge päev (Z)', 'primary-btn', `z-close-${loc.id}`, () => { st.zConfirm = loc.id; renderShifts(body); }));
+          item.append(top, acts);
+        }
+        if (show) item.append(reportView(p, previewMeta(p)));
+      }
+      box.append(item);
+    }
+    return box;
+  }
+  const zStamp = (iso) => new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'short' });
 
   async function shiftDetail(id) {
     const box = el('div', 'shift-detail'); box.id = 'shift-detail';
