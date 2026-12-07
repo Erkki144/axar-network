@@ -112,6 +112,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/sales/${sale.id}/kitchen`",  # 07.12: paid counter sale -> kitchen ticket (no money moves)
         "`/api/v1/orders/${o.id}/void`",  # 07.12: void a sent item on an OPEN bill (no money moves)
         "`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`",  # 07.12: % off a line of an OPEN bill
+        "`/api/v1/orders/${o.id}/move`", "`/api/v1/orders/${o.id}/merge`",  # 07.12: tables; no money moves
         "`/api/v1/sync/quarantine/${r.id}/retry`", "`/api/v1/sync/quarantine/${r.id}/dismiss`",
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "'/api/v1/catalog/groups'",

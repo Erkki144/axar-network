@@ -284,3 +284,4 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 /* note, discount and actions run full width under the name/quantity grid; long titles wrap */
 .cart-body > .cart-note, .cart-body > .cart-discount, .cart-body > .cart-actions { grid-column: 1 / -1; }
 .dialog h2#dialog-title { padding-right: 52px; overflow-wrap: anywhere; }
+.move-grid{margin:12px 0}.move-grid .table-card{min-height:0;padding:10px 12px}.move-grid .table-card strong{font-size:1.05rem}

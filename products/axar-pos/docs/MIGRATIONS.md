@@ -33,6 +33,7 @@ number, so the history is one straight line.
 | 0018 | `products.prep_station`, `kitchen_ticket_lines.station`, counter `kitchen_tickets` | PR #117 (owner 07.12) | released |
 | 0019 | `note` on `order_lines`, `sale_lines`, `kitchen_ticket_lines` | PR #118 (owner 07.12) | released |
 | 0020 | `order_voids` (+ void kitchen tickets) | PR #120 (owner 07.12) | released |
-| 0021 | line discounts on `order_lines`/`sale_lines` + `pos_settings.discount_free_pct` | PR pos-discounts (owner 07.12) | open |
+| 0021 | line discounts on `order_lines`/`sale_lines` + `pos_settings.discount_free_pct` | PR #123 (owner 07.12) | released |
+| 0022 | `orders.merged_into` (bill merge) | PR pos-table-transfer (owner 07.12) | open |
 
 When a PR merges, update this table in the same PR.

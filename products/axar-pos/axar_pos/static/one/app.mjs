@@ -109,6 +109,7 @@ const S = {
   tables: [], tablesError: '', tableId: null, order: null, // server-side table bills
   voiding: null, // open void dialog; an unknown outcome keeps its key until answered
   discounting: null, // open line-discount dialog
+  moving: null, // open move / merge table dialog
   orderBusy: false, orderQueue: Promise.resolve(), orderGen: 0, orderMsg: { text: '', cls: '' },
   bill: null, // table bill payment dialog (C3)
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
@@ -499,6 +500,87 @@ function submitDiscount(pct) {
   }).catch(() => { S.orderBusy = false; });
 }
 
+// ------------------------------------------------ move a bill / merge two bills
+// Owner 07.12: guests change tables (the whole bill moves, kitchen history too) and two
+// tables pay together (one bill's lines join the other's). Money never moves here.
+function openTableMoveDialog() {
+  if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne laua vahetamist.'); return; }
+  if (S.mode !== 'tables' || !S.order) return;
+  S.moving = { orderId: S.order.id, target: null, kind: null, state: 'pick', error: '' };
+  openModal((c) => renderTableMove(c));
+  loadTables().then(() => { if (S.moving?.state === 'pick') renderTableMove($('modal-content')); });
+}
+
+function renderTableMove(c) {
+  const m = S.moving, o = S.order; if (!m || !o) return;
+  c.replaceChildren();
+  const busy = m.state === 'sending';
+  const partly = o.status === 'partially_paid';
+  const title = el('h2', null, `Tõsta või ühenda: ${o.table_name}`); title.id = 'dialog-title';
+  c.append(title, el('p', 'muted', 'Vaba laud: arve liigub sinna koos köögiinfoga. Laud, kus on arve: see arve liidetakse sinna ja tasutakse ühena.'));
+  if (partly) c.append(el('p', 'muted', 'Osaliselt tasutud arvet saab tõsta ainult vabasse lauda.'));
+  const grid = el('div', 'table-grid move-grid'); grid.setAttribute('role', 'group'); grid.setAttribute('aria-label', 'Siht-laud');
+  for (const tb of S.tables) {
+    if (tb.id === o.table_id) continue;
+    const oo = tb.open_order, count = oo?.item_count || 0, taken = count > 0;
+    const blocked = taken && (oo.status === 'partially_paid' || partly);
+    const b = el('button', `table-card${taken ? ' occupied' : ''}${m.target?.id === tb.id ? ' selected' : ''}`); b.type = 'button';
+    b.dataset.table = tb.code; b.dataset.action = taken ? 'merge' : 'move';
+    b.setAttribute('aria-pressed', String(m.target?.id === tb.id));
+    b.append(el('strong', null, tb.name), el('small', null, !taken ? 'Vaba · tõsta siia'
+      : oo.status === 'partially_paid' ? 'Osaliselt tasutud' : `Ühenda · ${count} tk`));
+    b.disabled = busy || blocked;
+    b.addEventListener('click', () => { m.target = tb; m.kind = taken ? 'merge' : 'move'; m.state = 'pick'; m.error = ''; renderTableMove(c); });
+    grid.append(b);
+  }
+  c.append(grid);
+  if (busy) c.append(stateBox('busy', m.kind === 'merge' ? 'Ühendan arveid…' : 'Tõstan arvet…'));
+  if (m.state === 'error') c.append(stateBox('error', `Ei õnnestunud: ${m.error}`));
+  const ok = el('button', 'primary-btn', !m.target ? 'Vali laud'
+    : m.kind === 'merge' ? `Ühenda arve lauda ${m.target.name}` : `Tõsta lauda ${m.target.name}`);
+  ok.type = 'button'; ok.id = 'table-move-confirm'; ok.disabled = busy || !m.target;
+  ok.addEventListener('click', submitTableMove);
+  c.append(ok);
+}
+
+const MOVE_ERRORS = { table_occupied: 'sellel laual on vahepeal arve – vali see uuesti, et arved ühendada',
+  lines_conflict: 'samal tootel on arvetel erinev märkus, soodustus või hind – ühtlusta need enne',
+  order_not_open: 'osaliselt tasutud arvet ei ühendata', order_changed: 'arvet muudeti teises seadmes – proovi uuesti' };
+
+function submitTableMove() {
+  const m = S.moving;
+  if (!m || m.state === 'sending' || !m.target) return;
+  S.orderQueue = S.orderQueue.then(async () => {
+    const o = S.order;
+    if (!o || o.id !== m.orderId) { m.state = 'error'; m.error = 'arve on vahetunud'; renderTableMove($('modal-content')); return; }
+    m.state = 'sending'; m.error = '';
+    renderTableMove($('modal-content'));
+    S.orderBusy = true;
+    const from = o.table_name;
+    try {
+      let data;
+      if (m.kind === 'move') {
+        ({ data } = await api(`/api/v1/orders/${o.id}/move`, { method: 'POST', body: { version: o.version, table_id: m.target.id } }));
+      } else {
+        const { data: dst } = await api(`/api/v1/orders/${m.target.open_order.id}`);  // its current version
+        ({ data } = await api(`/api/v1/orders/${o.id}/merge`, { method: 'POST',
+          body: { version: o.version, target_order_id: dst.id, target_version: dst.version } }));
+      }
+      S.orderGen++; S.order = data; S.tableId = data.table_id; S.kitchenPending = null;
+      S.moving = null; closeModal();
+      await loadTables();
+      setOrderMessage(m.kind === 'merge' ? `${from} arve liideti: ${data.table_name}.` : `${from} tõsteti: ${data.table_name}.`, 'ok');
+    } catch (e) {
+      m.state = 'error'; m.target = null;
+      m.error = (e instanceof ApiError && MOVE_ERRORS[e.code]) || e.message;
+      if (e instanceof ApiError && e.code === 'order_changed') { S.orderGen++; await reloadOrder(); }
+      await loadTables();
+      if (S.moving === m) renderTableMove($('modal-content'));
+    } finally { S.orderBusy = false; }
+    refreshTableView();
+  }).catch(() => { S.orderBusy = false; });
+}
+
 // ------------------------------------------------ void after the kitchen has it
 // Owner 07.12: an item the kitchen already has leaves the bill only as a void: a reason,
 // a DIFFERENT manager's PIN (unless a manager does it), and a void ticket to the kitchen.
@@ -770,6 +852,8 @@ function renderBasket() {
     box.append(row);
   }
   $('send-button').hidden = !tableMode;
+  $('table-move-button').hidden = !tableMode || !S.order || !lines.length;
+  $('table-move-button').disabled = S.orderBusy;
   if (tableMode) {
     // Only items a station makes go to the kitchen / bar (bottled drinks, retail do not).
     const unsent = unsentStationLines(lines);
@@ -1081,10 +1165,11 @@ async function reloadOrder() {
     if (S.order?.id !== data.id) return;
     if (!['open', 'partially_paid'].includes(data.status)) {
       S.order = null; S.tableId = null; S.orderGen++;
-      setOrderMessage(`${data.table_name}: arve on tasutud (teises seadmes või aknas).`);
+      setOrderMessage(data.status === 'merged' ? `${data.table_name}: arve liideti teise laua arvega (teises seadmes).`
+        : `${data.table_name}: arve on tasutud (teises seadmes või aknas).`);
       return;
     }
-    if (data.version >= S.order.version) S.order = data;
+    if (data.version >= S.order.version) { S.order = data; S.tableId = data.table_id; } // moved on another device
   } catch (e) {
     if (!(e instanceof NetworkError) && S.order?.id === cur.id) { S.order = null; S.tableId = null; S.orderGen++; }
   }
@@ -1452,6 +1537,8 @@ function closeModal() {
   if (S.cashMove && S.cashMove.state !== 'done') S.cashMove = null;
   if (S.bill && S.bill.state !== 'unconfirmed') S.bill = null;
   if (S.recovery) return; // recovery screen is blocking until resolved
+  if (S.moving?.state === 'sending') return;
+  S.moving = null;
   $('modal').hidden = true;
   renderBasket();
   const pay = $('pay-button'); if (!pay.hidden && !pay.disabled) pay.focus();
@@ -2925,6 +3012,7 @@ $('mini-pay').addEventListener('click', () => {
 });
 $('mini-view').addEventListener('click', () => $('checkout-panel').scrollIntoView({ behavior: 'smooth', block: 'start' }));
 $('send-button').addEventListener('click', sendToKitchen);
+$('table-move-button').addEventListener('click', openTableMoveDialog);
 $('close-modal').addEventListener('click', closeModal);
 $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
 document.addEventListener('keydown', (e) => {
