@@ -85,12 +85,19 @@ def test_definitive_rejection_clears_pending(phone, server):
     open_drawer(phone)
     add(phone, "Kohv")
     wait_quote(phone)
-    # Close the drawer behind the UI's back: the sale is rejected with 409.
+    # Close the drawer behind the UI's back while the sale is ON ITS WAY: the
+    # server rejects it with 409. (Closing it earlier races the live stream,
+    # which rightly disables the pay button before the click.)
     reg = server.api("/api/v1/registers")[0]
     d = server.api(f"/api/v1/registers/{reg['id']}/drawer")["drawer"]
     import httpx
-    httpx.post(f"{server.base}/api/v1/drawer/{d['id']}/close", json={"counted_cents": 5000},
-               headers={"X-Tenant-ID": "demo", "X-Cashier-ID": "kassa1"}).raise_for_status()
+
+    def close_then_send(route):
+        httpx.post(f"{server.base}/api/v1/drawer/{d['id']}/close", json={"counted_cents": 5000},
+                   headers={"X-Tenant-ID": "demo", "X-Cashier-ID": "kassa1"}).raise_for_status()
+        route.continue_()
+
+    phone.route("**/api/v1/sales/cash", close_then_send)
     phone.click("#pay-button")
     phone.fill("#tender-input", "2,50")
     phone.click("#confirm-payment")
