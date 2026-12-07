@@ -11,7 +11,8 @@ GitHub on kanoniline; Notion võib olla ainult lugemiseks peegel.
 | Kõigi agentide reeglid, koostöö, handoff | [`AGENTS.md`](../../AGENTS.md), [`docs/agents/COLLABORATION.md`](../agents/COLLABORATION.md) |
 | POS-i reeglid ja rahainvariandid | [`products/axar-pos/AGENTS.md`](../../products/axar-pos/AGENTS.md) |
 | Agentide koordineerimine (claim, review, tõendid) | [ADR-0008](../../products/axar-one/architecture/adr/ADR-0008-agent-coordination.md) |
-| AI on ainult nõuandev | [ADR-0007](../../products/axar-one/architecture/adr/ADR-0007-ai-advisory-only.md) |
+| AI on ainult nõuandev | [ADR-0007](../../products/axar-one/architecture/adr/ADR-0007-ai-advisory-only.md); teostus `products/axar-pos/axar_pos/proposals.py` |
+| **CORE protokoll: P0/P1/P2 lünkade maatriks koodi ja testide tõenditega (#60)** | [`CORE.md`](CORE.md) |
 
 ## 2. Arhitektuur
 
