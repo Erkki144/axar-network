@@ -31,7 +31,8 @@ def _port() -> int:
 def server(tmp_path):
     port = _port()
     env = {**os.environ, "AXAR_BUILD_DEV": "1", "AXAR_BUILD_DATABASE_URL": f"sqlite:///{tmp_path / 'b.db'}",
-           "AXAR_BUILD_WEBHOOK_SECRET": WEBHOOK_SECRET}
+           "AXAR_BUILD_WEBHOOK_SECRET": WEBHOOK_SECRET, "AXAR_BUILD_GITHUB_REPO": "Erkki144/axar-network",
+           "AXAR_BUILD_REQUIRED_CHECKS": "build-test,build-e2e", "AXAR_BUILD_REVIEWERS": "erkki"}
     for k in ("AXAR_BUILD_GITHUB_LIVE", "AXAR_BUILD_ANTHROPIC_KEY", "AXAR_BUILD_GEMINI_KEY", "AXAR_BUILD_OPENAI_KEY",
               "AXAR_BUILD_OLLAMA_URL"):
         env.pop(k, None)
@@ -65,7 +66,7 @@ def github(base, event, payload):
     import hmac
     import json
     import uuid
-    body = json.dumps(payload).encode()
+    body = json.dumps({**payload, "repository": {"full_name": "Erkki144/axar-network"}}).encode()
     sig = "sha256=" + hmac.new(WEBHOOK_SECRET.encode(), body, hashlib.sha256).hexdigest()
     r = httpx.post(f"{base}/api/github/webhook", content=body, timeout=5, headers={
         "X-GitHub-Event": event, "X-GitHub-Delivery": str(uuid.uuid4()), "X-Hub-Signature-256": sig})
@@ -117,21 +118,26 @@ def test_phone_command_to_queue_to_worker_to_status(server, browser):
     # a PR on the task's branch, green GitHub Actions, an independent approval (signed webhooks)
     head = "f" * 40
     pr = {"number": 7, "title": "Lisandid", "html_url": "https://github.com/Erkki144/axar-network/pull/7",
-          "user": {"login": "claude-bot"}, "head": {"ref": "claude/axb-0001", "sha": head}}
+          "user": {"login": "claude-bot"}, "head": {"ref": "claude/axb-0001", "sha": head}, "base": {"ref": "main"},
+          "updated_at": "2026-12-07T12:00:00Z"}
     assert github(server, "pull_request", {"action": "opened", "pull_request": pr}) == "ci_check"
-    assert github(server, "check_suite", {"action": "completed", "check_suite": {
-        "head_sha": head, "conclusion": "success", "app": {"slug": "github-actions"},
-        "pull_requests": [{"number": 7}]}}) == "review"
-    assert github(server, "pull_request_review", {"action": "submitted", "pull_request": {"number": 7},
-                                                  "review": {"user": {"login": "erkki"}, "state": "approved"}}) \
-        == "human_approval"
+    for i, name in enumerate(("build-test", "build-e2e")):
+        outcome = github(server, "check_run", {"action": "completed", "check_run": {
+            "id": 100 + i, "name": name, "status": "completed", "conclusion": "success", "head_sha": head,
+            "completed_at": f"2026-12-07T12:0{i + 1}:00Z", "html_url": "https://github.com/x",
+            "pull_requests": [{"number": 7}]}})
+    assert outcome == "review"
+    assert github(server, "pull_request_review", {"action": "submitted", "pull_request": {"number": 7}, "review": {
+        "id": 900, "user": {"login": "erkki"}, "state": "approved", "commit_id": head,
+        "submitted_at": "2026-12-07T12:05:00Z"}}) == "human_approval"
     page.reload()
     expect(row1).to_contain_text("PR #7")
     expect(row1).to_contain_text("CI roheline")
     expect(row1).to_contain_text("ootab kinnitust")
     row1.click()
     expect(page.locator("#pr-link")).to_have_attribute("href", pr["html_url"])
-    expect(page.locator("#ci-runs")).to_contain_text("success")
+    expect(page.locator("#ci-runs")).to_contain_text("build-e2e · success")
+    expect(page.locator("#review-state")).to_contain_text("erkki")
     expect(page.locator("#detail")).to_contain_text("claude/axb-0001")
     page.screenshot(path=str(SHOTS / "phone-3-done.png"), full_page=True)
     # no sideways scroll on a phone
@@ -148,8 +154,9 @@ def test_owner_kill_switch_and_viewer_is_read_only_on_desktop(server, browser):
     page.fill("#command-text", "Ühenda PR pärast ülevaatust")
     page.click("#command-send")
     expect(page.locator("#detail")).to_contain_text("AXB-0001")
-    page.click('#detail button[data-gate="merge"]')
-    expect(page.locator("#detail")).to_contain_text("merge: approved")
+    expect(page.locator('#detail button[data-gate="merge"]')).to_have_count(0)    # no PR yet
+    page.click('#detail button[data-gate="deploy"]')
+    expect(page.locator("#detail")).to_contain_text("deploy: approved")
     page.fill("#stop-reason", "ülevaatus")
     page.click("#stop-btn")
     expect(page.locator("#stop-badge")).to_contain_text("PEATATUD")

@@ -67,6 +67,8 @@ def create_app(session_factory=None, mapper=None, clock=None, env=None) -> FastA
     factory = session_factory or make_session_factory()
     mapper = mapper or adapters.github_from_env(env)
     now = clock or (lambda: datetime.now(timezone.utc))
+    from .github_events import GithubConfig
+    gh_cfg = GithubConfig.from_env(env)
     app = FastAPI(title="AXAR CONTROL CENTER", docs_url=None, redoc_url=None)
     app.state.session_factory, app.state.mapper = factory, mapper
 
@@ -119,7 +121,7 @@ def create_app(session_factory=None, mapper=None, clock=None, env=None) -> FastA
                                               text=body.text, idempotency_key=idempotency_key, attachments=files,
                                               depends_on=body.depends_on, source=body.source)
             s.commit()
-            out = queue.task_out(s, t, detail=True)
+            out = queue.task_out(s, t, detail=True, cfg=gh_cfg)
         return JSONResponse(out, status_code=201 if created else 200)
 
     @app.get("/api/tasks")
@@ -128,12 +130,12 @@ def create_app(session_factory=None, mapper=None, clock=None, env=None) -> FastA
             q = select(Task).order_by(Task.id.desc()).limit(200)
             if state:
                 q = q.where(Task.state == state)
-            return [queue.task_out(s, t) for t in s.scalars(q)]
+            return [queue.task_out(s, t, cfg=gh_cfg) for t in s.scalars(q)]
 
     @app.get("/api/tasks/{key}")
     def get_task(key: str, w: auth.Who = Depends(need("viewer"))):
         with factory() as s:
-            return queue.task_out(s, queue.task_by_key(s, key), detail=True)
+            return queue.task_out(s, queue.task_by_key(s, key), detail=True, cfg=gh_cfg)
 
     @app.post("/api/tasks/{key}/dependencies")
     def add_dep(key: str, body: DependencyBody, w: auth.Who = Depends(need("operator"))):
@@ -154,7 +156,7 @@ def create_app(session_factory=None, mapper=None, clock=None, env=None) -> FastA
         with factory() as s:
             queue.record_approval(s, now(), w.name, key, body.gate, body.decision, body.note)
             s.commit()
-            return queue.task_out(s, queue.task_by_key(s, key), detail=True)
+            return queue.task_out(s, queue.task_by_key(s, key), detail=True, cfg=gh_cfg)
 
     @app.get("/api/status")
     def get_status(w: auth.Who = Depends(need("viewer"))):
@@ -188,7 +190,7 @@ def create_app(session_factory=None, mapper=None, clock=None, env=None) -> FastA
     async def github_webhook(request: Request):
         """Signed GitHub deliveries only. Disabled (503) until AXAR_BUILD_WEBHOOK_SECRET is set."""
         from . import github_events
-        secret = env.get("AXAR_BUILD_WEBHOOK_SECRET", "")
+        secret = gh_cfg.secret
         if not secret:
             raise queue.BuildError("webhook secret not configured", "webhook_disabled", 503)
         body = await request.body()
@@ -209,7 +211,7 @@ def create_app(session_factory=None, mapper=None, clock=None, env=None) -> FastA
         except ValueError:
             raise queue.BuildError("body is not JSON", "bad_delivery")
         with factory() as s:
-            outcome = github_events.handle(s, now(), event, delivery, payload)
+            outcome = github_events.handle(s, now(), gh_cfg, event, delivery, payload)
             s.commit()
         return {"outcome": outcome}
 

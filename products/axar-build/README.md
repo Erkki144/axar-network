@@ -21,8 +21,10 @@ See on **arenduse juhtkiht** ja on POS-ist/OFFICE-ist lahus: oma andmebaas, oma 
 | Kinnitused (merge / deploy / tasuline mudel) — **ainult salvestatakse**, midagi ei ühendata ega avaldata | `POST /api/tasks/{key}/approvals` | `test_approval_is_recorded_once…` |
 | Ainult lisatav auditilogi | `models._append_only` | `test_cancel_and_audit_log…` |
 | Null-kuluga kohalik worker (klassifitseerib käsu, tulemus märgitud **simuleeritud**, ülesanne jääb olekusse „ootab jooksutajat“ haruga `claude/axb-NNNN`) | `worker.py` | `test_end_to_end…` |
-| **GitHubi webhook** (allkirjastatud, iga delivery üks kord): PR → `CI_CHECK`; GitHub Actions roheline → `INDEPENDENT_REVIEW`; punane → tagasi parandusse (piiratud katsed); sõltumatu heakskiit (mitte PR-i autor) → `HUMAN_APPROVAL`; ühendatud → `DONE` (ilma salvestatud omaniku loata märgitakse auditis) | `github_events.py`, `POST /api/github/webhook` | `tests/test_github_webhook.py`, e2e |
-| CI tõendid ülesande juures (head SHA, tulemus), vanad CI tulemused eiratakse | `CiRun` | `test_stale_ci…` |
+| **GitHubi webhook** (allkirjastatud, iga delivery üks kord, ainult seadistatud repo ja `main`): olek **arvutatakse iga kord uuesti** kõigest, mis on salvestatud PR-i **praeguse head SHA** kohta — sündmuste järjekord ei loe | `github_events.py`, `POST /api/github/webhook` | `tests/test_github_webhook.py` (21 testi), e2e |
+| Nõutud kontrollid (`AXAR_BUILD_REQUIRED_CHECKS`): ükskõik milline punane → tagasi parandusse (üks katse SHA kohta, piiri järel FAILED); puuduv või `skipped` **ei ole roheline**; uuesti käivitatud kontroll asendab varasema | `ci_status` | „green A then red B“, „red B then green A“, „missing/skipped“, „rerun“, „out of order“ |
+| Ülevaatus: kehtib ainult `approved` **praegusele commit'ile**, volitatud ülevaatajalt (`AXAR_BUILD_REVIEWERS`), mitte PR-i autorilt, tagasi võtmata; `changes_requested` saadab tagasi | `review_status` | „stale approval after synchronize“, „unauthorised“, „dismissed“ |
+| Ühendamine: `DONE` ainult omaniku merge-loaga, mis on seotud **selle PR-i ja SHA-ga**; muidu `QUARANTINED` (sõltuvad ülesanded jäävad ootele) | `MergeBinding` | „merge without approval for this SHA“ |
 
 ## Käivitamine (kohalik)
 
@@ -32,8 +34,8 @@ pip install -r requirements-dev.txt
 AXAR_BUILD_DEV=1 uvicorn axar_build.api:app --host 127.0.0.1 --port 8090
 # brauseris http://127.0.0.1:8090  → tõend dev-owner | dev-operator | dev-viewer
 python -m axar_build.worker --once          # või nupp „Käivita kohalik worker üks kord“
-python -m pytest                            # 27 testi (SQLite)
-AXAR_BUILD_TEST_PG=postgresql+psycopg://…/axar_build_test python -m pytest   # 28 testi (PostgreSQL)
+python -m pytest                            # 40 testi (SQLite)
+AXAR_BUILD_TEST_PG=postgresql+psycopg://…/axar_build_test python -m pytest   # 41 testi (PostgreSQL)
 python -m pytest tests_e2e                  # brauser, telefoni- ja lauaarvuti ekraanipildid tests_e2e/shots/
 ```
 
@@ -42,9 +44,12 @@ Päris kasutuses: `AXAR_BUILD_DATABASE_URL=postgresql+psycopg://…` ja `AXAR_BU
 
 ## GitHubi webhooki seadistus (kui juhtpaneel on kuskil avalikult kättesaadav)
 
-1. `AXAR_BUILD_WEBHOOK_SECRET` = juhuslik pikk väärtus (ainult keskkonnamuutujas, mitte hoidlas).
+1. `AXAR_BUILD_WEBHOOK_SECRET` = juhuslik pikk väärtus (ainult keskkonnamuutujas, mitte hoidlas);
+   `AXAR_BUILD_GITHUB_REPO=Erkki144/axar-network`, `AXAR_BUILD_BASE_BRANCH=main`,
+   `AXAR_BUILD_REQUIRED_CHECKS=build-test,build-e2e,secret-scan,sast-python` (projekti nõutud kontrollid),
+   `AXAR_BUILD_REVIEWERS=<volitatud GitHubi kasutajad>`.
 2. GitHub → repo Settings → Webhooks → Payload URL `https://<host>/api/github/webhook`, Content type `application/json`,
-   sama secret, sündmused: **Pull requests, Check suites, Pull request reviews**.
+   sama secret, sündmused: **Pull requests, Check runs, Pull request reviews**.
 3. Ilma secretita vastab endpoint 503 ja juhtpaneel näitab „Webhook: seadistamata“.
 
 ## Mis EI tööta veel (ausalt)

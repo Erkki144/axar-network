@@ -13,8 +13,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import adapters
-from .models import (TERMINAL, Approval, Attachment, AuditEvent, CiRun, Command, Control, Heartbeat, Task,
-                     TaskDependency, TaskLink)
+from .models import (TERMINAL, Approval, Attachment, AuditEvent, CheckResult, Command, Control, Heartbeat,
+                     MergeBinding, PrReview, Task, TaskDependency, TaskLink)
 from .redact import redact
 
 MAX_ATTACHMENT = 1_000_000
@@ -274,14 +274,28 @@ def set_budget(s: Session, now: datetime, actor: str, cents: int) -> Control:
 
 def record_approval(s: Session, now: datetime, actor: str, key: str, gate: str, decision: str,
                     note: str) -> Approval:
+    """Records a decision. A merge approval is bound to the task's current PR and head SHA: a new push
+    needs a new approval. Recording never merges, deploys or pays."""
     if gate not in GATES or decision not in ("approved", "rejected"):
         raise BuildError("gate must be merge, deploy or paid_model; decision approved or rejected")
     t = task_by_key(s, key)
-    if s.scalar(select(Approval.id).where(Approval.task_id == t.id, Approval.gate == gate)):
-        raise Conflict(f"{gate} on {key} is already decided", "already_decided")
+    link = s.scalar(select(TaskLink).where(TaskLink.task_id == t.id))
+    if gate == "merge" and link is None:
+        raise Conflict(f"{key} has no pull request yet; a merge approval needs a PR and its head SHA",
+                       "no_pull_request")
+    prior = s.scalars(select(Approval).where(Approval.task_id == t.id, Approval.gate == gate)).all()
+    for a in prior:
+        b = s.scalar(select(MergeBinding).where(MergeBinding.approval_id == a.id))
+        if gate != "merge" or (b and b.pr_number == link.pr_number and b.head_sha == link.head_sha):
+            raise Conflict(f"{gate} on {key} is already decided", "already_decided")
     a = Approval(task_id=t.id, gate=gate, decision=decision, by=actor, note=redact(note)[0], created_at=now)
     s.add(a)
-    audit(s, now, actor, f"approval.{decision}", key, gate=gate,
+    s.flush()
+    detail = {}
+    if gate == "merge":
+        s.add(MergeBinding(approval_id=a.id, pr_number=link.pr_number, head_sha=link.head_sha))
+        detail = {"pr": link.pr_number, "head": link.head_sha}
+    audit(s, now, actor, f"approval.{decision}", key, gate=gate, **detail,
           effect="recorded only; nothing is merged, deployed or paid by this record")
     return a
 
@@ -289,7 +303,7 @@ def record_approval(s: Session, now: datetime, actor: str, key: str, gate: str, 
 # ------------------------------------------------------------------ views
 
 
-def task_out(s: Session, t: Task, detail: bool = False) -> dict:
+def task_out(s: Session, t: Task, detail: bool = False, cfg=None) -> dict:
     out = {"key": t.key, "title": t.title, "project": t.project, "state": t.state, "attempts": t.attempts,
            "max_attempts": t.max_attempts, "lease_owner": t.lease_owner,
            "lease_until": _aware(t.lease_until).isoformat() if t.lease_until else None,
@@ -299,12 +313,17 @@ def task_out(s: Session, t: Task, detail: bool = False) -> dict:
     link = s.scalar(select(TaskLink).where(TaskLink.task_id == t.id))
     if link is not None:
         out["pr"] = {"number": link.pr_number, "url": link.pr_url, "head_sha": link.head_sha, "author": link.pr_author}
-        last = s.scalar(select(CiRun).where(CiRun.task_id == t.id, CiRun.head_sha == link.head_sha)
-                        .order_by(CiRun.id.desc()))
-        out["ci"] = None if last is None else {"conclusion": last.conclusion, "url": last.url}
+        if cfg is not None:
+            from . import github_events
+            out["ci"] = github_events.ci_status(s, cfg, t, link)
+            out["review"] = github_events.review_status(s, cfg, t, link)
     if detail:
-        out["ci_runs"] = [{"head_sha": r.head_sha, "conclusion": r.conclusion, "url": r.url, "at": _aware(r.at).isoformat()}
-                          for r in s.scalars(select(CiRun).where(CiRun.task_id == t.id).order_by(CiRun.id))]
+        out["ci_runs"] = [{"head_sha": r.head_sha, "name": r.name, "conclusion": r.conclusion, "url": r.url,
+                           "completed_at": r.completed_at}
+                          for r in s.scalars(select(CheckResult).where(CheckResult.task_id == t.id)
+                                             .order_by(CheckResult.completed_at, CheckResult.id))]
+        out["reviews"] = [{"reviewer": r.reviewer, "state": r.state, "commit_id": r.commit_id, "dismissed": r.dismissed}
+                          for r in s.scalars(select(PrReview).where(PrReview.task_id == t.id).order_by(PrReview.id))]
         cmd = s.get(Command, t.command_id) if t.command_id else None
         out["command"] = None if cmd is None else {
             "text": cmd.text, "author": cmd.author, "source": cmd.source, "redactions": cmd.redactions,
@@ -319,6 +338,11 @@ def task_out(s: Session, t: Task, detail: bool = False) -> dict:
     return out
 
 
+def _github_cfg(env):
+    from .github_events import GithubConfig
+    return GithubConfig.from_env(env)
+
+
 def status(s: Session, now: datetime, mapper_mode: str, env=None) -> dict:
     import os
     c = control(s)
@@ -329,6 +353,6 @@ def status(s: Session, now: datetime, mapper_mode: str, env=None) -> dict:
     return {"counts": counts, "workers": workers,
             "control": {"stopped": c.stopped, "stop_reason": c.stop_reason, "budget_cents": c.budget_cents,
                         "spent_cents": c.spent_cents},
-            "github": {"mode": mapper_mode, "webhook": bool((env or os.environ).get("AXAR_BUILD_WEBHOOK_SECRET"))},
+            "github": {"mode": mapper_mode, **_github_cfg(env or os.environ).public()},
             "models": adapters.connection_states(c.budget_cents, c.stopped, env or os.environ),
             "now": now.isoformat()}

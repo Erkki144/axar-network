@@ -168,11 +168,11 @@ def test_rbac_viewer_reads_operator_acts_owner_controls_and_refusals_are_audited
 
 def test_approval_is_recorded_once_and_does_nothing_else(owner, operator, factory):
     key = operator.command("Ühenda PR").json()["key"]
-    r = owner.post(f"/api/tasks/{key}/approvals", {"gate": "merge", "decision": "approved", "note": "ok"})
+    r = owner.post(f"/api/tasks/{key}/approvals", {"gate": "deploy", "decision": "approved", "note": "ok"})
     assert r.status_code == 201 and r.json()["approvals"] == [
-        {"gate": "merge", "decision": "approved", "by": "owner", "note": "ok"}]
+        {"gate": "deploy", "decision": "approved", "by": "owner", "note": "ok"}]
     assert r.json()["state"] == "READY"                                # approval does not move or merge anything
-    again = owner.post(f"/api/tasks/{key}/approvals", {"gate": "merge", "decision": "rejected"})
+    again = owner.post(f"/api/tasks/{key}/approvals", {"gate": "deploy", "decision": "rejected"})
     assert again.status_code == 409
     with factory() as s:
         ev = s.scalars(select(AuditEvent).where(AuditEvent.action == "approval.approved")).one()

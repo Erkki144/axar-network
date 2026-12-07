@@ -35,7 +35,7 @@ button:disabled{opacity:.5;cursor:default}
 .title{overflow-wrap:break-word;hyphens:auto}
 .sub{display:block;font-size:13px;color:var(--mute)}
 .chip{font-size:12px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap;border:1px solid currentColor}
-.s-READY{color:var(--accent)}.s-HANDOFF,.s-CI_CHECK,.s-INDEPENDENT_REVIEW,.s-HUMAN_APPROVAL{color:var(--warn)}.s-IMPLEMENTING{color:var(--warn)}.s-DONE{color:var(--ok)}.s-FAILED,.s-CANCELLED{color:var(--bad)}
+.s-READY{color:var(--accent)}.s-HANDOFF,.s-CI_CHECK,.s-INDEPENDENT_REVIEW,.s-HUMAN_APPROVAL{color:var(--warn)}.s-IMPLEMENTING{color:var(--warn)}.s-DONE{color:var(--ok)}.s-FAILED,.s-CANCELLED,.s-QUARANTINED{color:var(--bad)}
 .kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;font-size:14px;margin:0}
 .kv dt{color:var(--mute)}
 .kv dd{margin:0;overflow-wrap:anywhere}
