@@ -229,3 +229,43 @@ def test_refund_puts_sealed_goods_back_and_asks_only_for_stocked_lines(page):
             break
         time.sleep(0.1)
     assert bottles() == 9                                                          # one sealed bottle back
+
+
+def test_stock_view_and_card_keep_same_item_separate_by_warehouse(page):
+    """Use synthetic API data to test how Office presents a multi-warehouse SKU."""
+    def warehouse_row(warehouse_id, qty, value):
+        return dict(item_id=501, sku="DEMO-WATER", name="Vesi", uom="pcs",
+                    warehouse_id=warehouse_id, qty_micro=qty * 1_000_000,
+                    value_cents=value, unit_cost_micro=100_000_000, negative=qty < 0)
+
+    page.route("**/inventory/warehouses", lambda route: route.fulfill(json=[
+        {"id": 10, "name": "Keskladu"}, {"id": 20, "name": "Punkt A"},
+    ]))
+    page.route("**/inventory/stock", lambda route: route.fulfill(json=[
+        warehouse_row(10, 8, 800), warehouse_row(20, -2, -200),
+    ]))
+    page.route("**/inventory/items/501/card", lambda route: route.fulfill(json=[
+        dict(warehouse_id=10, kind="receipt", business_date="2026-12-01",
+             qty_micro=8_000_000, value_cents=800),
+        dict(warehouse_id=20, kind="sale_consumption", business_date="2026-12-02",
+             qty_micro=-2_000_000, value_cents=-200, cogs_cents=200),
+    ]))
+    open_inventory(page)
+    page.locator('[data-tab="stock"]').click()
+    rows = page.locator(".inv-stock tbody tr")
+    expect(rows).to_have_count(2)
+    expect(page.locator(".inv-total")).to_contain_text("6,00 €")
+    page.get_by_label("Kogus", exact=True).select_option("minus")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("Punkt A")
+    expect(page.locator(".inv-total")).to_contain_text("−2,00 €")
+    page.get_by_label("Ladu", exact=True).select_option("10")
+    expect(page.locator("#inv-body")).to_contain_text("saldosid ei ole")
+    page.get_by_label("Ladu", exact=True).select_option("20")
+    page.get_by_role("button", name="Laokaart: Vesi, Punkt A").click()
+    expect(page.locator(".inv-card tbody tr")).to_have_count(1)
+    expect(page.locator(".inv-card")).to_contain_text("Müük")
+    expect(page.locator(".inv-card")).not_to_contain_text("Vastuvõtt")
+    page.get_by_role("button", name="← Laoseis").click()
+    expect(page.get_by_label("Ladu", exact=True)).to_have_value("20")
+    expect(page.get_by_label("Kogus", exact=True)).to_have_value("minus")
