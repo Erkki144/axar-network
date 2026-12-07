@@ -27,7 +27,7 @@ from datetime import datetime
 from typing import Callable, Mapping
 from urllib.parse import urlparse
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from .models import Approval, Control, ModelCall, Task
@@ -255,6 +255,16 @@ def _lock_control(s: Session) -> Control:
     return s.scalar(select(Control).where(Control.id == 1).with_for_update())
 
 
+def _reserve(s: Session, cents: int) -> bool:
+    """Reserve ``cents`` if the budget allows it and the kill switch is off. Atomic on every database."""
+    res = s.execute(update(Control)
+                    .where(Control.id == 1, Control.stopped.is_(False),
+                           Control.spent_cents + cents <= Control.budget_cents)
+                    .values(spent_cents=Control.spent_cents + cents)
+                    .execution_options(synchronize_session=False))
+    return res.rowcount == 1
+
+
 class Gateway:
     def __init__(self, env: Mapping | None = None, transport: Transport | None = None):
         self.env = env if env is not None else os.environ
@@ -307,13 +317,17 @@ class Gateway:
         if p.paid and not _paid_model_approved(s, task_key):
             refuse("needs_paid_model_approval", "the owner has not approved a paid model for this task")
         reserve = cost_cents(pr, estimate_input_tokens(req), req.max_output_tokens) if p.paid else 0
-        if p.paid and c.spent_cents + reserve > c.budget_cents:
-            refuse("budget_exceeded", f"needs up to {reserve} cents; {c.budget_cents - c.spent_cents} left")
         try:
             url, headers, body = p.build(self.env[p.model_env], self.env.get(p.key_env or ""), req, self.env)
         except ModelRefused as e:
             refuse(e.code, str(e))
-        c.spent_cents += reserve
+        # One atomic statement: the budget check and the reservation cannot be split by another worker,
+        # whatever the database does with FOR UPDATE (SQLite ignores it). The kill switch is re-checked here.
+        if reserve and not _reserve(s, reserve):         # free local models never touch the budget
+            c = s.get(Control, 1, populate_existing=True)
+            if c.stopped:
+                refuse("stopped", c.stop_reason or "kill switch is on")
+            refuse("budget_exceeded", f"needs up to {reserve} cents; {c.budget_cents - c.spent_cents} left")
         row.status, row.reserved_cents, row.cost_cents = "reserved", reserve, reserve
         s.add(row)
         audit(s, now, actor, "model.reserved", task_key, model=model, purpose=req.purpose, reserved_cents=reserve)
@@ -331,8 +345,9 @@ class Gateway:
             raise ModelRefused("call_failed", f"{model} call failed; reservation of {reserve} cents kept",
                                row.id) from None
         actual = cost_cents(pr, reply.input_tokens, reply.output_tokens) if p.paid else 0
-        c = _lock_control(s)
-        c.spent_cents += actual - reserve
+        s.execute(update(Control).where(Control.id == 1)
+                  .values(spent_cents=Control.spent_cents + (actual - reserve))
+                  .execution_options(synchronize_session=False))
         reply.text = redact(reply.text)[0]
         row.status, row.cost_cents, row.finished_at = "ok", actual, now
         row.input_tokens, row.output_tokens, row.simulated = reply.input_tokens, reply.output_tokens, False
