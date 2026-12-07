@@ -276,20 +276,6 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const OUTCOME_ET = { ok: 'korras', fail: 'ebaõnnestus', locked: 'lukustatud', denied: 'keelatud', refused: 'tagasi lükatud',
     grant: 'õigus eemaldatud', conflict: 'konflikt' };
   const eventEt = (e) => (e.startsWith('approval.') ? `Juhi kinnitus: ${APPROVAL_ET[e.slice(9)] || e.slice(9)}` : EVENT_ET[e] || e);
-  const PIN_REASON_ET = { no_match: 'PIN ei sobinud', not_granted: 'tal pole selles kassas õigust',
-    staff_locked: 'töötaja on ajutiselt lukus' };
-  /** Technical detail ("mode=pin_only reason=no_match") in plain words; unknown parts stay as they are. */
-  function detailEt(text) {
-    if (!text) return '';
-    return text.split(' ').map((part) => {
-      const [k, v] = part.split('=');
-      if (k === 'mode') return '';
-      if (k === 'reason') return PIN_REASON_ET[v] || v;
-      if (k === 'target') return `kellele: ${v}`;
-      if (k === 'registers') return v === 'none' ? 'kassad: mitte ühtegi' : `kassad: ${v}`;
-      return part;
-    }).filter(Boolean).join(' · ');
-  }
   const stamp = (iso) => new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'medium' });
 
   async function renderLog(body) {
@@ -308,7 +294,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const li = el('li', `recon-row ${r.outcome === 'ok' ? 'ok' : 'fail'}`); li.dataset.event = r.event;
       const top = el('div', 'recon-top');
       top.append(el('strong', null, eventEt(r.event)), el('small', null, `${stamp(r.at)} · ${OUTCOME_ET[r.outcome] || r.outcome}`));
-      const who = [r.staff_name && `kes: ${r.staff_name}`, r.device_name && `seade: ${r.device_name}`, detailEt(r.detail_text)]
+      const who = [r.staff_name && `kes: ${r.staff_name}`, r.device_name && `seade: ${r.device_name}`, r.detail_text]
         .filter(Boolean).join(' · ');
       li.append(top, el('p', 'muted log-info', who || '—'));
       list.append(li);

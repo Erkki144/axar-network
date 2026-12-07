@@ -238,7 +238,9 @@ def test_kitchen_view_respects_permissions(till, auth_server):
     expect(ticket).to_contain_text("Valmis märgib köök")
     expect(ticket.locator("button.ticket-ready")).to_be_hidden()
     till.click('[data-mode="manager"]')
-    expect(till.locator("#report")).to_contain_text("ainult juht")
+    # A cashier never asks for the tenant report; they see their own shift instead (no red refusal).
+    expect(till.locator("#report")).to_contain_text("Vahetus")
+    expect(till.locator("#report")).not_to_contain_text("Müük")
 
 
 def test_office_needs_a_back_office_login_and_keeps_the_till_session(till, auth_server):

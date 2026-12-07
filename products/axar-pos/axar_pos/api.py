@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import asyncio
 import json
+import re
 import logging
 import time
 import uuid
@@ -1530,7 +1531,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def sync_status(who: Seller, s: Db):
         """EDGE: may this till sell, and for how long without contact."""
         if not settings.edge_device_id:
-            raise services.NotFound("not an edge node")
+            return {"edge": False}   # the central server is never limited; a plain answer, no 404 noise
         return offline.status(s, tenant_id=who.tenant_id, device_id=settings.edge_device_id, now=settings.clock())
 
     @app.get("/api/v1/admin/pos-settings")
@@ -1566,14 +1567,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return inbox_out(sync.dismiss(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
                                       note=body.note, now=settings.clock()))
 
-    def _readable(detail: str | None, names: dict[str, str]) -> str | None:
-        """The same detail with staff ids replaced by their names (e.g. target=...)."""
+    _PIN_REASON = {"no_match": "PIN ei sobinud", "not_granted": "tal pole selles kassas õigust",
+                   "staff_locked": "töötaja on ajutiselt lukus"}
+    _ROLE = {"cashier": "kassapidaja", "waiter": "teenindaja", "kitchen": "köök", "manager": "juht", "owner": "omanik"}
+
+    def _readable(detail: str | None, names: dict[str, str], regs: dict[int, str], locs: dict[int, str]) -> str | None:
+        """The audit detail in plain Estonian for OFFICE: names instead of ids;
+        internal ids (approval) and modes left out. Unknown parts stay as they are."""
         if not detail:
             return detail
-        for sid, name in names.items():
-            if sid in detail:
-                detail = detail.replace(sid, name)
-        return detail
+        parts = re.findall(r"(\w+)=(\[[^\]]*\]|\S+)", detail)
+        if not parts:
+            return {"same person": "sama inimene ei saa ise kinnitada"}.get(detail, detail)
+        out = []
+        for k, v in parts:
+            ids = [x.strip(" '\"") for x in v.strip("[]").split(",") if x.strip(" '\"")]
+            if k in ("mode", "approval"):
+                continue
+            if k == "reason":
+                out.append(_PIN_REASON.get(v, v))
+            elif k in ("target", "new"):
+                out.append(f"{'kellele' if k == 'target' else 'uus'}: {names.get(v, v)}")
+            elif k == "roles":
+                out.append("rollid: " + ", ".join(_ROLE.get(r, r) for r in ids))
+            elif k == "registers":
+                out.append("kassad: " + (", ".join(regs.get(int(i), i) if i.isdigit() else i for i in ids)
+                                         if ids and ids != ["none"] else "mitte ühtegi"))
+            elif k == "register":
+                out.append(f"kassa: {regs.get(int(v), v) if v.isdigit() else 'määramata'}")
+            elif k == "location":
+                out.append(f"asukoht: {locs.get(int(v), v) if v.isdigit() else v}")
+            else:
+                out.append(f"{k}={v}")
+        return " · ".join(out)
 
     @app.get("/api/v1/admin/auth-events")
     def admin_events(who: Who, s: Db, limit: Annotated[int, Query(ge=1, le=500)] = 100,
@@ -1589,10 +1615,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         names = _names(s, who.tenant_id)
         devices = dict(s.execute(select(auth.Device.id, auth.Device.name)
                                  .where(auth.Device.tenant_id == who.tenant_id)).all())
+        regs = {r.id: r.name for r in services.list_registers(s, who.tenant_id)}
+        locs = {r.location_id: r.location.name for r in services.list_registers(s, who.tenant_id)}
         return [{"at": e.at.isoformat(), "event": e.event, "outcome": e.outcome, "staff_id": e.staff_id,
                  "staff_name": names.get(e.staff_id) if e.staff_id else None,
                  "device_id": e.device_id, "device_name": devices.get(e.device_id) if e.device_id else None,
-                 "detail": e.detail, "detail_text": _readable(e.detail, names)} for e in rows]
+                 "detail": e.detail, "detail_text": _readable(e.detail, names, regs, locs)} for e in rows]
 
     # ------------------------------------------------------ inventory (#14)
 
