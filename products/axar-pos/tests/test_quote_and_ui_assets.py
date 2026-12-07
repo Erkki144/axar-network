@@ -97,7 +97,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/registers/${S.registerId}/sold-out`", "`/api/v1/orders/${order.id}/lines`", "`/api/v1/kitchen/tickets/${tk.id}/ready`",
         # identity (RFC-0002): enrol, PIN login, logout, two step-up approvals
         "'/api/v1/auth/devices/enroll'", "'/api/v1/auth/pin-login'", "'/api/v1/auth/logout'",
-        "'/api/v1/auth/approvals'", "'/api/v1/auth/approvals'",
+        "'/api/v1/auth/approvals'", "'/api/v1/auth/approvals'", "'/api/v1/auth/approvals'",
         # inventory screens (#14): master data, invoice draft/post, recipes
         "'/api/v1/inventory/suppliers'", "'/api/v1/inventory/items'", "'/api/v1/inventory/documents'",
         "`/api/v1/inventory/documents/${d.id}/post`", "'/api/v1/inventory/recipes/preview'",
@@ -109,6 +109,7 @@ def test_ui_has_no_client_side_money_authority():
         # office application (#76): its own login / logout
         "'/api/v1/auth/login'", "'/api/v1/auth/logout'",
         "`/api/v1/sales/${sale.id}/kitchen`",  # 07.12: paid counter sale -> kitchen ticket (no money moves)
+        "`/api/v1/orders/${o.id}/void`",  # 07.12: void a sent item on an OPEN bill (no money moves)
         "`/api/v1/sync/quarantine/${r.id}/retry`", "`/api/v1/sync/quarantine/${r.id}/dismiss`",
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "'/api/v1/catalog/groups'",

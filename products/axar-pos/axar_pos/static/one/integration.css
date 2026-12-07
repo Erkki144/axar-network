@@ -247,3 +247,20 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .note-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
 .note-chips button{min-height:44px;padding:0 12px;border:1px solid #e7c98f;background:#fffaf0;border-radius:22px;font-weight:700;color:#7a4d06}
 .ticket-note{font-weight:800;color:#a53030;line-height:1.4;padding-left:16px}
+
+/* Owner 07.12: void of an item the kitchen already has */
+.void-btn { min-height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid #c0392b; background: #fff;
+  color: #a93226; font-weight: 600; cursor: pointer; }
+.void-btn:disabled { opacity: .5; cursor: not-allowed; }
+.void-qty { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
+.void-reasons button.selected { background: #a93226; color: #fff; border-color: #a93226; }
+.primary-btn.danger { background: #a93226; }
+.primary-btn.danger:disabled { background: #d9a7a1; }
+.ticket.void { border: 3px solid #c0392b; background: #fdecea; }
+.ticket-kind.void { background: #c0392b; color: #fff; }
+.ticket-list li.voided { text-decoration: line-through; text-decoration-thickness: 2px; color: #a93226; font-weight: 700; }
+@media (prefers-color-scheme: dark) {
+  .void-btn { background: transparent; color: #f1948a; border-color: #f1948a; }
+  .ticket.void { background: #3b1a17; }
+  .ticket-list li.voided { color: #f1948a; }
+}

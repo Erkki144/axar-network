@@ -25,7 +25,8 @@ from sqlalchemy.orm import Session
 
 from . import events, services
 from .config import Settings
-from .models import DiningTable, KitchenTicket, KitchenTicketLine, Order, OrderLine, Product, Refund, Sale
+from .models import (DiningTable, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderVoid, Product, Refund,
+                     Sale)
 from .services import Conflict, DomainError, IdempotencyConflict, NotFound
 
 
@@ -390,3 +391,79 @@ def operation_status(s: Session, tenant_id: str, idempotency_key: str) -> dict:
     if pay is not None:
         return {"status": "recorded", "kind": "payment", "id": pay.id}
     return {"status": "not_recorded"}
+
+
+# ------------------------------------------------------------------ voids
+# Owner 07.12 ("tühistus"): an item the kitchen already has can only leave an open
+# bill as a void – with a reason, a manager's approval (the API checks it) and a
+# void ticket so the kitchen stops making it. Unsent items are simply removed.
+
+VOID_REASONS = ("CUSTOMER_CHANGED", "KITCHEN_ERROR", "WRONG_ITEM", "OTHER")
+
+
+def void_request_hash(order_id: str, product_id: int, quantity: int, reason_code: str,
+                      reason_text: str | None) -> str:
+    """What a manager approves: exactly this item, quantity and reason (not the bill version)."""
+    return _hash({"order_id": order_id, "product_id": product_id, "quantity": quantity,
+                  "reason_code": reason_code, "reason_text": (reason_text or "").strip() or None})
+
+
+def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, *, product_id: int,
+              quantity: int, reason_code: str, reason_text: str | None, actor: str,
+              approved_by: str | None, approval_id: str | None, idempotency_key: str,
+              now: datetime, before_commit=None) -> tuple[OrderVoid, KitchenTicket, bool]:
+    """Take ``quantity`` sent units of a product off an open bill. Idempotent per key."""
+    ticket = s.scalar(select(KitchenTicket).where(KitchenTicket.tenant_id == tenant_id,
+                                                  KitchenTicket.idempotency_key == idempotency_key))
+    if ticket is not None:
+        v = s.scalar(select(OrderVoid).where(OrderVoid.ticket_id == ticket.id))
+        if v is None or v.order_id != order_id:
+            raise IdempotencyConflict("Idempotency-Key was already used for another request")
+        return v, ticket, True
+    if reason_code not in VOID_REASONS:
+        raise InvalidOrder("unknown void reason")
+    text = (reason_text or "").strip() or None
+    if reason_code == "OTHER" and (text is None or len(text) < 3):
+        raise InvalidOrder("describe the reason (at least 3 characters)")
+    order = get_order(s, tenant_id, order_id)
+    line = next((ln for ln in order.lines if ln.product_id == product_id), None)
+    if line is None or line.sent_quantity <= 0:
+        raise InvalidOrder("only an item the kitchen already has is voided; remove an unsent item instead")
+    if quantity < 1 or quantity > line.sent_quantity:
+        raise InvalidOrder(f"at most {line.sent_quantity} of this item was sent to the kitchen")
+    _bump(s, tenant_id, order_id, expected_version, now)       # open bill + version check
+    product = s.get(Product, product_id)
+    no = services.next_number(s, tenant_id, "kitchen_ticket", KitchenTicket, KitchenTicket.ticket_no)
+    ticket = KitchenTicket(id=str(uuid.uuid4()), tenant_id=tenant_id, location_id=order.location_id,
+                           order_id=order_id, kind="void", ticket_no=no, table_name=order.table.name,
+                           status="new", idempotency_key=idempotency_key, created_at=now)
+    s.add(ticket)
+    reason_et = {"CUSTOMER_CHANGED": "klient loobus", "KITCHEN_ERROR": "köögi viga",
+                 "WRONG_ITEM": "vale toode", "OTHER": text or "muu"}[reason_code]
+    s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=product_id, name=product.name,
+                            quantity=quantity, station=product.prep_station, note=f"TÜHISTA – {reason_et}"[:140]))
+    v = OrderVoid(id=str(uuid.uuid4()), tenant_id=tenant_id, order_id=order_id, ticket_id=ticket.id,
+                  product_id=product_id, name=product.name, quantity=quantity, reason_code=reason_code,
+                  reason_text=text, voided_by=actor, approved_by=approved_by, approval_id=approval_id,
+                  created_at=now)
+    s.add(v)
+    line.quantity -= quantity
+    line.sent_quantity -= quantity
+    if line.quantity <= 0:
+        s.delete(line)
+    _order_event(s, order, "order.changed", now, version=expected_version + 1)
+    _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
+    if before_commit is not None:
+        before_commit(s)
+    try:
+        s.commit()
+    except IntegrityError:
+        s.rollback()
+        again = s.scalar(select(KitchenTicket).where(KitchenTicket.tenant_id == tenant_id,
+                                                     KitchenTicket.idempotency_key == idempotency_key))
+        v2 = again and s.scalar(select(OrderVoid).where(OrderVoid.ticket_id == again.id))
+        if v2 is not None and v2.order_id == order_id:
+            return v2, again, True
+        raise Conflict("concurrent change; reload the order and retry")
+    s.refresh(ticket)
+    return v, ticket, False

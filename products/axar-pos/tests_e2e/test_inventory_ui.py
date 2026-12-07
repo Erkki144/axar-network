@@ -158,7 +158,9 @@ def test_stock_card_redrawn_by_click_and_live_event_at_once_shows_one_table(page
     _post_invoice(other, "A-2", "1", "5,00")                           # another device: stock changes
     while len(held) < 2 and time.monotonic() < deadline + 10:
         page.wait_for_timeout(50)                                       # render 2 from the live event
-    assert len(held) == 2, "the live event did not redraw the open card"
+    # One posting from another device may send more than one "stock changed" event; each one
+    # redraws the open card. What matters: however many answers arrive together, ONE table.
+    assert len(held) >= 2, "the live event did not redraw the open card"
     for route in held:                                                  # answers arrive together
         route.continue_()
     page.unroute("**/api/v1/inventory/items/*/card")

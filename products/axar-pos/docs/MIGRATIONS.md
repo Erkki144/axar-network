@@ -31,6 +31,7 @@ number, so the history is one straight line.
 | 0009–0016 | catalog, drawer, PIN, grants, refunds, express, day closures, sold out | `main` | released |
 | 0017 | `ai_proposals` | PR CORE-P0 AI proposals | open |
 | 0018 | `products.prep_station`, `kitchen_ticket_lines.station`, counter `kitchen_tickets` | PR #117 (owner 07.12) | released |
-| 0019 | `note` on `order_lines`, `sale_lines`, `kitchen_ticket_lines` | PR pos-line-notes (owner 07.12) | open |
+| 0019 | `note` on `order_lines`, `sale_lines`, `kitchen_ticket_lines` | PR #118 (owner 07.12) | released |
+| 0020 | `order_voids` (+ void kitchen tickets) | PR pos-void (owner 07.12) | open |
 
 When a PR merges, update this table in the same PR.

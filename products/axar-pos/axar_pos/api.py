@@ -42,7 +42,7 @@ class NoCacheStatic(StaticFiles):
 from . import __version__, auth, availability, catalog, closing, events, realms, inventory, offline, orders, payments, proposals, reconcile, services, sync
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
-from .models import DrawerCashMovement, DrawerSession, Refund, Register, Sale, Tenant
+from .models import DrawerCashMovement, DrawerSession, KitchenTicket, Refund, Register, Sale, Tenant
 
 STATIC = Path(__file__).parent / "static"
 
@@ -308,8 +308,25 @@ class DrawerCloseApprovalRequest(Strict):
     counted_cents: Cents
 
 
+class OrderVoidIn(Strict):
+    """Owner 07.12: take an item the kitchen already has off an open bill."""
+    version: Version
+    product_id: Id
+    quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
+    reason_code: Literal["CUSTOMER_CHANGED", "KITCHEN_ERROR", "WRONG_ITEM", "OTHER"]
+    reason_text: Annotated[str, Field(max_length=300)] | None = None
+
+
+class OrderVoidApprovalRequest(Strict):
+    order_id: Annotated[str, Field(min_length=1, max_length=36)]
+    product_id: Id
+    quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
+    reason_code: Literal["CUSTOMER_CHANGED", "KITCHEN_ERROR", "WRONG_ITEM", "OTHER"]
+    reason_text: Annotated[str, Field(max_length=300)] | None = None
+
+
 class ApprovalIn(Strict):
-    action: Literal["refund", "drawer_close", "drawer_cash_out"]
+    action: Literal["refund", "drawer_close", "drawer_cash_out", "order_void"]
     # #81: omit = the manager types only their PIN (the server finds them).
     approver_id: Annotated[str | None, Field(min_length=1, max_length=36)] = None
     pin: Annotated[str, Field(min_length=1, max_length=16)]
@@ -1038,7 +1055,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"id": t.id, "ticket_no": t.ticket_no, "order_id": t.order_id, "table_name": t.table_name,
                 "status": t.status, "created_at": t.created_at.isoformat(),
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
-                "express": t.kind == "counter", "sale_id": t.sale_id,
+                "express": t.kind == "counter", "void": t.kind == "void", "sale_id": t.sale_id,
                 "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": ln.quantity,
                            "station": ln.station, "note": ln.note} for ln in t.lines]}
 
@@ -1088,6 +1105,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                              [(x.product_id, x.quantity, x.unit_price_cents, x.note) for x in body.lines],
                              settings.clock())
         return order_out(o)
+
+    @app.post("/api/v1/orders/{order_id}/void")
+    def order_void(order_id: str, body: OrderVoidIn, who: Waiter, s: Db,
+                   idempotency_key: Annotated[str, Header(min_length=8, max_length=128)],
+                   x_approval_id: Annotated[str | None, Header(max_length=36)] = None):
+        """Void a SENT item (owner 07.12): reason + a different manager's PIN approval,
+        unless the person is a manager. The kitchen gets a void ticket."""
+        visible_order(s, who, order_id)
+        now = settings.clock()
+        approved_by, approval_id, before_commit = None, None, None
+        if who.demo or who.roles & set(auth.MANAGER_ROLES):
+            approved_by = who.staff_id or who.cashier_id
+        else:
+            replay = s.scalar(select(KitchenTicket.id).where(KitchenTicket.tenant_id == who.tenant_id,
+                                                             KitchenTicket.idempotency_key == idempotency_key))
+            if replay is None:   # a replay was approved (and the approval consumed) the first time
+                a = auth.peek_approval(s, who, x_approval_id, "order_void",
+                                       orders.void_request_hash(order_id, body.product_id, body.quantity,
+                                                                body.reason_code, body.reason_text), now)
+                approved_by, approval_id = a.approver_id, a.id
+
+                def before_commit(sess, approval_id=a.id):
+                    auth.consume_approval(sess, approval_id, now)
+        v, ticket, replayed = orders.void_sent(
+            s, who.tenant_id, order_id, body.version, product_id=body.product_id, quantity=body.quantity,
+            reason_code=body.reason_code, reason_text=body.reason_text, actor=who.staff_id or who.cashier_id,
+            approved_by=approved_by, approval_id=approval_id, idempotency_key=idempotency_key, now=now,
+            before_commit=before_commit)
+        return JSONResponse(status_code=200 if replayed else 201, headers={"Idempotent-Replayed": str(replayed).lower()},
+                            content={"void": {"id": v.id, "product_id": v.product_id, "name": v.name,
+                                              "quantity": v.quantity, "reason_code": v.reason_code,
+                                              "reason_text": v.reason_text, "voided_by": v.voided_by,
+                                              "approved_by": v.approved_by, "created_at": v.created_at.isoformat()},
+                                     "ticket": ticket_out(ticket),
+                                     "order": order_out(orders.get_order(s, who.tenant_id, order_id))})
 
     @app.post("/api/v1/orders/{order_id}/kitchen")
     def order_kitchen(order_id: str, body: OrderVersionIn, who: Waiter, s: Db,
@@ -1423,6 +1475,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             req_hash = services._refund_request_hash(
                 r.sale_id, r.register_id, [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in r.lines],
                 r.reason)
+        elif body.action == "order_void":
+            r = OrderVoidApprovalRequest.model_validate(body.request)
+            visible_order(s, who, r.order_id)
+            req_hash = orders.void_request_hash(r.order_id, r.product_id, r.quantity, r.reason_code, r.reason_text)
         elif body.action == "drawer_close":
             r = DrawerCloseApprovalRequest.model_validate(body.request)
             req_hash = drawer_close_hash(r.drawer_id, r.counted_cents)

@@ -711,7 +711,8 @@ class KitchenTicket(Base):
     # quick-service POS) belongs to its sale and has no order (owner 07.12).
     order_id: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), index=True, nullable=True)
     sale_id: Mapped[str | None] = mapped_column(ForeignKey("sales.id"), nullable=True, unique=True)
-    kind: Mapped[str] = mapped_column(String(8), default="table", server_default="table")  # table | counter
+    # table | counter | void (owner 07.12: "stop making this" – a sent item was cancelled)
+    kind: Mapped[str] = mapped_column(String(8), default="table", server_default="table")
     ticket_no: Mapped[int] = mapped_column(Integer)
     table_name: Mapped[str] = mapped_column(String(100))
     status: Mapped[str] = mapped_column(String(16), default="new")  # new|ready
@@ -738,6 +739,31 @@ class KitchenTicketLine(Base):
     quantity: Mapped[int] = mapped_column(Integer)
     station: Mapped[str | None] = mapped_column(String(16), nullable=True)   # kitchen | bar
     note: Mapped[str | None] = mapped_column(String(140), nullable=True)     # "ilma sibulata"
+
+
+class OrderVoid(Base):
+    """A sent item taken off an open bill (owner 07.12, "tühistus").
+
+    Real POS practice: once the kitchen has an item, removing it is a void with a
+    reason, approved by a manager, and the kitchen gets a void ticket so it stops
+    making it. Append-only; the order line is reduced in the same transaction.
+    """
+
+    __tablename__ = "order_voids"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("kitchen_tickets.id"), unique=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    quantity: Mapped[int] = mapped_column(Integer)
+    reason_code: Mapped[str] = mapped_column(String(20))   # CUSTOMER_CHANGED | KITCHEN_ERROR | WRONG_ITEM | OTHER
+    reason_text: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    voided_by: Mapped[str] = mapped_column(String(64))
+    approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approval_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime]
 
 
 # ------------------------------------------------------------ payments (C3, #15)
