@@ -103,7 +103,7 @@ def test_parallel_calls_with_failures_keep_every_reservation(factory, github, cl
 
 
 def test_kill_switch_wins_a_race_with_a_reservation(factory, github, clock):
-    key = _setup(factory, github, clock, 100)
+    _setup(factory, github, clock, 100)
     with factory() as s:                      # the owner pulls the switch between the read and the reservation
         assert gateway._reserve(s, 7) is True
         s.get(Control, 1).stopped = True
