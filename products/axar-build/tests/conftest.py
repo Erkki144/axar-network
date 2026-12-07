@@ -38,8 +38,10 @@ def factory(tmp_path):
         Base.metadata.create_all(f.kw["bind"])
         from axar_build.db import ensure_control
         ensure_control(f)
-        return f
-    return make_session_factory(f"sqlite:///{tmp_path / 'build.db'}")
+    else:
+        f = make_session_factory(f"sqlite:///{tmp_path / 'build.db'}")
+    yield f
+    f.kw["bind"].dispose()      # close pooled connections: PostgreSQL has a connection limit
 
 
 @pytest.fixture

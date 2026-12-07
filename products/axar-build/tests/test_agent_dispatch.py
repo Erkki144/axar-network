@@ -107,6 +107,35 @@ def test_concurrent_requests_post_once(live, gh):
     assert gh.count() == 1 and codes.count(201) >= 1 and set(codes) <= {201, 409}
 
 
+def test_a_sent_dispatch_holds_the_slot_until_the_cooldown_then_frees_it(live, gh, factory, clock):
+    """Race on main (CI build-test, db85df5): request B passed the cooldown check while A was still pending,
+    A then released the slot on `sent`, and B posted a second comment. A sent dispatch now keeps the slot."""
+    _, op, key = live
+    assert ask(op, key, "k-slot-first").status_code == 201
+    with factory() as s:
+        row = s.scalars(queue.select(queue.AgentDispatch)).one()
+        assert row.status == "sent" and row.active is not None
+    clock.tick(minutes=9)                                         # inside the cooldown: refused, slot kept
+    r = ask(op, key, "k-slot-racer")
+    assert r.status_code == 409 and r.json()["error"] == "already_dispatched" and gh.count() == 1
+    clock.tick(minutes=2)                                         # cooldown over: the slot is freed
+    assert ask(op, key, "k-slot-later").status_code == 201 and gh.count() == 2
+
+
+@pytest.mark.parametrize("round_", range(10))
+def test_concurrent_requests_post_once_repeatedly(live, gh, round_):
+    _, op, key = live
+    barrier = threading.Barrier(6)
+
+    def one(i):
+        barrier.wait()
+        return ask(op, key, f"k-race-{round_}-{i:04d}").status_code
+
+    with ThreadPoolExecutor(6) as pool:
+        codes = list(pool.map(one, range(6)))
+    assert gh.count() == 1 and codes.count(201) == 1 and set(codes) <= {201, 409}
+
+
 def test_timeout_after_github_accepted_is_reconciled_without_a_second_post(live, gh):
     _, op, key = live
 

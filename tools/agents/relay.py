@@ -31,6 +31,9 @@ import os
 import re
 import subprocess  # nosec B404 - fixed argv lists only, never a shell
 import sys
+import time
+import urllib.error
+import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Callable
@@ -50,6 +53,12 @@ COMMAND = re.compile(r"^\s*/(gemini|claude|aion)\b[ \t]*(review|audit|ask)?[ \t]
 HANDOFF = re.compile(r"^\s*HANDOFF:\s*(gemini|claude|aion|owner)\b[ \t]*(.*)$", re.I | re.M)
 MAX_CONTEXT = 400_000
 MODEL_ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "GEMINI_API_KEY", "GEMINI_MODEL")
+# Gemini is called over its REST API (no CLI): one request, a clear error, no agentic tools on the runner.
+# Flash works on a free API key; Pro often has a zero free quota and made the CLI retry for minutes (#60).
+GEMINI_DEFAULT_MODELS = ("gemini-flash-latest", "gemini-2.5-flash")
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+MODEL_NAME = re.compile(r"^[a-z0-9][a-z0-9.\-]{0,63}$")
+RETRY_STATUS = (429, 500, 502, 503, 504)
 
 _SECRETS = [
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
@@ -278,12 +287,87 @@ def repo_overview() -> str:
     return "=== git ls-files ===\n" + files + "\n" + "\n\n".join(docs)
 
 
-def call_gemini(instruction: str, context: str, env: dict) -> str:
-    argv = ["gemini", "--skip-trust", "--approval-mode", "plan", "-o", "text", "-p", instruction]
-    if env.get("GEMINI_MODEL"):
-        argv[1:1] = ["-m", env["GEMINI_MODEL"]]
-    return subprocess.run(argv, input=context, capture_output=True, text=True, check=True,  # nosec B603
-                          timeout=900, env=model_env(env)).stdout
+class ModelError(Exception):
+    """A model call failed; the message is safe to post (no key, explains what the owner can do)."""
+
+
+def _https_post(url: str, headers: dict, body: bytes, timeout: int = 300) -> tuple[int, bytes]:
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - fixed https URL
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+    except (urllib.error.URLError, TimeoutError) as e:
+        return 0, str(getattr(e, "reason", e)).encode()
+
+
+def explain_gemini_error(status: int, raw: bytes, model: str) -> str:
+    try:
+        err = json.loads(raw or b"{}").get("error", {})
+    except (ValueError, AttributeError):
+        err = {}
+    msg = redact(str(err.get("message") or raw[:300].decode("utf-8", "replace")))[:300]
+    reason = json.dumps(err.get("details", "")) + str(err.get("status", ""))
+    if status == 0:
+        hint = "võrguühendus Gemini API-ga ei õnnestunud (ajalõpp või ühenduse viga)"
+    elif "API_KEY_INVALID" in reason or (status == 400 and "api key" in msg.lower()):
+        hint = "secret GEMINI_API_KEY on vigane või aegunud: loo uus võti (aistudio.google.com) ja asenda secret"
+    elif status in (401, 403):
+        hint = "võtmel puudub ligipääs Gemini API-le (Generative Language API pole projektis lubatud või võti on piiratud)"
+    elif status == 404:
+        hint = f"mudelit `{model}` ei leitud: pane repo muutujasse GEMINI_MODEL olemasolev mudel või kustuta see muutuja"
+    elif status == 429:
+        hint = (f"mudeli `{model}` kvoot on täis (tasuta võtme minuti- või päevapiir): proovi hiljem või vali "
+                "GEMINI_MODEL muutujaga mõni Flash mudel")
+    else:
+        hint = f"Gemini API vastas HTTP {status}"
+    return f"{hint}. (HTTP {status}: {msg})"
+
+
+def call_gemini(instruction: str, context: str, env: dict,
+                post: Callable[[str, dict, bytes], tuple[int, bytes]] = _https_post,
+                sleep: Callable[[float], None] = time.sleep) -> str:
+    env = model_env(env)
+    key = env.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise ModelError("secret GEMINI_API_KEY puudub (Settings -> Secrets and variables -> Actions -> Secrets)")
+    chosen = env.get("GEMINI_MODEL", "").strip()
+    if chosen and not MODEL_NAME.match(chosen):
+        raise ModelError("repo muutuja GEMINI_MODEL ei ole korrektne mudeli nimi (nt gemini-2.5-flash)")
+    models = (chosen,) if chosen else GEMINI_DEFAULT_MODELS
+    body = json.dumps({
+        "systemInstruction": {"parts": [{"text": instruction}]},
+        "contents": [{"role": "user", "parts": [{"text": context}]}],
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 8192},
+    }).encode()
+    headers = {"Content-Type": "application/json", "x-goog-api-key": key}
+    last = ""
+    for model in models:
+        for attempt in range(3):
+            status, raw = post(GEMINI_URL.format(model=model), headers, body)
+            if status == 200:
+                return _gemini_text(raw, model)
+            last = explain_gemini_error(status, raw, model)
+            if status in RETRY_STATUS and attempt < 2:
+                sleep(10 * (attempt + 1) ** 2)
+                continue
+            break
+        if status != 404:                       # only a missing default model falls through to the next one
+            break
+    raise ModelError(last.replace(key, "[REDACTED]"))
+
+
+def _gemini_text(raw: bytes, model: str) -> str:
+    data = json.loads(raw)
+    cands = data.get("candidates") or []
+    parts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
+    text = "".join(p.get("text", "") for p in parts).strip()
+    if not text:
+        why = (cands[0].get("finishReason") if cands else None) or (data.get("promptFeedback") or {}).get(
+            "blockReason") or "tühi vastus"
+        raise ModelError(f"mudel `{model}` ei andnud teksti ({why})")
+    return text
 
 
 def _out(env: dict, **values) -> None:
@@ -329,7 +413,13 @@ def step_think(env: dict, call_model: Callable[[str, str, dict], str] = call_gem
     extra = (f"=== PR DIFF (data) ===\n{pr_diff(repo, run.number)}" if is_pr else "") + (
         "\n\n" + repo_overview() if run.task == "audit" or not is_pr else "")
     instruction, context = build_prompt(run, thread, extra)
-    text = call_model(instruction, context, env)
+    try:
+        text = call_model(instruction, context, env)
+    except ModelError as e:
+        # Fail visibly in the thread instead of a silent red job: the post step publishes this note.
+        print(f"::error::{run.agent} model call failed: {redact(str(e))}", file=sys.stderr)
+        text = (f"⚠️ {run.agent} ei vastanud: {e}\n\n"
+                f"HANDOFF: owner paranda Gemini seadistus ja kirjuta uuesti `/{run.agent} {run.task}`")
     with open(env.get("AXAR_ANSWER_PATH", "answer.txt"), "w", encoding="utf-8") as f:
         f.write(redact(text))
     return 0

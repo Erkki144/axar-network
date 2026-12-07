@@ -70,6 +70,10 @@ on eraldi ja seal pole võrgutransporti; GitHubi agentide kulu piirab käivitust
    `AXAR_AGENT_GEMINI_ENABLED=1`, `AXAR_AGENT_CLAUDE_ENABLED=1` (kumbki eraldi), `AXAR_AGENTS_DAILY_RUNS=5`
    (näiteks), `AXAR_AGENTS_LEDGER_ISSUE=109` (issue #109 „AXAR agentide ledger“ on loodud).
 6. Proovi: kirjuta issue #60 alla `/gemini audit` ja oota umbes 2–5 minutit vastust.
+7. Mudel (valikuline): repo muutuja `GEMINI_MODEL`. Kui see puudub, kasutatakse tasuta võtmega töötavat Flash
+   mudelit (`gemini-flash-latest`, varuks `gemini-2.5-flash`). Pro mudelil on tasuta võtmel sageli null kvooti.
+   Relay kutsub Gemini REST API-t otse (CLI-d ei paigaldata). Kui kutse ebaõnnestub (vale võti, kvoot täis,
+   mudelit pole), postitab relay lõime selgituse ja sildi `needs-owner` – vaikset punast töövoogu ei jää.
 
 ## Mida see ei tee
 

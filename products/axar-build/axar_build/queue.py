@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -369,23 +369,35 @@ def dispatch_agent(factory, mapper, now: datetime, actor: str, key: str, agent: 
         number = link.pr_number if link else t.github_issue
         if number is None or (mapper.mode == "live" and (t.github_mode != "live" and link is None)):
             raise Conflict(f"{key} has no GitHub issue or PR to post on", "no_github_thread")
+        slot = f"{t.id}:{agent}"
         recent = s.scalar(select(AgentDispatch).where(
             AgentDispatch.task_id == t.id, AgentDispatch.agent == agent, AgentDispatch.status == "sent",
             AgentDispatch.updated_at > now - DISPATCH_COOLDOWN))
         if recent is not None:
             raise Conflict(f"{agent} was already asked about {key}; wait for the answer", "already_dispatched")
+        # A sent dispatch keeps the slot through the cooldown, so a request that passed the check above
+        # before that send finished still collides on the unique slot (race seen in CI on main). The slot
+        # of a dispatch sent before the cooldown is released here, in the same transaction as the insert.
+        s.execute(update(AgentDispatch).where(
+            AgentDispatch.active == slot, AgentDispatch.status == "sent",
+            AgentDispatch.updated_at <= now - DISPATCH_COOLDOWN).values(active=None)
+            .execution_options(synchronize_session=False))
         did = str(uuid.uuid4())
         body = (f"/{agent} {task} {note}".rstrip() +
                 f"\n\n_AXAR BUILD {key} · saatis {actor} · nõuandev; ükski agent ei ühenda ega avalda._"
                 f"\n<!-- axar-dispatch:{did} -->")
         s.add(AgentDispatch(id=did, request_key=request_key, request_hash=rhash, task_id=t.id, agent=agent,
-                            task=task, number=number, body=body, active=f"{t.id}:{agent}", status="pending",
+                            task=task, number=number, body=body, active=slot, status="pending",
                             actor=actor, created_at=now, updated_at=now))
         audit(s, now, actor, "agent.dispatch_intent", key, agent=agent, task=task, on=number, dispatch=did)
         try:
             s.commit()
         except IntegrityError:
             s.rollback()
+            holder = s.scalar(select(AgentDispatch.status).where(AgentDispatch.active == slot))
+            if holder == "sent":
+                raise Conflict(f"{agent} was already asked about {key}; wait for the answer",
+                               "already_dispatched") from None
             raise Conflict(f"{agent} is already being asked about {key}", "dispatch_in_progress") from None
     return _send(factory, mapper, now, actor, did, reconcile=False)
 
@@ -399,7 +411,7 @@ def _send(factory, mapper, now: datetime, actor: str, did: str, reconcile: bool)
             d.status, d.error, d.updated_at = status, error[:300], now
             if comment_id is not None:
                 d.comment_id = comment_id
-            if status in ("sent", "refused"):
+            if status == "refused":                              # sent keeps the slot through the cooldown
                 d.active = None
             audit(s, now, actor, action or f"agent.dispatch_{status}", t.key, agent=d.agent, dispatch=d.id,
                   on=d.number, **({"error": error[:300]} if error else {}))

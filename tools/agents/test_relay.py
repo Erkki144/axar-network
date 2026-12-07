@@ -262,3 +262,109 @@ def test_bots_cannot_start_agents_with_a_bare_command():
             relay.parse_event("issue_comment", comment("/claude kustuta kõik", login=login, assoc="OWNER"), {})
     ok = "<!-- axar-agent:gemini hop=1 -->\nok\nHANDOFF: claude paranda"
     assert relay.parse_event("issue_comment", comment(ok, login="github-actions[bot]", assoc="NONE"), {}).agent == "claude"
+
+
+# ------------------------------------------------------------ Gemini REST call (#60 failed run)
+
+KEY = "AIza" + "x" * 35
+
+
+def ok_body(text):
+    return json.dumps({"candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": "STOP"}]}).encode()
+
+
+def err_body(status, message, reason=""):
+    details = [{"reason": reason}] if reason else []
+    return json.dumps({"error": {"code": status, "status": "X", "message": message, "details": details}}).encode()
+
+
+class FakePost:
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
+
+    def __call__(self, url, headers, body):
+        self.calls.append((url, headers, json.loads(body)))
+        return self.answers.pop(0)
+
+
+def test_gemini_rest_success_sends_key_only_in_header_and_uses_flash_by_default():
+    post = FakePost((200, ok_body("vastus\nHANDOFF: owner otsusta")))
+    out = relay.call_gemini("instr", "ctx", {"GEMINI_API_KEY": KEY, "GH_TOKEN": "t"}, post=post, sleep=lambda s: None)
+    assert out.startswith("vastus")
+    url, headers, body = post.calls[0]
+    assert "gemini-flash-latest" in url and KEY not in url and headers["x-goog-api-key"] == KEY
+    assert body["systemInstruction"]["parts"][0]["text"] == "instr" and "t" not in headers.values()
+
+
+def test_gemini_explicit_model_is_used_and_validated():
+    post = FakePost((200, ok_body("ok")))
+    relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY, "GEMINI_MODEL": "gemini-2.5-flash"}, post=post)
+    assert "models/gemini-2.5-flash:" in post.calls[0][0]
+    with pytest.raises(relay.ModelError, match="GEMINI_MODEL"):
+        relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY, "GEMINI_MODEL": "../evil?x=1"}, post=FakePost())
+
+
+def test_gemini_missing_key_fails_without_a_request():
+    post = FakePost()
+    with pytest.raises(relay.ModelError, match="GEMINI_API_KEY puudub"):
+        relay.call_gemini("i", "c", {"GEMINI_API_KEY": "  "}, post=post)
+    assert post.calls == []
+
+
+@pytest.mark.parametrize("status,body,expect", [
+    (400, err_body(400, "API key not valid. Please pass a valid API key.", "API_KEY_INVALID"), "vigane"),
+    (403, err_body(403, "Generative Language API has not been used"), "ligipääs"),
+    (404, err_body(404, "models/x is not found"), "ei leitud"),
+    (0, b"timed out", "võrguühendus"),
+])
+def test_gemini_errors_are_explained_and_never_leak_the_key(status, body, expect):
+    post = FakePost(*[(status, body.replace(b"API key", KEY.encode() + b" API key"))] * 6)
+    with pytest.raises(relay.ModelError) as e:
+        relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY, "GEMINI_MODEL": "m1"}, post=post, sleep=lambda s: None)
+    assert expect in str(e.value) and KEY not in str(e.value)
+
+
+def test_gemini_quota_retries_with_backoff_then_explains():
+    slept = []
+    post = FakePost(*[(429, err_body(429, "Resource has been exhausted"))] * 3)
+    with pytest.raises(relay.ModelError, match="kvoot"):
+        relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY}, post=post, sleep=slept.append)
+    assert len(post.calls) == 3 and slept == [10, 40]          # no fallback to another model on quota
+
+
+def test_gemini_transient_error_then_success():
+    post = FakePost((503, err_body(503, "overloaded")), (200, ok_body("ok")))
+    assert relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY}, post=post, sleep=lambda s: None) == "ok"
+
+
+def test_gemini_missing_default_model_falls_back_once():
+    post = FakePost((404, err_body(404, "not found")), (200, ok_body("ok")))
+    assert relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY}, post=post, sleep=lambda s: None) == "ok"
+    assert "gemini-2.5-flash" in post.calls[1][0]
+
+
+@pytest.mark.parametrize("raw", [json.dumps({"candidates": [{"finishReason": "SAFETY"}]}).encode(),
+                                 json.dumps({"promptFeedback": {"blockReason": "OTHER"}}).encode()])
+def test_gemini_empty_or_blocked_answer_is_an_error(raw):
+    with pytest.raises(relay.ModelError, match="SAFETY|OTHER"):
+        relay.call_gemini("i", "c", {"GEMINI_API_KEY": KEY}, post=FakePost((200, raw)))
+
+
+def test_think_turns_a_model_failure_into_a_visible_owner_note(tmp_path, monkeypatch):
+    monkeypatch.setattr(relay, "fetch_thread", lambda repo, n: ("thread", [], False))
+    monkeypatch.setattr(relay, "repo_overview", lambda: "files")
+    answer = tmp_path / "answer.txt"
+    run = {"agent": "gemini", "task": "audit", "note": "", "number": 60, "hop": 1, "actor": "o", "key": "k"}
+
+    def broken(i, c, env):
+        raise relay.ModelError("mudeli kvoot on täis")
+    env = {"AXAR_RUN": json.dumps(run), "GITHUB_REPOSITORY": "o/r", "AXAR_ANSWER_PATH": str(answer)}
+    assert relay.step_think(env, broken) == 0
+    text = answer.read_text()
+    assert "gemini ei vastanud" in text and "kvoot" in text
+    assert relay.next_dispatch(relay.Run(**run), text, 6) == {"label": "needs-owner"}   # never chains to an agent
+
+
+def test_gemini_workflow_installs_no_cli():
+    text = (ROOT / ".github/workflows/gemini.yml").read_text()
+    assert "npm install" not in text and "gemini-cli" not in text
