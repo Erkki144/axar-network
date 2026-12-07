@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="et">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AXAR PEOPLE | Lepingud · demo</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fb;color:#152239;font:16px/1.5 system-ui,sans-serif}main{max-width:900px;margin:auto;padding:28px 20px}header{margin-bottom:20px}h1{font-size:clamp(28px,6vw,42px);margin:2px 0}h2{font-size:19px;margin-top:0}p{margin:.5em 0}small,.muted{color:#4d5e75}aside{padding:10px 14px;background:#fff0cd;color:#533105;border-radius:10px;margin-bottom:16px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}section{border:1px solid #dfe5ef;background:white;border-radius:14px;padding:18px;margin-bottom:14px}label{display:block;margin:10px 0}select,button{display:block;font:inherit;width:100%;margin-top:5px;border-radius:8px;padding:8px 10px}select{border:1px solid #697b90;background:white;color:#152239}button{border:0;background:#154a79;color:white;cursor:pointer}button:disabled{background:#e2e8f0;color:#526174;cursor:default}#preview{white-space:pre-line}#badge{display:inline-block;background:#e6f0fa;padding:3px 12px;border-radius:20px;font-weight:650}a{color:#154a79}@media(max-width:620px){.grid{grid-template-columns:1fr}}
+</style>
+<main>
+<header><small>AXAR OFFICE / PERSONAL</small><h1>Töölepingud</h1><p class="muted">Koosta → lukusta → kontrolli allkirju → arhiveeri</p></header>
+<aside><strong>Prototüüp.</strong> Ainult väljamõeldud andmed. Ei kogu dokumente, ei anna digiallkirja ega kirjuta päris arhiivi. Näidisseis kaob lehe värskendamisel.</aside>
+<div class="grid">
+<section><h2>1. Koosta näidisleping</h2>
+<form id="builder">
+<label>Mall <select name="template"><option value="Tööleping · v1">Tähtajatu tööleping · v1</option><option value="Töölepingu lisa · v1">Töölepingu lisa · v1</option></select></label>
+<label>Tööandja <select name="employer"><option>Näidispark OÜ</option><option>Näidisköök OÜ</option></select></label>
+<label>Töötaja <select name="employee"><option>Näidistöötaja A</option><option>Näidistöötaja B</option></select></label>
+<label>Roll <select name="job"><option>Teenindaja</option><option>Köögitöötaja</option></select></label>
+<button id="freeze">Lukusta näidisversioon</button>
+</form>
+</section>
+<section><h2>Lepingu eelvaade</h2><p id="badge" role="status">Mustand</p><p id="preview"></p><p class="muted">Väljavõte, mitte kasutusvalmis tööleping.</p></section>
+</div>
+<section><h2>2. Allkirjade kontroll ja digihoidla</h2>
+<p>Esimeses pärisversioonis laadib personal lukustatud faili alla, mõlemad pooled allkirjastavad DigiDocis ja personal toob originaalkonteineri tagasi. Allkirjade ning sisu kontroll toimub enne arhiivi.</p>
+<label>Vali kontrolli näidis <select id="fixture"><option value="one">Teine allkiri puudub</option><option value="changed">Fail erineb lukustatud versioonist</option><option value="wrong">Vale allkirjastaja</option><option value="ok">Mõlemad allkirjad ja sisu klapivad</option></select></label>
+<button id="check" disabled>Proovi näidiskontrolli</button>
+<p id="result" aria-live="polite">Esmalt lukusta näidisversioon.</p>
+<p id="archive" hidden><strong>Digihoidla näidis:</strong> originaalkonteiner, dokumendi versioon, allkirjakontrolli tõend ja ligipääsude ajalugu. Arhiivikoopiat ei loodud: see on vaate prototüüp.</p>
+</section></main>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const form=byId('builder'), badge=byId('badge'), check=byId('check');
+let frozen, archived=false;
+function draft(){
+  const data=new FormData(form);
+  return Object.fromEntries(data);
+}
+function show(doc){
+  byId('preview').textContent=[doc.template,doc.employer+' × '+doc.employee,'Roll: '+doc.job,'Näidisjõustumine: 01.02.2027'].join('\n');
+}
+form.addEventListener('change',()=>{if(!frozen) show(draft());});
+form.addEventListener('submit',event=>{
+  event.preventDefault();
+  if(frozen) return;
+  frozen=Object.freeze(draft());
+  show(frozen);
+  for(const control of form.elements) control.disabled=true;
+  badge.textContent='Versioon lukustatud';
+  byId('result').textContent='Vali näidis, et proovida kontrolli.';
+  check.disabled=false;
+});
+const errors={one:'Puudub teise poole allkiri.',changed:'Fail ei vasta lukustatud versioonile.',wrong:'Allkirjastaja ei vasta kinnitatud osapoolele.'};
+check.addEventListener('click',()=>{
+  if(!frozen || archived) return;
+  const fixture=byId('fixture');
+  if(fixture.value!=='ok'){
+    badge.textContent='Vajab parandamist';
+    byId('result').textContent=(errors[fixture.value]||'Kontrolli tulemus ebaselge.')+' Näidis arhiivi ei lähe.';
+    return;
+  }
+  archived=true;
+  badge.textContent='Arhiveeritav · näidis';
+  byId('result').textContent='Näidiskontroll läbitud; päris allkirju ei kontrollitud.';
+  byId('archive').hidden=false;
+  check.disabled=true;
+  fixture.disabled=true;
+});
+show(draft());
+</script>
+</html>
