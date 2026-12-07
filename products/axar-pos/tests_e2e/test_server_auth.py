@@ -120,7 +120,7 @@ def test_provisioned_register_is_read_only_and_not_from_localstorage(till, auth_
     fixed = till.locator("#register-fixed-label")
     expect(fixed).to_be_visible()
     expect(fixed).to_contain_text("Kassa")
-    initial_label = fixed.inner_text()
+    initial_label = fixed.text_content()
     till.evaluate("localStorage.setItem('axar.one.register', '999999')")
     till.reload()
     expect(till.locator("#register-select")).to_have_count(0)

@@ -133,3 +133,37 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .inv-line input.invalid,.inv-line select.invalid{border-color:#b42318;box-shadow:0 0 0 2px #fdecec}
 .sales-table .sale-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .sales-table .refund-later{font-size:11px;color:#6d7f7b;max-width:180px;line-height:1.3}
+
+/* Simulation 07.12 (ergonomics): on a phone the day's sales are cards, nothing is cut off. */
+@media (max-width: 640px) {
+  .sales-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .sales-table, .sales-table tbody { display: block; }
+  .sales-table tr { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center;
+    padding: 10px 0; border-bottom: 1px solid #e8efec; }
+  .sales-table td { border: 0; padding: 2px 0; }
+  .sales-table td:nth-child(1) { font-weight: 700; }
+  .sales-table td:nth-child(3) { display: none; }            /* register: the till shows its own register */
+  .sales-table td:nth-child(5) { grid-column: 3; grid-row: 1; font-weight: 700; }
+  .sales-table td:nth-child(2) { grid-column: 2; grid-row: 1; color: #4a5a60; }
+  .sales-table td:nth-child(4) { grid-column: 1 / 3; grid-row: 2; color: #4a5a60; }
+  .sales-table td:nth-child(6) { grid-column: 1 / 4; grid-row: 3; }
+  .sales-table .refund-later { max-width: none; }
+}
+.nav-item small { font-size: 12px; }
+.search-wrap input{height:100%}
+/* Owner 07.12: drawer actions in the top row (chip opens "Kassa ja vahetus"); no slogans. */
+.top-right .drawer-status{min-height:0;display:flex;align-items:center}
+.drawer-chip{min-height:44px;border-radius:12px;border:1px solid #b8d7ca;background:#f3faf5;color:#205f56;font-weight:800;font-size:13px;padding:0 14px;white-space:nowrap}
+.drawer-chip.closed{background:#185c55;color:#fff;border-color:#185c55}
+.drawer-chip strong{font-variant-numeric:tabular-nums}
+.drawer-figure{display:flex;justify-content:space-between;align-items:baseline;margin:16px 0;padding:14px 16px;border-radius:12px;background:#f2f7f4}
+.drawer-figure strong{font-size:24px;font-variant-numeric:tabular-nums;color:#185b54}
+.drawer-actions{display:grid;gap:10px}
+.drawer-actions .secondary-btn{margin-top:0}
+.workspace-body{padding-top:24px}
+.register-fixed-label strong,.register-fixed-label small{display:block}
+@media (max-width:640px){
+  .drawer-chip .chip-label,.drawer-chip .chip-caret{display:none}
+  .drawer-chip{padding:0 12px}
+  .workspace-body{padding-top:18px}
+}

@@ -419,40 +419,48 @@ function renderDrawerStatus() {
   $('register-name').textContent = reg ? reg.name : 'Kassa puudub';
   $('location-name').textContent = reg ? reg.location.name : 'AXAR ONE';
   if (!reg) return;
+  // Owner 07.12: drawer actions live in the top row and open as a dialog; the
+  // order panel on the right is only for the order.
   if (!S.drawer) {
-    box.append(el('span', null, 'Kassa on suletud.'));
-    const b = el('button', 'secondary-btn', 'Ava kassa'); b.type = 'button'; b.id = 'open-drawer';
+    box.append(el('span', 'sr-only', 'Kassa on suletud.'));
+    const b = el('button', 'drawer-chip closed', 'Ava kassa'); b.type = 'button'; b.id = 'open-drawer';
     b.addEventListener('click', openDrawerDialog);
     box.append(b);
   } else {
-    const d = S.drawer;
-    box.append(el('span', null, 'Vahetus #' + d.id + ' avatud · ' + d.sale_count + ' müüki · oodatav sularaha ' + formatEuro(d.expected_cents)));
-    const cashIn = el('button', 'secondary-btn', 'Sularaha sisse'); cashIn.type = 'button'; cashIn.id = 'cash-in';
-    cashIn.addEventListener('click', () => openCashMovementDialog('in'));
-    const cashOut = el('button', 'secondary-btn', 'Sularaha välja'); cashOut.type = 'button'; cashOut.id = 'cash-out';
-    cashOut.addEventListener('click', () => openCashMovementDialog('out'));
-    box.append(cashIn, cashOut);
+    const b = el('button', 'drawer-chip'); b.type = 'button'; b.id = 'drawer-menu';
+    b.setAttribute('aria-haspopup', 'dialog');
+    b.setAttribute('aria-label', `Kassa avatud, sularaha kassas ${formatEuro(S.drawer.expected_cents)}. Ava kassa tegevused`);
+    b.append(el('span', 'chip-label', 'Kassa avatud · '), el('strong', null, formatEuro(S.drawer.expected_cents)), el('span', 'chip-caret', ' ▾'));
+    b.addEventListener('click', openDrawerMenu);
+    box.append(b);
   }
 }
 
+/** Kassa ja vahetus: cash in, cash out and closing the shift, in one place. */
+function openDrawerMenu() {
+  if (!S.drawer) return;
+  openModal((c) => {
+    const d = S.drawer;
+    const title = el('h2', null, 'Kassa ja vahetus'); title.id = 'dialog-title';
+    const reg = register();
+    c.append(title, el('p', 'muted', `${reg ? `${reg.location.name} · ${reg.name} · ` : ''}vahetus #${d.id} avatud · ${d.sale_count} müüki`));
+    const fig = el('div', 'drawer-figure'); fig.append(el('span', null, 'Sularaha kassas (oodatav)'), el('strong', null, formatEuro(d.expected_cents)));
+    const acts = el('div', 'drawer-actions');
+    const btn = (id, text, cls, fn) => { const b = el('button', cls, text); b.type = 'button'; b.id = id; b.addEventListener('click', fn); acts.append(b); };
+    btn('cash-in', 'Sularaha sisse', 'secondary-btn', () => openCashMovementDialog('in'));
+    btn('cash-out', 'Sularaha välja / seifi', 'secondary-btn', () => openCashMovementDialog('out'));
+    btn('menu-close-drawer', 'Sulge vahetus ja loe raha', 'primary-btn', closeDrawerDialog);
+    c.append(fig, acts);
+  });
+}
+
 function renderRegisterSelect() {
-  const isTill = AUTH.mode === 'server';
+  // #81 + owner 07.12: the till belongs to a place. Location and register are
+  // shown, never chosen here: the enrolled device fixes them (demo: the
+  // ?kassa=CODE start parameter, for testing only).
   const reg = S.registers.find((r) => r.id === S.registerId);
-  const fixed = $('register-fixed-label');
-  fixed.hidden = !isTill;
-  fixed.textContent = (reg?.location.name || 'Asukoht') + ' · ' + (reg?.name || 'Kassa määramata');
-  // #81: the provisioned device fixes the register. A real till has no
-  // register picker in the DOM at all; only the demo keeps a testing switch.
-  const sel = $('register-select');
-  if (isTill) { sel?.remove(); return; }
-  if (!sel) return;
-  sel.replaceChildren();
-  for (const r of S.registers) {
-    const o = el('option', null, `${r.location.name} · ${r.name}`);
-    o.value = String(r.id);
-    sel.append(o);
-  }
-  sel.value = String(S.registerId);
+  $('location-name').textContent = reg ? reg.location.name : 'AXAR ONE';
+  $('register-name').textContent = reg ? reg.name : 'Kassa määramata';
 }
 
 function activateMode(next) {
@@ -463,16 +471,6 @@ function activateMode(next) {
     b.classList.toggle('active', on);
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
-  const copy = {
-    express: ['MÜÜGI TÖÖLAUD', ['Kiire teenindus.', 'Vähem samme.'], 'Tooted ja hinnad tulevad AXAR POS serverist.', 'Hinnad, käibemaks ja tagastusraha tulevad serverist.'],
-    tables: ['RESTORANI TÖÖLAUD', ['Laudade teenindus.', 'Üks selge voog.'], 'Lauaarved on serveris – kõik seadmed näevad sama arvet.', 'Arve tasumine teeb müügi ja sulgeb arve ühe serveritehinguna.'],
-    kitchen: ['KÖÖGI TÖÖLAUD', ['Kõik tellimused.', 'Õiges järjekorras.'], 'Köögipiletid tulevad serverist ja uuenevad iseenesest.', 'Uued piletid on vanimast uuemani.'],
-    manager: ['JUHI TÖÖLAUD', ['Päeva ülevaade.', 'Päris andmetest.'], 'Aruanne, müügid ja tagastused tulevad serverist.', 'Tagastus kasutab DEMO juhi rolli, mitte päris autentimist.'],
-  }[next];
-  $('section-eyebrow').textContent = copy[0];
-  const h = $('section-title'); h.replaceChildren(document.createTextNode(copy[1][0]), el('br'), el('em', null, copy[1][1]));
-  $('section-subtitle').textContent = copy[2];
-  $('hint-message').textContent = copy[3];
   startPolling();
   if (next === 'kitchen') renderKitchen();
   else if (next === 'manager') renderManager();
@@ -2115,11 +2113,6 @@ function renderIdentity() {
   $('mode-pill').textContent = AUTH.mode === 'demo' ? '● DEMO' : `● ${(me?.roles || []).map((r) => ROLE_ET[r] || r).join(', ')}`;
   $('lock-top').hidden = AUTH.mode !== 'server';
   $('lock-button').hidden = AUTH.mode !== 'server';
-  // No register picker is ever presented to a real cashier, including
-  // a misconfigured or unbound till that cannot open the sales workspace.
-  const till = AUTH.mode === 'server';
-  if (till) $('register-select')?.remove();
-  $('register-fixed-label').hidden = !till;
 }
 
 async function afterLogin() {
@@ -2130,17 +2123,6 @@ async function afterLogin() {
 }
 
 // ------------------------------------------------------------------------ boot
-
-async function selectRegister(id) {
-  if (AUTH.mode === 'server' || !$('register-select')) return; // a real till never switches register
-  if (paymentLocked()) { $('register-select').value = String(S.registerId); announce('Pooleli makse: lõpeta see enne kassa vahetamist.'); return; }
-  S.registerId = id;
-  try { localStorage.setItem(LS_REGISTER, String(id)); } catch { /* ignore */ }
-  S.quote = null; S.quoteSig = '';
-  await loadProducts();
-  await refreshDrawer();
-  activateMode(S.mode);
-}
 
 /** The outlet's sellable products at its approved prices (P1-1a). Re-read on
  * register change and when the office publishes a price or product change. */
@@ -2204,7 +2186,6 @@ function startOfflineBanner() {
 async function boot() {
   try {
     AUTH.mode = (await api('/api/v1/auth/config')).data.mode;
-    if (AUTH.mode === 'server') $('register-select')?.remove(); // #81: never present on a real till, not even before login
   } catch (e) {
     $('view-root').replaceChildren(stateBox('error', `Serveriga ei saanud ühendust: ${e.message}`));
     const retry = el('button', 'primary-btn', 'Proovi uuesti'); retry.type = 'button'; retry.addEventListener('click', boot);
@@ -2251,6 +2232,9 @@ async function loadWorkspace() {
     }
     S.registerId = bound; // ONLY the server-authenticated device controls the till.
   } else {
+    const code = new URLSearchParams(location.search).get('kassa');
+    const byCode = code && S.registers.find((r) => r.code === code);
+    if (byCode) { saved = byCode.id; try { localStorage.setItem(LS_REGISTER, String(saved)); } catch { /* ignore */ } }
     S.registerId = S.registers.some((r) => r.id === saved) ? saved : S.registers[0].id;
   }
   await loadProducts();
@@ -2265,7 +2249,6 @@ async function loadWorkspace() {
 }
 
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => activateMode(b.dataset.mode)));
-$('register-select').addEventListener('change', (e) => selectRegister(Number(e.target.value)));
 // Tables: one-shot cash stays the quick path; a partially paid bill (or a
 // pending tender) always continues in the split-payment dialog.
 const startPayment = () => (S.mode === 'tables' && (S.order?.status === 'partially_paid' || S.bill?.state === 'unconfirmed')

@@ -6,9 +6,11 @@ def test_cash_in_out_buttons_update_only_physical_cash(phone, server):
     phone.click("#open-drawer")
     phone.fill("#float-input", "100,00")
     phone.click("#confirm-open-drawer")
-    expect(phone.locator("#cash-in")).to_be_visible()
+    expect(phone.locator("#cash-in")).to_have_count(0)        # the order panel is only for the order
+    phone.click("#drawer-menu")                                  # top row: Kassa ja vahetus
+    expect(phone.locator("#dialog-title")).to_have_text("Kassa ja vahetus")
     expect(phone.locator("#cash-out")).to_be_visible()
-
+    expect(phone.locator("#menu-close-drawer")).to_be_visible()
     phone.click("#cash-in")
     phone.fill("#cash-move-amount", "20,00")
     phone.fill("#cash-move-reason", "Vahetusraha täiendamine")
@@ -18,7 +20,7 @@ def test_cash_in_out_buttons_update_only_physical_cash(phone, server):
     phone.get_by_role("button", name="Valmis").click()
     expect(phone.locator("#drawer-status")).to_contain_text("120,00 €")
 
-    phone.click("#cash-out")
+    phone.click("#drawer-menu"); phone.click("#cash-out")
     phone.fill("#cash-move-amount", "40,00")
     phone.fill("#cash-move-reason", "Seifi üleandmine")
     phone.click("#confirm-cash-movement")
@@ -49,7 +51,7 @@ def test_unknown_cash_out_reply_retries_same_command(phone, server):
             route.continue_()
 
     phone.route("**/api/v1/drawer/*/movements", drop_once)
-    phone.click("#cash-out")
+    phone.click("#drawer-menu"); phone.click("#cash-out")
     phone.fill("#cash-move-amount", "20,00")
     phone.fill("#cash-move-reason", "Seifi üleandmine")
     phone.click("#confirm-cash-movement")
@@ -69,7 +71,7 @@ def test_a_closed_shift_and_its_cash_movements_are_viewable_in_office_after_relo
     phone.click("#open-drawer")
     phone.fill("#float-input", "50,00")
     phone.click("#confirm-open-drawer")
-    phone.click("#cash-in")
+    phone.click("#drawer-menu"); phone.click("#cash-in")
     phone.fill("#cash-move-amount", "10,00")
     phone.fill("#cash-move-reason", "Vahetusraha")
     phone.click("#confirm-cash-movement")
@@ -77,7 +79,7 @@ def test_a_closed_shift_and_its_cash_movements_are_viewable_in_office_after_relo
     add(phone, "Kohv", 2)
     pay(phone, "5,00")
     phone.click("#next-customer")
-    phone.click("#cash-out")
+    phone.click("#drawer-menu"); phone.click("#cash-out")
     phone.fill("#cash-move-amount", "20,00")
     phone.fill("#cash-move-reason", "Seifi")
     phone.click("#confirm-cash-movement")

@@ -105,7 +105,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
       st.q = q.value.trim();
       try {
         const { data } = await call(`/api/v1/catalog/products?include_inactive=true${st.q ? `&q=${encodeURIComponent(st.q)}` : ''}`);
-        const ul = el('ul', 'trace-list');
+        const ul = el('ul', 'trace-list cat-list');
         for (const p of data) {
           const li = el('li');
           li.append(button(`${p.sku} · ${p.name}${p.active ? '' : ' (mitteaktiivne)'}`, 'link-btn cat-open', null, () => openProduct(body, p.id)));
@@ -274,6 +274,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
       const tr = el('tr'); tr.dataset.outlet = String(o.id);
       const s = select(null, [['', 'Põhihinnad'], ...st.lists.map((l) => [String(l.id), l.name])], o.price_list_id ? String(o.price_list_id) : '');
       s.className = 'outlet-list';
+      s.setAttribute('aria-label', `${o.name}: hinnakiri`);
       s.addEventListener('change', async () => {
         try {
           await call(`/api/v1/pricing/outlets/${o.id}`, { method: 'PUT', body: { price_list_id: s.value ? Number(s.value) : null } });

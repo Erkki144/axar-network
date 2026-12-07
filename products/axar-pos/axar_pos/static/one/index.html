@@ -25,24 +25,14 @@
     </aside>
     <main class="main" id="main-area">
       <header class="topbar">
-        <div class="location-heading"><div class="location-dot" aria-hidden="true"></div><div><strong id="location-name">AXAR ONE</strong><small id="register-name">Laadin kassasid…</small></div></div>
-        <div class="top-right"><span class="demo-pill" id="mode-pill">● DEMO</span><button type="button" id="lock-top" class="lock-top" hidden aria-label="Lukusta kassa">🔒</button><span class="status-pill" id="net-status" role="status">◌ Ühendan…</span><span class="date" id="local-clock"></span></div>
+        <div class="location-heading"><div class="location-dot" aria-hidden="true"></div><div id="register-fixed-label" class="register-fixed-label" aria-live="polite"><strong id="location-name">AXAR ONE</strong><small id="register-name">Laadin kassat…</small></div></div>
+        <div class="top-right"><div id="drawer-status" class="drawer-status" role="status"></div><span class="demo-pill" id="mode-pill">● DEMO</span><button type="button" id="lock-top" class="lock-top" hidden aria-label="Lukusta kassa">🔒</button><span class="status-pill" id="net-status" role="status">◌ Ühendan…</span><span class="date" id="local-clock"></span></div>
       </header>
       <div id="offline-banner" class="offline-banner" role="alert" hidden></div>
-      <section class="headline">
-        <div><p class="eyebrow" id="section-eyebrow">MÜÜGI TÖÖLAUD</p><h1 id="section-title">Kiire teenindus.<br><em>Vähem samme.</em></h1><p class="subtitle" id="section-subtitle">Tooted, tellimused ja maksmine ühes vaates.</p></div>
-        <div class="note-card"><span class="spark" aria-hidden="true">✳</span><span>Teadmiseks<small id="hint-message">Hinnad, käibemaks ja tagastusraha tulevad serverist.</small></span></div>
-      </section>
       <div class="workspace-body" id="view-root"></div>
       <footer class="safe-note"><span aria-hidden="true">⊘</span> Kõik andmed tulevad AXAR POS serverist. Simuleeritud maksed – päris kaardi- ega pangamakseid ei töödelda.</footer>
     </main>
     <aside class="checkout" id="checkout-panel" aria-label="Ostukorv">
-      <div class="register-bar">
-        <label for="register-select" class="section-label">Kassa</label>
-        <select id="register-select" aria-label="Vali kassa (ainult demorežiimis)"></select>
-        <strong id="register-fixed-label" class="register-fixed-label" aria-live="polite" hidden></strong>
-        <div id="drawer-status" class="drawer-status" role="status"></div>
-      </div>
       <div class="checkout-heading"><div><p class="eyebrow">AKTIIVNE TELLIMUS</p><h2 id="basket-title">Kassamüük</h2></div><span class="basket-count" id="basket-count">0</span></div>
       <div class="basket-items" id="basket-items"></div>
       <div class="basket-footer">
