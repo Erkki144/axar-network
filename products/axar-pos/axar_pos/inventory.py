@@ -237,10 +237,9 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         if ln.qty_micro <= 0 or ln.net_cents < 0 or not 0 <= ln.vat_rate_bp <= 10000:
             raise InvalidInventory("invalid line quantity, amount or VAT rate")
     if matches_document_id is not None:
-        base = s.scalar(select(SupplierDocument).where(SupplierDocument.id == matches_document_id,
-                                                       SupplierDocument.tenant_id == tenant_id))
-        if base is None or base.doc_type != "delivery_note" or base.supplier_id != supplier_id:
-            raise InvalidInventory("an invoice can only match a delivery note of the same supplier")
+        if doc_type != "invoice":
+            raise InvalidInventory("only an invoice can match a delivery note")
+        _linked_receipt(s, tenant_id, matches_document_id, supplier_id=supplier_id, warehouse_id=warehouse_id)
         if s.scalar(select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
                                                       SupplierDocument.matches_document_id == matches_document_id)):
             raise DuplicateDocument("this delivery note already has an invoice")
@@ -280,12 +279,29 @@ def _line_costs(doc: SupplierDocument) -> list[int]:
     return [b + f for b, f in zip(base, shares)]
 
 
+def _linked_receipt(s: Session, tenant_id: str, document_id: str, *, supplier_id: int,
+                    warehouse_id: int) -> SupplierDocument:
+    note = s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id,
+                                                   SupplierDocument.tenant_id == tenant_id))
+    if note is None or note.doc_type != "delivery_note" or note.supplier_id != supplier_id:
+        raise InvalidInventory("an invoice can only match a delivery note of the same supplier")
+    if note.warehouse_id != warehouse_id:
+        raise InvalidInventory("the invoice and delivery note must refer to the same warehouse")
+    return note
+
+
 def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, now: datetime) -> SupplierDocument:
     """draft -> posted exactly once (compare-and-swap), then stock effects."""
     doc = s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id,
                                                   SupplierDocument.tenant_id == tenant_id))
     if doc is None:
         raise NotFound("document not found")
+    note = None
+    if doc.doc_type == "invoice" and doc.matches_document_id is not None:
+        note = _linked_receipt(s, tenant_id, doc.matches_document_id, supplier_id=doc.supplier_id,
+                               warehouse_id=doc.warehouse_id)
+        if note.status != "posted":
+            raise InvalidInventory("post the delivery note first")
     res = s.execute(update(SupplierDocument).where(SupplierDocument.id == document_id, SupplierDocument.status == "draft")
                     .values(status="posted", posted_by=actor, posted_at=now)
                     .execution_options(synchronize_session=False))
@@ -297,27 +313,24 @@ def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, n
     # Invoice-based flow (owner decision): an invoice WITHOUT a delivery note is
     # the receipt itself. A delivery note is optional; when an invoice matches
     # a posted delivery note, only the price difference is posted.
-    if doc.doc_type == "delivery_note" or doc.matches_document_id is None:
+    if note is None:
         bals = _lock_balances(s, tenant_id, [(ln.item_id, doc.warehouse_id) for ln in doc.lines])
         for ln, cost in zip(doc.lines, costs):
             _move(s, bals[(ln.item_id, doc.warehouse_id)], kind="receipt", qty=ln.qty_micro, value=cost,
                   ref_type="supplier_document", ref_id=doc.id, ref_line=ln.line_no, bdate=bdate, now=now)
     else:
-        _post_invoice(s, tenant_id, doc, costs, bdate, now)
+        _post_invoice(s, tenant_id, doc, note, costs, bdate, now)
     _stock_changed(s, tenant_id, doc.warehouse_id, [ln.item_id for ln in doc.lines], "supplier_document", doc.id, now)
     s.commit()
     return s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id)
                     .execution_options(populate_existing=True))
 
 
-def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list[int], bdate: date,
-                  now: datetime) -> None:
+def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, note: SupplierDocument,
+                  costs: list[int], bdate: date, now: datetime) -> None:
     """An invoice for an already received delivery note: quantities are NOT
     posted again. The cost difference per item is split by the share of the
     received quantity still on hand (stock) vs already consumed (COGS)."""
-    note = s.scalar(select(SupplierDocument).where(SupplierDocument.id == inv.matches_document_id))
-    if note.status != "posted":
-        raise InvalidInventory("post the delivery note first")
     received = {}
     for ln, cost in zip(note.lines, _line_costs(note)):
         q, c = received.get(ln.item_id, (0, 0))
