@@ -1,0 +1,56 @@
+name: claude
+
+# Claude as a GitHub agent (docs/agents/COLLABORATION.md).
+# Starts only on: `/claude ...` comments by the owner/collaborators, or a HANDOFF dispatch from Gemini.
+# Off until the owner adds CLAUDE_CODE_OAUTH_TOKEN (Claude subscription) or ANTHROPIC_API_KEY (paid API).
+# Claude may push `claude/*` branches and open DRAFT PRs. It never merges or deploys: main is protected and
+# only the owner merges. Kill switch: repo variable AXAR_AGENTS_STOPPED=1.
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      number: { description: "Issue or PR number", required: true }
+      note: { description: "What to do", default: "" }
+      hop: { description: "Relay step (set by agents)", default: "1" }
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  id-token: write
+  actions: write
+
+concurrency:
+  group: claude-${{ github.event.issue.number || inputs.number }}
+  cancel-in-progress: false
+
+jobs:
+  claude:
+    if: >-
+      vars.AXAR_AGENTS_STOPPED != '1' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (startsWith(github.event.comment.body, '/claude') &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+      - name: Credential present?
+        id: key
+        env:
+          HAS_KEY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
+        run: echo "ok=$HAS_KEY" >> "$GITHUB_OUTPUT"
+      - uses: anthropics/claude-code-action@v1      # pin to a commit SHA before merging (security.yml policy)
+        if: steps.key.outputs.ok == 'true'
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          trigger_phrase: "/claude"
+          prompt: ${{ github.event_name == 'workflow_dispatch' && format('Relay step {0} on #{1}. Read AGENTS.md and docs/agents/COLLABORATION.md, then the whole thread of issue/PR #{1} (gh issue view {1} --comments). Task from the previous agent: {2}. Work on a claude/* branch, open or update a DRAFT PR, never merge or deploy. Post one reply on #{1} that starts with the line <!-- axar-agent:claude hop={0} --> and ends with one HANDOFF line as described in docs/agents/COLLABORATION.md.', inputs.hop, inputs.number, inputs.note) || '' }}
+          claude_args: >-
+            --max-turns 60
+            --allowedTools "Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr view:*),Bash(gh pr comment:*),Bash(gh pr create:*),Bash(gh pr diff:*),Bash(git:*),Bash(python3 -m pytest:*),Bash(npm test:*),Edit,Write,Read,Glob,Grep"
