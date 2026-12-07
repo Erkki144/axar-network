@@ -66,7 +66,7 @@ on eraldi ja seal pole võrgutransporti; GitHubi agentide kulu piirab käivitust
 4. **Sildid** (juba loodud): `agent:claude`, `agent:gemini`, `agent:aion`, `needs-owner`, `gemini-review`.
 5. **Luba ja eelarve** (repo *Settings → Secrets and variables → Actions → Variables*) — alles siis hakkab midagi tööle:
    `AXAR_AGENT_GEMINI_ENABLED=1`, `AXAR_AGENT_CLAUDE_ENABLED=1` (kumbki eraldi), `AXAR_AGENTS_DAILY_RUNS=5`
-   (näiteks), `AXAR_AGENTS_LEDGER_ISSUE=<issue number>` (loo tühi issue „AXAR agentide ledger“).
+   (näiteks), `AXAR_AGENTS_LEDGER_ISSUE=109` (issue #109 „AXAR agentide ledger“ on loodud).
 6. Proovi: kirjuta issue #60 alla `/gemini audit` ja oota umbes 2–5 minutit vastust.
 
 ## Mida see ei tee
