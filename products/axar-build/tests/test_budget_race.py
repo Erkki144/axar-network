@@ -12,15 +12,13 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from fastapi.testclient import TestClient
-from sqlalchemy import select
-
 from axar_build import gateway
 from axar_build.api import create_app
 from axar_build.models import Control, ModelCall
-
 from conftest import Api
-from test_gateway import full_env, RECORDED
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from test_gateway import RECORDED, full_env
 
 WORKERS = 8
 
