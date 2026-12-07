@@ -1,0 +1,5 @@
+fastapi==0.165.0
+starlette==1.10.0
+sqlalchemy==2.0.40
+uvicorn==0.34.2
+psycopg[binary]==3.2.3

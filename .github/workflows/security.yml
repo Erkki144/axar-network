@@ -43,3 +43,4 @@ jobs:
           python-version: "3.12"
       - run: pip install bandit==1.9.4
       - run: bandit -r products/axar-pos/axar_pos -x products/axar-pos/axar_pos/migrations --severity-level medium
+      - run: bandit -r products/axar-build/axar_build --severity-level medium

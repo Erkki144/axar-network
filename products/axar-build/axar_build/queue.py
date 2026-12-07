@@ -1,0 +1,321 @@
+"""Durable task queue: commands -> tasks with durable ids, dependencies, leases,
+heartbeats, bounded retries, a kill switch and approvals. Every change is audited.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import adapters
+from .models import (TERMINAL, Approval, Attachment, AuditEvent, Command, Control, Heartbeat, Task,
+                     TaskDependency)
+from .redact import redact
+
+MAX_ATTACHMENT = 1_000_000
+MAX_ATTACHMENTS = 5
+LEASE = timedelta(minutes=10)
+HEARTBEAT_ALIVE = timedelta(seconds=90)
+GATES = ("merge", "deploy", "paid_model")
+
+
+class BuildError(Exception):
+    status = 400
+    code = "invalid"
+
+    def __init__(self, msg: str, code: str | None = None, status: int | None = None):
+        super().__init__(msg)
+        self.code = code or self.code
+        self.status = status or self.status
+
+
+class Conflict(BuildError):
+    status, code = 409, "conflict"
+
+
+class NotFound(BuildError):
+    status, code = 404, "not_found"
+
+
+class Stopped(BuildError):
+    status, code = 423, "stopped"
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def audit(s: Session, now: datetime, actor: str, action: str, key: str | None = None, **detail) -> None:
+    s.add(AuditEvent(at=now, actor=actor, action=action, task_key=key, detail=detail))
+
+
+def control(s: Session) -> Control:
+    c = s.get(Control, 1)
+    if c is None:
+        c = Control(id=1, stopped=False, stop_reason="", budget_cents=0, spent_cents=0)
+        s.add(c)
+        s.flush()
+    return c
+
+
+def task_by_key(s: Session, key: str) -> Task:
+    t = s.scalar(select(Task).where(Task.key == key))
+    if t is None:
+        raise NotFound(f"task {key} not found")
+    return t
+
+
+# ---------------------------------------------------------------- commands
+
+
+@dataclass
+class AttachmentIn:
+    name: str
+    content_type: str
+    data: bytes
+
+
+def _hash(*parts) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def submit_command(s: Session, mapper, *, now: datetime, author: str, project: str, text: str,
+                   idempotency_key: str, attachments: list[AttachmentIn] = (), depends_on: list[str] = (),
+                   source: str = "text") -> tuple[Task, bool]:
+    """Store a command and create its task. Same key + same body returns the same task."""
+    if not text.strip():
+        raise BuildError("command text is empty", "empty")
+    if len(attachments) > MAX_ATTACHMENTS:
+        raise BuildError(f"at most {MAX_ATTACHMENTS} attachments", "too_many_attachments")
+    for a in attachments:
+        if len(a.data) > MAX_ATTACHMENT:
+            raise BuildError(f"{a.name}: attachment over {MAX_ATTACHMENT} bytes", "attachment_too_large")
+    req = _hash(author, project, text, source, sorted(depends_on),
+                [(a.name, hashlib.sha256(a.data).hexdigest()) for a in attachments])
+    prior = s.scalar(select(Command).where(Command.idempotency_key == idempotency_key))
+    if prior is not None:
+        if prior.request_hash != req:
+            raise Conflict("idempotency key reused with a different command", "idempotency_conflict")
+        return s.scalar(select(Task).where(Task.command_id == prior.id)), False
+
+    clean, n = redact(text)
+    cmd = Command(idempotency_key=idempotency_key, request_hash=req, author=author, project=project,
+                  text=clean, redactions=n, source=source, created_at=now)
+    s.add(cmd)
+    s.flush()
+    for a in attachments:
+        s.add(Attachment(command_id=cmd.id, name=a.name[:200], content_type=a.content_type[:100],
+                         size=len(a.data), sha256=hashlib.sha256(a.data).hexdigest(), data=a.data))
+    seq = (s.scalar(select(func.max(Task.id))) or 0) + 1
+    title = clean.strip().splitlines()[0][:120]
+    t = Task(key=f"AXB-{seq:04d}", command_id=cmd.id, project=project, title=title, state="READY",
+             created_at=now, updated_at=now)
+    s.add(t)
+    s.flush()
+    for k in depends_on:
+        add_dependency(s, now, author, t.key, k, _audit=False)
+    audit(s, now, author, "command.received", t.key, redactions=n, attachments=len(attachments),
+          depends_on=list(depends_on), source=source)
+    if n:
+        audit(s, now, "system", "secret.redacted", t.key, count=n)
+    _map_issue(s, mapper, now, t, clean)
+    return t, True
+
+
+def _map_issue(s: Session, mapper, now: datetime, t: Task, text: str) -> None:
+    body = (f"AXAR BUILD task **{t.key}** (project `{t.project}`)\n\n{text}\n\n"
+            "_Created by the AXAR BUILD command inbox. No merge, deploy or real payment without the "
+            "owner's separate approval._")
+    try:
+        number = mapper.create_issue(f"[{t.key}] {t.title}", body, ["axar-build"])
+    except Exception as e:                      # noqa: BLE001 - recorded, task stays usable
+        audit(s, now, "system", "github.failed", t.key, mode=mapper.mode, error=redact(str(e))[0][:300])
+        return
+    t.github_issue, t.github_mode = number, mapper.mode
+    audit(s, now, "system", "github.mapped", t.key, mode=mapper.mode, issue=number)
+
+
+def add_dependency(s: Session, now: datetime, actor: str, key: str, depends_on: str, _audit=True) -> None:
+    t, d = task_by_key(s, key), task_by_key(s, depends_on)
+    if t.id == d.id:
+        raise BuildError("a task cannot depend on itself", "dependency_cycle")
+    # cycle check: d must not (transitively) depend on t
+    seen, stack = set(), [d.id]
+    while stack:
+        cur = stack.pop()
+        if cur == t.id:
+            raise BuildError(f"{depends_on} already depends on {key}", "dependency_cycle")
+        if cur in seen:
+            continue
+        seen.add(cur)
+        stack += list(s.scalars(select(TaskDependency.depends_on_id).where(TaskDependency.task_id == cur)))
+    if s.scalar(select(TaskDependency.id).where(TaskDependency.task_id == t.id,
+                                                TaskDependency.depends_on_id == d.id)) is None:
+        s.add(TaskDependency(task_id=t.id, depends_on_id=d.id))
+        if _audit:
+            audit(s, now, actor, "task.dependency_added", key, depends_on=depends_on)
+
+
+def blocked_by(s: Session, t: Task) -> list[str]:
+    rows = s.execute(select(Task.key, Task.state).join(TaskDependency, TaskDependency.depends_on_id == Task.id)
+                     .where(TaskDependency.task_id == t.id)).all()
+    return [k for k, st in rows if st != "DONE"]
+
+
+# ------------------------------------------------------------------- leases
+
+
+def _expire(s: Session, now: datetime) -> None:
+    for t in s.scalars(select(Task).where(Task.state == "IMPLEMENTING")):
+        if t.lease_until and _aware(t.lease_until) < now:
+            owner = t.lease_owner
+            t.lease_owner, t.lease_until, t.updated_at = None, None, now
+            t.state = "FAILED" if t.attempts >= t.max_attempts else "READY"
+            audit(s, now, "system", "lease.expired", t.key, worker=owner, attempts=t.attempts, state=t.state)
+
+
+def lease_next(s: Session, now: datetime, worker_id: str, ttl: timedelta = LEASE) -> Task | None:
+    c = control(s)
+    if c.stopped:
+        raise Stopped(f"kill switch is on: {c.stop_reason}")
+    _expire(s, now)
+    # PostgreSQL: rows another worker is leasing right now are skipped, not waited for;
+    # the version column still refuses a double lease if two sessions race anyway.
+    for tid in s.scalars(select(Task.id).where(Task.state == "READY").order_by(Task.id)).all():
+        t = s.get(Task, tid)
+        if blocked_by(s, t):
+            continue
+        t = s.scalar(select(Task).where(Task.id == tid, Task.state == "READY")
+                     .with_for_update(skip_locked=True).execution_options(populate_existing=True))
+        if t is None:
+            continue
+        t.state, t.lease_owner, t.lease_until = "IMPLEMENTING", worker_id, now + ttl
+        t.attempts += 1
+        t.updated_at = now
+        audit(s, now, worker_id, "task.leased", t.key, attempt=t.attempts)
+        s.flush()                       # version check: a second worker leasing the same row fails here
+        return t
+    return None
+
+
+def _held(s: Session, now: datetime, worker_id: str, key: str) -> Task:
+    t = task_by_key(s, key)
+    if t.state != "IMPLEMENTING" or t.lease_owner != worker_id or _aware(t.lease_until) < now:
+        raise Conflict(f"{worker_id} does not hold a live lease on {key}", "lease_lost")
+    return t
+
+
+def heartbeat(s: Session, now: datetime, worker_id: str, kind: str, key: str | None = None) -> None:
+    hb = s.get(Heartbeat, worker_id)
+    if hb is None:
+        s.add(Heartbeat(worker_id=worker_id, kind=kind, task_key=key, seen_at=now))
+    else:
+        hb.kind, hb.task_key, hb.seen_at = kind, key, now
+    if key:
+        _held(s, now, worker_id, key).lease_until = now + LEASE
+
+
+def complete(s: Session, now: datetime, worker_id: str, key: str, result: dict) -> Task:
+    t = _held(s, now, worker_id, key)
+    t.state, t.result = "DONE", json.loads(redact(json.dumps(result))[0])
+    t.lease_owner, t.lease_until, t.updated_at = None, None, now
+    audit(s, now, worker_id, "task.completed", key, simulated=bool(result.get("simulated")))
+    return t
+
+
+def fail(s: Session, now: datetime, worker_id: str, key: str, error: str) -> Task:
+    t = _held(s, now, worker_id, key)
+    t.lease_owner, t.lease_until, t.updated_at = None, None, now
+    t.state = "FAILED" if t.attempts >= t.max_attempts else "READY"
+    audit(s, now, worker_id, "task.failed_attempt", key, attempt=t.attempts, state=t.state,
+          error=redact(error)[0][:500])
+    return t
+
+
+def cancel(s: Session, now: datetime, actor: str, key: str, reason: str) -> Task:
+    t = task_by_key(s, key)
+    if t.state in TERMINAL:
+        raise Conflict(f"{key} is already {t.state}", "already_final")
+    t.state, t.lease_owner, t.lease_until, t.updated_at = "CANCELLED", None, None, now
+    audit(s, now, actor, "task.cancelled", key, reason=redact(reason)[0])
+    return t
+
+
+# ----------------------------------------------------------------- control
+
+
+def set_stop(s: Session, now: datetime, actor: str, stopped: bool, reason: str) -> Control:
+    c = control(s)
+    if stopped and not reason.strip():
+        raise BuildError("say why the kill switch is turned on", "reason_required")
+    c.stopped, c.stop_reason, c.updated_at = stopped, redact(reason)[0] if stopped else "", now
+    audit(s, now, actor, "control.stop" if stopped else "control.resume", reason=c.stop_reason)
+    return c
+
+
+def set_budget(s: Session, now: datetime, actor: str, cents: int) -> Control:
+    if cents < 0:
+        raise BuildError("budget cannot be negative")
+    c = control(s)
+    before = c.budget_cents
+    c.budget_cents, c.updated_at = cents, now
+    audit(s, now, actor, "control.budget", before_cents=before, after_cents=cents)
+    return c
+
+
+def record_approval(s: Session, now: datetime, actor: str, key: str, gate: str, decision: str,
+                    note: str) -> Approval:
+    if gate not in GATES or decision not in ("approved", "rejected"):
+        raise BuildError("gate must be merge, deploy or paid_model; decision approved or rejected")
+    t = task_by_key(s, key)
+    if s.scalar(select(Approval.id).where(Approval.task_id == t.id, Approval.gate == gate)):
+        raise Conflict(f"{gate} on {key} is already decided", "already_decided")
+    a = Approval(task_id=t.id, gate=gate, decision=decision, by=actor, note=redact(note)[0], created_at=now)
+    s.add(a)
+    audit(s, now, actor, f"approval.{decision}", key, gate=gate,
+          effect="recorded only; nothing is merged, deployed or paid by this record")
+    return a
+
+
+# ------------------------------------------------------------------ views
+
+
+def task_out(s: Session, t: Task, detail: bool = False) -> dict:
+    out = {"key": t.key, "title": t.title, "project": t.project, "state": t.state, "attempts": t.attempts,
+           "max_attempts": t.max_attempts, "lease_owner": t.lease_owner,
+           "lease_until": _aware(t.lease_until).isoformat() if t.lease_until else None,
+           "github": {"mode": t.github_mode, "issue": t.github_issue}, "blocked_by": blocked_by(s, t),
+           "simulated": bool((t.result or {}).get("simulated")), "updated_at": _aware(t.updated_at).isoformat()}
+    if detail:
+        cmd = s.get(Command, t.command_id) if t.command_id else None
+        out["command"] = None if cmd is None else {
+            "text": cmd.text, "author": cmd.author, "source": cmd.source, "redactions": cmd.redactions,
+            "attachments": [{"name": a.name, "size": a.size, "content_type": a.content_type, "sha256": a.sha256}
+                            for a in s.scalars(select(Attachment).where(Attachment.command_id == cmd.id))]}
+        out["result"] = t.result
+        out["approvals"] = [{"gate": a.gate, "decision": a.decision, "by": a.by, "note": a.note}
+                            for a in s.scalars(select(Approval).where(Approval.task_id == t.id))]
+        out["events"] = [{"at": _aware(e.at).isoformat(), "actor": e.actor, "action": e.action, "detail": e.detail}
+                         for e in s.scalars(select(AuditEvent).where(AuditEvent.task_key == t.key)
+                                            .order_by(AuditEvent.id))]
+    return out
+
+
+def status(s: Session, now: datetime, mapper_mode: str, env=None) -> dict:
+    import os
+    c = control(s)
+    counts = dict(s.execute(select(Task.state, func.count()).group_by(Task.state)).all())
+    workers = [{"worker_id": h.worker_id, "kind": h.kind, "task": h.task_key, "seen_at": _aware(h.seen_at).isoformat(),
+                "alive": now - _aware(h.seen_at) <= HEARTBEAT_ALIVE}
+               for h in s.scalars(select(Heartbeat).order_by(Heartbeat.seen_at.desc()))]
+    return {"counts": counts, "workers": workers,
+            "control": {"stopped": c.stopped, "stop_reason": c.stop_reason, "budget_cents": c.budget_cents,
+                        "spent_cents": c.spent_cents},
+            "github": {"mode": mapper_mode},
+            "models": adapters.connection_states(c.budget_cents, c.stopped, env or os.environ),
+            "now": now.isoformat()}
