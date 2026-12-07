@@ -1954,6 +1954,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def cat_product(product_id: int, who: CatalogWriter, s: Db):
         return catalog.product_card(s, who.tenant_id, product_id, settings.clock())
 
+    @app.get("/api/v1/catalog/products/{product_id}/readiness")
+    def cat_product_readiness(product_id: int, who: CatalogWriter, s: Db):
+        now = settings.clock()
+        return catalog.product_readiness(s, who.tenant_id, product_id, now=now,
+                                         business_date=services.business_date_for(now, settings),
+                                         visible_locations=who.visible_locations())
+
     @app.get("/api/v1/catalog/products/{product_id}/impact")
     def cat_product_impact(product_id: int, who: CatalogWriter, s: Db):
         return catalog.preview_product_change(s, who.tenant_id, product_id)

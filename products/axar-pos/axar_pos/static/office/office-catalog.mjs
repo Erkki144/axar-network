@@ -157,7 +157,68 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
     const lab = (input, text) => { const l = el('label', 'cat-check'); l.append(input, el('span', null, text)); return l; };
     flags.append(lab(active, 'Aktiivne'), lab(hidden, 'Peida kassast'));
     card.replaceChildren(head, field('Nimi', name), field('Lühinimi', short), field('Rühm', group),
-      field('Käibemaks', tax), field('Valmistatakse (kuhu tellimus läheb)', station), field('Vöötkoodid (komaga)', codes), flags, save, msg, pricesBox(body, p));
+      field('Käibemaks', tax), field('Valmistatakse (kuhu tellimus läheb)', station), field('Vöötkoodid (komaga)', codes), flags, save, msg, readinessBox(p.id), pricesBox(body, p));
+  }
+
+  function readinessBox(productId) {
+    const box = el('details', 'cat-prices'); box.id = 'cat-readiness';
+    const title = el('summary', 'section-label', 'Müügivalmiduse eelvaade');
+    const out = el('div'); out.id = 'cat-readiness-body';
+    box.append(title, out);
+    const station = { kitchen: 'Köök', bar: 'Baar', none: 'Valmistuspiletit ei vaja' };
+    const source = { list: 'müügikoha hinnakiri', base: 'põhihind', legacy: 'varasem põhihind' };
+    let request = 0;
+    box.addEventListener('toggle', async () => {
+      const current = ++request;
+      if (!box.open) return;
+      out.replaceChildren(el('p', 'muted-p', 'Kontrollin salvestatud seadistust…'));
+      let result;
+      try {
+        result = (await call(`/api/v1/catalog/products/${productId}/readiness`)).data;
+      } catch (e) {
+        if (current === request && box.open) out.replaceChildren(stateBox('error', errText(e)));
+        return;
+      }
+      if (current !== request || !box.open) return;
+      const explanation = el('p', 'muted',
+        'Salvestatud seadistuse seis. Salvestamata muudatusi, ootel hindu, seadmete ühendust ega tegelikku laoseisu siin ei kontrollita.');
+      if (!result.outlets.length) {
+        out.replaceChildren(explanation, stateBox('warning', 'Ühtegi nähtavat müügikohta pole.'));
+        return;
+      }
+      const outlet = select('cat-readiness-outlet', result.outlets.map(o => [String(o.location_id), o.location_name]),
+        String(result.outlets[0].location_id));
+      const info = el('div'); info.id = 'cat-readiness-result'; info.setAttribute('aria-live', 'polite');
+      function draw() {
+        const row = result.outlets.find(o => String(o.location_id) === outlet.value);
+        if (!row) return;
+        const listing = !result.active ? 'Toode pole aktiivne' : result.hidden_at_till ? 'Kassast peidetud' :
+          !row.till_visible ? 'Kassakataloogis ei kuvata' : row.sold_out ? 'Kassas kuvatakse kui „otsas”' : 'Kassakataloogis nähtav';
+        const price = row.price_source === 'open' ? 'Vaba summa: kassapidaja sisestab' :
+          row.price_cents == null ? (row.price_source === 'list' ? 'Hinnakiri: selles kohas ei müüda' : 'Kehtiv kinnitatud hind puudub') :
+          `${priceText(row.price_cents)} · ${source[row.price_source] || 'kehtiv hind'}`;
+        const warehouse = result.stock_mode === 'none' ? 'Laokannet ei tehta' :
+          row.warehouse ? `${row.warehouse.name} · müügikoha vaikimisi ladu` : 'Vaikimisi ladu pole määratud';
+        const stockLink = result.stock_mode === 'recipe' ?
+          (result.recipe_configured ? 'Kehtiv retsept olemas' : 'Kehtiv retsept puudub') : result.stock_mode === 'item' ?
+          (result.stock_item_configured ? 'Laoartikkel seotud' : 'Laoartikkel sidumata') : 'Laoseost ei kasutata';
+        const fields = el('ul', 'trace-list');
+        for (const [label, value] of [
+          ['Kassa', listing], ['Hind', price], ['Valmistamine', station[result.prep_station] || 'Seadistus vajab kontrolli'],
+          ['Ladu', warehouse], ['Retsept või laoartikkel', stockLink],
+          ['Selle koha aktiivsed kassad', row.registers.map(r => r.name).join(', ') || 'Aktiivseid kassasid pole'],
+        ]) {
+          const line = el('li');
+          line.append(el('strong', null, `${label}: `), el('span', null, value));
+          fields.append(line);
+        }
+        info.replaceChildren(fields);
+      }
+      outlet.addEventListener('change', draw);
+      out.replaceChildren(explanation, field('Müügikoht', outlet), info);
+      draw();
+    });
+    return box;
   }
 
   function pricesBox(body, p) {

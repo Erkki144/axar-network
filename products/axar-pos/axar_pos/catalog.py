@@ -26,7 +26,7 @@ Every change emits an event in the same transaction:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import func, null, select
 from sqlalchemy.orm import Session
@@ -41,6 +41,7 @@ from .models import (
     Product,
     ProductBarcode,
     ProductGroup,
+    Register,
 )
 from .services import Conflict, DomainError, Forbidden, NotFound, tax_rate_for
 
@@ -236,6 +237,43 @@ def product_card(s: Session, tenant_id: str, product_id: int, now: datetime) -> 
                 select(PriceVersion).where(PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == p.id,
                                            PriceVersion.status != "draft")
                 .order_by(PriceVersion.valid_from.desc(), PriceVersion.decided_at.desc()).limit(50))]}
+
+
+def product_readiness(s: Session, tenant_id: str, product_id: int, *, now: datetime,
+                      business_date: date, visible_locations: frozenset[int | None] | None) -> dict:
+    """Read-only diagnostic of saved configuration; not a publish or pilot gate."""
+    from . import availability, inventory
+
+    p = _product(s, tenant_id, product_id)
+    outlets = select(Location).where(Location.tenant_id == tenant_id)
+    if visible_locations is not None:
+        outlets = outlets.where(Location.id.in_(visible_locations))
+    recipe = (inventory.recipe_for(s, tenant_id, product_id=p.id, on=business_date)
+              if p.stock_mode == "recipe" else None)
+    price_mode = p.kind == availability.OPEN_PRICE
+    rows = []
+    for loc in s.scalars(outlets.order_by(Location.name, Location.id)):
+        price, source, _ = (None, "open", None) if price_mode else resolve(s, tenant_id, p, loc.id, now)
+        visible = p.active and not p.hidden_at_till and (price_mode or price is not None)
+        sold_out = p.id in availability.sold_out_ids(s, tenant_id, loc.id)
+        registers = list(s.scalars(select(Register).where(
+            Register.tenant_id == tenant_id, Register.location_id == loc.id, Register.active.is_(True)
+        ).order_by(Register.name, Register.id)))
+        wh = inventory.default_warehouse(s, tenant_id, loc.id) if p.stock_mode != "none" else None
+        rows.append({
+            "location_id": loc.id, "location_name": loc.name,
+            "price_cents": price, "price_source": source,
+            "till_visible": visible, "sold_out": sold_out,
+            "registers": [{"id": reg.id, "name": reg.name} for reg in registers],
+            "warehouse": {"id": wh.id, "name": wh.name} if wh is not None else None,
+        })
+    return {
+        "product_id": p.id, "active": p.active, "hidden_at_till": p.hidden_at_till,
+        "prep_station": p.prep_station or "none", "stock_mode": p.stock_mode,
+        "stock_item_configured": p.stock_item_id is not None if p.stock_mode == "item" else None,
+        "recipe_configured": recipe is not None if p.stock_mode == "recipe" else None,
+        "checked_at": now.isoformat(), "outlets": rows,
+    }
 
 
 def _product_out(p: Product) -> dict:
