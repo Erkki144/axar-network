@@ -30,13 +30,45 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import queue
-from .models import (TERMINAL, Approval, CheckResult, MergeBinding, PrReview, Task, TaskLink,
-                     WebhookDelivery)
+from .models import (
+    TERMINAL,
+    AgentMessage,
+    Approval,
+    CheckResult,
+    Heartbeat,
+    MergeBinding,
+    PrReview,
+    Task,
+    TaskLink,
+    WebhookDelivery,
+)
+from .redact import redact
 
 KEY_IN_BRANCH = re.compile(r"^claude/(axb-\d{4,})(?:[-/].*)?$", re.I)
 KEY_IN_TITLE = re.compile(r"\[(AXB-\d{4,})\]", re.I)
 GREEN = ("success",)
 NEUTRAL_NOT_GREEN = ("skipped", "neutral")     # explicit policy: a skipped required check is not green
+
+
+CODEX_BOT = "chatgpt-codex-connector[bot]"
+# Which account may speak for which agent (AION review of #108): a marker is believed only from that agent's
+# own bot. Gemini answers are posted by the relay workflow, Claude by the Claude GitHub App, AION by Codex.
+DEFAULT_AGENT_IDENTITIES = (("gemini", "github-actions[bot]"), ("claude", "claude[bot]"), ("aion", CODEX_BOT))
+DEFAULT_AGENT_BOTS = tuple(dict.fromkeys(b for _, b in DEFAULT_AGENT_IDENTITIES))
+AGENT_MARK = re.compile(r"<!-- axar-agent:(gemini|claude|aion) hop=(\d{1,2}) -->")
+ANY_MARK = re.compile(r"axar-agent:", re.I)
+MAX_HOP = 50
+HANDOFF = re.compile(r"^\s*HANDOFF:\s*(gemini|claude|aion|owner)\b[ \t]*(.*)$", re.I | re.M)
+
+
+def _identities(items) -> tuple[tuple[str, str], ...]:
+    """AXAR_BUILD_AGENT_BOTS="gemini:github-actions[bot],claude:claude[bot],aion:chatgpt-codex-connector[bot]"."""
+    out = []
+    for item in items:
+        agent, _, login = item.partition(":")
+        if agent.strip().lower() in ("gemini", "claude", "aion") and login.strip():
+            out.append((agent.strip().lower(), login.strip().lower()))
+    return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -45,6 +77,7 @@ class GithubConfig:
     base: str = "main"
     required_checks: tuple[str, ...] = ()       # empty = never promoted past CI_CHECK
     reviewers: tuple[str, ...] = ()             # empty = no review counts
+    agent_identities: tuple[tuple[str, str], ...] = DEFAULT_AGENT_IDENTITIES   # (agent, bot login)
     secret: str = field(default="", repr=False)
 
     @classmethod
@@ -53,11 +86,21 @@ class GithubConfig:
         return cls(repo=env.get("AXAR_BUILD_GITHUB_REPO", ""), base=env.get("AXAR_BUILD_BASE_BRANCH", "main"),
                    required_checks=split(env.get("AXAR_BUILD_REQUIRED_CHECKS")),
                    reviewers=tuple(r.lower() for r in split(env.get("AXAR_BUILD_REVIEWERS"))),
+                   agent_identities=_identities(split(env.get("AXAR_BUILD_AGENT_BOTS"))) or DEFAULT_AGENT_IDENTITIES,
                    secret=env.get("AXAR_BUILD_WEBHOOK_SECRET", ""))
+
+    @property
+    def agent_bots(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(b for _, b in self.agent_identities))
+
+    def may_speak_for(self, login: str, agent: str) -> bool:
+        return (agent, login) in self.agent_identities
 
     def public(self) -> dict:
         return {"repo": self.repo or None, "base": self.base, "required_checks": list(self.required_checks),
-                "reviewers": list(self.reviewers), "webhook": bool(self.secret)}
+                "reviewers": list(self.reviewers), "webhook": bool(self.secret),
+                "agent_bots": list(self.agent_bots),
+                "agent_identities": [f"{a}:{b}" for a, b in self.agent_identities]}
 
 
 def verify_signature(secret: str, body: bytes, header: str | None) -> bool:
@@ -94,6 +137,8 @@ def _dispatch(s, now, cfg, event, p) -> str:
         return _check_run(s, now, cfg, p)
     if event == "pull_request_review":
         return _review(s, now, cfg, p)
+    if event == "issue_comment":
+        return _agent_comment(s, now, cfg, p)
     return "ignored:event"
 
 
@@ -108,6 +153,62 @@ def _move(s: Session, now: datetime, t: Task, state: str, why: str, **detail) ->
     before = t.state
     t.state, t.lease_owner, t.lease_until, t.updated_at = state, None, None, now
     queue.audit(s, now, "github", "task.state", t.key, before=before, after=state, why=why, **detail)
+
+
+# ---------------------------------------------------------- agent answers
+
+
+def _agent_comment(s, now, cfg, p) -> str:
+    """An agent's answer on the task's issue or PR is recorded on the task (excerpt, handoff) and counts as
+    that agent's heartbeat. Only allow-listed bot accounts; Gemini/Claude answers need the relay marker.
+    An agent answer never changes the task state: CI, reviews and the owner do."""
+    if p.get("action") != "created":
+        return "ignored:action"
+    c, issue = p.get("comment") or {}, p.get("issue") or {}
+    login = str((c.get("user") or {}).get("login", "")).lower()
+    body = str(c.get("body") or "")
+    if login not in cfg.agent_bots:
+        return "ignored:not_agent"
+    mark = AGENT_MARK.search(body)
+    if mark:
+        agent, hop = mark.group(1), int(mark.group(2))
+        if hop > MAX_HOP:
+            return "ignored:bad_hop"
+    elif ANY_MARK.search(body):                     # a marker that does not parse (oversized hop, unknown agent)
+        queue.audit(s, now, login, "agent.marker_refused", None, reason="malformed")
+        return "ignored:malformed_marker"
+    elif cfg.may_speak_for(login, "aion"):
+        agent, hop = "aion", 0
+    else:
+        return "ignored:not_agent"
+    if not cfg.may_speak_for(login, agent):         # e.g. Codex wearing a Gemini marker
+        queue.audit(s, now, login, "agent.marker_refused", None, reason="identity_mismatch", claimed=agent)
+        return "ignored:identity_mismatch"
+    number = int(issue.get("number") or 0)
+    found = _link(s, cfg, number)
+    t = found[0] if found else s.scalar(select(Task).where(Task.github_issue == number, Task.github_mode == "live"))
+    if t is None:
+        return "ignored:unlinked"
+    cid = int(c.get("id") or 0)
+    if s.scalar(select(AgentMessage).where(AgentMessage.comment_id == cid)) is not None:
+        return "duplicate"
+    h = HANDOFF.search(body)
+    text = HANDOFF.sub("", AGENT_MARK.sub("", body)).strip()
+    s.add(AgentMessage(task_id=t.id, comment_id=cid, agent=agent, author=login[:80], hop=hop,
+                       url=str(c.get("html_url", ""))[:300], handoff_to=h.group(1).lower() if h else None,
+                       handoff_note=redact(h.group(2).strip())[0][:500] if h else "",
+                       excerpt=redact(text)[0][:2000], at=now))
+    wid = f"agent:{agent}"
+    hb = s.get(Heartbeat, wid)
+    if hb is None:
+        s.add(Heartbeat(worker_id=wid, kind="github-agent", task_key=t.key, seen_at=now))
+    else:
+        hb.kind, hb.task_key, hb.seen_at = "github-agent", t.key, now
+    queue.audit(s, now, login, "agent.answered", t.key, agent=agent, hop=hop,
+                handoff=h.group(1).lower() if h else None)
+    if h and h.group(1).lower() == "owner":
+        queue.audit(s, now, login, "agent.needs_owner", t.key, note=redact(h.group(2).strip())[0][:300])
+    return f"agent:{agent}"
 
 
 # ----------------------------------------------------------- pull_request

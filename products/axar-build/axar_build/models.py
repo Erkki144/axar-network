@@ -9,8 +9,19 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import (JSON, BigInteger, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text,
-                        UniqueConstraint, event)
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+    event,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 
@@ -148,6 +159,51 @@ class MergeBinding(Base):
     head_sha: Mapped[str] = mapped_column(String(64))
 
 
+class AgentDispatch(Base):
+    """A durable intent to ask an agent to work on a task (AION review of #108).
+
+    Written and committed BEFORE the GitHub comment is posted, with a unique request key and a unique
+    ``active`` slot per (task, agent): a double click, two concurrent requests or a retry after a crash
+    can never post twice. The comment carries ``<!-- axar-dispatch:<id> -->`` so an ambiguous send
+    (timeout after GitHub accepted, crash before the local commit) is reconciled by finding that marker
+    before anything is posted again.
+
+    status: pending -> sent | refused | ambiguous (-> sent after reconcile)."""
+    __tablename__ = "agent_dispatches"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    request_key: Mapped[str] = mapped_column(String(80), unique=True)
+    request_hash: Mapped[str] = mapped_column(String(64))
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    agent: Mapped[str] = mapped_column(String(20))
+    task: Mapped[str] = mapped_column(String(20))
+    number: Mapped[int] = mapped_column(Integer)
+    body: Mapped[str] = mapped_column(Text)
+    active: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True)  # "<task_id>:<agent>" while open
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    comment_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    actor: Mapped[str] = mapped_column(String(80))
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AgentMessage(Base):
+    """An answer an AI agent (Gemini, Claude, AION/Codex) posted on the task's GitHub issue or PR.
+    Only the redacted excerpt is kept; GitHub stays canonical."""
+    __tablename__ = "agent_messages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    comment_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    agent: Mapped[str] = mapped_column(String(20))
+    author: Mapped[str] = mapped_column(String(80))
+    hop: Mapped[int] = mapped_column(Integer, default=0)
+    url: Mapped[str] = mapped_column(String(300), default="")
+    handoff_to: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    handoff_note: Mapped[str] = mapped_column(Text, default="")
+    excerpt: Mapped[str] = mapped_column(Text, default="")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class WebhookDelivery(Base):
     """Every GitHub delivery id is processed once; a redelivery is acknowledged and ignored."""
     __tablename__ = "webhook_deliveries"
@@ -218,6 +274,6 @@ class AppendOnlyViolation(RuntimeError):
 @event.listens_for(Session, "before_flush")
 def _append_only(session, _ctx, _instances):
     for obj in list(session.dirty) + list(session.deleted):
-        if isinstance(obj, (AuditEvent, Approval, Command, Attachment, CheckResult, MergeBinding)) and (
+        if isinstance(obj, (AuditEvent, Approval, Command, Attachment, CheckResult, MergeBinding, AgentMessage)) and (
                 obj in session.deleted or session.is_modified(obj)):
             raise AppendOnlyViolation(f"{type(obj).__name__} rows are append-only")

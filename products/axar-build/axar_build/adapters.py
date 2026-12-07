@@ -56,6 +56,10 @@ class IssueMapper(Protocol):
 
     def create_issue(self, title: str, body: str, labels: list[str]) -> int: ...
 
+    def comment(self, number: int, body: str) -> int | None: ...
+
+    def find_comment(self, number: int, marker: str, since: str = "") -> int | None: ...
+
 
 class DryRunGitHub:
     """Default: records what WOULD be sent, never touches the network. Issue numbers are local (negative)."""
@@ -67,6 +71,16 @@ class DryRunGitHub:
     def create_issue(self, title, body, labels):
         self.sent.append({"title": title, "body": body, "labels": labels})
         return -len(self.sent)
+
+    def comment(self, number, body):
+        self.sent.append({"comment_on": number, "body": body})
+        return -len(self.sent)
+
+    def find_comment(self, number, marker, since=""):
+        for i, m in enumerate(self.sent):
+            if m.get("comment_on") == number and marker in m.get("body", ""):
+                return -(i + 1)
+        return None
 
 
 class RestGitHub:
@@ -91,12 +105,38 @@ class RestGitHub:
             raise RuntimeError(f"GitHub refused the issue (HTTP {status})")
         return int(data["number"])
 
+    def comment(self, number, body):
+        body, _ = redact(body)
+        status, data = self._transport("POST", f"https://api.github.com/repos/{self.repo}/issues/{int(number)}/comments",
+                                       {"Authorization": f"Bearer {self._token}",
+                                        "Accept": "application/vnd.github+json"}, {"body": body})
+        if status != 201:
+            raise RuntimeError(f"GitHub refused the comment (HTTP {status})")
+        return int(data["id"])
+
+    def find_comment(self, number, marker, since=""):
+        """The id of our own comment carrying ``marker`` among comments since ``since`` (ISO time), or None.
+        Used to reconcile a send whose answer was lost before anything is posted again."""
+        query = "per_page=100" + (f"&since={since}" if since else "")
+        for page in range(1, 11):
+            status, data = self._transport(
+                "GET", f"https://api.github.com/repos/{self.repo}/issues/{int(number)}/comments?{query}&page={page}",
+                {"Authorization": f"Bearer {self._token}", "Accept": "application/vnd.github+json"}, None)
+            if status != 200 or not isinstance(data, list):
+                raise RuntimeError(f"GitHub did not list comments (HTTP {status})")
+            for c in data:
+                if marker in str(c.get("body") or ""):
+                    return int(c["id"])
+            if len(data) < 100:
+                return None
+        raise RuntimeError("too many comments to reconcile safely")
+
 
 def _urllib_transport(method, url, headers, body):
     import urllib.request
     if not url.startswith("https://api.github.com/"):
         raise ValueError("only the GitHub API host is allowed")
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), method=method,
+    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), method=method,
                                  headers={**headers, "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=15) as r:  # nosec B310
         return r.status, json.loads(r.read())

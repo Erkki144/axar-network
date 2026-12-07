@@ -20,6 +20,9 @@ See on **arenduse juhtkiht** ja on POS-ist/OFFICE-ist lahus: oma andmebaas, oma 
 | Marsruutimine eesmärgi järgi (classify / implement / review / architecture_review); ülevaataja ei ole kunagi sama mudel, mis ülesande tegi | `gateway.route`, `GET /api/models/route` | „review never goes…“ |
 | Kõnede pearaamat: prompt läheb välja ainult redigeeritult, salvestatakse ainult räsi, kulu ja tokenid | `ModelCall` | „prompt is redacted…“ |
 | Eelarve vaikimisi 0 €, tasuline mudel välja lülitatud | `Control.budget_cents/spent_cents` | sama |
+| **Agendid GitHubis**: nupp „Gemini: ülevaatus / audit“, „Claude: tee ära“ postitab ülesande PR-ile või issue'le `/gemini …` / `/claude …`; agentide relee (`docs/agents/COLLABORATION.md`) teeb ülejäänu | `POST /api/tasks/{key}/agents`, `queue.dispatch_agent` | `tests/test_agents.py` |
+| Saatmine on püsiv ja idempotentne (AION #108): kavatsus salvestatakse enne postitust (`Idempotency-Key`, üks avatud koht ülesande+agendi kohta, 10 min jahtumine), kommentaaris marker `axar-dispatch:<id>`; ebaselge vastus (aegumine, krahh enne salvestust) lahendatakse markeri otsimisega, mitte uue postitusega; peatamislüliti ja ülesande olek kontrollitakse vahetult enne saatmist; nupp on päringu ajal keelatud. **Päris-GitHubi postitus on vaikimisi väljas** (`AXAR_BUILD_AGENT_DISPATCH=1` = omaniku luba) | `AgentDispatch`, `RestGitHub.find_comment` | `tests/test_agent_dispatch.py` |
+| Agentide vastused tulevad webhookiga tagasi ülesande juurde (väljavõte, järgmine agent, „ootab sind“), loevad agendi heartbeat'iks; **ei muuda ülesande olekut** (seda teevad CI, ülevaatus ja omanik). Marker kehtib ainult selle agendi enda botilt (`AXAR_BUILD_AGENT_BOTS="gemini:github-actions[bot],claude:claude[bot],aion:chatgpt-codex-connector[bot]"`); vale saatja, vigane või liiga suur `hop`, võltsitud markerid ja võõrad kommentaarid ignoreeritakse ja auditeeritakse | `github_events._agent_comment`, `AgentMessage` | sama, e2e |
 | Peatamislüliti (põhjusega) peatab järjekorra ja workeri | `PUT /api/control/stop` | `test_kill_switch…`, e2e |
 | Rollid: vaataja / operaator / omanik, keeldumised auditeeritud | `auth.py` | `test_rbac…` |
 | Saladuste eemaldus enne salvestust, GitHubi ja kuvamist | `redact.py` | `test_secrets_are_redacted…` |
@@ -54,7 +57,7 @@ Päris kasutuses: `AXAR_BUILD_DATABASE_URL=postgresql+psycopg://…` ja `AXAR_BU
    `AXAR_BUILD_REQUIRED_CHECKS=build-test,build-e2e,secret-scan,sast-python` (projekti nõutud kontrollid),
    `AXAR_BUILD_REVIEWERS=<volitatud GitHubi kasutajad>`.
 2. GitHub → repo Settings → Webhooks → Payload URL `https://<host>/api/github/webhook`, Content type `application/json`,
-   sama secret, sündmused: **Pull requests, Check runs, Pull request reviews**.
+   sama secret, sündmused: **Pull requests, Check runs, Pull request reviews, Issue comments** (viimane toob agentide vastused).
 3. Ilma secretita vastab endpoint 503 ja juhtpaneel näitab „Webhook: seadistamata“.
 
 ## Mis EI tööta veel (ausalt)

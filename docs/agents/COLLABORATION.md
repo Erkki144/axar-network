@@ -51,7 +51,9 @@ on eraldi ja seal pole võrgutransporti; GitHubi agentide kulu piirab käivitust
 - **Ülesannete register**: GitHubi issue'd. Sildid: `agent:claude`, `agent:gemini`, `agent:aion`, `needs-owner`,
   `gemini-review`. Võtmine (ADR-0008): kommentaar `claim: <agent> <haru>`.
 - **Tõendid**: iga agent viitab commit SHA-le, CI lingile ja testide arvule. Agendi väide ilma tõendita ei ole tehtud töö.
-- AXAR BUILD juhtpaneel (`products/axar-build`) näitab samu ülesandeid, CI-d ja ülevaatusi GitHubi webhooki kaudu.
+- AXAR BUILD juhtpaneel (`products/axar-build`) näitab samu ülesandeid, CI-d, ülevaatusi **ja agentide vastuseid**
+  GitHubi webhooki kaudu; ülesande juures on nupud „Gemini: ülevaatus / audit“ ja „Claude: tee ära“, mis postitavad
+  käsu ülesande PR-ile või issue'le (live-režiimis), nii et ka juhtpaneelist ei pea midagi kopeerima.
 
 ## Omaniku ühekordne seadistus (umbes 15 minutit)
 

@@ -148,6 +148,42 @@ async function openTask(key, scroll) {
     }
     body.append(ul);
   }
+  body.append(el('h3', null, 'Agendid'));
+  const am = el('ul', 'events'); am.id = 'agent-messages';
+  if (!t.agent_messages || !t.agent_messages.length) am.append(el('li', 'muted', 'Agentide vastuseid pole. Vastused tulevad GitHubist (webhook) ja on nõuandvad.'));
+  for (const m of t.agent_messages || []) {
+    const li = el('li'); li.dataset.agent = m.agent;
+    li.append(el('strong', null, `${m.agent} (samm ${m.hop})`), el('span', null, ` ${m.excerpt.slice(0, 400)}`));
+    if (m.handoff_to) li.append(el('span', m.handoff_to === 'owner' ? 'sim' : 'muted', ` → ${m.handoff_to === 'owner' ? 'ootab sind' : m.handoff_to}: ${m.handoff_note}`));
+    if (/^https:\/\/github\.com\//.test(m.url)) { const a = el('a', null, ' GitHub'); a.href = m.url; a.target = '_blank'; a.rel = 'noopener'; li.append(a); }
+    am.append(li);
+  }
+  body.append(am);
+  if (S.me.role !== 'viewer' && !['DONE', 'FAILED', 'CANCELLED'].includes(t.state)) {
+    const row = el('div', 'row');
+    for (const [agent, task, label] of [['gemini', 'review', 'Gemini: ülevaatus'], ['gemini', 'audit', 'Gemini: audit'], ['claude', 'ask', 'Claude: tee ära']]) {
+      const b = el('button', null, label); b.type = 'button'; b.dataset.agent = `${agent}-${task}`;
+      b.addEventListener('click', async () => {
+        // One key per intended dispatch: a retry after an unclear answer reuses it, so the server checks GitHub
+        // first and never posts twice. The button stays disabled while the request is open.
+        const slot = `${t.key}:${agent}:${task}`;
+        S.dispatchKeys = S.dispatchKeys || {};
+        S.dispatchKeys[slot] = S.dispatchKeys[slot] || (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        b.disabled = true; b.setAttribute('aria-busy', 'true');
+        try {
+          const r = await call('POST', `/api/tasks/${t.key}/agents`, { agent, task, note: '' }, { 'Idempotency-Key': S.dispatchKeys[slot] });
+          delete S.dispatchKeys[slot];
+          $('command-status').textContent = `Saadetud: ${agent} ${task} → #${r.on}${r.mode === 'dry_run' ? ' (kuiv käivitus)' : ''}${r.replay ? ' (juba saadetud)' : ''}`;
+          await openTask(t.key, false);
+        } catch (e) {
+          if (e.code !== 'github_ambiguous' && e.code !== 'dispatch_in_progress') delete S.dispatchKeys[slot];
+          $('command-status').textContent = e.code === 'github_ambiguous' ? 'GitHub ei kinnitanud. Proovi uuesti — topelt ei saadeta.' : e.message;
+        } finally { b.disabled = false; b.removeAttribute('aria-busy'); }
+      });
+      row.append(b);
+    }
+    body.append(row);
+  }
   body.append(el('h3', null, 'Kinnitused'));
   if (!t.approvals.length) body.append(el('p', 'muted', 'Kinnitusi pole. Kinnitus ainult salvestatakse: miski ei ühenda, avalda ega maksa automaatselt.'));
   for (const a of t.approvals) body.append(el('p', null, `${a.gate}: ${a.decision} (${a.by}) ${a.note}`));
