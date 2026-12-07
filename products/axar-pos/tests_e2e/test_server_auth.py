@@ -477,7 +477,9 @@ def test_office_activity_log_shows_who_did_what_and_the_problems(till, auth_serv
     expect(office.locator('#log-list li[data-event="login.password"]').first).to_contain_text("Omanik")
     office.check("#log-problems")
     expect(office.locator("#log-list li.ok")).to_have_count(0)
-    expect(office.locator('#log-list li[data-event="login.pin"]').first).to_contain_text("ebaõnnestus")
+    bad = office.locator('#log-list li[data-event="login.pin"]').first
+    expect(bad).to_contain_text("ebaõnnestus")
+    expect(bad.locator(".log-info")).to_have_text("seade: Kassa 1 · PIN ei sobinud")   # plain words, no "mode=..."
     if os.environ.get("AXAR_SHOT_DIR"):
         office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-log.png"), full_page=True)
     office.close()

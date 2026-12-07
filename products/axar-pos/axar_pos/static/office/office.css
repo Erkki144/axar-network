@@ -21,3 +21,28 @@ body.office-app { display: block; min-height: 100vh; }
 .office-app .staff-grant input { width: auto; }
 .office-app .q-actions .secondary-btn { width: auto; }
 .office-app #staff-pin-once .secondary-btn { width: auto; }
+/* Usability pass: one scrollable row of tabs on a phone instead of three rows. */
+@media (max-width: 640px) {
+  .office-tabs { flex-wrap: nowrap; overflow-x: auto; margin-right: -20px; padding-right: 20px; scroll-snap-type: x proximity; }
+  .office-tabs .category-btn { flex-shrink: 0; scroll-snap-align: start; }
+  .office-main { padding: 16px; }
+}
+/* Shift figures: label / amount pairs instead of one long sentence. */
+.shift-figures { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px 14px; margin: 10px 0; }
+.shift-figures .fig { display: flex; flex-direction: column; }
+.shift-figures dt { font-size: 12px; color: #4a5a60; }
+.shift-figures dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.shift-figures .fig-bad dd { color: #b42318; }
+.shift-figures .fig-ok dd { color: #2e8b57; }
+/* Comfortable form controls in every office screen (touch-friendly, 44px). */
+.office-app .inv-field input:not([type=checkbox]), .office-app .inv-field select {
+  min-height: 44px; padding: 0 12px; border: 1px solid #c5d8d1; border-radius: 10px; background: #fff;
+  font-size: 15px; color: #1b303c; max-width: 420px; width: 100%; }
+.office-app .inv-field { margin: 6px 0; }
+.office-app .recon-row .secondary-btn { width: auto; }
+.office-app .staff-create .primary-btn { width: auto; min-width: 220px; margin-top: 8px; }
+.office-app .staff-grant input[type=checkbox], .office-app #log-problems { width: 20px; height: 20px; }
+.day-nav { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.day-nav .inv-field { flex: 0 1 220px; }
+.day-nav .day-step { min-width: 48px; font-size: 16px; }
+.day-nav .secondary-btn { width: auto; margin: 6px 0; min-height: 44px; }

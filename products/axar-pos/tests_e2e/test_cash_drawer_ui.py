@@ -96,12 +96,29 @@ def test_a_closed_shift_and_its_cash_movements_are_viewable_in_office_after_relo
     office.click("#office-tab-shifts")
     row = office.locator("#shift-list .recon-row").first
     expect(row).to_have_class("recon-row ok")                  # closed without a variance
-    for text in ("Algsumma 50,00 €", "müük 5,00 €", "sisse 10,00 €", "välja 20,00 €",
-                 "oodatud 45,00 €", "loetud 45,00 €", "vahe 0,00 €"):
-        expect(row).to_contain_text(text)
+    for fig, text in (("float", "50,00 €"), ("sales", "5,00 € (1)"), ("in", "10,00 €"), ("out", "20,00 €"),
+                      ("expected", "45,00 €"), ("counted", "45,00 €"), ("variance", "0,00 €")):
+        expect(row.locator(f'.shift-figures [data-fig="{fig}"] dd')).to_have_text(text)
     row.locator(".shift-open").click()
     mv = office.locator("#shift-movements li")
     expect(mv).to_have_count(2)
-    expect(mv.nth(0)).to_contain_text("Sisse 10,00 €")
+    expect(mv.nth(0)).to_contain_text("Sisse 10,00 € · Vahetusraha täiendamine (Vahetusraha)")
     expect(mv.nth(1)).to_contain_text("Välja 20,00 €")
+    office.close()
+
+
+def test_office_shift_day_buttons_move_one_day_and_back_to_today(phone, server):
+    """Usability: the manager steps through days without typing a date."""
+    office = phone.context.new_page()
+    office.goto(f"{server.base}/office/")
+    office.click("#office-tab-shifts")
+    today = office.locator("#shift-day").input_value()
+    office.click("#shift-prev")
+    assert office.locator("#shift-day").input_value() < today
+    expect(office.locator("#office-body")).to_contain_text("Sel päeval ei avatud ühtegi kassasahtlit.")
+    office.click("#shift-today")
+    assert office.locator("#shift-day").input_value() == today
+    expect(office.locator("#shift-today")).to_have_count(0)
+    office.reload()                                                    # the office reopens on the last tab
+    expect(office.locator("#office-tab-shifts")).to_have_attribute("aria-selected", "true")
     office.close()
