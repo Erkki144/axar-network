@@ -69,7 +69,7 @@ jobs:
           AXAR_BUILD_TEST_PG: postgresql+psycopg://axar_build:ci_only_build_pw@127.0.0.1:5432/axar_build_test
         run: |
           python -m pytest -p no:cacheprovider -rA | tee pg.txt
-          ! grep -qi skipped pg.txt
+          ! grep -qE '[0-9]+ skipped' pg.txt
 
   build-e2e:
     needs: changes
