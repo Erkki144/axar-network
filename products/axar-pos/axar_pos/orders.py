@@ -150,20 +150,33 @@ def _bump(s: Session, tenant_id: str, order_id: str, expected_version: int, now:
 
 
 def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
-              lines: list[tuple[int, int]], now: datetime) -> Order:
-    """Replace the order's lines with ``[(product_id, quantity)]``."""
+              lines: list[tuple], now: datetime) -> Order:
+    """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents])]``.
+
+    The third element is the typed amount of an open-price product ("vaba
+    summa"). A product marked sold out at this place may not be ADDED or
+    increased; a line already on the bill stays payable."""
+    from . import availability
+
     order = get_order(s, tenant_id, order_id)
     wanted: dict[int, int] = {}
-    for pid, qty in lines:
+    prices: dict[int, int | None] = {}
+    for item in lines:
+        pid, qty = item[0], item[1]
         if pid in wanted:
             raise InvalidOrder(f"product {pid} listed twice")
         wanted[pid] = qty
+        prices[pid] = item[2] if len(item) > 2 else None
     for pid in wanted:
-        if s.scalar(select(Product.id).where(Product.id == pid, Product.tenant_id == tenant_id,
-                                             Product.active.is_(True))) is None:
+        p = s.scalar(select(Product).where(Product.id == pid, Product.tenant_id == tenant_id,
+                                           Product.active.is_(True)))
+        if p is None:
             raise NotFound(f"product {pid} not found")
-    _bump(s, tenant_id, order_id, expected_version, now)
+        availability.check_open_price(s, tenant_id, p, prices[pid])
     current = {ln.product_id: ln for ln in order.lines}
+    more = [pid for pid, q in wanted.items() if q > (current[pid].quantity if pid in current else 0)]
+    availability.require_available(s, tenant_id, order.location_id, more)
+    _bump(s, tenant_id, order_id, expected_version, now)
     for pid, ln in current.items():
         if wanted.get(pid, 0) < ln.sent_quantity:
             s.rollback()
@@ -173,9 +186,11 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
             s.delete(ln)
         else:
             ln.quantity = wanted[pid]
+            ln.unit_price_cents = prices[pid]
     for pid, qty in wanted.items():
         if pid not in current:
-            s.add(OrderLine(order_id=order_id, tenant_id=tenant_id, product_id=pid, quantity=qty, sent_quantity=0))
+            s.add(OrderLine(order_id=order_id, tenant_id=tenant_id, product_id=pid, quantity=qty, sent_quantity=0,
+                            unit_price_cents=prices[pid]))
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     s.commit()
     return get_order(s, tenant_id, order_id)
@@ -264,7 +279,7 @@ def pay_order_cash(s: Session, *, tenant_id: str, order_id: str, expected_versio
     # Lock order (C3): bill row first, then the drawer inside the sale — the
     # same order as split payments, so the two paths cannot deadlock.
     s.execute(select(Order.id).where(Order.id == order_id, Order.tenant_id == tenant_id).with_for_update())
-    lines = [services.LineRequest(ln.product_id, ln.quantity) for ln in order.lines]
+    lines = [services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents) for ln in order.lines]
 
     def close_order(sess: Session, sale: Sale) -> None:
         res = sess.execute(update(Order).where(

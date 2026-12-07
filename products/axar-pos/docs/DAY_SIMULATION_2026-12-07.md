@@ -76,7 +76,7 @@ esimest päris kliendipäeva.
 3. ~~**Päeva sulgemine (Z-aruanne) ja vahearuanne (X)**~~: tehtud, vt `docs/CLOSING_REPORTS_X_Z.md`.
 4. **Tšekiprinter (ESC/POS) ja rahasahtli avamine.** Printer on kavas ühendada; vaja on
    adapterit ja printimise testi.
-5. **„Otsas“ märge** tootele otse kassas, et teenindaja ei müüks seda, mida enam pole.
+5. ~~**„Otsas“ märge**~~ (ja vaba summa): tehtud, vt `docs/SOLD_OUT_AND_OPEN_PRICE.md`.
 6. **Allahindlus ja hinnamuutus** kassas: põhjus, juhi kinnitus ja logi.
 7. **Lisandid ja märkused** (piim, suurus, „ilma suhkruta“), mis jõuavad köögi tšekile.
 

@@ -518,6 +518,7 @@ def close_drawer(
 class LineRequest:
     product_id: int
     quantity: int
+    unit_price_cents: int | None = None   # open-price product only ("vaba summa")
 
 
 def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: int,
@@ -526,7 +527,9 @@ def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: in
         "register_id": register_id,
         "payment_method": "cash",
         "tendered_cents": tendered_cents,
-        "lines": [[ln.product_id, ln.quantity] for ln in lines],
+        # an open-price line adds its typed amount; other lines keep their old shape
+        "lines": [[ln.product_id, ln.quantity] + ([ln.unit_price_cents] if ln.unit_price_cents is not None else [])
+                  for ln in lines],
     }
     if extra:  # only added when present, so existing hashes are unchanged
         body["extra"] = extra
@@ -543,7 +546,7 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
     (``catalog.price_for``, P1-1a); ``at`` None = now. Returns unsaved
     SaleLine snapshots (never added to the session here).
     """
-    from . import catalog  # local: catalog imports this module
+    from . import availability, catalog  # local: both import this module
 
     at = at or datetime.now(timezone.utc)
     out: list[SaleLine] = []
@@ -559,7 +562,8 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             # Same response for "missing" and "belongs to another tenant".
             raise NotFound(f"product {req.product_id} not found")
         rate = tax_rate_for(s, p.tax_category, bdate)
-        unit = catalog.price_for(s, tenant_id, p, location_id, at)
+        typed = availability.check_open_price(s, tenant_id, p, req.unit_price_cents)
+        unit = typed if typed is not None else catalog.price_for(s, tenant_id, p, location_id, at)
         gross = unit * req.quantity
         vat = vat_from_gross(gross, rate)
         out.append(SaleLine(
@@ -640,6 +644,7 @@ def create_cash_sale(
     hash_extra: dict | None = None,
     actor_device_id: str | None = None,
     actor_session_id: str | None = None,
+    refuse_sold_out: bool = False,
 ) -> tuple[Sale, bool]:
     """Create a cash sale on one register. Returns ``(sale, replayed)``.
 
@@ -661,6 +666,9 @@ def create_cash_sale(
     offline.guard(s, settings, tenant_id, now)
 
     register = get_register(s, tenant_id, register_id)
+    if refuse_sold_out:             # a new express sale; a bill already holding the product stays payable
+        from . import availability
+        availability.require_available(s, tenant_id, register.location_id, [ln.product_id for ln in lines])
     drawer = get_open_drawer(s, tenant_id, register_id)
     if drawer is None:
         raise NoOpenDrawer("open this register's cash drawer before selling")
@@ -724,7 +732,8 @@ def create_cash_sale(
                        entity_id=sale_id, summary=journal.sale_summary(sale, sale_lines), now=now,
                        payload={"register_code": register.code, "cashier_id": cashier_id,
                                 "tendered_cents": tendered_cents, "local_time": now.isoformat(),
-                                "lines": [[ln.sku, ln.quantity] for ln in sale_lines],
+                                "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
+                                                                  else []) for ln, rq in zip(sale_lines, lines)],
                                 "expect": {"total_cents": total, "cash_due_cents": cash_due,
                                            "register_receipt_no": register_receipt_no,
                                            "receipt_label": receipt_label}})

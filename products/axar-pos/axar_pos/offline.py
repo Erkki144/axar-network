@@ -48,17 +48,24 @@ def offline_limit_hours(s: Session, tenant_id: str) -> int:
     return row.offline_limit_hours if row else DEFAULT_OFFLINE_HOURS
 
 
-def set_offline_limit(s: Session, *, tenant_id: str, hours: int, actor: str, now: datetime) -> int:
+def set_offline_limit(s: Session, *, tenant_id: str, hours: int, actor: str, now: datetime,
+                      open_price_max_cents: int | None = None) -> int:
     if not isinstance(hours, int) or not 1 <= hours <= MAX_OFFLINE_HOURS:
         raise DomainError(f"offline limit must be a whole number of hours from 1 to {MAX_OFFLINE_HOURS}")
     row = s.get(PosSettings, tenant_id)
     before = row.offline_limit_hours if row else DEFAULT_OFFLINE_HOURS
     if row is None:
-        s.add(PosSettings(tenant_id=tenant_id, offline_limit_hours=hours, updated_at=now, updated_by=actor))
+        row = PosSettings(tenant_id=tenant_id, offline_limit_hours=hours, updated_at=now, updated_by=actor,
+                          open_price_max_cents=20000)
+        s.add(row)
     else:
         row.offline_limit_hours, row.updated_at, row.updated_by = hours, now, actor
+    change = {"offline_limit_hours": {"before": before, "after": hours}}
+    if open_price_max_cents is not None and open_price_max_cents != row.open_price_max_cents:
+        change["open_price_max_cents"] = {"before": row.open_price_max_cents, "after": open_price_max_cents}
+        row.open_price_max_cents = open_price_max_cents
     auth.audit(s, now, "pos_settings.changed", "ok", tenant_id=tenant_id, staff_id=actor,
-               detail=json.dumps({"offline_limit_hours": {"before": before, "after": hours}}))
+               detail=json.dumps(change))
     s.commit()
     return hours
 

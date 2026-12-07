@@ -140,3 +140,6 @@ def seed_demo(factory: sessionmaker[Session], tenant_id: str = "demo") -> None:
             for sku, name, price, cat, menu in DEMO_PRODUCTS:
                 s.add(Product(tenant_id=tenant_id, sku=sku, name=name,
                               price_cents=price, tax_category=cat, category=menu))
+            # open price ("vaba summa"): the cashier types the amount, VAT 24 %
+            s.add(Product(tenant_id=tenant_id, sku="VABA24", name="Vaba summa (KM 24%)", price_cents=0,
+                          tax_category="standard", category="Muud", kind="open_price"))

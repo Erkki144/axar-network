@@ -127,7 +127,8 @@ TABLE_COVERAGE: dict[str, str] = {
 NOT_A_LEDGER: dict[str, str] = {
     "tenants": "reference data", "locations": "reference data", "registers": "reference data",
     "tax_rates": "versioned reference data, read-only for the app",
-    "dining_tables": "reference data", "warehouses": "reference data", "items": "reference data",
+    "dining_tables": "reference data",
+    "product_availability": "sold-out marks; no money or stock", "warehouses": "reference data", "items": "reference data",
     "suppliers": "reference data", "product_groups": "display tree; no money or stock",
     "product_barcodes": "lookup keys", "price_lists": "names only; prices live in price_versions (R14)",
     "staff": "identity; audited in auth_events", "staff_roles": "identity; audited in auth_events",

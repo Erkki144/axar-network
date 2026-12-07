@@ -470,6 +470,13 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
         loc = sale.register.location_id
         for ln in sale.lines:
             f.checked += 1
+            p = products.get(ln.product_id)
+            if p is not None and p.kind == "open_price":
+                # "vaba summa": the typed amount; the server checked it against the POS limit
+                if ln.unit_price_cents < 1:
+                    f.fail(sale_id=sale.id, line_no=ln.line_no, product_id=ln.product_id,
+                           charged_cents=ln.unit_price_cents, reason="open price must be positive")
+                continue
             key = (ln.product_id, loc, sale.created_at)
             if key not in cache:
                 p = products.get(ln.product_id)

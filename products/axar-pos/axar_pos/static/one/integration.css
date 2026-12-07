@@ -188,3 +188,15 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 }
 .closing-report { max-width: 760px; }
 .z-section { display: grid; gap: 10px; margin: 8px 0 18px; }
+
+/* Sold out ("otsas") and free amount ("vaba summa") */
+.sold-out-toggle { min-height: 46px; }
+.sold-out-toggle.active { background: #193e49; color: #fff; border-color: #193e49; }
+.sold-out-note { margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: #fff4dc; color: #7a4b06; font-size: 13px; }
+.sold-out-note[hidden] { display: none; }
+.product.sold-out { opacity: .55; background: #f3f3f1; }
+.product.sold-out .product-price { color: #a53030; font-weight: 800; }
+.product-grid.marking .product { outline: 2px dashed #b8d7ca; outline-offset: -4px; }
+.product-grid.marking .product.sold-out { opacity: .8; }
+.keypad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 4px 0 8px; }
+.keypad .key { min-height: 56px; border: 1px solid #dfeae3; background: #f1f6f2; border-radius: 12px; font-size: 22px; font-weight: 700; color: #193e49; }

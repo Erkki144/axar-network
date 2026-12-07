@@ -6,7 +6,7 @@
 // Server mode: these are back-office actions (owner or tenant-wide manager,
 // password + TOTP). The office session token lives in memory only and never
 // replaces the till's own session.
-import { formatEuro } from '../one/format.mjs';
+import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 import { previewMeta, printReport, reportView, zMeta } from '../one/closing-report.mjs';
 import { createCatalogOffice } from './office-catalog.mjs';
 import { createStaffOffice } from './office-staff.mjs';
@@ -381,21 +381,31 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     catch (e) { body.replaceChildren(stateBox('error', errText(e))); if (needsLogin()) render(root); return; }
     const hours = el('input'); hours.id = 'offline-limit'; hours.type = 'number'; hours.min = '1';
     hours.max = String(cur.offline_limit_max_hours); hours.value = String(cur.offline_limit_hours);
+    const openMax = el('input'); openMax.id = 'open-price-max'; openMax.inputMode = 'decimal';
+    openMax.value = centsToInput(cur.open_price_max_cents);
     const msg = el('div'); msg.id = 'settings-msg'; msg.setAttribute('role', 'status');
     const save = button('Salvesta', 'primary-btn', 'settings-save', async () => {
       const v = Number(hours.value);
       if (!Number.isInteger(v) || v < 1 || v > cur.offline_limit_max_hours) {
         msg.replaceChildren(stateBox('error', `Sisesta täisarv 1–${cur.offline_limit_max_hours}.`)); return;
       }
+      const maxCents = parseEuroInput(openMax.value);
+      if (maxCents === null || maxCents < 100) {
+        msg.replaceChildren(stateBox('error', 'Vaba summa ülempiir: sisesta summa vähemalt 1,00 €, nt 200,00.')); return;
+      }
       try {
-        const { data } = await call('/api/v1/admin/pos-settings', { method: 'PUT', body: { offline_limit_hours: v } });
+        const { data } = await call('/api/v1/admin/pos-settings', { method: 'PUT', body: { offline_limit_hours: v, open_price_max_cents: maxCents } });
         hours.value = String(data.offline_limit_hours);
-        msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h. Kassad saavad uue piirangu järgmisel ühendusel.`));
+        openMax.value = centsToInput(data.open_price_max_cents);
+        msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)}. Kassad saavad uue piirangu järgmisel ühendusel.`));
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
     body.replaceChildren(el('div', 'section-label', 'Võrguühenduseta müük'),
       el('p', 'muted', `Kui kaua tohib kassa müüa ilma keskserverita (1–${cur.offline_limit_max_hours} h). Piiri ületamisel kassa lukustub; tehtud müügid jäävad alles.`),
-      field('Piirang (tundi)', hours), save, msg);
+      field('Piirang (tundi)', hours),
+      el('div', 'section-label', 'Vaba summa'),
+      el('p', 'muted', 'Suurim summa, mille kassapidaja võib vaba summaga tootele (nt „Muu kaup“) ise sisestada. Suurem summa lükatakse tagasi.'),
+      field('Ülempiir (€)', openMax), save, msg);
   }
 
   // -------------------------------------------------------------- quarantine

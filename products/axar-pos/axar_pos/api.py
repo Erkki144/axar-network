@@ -39,7 +39,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, catalog, closing, events, realms, inventory, offline, orders, payments, reconcile, services, sync
+from . import __version__, auth, availability, catalog, closing, events, realms, inventory, offline, orders, payments, reconcile, services, sync
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .models import DrawerCashMovement, DrawerSession, Refund, Register, Sale, Tenant
@@ -57,6 +57,8 @@ class Strict(BaseModel):
 class SaleLineIn(Strict):
     product_id: Annotated[int, Field(strict=True, ge=1)]
     quantity: Qty
+    # open-price product only ("vaba summa"); the server checks kind and limit
+    unit_price_cents: Annotated[int, Field(strict=True, ge=1, le=10_000_000)] | None = None
 
 
 Id = Annotated[int, Field(strict=True, ge=1)]
@@ -68,6 +70,12 @@ Version = Annotated[int, Field(strict=True, ge=1)]
 class OrderLineIn(Strict):
     product_id: Annotated[int, Field(strict=True, ge=1)]
     quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
+    unit_price_cents: Annotated[int, Field(strict=True, ge=1, le=10_000_000)] | None = None
+
+
+class SoldOutIn(Strict):
+    product_id: Id
+    sold_out: bool
 
 
 class OrderLinesIn(Strict):
@@ -134,7 +142,7 @@ class ProductCreateIn(Strict):
     base_price_cents: PriceCents
     group_id: int | None = None
     tax_category: Literal["standard", "reduced", "zero"] = "standard"
-    kind: Literal["standard", "system", "gift_card"] = "standard"
+    kind: Literal["standard", "system", "gift_card", "open_price"] = "standard"
     short_name: Annotated[str | None, Field(max_length=40)] = None
     description: Annotated[str | None, Field(max_length=500)] = None
     hidden_at_till: bool = False
@@ -149,7 +157,7 @@ class ProductUpdateIn(Strict):
     short_name: Annotated[str | None, Field(max_length=40)] = None
     group_id: int | None = None
     tax_category: Literal["standard", "reduced", "zero"] | None = None
-    kind: Literal["standard", "system", "gift_card"] | None = None
+    kind: Literal["standard", "system", "gift_card", "open_price"] | None = None
     description: Annotated[str | None, Field(max_length=500)] = None
     hidden_at_till: bool | None = None
     active: bool | None = None
@@ -199,6 +207,8 @@ class PosSettingsIn(Strict):
     """POS settings a manager edits (owner decision 2026-11-25: limits are set
     in the POS settings screen). Offline limit: 1-72 h."""
     offline_limit_hours: Annotated[int, Field(ge=1, le=offline.MAX_OFFLINE_HOURS)]
+    # highest amount a cashier may type for an open-price product ("vaba summa")
+    open_price_max_cents: Annotated[int, Field(strict=True, ge=100, le=10_000_000)] | None = None
 
 
 class DismissIn(Strict):
@@ -843,13 +853,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             idempotency_key=idempotency_key, now=settings.clock())
         return _cash_movement_out(m)
 
+    @app.put("/api/v1/registers/{register_id}/sold-out")
+    def register_sold_out(register_id: int, body: SoldOutIn, who: Waiter, s: Db):
+        """Mark a product sold out ("otsas") at this till's place, or available
+        again. Every till of the place sees it; no money moves."""
+        till_register(who, register_id)
+        reg = services.get_register(s, who.tenant_id, register_id)
+        state = availability.set_sold_out(s, tenant_id=who.tenant_id, location_id=reg.location_id,
+                                          product_id=body.product_id, sold_out=body.sold_out,
+                                          actor=who.staff_id or who.cashier_id, now=settings.clock(),
+                                          device_id=who.device_id, session_id=who.session_id)
+        return {"product_id": body.product_id, "location_id": reg.location_id, "sold_out": state}
+
     @app.post("/api/v1/sales/quote")
     def quote_sale(body: QuoteIn, who: Catalog, s: Db):
         """Non-binding server price preview for the basket. Writes nothing."""
         return services.quote_cash_sale(
             s,
             tenant_id=who.tenant_id,
-            lines=[services.LineRequest(ln.product_id, ln.quantity) for ln in body.lines],
+            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents) for ln in body.lines],
             settings=settings,
             now=settings.clock(),
             location_id=outlet_of(who, s, body.register_id),
@@ -869,12 +891,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             register_id=body.register_id,
             cashier_id=who.cashier_id,
             idempotency_key=idempotency_key,
-            lines=[services.LineRequest(ln.product_id, ln.quantity) for ln in body.lines],
+            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents) for ln in body.lines],
             tendered_cents=body.tendered_cents,
             settings=settings,
             now=settings.clock(),
             actor_device_id=who.device_id,
             actor_session_id=who.session_id,
+            refuse_sold_out=True,
         )
         return JSONResponse(
             status_code=200 if replayed else 201,
@@ -993,7 +1016,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "id": o.id, "table_id": o.table_id, "table_name": o.table.name, "status": o.status,
             "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id,
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
-            "lines": [{"product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity}
+            "lines": [{"product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
+                       "unit_price_cents": ln.unit_price_cents}
                       for ln in o.lines],
         }
 
@@ -1046,7 +1070,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def order_lines(order_id: str, body: OrderLinesIn, who: Waiter, s: Db):
         visible_order(s, who, order_id)
         o = orders.set_lines(s, who.tenant_id, order_id, body.version,
-                             [(x.product_id, x.quantity) for x in body.lines], settings.clock())
+                             [(x.product_id, x.quantity, x.unit_price_cents) for x in body.lines], settings.clock())
         return order_out(o)
 
     @app.post("/api/v1/orders/{order_id}/kitchen")
@@ -1621,14 +1645,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def pos_settings_get(who: Who, s: Db):
         auth.require_admin(who)
         return {"offline_limit_hours": offline.offline_limit_hours(s, who.tenant_id),
-                "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS}
+                "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS,
+                "open_price_max_cents": availability.open_price_limit(s, who.tenant_id)}
 
     @app.put("/api/v1/admin/pos-settings")
     def pos_settings_put(body: PosSettingsIn, who: Who, s: Db):
         auth.require_admin(who)   # no location given: owner or tenant-wide manager only (applies everywhere)
         hours = offline.set_offline_limit(s, tenant_id=who.tenant_id, hours=body.offline_limit_hours,
-                                          actor=who.staff_id or who.cashier_id, now=settings.clock())
-        return {"offline_limit_hours": hours, "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS}
+                                          actor=who.staff_id or who.cashier_id, now=settings.clock(),
+                                          open_price_max_cents=body.open_price_max_cents)
+        return {"offline_limit_hours": hours, "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS,
+                "open_price_max_cents": availability.open_price_limit(s, who.tenant_id)}
 
     def inbox_out(r) -> dict:
         return {"id": r.id, "device_id": r.device_id, "seq": r.seq, "entry_id": r.entry_id,
@@ -1894,7 +1921,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = settings.clock()
         p, v = catalog.create_product(s, who.tenant_id, actor=who.staff_id, now=now, **body.model_dump())
         s.commit()
-        return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v)}
+        return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v) if v else None}
 
     @app.get("/api/v1/catalog/products/{product_id}")
     def cat_product(product_id: int, who: CatalogWriter, s: Db):
