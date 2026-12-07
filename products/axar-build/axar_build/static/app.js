@@ -4,7 +4,8 @@ const S = { token: '', me: null, selected: null, timer: null };
 const STATE_ET = { QUARANTINED: 'karantiinis', READY: 'ootel', IMPLEMENTING: 'töös', HANDOFF: 'ootab jooksutajat', CI_CHECK: 'CI', INDEPENDENT_REVIEW: 'ülevaatus',
   HUMAN_APPROVAL: 'ootab kinnitust', DONE: 'valmis', FAILED: 'ebaõnnestus', CANCELLED: 'tühistatud', BACKLOG: 'ootel' };
 const CONN_ET = { ready: 'valmis', not_configured: 'seadistamata', disabled: 'välja lülitatud',
-  configured_not_wired: 'võti olemas, adapter puudub', stopped: 'peatatud' };
+  no_price: 'hind määramata', transport_disabled: 'seadistatud, väljakõned keelatud',
+  ready_needs_task_approval: 'valmis, vajab ülesande luba', stopped: 'peatatud' };
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = String(text); return e; }
 function store(k, v) { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* private mode */ } }
@@ -137,6 +138,15 @@ async function openTask(key, scroll) {
     body.append(el('h3', null, 'Tulemus'));
     if (t.result.simulated) body.append(el('p', 'sim', `Simuleeritud: kohalik worker klassifitseeris käsu, koodi ega PR-i ei tehtud. PR haru: ${t.branch || '—'}.`));
     body.append(el('pre', null, JSON.stringify(t.result, null, 2)));
+  }
+  if (t.model_calls && t.model_calls.length) {
+    body.append(el('h3', null, 'Mudelikõned'));
+    const ul = el('ul', 'events'); ul.id = 'model-calls';
+    for (const c of t.model_calls) {
+      ul.append(el('li', c.status === 'ok' ? null : 'muted',
+        `${c.model} · ${c.purpose} · ${c.status}${c.simulated ? ' (simuleeritud)' : ''} · ${(c.cost_cents / 100).toFixed(2)} €${c.reason ? ' · ' + c.reason : ''}`));
+    }
+    body.append(ul);
   }
   body.append(el('h3', null, 'Kinnitused'));
   if (!t.approvals.length) body.append(el('p', 'muted', 'Kinnitusi pole. Kinnitus ainult salvestatakse: miski ei ühenda, avalda ega maksa automaatselt.'));
