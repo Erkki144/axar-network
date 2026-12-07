@@ -12,7 +12,6 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import adapters
 from .models import (TERMINAL, Approval, Attachment, AuditEvent, CheckResult, Command, Control, Heartbeat,
                      MergeBinding, PrReview, Task, TaskDependency, TaskLink)
 from .redact import redact
@@ -332,6 +331,10 @@ def task_out(s: Session, t: Task, detail: bool = False, cfg=None) -> dict:
         out["result"] = t.result
         out["approvals"] = [{"gate": a.gate, "decision": a.decision, "by": a.by, "note": a.note}
                             for a in s.scalars(select(Approval).where(Approval.task_id == t.id))]
+        from .gateway import call_out
+        from .models import ModelCall
+        out["model_calls"] = [call_out(r) for r in s.scalars(select(ModelCall).where(ModelCall.task_key == t.key)
+                                                             .order_by(ModelCall.id))]
         out["events"] = [{"at": _aware(e.at).isoformat(), "actor": e.actor, "action": e.action, "detail": e.detail}
                          for e in s.scalars(select(AuditEvent).where(AuditEvent.task_key == t.key)
                                             .order_by(AuditEvent.id))]
@@ -343,8 +346,10 @@ def _github_cfg(env):
     return GithubConfig.from_env(env)
 
 
-def status(s: Session, now: datetime, mapper_mode: str, env=None) -> dict:
+def status(s: Session, now: datetime, mapper_mode: str, env=None, transport_ready: bool = False) -> dict:
     import os
+
+    from . import gateway
     c = control(s)
     counts = dict(s.execute(select(Task.state, func.count()).group_by(Task.state)).all())
     workers = [{"worker_id": h.worker_id, "kind": h.kind, "task": h.task_key, "seen_at": _aware(h.seen_at).isoformat(),
@@ -354,5 +359,5 @@ def status(s: Session, now: datetime, mapper_mode: str, env=None) -> dict:
             "control": {"stopped": c.stopped, "stop_reason": c.stop_reason, "budget_cents": c.budget_cents,
                         "spent_cents": c.spent_cents},
             "github": {"mode": mapper_mode, **_github_cfg(env or os.environ).public()},
-            "models": adapters.connection_states(c.budget_cents, c.stopped, env or os.environ),
+            "models": gateway.connection_states(c.budget_cents, c.stopped, env or os.environ, transport_ready),
             "now": now.isoformat()}

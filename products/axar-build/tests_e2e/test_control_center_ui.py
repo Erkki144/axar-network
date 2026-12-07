@@ -114,6 +114,8 @@ def test_phone_command_to_queue_to_worker_to_status(server, browser):
     row1 = page.locator('#task-list button[data-key="AXB-0001"]')
     expect(row1).to_contain_text("ootab jooksutajat")
     expect(row1).to_contain_text("simuleeritud")
+    row1.click()
+    expect(page.locator("#model-calls")).to_contain_text("mock-local · classify · ok (simuleeritud) · 0.00 €")
 
     # a PR on the task's branch, green GitHub Actions, an independent approval (signed webhooks)
     head = "f" * 40
