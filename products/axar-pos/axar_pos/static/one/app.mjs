@@ -108,6 +108,7 @@ const S = {
   mode: 'express', category: 'Kõik',
   tables: [], tablesError: '', tableId: null, order: null, // server-side table bills
   voiding: null, // open void dialog; an unknown outcome keeps its key until answered
+  discounting: null, // open line-discount dialog
   orderBusy: false, orderQueue: Promise.resolve(), orderGen: 0, orderMsg: { text: '', cls: '' },
   bill: null, // table bill payment dialog (C3)
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
@@ -179,8 +180,17 @@ const withPrice = (pid, qty, prices, notes = {}) => ({
   ...(prices[pid] != null ? { unit_price_cents: prices[pid] } : {}),
   ...(notes[pid] ? { note: notes[pid] } : {}),
 });
-const requestLines = (lines) => lines.map((x) => withPrice(x.product.id, x.quantity,
-  { [x.product.id]: linePrice(x.product.id) }, { [x.product.id]: lineNote(x.product.id) }));
+/** Discount on a table bill line (owner 07.12); counter sales have none yet. */
+function lineDiscount(pid) {
+  const l = S.mode === 'tables' ? S.order?.lines.find((x) => x.product_id === pid) : null;
+  return l?.discount_pct ? l : null;
+}
+// Quote lines carry the bill line's discount so the till shows the server's discounted price.
+const requestLines = (lines) => lines.map((x) => {
+  const ln = withPrice(x.product.id, x.quantity, { [x.product.id]: linePrice(x.product.id) }, { [x.product.id]: lineNote(x.product.id) });
+  const d = lineDiscount(x.product.id);
+  return d ? { ...ln, discount_pct: d.discount_pct, discount_reason: d.discount_reason } : ln;
+});
 const cartSig = (lines) => JSON.stringify([S.registerId, S.mode === 'tables' ? [S.order?.id, S.order?.version] : null, requestLines(lines)]);
 const paymentLocked = () => Boolean(
   (S.payment && ['sending', 'unconfirmed'].includes(S.payment.state))
@@ -383,6 +393,110 @@ function openNoteDialog(p) {
     c.append(input, chips, msg, save, clear);
     input.focus();
   });
+}
+
+// ------------------------------------------------------------- line discounts
+// Owner 07.12 ("allahindlus"): % off one line with a reason. Up to the POS limit the waiter
+// decides; above it a DIFFERENT manager types their PIN. 100 % = on the house.
+const DISCOUNT_PCTS = [5, 10, 15, 20, 25, 50, 100];
+const DISCOUNT_REASONS = [['STAFF', 'Töötaja'], ['REGULAR', 'Püsiklient'], ['COMPLAINT', 'Heastamine'],
+  ['PROMO', 'Kampaania'], ['OTHER', 'Muu põhjus']];
+const discountLabel = (d) => (d.discount_reason === 'OTHER' && d.discount_text) || (DISCOUNT_REASONS.find(([c]) => c === d.discount_reason)?.[1] || '').toLowerCase();
+const discountNeedsApproval = (pct) => AUTH.mode === 'server' && pct > (S.order?.discount_free_pct ?? 10)
+  && !(AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
+
+function openDiscountDialog(p) {
+  if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne arve muutmist.'); return; }
+  if (S.mode !== 'tables' || !S.order) return;
+  const cur = lineDiscount(p.id);
+  S.discounting = { orderId: S.order.id, product: p, pct: cur?.discount_pct || null, reason: cur?.discount_reason || '',
+    text: cur?.discount_text || '', approverId: '', approverPin: '', approvalId: null, state: 'edit', error: '', had: Boolean(cur) };
+  openModal((c) => renderDiscount(c));
+}
+
+function renderDiscount(c) {
+  const d = S.discounting; if (!d) return;
+  c.replaceChildren();
+  const busy = d.state === 'sending';
+  const title = el('h2', null, `Soodustus: ${d.product.name}`); title.id = 'dialog-title';
+  const limit = S.order?.discount_free_pct ?? 10;
+  c.append(title, el('p', 'muted', AUTH.mode === 'server' ? `Kuni ${limit} % annad ise, suurema soodustuse kinnitab teine juht.` : 'Soodustus kehtib selle rea kogu kogusele.'));
+  const pcts = el('div', 'note-chips discount-pcts'); pcts.setAttribute('role', 'group'); pcts.setAttribute('aria-label', 'Protsent');
+  for (const v of DISCOUNT_PCTS) {
+    const b = el('button', d.pct === v ? 'selected' : null, v === 100 ? 'Tasuta (100 %)' : `${v} %`); b.type = 'button';
+    b.dataset.pct = String(v); b.setAttribute('aria-pressed', String(d.pct === v)); b.disabled = busy;
+    b.addEventListener('click', () => { d.pct = v; d.approvalId = null; renderDiscount(c); });
+    pcts.append(b);
+  }
+  const reasons = el('div', 'note-chips discount-reasons'); reasons.setAttribute('role', 'group'); reasons.setAttribute('aria-label', 'Põhjus');
+  for (const [code, label] of DISCOUNT_REASONS) {
+    const b = el('button', d.reason === code ? 'selected' : null, label); b.type = 'button';
+    b.dataset.reason = code; b.setAttribute('aria-pressed', String(d.reason === code)); b.disabled = busy;
+    b.addEventListener('click', () => { d.reason = code; d.approvalId = null; renderDiscount(c); });
+    reasons.append(b);
+  }
+  c.append(el('div', 'section-label', 'Protsent'), pcts, el('div', 'section-label', 'Põhjus (kohustuslik)'), reasons);
+  const ok = el('button', 'primary-btn', d.pct ? `Anna soodustus ${d.pct} %` : 'Vali protsent'); ok.type = 'button'; ok.id = 'discount-save';
+  const needs = () => discountNeedsApproval(d.pct || 0);
+  const valid = () => Boolean(d.pct) && Boolean(d.reason) && (d.reason !== 'OTHER' || d.text.trim().length >= 3)
+    && (!needs() || Boolean(d.approvalId) || approverReady(d));
+  if (d.reason === 'OTHER') {
+    const t = el('input', 'tender-input'); t.id = 'discount-text'; t.maxLength = 140; t.autocomplete = 'off';
+    t.placeholder = 'Kirjelda põhjust'; t.value = d.text; t.disabled = busy;
+    t.addEventListener('input', () => { d.text = t.value; d.approvalId = null; ok.disabled = !valid(); });
+    c.append(t);
+  }
+  if (needs() && !busy) c.append(approvalFields(d, () => { ok.disabled = !valid(); }));
+  if (busy) c.append(stateBox('busy', 'Salvestan soodustust…'));
+  if (d.state === 'error') c.append(stateBox('error', `Soodustust ei salvestatud: ${d.error}`));
+  ok.disabled = busy || !valid();
+  ok.addEventListener('click', () => submitDiscount(d.pct));
+  c.append(ok);
+  if (d.had) {
+    const rm = el('button', 'secondary-btn', 'Eemalda soodustus'); rm.type = 'button'; rm.id = 'discount-remove'; rm.disabled = busy;
+    rm.addEventListener('click', () => submitDiscount(null));
+    c.append(rm);
+  }
+}
+
+/** Setting the same discount twice changes nothing, so a retry is always safe. */
+function submitDiscount(pct) {
+  const d = S.discounting;
+  if (!d || d.state === 'sending') return;
+  S.orderQueue = S.orderQueue.then(async () => {
+    const o = S.order;
+    if (!o || o.id !== d.orderId) { d.state = 'error'; d.error = 'arve on vahetunud'; renderDiscount($('modal-content')); return; }
+    const want = pct ? { pct, reason_code: d.reason, ...(d.reason === 'OTHER' ? { reason_text: d.text.trim() } : {}) } : { pct: null };
+    d.state = 'sending'; d.error = '';
+    renderDiscount($('modal-content'));
+    const headers = {};
+    if (pct && discountNeedsApproval(pct)) {
+      if (!d.approvalId) {
+        try {
+          const { data } = await api('/api/v1/auth/approvals', { method: 'POST', body: {
+            action: 'discount', ...approverBody(d), request: { order_id: o.id, product_id: d.product.id, ...want } } });
+          d.approvalId = data.approval_id;
+        } catch (e) {
+          d.state = 'error'; d.error = `juhi kinnitus ebaõnnestus: ${e.message}`;
+          renderDiscount($('modal-content')); return;
+        } finally { d.approverPin = ''; }
+      }
+      headers['X-Approval-Id'] = d.approvalId;
+    }
+    S.orderBusy = true;
+    try {
+      const { data } = await api(`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`, { method: 'PUT', body: { version: o.version, ...want }, headers });
+      if (S.order?.id === data.id) S.order = data;
+      S.discounting = null; closeModal();
+      setOrderMessage(pct ? `Soodustus ${pct} % antud: ${d.product.name}.` : `Soodustus eemaldatud: ${d.product.name}.`, 'ok');
+    } catch (e) {
+      d.state = 'error'; d.error = e instanceof ApiError && e.code === 'order_changed' ? 'arvet muudeti teises seadmes – proovi uuesti' : e.message;
+      d.approvalId = null;
+      if (e instanceof ApiError && e.code === 'order_changed') { S.orderGen++; await reloadOrder(); }
+      if (S.discounting === d) renderDiscount($('modal-content'));
+    } finally { S.orderBusy = false; }
+    refreshTableView();
+  }).catch(() => { S.orderBusy = false; });
 }
 
 // ------------------------------------------------ void after the kitchen has it
@@ -614,6 +728,7 @@ function renderBasket() {
     const plus = el('button', 'qty-btn', '+'); plus.type = 'button'; plus.setAttribute('aria-label', `Lisa: ${p.name}`);
     plus.addEventListener('click', () => changeQuantity(p.id, 1));
     ctr.append(minus, el('span', 'qty-count', String(quantity)), plus);
+    const acts = el('div', 'cart-actions');   // note / discount / void: own wrapping row (fits a phone)
     const sent = sentQuantity(p.id);
     const note = lineNote(p.id);
     if (p.prep_station) {     // only items someone makes take a kitchen note
@@ -623,7 +738,16 @@ function renderBasket() {
       nb.disabled = tableMode && sent > 0;
       if (nb.disabled) nb.title = 'Köök on selle juba saanud – märkust ei saa muuta';
       nb.addEventListener('click', () => openNoteDialog(p));
-      ctr.append(nb);
+      acts.append(nb);
+    }
+    const disc = lineDiscount(p.id);
+    if (tableMode && S.order) {   // owner 07.12: % off this line with a reason
+      const db = el('button', `discount-btn${disc ? ' has-discount' : ''}`, disc ? `−${disc.discount_pct} %` : '% Soodustus'); db.type = 'button';
+      db.dataset.discount = String(p.id);
+      db.setAttribute('aria-label', `Soodustus: ${p.name}`);
+      db.disabled = S.orderBusy;
+      db.addEventListener('click', () => openDiscountDialog(p));
+      acts.append(db);
     }
     if (tableMode && sent > 0) {  // the kitchen has it: it leaves the bill only as a void with a reason
       const vb = el('button', 'void-btn', '⊘ Tühista'); vb.type = 'button';
@@ -631,13 +755,15 @@ function renderBasket() {
       vb.setAttribute('aria-label', `Tühista köögis olev toode: ${p.name}`);
       vb.disabled = S.orderBusy;
       vb.addEventListener('click', () => openVoidDialog(p));
-      ctr.append(vb);
+      acts.append(vb);
       if (minus.disabled) minus.title = 'Köök on selle juba saanud – kasuta „Tühista“';
     }
     const detail = p.open_price ? `vaba summa ${formatEuro(linePrice(p.id))}` : `${formatEuro(p.price_cents)} / tk`;
     body.append(el('div', 'cart-name', p.name));
     if (note) body.append(el('div', 'cart-note', `↳ ${note}`));
+    if (disc) body.append(el('div', 'cart-discount', `Soodustus −${disc.discount_pct} % · ${discountLabel(disc)}`));
     body.append(el('div', 'cart-detail', `${detail}${tableMode && sent ? ` · köögis ${sent}` : ''}${p.sold_out ? ' · OTSAS' : ''}`), ctr);
+    if (acts.childElementCount) body.append(acts);
     // Line gross from the server quote when available (price × qty is display only).
     const ql = S.quote && S.quoteSig === cartSig(lines) ? S.quote.lines.find((l) => l.product_id === p.id && l.quantity === quantity) : null;
     row.append(el('span', 'cart-icon', icon), body, el('strong', 'cart-price', ql ? formatEuro(ql.gross_cents) : '…'));

@@ -407,6 +407,10 @@ class SaleLine(Base):
     quantity: Mapped[int] = mapped_column(Integer)
     # Kitchen note carried from the basket (counter sale → kitchen ticket); not printed on the receipt.
     note: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    # Owner 07.12: gross = unit × qty − discount_cents; discount_cents = half-up(unit × qty × pct / 100).
+    discount_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    discount_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    discount_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     gross_cents: Mapped[int] = mapped_column(BigInteger)
     tax_category: Mapped[str] = mapped_column(String(32))
     vat_rate_bp: Mapped[int] = mapped_column(Integer)
@@ -695,6 +699,13 @@ class OrderLine(Base):
     unit_price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Owner 07.12: a note for the kitchen ("ilma sibulata"). Locked once the line was sent.
     note: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    # Owner 07.12 ("allahindlus"): percentage off this line with a reason; above the POS
+    # limit a different manager approved it (approvals table). 100 % = on the house.
+    discount_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    discount_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    discount_text: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    discount_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    discount_approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
@@ -1294,6 +1305,8 @@ class PosSettings(Base):
     offline_limit_hours: Mapped[int] = mapped_column(Integer, default=72)
     # Highest amount a cashier may type for an open-price product ("vaba summa").
     open_price_max_cents: Mapped[int] = mapped_column(BigInteger, default=20000, server_default="20000")
+    # Highest line discount (%) a waiter/cashier gives alone; above it a different manager approves.
+    discount_free_pct: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
     updated_at: Mapped[datetime]
     updated_by: Mapped[str] = mapped_column(String(64))
 

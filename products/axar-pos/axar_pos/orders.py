@@ -345,7 +345,7 @@ def pay_order_cash(s: Session, *, tenant_id: str, order_id: str, expected_versio
     # Lock order (C3): bill row first, then the drawer inside the sale — the
     # same order as split payments, so the two paths cannot deadlock.
     s.execute(select(Order.id).where(Order.id == order_id, Order.tenant_id == tenant_id).with_for_update())
-    lines = [services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note) for ln in order.lines]
+    lines = [services.line_request(ln) for ln in order.lines]
 
     def close_order(sess: Session, sale: Sale) -> None:
         res = sess.execute(update(Order).where(
@@ -467,3 +467,50 @@ def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, 
         raise Conflict("concurrent change; reload the order and retry")
     s.refresh(ticket)
     return v, ticket, False
+
+
+# --------------------------------------------------------------- discounts
+# Owner 07.12 ("allahindlus"): a percentage off one line of an open bill, with a reason.
+# Above the POS limit a different manager approves exactly this discount (the API checks
+# it); 100 % puts the item on the house. Removing a discount needs no approval.
+
+def discount_free_pct(s: Session, tenant_id: str) -> int:
+    from .models import PosSettings
+
+    row = s.get(PosSettings, tenant_id)
+    return row.discount_free_pct if row is not None and row.discount_free_pct is not None else 10
+
+
+def discount_request_hash(order_id: str, product_id: int, pct: int, reason_code: str,
+                          reason_text: str | None) -> str:
+    """What a manager approves: this line, this percentage, this reason (not the bill version)."""
+    return _hash({"order_id": order_id, "product_id": product_id, "pct": pct, "reason_code": reason_code,
+                  "reason_text": (reason_text or "").strip() or None})
+
+
+def set_discount(s: Session, tenant_id: str, order_id: str, expected_version: int, *, product_id: int,
+                 pct: int | None, reason_code: str | None, reason_text: str | None, actor: str,
+                 approved_by: str | None, now: datetime, before_commit=None) -> Order:
+    text = (reason_text or "").strip() or None
+    if pct is not None:
+        if not 1 <= pct <= 100 or reason_code not in services.DISCOUNT_REASONS:
+            raise services.InvalidDiscount("a discount is 1-100 % with a known reason")
+        if reason_code == "OTHER" and (text is None or len(text) < 3):
+            raise services.InvalidDiscount("describe the reason (at least 3 characters)")
+    order = get_order(s, tenant_id, order_id)
+    line = next((ln for ln in order.lines if ln.product_id == product_id), None)
+    if line is None:
+        raise NotFound("this item is not on the bill")
+    _bump(s, tenant_id, order_id, expected_version, now)       # open bill + version check
+    line = s.scalar(select(OrderLine).where(OrderLine.order_id == order_id, OrderLine.product_id == product_id))
+    if pct is None:
+        line.discount_pct = line.discount_reason = line.discount_text = None
+        line.discount_by = line.discount_approved_by = None
+    else:
+        line.discount_pct, line.discount_reason, line.discount_text = pct, reason_code, text
+        line.discount_by, line.discount_approved_by = actor, approved_by
+    _order_event(s, order, "order.changed", now, version=expected_version + 1)
+    if before_commit is not None:
+        before_commit(s)
+    s.commit()
+    return get_order(s, tenant_id, order_id)

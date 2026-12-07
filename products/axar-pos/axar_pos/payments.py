@@ -89,7 +89,7 @@ class BillState:
 
 
 def _lines(order: Order) -> list[services.LineRequest]:
-    return [services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note) for ln in order.lines]
+    return [services.line_request(ln) for ln in order.lines]
 
 
 def bill_state(s: Session, tenant_id: str, order: Order, now: datetime, settings: Settings) -> BillState:

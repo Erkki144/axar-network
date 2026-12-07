@@ -94,7 +94,7 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 | 5 | **Laua üleviimine / arvete ühendamine** | laudu vahetatakse pidevalt | „Tõsta“ viib kogu arve või read teise lauda, „Ühenda“ liidab kaks arvet |
 | 6 | **Köögiekraani tagasikutsumine ja olekud** | köök vajutab kogemata „valmis“ | olekud: uus → töös → valmis → välja antud. „Kutsu tagasi“ (*recall*) toob viimased valmis piletid tagasi. Taimeri läved seadistatakse |
 | 7 | **Saalikaart** | ettekandja näeb, kus mis toimub | lauad joonistatakse nagu saalis, värviga (vaba / tellinud / söövad / ootab arvet) ja ajaga |
-| 8 | **Allahindlused** (protsent / summa, real / arvel) | sooduskampaaniad, töötajahind | eelseadistatud allahindlused ja õigused, suurem allahindlus nõuab juhatajat |
+| 8 | **Allahindlused** (protsent / summa, real / arvel) (lauas tehtud, vt 4.2) | sooduskampaaniad, töötajahind | eelseadistatud allahindlused ja õigused, suurem allahindlus nõuab juhatajat |
 | 9 | **Jootraha** | Eestis väiksem, aga kaardiga sage | terminal küsib jootraha, see läheb eraldi kontole ja vahetuse aruandesse |
 | 10 | **Tellimuse number kliendiekraanile** | letis on number kõige olulisem | „valmis“ olekus number kuvatakse ootajate ekraanil |
 
@@ -111,6 +111,22 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
   kustutada ei saa. Kontroll R11 nõuab, et iga tühistuspilet vastaks tühistuskirjele ja köögi
   netokogus võrduks saadetud kogusega.
 - **Veel tegemata:** kompensatsioon (*comp*), kus rida jääb arvele 0-hinnaga, ja tühistuste aruanne
+  päeva lõpus.
+
+### 4.2 Soodustused (07.12, PR pos-discounts)
+
+- Laua arve igal real on nupp **„% Soodustus“**. Valid protsendi (5 / 10 / 15 / 20 / 25 / 50 % või
+  **Tasuta 100 %**) ja põhjuse: *Töötaja*, *Püsiklient*, *Heastamine*, *Kampaania* või *Muu põhjus*.
+  „Muu“ puhul tuleb põhjus kirja panna.
+- Soodustuse piiri seab omanik kontoris (Seaded → Soodustused, vaikimisi 10 %). Kuni selle piirini
+  annab ettekandja soodustuse ise. Suurema kinnitab **teine juht oma PIN-iga** ja kinnitus kehtib
+  just sellele reale, protsendile ja põhjusele. Piir 0 tähendab, et kinnitust küsitakse alati.
+- „Tasuta (100 %)“ on sama, mis kompensatsioon: toode jääb arvele, aga hind on 0.
+- Soodustus näidatakse ostukorvis („Soodustus −20 % · töötaja“) ja tšekil rea all eraldi reana.
+  Summad arvutab alati server: rida = hind × kogus − soodustus (ümardatud sendini).
+- Soodustusega rea tagastamisel makstakse tagasi täpselt see, mis maksti, mitte täishinda.
+  Kontroll R2 nõuab, et iga müügirea summa võrduks hind × kogus − soodustus.
+- **Veel tegemata:** soodustus kiirmüügis (letis), soodustus kogu arvele ja soodustuste aruanne
   päeva lõpus.
 
 ## 5. Nupustruktuur – põhimõtted, mida järgime

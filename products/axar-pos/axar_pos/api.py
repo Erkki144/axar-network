@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, object_session, sessionmaker
 
 import asyncio
 import json
@@ -125,8 +125,14 @@ class BankImportIn(Strict):
     lines: Annotated[list[BankLineIn], Field(min_length=1, max_length=1000)]
 
 
+class QuoteLineIn(SaleLineIn):
+    # Preview of a table bill's discounted line (the discount itself lives on the bill line)
+    discount_pct: Annotated[int, Field(strict=True, ge=1, le=100)] | None = None
+    discount_reason: Literal["STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER"] | None = None
+
+
 class QuoteIn(Strict):
-    lines: Annotated[list[SaleLineIn], Field(min_length=1, max_length=200)]
+    lines: Annotated[list[QuoteLineIn], Field(min_length=1, max_length=200)]
     register_id: int | None = None  # outlet prices (P1-1a); till sessions use their own register
 
 
@@ -222,6 +228,8 @@ class PosSettingsIn(Strict):
     offline_limit_hours: Annotated[int, Field(ge=1, le=offline.MAX_OFFLINE_HOURS)]
     # highest amount a cashier may type for an open-price product ("vaba summa")
     open_price_max_cents: Annotated[int, Field(strict=True, ge=100, le=10_000_000)] | None = None
+    # highest line discount (%) a waiter gives alone; above it a different manager approves (0 = always)
+    discount_free_pct: Annotated[int, Field(strict=True, ge=0, le=100)] | None = None
 
 
 class DismissIn(Strict):
@@ -317,6 +325,26 @@ class OrderVoidIn(Strict):
     reason_text: Annotated[str, Field(max_length=300)] | None = None
 
 
+DiscountReason = Literal["STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER"]
+Pct = Annotated[int, Field(strict=True, ge=1, le=100)]
+
+
+class OrderDiscountIn(Strict):
+    """Owner 07.12: % off one line of an open bill (null pct removes the discount)."""
+    version: Version
+    pct: Pct | None
+    reason_code: DiscountReason | None = None
+    reason_text: Annotated[str, Field(max_length=140)] | None = None
+
+
+class DiscountApprovalRequest(Strict):
+    order_id: Annotated[str, Field(min_length=1, max_length=36)]
+    product_id: Id
+    pct: Pct
+    reason_code: DiscountReason
+    reason_text: Annotated[str, Field(max_length=140)] | None = None
+
+
 class OrderVoidApprovalRequest(Strict):
     order_id: Annotated[str, Field(min_length=1, max_length=36)]
     product_id: Id
@@ -326,7 +354,7 @@ class OrderVoidApprovalRequest(Strict):
 
 
 class ApprovalIn(Strict):
-    action: Literal["refund", "drawer_close", "drawer_cash_out", "order_void"]
+    action: Literal["refund", "drawer_close", "drawer_cash_out", "order_void", "discount"]
     # #81: omit = the manager types only their PIN (the server finds them).
     approver_id: Annotated[str | None, Field(min_length=1, max_length=36)] = None
     pin: Annotated[str, Field(min_length=1, max_length=16)]
@@ -901,7 +929,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return services.quote_cash_sale(
             s,
             tenant_id=who.tenant_id,
-            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note) for ln in body.lines],
+            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
+                                        ln.discount_pct, ln.discount_reason) for ln in body.lines],
             settings=settings,
             now=settings.clock(),
             location_id=outlet_of(who, s, body.register_id),
@@ -1047,8 +1076,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id,
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
             "lines": [{"product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
-                       "unit_price_cents": ln.unit_price_cents, "note": ln.note}
+                       "unit_price_cents": ln.unit_price_cents, "note": ln.note,
+                       "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
+                       "discount_text": ln.discount_text}
                       for ln in o.lines],
+            # the till shows the manager PIN fields above this line discount (owner 07.12)
+            "discount_free_pct": orders.discount_free_pct(object_session(o), o.tenant_id),
         }
 
     def ticket_out(t) -> dict:
@@ -1140,6 +1173,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                               "approved_by": v.approved_by, "created_at": v.created_at.isoformat()},
                                      "ticket": ticket_out(ticket),
                                      "order": order_out(orders.get_order(s, who.tenant_id, order_id))})
+
+    @app.put("/api/v1/orders/{order_id}/lines/{product_id}/discount")
+    def order_discount(order_id: str, product_id: int, body: OrderDiscountIn, who: Waiter, s: Db,
+                       x_approval_id: Annotated[str | None, Header(max_length=36)] = None):
+        """% off one line (owner 07.12). Up to the POS limit the waiter decides; above it a
+        DIFFERENT manager approves exactly this line, percentage and reason (single use)."""
+        visible_order(s, who, order_id)
+        now = settings.clock()
+        if body.pct is not None and body.reason_code is None:
+            raise services.InvalidDiscount("a discount needs a reason")
+        approved_by, before_commit = None, None
+        limit = orders.discount_free_pct(s, who.tenant_id)
+        if body.pct is not None and body.pct > limit:
+            if who.demo or who.roles & set(auth.MANAGER_ROLES):
+                approved_by = who.staff_id or who.cashier_id
+            else:
+                a = auth.peek_approval(s, who, x_approval_id, "discount", orders.discount_request_hash(
+                    order_id, product_id, body.pct, body.reason_code, body.reason_text), now)
+                approved_by = a.approver_id
+
+                def before_commit(sess, approval_id=a.id):
+                    auth.consume_approval(sess, approval_id, now)
+        o = orders.set_discount(s, who.tenant_id, order_id, body.version, product_id=product_id, pct=body.pct,
+                                reason_code=body.reason_code, reason_text=body.reason_text,
+                                actor=who.staff_id or who.cashier_id, approved_by=approved_by, now=now,
+                                before_commit=before_commit)
+        return order_out(o)
 
     @app.post("/api/v1/orders/{order_id}/kitchen")
     def order_kitchen(order_id: str, body: OrderVersionIn, who: Waiter, s: Db,
@@ -1479,6 +1539,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             r = OrderVoidApprovalRequest.model_validate(body.request)
             visible_order(s, who, r.order_id)
             req_hash = orders.void_request_hash(r.order_id, r.product_id, r.quantity, r.reason_code, r.reason_text)
+        elif body.action == "discount":
+            r = DiscountApprovalRequest.model_validate(body.request)
+            visible_order(s, who, r.order_id)
+            req_hash = orders.discount_request_hash(r.order_id, r.product_id, r.pct, r.reason_code, r.reason_text)
         elif body.action == "drawer_close":
             r = DrawerCloseApprovalRequest.model_validate(body.request)
             req_hash = drawer_close_hash(r.drawer_id, r.counted_cents)
@@ -1729,16 +1793,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth.require_admin(who)
         return {"offline_limit_hours": offline.offline_limit_hours(s, who.tenant_id),
                 "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS,
-                "open_price_max_cents": availability.open_price_limit(s, who.tenant_id)}
+                "open_price_max_cents": availability.open_price_limit(s, who.tenant_id),
+                "discount_free_pct": orders.discount_free_pct(s, who.tenant_id)}
 
     @app.put("/api/v1/admin/pos-settings")
     def pos_settings_put(body: PosSettingsIn, who: Who, s: Db):
         auth.require_admin(who)   # no location given: owner or tenant-wide manager only (applies everywhere)
         hours = offline.set_offline_limit(s, tenant_id=who.tenant_id, hours=body.offline_limit_hours,
                                           actor=who.staff_id or who.cashier_id, now=settings.clock(),
-                                          open_price_max_cents=body.open_price_max_cents)
+                                          open_price_max_cents=body.open_price_max_cents,
+                                          discount_free_pct=body.discount_free_pct)
         return {"offline_limit_hours": hours, "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS,
-                "open_price_max_cents": availability.open_price_limit(s, who.tenant_id)}
+                "open_price_max_cents": availability.open_price_limit(s, who.tenant_id),
+                "discount_free_pct": orders.discount_free_pct(s, who.tenant_id)}
 
     def inbox_out(r) -> dict:
         return {"id": r.id, "device_id": r.device_id, "seq": r.seq, "entry_id": r.entry_id,
