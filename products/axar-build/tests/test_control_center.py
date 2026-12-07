@@ -126,16 +126,16 @@ def test_end_to_end_command_queue_worker_status_is_labelled_simulated(operator, 
     r = worker.run_once(factory, "mock@ci", clock)
     assert r == {"status": "done", "task": key}
     t = viewer.get(f"/api/tasks/{key}").json()
-    assert t["state"] == "DONE" and t["simulated"] is True
+    assert t["state"] == "HANDOFF" and t["simulated"] is True and t["branch"] == "claude/axb-0001"
     assert t["result"]["adapter"] == "mock-local" and set(t["result"]["areas"]) >= {"books", "payments"}
     assert t["result"]["risk"] == "high" and t["result"]["needs_owner_gate"] == ["deploy"]
     st = viewer.get("/api/status").json()
-    assert st["counts"] == {"DONE": 1}
+    assert st["counts"] == {"HANDOFF": 1}
     assert st["workers"][0]["worker_id"] == "mock@ci" and st["workers"][0]["alive"] is True
     clock.tick(minutes=5)
     assert viewer.get("/api/status").json()["workers"][0]["alive"] is False
     assert worker.run_once(factory, "mock@ci", clock) == {"status": "idle"}
-    assert actions(factory, key) == ["command.received", "github.mapped", "task.leased", "task.completed"]
+    assert actions(factory, key) == ["command.received", "github.mapped", "task.leased", "task.handoff"]
 
 
 def test_model_connections_report_actual_state_and_paid_calls_need_budget():

@@ -184,6 +184,35 @@ def create_app(session_factory=None, mapper=None, clock=None, env=None) -> FastA
             return [{"at": queue._aware(e.at).isoformat(), "actor": e.actor, "action": e.action,
                      "task": e.task_key, "detail": e.detail} for e in rows]
 
+    @app.post("/api/github/webhook")
+    async def github_webhook(request: Request):
+        """Signed GitHub deliveries only. Disabled (503) until AXAR_BUILD_WEBHOOK_SECRET is set."""
+        from . import github_events
+        secret = env.get("AXAR_BUILD_WEBHOOK_SECRET", "")
+        if not secret:
+            raise queue.BuildError("webhook secret not configured", "webhook_disabled", 503)
+        body = await request.body()
+        if len(body) > 2_000_000:
+            raise queue.BuildError("payload too large", "too_large", 413)
+        if not github_events.verify_signature(secret, body, request.headers.get("X-Hub-Signature-256")):
+            with factory() as s:
+                queue.audit(s, now(), "github", "webhook.bad_signature")
+                s.commit()
+            raise queue.BuildError("bad signature", "bad_signature", 401)
+        delivery = request.headers.get("X-GitHub-Delivery", "")[:80]
+        event = request.headers.get("X-GitHub-Event", "")
+        if not delivery or not event:
+            raise queue.BuildError("missing delivery or event header", "bad_delivery")
+        import json as _json
+        try:
+            payload = _json.loads(body)
+        except ValueError:
+            raise queue.BuildError("body is not JSON", "bad_delivery")
+        with factory() as s:
+            outcome = github_events.handle(s, now(), event, delivery, payload)
+            s.commit()
+        return {"outcome": outcome}
+
     @app.post("/api/worker/run-once")
     def run_worker(w: auth.Who = Depends(need("operator"))):
         """Runs the zero-cost mock worker once, in-process (local demo only)."""

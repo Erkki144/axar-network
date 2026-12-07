@@ -20,7 +20,9 @@ See on **arenduse juhtkiht** ja on POS-ist/OFFICE-ist lahus: oma andmebaas, oma 
 | Saladuste eemaldus enne salvestust, GitHubi ja kuvamist | `redact.py` | `test_secrets_are_redacted…` |
 | Kinnitused (merge / deploy / tasuline mudel) — **ainult salvestatakse**, midagi ei ühendata ega avaldata | `POST /api/tasks/{key}/approvals` | `test_approval_is_recorded_once…` |
 | Ainult lisatav auditilogi | `models._append_only` | `test_cancel_and_audit_log…` |
-| Null-kuluga kohalik worker (klassifitseerib käsu, tulemus märgitud **simuleeritud**) | `worker.py` | `test_end_to_end…` |
+| Null-kuluga kohalik worker (klassifitseerib käsu, tulemus märgitud **simuleeritud**, ülesanne jääb olekusse „ootab jooksutajat“ haruga `claude/axb-NNNN`) | `worker.py` | `test_end_to_end…` |
+| **GitHubi webhook** (allkirjastatud, iga delivery üks kord): PR → `CI_CHECK`; GitHub Actions roheline → `INDEPENDENT_REVIEW`; punane → tagasi parandusse (piiratud katsed); sõltumatu heakskiit (mitte PR-i autor) → `HUMAN_APPROVAL`; ühendatud → `DONE` (ilma salvestatud omaniku loata märgitakse auditis) | `github_events.py`, `POST /api/github/webhook` | `tests/test_github_webhook.py`, e2e |
+| CI tõendid ülesande juures (head SHA, tulemus), vanad CI tulemused eiratakse | `CiRun` | `test_stale_ci…` |
 
 ## Käivitamine (kohalik)
 
@@ -30,13 +32,20 @@ pip install -r requirements-dev.txt
 AXAR_BUILD_DEV=1 uvicorn axar_build.api:app --host 127.0.0.1 --port 8090
 # brauseris http://127.0.0.1:8090  → tõend dev-owner | dev-operator | dev-viewer
 python -m axar_build.worker --once          # või nupp „Käivita kohalik worker üks kord“
-python -m pytest                            # 19 testi (SQLite)
-AXAR_BUILD_TEST_PG=postgresql+psycopg://…/axar_build_test python -m pytest   # 20 testi (PostgreSQL)
+python -m pytest                            # 27 testi (SQLite)
+AXAR_BUILD_TEST_PG=postgresql+psycopg://…/axar_build_test python -m pytest   # 28 testi (PostgreSQL)
 python -m pytest tests_e2e                  # brauser, telefoni- ja lauaarvuti ekraanipildid tests_e2e/shots/
 ```
 
 Päris kasutuses: `AXAR_BUILD_DATABASE_URL=postgresql+psycopg://…` ja `AXAR_BUILD_TOKENS="nimi:roll:sha256(tõend)"`
 (ainult räsid; `AXAR_BUILD_DEV` välja).
+
+## GitHubi webhooki seadistus (kui juhtpaneel on kuskil avalikult kättesaadav)
+
+1. `AXAR_BUILD_WEBHOOK_SECRET` = juhuslik pikk väärtus (ainult keskkonnamuutujas, mitte hoidlas).
+2. GitHub → repo Settings → Webhooks → Payload URL `https://<host>/api/github/webhook`, Content type `application/json`,
+   sama secret, sündmused: **Pull requests, Check suites, Pull request reviews**.
+3. Ilma secretita vastab endpoint 503 ja juhtpaneel näitab „Webhook: seadistamata“.
 
 ## Mis EI tööta veel (ausalt)
 
@@ -50,7 +59,7 @@ Päris kasutuses: `AXAR_BUILD_DATABASE_URL=postgresql+psycopg://…` ja `AXAR_BU
 
 ## Järgmised sammud (issue #60 omaniku kommentaarid 07.12)
 
-1. CI tulemuste ja PR-ide sidumine ülesandega (GitHub Actions → webhook → `CI_CHECK` / `INDEPENDENT_REVIEW` olekud).
+1. ~~CI tulemuste ja PR-ide sidumine ülesandega~~ — tehtud (webhook).
 2. Mudeliadapterite liides (Claude, Gemini, OpenAI, Ollama) mock-transpordiga, eelarvevalvur, võrdlustest enne marsruutimist.
 3. AXAR BLUEPRINT: olemasolevate arhitektuuridokumentide üks indekseeritud allikas (ilma dubleerimiseta).
 4. Turuvõrdlus (CompuCash, Square, Odoo POS, Lavu, TouchBistro) avalikest dokumentidest, ilma kopeerimiseta.

@@ -18,8 +18,9 @@ class Base(DeclarativeBase):
     pass
 
 
-# Task states follow products/axar-pos/docs/BUILD_HANDOFF.md.
-TASK_STATES = ("BACKLOG", "READY", "IMPLEMENTING", "CI_CHECK", "INDEPENDENT_REVIEW", "HUMAN_APPROVAL",
+# Task states follow products/axar-pos/docs/BUILD_HANDOFF.md. HANDOFF = triaged, waiting for an
+# implementation runner to open a PR on the task's branch (the zero-cost worker stops here).
+TASK_STATES = ("BACKLOG", "READY", "IMPLEMENTING", "HANDOFF", "CI_CHECK", "INDEPENDENT_REVIEW", "HUMAN_APPROVAL",
                "DONE", "FAILED", "CANCELLED")
 TERMINAL = ("DONE", "FAILED", "CANCELLED")
 
@@ -92,6 +93,39 @@ class Approval(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class TaskLink(Base):
+    """The task's pull request on GitHub (one per task). GitHub stays canonical; this is the mapping."""
+    __tablename__ = "task_links"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), unique=True)
+    pr_number: Mapped[int] = mapped_column(Integer, unique=True)
+    pr_url: Mapped[str] = mapped_column(String(300))
+    pr_author: Mapped[str] = mapped_column(String(80))
+    branch: Mapped[str] = mapped_column(String(200))
+    head_sha: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class CiRun(Base):
+    """CI evidence for a task: one row per finished GitHub Actions suite on a PR head (append-only)."""
+    __tablename__ = "ci_runs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    head_sha: Mapped[str] = mapped_column(String(64))
+    conclusion: Mapped[str] = mapped_column(String(30))
+    url: Mapped[str] = mapped_column(String(300))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class WebhookDelivery(Base):
+    """Every GitHub delivery id is processed once; a redelivery is acknowledged and ignored."""
+    __tablename__ = "webhook_deliveries"
+    delivery_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    event: Mapped[str] = mapped_column(String(40))
+    outcome: Mapped[str] = mapped_column(String(80))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Heartbeat(Base):
     __tablename__ = "worker_heartbeats"
     worker_id: Mapped[str] = mapped_column(String(80), primary_key=True)
@@ -129,6 +163,6 @@ class AppendOnlyViolation(RuntimeError):
 @event.listens_for(Session, "before_flush")
 def _append_only(session, _ctx, _instances):
     for obj in list(session.dirty) + list(session.deleted):
-        if isinstance(obj, (AuditEvent, Approval, Command, Attachment)) and (
+        if isinstance(obj, (AuditEvent, Approval, Command, Attachment, CiRun)) and (
                 obj in session.deleted or session.is_modified(obj)):
             raise AppendOnlyViolation(f"{type(obj).__name__} rows are append-only")

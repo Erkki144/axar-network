@@ -17,6 +17,7 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+WEBHOOK_SECRET = "e2e-only-webhook-secret"
 SHOTS = Path(os.environ.get("AXAR_BUILD_SHOTS", ROOT / "tests_e2e" / "shots"))
 
 
@@ -29,7 +30,8 @@ def _port() -> int:
 @pytest.fixture
 def server(tmp_path):
     port = _port()
-    env = {**os.environ, "AXAR_BUILD_DEV": "1", "AXAR_BUILD_DATABASE_URL": f"sqlite:///{tmp_path / 'b.db'}"}
+    env = {**os.environ, "AXAR_BUILD_DEV": "1", "AXAR_BUILD_DATABASE_URL": f"sqlite:///{tmp_path / 'b.db'}",
+           "AXAR_BUILD_WEBHOOK_SECRET": WEBHOOK_SECRET}
     for k in ("AXAR_BUILD_GITHUB_LIVE", "AXAR_BUILD_ANTHROPIC_KEY", "AXAR_BUILD_GEMINI_KEY", "AXAR_BUILD_OPENAI_KEY",
               "AXAR_BUILD_OLLAMA_URL"):
         env.pop(k, None)
@@ -58,6 +60,19 @@ def browser():
         b.close()
 
 
+def github(base, event, payload):
+    import hashlib
+    import hmac
+    import json
+    import uuid
+    body = json.dumps(payload).encode()
+    sig = "sha256=" + hmac.new(WEBHOOK_SECRET.encode(), body, hashlib.sha256).hexdigest()
+    r = httpx.post(f"{base}/api/github/webhook", content=body, timeout=5, headers={
+        "X-GitHub-Event": event, "X-GitHub-Delivery": str(uuid.uuid4()), "X-Hub-Signature-256": sig})
+    r.raise_for_status()
+    return r.json()["outcome"]
+
+
 def login(page, base, token):
     page.goto(base)
     page.fill("#token", token)
@@ -77,6 +92,7 @@ def test_phone_command_to_queue_to_worker_to_status(server, browser):
     expect(page.locator('#model-list li[data-model="mock-local"]')).to_contain_text("valmis")
     expect(page.locator('#model-list li[data-model="claude"]')).to_contain_text("seadistamata")
     expect(page.locator("#status-body")).to_contain_text("kuiv käivitus")
+    expect(page.locator("#status-body")).to_contain_text("seadistatud")
     page.screenshot(path=str(SHOTS / "phone-1-empty.png"), full_page=True)
 
     page.fill("#command-text", "Lisa kassasse lisandid ja köögimärkused")
@@ -92,13 +108,31 @@ def test_phone_command_to_queue_to_worker_to_status(server, browser):
 
     page.click("#worker-btn")
     expect(page.locator("#command-status")).to_contain_text("Worker tegi AXB-0001")
-    page.click("#worker-btn")
-    expect(page.locator("#command-status")).to_contain_text("Worker tegi AXB-0002")
-    expect(row2).to_contain_text("valmis")
-    expect(row2).to_contain_text("simuleeritud")
-    row2.click()
-    expect(page.locator("#detail")).to_contain_text("Simuleeritud")
-    expect(page.locator("#detail")).to_contain_text("task.completed")
+    page.click("#worker-btn")                                   # AXB-0002 waits for AXB-0001
+    expect(page.locator("#command-status")).to_contain_text("polnud midagi teha")
+    row1 = page.locator('#task-list button[data-key="AXB-0001"]')
+    expect(row1).to_contain_text("ootab jooksutajat")
+    expect(row1).to_contain_text("simuleeritud")
+
+    # a PR on the task's branch, green GitHub Actions, an independent approval (signed webhooks)
+    head = "f" * 40
+    pr = {"number": 7, "title": "Lisandid", "html_url": "https://github.com/Erkki144/axar-network/pull/7",
+          "user": {"login": "claude-bot"}, "head": {"ref": "claude/axb-0001", "sha": head}}
+    assert github(server, "pull_request", {"action": "opened", "pull_request": pr}) == "ci_check"
+    assert github(server, "check_suite", {"action": "completed", "check_suite": {
+        "head_sha": head, "conclusion": "success", "app": {"slug": "github-actions"},
+        "pull_requests": [{"number": 7}]}}) == "review"
+    assert github(server, "pull_request_review", {"action": "submitted", "pull_request": {"number": 7},
+                                                  "review": {"user": {"login": "erkki"}, "state": "approved"}}) \
+        == "human_approval"
+    page.reload()
+    expect(row1).to_contain_text("PR #7")
+    expect(row1).to_contain_text("CI roheline")
+    expect(row1).to_contain_text("ootab kinnitust")
+    row1.click()
+    expect(page.locator("#pr-link")).to_have_attribute("href", pr["html_url"])
+    expect(page.locator("#ci-runs")).to_contain_text("success")
+    expect(page.locator("#detail")).to_contain_text("claude/axb-0001")
     page.screenshot(path=str(SHOTS / "phone-3-done.png"), full_page=True)
     # no sideways scroll on a phone
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")

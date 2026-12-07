@@ -13,8 +13,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import adapters
-from .models import (TERMINAL, Approval, Attachment, AuditEvent, Command, Control, Heartbeat, Task,
-                     TaskDependency)
+from .models import (TERMINAL, Approval, Attachment, AuditEvent, CiRun, Command, Control, Heartbeat, Task,
+                     TaskDependency, TaskLink)
 from .redact import redact
 
 MAX_ATTACHMENT = 1_000_000
@@ -195,6 +195,7 @@ def lease_next(s: Session, now: datetime, worker_id: str, ttl: timedelta = LEASE
         if t is None:
             continue
         t.state, t.lease_owner, t.lease_until = "IMPLEMENTING", worker_id, now + ttl
+        t.branch = t.branch or f"claude/{t.key.lower()}"      # the branch the runner must push to
         t.attempts += 1
         t.updated_at = now
         audit(s, now, worker_id, "task.leased", t.key, attempt=t.attempts)
@@ -220,11 +221,14 @@ def heartbeat(s: Session, now: datetime, worker_id: str, kind: str, key: str | N
         _held(s, now, worker_id, key).lease_until = now + LEASE
 
 
-def complete(s: Session, now: datetime, worker_id: str, key: str, result: dict) -> Task:
+def complete(s: Session, now: datetime, worker_id: str, key: str, result: dict, state: str = "DONE") -> Task:
+    if state not in ("DONE", "HANDOFF"):
+        raise BuildError("a worker finishes a task as DONE or HANDOFF")
     t = _held(s, now, worker_id, key)
-    t.state, t.result = "DONE", json.loads(redact(json.dumps(result))[0])
+    t.state, t.result = state, json.loads(redact(json.dumps(result))[0])
     t.lease_owner, t.lease_until, t.updated_at = None, None, now
-    audit(s, now, worker_id, "task.completed", key, simulated=bool(result.get("simulated")))
+    audit(s, now, worker_id, "task.completed" if state == "DONE" else "task.handoff", key,
+          simulated=bool(result.get("simulated")), branch=t.branch)
     return t
 
 
@@ -290,8 +294,17 @@ def task_out(s: Session, t: Task, detail: bool = False) -> dict:
            "max_attempts": t.max_attempts, "lease_owner": t.lease_owner,
            "lease_until": _aware(t.lease_until).isoformat() if t.lease_until else None,
            "github": {"mode": t.github_mode, "issue": t.github_issue}, "blocked_by": blocked_by(s, t),
-           "simulated": bool((t.result or {}).get("simulated")), "updated_at": _aware(t.updated_at).isoformat()}
+           "simulated": bool((t.result or {}).get("simulated")), "updated_at": _aware(t.updated_at).isoformat(),
+           "branch": t.branch, "pr": None, "ci": None}
+    link = s.scalar(select(TaskLink).where(TaskLink.task_id == t.id))
+    if link is not None:
+        out["pr"] = {"number": link.pr_number, "url": link.pr_url, "head_sha": link.head_sha, "author": link.pr_author}
+        last = s.scalar(select(CiRun).where(CiRun.task_id == t.id, CiRun.head_sha == link.head_sha)
+                        .order_by(CiRun.id.desc()))
+        out["ci"] = None if last is None else {"conclusion": last.conclusion, "url": last.url}
     if detail:
+        out["ci_runs"] = [{"head_sha": r.head_sha, "conclusion": r.conclusion, "url": r.url, "at": _aware(r.at).isoformat()}
+                          for r in s.scalars(select(CiRun).where(CiRun.task_id == t.id).order_by(CiRun.id))]
         cmd = s.get(Command, t.command_id) if t.command_id else None
         out["command"] = None if cmd is None else {
             "text": cmd.text, "author": cmd.author, "source": cmd.source, "redactions": cmd.redactions,
@@ -316,6 +329,6 @@ def status(s: Session, now: datetime, mapper_mode: str, env=None) -> dict:
     return {"counts": counts, "workers": workers,
             "control": {"stopped": c.stopped, "stop_reason": c.stop_reason, "budget_cents": c.budget_cents,
                         "spent_cents": c.spent_cents},
-            "github": {"mode": mapper_mode},
+            "github": {"mode": mapper_mode, "webhook": bool((env or os.environ).get("AXAR_BUILD_WEBHOOK_SECRET"))},
             "models": adapters.connection_states(c.budget_cents, c.stopped, env or os.environ),
             "now": now.isoformat()}
