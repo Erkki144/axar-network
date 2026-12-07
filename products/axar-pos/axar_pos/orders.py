@@ -14,6 +14,7 @@ Invariants:
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import uuid
@@ -601,6 +602,21 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
                                   != (other.note, other.discount_pct, other.discount_reason, other.unit_price_cents)
                                   or ln.unit_price_cents is not None):
             raise LinesConflict("the same item differs on the two bills (note, discount or amount): align them first")
+    # Money invariant (AION #126): the merged bill owes exactly what the two bills owed.
+    # A discount is rounded per line, so 2 × (1,99 at 50 %) = 1,98 apart but 1,99 as one
+    # line: such a merge would change the customer's debt and is refused, not re-priced.
+    def owed(reqs):
+        return sum(x.gross_cents for x in services._price_lines(s, tenant_id, reqs, now.date(), None,
+                                                                 location_id=dst.location_id, at=now))
+    joined = {ln.product_id: services.line_request(ln) for ln in dst.lines}
+    for ln in src.lines:
+        req = services.line_request(ln)
+        if ln.product_id in joined:
+            req = dataclasses.replace(joined[ln.product_id], quantity=joined[ln.product_id].quantity + ln.quantity)
+        joined[ln.product_id] = req
+    before = owed([services.line_request(ln) for ln in src.lines]) + owed([services.line_request(ln) for ln in dst.lines])
+    if owed(list(joined.values())) != before:
+        raise LinesConflict("merging would change the amount owed (discount rounding): pay the bills separately")
     # Lock both headers in a fixed order (id) so two opposite merges cannot deadlock.
     for oid, ver in sorted(((source_id, source_version), (target_id, target_version))):
         _bump(s, tenant_id, oid, ver, now)

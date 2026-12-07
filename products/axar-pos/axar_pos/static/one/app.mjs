@@ -572,7 +572,9 @@ function submitTableMove() {
       setOrderMessage(m.kind === 'merge' ? `${from} arve liideti: ${data.table_name}.` : `${from} tõsteti: ${data.table_name}.`, 'ok');
     } catch (e) {
       m.state = 'error'; m.target = null;
-      m.error = (e instanceof ApiError && MOVE_ERRORS[e.code]) || e.message;
+      m.error = e instanceof ApiError && e.code === 'lines_conflict' && /amount owed/.test(e.message)
+        ? 'ühendamine muudaks makstavat summat (soodustuse ümardus) – tasuge need arved eraldi'
+        : (e instanceof ApiError && MOVE_ERRORS[e.code]) || e.message;
       if (e instanceof ApiError && e.code === 'order_changed') { S.orderGen++; await reloadOrder(); }
       await loadTables();
       if (S.moving === m) renderTableMove($('modal-content'));

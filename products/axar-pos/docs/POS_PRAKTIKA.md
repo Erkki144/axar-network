@@ -138,6 +138,10 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
   toode liidetakse üheks reaks (kogused ja köögile saadetud kogused liituvad). Kui samal tootel on
   arvetel erinev märkus, soodustus või hind, keeldub server ühendamast ja ettekandja ühtlustab need
   enne. Osaliselt tasutud arvet ei ühendata, sest selle raha kuulub ühele arvele.
+- Ühendatud arve võlg on alati täpselt kahe arve summa. Soodustus ümardatakse rea kaupa: 2 × 1,99 €
+  50 % soodustusega on eraldi 1,98 €, ühe reana 1,99 €. Sellist ühendamist server ei tee (AION #126) ja
+  kassa soovitab arved eraldi tasuda. Käibemaks arvutatakse lõpliku rea pealt, täpselt nagu sama
+  koguse otse sisestamisel.
 - Raha ei liigu. Köögipiletid ja tühistused jäävad algse arve juurde ajalukku. Ühendatud arve saab
   oleku `merged` ja viite sihtarvele (`merged_into`). Kontroll R11 arvestab nende pileteid arve all,
   kus read nüüd on. R11 annab vea, kui ühendatud arvel on veel ridu.

@@ -13,6 +13,7 @@ from axar_pos.models import Order
 from test_order_void import void
 from test_orders import open_order, send, set_lines, table_id
 from test_payments import bill, pay
+from test_discounts import m  # noqa: F401  (fixture)
 
 
 def move(api, order, code):
@@ -144,3 +145,59 @@ def test_a_bill_with_lines_on_the_target_still_blocks_a_move(a):
     o = set_lines(a, open_order(a, "A1"), [("SAI", 1)]).json()
     r = move(a, o, "A2")
     assert r.status_code == 409 and r.json()["error"] == "table_occupied"
+
+
+def _state(a, o):
+    x = a.get(f"/api/v1/orders/{o['id']}").json()
+    return x["status"], x["version"], [(ln["product_id"], ln["quantity"], ln["discount_pct"]) for ln in x["lines"]]
+
+
+def test_a_merge_that_would_change_the_amount_owed_is_refused_and_changes_nothing(a, app):
+    """AION #126: 1,99 at 50 % is 0,99 per line (half-up 1,00 off); as one line of 2 it is 1,99."""
+    from test_discounts import discount
+    o1 = discount(a, set_lines(a, open_order(a, "A1"), [("SAI", 1)]).json(), "SAI", 50).json()
+    o2 = discount(a, set_lines(a, open_order(a, "A2"), [("SAI", 1)]).json(), "SAI", 50).json()
+    assert bill(a, o1["id"])["total_cents"] + bill(a, o2["id"])["total_cents"] == 198
+    before = (_state(a, o1), _state(a, o2))
+    with app.state.session_factory() as s:
+        from axar_pos.models import OutboxEvent
+        events_before = s.query(OutboxEvent).count()
+    r = merge(a, o1, o2)
+    assert r.status_code == 409 and r.json()["error"] == "lines_conflict", r.text
+    assert "amount owed" in r.text
+    assert (_state(a, o1), _state(a, o2)) == before                       # versions, lines: untouched
+    with app.state.session_factory() as s:
+        assert s.query(OutboxEvent).count() == events_before               # no events either
+
+
+def test_repeated_merges_keep_the_total_owed_through_sale_refund_and_vat(a, m, app):
+    """Sum of both bills before == merged bill == sale, twice in a row; VAT equals a bill
+    typed in directly with the same quantities (VAT is computed on the final line)."""
+    from test_discounts import discount, r2
+    a.open_drawer()
+    dst = discount(a, set_lines(a, open_order(a, "A2"), [("SAI", 1), ("KOHV", 2)]).json(), "KOHV", 10).json()
+    for items in ([("SAI", 2)], [("SAI", 1), ("KOHV", 1)]):           # second round: KOHV without discount
+        src = set_lines(a, open_order(a, "A1"), items).json()
+        owed = bill(a, src["id"])["total_cents"] + bill(a, dst["id"])["total_cents"]
+        r = merge(a, src, dst)
+        if any(sku == "KOHV" for sku, _ in items):                    # 10 % vs none on KOHV: refused
+            assert r.status_code == 409 and r.json()["error"] == "lines_conflict"
+            assert bill(a, src["id"])["total_cents"] + bill(a, dst["id"])["total_cents"] == owed
+            src = set_lines(a, src, [("SAI", 1)]).json()               # the waiter takes KOHV off A1
+            owed = bill(a, src["id"])["total_cents"] + bill(a, dst["id"])["total_cents"]
+            r = merge(a, src, dst)
+        assert r.status_code == 200, r.text
+        dst = r.json()
+        assert bill(a, dst["id"])["total_cents"] == owed
+    assert [(ln["quantity"], ln["discount_pct"]) for ln in dst["lines"]] == [(4, None), (2, 10)]
+    total = bill(a, dst["id"])["total_cents"]
+    assert total == 4 * 199 + 500 - 50
+    q = a.post("/api/v1/sales/quote", {"lines": [
+        {"product_id": a.product_id("SAI"), "quantity": 4},
+        {"product_id": a.product_id("KOHV"), "quantity": 2, "discount_pct": 10, "discount_reason": "STAFF"}]}).json()
+    p = pay(a, dst["id"], "cash", total, total, tendered_cents=2000)
+    assert p.status_code == 201, p.text
+    sale = a.get(f"/api/v1/sales/{p.json()['bill']['sale_id']}").json()
+    assert (sale["total_cents"], sale["vat_cents"]) == (q["total_cents"], q["vat_cents"])
+    assert m.refund(sale["id"], [(1, 4)]).status_code == 201              # all SAI back
+    assert r2(app)["status"] == "ok" and r11(app)["status"] == "ok"
