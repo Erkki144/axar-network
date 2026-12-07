@@ -35,7 +35,7 @@ Olek: ✅ tõestatud testiga · 🟡 osaliselt · ❌ puudub. Sõltuvused ja jä
 | P0-4 | Sõltumatu kontrollija + commit'iga seotud deterministlik CI | 🟡 | AXAR BUILD: webhook arvutab oleku head SHA järgi, MergeBinding, review independence (`axar-build/tests/test_gateway.py::test_review_never_goes_to_the_model_that_implemented_the_task`); `main` kaitse `ops/BRANCH_PROTECTION.md` | Gemini/AION ülevaade käivitub alles pärast omaniku võtmeid ja muutujaid (#110) |
 | P0-5 | Mudelite eval-andmestikud, marsruutimine mõõdetud kvaliteedi/kulu/privaatsuse järgi | ❌ | `gateway.py` ROUTES on staatiline tabel (ajutine, #60) | eval-komplekt (sanitiseeritud) + tulemused → marsruut; ilma tasuliste kõnedeta (mock/Ollama) |
 | P0-6 | Checkpoint/replay liivakastis | ❌ | olemas: varundus/taastus `test_backup_restore.py`, võrguta ahel 72 h `test_offline_sync.py::test_72h_offline_with_a_flaky_network_converges_exactly_once` | sündmuste replay sanitiseeritud koopiasse, tulemuse võrdlus reconcile'iga |
-| P0-7 | Aatomiline eelarvebroneering ja kõvad piirid kõigil mudeli sisenemisteedel, sh GitHubi töövood | 🟡 | gateway: broneering `with_for_update` all enne kõnet (`test_gateway.py::test_budget_reservation_refuses_a_call_that_could_overspend`, `::test_spend_is_never_lost_under_reservation`); töövood: ledger-broneering #110 (`test_relay.py::test_daily_budget…`) | ühine piir: üks eelarve (sentides) mõlemale; võistlustest (budget race) |
+| P0-7 | Aatomiline eelarvebroneering ja kõvad piirid kõigil mudeli sisenemisteedel, sh GitHubi töövood | 🟡 (gateway ✅ PR #113) | gateway: broneering `with_for_update` all enne kõnet (`test_gateway.py::test_budget_reservation_refuses_a_call_that_could_overspend`, `::test_spend_is_never_lost_under_reservation`); töövood: ledger-broneering #110 (`test_relay.py::test_daily_budget…`) | PR #113: üks tingimuslik UPDATE, `test_budget_race.py` (leidis SQLite'i kaotatud uuenduse vea); järgmine: ühine piir töövoogudele |
 
 ## P1 (pärast P0)
 
@@ -62,7 +62,7 @@ Olek: ✅ tõestatud testiga · 🟡 osaliselt · ❌ puudub. Sõltuvused ja jä
 | Krahh pärast commit'i enne avaldamist | `test_crash_recovery.py` (PR #112) |
 | Võrguta replay | `test_offline_sync.py::test_72h_offline_with_a_flaky_network_converges_exactly_once` |
 | Teise rentniku ligipääs | `test_tenancy_and_identity.py`, `test_postgres.py`, `test_ai_proposals.py::test_other_tenant_cannot_see_approve_or_target` |
-| Eelarve võidujooks | `test_relay.py` (ledger concurrency) 🟡; gateway paralleeltest puudub (P0-7) |
+| Eelarve võidujooks | `axar-build/tests/test_budget_race.py` (PR #113); `test_relay.py` ledger (#110) |
 | Aegunud kinnitus | `test_auth.py::test_approval_is_bound_to_the_exact_request_and_expires`, `test_ai_proposals.py::test_expired_proposal_cannot_be_approved`, `::test_approval_is_refused_when_the_data_moved_after_the_ai_looked` |
 | Pöördumatud kõrvalmõjud | `test_ai_proposals.py::test_till_and_money_actions_are_never_open_to_ai`, `test_card_terminal_flow.py`, `test_auth.py::test_cash_out_requires_another_managers_bound_one_use_approval` |
 
