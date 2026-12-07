@@ -1,8 +1,10 @@
 """Zero-cost deterministic worker.
 
 Takes the next ready task, sends a heartbeat, asks the built-in `mock-local`
-adapter for a structured handoff, and completes the task. The result is marked
-`simulated: true`: this worker writes no code and opens no pull request.
+adapter for a structured handoff, and leaves the task in HANDOFF on its branch
+`claude/axb-NNNN`. The result is marked `simulated: true`: this worker writes no
+code and opens no pull request. A pull request on that branch (by a person or a
+runner) moves the task on through the GitHub webhook.
 
     python -m axar_build.worker --once            # one task
     python -m axar_build.worker --loop --idle 5   # until stopped (Ctrl+C or kill switch)
@@ -38,7 +40,7 @@ def run_once(factory, worker_id: str, now=None) -> dict:
         queue.heartbeat(s, now_fn(), worker_id, "mock-local", key)
         try:
             handoff = adapters.mock_handoff(text)
-            queue.complete(s, now_fn(), worker_id, key, handoff)
+            queue.complete(s, now_fn(), worker_id, key, handoff, state="HANDOFF")
         except Exception as e:                      # noqa: BLE001 - bounded retry via fail()
             s.rollback()
             queue.fail(s, now_fn(), worker_id, key, str(e))

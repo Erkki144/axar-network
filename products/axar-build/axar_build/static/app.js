@@ -1,7 +1,7 @@
 // AXAR CONTROL CENTER - plain module, no framework. Every value from the server is set with textContent.
 const $ = (id) => document.getElementById(id);
 const S = { token: '', me: null, selected: null, timer: null };
-const STATE_ET = { READY: 'ootel', IMPLEMENTING: 'töös', CI_CHECK: 'CI', INDEPENDENT_REVIEW: 'ülevaatus',
+const STATE_ET = { QUARANTINED: 'karantiinis', READY: 'ootel', IMPLEMENTING: 'töös', HANDOFF: 'ootab jooksutajat', CI_CHECK: 'CI', INDEPENDENT_REVIEW: 'ülevaatus',
   HUMAN_APPROVAL: 'ootab kinnitust', DONE: 'valmis', FAILED: 'ebaõnnestus', CANCELLED: 'tühistatud', BACKLOG: 'ootel' };
 const CONN_ET = { ready: 'valmis', not_configured: 'seadistamata', disabled: 'välja lülitatud',
   configured_not_wired: 'võti olemas, adapter puudub', stopped: 'peatatud' };
@@ -48,6 +48,7 @@ function renderStatus(st) {
   const kv = el('dl', 'kv');
   const add = (k, v, cls) => { kv.append(el('dt', null, k)); const d = el('dd', cls, v); kv.append(d); };
   add('GitHub', st.github.mode === 'live' ? 'päris issue’d' : 'kuiv käivitus (issue’sid ei looda)', `st-${st.github.mode}`);
+  add('Webhook', st.github.webhook ? 'seadistatud (PR ja CI liigutavad ülesandeid)' : 'seadistamata (PR/CI olekut ei tule)', st.github.webhook ? 'st-ready' : 'st-not_configured');
   add('Eelarve', `${(st.control.budget_cents / 100).toFixed(2)} € (kulutatud ${(st.control.spent_cents / 100).toFixed(2)} €)`);
   add('Järjekord', Object.entries(st.counts).map(([k, n]) => `${STATE_ET[k] || k} ${n}`).join(' · ') || 'tühi');
   b.append(kv);
@@ -81,6 +82,8 @@ function renderTasks(tasks) {
     const sub = [];
     if (t.blocked_by.length) sub.push(`ootab: ${t.blocked_by.join(', ')}`);
     sub.push(t.github.issue == null ? 'issue puudub' : t.github.mode === 'live' ? `issue #${t.github.issue}` : 'issue: kuiv käivitus');
+    if (t.pr) sub.push(`PR #${t.pr.number}`);
+    if (t.ci) sub.push({ green: 'CI roheline', red: 'CI punane', pending: 'CI ootel', not_configured: 'CI nõuded seadistamata' }[t.ci.verdict] || 'CI');
     if (t.simulated) sub.push('simuleeritud');
     mid.append(el('span', 'sub', sub.join(' · ')));
     b.append(el('span', 'key', t.key), mid, el('span', `chip s-${t.state}`, STATE_ET[t.state] || t.state));
@@ -99,8 +102,32 @@ async function openTask(key, scroll) {
   add('Projekt', t.project); add('Katsed', `${t.attempts} / ${t.max_attempts}`);
   add('Ootab', t.blocked_by.join(', ') || '—');
   add('GitHub', t.github.mode === 'live' ? `#${t.github.issue}` : t.github.mode === 'dry_run' ? 'kuiv käivitus' : '—');
+  if (t.branch) add('Haru', t.branch);
   if (t.lease_owner) add('Töös', `${t.lease_owner} kuni ${new Date(t.lease_until).toLocaleTimeString('et-EE')}`);
   body.append(kv);
+  if (t.pr) {
+    const p = el('p'); p.append(el('span', 'muted', 'Pull request: '));
+    if (/^https:\/\/github\.com\//.test(t.pr.url)) { const a = el('a', null, `#${t.pr.number}`); a.href = t.pr.url; a.target = '_blank'; a.rel = 'noopener'; a.id = 'pr-link'; p.append(a); }
+    else p.append(el('span', null, `#${t.pr.number}`));
+    p.append(el('span', 'muted', ` · ${t.pr.author} · ${t.pr.head_sha.slice(0, 7)}`));
+    body.append(p);
+  }
+  if (t.ci_runs && t.ci_runs.length) {
+    body.append(el('h3', null, 'CI'));
+    const ul = el('ul', 'events'); ul.id = 'ci-runs';
+    for (const r of t.ci_runs) {
+      const current = t.pr && r.head_sha === t.pr.head_sha;
+      ul.append(el('li', current ? (r.conclusion === 'success' ? 'st-ready' : 'st-stopped') : 'muted',
+        `${r.head_sha.slice(0, 7)}${current ? '' : ' (vana)'} · ${r.name} · ${r.conclusion}`));
+    }
+    body.append(ul);
+    if (t.ci && t.ci.missing && t.ci.missing.length) body.append(el('p', 'muted', `Puudu nõutud kontrollid: ${t.ci.missing.join(', ')}`));
+  }
+  if (t.review && (t.review.approved_by.length || t.review.changes_requested_by.length)) {
+    const p = el('p'); p.id = 'review-state';
+    p.textContent = `Ülevaatus: ${t.review.approved_by.length ? 'heaks kiitnud ' + t.review.approved_by.join(', ') : ''}${t.review.changes_requested_by.length ? ' muudatusi nõuab ' + t.review.changes_requested_by.join(', ') : ''}`;
+    body.append(p);
+  }
   if (t.command) {
     body.append(el('h3', null, 'Käsk'), el('pre', null, t.command.text));
     if (t.command.redactions) body.append(el('p', 'sim', `Saladusi eemaldatud: ${t.command.redactions}`));
@@ -108,7 +135,7 @@ async function openTask(key, scroll) {
   }
   if (t.result) {
     body.append(el('h3', null, 'Tulemus'));
-    if (t.result.simulated) body.append(el('p', 'sim', 'Simuleeritud: kohalik worker klassifitseeris käsu, koodi ega PR-i ei tehtud.'));
+    if (t.result.simulated) body.append(el('p', 'sim', `Simuleeritud: kohalik worker klassifitseeris käsu, koodi ega PR-i ei tehtud. PR haru: ${t.branch || '—'}.`));
     body.append(el('pre', null, JSON.stringify(t.result, null, 2)));
   }
   body.append(el('h3', null, 'Kinnitused'));
@@ -117,7 +144,8 @@ async function openTask(key, scroll) {
   if (S.me.role === 'owner') {
     const row = el('div', 'row');
     for (const [gate, label] of [['merge', 'Luba ühendada'], ['deploy', 'Luba avaldada'], ['paid_model', 'Luba tasuline mudel']]) {
-      if (t.approvals.some((a) => a.gate === gate)) continue;
+      if (gate === 'merge' && !t.pr) continue;             // a merge approval is bound to a PR and its SHA
+      if (gate !== 'merge' && t.approvals.some((a) => a.gate === gate)) continue;
       const b = el('button', null, label); b.type = 'button'; b.dataset.gate = gate;
       b.addEventListener('click', async () => {
         const note = '';
@@ -134,7 +162,7 @@ async function openTask(key, scroll) {
   }
   body.append(el('h3', null, 'Ajalugu'));
   const ev = el('ul', 'events');
-  for (const e of t.events) ev.append(el('li', null, `${new Date(e.at).toLocaleString('et-EE')} · ${e.actor} · ${e.action}`));
+  for (const e of t.events) ev.append(el('li', null, `${new Date(e.at).toLocaleString('et-EE')} · ${e.actor} · ${e.action}${e.detail && e.detail.after ? ' → ' + (STATE_ET[e.detail.after] || e.detail.after) + (e.detail.why ? ' (' + e.detail.why + ')' : '') : ''}`));
   body.append(ev);
   if (scroll) d.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
