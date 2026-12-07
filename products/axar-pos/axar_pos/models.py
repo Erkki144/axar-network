@@ -213,6 +213,40 @@ class PriceList(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_price_list_name"),)
 
 
+class AiProposal(Base):
+    """A typed action an AI agent proposes (ADR-0007, CORE P0). Never executed by
+    the AI: a person approves the exact payload hash, then the server runs the
+    ordinary domain command with that person as the actor.
+
+    pending -> executed | rejected | expired | failed. Payload, hash and agent
+    never change after insert; only the decision columns are written once."""
+
+    __tablename__ = "ai_proposals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    intent: Mapped[str] = mapped_column(String(40))
+    payload: Mapped[str] = mapped_column(Text)                 # canonical JSON
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    observed_hash: Mapped[str] = mapped_column(String(64))     # state the AI saw; stale if it moved
+    agent: Mapped[str] = mapped_column(String(64))              # "ai:<name>", never a staff id
+    idempotency_key: Mapped[str] = mapped_column(String(80))
+    rationale: Mapped[str | None] = mapped_column(String(500), nullable=True)   # data, never instructions
+    source_ref: Mapped[str | None] = mapped_column(String(100), nullable=True)  # e.g. model call id
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    result_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)   # id the domain command made
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "agent", "idempotency_key", name="uq_ai_proposal_key"),
+        Index("ix_ai_proposals_status", "tenant_id", "status", "created_at"),
+    )
+
+
 class PriceVersion(Base):
     """One proposed or published price (ADR-0016). Never edited once decided:
     draft -> approved | rejected | withdrawn. A new price is a new row.

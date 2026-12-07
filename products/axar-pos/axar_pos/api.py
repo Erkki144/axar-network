@@ -39,7 +39,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, availability, catalog, closing, events, realms, inventory, offline, orders, payments, reconcile, services, sync
+from . import __version__, auth, availability, catalog, closing, events, realms, inventory, offline, orders, payments, proposals, reconcile, services, sync
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .models import DrawerCashMovement, DrawerSession, Refund, Register, Sale, Tenant
@@ -182,6 +182,11 @@ class PriceProposalIn(Strict):
 
 
 class DecisionIn(Strict):
+    note: Annotated[str | None, Field(max_length=200)] = None
+
+
+class ProposalApproveIn(Strict):
+    payload_hash: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     note: Annotated[str | None, Field(max_length=200)] = None
 
 
@@ -2008,5 +2013,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                  note=body.note, withdraw=True)
         s.commit()
         return catalog.version_out(v)
+
+    # ------------------------------------------------------------ AI proposals (ADR-0007, CORE P0)
+    # AI files proposals server-side (proposals.submit); there is no route by which an AI writes.
+    # People review here; approving runs the ordinary domain command as that person.
+
+    AiReviewer = Annotated[auth.Principal, Depends(need("ai.review"))]
+
+    @app.get("/api/v1/ai/proposals")
+    def ai_proposals(who: AiReviewer, s: Db):
+        return proposals.pending(s, who.tenant_id, settings.clock())
+
+    @app.get("/api/v1/ai/proposals/{proposal_id}")
+    def ai_proposal(proposal_id: str, who: AiReviewer, s: Db):
+        p = proposals.get(s, who.tenant_id, proposal_id)
+        fresh, reason = True, None
+        try:
+            proposals.check_fresh(s, p, settings.clock())
+        except services.DomainError as e:
+            fresh, reason = False, e.code
+        return {**proposals.out(p), "approvable": fresh, "blocked_by": reason}
+
+    @app.post("/api/v1/ai/proposals/{proposal_id}/approve")
+    def ai_proposal_approve(proposal_id: str, body: ProposalApproveIn, who: AiReviewer, s: Db):
+        p = proposals.approve(s, who, proposal_id, payload_hash=body.payload_hash, now=settings.clock(),
+                              note=body.note)
+        s.commit()
+        return proposals.out(p)
+
+    @app.post("/api/v1/ai/proposals/{proposal_id}/reject")
+    def ai_proposal_reject(proposal_id: str, body: DecisionIn, who: AiReviewer, s: Db):
+        p = proposals.reject(s, who, proposal_id, now=settings.clock(), note=body.note)
+        s.commit()
+        return proposals.out(p)
 
     return app

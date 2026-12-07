@@ -78,7 +78,7 @@ ROUTE_REALMS: dict[str, str] = {
 # Whole office areas by prefix: master data, prices, stock, people, devices,
 # receivables, reconciliation and the offline review queue.
 OFFICE_PREFIXES = ("/api/v1/admin/", "/api/v1/catalog/", "/api/v1/pricing/", "/api/v1/inventory/",
-                   "/api/v1/receivables/", "/api/v1/sync/quarantine")
+                   "/api/v1/receivables/", "/api/v1/sync/quarantine", "/api/v1/ai/")
 
 # Writes on a READ path that belong to one realm.
 WRITE_OVERRIDES: dict[tuple[str, str], str] = {

@@ -28,5 +28,7 @@ number, so the history is one straight line.
 | 0006 | `offline_sync` | PR #53 (O1b) | open |
 | 0007 | `offline_limit` | PR O1c (stacked on #53) | open |
 | 0008 | `payments_c3` | PR #26 (stacked on O1c) | open |
+| 0009–0016 | catalog, drawer, PIN, grants, refunds, express, day closures, sold out | `main` | released |
+| 0017 | `ai_proposals` | PR CORE-P0 AI proposals | open |
 
 When a PR merges, update this table in the same PR.
