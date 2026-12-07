@@ -120,3 +120,29 @@ def test_new_product_four_eyes_live_till_and_outlet_price(shop):
     rep = second(srv, "GET", "/api/v1/admin/reconciliation")
     r14 = next(c for c in rep["checks"] if c["check"] == "R14.sale_prices")
     assert r14["status"] == "ok" and r14["problem_count"] == 0
+
+
+def test_readiness_opens_from_product_card_and_switches_outlet(shop):
+    p, srv = shop, shop.srv
+    p.goto(f"{srv.base}/office/")
+    p.click("#office-tab-catalog")
+    p.fill("#new-sku", "PRV")
+    p.fill("#new-name", "Prooviburger")
+    p.fill("#new-price", "10,00")
+    p.select_option("#new-station", "bar")
+    p.click("#new-submit")
+    expect(p.locator("#cat-pending")).to_contain_text("Prooviburger")
+    p.locator(".cat-open", has_text="Prooviburger").click()
+    p.locator("#cat-readiness summary").click()
+    excerpt = p.locator("#cat-readiness-result")
+    expect(excerpt).to_contain_text("Kehtiv kinnitatud hind puudub")
+    expect(excerpt).to_contain_text("Baar")
+    expect(excerpt).to_contain_text("Laokannet ei tehta")
+
+    second(srv, "POST", f"/api/v1/pricing/prices/{pending(srv)[0]['id']}/approve", {})
+    p.locator("#cat-readiness summary").click()
+    p.locator("#cat-readiness summary").click()
+    expect(excerpt).to_contain_text("10,00 €")
+    p.select_option("#cat-readiness-outlet", label="Sadama kohvik")
+    expect(excerpt).to_contain_text("Sadama kassa")
+    expect(excerpt).to_contain_text("Kassakataloogis nähtav")

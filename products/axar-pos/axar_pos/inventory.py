@@ -489,13 +489,19 @@ def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: in
 # ------------------------------------------------- sale consumption (consumer)
 
 
+def default_warehouse(s: Session, tenant_id: str, location_id: int) -> Warehouse | None:
+    """The physical stock source currently used for sales (#69)."""
+    return s.scalar(select(Warehouse).where(
+        Warehouse.tenant_id == tenant_id, Warehouse.location_id == location_id,
+        Warehouse.is_default.is_(True)))
+
+
 def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: int, business_date: date,
                      lines: list[tuple[str, int]], now: datetime) -> int:
     """Called by the ``stock.consume`` consumer inside its transaction.
     ``lines`` = [(sku, quantity)]. Returns the COGS posted (cents)."""
     reg = s.scalar(select(Register).where(Register.id == register_id, Register.tenant_id == tenant_id))
-    wh = s.scalar(select(Warehouse).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == reg.location_id,
-                                          Warehouse.is_default.is_(True))) if reg else None
+    wh = default_warehouse(s, tenant_id, reg.location_id) if reg else None
     plan: list[tuple[int, int, int]] = []  # (line_no, item_id, qty_micro)
     for line_no, (sku, qty) in enumerate(lines, start=1):
         p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == sku))
