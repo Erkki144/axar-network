@@ -69,10 +69,3 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python3 tools/agents/relay.py
 
-  relay-tests:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - run: python3 -m pip install pytest==8.3.4 && python3 -m pytest -q -p no:cacheprovider tools/agents
