@@ -10,7 +10,7 @@ import mimetypes
 
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session, sessionmaker
@@ -361,6 +361,19 @@ class KitchenRouteIn(Strict):
 class KitchenRoutesIn(Strict):
     location_id: Id
     routes: Annotated[list[KitchenRouteIn], Field(max_length=400)]
+
+
+class KitchenTimersIn(Strict):
+    """Owner 08.12: yellow after ``warn_min``, red after ``late_min`` minutes (1–240)."""
+    location_id: Id
+    warn_min: Annotated[int, Field(ge=1, le=240)]
+    late_min: Annotated[int, Field(ge=1, le=240)]
+
+    @model_validator(mode="after")
+    def _order(self):
+        if self.warn_min >= self.late_min:
+            raise ValueError("warn_min must be less than late_min")
+        return self
 
 
 class KitchenReadyIn(Strict):
@@ -1150,8 +1163,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 select(Kitchen).where(Kitchen.tenant_id == t.tenant_id))}
         lines = [ln for ln in t.lines if kitchen_id is None or ln.kitchen_id in (kitchen_id, None)]
         mine_done = bool(lines) and all(ln.ready_at is not None for ln in lines)
+        mine_started = any(ln.started_at is not None and ln.ready_at is None for ln in lines)
         status = t.status if kitchen_id is None or t.status == "served" else (
-            "ready" if t.status == "ready" or mine_done else "new")
+            "ready" if t.status == "ready" or mine_done else "in_progress" if mine_started else "new")
         return {"id": t.id, "ticket_no": t.ticket_no, "order_id": t.order_id, "table_name": t.table_name,
                 "status": status, "ticket_status": t.status, "created_at": t.created_at.isoformat(),
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
@@ -1160,7 +1174,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                            "station": ln.station, "note": ln.note, "kitchen_id": ln.kitchen_id,
                            "kitchen": kitchens[ln.kitchen_id].name if ln.kitchen_id in kitchens else None,
                            "printer": kitchens[ln.kitchen_id].printer_name if ln.kitchen_id in kitchens else None,
-                           "ready": ln.ready_at is not None} for ln in lines]}
+                           "ready": ln.ready_at is not None,
+                           "started": ln.started_at is not None} for ln in lines]}
 
     @app.get("/api/v1/tables")
     def tables(who: Waiter, s: Db):
@@ -1429,6 +1444,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
         k = body.kitchen_id if body else None
         return ticket_out(orders.mark_ready(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+
+    @app.post("/api/v1/kitchen/tickets/{ticket_id}/start")
+    def kitchen_start(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
+        """Owner 08.12: "töös" – the kitchen started this ticket (its own lines)."""
+        same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
+        k = body.kitchen_id if body else None
+        return ticket_out(orders.start_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+
+    @app.get("/api/v1/kitchen/timers")
+    def kitchen_timers(who: KitchenReader, s: Db):
+        """When tickets turn yellow / red on this place's kitchen screens (set in the office)."""
+        q = select(Location).where(Location.tenant_id == who.tenant_id)
+        if who.location_id is not None:
+            q = q.where(Location.id == who.location_id)
+        locs = list(s.scalars(q.limit(2)))
+        loc = locs[0] if len(locs) == 1 else None      # no single place: the defaults
+        return {"location_id": loc.id if loc else None, "warn_min": loc.kds_warn_min if loc else 8,
+                "late_min": loc.kds_late_min if loc else 15}
 
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/recall")
     def kitchen_recall(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
@@ -1868,7 +1901,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
               if locs is None or k.location_id in locs]
         rs = [r for r in s.scalars(select(KitchenRoute).where(KitchenRoute.tenant_id == who.tenant_id))
               if locs is None or r.location_id in locs]
+        ls = [x for x in s.scalars(select(Location).where(Location.tenant_id == who.tenant_id))
+              if locs is None or x.id in locs]
         return {"kitchens": [kitchen_admin_out(k) for k in ks],
+                "timers": [{"location_id": x.id, "warn_min": x.kds_warn_min, "late_min": x.kds_late_min}
+                           for x in sorted(ls, key=lambda x: x.id)],
                 "routes": [{"location_id": r.location_id, "register_id": r.register_id, "station": r.station,
                             "kitchen_id": r.kitchen_id} for r in rs]}
 
@@ -1907,6 +1944,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.rollback()
             raise services.Conflict("a kitchen with this name already exists here")
         return kitchen_admin_out(k)
+
+    @app.put("/api/v1/admin/kitchen-timers")
+    def admin_kitchen_timers(body: KitchenTimersIn, who: Who, s: Db):
+        """Owner 08.12: the office sets when tickets turn yellow / red on a place's screens."""
+        auth.require_admin(who, body.location_id)
+        loc = s.scalar(select(Location).where(Location.id == body.location_id, Location.tenant_id == who.tenant_id))
+        if loc is None:
+            raise services.NotFound("location not found")
+        before = [loc.kds_warn_min, loc.kds_late_min]
+        loc.kds_warn_min, loc.kds_late_min = body.warn_min, body.late_min
+        _audit_kitchen(s, who, "kitchen_timers.changed", {"location_id": loc.id, "before": before,
+                                                          "after": [body.warn_min, body.late_min]})
+        s.commit()
+        return {"location_id": loc.id, "warn_min": loc.kds_warn_min, "late_min": loc.kds_late_min}
 
     @app.put("/api/v1/admin/kitchen-routes")
     def admin_kitchen_routes(body: KitchenRoutesIn, who: Who, s: Db):

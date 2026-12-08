@@ -92,7 +92,7 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 | 3 | **Istekohad ja arve jagamine toodete järgi** (jagamine teise lauda tehtud, vt 4.6) | seltskond maksab „igaüks oma“ | rida saab istekoha numbri. „Jaga arve“ teeb istekohtade kaupa eraldi arved või lohistab tooteid arvete vahel |
 | 4 | **Tühistus vs kompensatsioon põhjusega** (tühistus tehtud, vt 4.1) (*void* enne kööki, *comp* pärast) | kao- ja pettusekontroll | void saadetud real nõuab juhataja PIN-i ja põhjust, köök saab „TÜHISTATUD“ pileti. Comp jätab rea alles 0-hinnaga ja läheb aruandesse eraldi |
 | 5 | **Laua üleviimine / arvete ühendamine** (tehtud, vt 4.3) | laudu vahetatakse pidevalt | „Tõsta“ viib kogu arve või read teise lauda, „Ühenda“ liidab kaks arvet |
-| 6 | **Köögiekraani tagasikutsumine ja olekud** (tagasikutsumine tehtud, vt 4.7) | köök vajutab kogemata „valmis“ | olekud: uus → töös → valmis → välja antud. „Kutsu tagasi“ (*recall*) toob viimased valmis piletid tagasi. Taimeri läved seadistatakse |
+| 6 | **Köögiekraani tagasikutsumine ja olekud** (tehtud: tagasikutsumine 4.7, „töös“ ja taimer 4.9) | köök vajutab kogemata „valmis“ | olekud: uus → töös → valmis → välja antud. „Kutsu tagasi“ (*recall*) toob viimased valmis piletid tagasi. Taimeri läved seadistatakse |
 | 7 | **Saalikaart** | ettekandja näeb, kus mis toimub | lauad joonistatakse nagu saalis, värviga (vaba / tellinud / söövad / ootab arvet) ja ajaga |
 | 8 | **Allahindlused** (protsent / summa, real / arvel) (lauas tehtud, vt 4.2) | sooduskampaaniad, töötajahind | eelseadistatud allahindlused ja õigused, suurem allahindlus nõuab juhatajat |
 | 9 | **Jootraha** | Eestis väiksem, aga kaardiga sage | terminal küsib jootraha, see läheb eraldi kontole ja vahetuse aruandesse |
@@ -230,6 +230,27 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 - „Välja antud“ on lubatud ainult valmis tellimusel (muidu `409 ticket_not_ready`) ja kordus
   ei muuda midagi. Välja antud tellimust tagasi ei kutsuta (`409 ticket_served`). Sündmus on
   `kitchen.ticket.served` (leping v1).
+
+### 4.9 Olek „töös“ ja kontorist seatav taimer (08.12, PR pos-kds-in-progress)
+
+- Köögiekraanil on uuel piletil nupp **„Alusta“**. Kokk vajutab seda, kui võtab pileti ette.
+  Pilet saab sinise ääre ja märke **„TÖÖS“**. Olekud on nüüd: uus → töös → valmis → välja antud.
+- Mitme köögiga kohas alustab iga köök ainult oma ridu. Kui baar alustab jooki, jääb grilli
+  ekraanil sama tellimus olekusse „uus“. Tellimuse koondolek (`ticket_status`) on „töös“, kui
+  mõni köök on alustanud. Sündmus `kitchen.ticket.started` (leping v1) tuleb pileti kohta
+  ainult üks kord.
+- Valmis, välja antud ja tühistuspiletit alustada ei saa (`409 ticket_done`). Korduv vajutus
+  ei muuda midagi. Väljastusekraanil on alustatud letitellimus endiselt „Valmistamisel“.
+- „Kutsu tagasi“ viib pileti tagasi olekusse **„uus“** (nagu varem, leping
+  `kitchen.ticket.recalled` ei muutunud). Kokk vajutab siis uuesti „Alusta“.
+- **Taimer:** kontoris on vahekaardil „Köögid“ iga koha juures **„Köögiekraani taimer“**:
+  „Kollane pärast (min)“ ja „Punane pärast (min)“. Vaikimisi on 8 ja 15 minutit, nagu varem.
+  Kollane peab olema väiksem kui punane, lubatud vahemik on 1–240 minutit (muidu `422`).
+  Muudatus läheb auditisse (`kitchen_timers.changed`). Taimerit seab ainult kontor, mitte
+  kassa ega köögiseade (`403`). Iga köögiekraan loeb oma koha taimerit (`GET /api/v1/kitchen/timers`).
+- Migratsioon 0025 lisab väljad `kitchen_ticket_lines.started_at` ja
+  `locations.kds_warn_min/kds_late_min`. PostgreSQL-is saab rakenduse roll muuta piletireal
+  ainult veerge `ready_at` ja `started_at`.
 
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 

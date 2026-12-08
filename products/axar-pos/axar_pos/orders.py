@@ -438,6 +438,42 @@ def mark_ready(s: Session, tenant_id: str, ticket_id: str, now: datetime,
     return s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id))
 
 
+class TicketDone(Conflict):
+    code = "ticket_done"
+
+
+def start_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
+                 kitchen_id: int | None = None) -> KitchenTicket:
+    """Owner 08.12 ("töös"): a cook started the ticket. Its (this kitchen's) open lines get
+    ``started_at``; a new ticket becomes ``in_progress`` with ONE started event, so the waiter
+    and the pickup screen see that the kitchen is on it. Idempotent. A finished, handed-over
+    or void ticket is not started (409)."""
+    t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id, KitchenTicket.tenant_id == tenant_id))
+    if t is None:
+        raise NotFound("ticket not found")
+    if kitchen_id is not None and not any(ln.kitchen_id in (kitchen_id, None) for ln in t.lines):
+        raise NotFound("this ticket has nothing for this kitchen")
+    if t.kind == "void":
+        raise TicketDone("a void ticket is not cooked")
+    if t.status in TICKET_DONE:
+        raise TicketDone("the ticket is already done")
+    lines = update(KitchenTicketLine).where(KitchenTicketLine.ticket_id == t.id,
+                                            KitchenTicketLine.ready_at.is_(None),
+                                            KitchenTicketLine.started_at.is_(None))
+    if kitchen_id is not None:
+        lines = lines.where((KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None))
+    s.execute(lines.values(started_at=now).execution_options(synchronize_session=False))
+    res = s.execute(update(KitchenTicket).where(KitchenTicket.id == t.id, KitchenTicket.status == "new")
+                    .values(status="in_progress").execution_options(synchronize_session=False))
+    if res.rowcount == 1:
+        t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id)
+                     .execution_options(populate_existing=True))
+        _ticket_event(s, t, "kitchen.ticket.started", now, version=_ticket_version(s, t) + 1)
+    s.commit()
+    s.expire_all()
+    return s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id))
+
+
 def _ticket_version(s: Session, t: KitchenTicket) -> int:
     """Events so far for this ticket (created, ready, recalled, ready …): the next one is +1."""
     from .models import OutboxEvent
@@ -449,7 +485,8 @@ def _ticket_version(s: Session, t: KitchenTicket) -> int:
 def recall_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
                   kitchen_id: int | None = None) -> KitchenTicket:
     """Owner 08.12 ("kutsu tagasi"): a cook tapped "valmis" by mistake. The kitchen's lines are
-    open again and a finished ticket goes back on the screen ("new"), with one recalled event.
+    open again and a finished ticket goes back on the screen ("new": the cook starts it again),
+    with one recalled event.
     With ``kitchen_id`` only that kitchen's (and unrouted) lines: the bar cannot reopen the
     grill's work. Idempotent: recalling an unfinished ticket changes nothing."""
     t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id, KitchenTicket.tenant_id == tenant_id))
@@ -463,7 +500,7 @@ def recall_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
                                             KitchenTicketLine.ready_at.is_not(None))
     if kitchen_id is not None:
         lines = lines.where((KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None))
-    reopened = s.execute(lines.values(ready_at=None).execution_options(synchronize_session=False)).rowcount
+    reopened = s.execute(lines.values(ready_at=None, started_at=None).execution_options(synchronize_session=False)).rowcount
     if reopened or kitchen_id is None:
         res = s.execute(update(KitchenTicket).where(KitchenTicket.id == t.id, KitchenTicket.status == "ready")
                         .values(status="new", ready_at=None).execution_options(synchronize_session=False))
@@ -517,7 +554,7 @@ def pickup_board(s: Session, tenant_id: str, location_id: int | None, now: datet
                                                    KitchenTicket.created_at >= now - timedelta(hours=PICKUP_WINDOW_H)))
     if location_id is not None:
         base = base.where(KitchenTicket.location_id == location_id)
-    preparing = list(s.scalars(base.where(KitchenTicket.status == "new")
+    preparing = list(s.scalars(base.where(KitchenTicket.status.in_(("new", "in_progress")))
                                .order_by(KitchenTicket.ticket_no).limit(PICKUP_MAX)))
     ready = list(s.scalars(base.where(KitchenTicket.status == "ready")
                            .order_by(KitchenTicket.ready_at.desc(), KitchenTicket.ticket_no.desc()).limit(PICKUP_MAX)))

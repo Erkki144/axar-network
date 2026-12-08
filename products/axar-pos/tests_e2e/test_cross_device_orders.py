@@ -119,7 +119,7 @@ def test_kitchen_ticket_from_waiter_device_appears_in_kitchen_device(device, ser
     expect(waiter.locator("#send-button")).to_contain_text("kööki saadetud")
     ticket = kitchen.locator(".ticket", has_text="Terrass 01")
     expect(ticket).to_contain_text("2 × Päevasupp", timeout=10_000)   # by polling
-    ticket.locator("button").click()
+    ticket.locator(".ticket-ready").click()
     expect(ticket).to_contain_text("VALMIS")
     assert server.api("/api/v1/kitchen/tickets")[0]["status"] == "ready"
     # Already-sent quantity cannot be reduced from the waiter device.
