@@ -429,9 +429,45 @@ def mark_ready(s: Session, tenant_id: str, ticket_id: str, now: datetime,
         if res.rowcount == 1:
             t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id)
                          .execution_options(populate_existing=True))
-            _ticket_event(s, t, "kitchen.ticket.ready", now, version=2)
+            _ticket_event(s, t, "kitchen.ticket.ready", now, version=_ticket_version(s, t) + 1)
     s.commit()
     s.expire_all()   # lines were updated in bulk: re-read them
+    return s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id))
+
+
+def _ticket_version(s: Session, t: KitchenTicket) -> int:
+    """Events so far for this ticket (created, ready, recalled, ready …): the next one is +1."""
+    from .models import OutboxEvent
+    return s.scalar(select(func.count()).select_from(OutboxEvent).where(
+        OutboxEvent.tenant_id == t.tenant_id, OutboxEvent.aggregate_type == "kitchen_ticket",
+        OutboxEvent.aggregate_id == t.id)) or 1
+
+
+def recall_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
+                  kitchen_id: int | None = None) -> KitchenTicket:
+    """Owner 08.12 ("kutsu tagasi"): a cook tapped "valmis" by mistake. The kitchen's lines are
+    open again and a finished ticket goes back on the screen ("new"), with one recalled event.
+    With ``kitchen_id`` only that kitchen's (and unrouted) lines: the bar cannot reopen the
+    grill's work. Idempotent: recalling an unfinished ticket changes nothing."""
+    t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id, KitchenTicket.tenant_id == tenant_id))
+    if t is None:
+        raise NotFound("ticket not found")
+    if kitchen_id is not None and not any(ln.kitchen_id in (kitchen_id, None) for ln in t.lines):
+        raise NotFound("this ticket has nothing for this kitchen")
+    lines = update(KitchenTicketLine).where(KitchenTicketLine.ticket_id == t.id,
+                                            KitchenTicketLine.ready_at.is_not(None))
+    if kitchen_id is not None:
+        lines = lines.where((KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None))
+    reopened = s.execute(lines.values(ready_at=None).execution_options(synchronize_session=False)).rowcount
+    if reopened or kitchen_id is None:
+        res = s.execute(update(KitchenTicket).where(KitchenTicket.id == t.id, KitchenTicket.status == "ready")
+                        .values(status="new", ready_at=None).execution_options(synchronize_session=False))
+        if res.rowcount == 1:
+            t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id)
+                         .execution_options(populate_existing=True))
+            _ticket_event(s, t, "kitchen.ticket.recalled", now, version=_ticket_version(s, t) + 1)
+    s.commit()
+    s.expire_all()
     return s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id))
 
 

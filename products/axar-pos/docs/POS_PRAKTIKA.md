@@ -92,7 +92,7 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 | 3 | **Istekohad ja arve jagamine toodete järgi** (jagamine teise lauda tehtud, vt 4.6) | seltskond maksab „igaüks oma“ | rida saab istekoha numbri. „Jaga arve“ teeb istekohtade kaupa eraldi arved või lohistab tooteid arvete vahel |
 | 4 | **Tühistus vs kompensatsioon põhjusega** (tühistus tehtud, vt 4.1) (*void* enne kööki, *comp* pärast) | kao- ja pettusekontroll | void saadetud real nõuab juhataja PIN-i ja põhjust, köök saab „TÜHISTATUD“ pileti. Comp jätab rea alles 0-hinnaga ja läheb aruandesse eraldi |
 | 5 | **Laua üleviimine / arvete ühendamine** (tehtud, vt 4.3) | laudu vahetatakse pidevalt | „Tõsta“ viib kogu arve või read teise lauda, „Ühenda“ liidab kaks arvet |
-| 6 | **Köögiekraani tagasikutsumine ja olekud** | köök vajutab kogemata „valmis“ | olekud: uus → töös → valmis → välja antud. „Kutsu tagasi“ (*recall*) toob viimased valmis piletid tagasi. Taimeri läved seadistatakse |
+| 6 | **Köögiekraani tagasikutsumine ja olekud** (tagasikutsumine tehtud, vt 4.7) | köök vajutab kogemata „valmis“ | olekud: uus → töös → valmis → välja antud. „Kutsu tagasi“ (*recall*) toob viimased valmis piletid tagasi. Taimeri läved seadistatakse |
 | 7 | **Saalikaart** | ettekandja näeb, kus mis toimub | lauad joonistatakse nagu saalis, värviga (vaba / tellinud / söövad / ootab arvet) ja ajaga |
 | 8 | **Allahindlused** (protsent / summa, real / arvel) (lauas tehtud, vt 4.2) | sooduskampaaniad, töötajahind | eelseadistatud allahindlused ja õigused, suurem allahindlus nõuab juhatajat |
 | 9 | **Jootraha** | Eestis väiksem, aga kaardiga sage | terminal küsib jootraha, see läheb eraldi kontole ja vahetuse aruandesse |
@@ -201,6 +201,21 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
   kokku võlgnevad täpselt sama palju kui enne. Kui soodustuse ümardus muudaks summat (näiteks
   2 × 50 %), siis keeldutakse: tõsta kogu rida või maksa koos.
 - Kõikide toodete valimine keelatakse: selleks on „Kogu arve“.
+
+### 4.7 Köögiekraani tagasikutsumine (08.12, PR pos-kds-recall)
+
+- Valmis pileti all on nupp **„Kutsu tagasi“**. Kui kokk vajutas „valmis“ kogemata, tuleb
+  pilet ekraanile tagasi ja selle read on jälle avatud.
+- Kui köögiekraanil on valitud köök, avab see ainult **oma** read. Baar ei saa grilli juba
+  valmis märgitud toitu tagasi avada.
+- Valmis pileti tagasikutsumine teeb sündmuse `kitchen.ticket.recalled` (leping
+  `kitchen.ticket.recalled.v1`). Kui pilet uuesti valmis märgitakse, tuleb uus `ready`-sündmus
+  suurema versiooniga. Pileti sündmuste versioonid on järjest: 1 loodud, 2 valmis, 3 tagasi,
+  4 valmis.
+- Lõpetamata pileti tagasikutsumine ei muuda midagi (kordus on ohutu). Teise ettevõtte piletit
+  ei leita (404).
+- **Ei ole veel tehtud:** vahepealne olek „töös“ ja „välja antud“ ning taimeri piiride
+  seadistamine kontoris.
 
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 

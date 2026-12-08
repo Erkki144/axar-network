@@ -36,6 +36,6 @@ number, so the history is one straight line.
 | 0021 | line discounts on `order_lines`/`sale_lines` + `pos_settings.discount_free_pct` | PR #123 (owner 07.12) | released |
 | 0022 | `orders.merged_into` (bill merge) | PR #126 (owner 07.12) | released |
 | 0023 | `kitchens`, `kitchen_routes`, `kitchen_ticket_lines.kitchen_id/ready_at` | PR #128 (owner 08.12) | released |
-| 0024 | `order_line_moves` (split a bill by items) | PR pos-split-bill (owner 08.12) | open |
+| 0024 | `order_line_moves` (split a bill by items) | PR #129 (owner 08.12) | released |
 
 When a PR merges, update this table in the same PR.
