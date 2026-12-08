@@ -89,7 +89,7 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 |---|---|---|---|
 | 1 | **Modifikaatorid ja märkused** („ilma sibulata“, „kaerapiim +0,50“, küpsusaste) | ilma nendeta helistab ettekandja kööki või kirjutab paberile | toote juures on modifikaatorite grupid. Kohustuslikud (*forced*: vali 1) avanevad kohe toote lisamisel, valikulised (*optional*) on nupu taga. Hind võib muutuda. Rida läheb piletile koos modifikaatoritega |
 | 2 | **Käigud: hoia / saada** (*course, hold & fire*) | eelroog ja pearoog ei tohi tulla korraga | real on käigu number. „Saada“ saadab 1. käigu, teised jäävad ootele („HOIA“). Ettekandja vajutab „Fire käik 2“ |
-| 3 | **Istekohad ja arve jagamine toodete järgi** | seltskond maksab „igaüks oma“ | rida saab istekoha numbri. „Jaga arve“ teeb istekohtade kaupa eraldi arved või lohistab tooteid arvete vahel |
+| 3 | **Istekohad ja arve jagamine toodete järgi** (jagamine teise lauda tehtud, vt 4.6) | seltskond maksab „igaüks oma“ | rida saab istekoha numbri. „Jaga arve“ teeb istekohtade kaupa eraldi arved või lohistab tooteid arvete vahel |
 | 4 | **Tühistus vs kompensatsioon põhjusega** (tühistus tehtud, vt 4.1) (*void* enne kööki, *comp* pärast) | kao- ja pettusekontroll | void saadetud real nõuab juhataja PIN-i ja põhjust, köök saab „TÜHISTATUD“ pileti. Comp jätab rea alles 0-hinnaga ja läheb aruandesse eraldi |
 | 5 | **Laua üleviimine / arvete ühendamine** (tehtud, vt 4.3) | laudu vahetatakse pidevalt | „Tõsta“ viib kogu arve või read teise lauda, „Ühenda“ liidab kaks arvet |
 | 6 | **Köögiekraani tagasikutsumine ja olekud** | köök vajutab kogemata „valmis“ | olekud: uus → töös → valmis → välja antud. „Kutsu tagasi“ (*recall*) toob viimased valmis piletid tagasi. Taimeri läved seadistatakse |
@@ -184,6 +184,23 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
   tegevuste logis.
 - **Ei ole veel kaetud:** füüsiline printimine. Printeri nimi on köögi juures kirjas ja näha
   piletiridadel ning köögiekraanil; printeri riistvara ja ühendusviis on omaniku otsus.
+
+### 4.6 Arve jagamine toodete järgi (08.12, PR pos-split-bill)
+
+- Laua nupp **„Tõsta / ühenda“** avab dialoogi, kus on kaks valikut: **„Kogu arve“** (nagu
+  varem) ja **„Valitud tooted“**. Teise valikuga valib ettekandja + / − nuppudega, mitu tükki
+  millestki teise lauda läheb (näiteks külaline, kes maksab eraldi), ja seejärel laua.
+- Vabas lauas tekib nende toodetega uus arve. Kui laual on avatud arve, lisatakse tooted sinna
+  samade reeglitega nagu ühendamisel: kui samal tootel on erinev märkus, soodustus või hind,
+  siis keeldutakse.
+- **Köögiinfo liigub kaasa.** Kõigepealt liiguvad tükid, mis on juba köögis. Piletid jäävad
+  sinna, kus need prinditi, ja iga tõstmine salvestatakse muutumatu kirjena (`order_line_moves`:
+  kes, millal, mida ja kui palju sellest oli köögis). Kontroll R11 arvestab selle kirjega ja
+  hilisem tühistus läheb samasse kööki.
+- **Raha ei liigu.** Osaliselt tasutud arvet ei jagata ja sellele ei lisata midagi. Kaks arvet
+  kokku võlgnevad täpselt sama palju kui enne. Kui soodustuse ümardus muudaks summat (näiteks
+  2 × 50 %), siis keeldutakse: tõsta kogu rida või maksa koos.
+- Kõikide toodete valimine keelatakse: selleks on „Kogu arve“.
 
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 

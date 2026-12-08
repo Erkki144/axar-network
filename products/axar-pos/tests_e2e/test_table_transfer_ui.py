@@ -70,3 +70,34 @@ def test_lines_that_differ_are_not_merged_silently(tablet, server):
     tablet.click("#table-move-confirm")
     expect(tablet.locator("#modal-content")).to_contain_text("erinev märkus")
     expect(card(tablet, "Laud 01")).to_contain_text("1 tk")
+
+
+def test_split_some_items_to_a_free_table(tablet, server):
+    """Owner 08.12: one guest pays separately – their items go to another table."""
+    open_drawer(tablet)
+    tablet.click('[data-mode="tables"]')
+    open_table(tablet, "Laud 01", ["Päevasupp", "Päevasupp", "Mineraalvesi 0,5 l"])
+    tablet.click("#send-button")
+    expect(tablet.locator("#send-button")).to_contain_text("kööki saadetud")
+    tablet.click("#table-move-button")
+    tablet.click('#modal-content [data-move-mode="split"]')
+    expect(tablet.locator("#table-move-confirm")).to_have_text("Vali tooted")
+    tablet.locator('#modal-content .split-items [data-product="Päevasupp"] button[aria-label^="Rohkem"]').click()
+    expect(tablet.locator('#modal-content .split-items [data-product="Päevasupp"] .qty-count')).to_have_text("1 / 2")
+    tablet.locator('#modal-content .table-card', has_text="Laud 02").click()
+    expect(tablet.locator("#table-move-confirm")).to_have_text("Tõsta 1 toodet lauda Laud 02")
+    tablet.click("#table-move-confirm")
+    expect(tablet.locator("#order-message")).to_contain_text("1 toodet tõsteti lauda Laud 02")
+    expect(tablet.locator("#subtotal")).to_have_text("7,70 €")                  # 5,90 + 1,80 stay on Laud 01
+    expect(card(tablet, "Laud 02")).to_contain_text("1 tk")
+    tables = {t["name"]: t["open_order"] for t in server.api("/api/v1/tables")}
+    assert tables["Laud 01"]["item_count"] == 2 and tables["Laud 02"]["item_count"] == 1
+    moved = server.api(f"/api/v1/orders/{tables['Laud 02']['id']}")
+    assert [(ln["quantity"], ln["sent_quantity"]) for ln in moved["lines"]] == [(1, 1)]   # already in the kitchen
+    # Choosing every item is refused in the dialog: that is "Kogu arve".
+    tablet.click("#table-move-button")
+    tablet.click('#modal-content [data-move-mode="split"]')
+    for name in ("Päevasupp", "Mineraalvesi 0,5 l"):
+        tablet.locator(f'#modal-content .split-items [data-product="{name}"] button[aria-label^="Rohkem"]').click()
+    tablet.locator('#modal-content .table-card', has_text="Laud 03").click()
+    expect(tablet.locator("#table-move-confirm")).to_be_disabled()

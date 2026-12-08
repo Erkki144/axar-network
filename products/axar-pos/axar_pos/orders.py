@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from . import events, services
 from .config import Settings
-from .models import (DiningTable, Kitchen, KitchenRoute, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderVoid, Product, Refund,
+from .models import (DiningTable, Kitchen, KitchenRoute, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderLineMove, OrderVoid, Product, Refund,
                      Register, Sale, SaleLine)
 from .services import Conflict, DomainError, IdempotencyConflict, NotFound
 
@@ -545,7 +545,10 @@ def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, 
                  "WRONG_ITEM": "vale toode", "OTHER": text or "muu"}[reason_code]
     # The void goes to the kitchen that got the item (also when it came with a merged bill).
     holders = [order_id, *s.scalars(select(Order.id).where(Order.tenant_id == tenant_id,
-                                                          Order.merged_into == order_id))]
+                                                          Order.merged_into == order_id)),
+               *s.scalars(select(OrderLineMove.from_order_id).where(     # items moved here (owner 08.12)
+                   OrderLineMove.tenant_id == tenant_id, OrderLineMove.to_order_id == order_id,
+                   OrderLineMove.product_id == product_id, OrderLineMove.sent_quantity > 0))]
     made_at = s.scalar(select(KitchenTicketLine.kitchen_id).join(KitchenTicket, KitchenTicket.id == KitchenTicketLine.ticket_id)
                        .where(KitchenTicket.tenant_id == tenant_id, KitchenTicket.order_id.in_(holders),
                               KitchenTicket.kind != "void", KitchenTicketLine.product_id == product_id)
@@ -749,3 +752,108 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
             aggregate_type="order", aggregate_id=o.id, aggregate_version=ver, now=now, location_id=o.location_id)
     s.commit()
     return get_order(s, tenant_id, target_id)
+
+
+def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int, *, table_id: int,
+                lines: list[tuple[int, int]], actor: str, now: datetime) -> Order:
+    """Owner 08.12 ("jaga arve toodete järgi"): some items of an open bill go to another table.
+
+    A free table gets a new bill with them; a table with an open bill gets them added (the
+    same rules as merging). Units the kitchen already has move first, so the moved items
+    stay "in the kitchen"; their tickets stay where they were printed and an
+    ``order_line_moves`` row says where the units went. No money moves: a partly paid
+    bill is not split, and the two bills together owe exactly what they owed before.
+    Moving every item is "Tõsta" (the whole bill) instead."""
+    want: dict[int, int] = {}
+    for pid, q in lines:
+        if q < 1:
+            raise InvalidOrder("move at least one of an item")
+        want[pid] = want.get(pid, 0) + q
+    if not want:
+        raise InvalidOrder("choose the items to move")
+    src = get_order(s, tenant_id, order_id)
+    if src.status != "open":
+        raise OrderNotOpen("a partly paid or closed bill is not split: move the whole bill instead")
+    target = get_table(s, tenant_id, table_id)
+    if target.location_id != src.location_id:
+        raise InvalidOrder("the table is in another place")
+    if target.id == src.table_id:
+        raise InvalidOrder("the items are already at this table")
+    have = {ln.product_id: ln for ln in src.lines}
+    for pid, q in want.items():
+        ln = have.get(pid)
+        if ln is None:
+            raise InvalidOrder("the item is not on this bill")
+        if q > ln.quantity:
+            raise InvalidOrder(f"at most {ln.quantity} of this item is on the bill")
+    if all(want.get(ln.product_id, 0) == ln.quantity for ln in src.lines):
+        raise InvalidOrder("all items chosen: move the whole bill instead")
+    dst = open_order_for_table(s, tenant_id, target.id)
+    if dst is not None and dst.status != "open":
+        raise OrderNotOpen(f"{target.name}: a partly paid bill takes no items")
+    there = {ln.product_id: ln for ln in (dst.lines if dst is not None else [])}
+    for pid in want:
+        a, b = have[pid], there.get(pid)
+        if b is not None and ((a.note, a.discount_pct, a.discount_reason, a.unit_price_cents)
+                              != (b.note, b.discount_pct, b.discount_reason, b.unit_price_cents)
+                              or a.unit_price_cents is not None):
+            raise LinesConflict("the same item differs on the two bills (note, discount or amount): align them first")
+
+    # Money invariant (AION #126): a discount is rounded per line, so splitting a discounted
+    # line could change what the table owes in total. Such a split is refused, not re-priced.
+    def owed(reqs):
+        reqs = [r for r in reqs if r.quantity > 0]
+        return sum(x.gross_cents for x in services._price_lines(
+            s, tenant_id, reqs, now.date(), None, location_id=src.location_id, at=now)) if reqs else 0
+    src_before = [services.line_request(ln) for ln in src.lines]
+    dst_before = [services.line_request(ln) for ln in there.values()]
+    src_after = [dataclasses.replace(r, quantity=r.quantity - want.get(r.product_id, 0)) for r in src_before]
+    dst_after = {r.product_id: r for r in dst_before}
+    for pid, q in want.items():
+        base = dst_after.get(pid) or services.line_request(have[pid])
+        dst_after[pid] = dataclasses.replace(base, quantity=(dst_after[pid].quantity if pid in dst_after else 0) + q)
+    if owed(src_after) + owed(list(dst_after.values())) != owed(src_before) + owed(dst_before):
+        raise LinesConflict("splitting would change the amount owed (discount rounding): move the whole line or pay together")
+
+    if dst is not None:
+        dst_version = dst.version
+        for oid, ver in sorted(((order_id, expected_version), (dst.id, dst_version))):
+            _bump(s, tenant_id, oid, ver, now)
+    else:
+        _bump(s, tenant_id, order_id, expected_version, now)
+        dst = Order(id=str(uuid.uuid4()), tenant_id=tenant_id, location_id=target.location_id, table_id=target.id,
+                    status="open", version=1, opened_by=actor, created_at=now, updated_at=now)
+        s.add(dst)
+        s.flush()
+        dst_version = 0
+        _order_event(s, dst, "order.opened", now, version=1)
+    for pid, q in want.items():
+        ln = have[pid]
+        moved_sent = min(q, ln.sent_quantity)
+        ln.quantity -= q
+        ln.sent_quantity -= moved_sent
+        other = there.get(pid)
+        if other is not None:
+            other.quantity += q
+            other.sent_quantity += moved_sent
+        else:
+            s.add(OrderLine(order_id=dst.id, tenant_id=tenant_id, product_id=pid, quantity=q,
+                            sent_quantity=moved_sent, unit_price_cents=ln.unit_price_cents, note=ln.note,
+                            discount_pct=ln.discount_pct, discount_reason=ln.discount_reason,
+                            discount_text=ln.discount_text, discount_by=ln.discount_by,
+                            discount_approved_by=ln.discount_approved_by))
+        if ln.quantity <= 0:
+            s.delete(ln)
+        s.add(OrderLineMove(tenant_id=tenant_id, from_order_id=order_id, to_order_id=dst.id, product_id=pid,
+                            quantity=q, sent_quantity=moved_sent, moved_by=actor, created_at=now))
+    for o, ver, extra in ((src, expected_version + 1, {"split_to": dst.id}),
+                          (dst, dst_version + 1, {"split_from": order_id})):
+        events.emit(s, tenant_id=tenant_id, type="order.changed", payload={
+            "order_id": o.id, "table_id": o.table_id, "status": "open", "version": ver, **extra},
+            aggregate_type="order", aggregate_id=o.id, aggregate_version=ver, now=now, location_id=o.location_id)
+    try:
+        s.commit()
+    except IntegrityError:   # another device opened a bill at that table at the same moment
+        s.rollback()
+        raise TableOccupied(f"{target.name} got a bill meanwhile: choose it again to add the items there")
+    return get_order(s, tenant_id, order_id)

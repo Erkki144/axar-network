@@ -797,6 +797,26 @@ class KitchenRoute(Base):
     kitchen_id: Mapped[int] = mapped_column(ForeignKey("kitchens.id"))
 
 
+class OrderLineMove(Base):
+    """Items moved from one open bill to another (owner 08.12, "jaga arve toodete järgi").
+
+    Append-only. ``sent_quantity`` is how many of the moved units the kitchen already had:
+    their tickets stay where they were printed, so reconciliation (R11) and a later void
+    follow the units through this record. No money moves."""
+
+    __tablename__ = "order_line_moves"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    from_order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
+    to_order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    quantity: Mapped[int] = mapped_column(Integer)
+    sent_quantity: Mapped[int] = mapped_column(Integer)
+    moved_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+
 class OrderVoid(Base):
     """A sent item taken off an open bill (owner 07.12, "tühistus").
 
@@ -1397,7 +1417,7 @@ class DayClosure(Base):
 
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
-               BankTransaction, DeviceJournalEntry, DayClosure)
+               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove)
 
 
 class AppendOnlyViolation(RuntimeError):

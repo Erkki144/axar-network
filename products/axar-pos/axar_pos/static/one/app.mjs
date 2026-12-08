@@ -506,7 +506,7 @@ function submitDiscount(pct) {
 function openTableMoveDialog() {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne laua vahetamist.'); return; }
   if (S.mode !== 'tables' || !S.order) return;
-  S.moving = { orderId: S.order.id, target: null, kind: null, state: 'pick', error: '' };
+  S.moving = { orderId: S.order.id, target: null, kind: null, state: 'pick', error: '', split: false, qty: {} };
   openModal((c) => renderTableMove(c));
   loadTables().then(() => { if (S.moving?.state === 'pick') renderTableMove($('modal-content')); });
 }
@@ -517,28 +517,66 @@ function renderTableMove(c) {
   const busy = m.state === 'sending';
   const partly = o.status === 'partially_paid';
   const title = el('h2', null, `Tõsta või ühenda: ${o.table_name}`); title.id = 'dialog-title';
-  c.append(title, el('p', 'muted', 'Vaba laud: arve liigub sinna koos köögiinfoga. Laud, kus on arve: see arve liidetakse sinna ja tasutakse ühena.'));
-  if (partly) c.append(el('p', 'muted', 'Osaliselt tasutud arvet saab tõsta ainult vabasse lauda.'));
+  c.append(title);
+  // Owner 08.12 ("jaga arve toodete järgi"): the whole bill, or only some guests' items.
+  const units = o.lines.reduce((n, ln) => n + ln.quantity, 0);
+  if (!partly && units > 1) {
+    const tabs = el('div', 'kds-filter move-mode'); tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'Mida tõsta');
+    for (const [v, txt] of [[false, 'Kogu arve'], [true, 'Valitud tooted']]) {
+      const b = el('button', m.split === v ? 'active' : '', txt); b.type = 'button'; b.dataset.moveMode = v ? 'split' : 'all';
+      b.setAttribute('aria-pressed', String(m.split === v)); b.disabled = busy;
+      b.addEventListener('click', () => { m.split = v; m.target = null; m.kind = null; m.state = 'pick'; m.error = ''; renderTableMove(c); });
+      tabs.append(b);
+    }
+    c.append(tabs);
+  }
+  if (m.split) {
+    c.append(el('p', 'muted', 'Vali tooted, mis lähevad teise lauda (nt kes maksab eraldi). Köögiinfo liigub kaasa, raha ei liigu.'));
+    const list = el('ul', 'cart-items split-items');
+    for (const ln of o.lines) {
+      const p = S.products.find((x) => x.id === ln.product_id);
+      const q = m.qty[ln.product_id] || 0;
+      const li = el('li', 'cart-row'); li.dataset.product = p?.name || String(ln.product_id);
+      const ctr = el('div', 'cart-controls');
+      const minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.setAttribute('aria-label', `Vähem: ${p?.name || ''}`);
+      const plus = el('button', 'qty-btn', '+'); plus.type = 'button'; plus.setAttribute('aria-label', `Rohkem: ${p?.name || ''}`);
+      minus.disabled = busy || q <= 0; plus.disabled = busy || q >= ln.quantity;
+      minus.addEventListener('click', () => { m.qty[ln.product_id] = q - 1; m.state = 'pick'; renderTableMove(c); });
+      plus.addEventListener('click', () => { m.qty[ln.product_id] = q + 1; m.state = 'pick'; renderTableMove(c); });
+      ctr.append(minus, el('span', 'qty-count', `${q} / ${ln.quantity}`), plus);
+      li.append(el('span', 'cart-name', p?.name || `#${ln.product_id}`), ctr);
+      list.append(li);
+    }
+    c.append(list);
+  } else {
+    c.append(el('p', 'muted', 'Vaba laud: arve liigub sinna koos köögiinfoga. Laud, kus on arve: see arve liidetakse sinna ja tasutakse ühena.'));
+    if (partly) c.append(el('p', 'muted', 'Osaliselt tasutud arvet saab tõsta ainult vabasse lauda.'));
+  }
   const grid = el('div', 'table-grid move-grid'); grid.setAttribute('role', 'group'); grid.setAttribute('aria-label', 'Siht-laud');
   for (const tb of S.tables) {
     if (tb.id === o.table_id) continue;
     const oo = tb.open_order, count = oo?.item_count || 0, taken = count > 0;
-    const blocked = taken && (oo.status === 'partially_paid' || partly);
+    const blocked = taken && (oo.status === 'partially_paid' || partly);   // also for items: money stays put
     const b = el('button', `table-card${taken ? ' occupied' : ''}${m.target?.id === tb.id ? ' selected' : ''}`); b.type = 'button';
     b.dataset.table = tb.code; b.dataset.action = taken ? 'merge' : 'move';
     b.setAttribute('aria-pressed', String(m.target?.id === tb.id));
-    b.append(el('strong', null, tb.name), el('small', null, !taken ? 'Vaba · tõsta siia'
-      : oo.status === 'partially_paid' ? 'Osaliselt tasutud' : `Ühenda · ${count} tk`));
+    b.append(el('strong', null, tb.name), el('small', null, !taken ? (m.split ? 'Vaba · uus arve' : 'Vaba · tõsta siia')
+      : oo.status === 'partially_paid' ? 'Osaliselt tasutud' : m.split ? `Lisa arvele · ${count} tk` : `Ühenda · ${count} tk`));
     b.disabled = busy || blocked;
     b.addEventListener('click', () => { m.target = tb; m.kind = taken ? 'merge' : 'move'; m.state = 'pick'; m.error = ''; renderTableMove(c); });
     grid.append(b);
   }
   c.append(grid);
-  if (busy) c.append(stateBox('busy', m.kind === 'merge' ? 'Ühendan arveid…' : 'Tõstan arvet…'));
+  const picked = Object.values(m.qty).reduce((n, q) => n + q, 0);
+  const everything = m.split && o.lines.every((ln) => (m.qty[ln.product_id] || 0) === ln.quantity);
+  if (busy) c.append(stateBox('busy', m.split ? 'Tõstan tooteid…' : m.kind === 'merge' ? 'Ühendan arveid…' : 'Tõstan arvet…'));
   if (m.state === 'error') c.append(stateBox('error', `Ei õnnestunud: ${m.error}`));
-  const ok = el('button', 'primary-btn', !m.target ? 'Vali laud'
+  if (everything) c.append(stateBox('error', 'Kõik tooted valitud – vali „Kogu arve“.'));
+  const ok = el('button', 'primary-btn', m.split
+    ? (!picked ? 'Vali tooted' : !m.target ? 'Vali laud' : `Tõsta ${picked} toodet lauda ${m.target.name}`)
+    : !m.target ? 'Vali laud'
     : m.kind === 'merge' ? `Ühenda arve lauda ${m.target.name}` : `Tõsta lauda ${m.target.name}`);
-  ok.type = 'button'; ok.id = 'table-move-confirm'; ok.disabled = busy || !m.target;
+  ok.type = 'button'; ok.id = 'table-move-confirm'; ok.disabled = busy || !m.target || (m.split && (!picked || everything));
   ok.addEventListener('click', submitTableMove);
   c.append(ok);
 }
@@ -559,7 +597,10 @@ function submitTableMove() {
     const from = o.table_name;
     try {
       let data;
-      if (m.kind === 'move') {
+      if (m.split) {
+        const lines = Object.entries(m.qty).filter(([, q]) => q > 0).map(([pid, q]) => ({ product_id: Number(pid), quantity: q }));
+        ({ data } = await api(`/api/v1/orders/${o.id}/split`, { method: 'POST', body: { version: o.version, table_id: m.target.id, lines } }));
+      } else if (m.kind === 'move') {
         ({ data } = await api(`/api/v1/orders/${o.id}/move`, { method: 'POST', body: { version: o.version, table_id: m.target.id } }));
       } else {
         const { data: dst } = await api(`/api/v1/orders/${m.target.open_order.id}`);  // its current version
@@ -569,11 +610,13 @@ function submitTableMove() {
       S.orderGen++; S.order = data; S.tableId = data.table_id; S.kitchenPending = null;
       S.moving = null; closeModal();
       await loadTables();
-      setOrderMessage(m.kind === 'merge' ? `${from} arve liideti: ${data.table_name}.` : `${from} tõsteti: ${data.table_name}.`, 'ok');
+      setOrderMessage(m.split ? `${Object.values(m.qty).reduce((n, q) => n + q, 0)} toodet tõsteti lauda ${m.target.name}.`
+        : m.kind === 'merge' ? `${from} arve liideti: ${data.table_name}.` : `${from} tõsteti: ${data.table_name}.`, 'ok');
     } catch (e) {
       m.state = 'error'; m.target = null;
       m.error = e instanceof ApiError && e.code === 'lines_conflict' && /amount owed/.test(e.message)
-        ? 'ühendamine muudaks makstavat summat (soodustuse ümardus) – tasuge need arved eraldi'
+        ? (m.split ? 'jagamine muudaks makstavat summat (soodustuse ümardus) – tõsta kogu rida või maksa koos'
+          : 'ühendamine muudaks makstavat summat (soodustuse ümardus) – tasuge need arved eraldi')
         : (e instanceof ApiError && MOVE_ERRORS[e.code]) || e.message;
       if (e instanceof ApiError && e.code === 'order_changed') { S.orderGen++; await reloadOrder(); }
       await loadTables();
