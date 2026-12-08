@@ -1,6 +1,6 @@
 {
  "target": "demo-app",
- "run_id": "20261208T213510Z",
+ "run_id": "20261208T214838Z",
  "flows": [
   {
    "id": "settings-save",
@@ -13,14 +13,14 @@
      "do": "goto",
      "path": "/demo-app.html",
      "ok": true,
-     "ms": 119
+     "ms": 114
     },
     {
      "do": "click",
      "role": "button",
      "name": "Seaded",
      "ok": true,
-     "ms": 153
+     "ms": 150
     },
     {
      "do": "fill",
@@ -34,37 +34,37 @@
      "label": "Käibemaks",
      "value": "24",
      "ok": true,
-     "ms": 5
+     "ms": 4
     },
     {
      "do": "check",
      "label": "Luba võrguühenduseta müük",
      "ok": true,
-     "ms": 31
+     "ms": 34
     },
     {
      "do": "click",
      "role": "button",
      "name": "Salvesta",
      "ok": true,
-     "ms": 136
+     "ms": 135
     },
     {
      "do": "expect",
      "text": "Salvestatud: AXAR Kohvik, käibemaks 24 %, offline jah",
      "ok": true,
-     "ms": 7
+     "ms": 5
     },
     {
      "do": "screenshot",
      "name": "saved",
      "screenshot": "flow-settings-save-08-saved.jpg",
      "ok": true,
-     "ms": 32
+     "ms": 20
     }
    ],
    "interactions": 5,
-   "ms": 493,
+   "ms": 472,
    "blocked_requests": [],
    "page_errors": []
   },
@@ -79,21 +79,21 @@
      "do": "goto",
      "path": "/demo-app.html",
      "ok": true,
-     "ms": 113
+     "ms": 114
     },
     {
      "do": "click",
      "role": "button",
      "name": "Tooted",
      "ok": true,
-     "ms": 154
+     "ms": 147
     },
     {
      "do": "fill",
      "label": "Otsi toodet",
      "value": "Kohv",
      "ok": true,
-     "ms": 8
+     "ms": 22
     },
     {
      "do": "expect",
@@ -104,7 +104,7 @@
     }
    ],
    "interactions": 2,
-   "ms": 278,
+   "ms": 286,
    "blocked_requests": [],
    "page_errors": []
   }

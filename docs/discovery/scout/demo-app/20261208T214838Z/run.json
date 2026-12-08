@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "run_id": "20261208T213510Z",
+ "run_id": "20261208T214838Z",
  "target": "demo-app",
  "name": "AXAR proovirakendus (tools/playwright/fixture)",
  "base_url": "http://127.0.0.1:8765",
@@ -18,7 +18,7 @@
   "screenshots": true,
   "aria": true
  },
- "screenshots_at": "docs/discovery/scout/demo-app/20261208T213510Z/screens",
+ "screenshots_at": "docs/discovery/scout/demo-app/20261208T214838Z/screens",
  "versions": {
   "playwright": "1.63.0",
   "browser": "158.0.8127.88",

@@ -1,10 +1,10 @@
-# SCOUT: AXAR ONE kassa (/one/) · 20261208T213516Z
+# SCOUT: AXAR ONE kassa (/one/) · 20261208T214844Z
 
 Sihtmärk `axar-one-till` · keskkond **local** · alus: own (AXAR (own system), products/axar-pos demo seed; started by `python -m axar_scout self-scan`) · režiim `demo_writes`
 
 Ekraane 5, menüüpunkte 25, nuppe 60, välju 2, tabeleid 0; töövooge 3 (läbis 3, kukkus 0).
 
-Valvur: 404 päringut, blokeeritud 0. Ekraanipildid: `docs/discovery/scout/axar-one-till/20261208T213516Z/screens`.
+Valvur: 404 päringut, blokeeritud 0. Ekraanipildid: `docs/discovery/scout/axar-one-till/20261208T214844Z/screens`.
 
 ## Navigatsioonikaart
 
@@ -35,6 +35,6 @@ graph LR
 
 | töövoog | võimekus | tulemus | interaktsioone | ms | viga |
 |---|---|---|---|---|---|
-| Kassasahtli avamine | drawer.shift | ✅ | 3 | 1084 |  |
-| Sularahamüük (kohv, 10 €, tagastusraha) | sale.pay_cash | ✅ | 5 | 2080 |  |
-| Köögivaade | kitchen.display | ✅ | 1 | 732 |  |
+| Kassasahtli avamine | drawer.shift | ✅ | 3 | 1052 |  |
+| Sularahamüük (kohv, 10 €, tagastusraha) | sale.pay_cash | ✅ | 5 | 2005 |  |
+| Köögivaade | kitchen.display | ✅ | 1 | 735 |  |

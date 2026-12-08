@@ -17,9 +17,9 @@ comparisons/<id>--vs--axar-one.*  automaatne võrdlus AXAR ONE-ga
 
 | Sihtmärk | Mis | Aruanne |
 |---|---|---|
-| `axar-one-till` | AXAR ONE kassa, demo-server | [report.md](axar-one-till/) |
-| `axar-one-office` | AXAR ONE kontor, demo-server | [report.md](axar-one-office/) |
-| `demo-app` | kohalik proovirakendus „teise süsteemi“ rollis | [report.md](demo-app/) |
+| `axar-one-till` | AXAR ONE kassa, demo-server | [report.md](axar-one-till/20261208T214844Z/report.md) |
+| `axar-one-office` | AXAR ONE kontor, demo-server | [report.md](axar-one-office/20261208T214910Z/report.md) |
+| `demo-app` | kohalik proovirakendus „teise süsteemi“ rollis | [report.md](demo-app/20261208T214838Z/report.md) |
 | võrdlus | demo-app ↔ AXAR ONE | [comparisons/demo-app--vs--axar-one.md](comparisons/demo-app--vs--axar-one.md) |
 
 Uuenda: `cd products/axar-scout && python -m axar_scout self-scan --keep 1` (vt `products/axar-scout/README.md`).

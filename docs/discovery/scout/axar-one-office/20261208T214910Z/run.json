@@ -1,9 +1,9 @@
 {
  "schema": 1,
- "run_id": "20261208T213542Z",
+ "run_id": "20261208T214910Z",
  "target": "axar-one-office",
  "name": "AXAR ONE kontor (/office/)",
- "base_url": "http://127.0.0.1:34219",
+ "base_url": "http://127.0.0.1:36103",
  "authorization": {
   "basis": "own",
   "granted_by": "AXAR (own system)",
@@ -12,13 +12,13 @@
  },
  "mode": "demo_writes",
  "allowed_origins": [
-  "http://127.0.0.1:34219"
+  "http://127.0.0.1:36103"
  ],
  "publish": {
   "screenshots": true,
   "aria": true
  },
- "screenshots_at": "docs/discovery/scout/axar-one-office/20261208T213542Z/screens",
+ "screenshots_at": "docs/discovery/scout/axar-one-office/20261208T214910Z/screens",
  "versions": {
   "playwright": "1.63.0",
   "browser": "158.0.8127.88",
@@ -40,7 +40,7 @@
   "requests": 1392,
   "blocked": []
  },
- "crawl_seconds": 69.6,
+ "crawl_seconds": 71.6,
  "truncated": false,
  "page_errors": [],
  "notes": "Demo identity (manager). Exploration presses only menus and tabs; writes happen only in the flows."

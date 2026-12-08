@@ -4,8 +4,8 @@
   {
    "target": "axar-one-office",
    "name": "AXAR ONE kontor (/office/)",
-   "run_id": "20261208T213542Z",
-   "path": "axar-one-office/20261208T213542Z",
+   "run_id": "20261208T214910Z",
+   "path": "axar-one-office/20261208T214910Z",
    "environment": "local",
    "mode": "demo_writes",
    "screens": 11,
@@ -21,8 +21,8 @@
   {
    "target": "axar-one-till",
    "name": "AXAR ONE kassa (/one/)",
-   "run_id": "20261208T213516Z",
-   "path": "axar-one-till/20261208T213516Z",
+   "run_id": "20261208T214844Z",
+   "path": "axar-one-till/20261208T214844Z",
    "environment": "local",
    "mode": "demo_writes",
    "screens": 5,
@@ -38,8 +38,8 @@
   {
    "target": "demo-app",
    "name": "AXAR proovirakendus (tools/playwright/fixture)",
-   "run_id": "20261208T213510Z",
-   "path": "demo-app/20261208T213510Z",
+   "run_id": "20261208T214838Z",
+   "path": "demo-app/20261208T214838Z",
    "environment": "local",
    "mode": "demo_writes",
    "screens": 3,

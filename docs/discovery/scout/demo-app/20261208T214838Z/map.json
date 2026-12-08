@@ -1,6 +1,6 @@
 {
  "target": "demo-app",
- "run_id": "20261208T213510Z",
+ "run_id": "20261208T214838Z",
  "states": [
   {
    "url": "http://127.0.0.1:8765/demo-app.html",
@@ -57,7 +57,7 @@
    ],
    "forms": 0,
    "id": "s01",
-   "signature": "c61797fa9513",
+   "signature": "86f559fcf8e3",
    "entry": "/demo-app.html",
    "clicks": [],
    "depth": 0,
@@ -141,7 +141,7 @@
    ],
    "forms": 0,
    "id": "s02",
-   "signature": "8d8732afed2c",
+   "signature": "2b91f936e5e1",
    "entry": "/demo-app.html",
    "clicks": [
     "Tooted"
@@ -232,7 +232,7 @@
    ],
    "forms": 1,
    "id": "s03",
-   "signature": "4cc09aff6f2a",
+   "signature": "b0c2b0aa4ffc",
    "entry": "/demo-app.html",
    "clicks": [
     "Seaded"

@@ -1,6 +1,6 @@
 {
  "target": "axar-one-office",
- "run_id": "20261208T213542Z",
+ "run_id": "20261208T214910Z",
  "flows": [
   {
    "id": "offline-limit",
@@ -19,20 +19,20 @@
      "do": "click",
      "selector": "#office-tab-settings",
      "ok": true,
-     "ms": 352
+     "ms": 348
     },
     {
      "do": "fill",
      "selector": "#offline-limit",
      "value": "73",
      "ok": true,
-     "ms": 9
+     "ms": 8
     },
     {
      "do": "click",
      "selector": "#settings-save",
      "ok": true,
-     "ms": 340
+     "ms": 341
     },
     {
      "do": "expect",
@@ -45,30 +45,30 @@
      "selector": "#offline-limit",
      "value": "24",
      "ok": true,
-     "ms": 11
+     "ms": 7
     },
     {
      "do": "click",
      "selector": "#settings-save",
      "ok": true,
-     "ms": 334
+     "ms": 336
     },
     {
      "do": "expect",
      "selector": "#settings-msg:has-text('Salvestatud: 24 h')",
      "ok": true,
-     "ms": 4
+     "ms": 3
     },
     {
      "do": "screenshot",
      "name": "settings-saved",
      "screenshot": "flow-offline-limit-09-settings-saved.jpg",
      "ok": true,
-     "ms": 21
+     "ms": 24
     }
    ],
    "interactions": 5,
-   "ms": 1428,
+   "ms": 1424,
    "blocked_requests": [],
    "page_errors": []
   },
@@ -83,7 +83,7 @@
      "do": "goto",
      "path": "/office/",
      "ok": true,
-     "ms": 349
+     "ms": 369
     },
     {
      "do": "click",
@@ -91,25 +91,25 @@
      "name": "Ladu",
      "exact": true,
      "ok": true,
-     "ms": 342
+     "ms": 363
     },
     {
      "do": "click",
      "role": "tab",
      "name": "Retseptid",
      "ok": true,
-     "ms": 340
+     "ms": 331
     },
     {
      "do": "screenshot",
      "name": "recipes",
      "screenshot": "flow-recipes-04-recipes.jpg",
      "ok": true,
-     "ms": 19
+     "ms": 21
     }
    ],
    "interactions": 2,
-   "ms": 1050,
+   "ms": 1084,
    "blocked_requests": [],
    "page_errors": []
   },
@@ -124,24 +124,24 @@
      "do": "goto",
      "path": "/office/",
      "ok": true,
-     "ms": 348
+     "ms": 362
     },
     {
      "do": "click",
      "selector": "#office-tab-staff",
      "ok": true,
-     "ms": 345
+     "ms": 350
     },
     {
      "do": "screenshot",
      "name": "staff",
      "screenshot": "flow-staff-03-staff.jpg",
      "ok": true,
-     "ms": 23
+     "ms": 20
     }
    ],
    "interactions": 1,
-   "ms": 717,
+   "ms": 732,
    "blocked_requests": [],
    "page_errors": []
   }

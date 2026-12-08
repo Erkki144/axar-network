@@ -1,10 +1,10 @@
-# SCOUT: AXAR ONE kontor (/office/) · 20261208T213542Z
+# SCOUT: AXAR ONE kontor (/office/) · 20261208T214910Z
 
 Sihtmärk `axar-one-office` · keskkond **local** · alus: own (AXAR (own system), products/axar-pos demo seed; started by `python -m axar_scout self-scan`) · režiim `demo_writes`
 
 Ekraane 11, menüüpunkte 95, nuppe 50, välju 26, tabeleid 1; töövooge 3 (läbis 3, kukkus 0).
 
-Valvur: 1392 päringut, blokeeritud 0. Ekraanipildid: `docs/discovery/scout/axar-one-office/20261208T213542Z/screens`.
+Valvur: 1392 päringut, blokeeritud 0. Ekraanipildid: `docs/discovery/scout/axar-one-office/20261208T214910Z/screens`.
 
 ## Navigatsioonikaart
 
@@ -53,6 +53,6 @@ graph LR
 
 | töövoog | võimekus | tulemus | interaktsioone | ms | viga |
 |---|---|---|---|---|---|
-| Võrguühenduseta piiri muutmine (72 h → 24 h) | offline.mode | ✅ | 5 | 1428 |  |
-| Retseptid laos | recipe.recipes | ✅ | 2 | 1050 |  |
-| Töötajate nimekiri | staff.people | ✅ | 1 | 717 |  |
+| Võrguühenduseta piiri muutmine (72 h → 24 h) | offline.mode | ✅ | 5 | 1424 |  |
+| Retseptid laos | recipe.recipes | ✅ | 2 | 1084 |  |
+| Töötajate nimekiri | staff.people | ✅ | 1 | 732 |  |

@@ -1,10 +1,10 @@
-# SCOUT: AXAR proovirakendus (tools/playwright/fixture) · 20261208T213510Z
+# SCOUT: AXAR proovirakendus (tools/playwright/fixture) · 20261208T214838Z
 
 Sihtmärk `demo-app` · keskkond **local** · alus: own (AXAR (own test fixture), tools/playwright/fixture/demo-app.html) · režiim `demo_writes`
 
 Ekraane 3, menüüpunkte 9, nuppe 4, välju 4, tabeleid 1; töövooge 2 (läbis 2, kukkus 0).
 
-Valvur: 10 päringut, blokeeritud 0. Ekraanipildid: `docs/discovery/scout/demo-app/20261208T213510Z/screens`.
+Valvur: 10 päringut, blokeeritud 0. Ekraanipildid: `docs/discovery/scout/demo-app/20261208T214838Z/screens`.
 
 ## Navigatsioonikaart
 
@@ -29,5 +29,5 @@ graph LR
 
 | töövoog | võimekus | tulemus | interaktsioone | ms | viga |
 |---|---|---|---|---|---|
-| Seadete salvestamine | settings.general | ✅ | 5 | 493 |  |
-| Toote otsing | catalog.products | ✅ | 2 | 278 |  |
+| Seadete salvestamine | settings.general | ✅ | 5 | 472 |  |
+| Toote otsing | catalog.products | ✅ | 2 | 286 |  |

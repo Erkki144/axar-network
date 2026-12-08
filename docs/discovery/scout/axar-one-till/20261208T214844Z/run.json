@@ -1,9 +1,9 @@
 {
  "schema": 1,
- "run_id": "20261208T213516Z",
+ "run_id": "20261208T214844Z",
  "target": "axar-one-till",
  "name": "AXAR ONE kassa (/one/)",
- "base_url": "http://127.0.0.1:35375",
+ "base_url": "http://127.0.0.1:40475",
  "authorization": {
   "basis": "own",
   "granted_by": "AXAR (own system)",
@@ -12,13 +12,13 @@
  },
  "mode": "demo_writes",
  "allowed_origins": [
-  "http://127.0.0.1:35375"
+  "http://127.0.0.1:40475"
  ],
  "publish": {
   "screenshots": true,
   "aria": true
  },
- "screenshots_at": "docs/discovery/scout/axar-one-till/20261208T213516Z/screens",
+ "screenshots_at": "docs/discovery/scout/axar-one-till/20261208T214844Z/screens",
  "versions": {
   "playwright": "1.63.0",
   "browser": "158.0.8127.88",
@@ -40,7 +40,7 @@
   "requests": 404,
   "blocked": []
  },
- "crawl_seconds": 21.4,
+ "crawl_seconds": 20.8,
  "truncated": false,
  "page_errors": [],
  "notes": "Demo identity, simulated payments only. Flows run in order on one fresh server: the drawer opened in the first flow is used by the sale."

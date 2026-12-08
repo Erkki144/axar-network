@@ -1,6 +1,6 @@
 {
  "target": "axar-one-till",
- "run_id": "20261208T213516Z",
+ "run_id": "20261208T214844Z",
  "flows": [
   {
    "id": "open-drawer",
@@ -13,36 +13,36 @@
      "do": "goto",
      "path": "/one/",
      "ok": true,
-     "ms": 369
+     "ms": 353
     },
     {
      "do": "click",
      "selector": "#open-drawer",
      "ok": true,
-     "ms": 361
+     "ms": 346
     },
     {
      "do": "fill",
      "selector": "#float-input",
      "value": "50,00",
      "ok": true,
-     "ms": 11
+     "ms": 9
     },
     {
      "do": "click",
      "selector": "#confirm-open-drawer",
      "ok": true,
-     "ms": 337
+     "ms": 339
     },
     {
      "do": "expect",
      "selector": "#drawer-status:has-text('avatud')",
      "ok": true,
-     "ms": 6
+     "ms": 5
     }
    ],
    "interactions": 3,
-   "ms": 1084,
+   "ms": 1052,
    "blocked_requests": [],
    "page_errors": []
   },
@@ -57,49 +57,49 @@
      "do": "goto",
      "path": "/one/",
      "ok": true,
-     "ms": 351
+     "ms": 354
     },
     {
      "do": "click",
      "selector": "#product-grid button[aria-label^='Lisa ostukorvi: Kohv,']",
      "ok": true,
-     "ms": 359
+     "ms": 349
     },
     {
      "do": "expect",
      "selector": "#quote-state:has-text('Summad arvutas server.')",
      "ok": true,
-     "ms": 5
+     "ms": 3
     },
     {
      "do": "click",
      "selector": "#pay-button",
      "ok": true,
-     "ms": 326
+     "ms": 324
     },
     {
      "do": "click",
      "selector": "#tender-input",
      "ok": true,
-     "ms": 331
+     "ms": 313
     },
     {
      "do": "click",
      "selector": ".quick-amounts button:has-text('10 €')",
      "ok": true,
-     "ms": 334
+     "ms": 320
     },
     {
      "do": "click",
      "selector": "#confirm-payment",
      "ok": true,
-     "ms": 333
+     "ms": 314
     },
     {
      "do": "expect",
      "selector": "#change-due:has-text('Tagasi 7,50 €')",
      "ok": true,
-     "ms": 4
+     "ms": 3
     },
     {
      "do": "expect",
@@ -112,11 +112,11 @@
      "name": "receipt",
      "screenshot": "flow-cash-sale-10-receipt.jpg",
      "ok": true,
-     "ms": 36
+     "ms": 21
     }
    ],
    "interactions": 5,
-   "ms": 2080,
+   "ms": 2005,
    "blocked_requests": [],
    "page_errors": []
   },
@@ -131,14 +131,14 @@
      "do": "goto",
      "path": "/one/",
      "ok": true,
-     "ms": 359
+     "ms": 345
     },
     {
      "do": "click",
      "role": "button",
      "name": "Köök",
      "ok": true,
-     "ms": 349
+     "ms": 366
     },
     {
      "do": "screenshot",
@@ -149,7 +149,7 @@
     }
    ],
    "interactions": 1,
-   "ms": 732,
+   "ms": 735,
    "blocked_requests": [],
    "page_errors": []
   }
