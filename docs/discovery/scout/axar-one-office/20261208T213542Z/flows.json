@@ -1,0 +1,149 @@
+{
+ "target": "axar-one-office",
+ "run_id": "20261208T213542Z",
+ "flows": [
+  {
+   "id": "offline-limit",
+   "title": "Võrguühenduseta piiri muutmine (72 h → 24 h)",
+   "capability": "offline.mode",
+   "module": "offline",
+   "ok": true,
+   "steps": [
+    {
+     "do": "goto",
+     "path": "/office/",
+     "ok": true,
+     "ms": 351
+    },
+    {
+     "do": "click",
+     "selector": "#office-tab-settings",
+     "ok": true,
+     "ms": 352
+    },
+    {
+     "do": "fill",
+     "selector": "#offline-limit",
+     "value": "73",
+     "ok": true,
+     "ms": 9
+    },
+    {
+     "do": "click",
+     "selector": "#settings-save",
+     "ok": true,
+     "ms": 340
+    },
+    {
+     "do": "expect",
+     "selector": "#settings-msg:has-text('1–72')",
+     "ok": true,
+     "ms": 5
+    },
+    {
+     "do": "fill",
+     "selector": "#offline-limit",
+     "value": "24",
+     "ok": true,
+     "ms": 11
+    },
+    {
+     "do": "click",
+     "selector": "#settings-save",
+     "ok": true,
+     "ms": 334
+    },
+    {
+     "do": "expect",
+     "selector": "#settings-msg:has-text('Salvestatud: 24 h')",
+     "ok": true,
+     "ms": 4
+    },
+    {
+     "do": "screenshot",
+     "name": "settings-saved",
+     "screenshot": "flow-offline-limit-09-settings-saved.jpg",
+     "ok": true,
+     "ms": 21
+    }
+   ],
+   "interactions": 5,
+   "ms": 1428,
+   "blocked_requests": [],
+   "page_errors": []
+  },
+  {
+   "id": "recipes",
+   "title": "Retseptid laos",
+   "capability": "recipe.recipes",
+   "module": "retseptuur",
+   "ok": true,
+   "steps": [
+    {
+     "do": "goto",
+     "path": "/office/",
+     "ok": true,
+     "ms": 349
+    },
+    {
+     "do": "click",
+     "role": "button",
+     "name": "Ladu",
+     "exact": true,
+     "ok": true,
+     "ms": 342
+    },
+    {
+     "do": "click",
+     "role": "tab",
+     "name": "Retseptid",
+     "ok": true,
+     "ms": 340
+    },
+    {
+     "do": "screenshot",
+     "name": "recipes",
+     "screenshot": "flow-recipes-04-recipes.jpg",
+     "ok": true,
+     "ms": 19
+    }
+   ],
+   "interactions": 2,
+   "ms": 1050,
+   "blocked_requests": [],
+   "page_errors": []
+  },
+  {
+   "id": "staff",
+   "title": "Töötajate nimekiri",
+   "capability": "staff.people",
+   "module": "tootajad",
+   "ok": true,
+   "steps": [
+    {
+     "do": "goto",
+     "path": "/office/",
+     "ok": true,
+     "ms": 348
+    },
+    {
+     "do": "click",
+     "selector": "#office-tab-staff",
+     "ok": true,
+     "ms": 345
+    },
+    {
+     "do": "screenshot",
+     "name": "staff",
+     "screenshot": "flow-staff-03-staff.jpg",
+     "ok": true,
+     "ms": 23
+    }
+   ],
+   "interactions": 1,
+   "ms": 717,
+   "blocked_requests": [],
+   "page_errors": []
+  }
+ ]
+}

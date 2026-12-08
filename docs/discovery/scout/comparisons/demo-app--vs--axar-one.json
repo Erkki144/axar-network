@@ -1,0 +1,920 @@
+{
+ "schema": 1,
+ "target": {
+  "target": "demo-app",
+  "name": "AXAR proovirakendus (tools/playwright/fixture)",
+  "run_id": "20261208T213510Z"
+ },
+ "axar": [
+  {
+   "target": "axar-one-till",
+   "name": "AXAR ONE kassa (/one/)",
+   "run_id": "20261208T213516Z"
+  },
+  {
+   "target": "axar-one-office",
+   "name": "AXAR ONE kontor (/office/)",
+   "run_id": "20261208T213542Z"
+  }
+ ],
+ "summary": {
+  "both": 7,
+  "missing_in_axar": 1,
+  "only_in_axar": 19,
+  "neither": 19,
+  "better_ux_elsewhere": 0
+ },
+ "capabilities": [
+  {
+   "id": "sale.quick",
+   "module": "kassa",
+   "title": "Kiirmüük / tootenupud",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "button: Lisa ostukorvi: Cappuccino, 3,30 €",
+     "button: Lisa ostukorvi: Kaneelisaiake, 2,95 €",
+     "button: Lisa ostukorvi: Kohv, 2,50 €",
+     "button: Lisa ostukorvi: Latte, 3,80 €",
+     "button: Lisa ostukorvi: Mineraalvesi 0,5 l, 1,80 €",
+     "button: Lisa ostukorvi: Päevasupp, 5,90 €"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "sale.search",
+   "module": "kassa",
+   "title": "Toote otsing kassas",
+   "status": "both",
+   "target": {
+    "evidence": [
+     "field: Otsi toodet"
+    ],
+    "depth": 1,
+    "screens": [
+     "s02"
+    ]
+   },
+   "axar": {
+    "evidence": [
+     "field: Otsi toodet"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null,
+   "better_ux_elsewhere": []
+  },
+  {
+   "id": "sale.basket",
+   "module": "kassa",
+   "title": "Ostukorv / aktiivne tellimus",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "button: Lisa ostukorvi: Cappuccino, 3,30 €",
+     "button: Lisa ostukorvi: Kaneelisaiake, 2,95 €",
+     "button: Lisa ostukorvi: Kohv, 2,50 €",
+     "button: Lisa ostukorvi: Latte, 3,80 €",
+     "button: Lisa ostukorvi: Mineraalvesi 0,5 l, 1,80 €",
+     "button: Lisa ostukorvi: Päevasupp, 5,90 €"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "sale.pay_cash",
+   "module": "kassa",
+   "title": "Sularahamakse ja tagastusraha",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "button: Jaga arve · osa sularahas, osa kaardiga",
+     "button: Sularaha",
+     "flow: Sularahamüük (kohv, 10 €, tagastusraha)"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": {
+    "flow": "cash-sale",
+    "interactions": 5,
+    "ms": 2080
+   }
+  },
+  {
+   "id": "sale.pay_card",
+   "module": "kassa",
+   "title": "Kaardimakse",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "button: Jaga arve · osa sularahas, osa kaardiga"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "sale.split",
+   "module": "kassa",
+   "title": "Jagatud makse / mitu makseviisi",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "button: Jaga arve · osa sularahas, osa kaardiga"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "sale.discount",
+   "module": "kassa",
+   "title": "Allahindlus",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "sale.receipt",
+   "module": "kassa",
+   "title": "Tšekk / kviitung",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "sale.refund",
+   "module": "kassa",
+   "title": "Tagastus / kreedit",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "flow: Sularahamüük (kohv, 10 €, tagastusraha)"
+    ],
+    "depth": null,
+    "screens": []
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "sale.void",
+   "module": "kassa",
+   "title": "Rea või arve tühistus",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "order.tables",
+   "module": "kassa",
+   "title": "Lauad ja saaliplaan",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "menu: Lauad"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "order.open_bills",
+   "module": "kassa",
+   "title": "Avatud arved",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "order.pickup",
+   "module": "kassa",
+   "title": "Väljastus / ooteekraan",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "menu: Väljastus"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "drawer.shift",
+   "module": "finantsid",
+   "title": "Kassasahtel ja vahetus",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "button: Sulge vahetus ja loe raha",
+     "menu: Vahetus",
+     "menu: Vahetused"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07",
+     "s08"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": {
+    "flow": "open-drawer",
+    "interactions": 3,
+    "ms": 1084
+   }
+  },
+  {
+   "id": "drawer.cash_in_out",
+   "module": "finantsid",
+   "title": "Sularaha sisse / välja",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "finance.day_close",
+   "module": "finantsid",
+   "title": "Päeva sulgemine / Z-aruanne",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "button: Sulge päev (Z)"
+    ],
+    "depth": 1,
+    "screens": [
+     "s03"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "finance.reconciliation",
+   "module": "finantsid",
+   "title": "Kontroll / reconciliation",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "button: Kontrolli"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "finance.reports",
+   "module": "finantsid",
+   "title": "Müügiaruanded",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "finance.accounting_export",
+   "module": "finantsid",
+   "title": "Raamatupidamise eksport",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "finance.invoices",
+   "module": "finantsid",
+   "title": "Arved (kliendi/ostu)",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "button: Uus ostuarve",
+     "menu: Arved"
+    ],
+    "depth": 1,
+    "screens": [
+     "s02",
+     "s10",
+     "s11"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "catalog.products",
+   "module": "kontor",
+   "title": "Tooted / kataloog",
+   "status": "both",
+   "target": {
+    "evidence": [
+     "heading: Tooted",
+     "menu: Tooted"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02",
+     "s03"
+    ]
+   },
+   "axar": {
+    "evidence": [
+     "menu: Tooted ja hinnad"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07",
+     "s08",
+     "s09"
+    ]
+   },
+   "target_flow": {
+    "flow": "product-search",
+    "interactions": 2,
+    "ms": 278
+   },
+   "axar_flow": null,
+   "better_ux_elsewhere": []
+  },
+  {
+   "id": "catalog.groups",
+   "module": "kontor",
+   "title": "Tooterühmad",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "catalog.prices",
+   "module": "kontor",
+   "title": "Hinnad ja hinnakirjad",
+   "status": "both",
+   "target": {
+    "evidence": [
+     "table: Hind"
+    ],
+    "depth": 1,
+    "screens": [
+     "s02"
+    ]
+   },
+   "axar": {
+    "evidence": [
+     "button: Lisa hinnakiri",
+     "field: Kesklinna kohvik: hinnakiri",
+     "field: Põhihind (KM-ga)"
+    ],
+    "depth": 1,
+    "screens": [
+     "s04"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null,
+   "better_ux_elsewhere": []
+  },
+  {
+   "id": "catalog.tax",
+   "module": "kontor",
+   "title": "Käibemaks",
+   "status": "both",
+   "target": {
+    "evidence": [
+     "field: Käibemaks"
+    ],
+    "depth": 1,
+    "screens": [
+     "s03"
+    ]
+   },
+   "axar": {
+    "evidence": [
+     "button: Lisa ostukorvi: Vaba summa (KM 24%), Vaba summa",
+     "button: VABA24 · Vaba summa (KM 24%)",
+     "button: Vaba summa (KM 24%) laoga sidumata",
+     "field: Käibemaks",
+     "field: Põhihind (KM-ga)"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02",
+     "s04",
+     "s11"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null,
+   "better_ux_elsewhere": []
+  },
+  {
+   "id": "catalog.modifiers",
+   "module": "kontor",
+   "title": "Lisandid / variatsioonid",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "catalog.pos_buttons",
+   "module": "kontor",
+   "title": "Kassanuppude paigutus",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "stock.levels",
+   "module": "ladu",
+   "title": "Laoseis",
+   "status": "both",
+   "target": {
+    "evidence": [
+     "table: Laoseis"
+    ],
+    "depth": 1,
+    "screens": [
+     "s02"
+    ]
+   },
+   "axar": {
+    "evidence": [
+     "menu: Ladu",
+     "menu: Laoseis"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07",
+     "s08"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null,
+   "better_ux_elsewhere": []
+  },
+  {
+   "id": "stock.receipt",
+   "module": "ladu",
+   "title": "Sisseost / saateleht",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "stock.transfer",
+   "module": "ladu",
+   "title": "Laoliikumine",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "stock.count",
+   "module": "ladu",
+   "title": "Inventuur",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "stock.writeoff",
+   "module": "ladu",
+   "title": "Mahakandmine",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "recipe.recipes",
+   "module": "retseptuur",
+   "title": "Retseptid ja koostis",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "flow: Retseptid laos",
+     "menu: Retseptid"
+    ],
+    "depth": 1,
+    "screens": [
+     "s02",
+     "s10",
+     "s11"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": {
+    "flow": "recipes",
+    "interactions": 2,
+    "ms": 1050
+   }
+  },
+  {
+   "id": "recipe.cost",
+   "module": "retseptuur",
+   "title": "Omahind / kulu",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "staff.people",
+   "module": "tootajad",
+   "title": "Töötajad",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "flow: Töötajate nimekiri",
+     "menu: Töötajad"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07",
+     "s08",
+     "s09"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": {
+    "flow": "staff",
+    "interactions": 1,
+    "ms": 717
+   }
+  },
+  {
+   "id": "staff.pin",
+   "module": "tootajad",
+   "title": "PIN / sisselogimine",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "button: Lisa ja genereeri PIN"
+    ],
+    "depth": 1,
+    "screens": [
+     "s05"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "access.roles",
+   "module": "oigused",
+   "title": "Rollid ja õiguste grupid",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "button: Kontrolli",
+     "field: Roll"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s05"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "access.devices",
+   "module": "oigused",
+   "title": "Seadmed ja kassade aktiveerimine",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "field: Seadme nimi",
+     "menu: Seadmed"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07",
+     "s08",
+     "s09"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "access.audit_log",
+   "module": "oigused",
+   "title": "Tegevuste logi",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "kitchen.display",
+   "module": "kook",
+   "title": "Köögiekraan / KDS",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "button: Baar",
+     "button: Köök",
+     "button: Saada kööki ↗",
+     "menu: Köök"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": {
+    "flow": "kitchen-view",
+    "interactions": 1,
+    "ms": 732
+   }
+  },
+  {
+   "id": "kitchen.routing",
+   "module": "kook",
+   "title": "Köökide marsruutimine",
+   "status": "only_in_axar",
+   "target": null,
+   "axar": {
+    "evidence": [
+     "menu: Köögid"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07",
+     "s08",
+     "s09"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "kitchen.courses",
+   "module": "kook",
+   "title": "Käigud (hoia/saada)",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "offline.mode",
+   "module": "offline",
+   "title": "Võrguühenduseta töö",
+   "status": "both",
+   "target": {
+    "evidence": [
+     "field: Luba võrguühenduseta müük"
+    ],
+    "depth": 1,
+    "screens": [
+     "s03"
+    ]
+   },
+   "axar": {
+    "evidence": [
+     "flow: Võrguühenduseta piiri muutmine (72 h → 24 h)",
+     "menu: Võrguühenduseta kirjed"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07",
+     "s08",
+     "s09"
+    ]
+   },
+   "target_flow": null,
+   "axar_flow": {
+    "flow": "offline-limit",
+    "interactions": 5,
+    "ms": 1428
+   },
+   "better_ux_elsewhere": []
+  },
+  {
+   "id": "offline.review",
+   "module": "offline",
+   "title": "Sünkrooni ülevaatus / karantiin",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "settings.general",
+   "module": "kontor",
+   "title": "Seaded",
+   "status": "both",
+   "target": {
+    "evidence": [
+     "heading: Seaded",
+     "menu: Seaded"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s02",
+     "s03"
+    ]
+   },
+   "axar": {
+    "evidence": [
+     "menu: Kassa seaded"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07",
+     "s08",
+     "s09"
+    ]
+   },
+   "target_flow": {
+    "flow": "settings-save",
+    "interactions": 5,
+    "ms": 493
+   },
+   "axar_flow": null,
+   "better_ux_elsewhere": []
+  },
+  {
+   "id": "customers.crm",
+   "module": "kontor",
+   "title": "Kliendid ja lojaalsus",
+   "status": "neither",
+   "target": null,
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null
+  },
+  {
+   "id": "help.docs",
+   "module": "kontor",
+   "title": "Abi / juhend kasutajaliideses",
+   "status": "missing_in_axar",
+   "target": {
+    "evidence": [
+     "button: Abi"
+    ],
+    "depth": 0,
+    "screens": [
+     "s01"
+    ]
+   },
+   "axar": null,
+   "target_flow": null,
+   "axar_flow": null,
+   "code_evidence": []
+  }
+ ]
+}

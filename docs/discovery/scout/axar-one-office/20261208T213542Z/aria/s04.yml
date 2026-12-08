@@ -1,0 +1,93 @@
+- banner:
+  - text: ◈ AXAR ONE KONTOR
+  - navigation "Kontori alad":
+    - button "Kontor"
+    - button "Ladu"
+  - text: kontor · Demo kohvik
+  - button "Logi välja"
+- main:
+  - tablist:
+    - tab "Kooskõla"
+    - tab "Vahetused"
+    - tab "Tooted ja hinnad" [selected]
+    - tab "Töötajad"
+    - tab "Seadmed"
+    - tab "Köögid"
+    - tab "Kassa seaded"
+    - tab "Võrguühenduseta kirjed"
+  - text: Kinnitamist ootavad hinnad (0)
+  - paragraph: Hinna kinnitab alati teine inimene kui see, kes selle esitas. Kinnitatud hind kehtib kassades alates kehtivuse algusest; varasemad müügid ei muutu.
+  - status: Kinnitamist ootavaid hindu pole.
+  - text: Tooted Otsing
+  - textbox "Otsing":
+    - /placeholder: otsi nime või tootenumbri järgi
+  - list:
+    - listitem:
+      - button "CAPPU · Cappuccino"
+    - listitem:
+      - button "SAIAKE · Kaneelisaiake"
+    - listitem:
+      - button "KOHV · Kohv"
+    - listitem:
+      - button "LATTE · Latte"
+    - listitem:
+      - button "VESI · Mineraalvesi 0,5 l"
+    - listitem:
+      - button "SUPP · Päevasupp"
+    - listitem:
+      - button "RAAMAT · Raamat"
+    - listitem:
+      - button "TEE · Tee"
+    - listitem:
+      - button "VABA24 · Vaba summa (KM 24%)"
+    - listitem:
+      - button "CROISSANT · Võicroissant"
+    - listitem:
+      - button "VOILEIB · Võileib"
+    - listitem:
+      - button "MAHL · Õunamahl"
+  - text: Uus toode Tootenumber
+  - textbox "Tootenumber"
+  - text: Nimi
+  - textbox "Nimi"
+  - text: Põhihind (KM-ga)
+  - textbox "Põhihind (KM-ga)":
+    - /placeholder: 0,00
+  - checkbox "Vaba summa – kassapidaja sisestab hinna"
+  - text: Vaba summa – kassapidaja sisestab hinna Rühm
+  - combobox "Rühm":
+    - option "— rühmata —" [selected]
+  - text: Käibemaks
+  - combobox "Käibemaks":
+    - option "Tavamäär" [selected]
+    - option "Vähendatud määr"
+    - option "0 %"
+  - text: Valmistatakse
+  - combobox "Valmistatakse":
+    - option "Köök" [selected]
+    - option "Baar"
+    - option "Ei kuhugi (valmis toode, nt pudelijook)"
+  - button "Lisa toode"
+  - status
+  - text: Tooterühmad
+  - list
+  - text: Nimi
+  - textbox "Nimi"
+  - text: Ülemrühm
+  - combobox "Ülemrühm":
+    - option "— ülemine tase —" [selected]
+  - button "Lisa rühm"
+  - status
+  - text: Hinnakirjad ja müügipunktid
+  - paragraph: Müügipunkt kasutab oma hinnakirja hindu; kui seal tootele hinda pole, kehtib põhihind. Hinnakirja vahetus mõjutab ainult kinnitatud hindu.
+  - table:
+    - row "Kesklinna kohvik Põhihinnad":
+      - cell "Kesklinna kohvik"
+      - cell "Põhihinnad":
+        - 'combobox "Kesklinna kohvik: hinnakiri"':
+          - option "Põhihinnad" [selected]
+  - text: Uue hinnakirja nimi
+  - textbox "Uue hinnakirja nimi"
+  - button "Lisa hinnakiri"
+  - status
+- text: Kontori sisselogimine õnnestus

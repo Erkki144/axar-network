@@ -25,6 +25,7 @@ GitHub on kanoniline; Notion võib olla ainult lugemiseks peegel.
 | Süsteemi inventuur, integratsioonimaatriks, tarneplaan | [`docs/AXAR_ONE_SYSTEM_INVENTORY.md`](../AXAR_ONE_SYSTEM_INVENTORY.md), [`INTEGRATION_MATRIX.md`](../INTEGRATION_MATRIX.md), [`DELIVERY_ROADMAP.md`](../DELIVERY_ROADMAP.md) |
 | Kontori nõuded | [`BACKOFFICE_REQUIREMENTS_ET.md`](../BACKOFFICE_REQUIREMENTS_ET.md) |
 | Turu-uuring (CompuCash jt), ilma kopeerimiseta | [`docs/discovery/`](../discovery/README.md) |
+| **Rakenduste kaardid ja võrdlus AXAR ONE-ga (SCOUT teadmistehoidla)** | [`docs/discovery/scout/`](../discovery/scout/README.md) (`index.json`, `comparisons/`) |
 
 ## 3. Tooted
 
@@ -32,6 +33,8 @@ GitHub on kanoniline; Notion võib olla ainult lugemiseks peegel.
 |---|---|---|
 | AXAR POS (kassa + kontor) | `products/axar-pos/` | [README](../../products/axar-pos/README.md), viilud `docs/SLICE_*.md` |
 | AXAR BUILD (arenduse juhtpaneel, järjekord, mudelivärav) | `products/axar-build/` | [README](../../products/axar-build/README.md) |
+| AXAR SCOUT (rakenduste analüüs, töövoogude mõõtmine, võrdlus AXAR ONE-ga; AXAR ONE iseskaneerimine) | `products/axar-scout/` | [README](../../products/axar-scout/README.md), [AGENTS](../../products/axar-scout/AGENTS.md) |
+| Playwright MCP (brauser Claude'ile, Codexile, Geminile; Windows, Ubuntu, pilv) | `tools/playwright/`, `.mcp.json`, `.gemini/settings.json`, `.codex/config.toml` | [README](../../tools/playwright/README.md) |
 | Agentide relee (Gemini/Claude/AION GitHubis) | `tools/agents/`, `.github/workflows/gemini.yml`, `claude.yml` | [COLLABORATION.md](../agents/COLLABORATION.md) |
 | Veebileht (Next.js) | repo juur (`src/`, `package.json`) | juur-`AGENTS.md` (Next.js hoiatus) |
 
@@ -42,7 +45,8 @@ GitHub on kanoniline; Notion võib olla ainult lugemiseks peegel.
 | `main` kaitse ja nõutud kontrollid | [`ops/BRANCH_PROTECTION.md`](../../products/axar-one/ops/BRANCH_PROTECTION.md) |
 | Privaatseks muutmise mõju | [`ops/REPO_VISIBILITY_PRIVATE.md`](../../products/axar-one/ops/REPO_VISIBILITY_PRIVATE.md) |
 | Varundus, migratsioonid, võtmete roteerimine | `products/axar-pos/docs/OPERATIONS_BACKUP.md`, `MIGRATIONS.md`, `runbooks/` |
-| CI | `.github/workflows/` (axar-pos, axar-build, security, gemini, claude) |
+| CI | `.github/workflows/` (axar-pos, axar-build, axar-scout, security, gemini, claude) |
+| AXAR ONE brauseritestid moodulite kaupa (kassa, kontor, ladu, retseptuur, finantsid, töötajad, õigused, köök, offline) | [`tests_e2e/modules.json`](../../products/axar-pos/tests_e2e/modules.json); `pytest tests_e2e --axar-module=<moodul>`; `python tests_e2e/module_report.py` |
 
 ## 5. Ülesannete register ja otsused
 

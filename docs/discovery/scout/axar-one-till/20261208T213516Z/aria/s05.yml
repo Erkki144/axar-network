@@ -1,0 +1,33 @@
+- complementary "Peamenüü":
+  - text: ◈ AXAR ONE
+  - navigation "Töövaated":
+    - button "Kiirmüük"
+    - button "Lauad"
+    - button "Köök"
+    - button "Väljastus"
+    - button "Vahetus"
+  - text: DEMO kassapidaja
+- main:
+  - strong: Kesklinna kohvik
+  - text: Kassa 1
+  - status:
+    - text: Kassa on suletud.
+    - button "Ava kassa"
+  - text: ● DEMO
+  - status: ● Server ühendatud · reaalajas
+  - text: Tagastus kasutab DEMO juhi rolli (päis), mitte päris autentimist. Müük
+  - strong: 0,00 €
+  - paragraph: 0 tšekki
+  - text: Tagastused
+  - strong: 0,00 €
+  - paragraph: 0 tagastust
+  - text: Sularaha neto
+  - strong: 0,00 €
+  - paragraph: laekunud − tagastatud
+  - text: Käibemaks neto
+  - strong: 0,00 €
+  - paragraph: 2026-12-08
+  - button "Sulge vahetus ja loe raha" [disabled]
+  - text: Tänased müügid
+  - paragraph: Täna pole veel müüke.
+  - text: Kõik andmed tulevad AXAR POS serverist. Simuleeritud maksed – päris kaardi- ega pangamakseid ei töödelda.

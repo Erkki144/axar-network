@@ -1,0 +1,51 @@
+- banner:
+  - text: ◈ AXAR ONE KONTOR
+  - navigation "Kontori alad":
+    - button "Kontor"
+    - button "Ladu"
+  - text: kontor · Demo kohvik
+  - button "Logi välja"
+- main:
+  - tablist:
+    - tab "Arved"
+    - tab "Laoseis"
+    - tab "Retseptid" [selected]
+  - list:
+    - button "Cappuccino laoga sidumata":
+      - strong: Cappuccino
+      - text: laoga sidumata
+    - button "Kaneelisaiake laoga sidumata":
+      - strong: Kaneelisaiake
+      - text: laoga sidumata
+    - button "Kohv laoga sidumata":
+      - strong: Kohv
+      - text: laoga sidumata
+    - button "Latte laoga sidumata":
+      - strong: Latte
+      - text: laoga sidumata
+    - button "Mineraalvesi 0,5 l laoga sidumata":
+      - strong: Mineraalvesi 0,5 l
+      - text: laoga sidumata
+    - button "Päevasupp laoga sidumata":
+      - strong: Päevasupp
+      - text: laoga sidumata
+    - button "Raamat laoga sidumata":
+      - strong: Raamat
+      - text: laoga sidumata
+    - button "Tee laoga sidumata":
+      - strong: Tee
+      - text: laoga sidumata
+    - button "Vaba summa (KM 24%) laoga sidumata":
+      - strong: Vaba summa (KM 24%)
+      - text: laoga sidumata
+    - button "Võicroissant laoga sidumata":
+      - strong: Võicroissant
+      - text: laoga sidumata
+    - button "Võileib laoga sidumata":
+      - strong: Võileib
+      - text: laoga sidumata
+    - button "Õunamahl laoga sidumata":
+      - strong: Õunamahl
+      - text: laoga sidumata
+  - paragraph: Vali vasakult menüütoode, et selle retsepti muuta.
+- text: Kontori sisselogimine õnnestus

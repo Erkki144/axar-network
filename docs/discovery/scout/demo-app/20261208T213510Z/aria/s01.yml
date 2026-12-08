@@ -1,0 +1,10 @@
+- banner:
+  - heading "Proovirakendus" [level=1]
+  - navigation "Peamenüü":
+    - button "Avaleht"
+    - button "Tooted"
+    - button "Seaded"
+- main:
+  - heading "Avaleht" [level=2]
+  - paragraph: Tere tulemast.
+  - button "Abi"

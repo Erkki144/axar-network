@@ -1,0 +1,4 @@
+-r requirements.txt
+# self-scan starts AXAR ONE locally
+-r ../axar-pos/requirements.txt
+pytest==9.2.0

@@ -37,10 +37,31 @@ async function signIn(token) {
 
 async function refresh() {
   try {
-    const [st, tasks] = await Promise.all([call('GET', '/api/status'), call('GET', '/api/tasks')]);
-    renderStatus(st); renderTasks(tasks);
+    const [st, tasks, scout] = await Promise.all([call('GET', '/api/status'), call('GET', '/api/tasks'),
+      call('GET', '/api/scout').catch(() => null)]);
+    renderStatus(st); renderTasks(tasks); renderScout(scout);
     if (S.selected) await openTask(S.selected, false);
   } catch (e) { if (e.status === 401) showLogin('Seanss lõppes.'); }
+}
+
+function renderScout(sc) {
+  const list = $('scout-list'), cmp = $('scout-compare');
+  list.replaceChildren(); cmp.replaceChildren();
+  if (!sc || !sc.available) { list.append(el('li', 'muted', 'SCOUT-i analüüse veel pole.')); return; }
+  for (const r of sc.runs) {
+    const li = el('li', 'scout-run'); li.dataset.target = r.target;
+    li.append(el('strong', null, r.name));
+    li.append(el('span', 'muted', ` · ${r.environment} · ${r.screens} ekraani, ${r.buttons} nuppu, ${r.fields} välja · ` +
+      `töövood ${r.flows_passed}/${r.flows}${r.flows_failed ? ' ❌' : ' ✅'} · ${r.run_id}`));
+    list.append(li);
+  }
+  for (const c of sc.comparisons) {
+    const li = el('li', 'scout-compare'); li.dataset.target = c.target;
+    li.append(el('strong', null, `${c.target} ↔ AXAR ONE`));
+    li.append(el('span', null, ` · puudub AXAR-is ${c.summary.missing_in_axar} · mõlemas ${c.summary.both} · ` +
+      `parem kasutus mujal ${c.summary.better_ux_elsewhere}`));
+    cmp.append(li);
+  }
 }
 
 function renderStatus(st) {

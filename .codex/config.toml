@@ -1,0 +1,7 @@
+# Codex (AION) project config: the same Playwright MCP server Claude and Gemini use.
+# Codex reads a project .codex/config.toml only for trusted projects; otherwise copy this
+# block into ~/.codex/config.toml. Run from the repository root. See tools/playwright/README.md.
+[mcp_servers.playwright]
+command = "node"
+args = ["tools/playwright/mcp-launch.mjs"]
+startup_timeout_sec = 120

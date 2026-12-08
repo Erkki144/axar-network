@@ -1,0 +1,115 @@
+name: axar-scout
+
+# AXAR SCOUT + Playwright MCP: the same commands every agent runs, on Ubuntu AND Windows.
+# Runs on every PR (so jobs can be required checks); skipped when nothing relevant changed.
+# Local only: every server is 127.0.0.1, no outside site is analysed, no model is called.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "products/axar-scout/**"
+      - "tools/playwright/**"
+      - ".mcp.json"
+      - ".gemini/settings.json"
+      - ".codex/config.toml"
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scout: ${{ steps.detect.outputs.scout }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if ! changed=$(git diff --name-only "$BASE" HEAD 2>/dev/null); then
+            echo "scout=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if echo "$changed" | grep -qE '^(products/axar-scout/|products/axar-pos/axar_pos/static/|tools/playwright/|\.mcp\.json$|\.gemini/settings\.json$|\.codex/config\.toml$|\.github/workflows/axar-scout\.yml$)'; then
+            echo "scout=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "scout=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  scout-test:
+    # SCOUT unit + real-browser tests and the Playwright MCP smoke test (menu, buttons, form, screenshot).
+    needs: changes
+    if: needs.changes.outputs.scout == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install SCOUT and Chromium
+        working-directory: products/axar-scout
+        shell: bash
+        run: |
+          pip install -r requirements.txt pytest==9.2.0
+          if [ "$RUNNER_OS" = "Linux" ]; then python -m playwright install --with-deps chromium; else python -m playwright install chromium; fi
+      - name: SCOUT tests
+        working-directory: products/axar-scout
+        run: python -m pytest -rA
+      - name: Playwright MCP launcher (unit tests for Windows/Ubuntu/macOS/cloud paths)
+        run: node --test tools/playwright/mcp-launch.test.mjs
+      - name: Playwright MCP launcher resolves this machine's browser
+        run: node tools/playwright/mcp-launch.mjs --doctor
+      - name: Playwright MCP drives the browser (open, menu, buttons, form, screenshot)
+        env:
+          AXAR_MCP_HEADLESS: "1"
+        run: node tools/playwright/mcp-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mcp-smoke-${{ matrix.os }}
+          path: .playwright-mcp/axar-mcp-smoke.png
+          if-no-files-found: ignore
+
+  self-scan:
+    # Maps AXAR ONE (till + office) on a local demo server and compares it with the demo target.
+    # The result is an artifact; the committed knowledge store is refreshed in a PR, never by CI.
+    needs: changes
+    if: needs.changes.outputs.scout == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        working-directory: products/axar-scout
+        run: |
+          pip install -r requirements-dev.txt
+          python -m playwright install --with-deps chromium
+      - name: Self-scan AXAR ONE and compare
+        working-directory: products/axar-scout
+        run: |
+          S="$RUNNER_TEMP/scout"
+          python -m http.server 8765 --bind 127.0.0.1 --directory ../../tools/playwright/fixture &
+          SCOUT_DEMO_URL=http://127.0.0.1:8765 python -m axar_scout --store "$S" run --target targets/demo-app.json
+          python -m axar_scout --store "$S" self-scan
+          python -m axar_scout --store "$S" compare --target-id demo-app
+          cat "$S"/comparisons/*.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scout-knowledge
+          path: ${{ runner.temp }}/scout

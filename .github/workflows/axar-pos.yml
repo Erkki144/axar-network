@@ -11,6 +11,8 @@ on:
     paths:
       - "products/axar-pos/**"
       - "products/axar-one/**"
+      - "products/axar-scout/**"
+      - "products/axar-scout/**"
 
 permissions:
   contents: read
@@ -33,7 +35,7 @@ jobs:
           if ! changed=$(git diff --name-only "$BASE" HEAD 2>/dev/null); then
             echo "pos=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if echo "$changed" | grep -qE '^(products/axar-pos/|products/axar-one/|\.github/workflows/axar-pos\.yml$)'; then
+          if echo "$changed" | grep -qE '^(products/axar-scout/|products/axar-pos/|products/axar-one/|\.github/workflows/axar-pos\.yml$)'; then
             echo "pos=true" >> "$GITHUB_OUTPUT"
           else
             echo "pos=false" >> "$GITHUB_OUTPUT"

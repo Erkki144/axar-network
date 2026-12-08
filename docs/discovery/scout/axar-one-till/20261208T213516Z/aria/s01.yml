@@ -1,0 +1,53 @@
+- complementary "Peamenüü":
+  - text: ◈ AXAR ONE
+  - navigation "Töövaated":
+    - button "Kiirmüük"
+    - button "Lauad"
+    - button "Köök"
+    - button "Väljastus"
+    - button "Vahetus"
+  - text: DEMO kassapidaja
+- main:
+  - strong: Kesklinna kohvik
+  - text: Kassa 1
+  - status:
+    - text: Kassa on suletud.
+    - button "Ava kassa"
+  - text: ● DEMO
+  - status: ● Server ühendatud · reaalajas
+  - text: Menüü Vali toode ühe puudutusega ⌕
+  - searchbox "Otsi toodet"
+  - button "Märgi otsas"
+  - button "Kõik"
+  - button "Kohv"
+  - button "Toit"
+  - button "Joogid"
+  - button "Muud"
+  - 'button "Lisa ostukorvi: Cappuccino, 3,30 €"': Cappuccino 3,30 €
+  - 'button "Lisa ostukorvi: Kaneelisaiake, 2,95 €"': Kaneelisaiake 2,95 €
+  - 'button "Lisa ostukorvi: Kohv, 2,50 €"': Kohv 2,50 €
+  - 'button "Lisa ostukorvi: Latte, 3,80 €"': Latte 3,80 €
+  - 'button "Lisa ostukorvi: Mineraalvesi 0,5 l, 1,80 €"': Mineraalvesi 0,5 l 1,80 €
+  - 'button "Lisa ostukorvi: Päevasupp, 5,90 €"': Päevasupp 5,90 €
+  - 'button "Lisa ostukorvi: Raamat, 15,99 €"': Raamat 15,99 €
+  - 'button "Lisa ostukorvi: Tee, 2,00 €"': Tee 2,00 €
+  - 'button "Lisa ostukorvi: Vaba summa (KM 24%), Vaba summa"': Vaba summa (KM 24%) Vaba summa
+  - 'button "Lisa ostukorvi: Võicroissant, 2,90 €"': Võicroissant 2,90 €
+  - 'button "Lisa ostukorvi: Võileib, 4,99 €"': Võileib 4,99 €
+  - 'button "Lisa ostukorvi: Õunamahl, 2,71 €"': Õunamahl 2,71 €
+  - text: Kõik andmed tulevad AXAR POS serverist. Simuleeritud maksed – päris kaardi- ega pangamakseid ei töödelda.
+- complementary "Ostukorv":
+  - paragraph: AKTIIVNE TELLIMUS
+  - heading "Kassamüük" [level=2]
+  - text: "0"
+  - strong: Alusta tellimust
+  - text: Puuduta toodet, et see ostukorvi lisada. Kaubad kokku
+  - strong: 0,00 €
+  - text: Sisaldab KM 0,00 € Sularaha ümardus 0,00 € Maksta
+  - strong: 0,00 €
+  - status: Kassa on suletud – ava kassa, et müüa.
+  - group "Makseviis":
+    - button "Sularaha" [disabled]
+    - button "Kaart" [disabled]
+  - button "Jaga arve · osa sularahas, osa kaardiga" [disabled]
+  - paragraph: Simuleeritud maksed (sularaha, DEMO-kaardi terminal, pank) – pärismakseid ei töödelda.

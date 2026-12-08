@@ -1,0 +1,112 @@
+{
+ "target": "demo-app",
+ "run_id": "20261208T213510Z",
+ "flows": [
+  {
+   "id": "settings-save",
+   "title": "Seadete salvestamine",
+   "capability": "settings.general",
+   "module": "kontor",
+   "ok": true,
+   "steps": [
+    {
+     "do": "goto",
+     "path": "/demo-app.html",
+     "ok": true,
+     "ms": 119
+    },
+    {
+     "do": "click",
+     "role": "button",
+     "name": "Seaded",
+     "ok": true,
+     "ms": 153
+    },
+    {
+     "do": "fill",
+     "label": "Poe nimi",
+     "value": "AXAR Kohvik",
+     "ok": true,
+     "ms": 9
+    },
+    {
+     "do": "select",
+     "label": "Käibemaks",
+     "value": "24",
+     "ok": true,
+     "ms": 5
+    },
+    {
+     "do": "check",
+     "label": "Luba võrguühenduseta müük",
+     "ok": true,
+     "ms": 31
+    },
+    {
+     "do": "click",
+     "role": "button",
+     "name": "Salvesta",
+     "ok": true,
+     "ms": 136
+    },
+    {
+     "do": "expect",
+     "text": "Salvestatud: AXAR Kohvik, käibemaks 24 %, offline jah",
+     "ok": true,
+     "ms": 7
+    },
+    {
+     "do": "screenshot",
+     "name": "saved",
+     "screenshot": "flow-settings-save-08-saved.jpg",
+     "ok": true,
+     "ms": 32
+    }
+   ],
+   "interactions": 5,
+   "ms": 493,
+   "blocked_requests": [],
+   "page_errors": []
+  },
+  {
+   "id": "product-search",
+   "title": "Toote otsing",
+   "capability": "catalog.products",
+   "module": "kontor",
+   "ok": true,
+   "steps": [
+    {
+     "do": "goto",
+     "path": "/demo-app.html",
+     "ok": true,
+     "ms": 113
+    },
+    {
+     "do": "click",
+     "role": "button",
+     "name": "Tooted",
+     "ok": true,
+     "ms": 154
+    },
+    {
+     "do": "fill",
+     "label": "Otsi toodet",
+     "value": "Kohv",
+     "ok": true,
+     "ms": 8
+    },
+    {
+     "do": "expect",
+     "role": "cell",
+     "name": "Kohv",
+     "ok": true,
+     "ms": 3
+    }
+   ],
+   "interactions": 2,
+   "ms": 278,
+   "blocked_requests": [],
+   "page_errors": []
+  }
+ ]
+}
