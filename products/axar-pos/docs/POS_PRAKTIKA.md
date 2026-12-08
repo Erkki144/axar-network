@@ -96,7 +96,7 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 | 7 | **Saalikaart** | ettekandja näeb, kus mis toimub | lauad joonistatakse nagu saalis, värviga (vaba / tellinud / söövad / ootab arvet) ja ajaga |
 | 8 | **Allahindlused** (protsent / summa, real / arvel) (lauas tehtud, vt 4.2) | sooduskampaaniad, töötajahind | eelseadistatud allahindlused ja õigused, suurem allahindlus nõuab juhatajat |
 | 9 | **Jootraha** | Eestis väiksem, aga kaardiga sage | terminal küsib jootraha, see läheb eraldi kontole ja vahetuse aruandesse |
-| 10 | **Tellimuse number kliendiekraanile** | letis on number kõige olulisem | „valmis“ olekus number kuvatakse ootajate ekraanil |
+| 10 | **Tellimuse number kliendiekraanile** (tehtud, vt 4.8) | letis on number kõige olulisem | „valmis“ olekus number kuvatakse ootajate ekraanil |
 
 ### 4.1 Tühistus pärast kööki saatmist (07.12, PR pos-void)
 
@@ -216,6 +216,20 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
   ei leita (404).
 - **Ei ole veel tehtud:** vahepealne olek „töös“ ja „välja antud“ ning taimeri piiride
   seadistamine kontoris.
+
+### 4.8 Väljastusekraan ja „Välja antud“ (08.12, PR pos-pickup-display)
+
+- Kassas on uus vaade **„Väljastus“**. See on kliendiekraan leti juurde (eraldi tahvel või
+  ekraan). Seal on kaks tulpa: **„Valmistamisel“** ja **„Valmis – tule järele“**. Ekraanil on
+  ainult **suured tellimuse numbrid**, mitte nimed ega tooted.
+- Ekraanil on ainult selle koha letitellimused viimase 4 tunni jooksul. Lauatellimusi ja teise
+  ettevõtte tellimusi seal pole. Ekraan uueneb reaalajas, ühenduse katkemisel küsitluse kaudu.
+- Köögiekraanil on valmis letitellimusel nupp **„Välja antud“**. Kui klient on tellimuse kätte
+  saanud, kaob number väljastusekraanilt. Köögiekraanil jääb see ajalukku märkega
+  „VÄLJA ANTUD“.
+- „Välja antud“ on lubatud ainult valmis tellimusel (muidu `409 ticket_not_ready`) ja kordus
+  ei muuda midagi. Välja antud tellimust tagasi ei kutsuta (`409 ticket_served`). Sündmus on
+  `kitchen.ticket.served` (leping v1).
 
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 

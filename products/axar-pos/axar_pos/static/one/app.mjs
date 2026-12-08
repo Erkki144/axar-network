@@ -825,7 +825,7 @@ function scheduleQuote() {
 
 function renderBasket() {
   const panel = $('checkout-panel');
-  panel.hidden = S.mode === 'kitchen' || S.mode === 'manager';
+  panel.hidden = S.mode === 'kitchen' || S.mode === 'manager' || S.mode === 'pickup';
   document.querySelector('.app-shell').classList.toggle('no-checkout', panel.hidden);
   if (panel.hidden) return;
   const tableMode = S.mode === 'tables';
@@ -1055,7 +1055,7 @@ function renderRegisterSelect() {
 }
 
 function activateMode(next) {
-  if (!['express', 'tables', 'kitchen', 'manager'].includes(next)) return;
+  if (!['express', 'tables', 'kitchen', 'pickup', 'manager'].includes(next)) return;
   S.mode = next; S.category = 'Kõik'; S.markSoldOut = false;
   document.querySelectorAll('.nav-item').forEach((b) => {
     const on = b.dataset.mode === next;
@@ -1065,6 +1065,7 @@ function activateMode(next) {
   startPolling();
   if (next === 'express' || next === 'tables') refreshSoldOut();   // marks made on another till of this place
   if (next === 'kitchen') renderKitchen();
+  else if (next === 'pickup') renderPickup();
   else if (next === 'manager') renderManager();
   else if (next === 'tables') renderTables();
   else renderExpress();
@@ -1372,15 +1373,17 @@ function renderTicketGrid() {
   // Open tickets oldest first (cook in order), then the most recent ready ones.
   const st = S.kdsKitchen ? 'all' : S.kdsStation || 'all';   // a chosen kitchen already filters on the server
   const mine = (tk) => st === 'all' || tk.lines.some((l) => (l.station || 'kitchen') === st);
-  const open = S.tickets.filter((x) => x.status !== 'ready' && mine(x)).sort((a, b) => a.ticket_no - b.ticket_no);
-  const ready = S.tickets.filter((x) => x.status === 'ready' && mine(x)).slice(0, 12);
+  const isDone = (x) => x.status === 'ready' || x.status === 'served';
+  const open = S.tickets.filter((x) => !isDone(x) && mine(x)).sort((a, b) => a.ticket_no - b.ticket_no);
+  const ready = S.tickets.filter((x) => isDone(x) && mine(x)).slice(0, 12);
   if (!open.length && !ready.length && !S.ticketsError) grid.append(el('p', 'muted-p', st === 'bar' ? 'Baaril tellimusi pole.' : 'Köögipileteid pole.'));
   for (const tk of [...open, ...ready]) {
-    const done = tk.status === 'ready';
+    const done = tk.status === 'ready' || tk.status === 'served';
+    const served = tk.status === 'served';
     const card = el('article', `ticket${done ? ' done' : ''}${tk.express ? ' counter' : ''}${tk.void ? ' void' : ''}`); card.dataset.ticket = String(tk.ticket_no);
     const mins = Math.max(0, Math.floor((Date.now() - Date.parse(tk.created_at)) / 60000));
     // Ticket timer colours like a kitchen display: yellow from 8 min, red from 15.
-    const age = el('small', `ticket-age${!done && mins >= 15 ? ' late' : !done && mins >= 8 ? ' warn' : ''}`, done ? 'VALMIS' : mins < 1 ? 'just nüüd' : `${mins} min`);
+    const age = el('small', `ticket-age${!done && mins >= 15 ? ' late' : !done && mins >= 8 ? ' warn' : ''}`, served ? 'VÄLJA ANTUD' : done ? 'VALMIS' : mins < 1 ? 'just nüüd' : `${mins} min`);
     const head = el('div', 'ticket-head');
     const name = el('strong');
     if (tk.void) name.append(el('span', 'ticket-kind void', 'TÜHISTUS'));   // stop making these
@@ -1415,7 +1418,22 @@ function renderTicketGrid() {
     });
     card.append(head, list, b);
     // Owner 08.12: "valmis" tapped by mistake – bring the ticket back (this kitchen's lines only).
-    if (done && can('kitchen.update')) {
+    // Owner 08.12: a ready counter order handed to the customer leaves the pickup screen.
+    if (done && !served && tk.express && can('kitchen.update')) {
+      const give = el('button', 'primary-btn ticket-served', 'Välja antud'); give.type = 'button';
+      give.setAttribute('aria-label', `Välja antud: tellimus #${tk.ticket_no}`);
+      give.addEventListener('click', async () => {
+        give.disabled = true;
+        try {
+          const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/served`, { method: 'POST' }); // idempotent
+          S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
+          announce(`Tellimus #${tk.ticket_no} välja antud`);
+        } catch (e) { S.ticketsError = e.message; }
+        renderTicketGrid();
+      });
+      card.append(give);
+    }
+    if (done && !served && can('kitchen.update')) {
       const back = el('button', 'secondary-btn ticket-recall', 'Kutsu tagasi'); back.type = 'button';
       back.setAttribute('aria-label', `Kutsu tagasi: pilet #${tk.ticket_no}`);
       back.addEventListener('click', async () => {
@@ -1510,6 +1528,7 @@ async function applyLive() {
   const all = p.has('snapshot');
   if ((all || p.has('tables')) && S.mode === 'tables') await refreshTables();
   if ((all || p.has('kitchen')) && S.mode === 'kitchen') await loadTickets();
+  if ((all || p.has('kitchen')) && S.mode === 'pickup') await loadPickup();
   if (all || p.has('drawer')) await refreshDrawer();
   if ((all || p.has('tables')) && S.bill && !$('modal').hidden && ['input', 'error'].includes(S.bill.state)) await loadBill();
   if (all || p.has('catalog')) {
@@ -1523,7 +1542,7 @@ async function applyLive() {
 
 function startPolling() {
   clearInterval(S.pollTimer);
-  S.pollTimer = ['tables', 'kitchen'].includes(S.mode) ? setInterval(poll, POLL_MS) : null;
+  S.pollTimer = ['tables', 'kitchen', 'pickup'].includes(S.mode) ? setInterval(poll, POLL_MS) : null;
 }
 async function poll() {
   if (document.hidden || S.pollBusy) return;
@@ -1534,7 +1553,41 @@ async function poll() {
   try {
     if (S.mode === 'tables') await refreshTables();
     else if (S.mode === 'kitchen') await loadTickets();
+    else if (S.mode === 'pickup') await loadPickup();
   } finally { S.pollBusy = false; }
+}
+
+// ------------------------------------------------------------ pickup display
+// Owner 08.12: the customer screen at the counter. Big order numbers only (no names or
+// items): "Valmistamisel" while the kitchen works, "Valmis" until handed over.
+function renderPickup() {
+  const root = $('view-root'); root.replaceChildren();
+  const board = el('section', 'pickup-board'); board.id = 'pickup-board'; board.setAttribute('aria-live', 'polite');
+  root.append(board);
+  renderPickupBoard();
+  loadPickup();
+}
+
+async function loadPickup() {
+  try { S.pickup = (await api('/api/v1/kitchen/pickup')).data; S.pickupError = ''; } catch (e) { S.pickupError = e.message; }
+  renderPickupBoard();
+}
+
+function renderPickupBoard() {
+  const board = $('pickup-board');
+  if (!board) return;
+  board.replaceChildren();
+  if (S.pickupError) board.append(stateBox('error', `Ei saanud serverist laadida: ${S.pickupError}`));
+  const p = S.pickup || { preparing: [], ready: [] };
+  for (const [key, title, nos] of [['preparing', 'Valmistamisel', p.preparing], ['ready', 'Valmis – tule järele', p.ready]]) {
+    const col = el('div', `pickup-col ${key}`); col.id = `pickup-${key}`;
+    col.append(el('h2', null, title));
+    const list = el('ul', 'pickup-numbers');
+    for (const no of nos) list.append(el('li', null, String(no)));
+    if (!nos.length) list.append(el('li', 'pickup-empty', '—'));
+    col.append(list);
+    board.append(col);
+  }
 }
 
 async function renderManager() {

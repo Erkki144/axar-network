@@ -1150,7 +1150,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 select(Kitchen).where(Kitchen.tenant_id == t.tenant_id))}
         lines = [ln for ln in t.lines if kitchen_id is None or ln.kitchen_id in (kitchen_id, None)]
         mine_done = bool(lines) and all(ln.ready_at is not None for ln in lines)
-        status = t.status if kitchen_id is None else ("ready" if t.status == "ready" or mine_done else "new")
+        status = t.status if kitchen_id is None or t.status == "served" else (
+            "ready" if t.status == "ready" or mine_done else "new")
         return {"id": t.id, "ticket_no": t.ticket_no, "order_id": t.order_id, "table_name": t.table_name,
                 "status": status, "ticket_status": t.status, "created_at": t.created_at.isoformat(),
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
@@ -1435,6 +1436,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
         k = body.kitchen_id if body else None
         return ticket_out(orders.recall_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+
+    @app.post("/api/v1/kitchen/tickets/{ticket_id}/served")
+    def kitchen_served(ticket_id: str, who: KitchenUser, s: Db):
+        """Owner 08.12: the ready order was handed over; its number leaves the pickup screen."""
+        same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
+        return ticket_out(orders.mark_served(s, who.tenant_id, ticket_id, settings.clock()))
+
+    @app.get("/api/v1/kitchen/pickup")
+    def kitchen_pickup(who: KitchenReader, s: Db):
+        """Customer display: counter order numbers being made / ready at this place."""
+        return orders.pickup_board(s, who.tenant_id, who.location_id, settings.clock())
 
     @app.get("/api/v1/operations/{idempotency_key}")
     def operation(idempotency_key: str, who: SalesReader, s: Db):
