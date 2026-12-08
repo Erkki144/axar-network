@@ -62,6 +62,7 @@ def test_till_token_cannot_reach_any_office_action(shop, world):
     before = snapshot(app)
     attempts = [
         ("post", "/api/v1/catalog/products", {"sku": "X", "name": "X", "base_price_cents": 100}),
+        ("post", "/api/v1/catalog/products/1/variants", {"label": "kaerapiim", "base_price_cents": 300}),
         ("post", "/api/v1/catalog/groups", {"name": "Toit"}),
         ("post", "/api/v1/pricing/prices", {"product_id": 1, "price_cents": 1}),
         ("post", "/api/v1/pricing/lists", {"name": "Sadam"}),

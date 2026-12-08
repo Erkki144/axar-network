@@ -79,8 +79,21 @@ def sold_out_ids(s: Session, tenant_id: str, location_id: int | None) -> set[int
         ProductAvailability.tenant_id == tenant_id, ProductAvailability.location_id == location_id)))
 
 
-def require_available(s: Session, tenant_id: str, location_id: int | None, product_ids) -> None:
-    gone = sold_out_ids(s, tenant_id, location_id) & set(product_ids)
+class VariantRequired(DomainError):
+    """Owner 08.12: "Latte" has variants (milk): the till must say which one."""
+    status_code = 422
+    code = "variant_required"
+
+
+def require_available(s: Session, tenant_id: str, location_id: int | None, product_ids,
+                       at: datetime | None = None) -> None:
+    from datetime import timezone
+
+    from . import catalog
+    ids = set(product_ids)
+    if catalog.variant_bases(s, tenant_id, location_id, ids, at or datetime.now(timezone.utc)):
+        raise VariantRequired("choose a variant: this product is sold as its variants")
+    gone = sold_out_ids(s, tenant_id, location_id) & ids
     if gone:
         names = sorted(s.scalars(select(Product.name).where(Product.id.in_(gone))))
         raise SoldOut("sold out here: " + ", ".join(names))
