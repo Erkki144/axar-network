@@ -193,3 +193,25 @@ def test_live_marker_survives_ordinary_api_calls(device):
         kitchen.click('[data-mode="tables"]')                  # loads tables through the normal API
     kitchen.wait_for_timeout(200)
     expect(pill).to_contain_text("reaalajas")
+
+
+def test_a_ticket_finished_by_mistake_is_recalled(device, server):
+    """Owner 08.12: "valmis" tapped by mistake – "Kutsu tagasi" brings it back on the screen."""
+    waiter, kitchen = device(), device()
+    kitchen.click('[data-mode="kitchen"]')
+    open_table(waiter, "Terrass 02")
+    add(waiter, "Päevasupp", 1)
+    expect(waiter.locator("#basket-count")).to_have_text("1")
+    waiter.click("#send-button")
+    expect(waiter.locator("#order-message")).to_contain_text("saadetud")
+    ticket = kitchen.locator(".ticket", has_text="Terrass 02")
+    expect(ticket).to_contain_text("1 × Päevasupp", timeout=10_000)
+    ticket.locator(".ticket-ready").click()
+    expect(ticket).to_contain_text("VALMIS")
+    ticket.locator(".ticket-recall").click()
+    expect(ticket.locator(".ticket-ready")).to_have_text("Märgi valmis")
+    expect(ticket.locator(".ticket-recall")).to_have_count(0)
+    assert server.api("/api/v1/kitchen/tickets")[0]["status"] == "new"
+    ticket.locator(".ticket-ready").click()
+    expect(ticket).to_contain_text("VALMIS")
+    assert server.api("/api/v1/kitchen/tickets")[0]["status"] == "ready"

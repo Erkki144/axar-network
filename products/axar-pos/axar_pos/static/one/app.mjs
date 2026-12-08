@@ -1414,6 +1414,22 @@ function renderTicketGrid() {
       renderTicketGrid();
     });
     card.append(head, list, b);
+    // Owner 08.12: "valmis" tapped by mistake – bring the ticket back (this kitchen's lines only).
+    if (done && can('kitchen.update')) {
+      const back = el('button', 'secondary-btn ticket-recall', 'Kutsu tagasi'); back.type = 'button';
+      back.setAttribute('aria-label', `Kutsu tagasi: pilet #${tk.ticket_no}`);
+      back.addEventListener('click', async () => {
+        back.disabled = true;
+        try {
+          const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/recall`, { method: 'POST', // idempotent
+            ...(S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {}) });
+          S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
+          announce(`Pilet #${tk.ticket_no} on tagasi ekraanil`);
+        } catch (e) { S.ticketsError = e.message; }
+        renderTicketGrid();
+      });
+      card.append(back);
+    }
     grid.append(card);
   }
 }

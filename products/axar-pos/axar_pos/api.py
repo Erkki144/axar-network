@@ -1429,6 +1429,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         k = body.kitchen_id if body else None
         return ticket_out(orders.mark_ready(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
 
+    @app.post("/api/v1/kitchen/tickets/{ticket_id}/recall")
+    def kitchen_recall(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
+        """Owner 08.12: "valmis" tapped by mistake – the ticket comes back on the screen."""
+        same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
+        k = body.kitchen_id if body else None
+        return ticket_out(orders.recall_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+
     @app.get("/api/v1/operations/{idempotency_key}")
     def operation(idempotency_key: str, who: SalesReader, s: Db):
         """Was a sale/refund with this key recorded? (tenant-scoped)"""
