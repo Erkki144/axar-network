@@ -1,4 +1,3 @@
 -r requirements.txt
-# self-scan starts AXAR ONE locally
--r ../axar-pos/requirements.txt
-pytest==9.2.0
+# self-scan starts AXAR ONE locally (server + httpx health check); also brings pytest
+-r ../axar-pos/requirements-dev.txt
