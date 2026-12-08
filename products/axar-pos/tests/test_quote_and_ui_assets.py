@@ -94,7 +94,7 @@ def test_ui_has_no_client_side_money_authority():
         # S1 express card: get the register's hidden express bill, put the basket on it (no money)
         "`/api/v1/registers/${S.registerId}/express-order`",
         # sold-out mark ("otsas") at this till's place: no money
-        "`/api/v1/registers/${S.registerId}/sold-out`", "`/api/v1/orders/${order.id}/lines`", "`/api/v1/kitchen/tickets/${tk.id}/ready`", "`/api/v1/kitchen/tickets/${tk.id}/recall`",
+        "`/api/v1/registers/${S.registerId}/sold-out`", "`/api/v1/orders/${order.id}/lines`", "`/api/v1/kitchen/tickets/${tk.id}/ready`", "`/api/v1/kitchen/tickets/${tk.id}/recall`", "`/api/v1/kitchen/tickets/${tk.id}/served`",
         # identity (RFC-0002): enrol, PIN login, logout, two step-up approvals
         "'/api/v1/auth/devices/enroll'", "'/api/v1/auth/pin-login'", "'/api/v1/auth/logout'",
         "'/api/v1/auth/approvals'", "'/api/v1/auth/approvals'", "'/api/v1/auth/approvals'",

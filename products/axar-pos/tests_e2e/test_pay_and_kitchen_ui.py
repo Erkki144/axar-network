@@ -101,3 +101,31 @@ def test_kitchen_screen_filters_by_station(tablet, server):
     tablet.click('[data-station="kitchen"]')
     expect(card).to_contain_text("Võileib")
     expect(card).not_to_contain_text("Latte")
+
+
+def test_pickup_screen_shows_the_number_until_it_is_handed_over(browser, server):
+    """Owner 08.12: the customer display at the counter – numbers only, from paid to handed over."""
+    pages = []
+    for _ in range(3):
+        ctx = browser.new_context(viewport={"width": 1024, "height": 768})
+        p = ctx.new_page(); p.goto(f"{server.base}/one/"); p.wait_for_selector("#product-grid .product")
+        pages.append(p)
+    till, kitchen, screen = pages
+    screen.click('[data-mode="pickup"]')
+    expect(screen.locator("#pickup-preparing")).to_contain_text("—")
+    open_drawer(till)
+    add(till, "Võileib"); wait_quote(till)
+    till.click("#pay-button"); till.fill("#tender-input", "20,00"); till.click("#confirm-payment")
+    expect(till.locator("#order-number")).to_have_text("#1")
+    expect(screen.locator("#pickup-preparing li")).to_have_text(["1"], timeout=10_000)
+    expect(screen.locator("#pickup-board")).not_to_contain_text("Võileib")      # numbers only
+    kitchen.click('[data-mode="kitchen"]')
+    card = kitchen.locator('.ticket[data-ticket="1"]')
+    card.locator(".ticket-ready").click()
+    expect(screen.locator("#pickup-ready li")).to_have_text(["1"], timeout=10_000)
+    card.locator(".ticket-served").click()
+    expect(card).to_contain_text("VÄLJA ANTUD")
+    expect(card.locator(".ticket-recall")).to_have_count(0)
+    expect(screen.locator("#pickup-ready li")).to_have_text(["—"], timeout=10_000)
+    for p in pages:
+        p.context.close()

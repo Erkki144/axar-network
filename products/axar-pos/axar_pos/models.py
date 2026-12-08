@@ -728,7 +728,7 @@ class KitchenTicket(Base):
     kind: Mapped[str] = mapped_column(String(8), default="table", server_default="table")
     ticket_no: Mapped[int] = mapped_column(Integer)
     table_name: Mapped[str] = mapped_column(String(100))
-    status: Mapped[str] = mapped_column(String(16), default="new")  # new|ready
+    status: Mapped[str] = mapped_column(String(16), default="new")  # new|ready|served
     idempotency_key: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime]
     ready_at: Mapped[datetime | None] = mapped_column(nullable=True)

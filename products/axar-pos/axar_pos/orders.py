@@ -366,6 +366,9 @@ OPEN_TICKET_CAP = 500     # a kitchen queue longer than this is an incident, not
 READY_HISTORY = 20       # recently finished tickets shown for "kutsu tagasi" / handing out
 
 
+TICKET_DONE = ("ready", "served")   # served = handed to the customer (owner 08.12)
+
+
 def list_tickets(s: Session, tenant_id: str, location_id: int | None = None,
                  kitchen_id: int | None = None) -> list[KitchenTicket]:
     """The kitchen screen of ONE place (AION #127): every unfinished ticket of that place plus its
@@ -379,9 +382,9 @@ def list_tickets(s: Session, tenant_id: str, location_id: int | None = None,
     if location_id is not None:
         base = base.where(KitchenTicket.location_id == location_id)
     if kitchen_id is None:
-        open_ = list(s.scalars(base.where(KitchenTicket.status != "ready")
+        open_ = list(s.scalars(base.where(KitchenTicket.status.not_in(TICKET_DONE))
                                .order_by(KitchenTicket.ticket_no.desc()).limit(OPEN_TICKET_CAP)))
-        done = list(s.scalars(base.where(KitchenTicket.status == "ready")
+        done = list(s.scalars(base.where(KitchenTicket.status.in_(TICKET_DONE))
                               .order_by(KitchenTicket.ticket_no.desc()).limit(READY_HISTORY)))
     else:
         mine = (KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None)
@@ -389,7 +392,7 @@ def list_tickets(s: Session, tenant_id: str, location_id: int | None = None,
                                                             KitchenTicketLine.ready_at.is_(None))
         touches = select(KitchenTicketLine.ticket_id).where(KitchenTicketLine.tenant_id == tenant_id,
                                                             KitchenTicketLine.kitchen_id == kitchen_id)
-        open_ = list(s.scalars(base.where(KitchenTicket.id.in_(waiting), KitchenTicket.status != "ready")
+        open_ = list(s.scalars(base.where(KitchenTicket.id.in_(waiting), KitchenTicket.status.not_in(TICKET_DONE))
                                .order_by(KitchenTicket.ticket_no.desc()).limit(OPEN_TICKET_CAP)))
         done = list(s.scalars(base.where(KitchenTicket.id.in_(touches), KitchenTicket.id.not_in(waiting))
                               .order_by(KitchenTicket.ticket_no.desc()).limit(READY_HISTORY)))
@@ -414,7 +417,7 @@ def mark_ready(s: Session, tenant_id: str, ticket_id: str, now: datetime,
         raise NotFound("ticket not found")
     if kitchen_id is not None and not any(ln.kitchen_id in (kitchen_id, None) for ln in t.lines):
         raise NotFound("this ticket has nothing for this kitchen")
-    if t.status == "ready":
+    if t.status in TICKET_DONE:
         return t
     lines = update(KitchenTicketLine).where(KitchenTicketLine.ticket_id == t.id,
                                             KitchenTicketLine.ready_at.is_(None))
@@ -454,6 +457,8 @@ def recall_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
         raise NotFound("ticket not found")
     if kitchen_id is not None and not any(ln.kitchen_id in (kitchen_id, None) for ln in t.lines):
         raise NotFound("this ticket has nothing for this kitchen")
+    if t.status == "served":
+        raise TicketServed("the order was already handed over; it is not recalled")
     lines = update(KitchenTicketLine).where(KitchenTicketLine.ticket_id == t.id,
                                             KitchenTicketLine.ready_at.is_not(None))
     if kitchen_id is not None:
@@ -469,6 +474,54 @@ def recall_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
     s.commit()
     s.expire_all()
     return s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id))
+
+
+class TicketServed(Conflict):
+    code = "ticket_served"
+
+
+class TicketNotReady(Conflict):
+    code = "ticket_not_ready"
+
+
+def mark_served(s: Session, tenant_id: str, ticket_id: str, now: datetime) -> KitchenTicket:
+    """Owner 08.12 ("välja antud"): the ready order was handed to the customer, so its number
+    leaves the pickup screen. Only a READY ticket; idempotent; one served event."""
+    t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id, KitchenTicket.tenant_id == tenant_id))
+    if t is None:
+        raise NotFound("ticket not found")
+    if t.status == "served":
+        return t
+    if t.status != "ready" or t.kind == "void":
+        raise TicketNotReady("only a ready order is handed over")
+    res = s.execute(update(KitchenTicket).where(KitchenTicket.id == t.id, KitchenTicket.status == "ready")
+                    .values(status="served").execution_options(synchronize_session=False))
+    if res.rowcount == 1:
+        t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id)
+                     .execution_options(populate_existing=True))
+        _ticket_event(s, t, "kitchen.ticket.served", now, version=_ticket_version(s, t) + 1)
+    s.commit()
+    return s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id).execution_options(populate_existing=True))
+
+
+PICKUP_WINDOW_H = 4
+PICKUP_MAX = 30
+
+
+def pickup_board(s: Session, tenant_id: str, location_id: int | None, now: datetime) -> dict:
+    """The customer display at the counter (owner 08.12): order numbers being made and ready
+    to collect, of THIS place, from the last few hours. Numbers only – no names or items."""
+    from datetime import timedelta
+    base = (select(KitchenTicket.ticket_no).where(KitchenTicket.tenant_id == tenant_id,
+                                                   KitchenTicket.kind == "counter",
+                                                   KitchenTicket.created_at >= now - timedelta(hours=PICKUP_WINDOW_H)))
+    if location_id is not None:
+        base = base.where(KitchenTicket.location_id == location_id)
+    preparing = list(s.scalars(base.where(KitchenTicket.status == "new")
+                               .order_by(KitchenTicket.ticket_no).limit(PICKUP_MAX)))
+    ready = list(s.scalars(base.where(KitchenTicket.status == "ready")
+                           .order_by(KitchenTicket.ready_at.desc(), KitchenTicket.ticket_no.desc()).limit(PICKUP_MAX)))
+    return {"preparing": preparing, "ready": ready}
 
 
 def pay_order_cash(s: Session, *, tenant_id: str, order_id: str, expected_version: int, register_id: int,
