@@ -87,7 +87,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-24.04   # pinned: needs postgresql-client-16 (not packaged on 26.04)
-    timeout-minutes: 15
+    timeout-minutes: 25   # the suite takes 10.5–13.5 min (12.2026); 15 cancelled a green run under load
     services:
       postgres:
         image: postgres:16
