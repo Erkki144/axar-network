@@ -57,6 +57,7 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/orders/{order_id}/settle": POS,
     "/api/v1/payments/{payment_id}/reconcile": POS,
     "/api/v1/kitchen/tickets": POS,
+    "/api/v1/kitchen/kitchens": POS,             # owner 08.12: which kitchen this screen is
     "/api/v1/kitchen/tickets/{ticket_id}/ready": POS,
     "/api/v1/operations/{idempotency_key}": POS,
     "/api/v1/sync/push": POS,

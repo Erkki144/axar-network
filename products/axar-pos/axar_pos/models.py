@@ -752,6 +752,49 @@ class KitchenTicketLine(Base):
     quantity: Mapped[int] = mapped_column(Integer)
     station: Mapped[str | None] = mapped_column(String(16), nullable=True)   # kitchen | bar
     note: Mapped[str | None] = mapped_column(String(140), nullable=True)     # "ilma sibulata"
+    # Owner 08.12: the office decides which kitchen (and its printer) makes each line;
+    # NULL = not routed (every screen of the place shows it, as before).
+    kitchen_id: Mapped[int | None] = mapped_column(ForeignKey("kitchens.id"), nullable=True)
+    ready_at: Mapped[datetime | None] = mapped_column(nullable=True)   # this kitchen's part is done
+
+
+class Kitchen(Base):
+    """A place where food or drinks are made (owner 08.12: "Grill", "Jäätis", "Baar"),
+    with the printer its tickets print on. Managed in the office, per location."""
+
+    __tablename__ = "kitchens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
+    name: Mapped[str] = mapped_column(String(60))
+    printer_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime]
+
+    __table_args__ = (UniqueConstraint("tenant_id", "location_id", "name", name="uq_kitchen_name"),)
+
+
+class KitchenRoute(Base):
+    """Which kitchen makes a station's items sold at a register (owner 08.12).
+
+    register_id NULL = the default of the location (table bills and tills without a
+    route of their own). kitchen_id is always set: "no route" is the absence of a row."""
+
+    __tablename__ = "kitchen_routes"
+    __table_args__ = (
+        Index("uq_kitchen_route_register", "tenant_id", "register_id", "station", unique=True,
+              sqlite_where=text("register_id IS NOT NULL"), postgresql_where=text("register_id IS NOT NULL")),
+        Index("uq_kitchen_route_default", "tenant_id", "location_id", "station", unique=True,
+              sqlite_where=text("register_id IS NULL"), postgresql_where=text("register_id IS NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
+    register_id: Mapped[int | None] = mapped_column(ForeignKey("registers.id"), nullable=True)
+    station: Mapped[str] = mapped_column(String(16))          # kitchen | bar
+    kitchen_id: Mapped[int] = mapped_column(ForeignKey("kitchens.id"))
 
 
 class OrderVoid(Base):

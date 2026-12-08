@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from . import events, services
 from .config import Settings
-from .models import (DiningTable, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderVoid, Product, Refund,
+from .models import (DiningTable, Kitchen, KitchenRoute, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderVoid, Product, Refund,
                      Register, Sale, SaleLine)
 from .services import Conflict, DomainError, IdempotencyConflict, NotFound
 
@@ -210,8 +210,40 @@ def _hash(obj) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+class InvalidRoute(DomainError):
+    status_code = 422
+    code = "invalid_route"
+
+
+class Router:
+    """Owner 08.12: which kitchen makes a line, as set in the office.
+
+    A route of the selling register wins; else the location default (register NULL);
+    else None (unrouted: every kitchen screen of the place shows the line, as before)."""
+
+    def __init__(self, s: Session, tenant_id: str, location_id: int, register_id: int | None):
+        self.s, self.tenant_id, self.location_id, self.register_id = s, tenant_id, location_id, register_id
+        self._cache: dict[str, int | None] = {}
+
+    def __call__(self, station: str | None) -> int | None:
+        if not station:
+            return None
+        if station not in self._cache:
+            q = (select(KitchenRoute.kitchen_id).join(Kitchen, Kitchen.id == KitchenRoute.kitchen_id)
+                 .where(KitchenRoute.tenant_id == self.tenant_id, KitchenRoute.location_id == self.location_id,
+                        KitchenRoute.station == station, Kitchen.active.is_(True)))
+            k = None
+            if self.register_id is not None:
+                k = self.s.scalar(q.where(KitchenRoute.register_id == self.register_id))
+            if k is None:
+                k = self.s.scalar(q.where(KitchenRoute.register_id.is_(None)))
+            self._cache[station] = k
+        return self._cache[station]
+
+
 def send_to_kitchen(s: Session, tenant_id: str, order_id: str, expected_version: int,
-                    idempotency_key: str, now: datetime) -> tuple[KitchenTicket, bool]:
+                    idempotency_key: str, now: datetime,
+                    register_id: int | None = None) -> tuple[KitchenTicket, bool]:
     """Create a ticket with the not-yet-sent quantities. Idempotent per key."""
     existing = s.scalar(select(KitchenTicket).where(KitchenTicket.tenant_id == tenant_id,
                                                     KitchenTicket.idempotency_key == idempotency_key))
@@ -232,11 +264,12 @@ def send_to_kitchen(s: Session, tenant_id: str, order_id: str, expected_version:
                            order_id=order_id, ticket_no=no, table_name=order.table.name, status="new",
                            idempotency_key=idempotency_key, created_at=now)
     s.add(ticket)
+    route = Router(s, tenant_id, order.location_id, register_id)
     for ln in unsent:
         name = s.scalar(select(Product.name).where(Product.id == ln.product_id))
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=name,
                                 quantity=ln.quantity - ln.sent_quantity, station=stations[ln.product_id],
-                                note=ln.note))
+                                note=ln.note, kitchen_id=route(stations[ln.product_id])))
         ln.sent_quantity = ln.quantity
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
@@ -287,9 +320,11 @@ def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime
                            table_name=f"Leti tellimus · {reg.name}", status="new", idempotency_key=key,
                            created_at=now)
     s.add(ticket)
+    route = Router(s, tenant_id, reg.location_id, reg.id)
     for ln in made:
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=ln.name,
-                                quantity=ln.quantity, station=stations[ln.product_id], note=ln.note))
+                                quantity=ln.quantity, station=stations[ln.product_id], note=ln.note,
+                                kitchen_id=route(stations[ln.product_id])))
     _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
     return ticket
 
@@ -331,18 +366,33 @@ OPEN_TICKET_CAP = 500     # a kitchen queue longer than this is an incident, not
 READY_HISTORY = 20       # recently finished tickets shown for "kutsu tagasi" / handing out
 
 
-def list_tickets(s: Session, tenant_id: str, location_id: int | None = None) -> list[KitchenTicket]:
+def list_tickets(s: Session, tenant_id: str, location_id: int | None = None,
+                 kitchen_id: int | None = None) -> list[KitchenTicket]:
     """The kitchen screen of ONE place (AION #127): every unfinished ticket of that place plus its
     last finished ones. The place filter is applied in the query BEFORE any limit, so a busy
     kitchen elsewhere can never push an unfinished ticket off this screen. None = whole tenant
-    (demo identity / an owner without a place)."""
+    (demo identity / an owner without a place).
+
+    ``kitchen_id`` (owner 08.12): only tickets with a line for THAT kitchen (or an unrouted
+    line); "unfinished" means that kitchen's lines are not done yet, whatever other kitchens do."""
     base = select(KitchenTicket).where(KitchenTicket.tenant_id == tenant_id)
     if location_id is not None:
         base = base.where(KitchenTicket.location_id == location_id)
-    open_ = list(s.scalars(base.where(KitchenTicket.status != "ready")
-                           .order_by(KitchenTicket.ticket_no.desc()).limit(OPEN_TICKET_CAP)))
-    done = list(s.scalars(base.where(KitchenTicket.status == "ready")
-                          .order_by(KitchenTicket.ticket_no.desc()).limit(READY_HISTORY)))
+    if kitchen_id is None:
+        open_ = list(s.scalars(base.where(KitchenTicket.status != "ready")
+                               .order_by(KitchenTicket.ticket_no.desc()).limit(OPEN_TICKET_CAP)))
+        done = list(s.scalars(base.where(KitchenTicket.status == "ready")
+                              .order_by(KitchenTicket.ticket_no.desc()).limit(READY_HISTORY)))
+    else:
+        mine = (KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None)
+        waiting = select(KitchenTicketLine.ticket_id).where(KitchenTicketLine.tenant_id == tenant_id, mine,
+                                                            KitchenTicketLine.ready_at.is_(None))
+        touches = select(KitchenTicketLine.ticket_id).where(KitchenTicketLine.tenant_id == tenant_id,
+                                                            KitchenTicketLine.kitchen_id == kitchen_id)
+        open_ = list(s.scalars(base.where(KitchenTicket.id.in_(waiting), KitchenTicket.status != "ready")
+                               .order_by(KitchenTicket.ticket_no.desc()).limit(OPEN_TICKET_CAP)))
+        done = list(s.scalars(base.where(KitchenTicket.id.in_(touches), KitchenTicket.id.not_in(waiting))
+                              .order_by(KitchenTicket.ticket_no.desc()).limit(READY_HISTORY)))
     return sorted(open_ + done, key=lambda t: t.ticket_no, reverse=True)
 
 
@@ -353,19 +403,36 @@ def get_ticket(s: Session, tenant_id: str, ticket_id: str) -> KitchenTicket:
     return t
 
 
-def mark_ready(s: Session, tenant_id: str, ticket_id: str, now: datetime) -> KitchenTicket:
+def mark_ready(s: Session, tenant_id: str, ticket_id: str, now: datetime,
+               kitchen_id: int | None = None) -> KitchenTicket:
+    """A kitchen finished its part. With ``kitchen_id`` only that kitchen's lines (and unrouted
+    ones) are marked; the ticket is READY only when every line is done (#68: the bar does not
+    finish the kitchen's food). Without it, the whole ticket (one-screen places, as before).
+    Idempotent; exactly one "ready" event per ticket even if two screens tap at once."""
     t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id, KitchenTicket.tenant_id == tenant_id))
     if t is None:
         raise NotFound("ticket not found")
-    if t.status != "ready":  # idempotent
+    if kitchen_id is not None and not any(ln.kitchen_id in (kitchen_id, None) for ln in t.lines):
+        raise NotFound("this ticket has nothing for this kitchen")
+    if t.status == "ready":
+        return t
+    lines = update(KitchenTicketLine).where(KitchenTicketLine.ticket_id == t.id,
+                                            KitchenTicketLine.ready_at.is_(None))
+    if kitchen_id is not None:
+        lines = lines.where((KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None))
+    s.execute(lines.values(ready_at=now).execution_options(synchronize_session=False))
+    left = s.scalar(select(func.count()).select_from(KitchenTicketLine).where(
+        KitchenTicketLine.ticket_id == t.id, KitchenTicketLine.ready_at.is_(None)))
+    if not left:
         res = s.execute(update(KitchenTicket).where(KitchenTicket.id == t.id, KitchenTicket.status != "ready")
                         .values(status="ready", ready_at=now).execution_options(synchronize_session=False))
-        if res.rowcount == 1:  # exactly one "ready" event even if two screens tap at once
+        if res.rowcount == 1:
             t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id)
                          .execution_options(populate_existing=True))
             _ticket_event(s, t, "kitchen.ticket.ready", now, version=2)
-        s.commit()
-    return t
+    s.commit()
+    s.expire_all()   # lines were updated in bulk: re-read them
+    return s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id))
 
 
 def pay_order_cash(s: Session, *, tenant_id: str, order_id: str, expected_version: int, register_id: int,
@@ -476,8 +543,16 @@ def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, 
     s.add(ticket)
     reason_et = {"CUSTOMER_CHANGED": "klient loobus", "KITCHEN_ERROR": "köögi viga",
                  "WRONG_ITEM": "vale toode", "OTHER": text or "muu"}[reason_code]
+    # The void goes to the kitchen that got the item (also when it came with a merged bill).
+    holders = [order_id, *s.scalars(select(Order.id).where(Order.tenant_id == tenant_id,
+                                                          Order.merged_into == order_id))]
+    made_at = s.scalar(select(KitchenTicketLine.kitchen_id).join(KitchenTicket, KitchenTicket.id == KitchenTicketLine.ticket_id)
+                       .where(KitchenTicket.tenant_id == tenant_id, KitchenTicket.order_id.in_(holders),
+                              KitchenTicket.kind != "void", KitchenTicketLine.product_id == product_id)
+                       .order_by(KitchenTicket.ticket_no.desc()).limit(1))
     s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=product_id, name=product.name,
-                            quantity=quantity, station=product.prep_station, note=f"TÜHISTA – {reason_et}"[:140]))
+                            quantity=quantity, station=product.prep_station, note=f"TÜHISTA – {reason_et}"[:140],
+                            kitchen_id=made_at))
     v = OrderVoid(id=str(uuid.uuid4()), tenant_id=tenant_id, order_id=order_id, ticket_id=ticket.id,
                   product_id=product_id, name=product.name, quantity=quantity, reason_code=reason_code,
                   reason_text=text, voided_by=actor, approved_by=approved_by, approval_id=approval_id,

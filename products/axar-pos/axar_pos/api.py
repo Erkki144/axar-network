@@ -11,7 +11,8 @@ import mimetypes
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session, sessionmaker
 
 import asyncio
@@ -42,7 +43,8 @@ class NoCacheStatic(StaticFiles):
 from . import __version__, auth, availability, catalog, closing, events, realms, inventory, offline, orders, payments, proposals, reconcile, services, sync
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
-from .models import DrawerCashMovement, DrawerSession, KitchenTicket, Refund, Register, Sale, Tenant
+from .models import (DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Refund, Register,
+                     Sale, Tenant)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -335,6 +337,34 @@ class OrderDiscountIn(Strict):
     pct: Pct | None
     reason_code: DiscountReason | None = None
     reason_text: Annotated[str, Field(max_length=140)] | None = None
+
+
+class KitchenIn(Strict):
+    """Owner 08.12: a kitchen / bar of a place and the printer its tickets print on."""
+    location_id: Id
+    name: Annotated[str, Field(min_length=1, max_length=60, pattern=r"^[^\x00-\x1f]+$")]
+    printer_name: Annotated[str | None, Field(max_length=60, pattern=r"^[^\x00-\x1f]*$")] = None
+
+
+class KitchenPatchIn(Strict):
+    name: Annotated[str | None, Field(min_length=1, max_length=60, pattern=r"^[^\x00-\x1f]+$")] = None
+    printer_name: Annotated[str | None, Field(max_length=60, pattern=r"^[^\x00-\x1f]*$")] = None
+    active: bool | None = None
+
+
+class KitchenRouteIn(Strict):
+    register_id: Id | None = None          # None = the location default (tables, tills without own route)
+    station: Literal["kitchen", "bar"]
+    kitchen_id: Id | None = None           # None = no route (screens of the place show the line)
+
+
+class KitchenRoutesIn(Strict):
+    location_id: Id
+    routes: Annotated[list[KitchenRouteIn], Field(max_length=400)]
+
+
+class KitchenReadyIn(Strict):
+    kitchen_id: Id | None = None
 
 
 class OrderMoveIn(Strict):
@@ -1100,13 +1130,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "discount_free_pct": orders.discount_free_pct(object_session(o), o.tenant_id),
         }
 
-    def ticket_out(t) -> dict:
+    def ticket_out(t, kitchen_id: int | None = None, kitchens: dict | None = None) -> dict:
+        """With ``kitchen_id`` (owner 08.12) only that kitchen's lines (and unrouted ones) and
+        that kitchen's own status; ``ticket_status`` is the whole order's."""
+        if kitchens is None:
+            kitchens = {k.id: k for k in object_session(t).scalars(
+                select(Kitchen).where(Kitchen.tenant_id == t.tenant_id))}
+        lines = [ln for ln in t.lines if kitchen_id is None or ln.kitchen_id in (kitchen_id, None)]
+        mine_done = bool(lines) and all(ln.ready_at is not None for ln in lines)
+        status = t.status if kitchen_id is None else ("ready" if t.status == "ready" or mine_done else "new")
         return {"id": t.id, "ticket_no": t.ticket_no, "order_id": t.order_id, "table_name": t.table_name,
-                "status": t.status, "created_at": t.created_at.isoformat(),
+                "status": status, "ticket_status": t.status, "created_at": t.created_at.isoformat(),
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
                 "express": t.kind == "counter", "void": t.kind == "void", "sale_id": t.sale_id,
                 "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": ln.quantity,
-                           "station": ln.station, "note": ln.note} for ln in t.lines]}
+                           "station": ln.station, "note": ln.note, "kitchen_id": ln.kitchen_id,
+                           "kitchen": kitchens[ln.kitchen_id].name if ln.kitchen_id in kitchens else None,
+                           "printer": kitchens[ln.kitchen_id].printer_name if ln.kitchen_id in kitchens else None,
+                           "ready": ln.ready_at is not None} for ln in lines]}
 
     @app.get("/api/v1/tables")
     def tables(who: Waiter, s: Db):
@@ -1239,7 +1280,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                       idempotency_key: Annotated[str, Header(min_length=8, max_length=128)]):
         visible_order(s, who, order_id)
         ticket, replayed = orders.send_to_kitchen(s, who.tenant_id, order_id, body.version,
-                                                  idempotency_key, settings.clock())
+                                                  idempotency_key, settings.clock(), register_id=who.register_id)
         return JSONResponse(status_code=200 if replayed else 201, content={
             "ticket": ticket_out(ticket), "order": order_out(orders.get_order(s, who.tenant_id, order_id))},
             headers={"Idempotent-Replayed": "true" if replayed else "false"})
@@ -1342,13 +1383,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    for x in body.lines])
 
     @app.get("/api/v1/kitchen/tickets")
-    def kitchen_tickets(who: KitchenReader, s: Db):
-        return [ticket_out(t) for t in orders.list_tickets(s, who.tenant_id, who.location_id)]
+    def kitchen_tickets(who: KitchenReader, s: Db, kitchen_id: int | None = None):
+        if kitchen_id is not None:
+            k = s.scalar(select(Kitchen).where(Kitchen.id == kitchen_id, Kitchen.tenant_id == who.tenant_id))
+            if k is None:
+                raise services.NotFound("kitchen not found")
+            same_location(who, k.location_id)
+        names = {k.id: k for k in s.scalars(select(Kitchen).where(Kitchen.tenant_id == who.tenant_id))}
+        return [ticket_out(t, kitchen_id, names)
+                for t in orders.list_tickets(s, who.tenant_id, who.location_id, kitchen_id)]
+
+    @app.get("/api/v1/kitchen/kitchens")
+    def kitchen_kitchens(who: KitchenReader, s: Db):
+        """The kitchens of this place, for the kitchen screen's "which kitchen am I" choice."""
+        q = select(Kitchen).where(Kitchen.tenant_id == who.tenant_id, Kitchen.active.is_(True))
+        if who.location_id is not None:
+            q = q.where(Kitchen.location_id == who.location_id)
+        return [{"id": k.id, "name": k.name, "printer_name": k.printer_name, "location_id": k.location_id}
+                for k in s.scalars(q.order_by(Kitchen.name))]
 
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/ready")
-    def kitchen_ready(ticket_id: str, who: KitchenUser, s: Db):
+    def kitchen_ready(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
-        return ticket_out(orders.mark_ready(s, who.tenant_id, ticket_id, settings.clock()))
+        k = body.kitchen_id if body else None
+        return ticket_out(orders.mark_ready(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
 
     @app.get("/api/v1/operations/{idempotency_key}")
     def operation(idempotency_key: str, who: SalesReader, s: Db):
@@ -1742,6 +1800,101 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                  "location": {"id": r.location.id, "code": r.location.code, "name": r.location.name}}
                 for r in services.list_registers(s, who.tenant_id)
                 if who.demo or "owner" in who.roles or None in who.location_ids or r.location_id in who.location_ids]
+
+    # ------------------------------------------- kitchens + routes (owner 08.12)
+    # The office decides from which till which kitchen (and its printer) makes the items.
+
+    def kitchen_admin_out(k) -> dict:
+        return {"id": k.id, "location_id": k.location_id, "name": k.name, "printer_name": k.printer_name,
+                "active": k.active}
+
+    def _admin_kitchen(s: Session, who, kitchen_id: int) -> Kitchen:
+        k = s.scalar(select(Kitchen).where(Kitchen.id == kitchen_id, Kitchen.tenant_id == who.tenant_id))
+        if k is None:
+            raise services.NotFound("kitchen not found")
+        auth.require_admin(who, k.location_id)
+        return k
+
+    def _audit_kitchen(s: Session, who, event: str, detail: dict) -> None:
+        auth.audit(s, settings.clock(), event, "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                   device_id=who.device_id, session_id=who.session_id, detail=json.dumps(detail, ensure_ascii=False))
+
+    @app.get("/api/v1/admin/kitchens")
+    def admin_kitchens(who: Who, s: Db):
+        wide = who.demo or "owner" in who.roles or None in who.location_ids
+        locs = None if wide else set(who.location_ids)
+        auth.require_admin(who, None if wide else next(iter(locs), -1))
+        ks = [k for k in s.scalars(select(Kitchen).where(Kitchen.tenant_id == who.tenant_id).order_by(Kitchen.name))
+              if locs is None or k.location_id in locs]
+        rs = [r for r in s.scalars(select(KitchenRoute).where(KitchenRoute.tenant_id == who.tenant_id))
+              if locs is None or r.location_id in locs]
+        return {"kitchens": [kitchen_admin_out(k) for k in ks],
+                "routes": [{"location_id": r.location_id, "register_id": r.register_id, "station": r.station,
+                            "kitchen_id": r.kitchen_id} for r in rs]}
+
+    @app.post("/api/v1/admin/kitchens", status_code=201)
+    def admin_kitchen_create(body: KitchenIn, who: Who, s: Db):
+        auth.require_admin(who, body.location_id)
+        loc = s.scalar(select(Location).where(Location.id == body.location_id, Location.tenant_id == who.tenant_id))
+        if loc is None:
+            raise services.NotFound("location not found")
+        name = body.name.strip()
+        if s.scalar(select(Kitchen.id).where(Kitchen.tenant_id == who.tenant_id, Kitchen.location_id == loc.id,
+                                             func.lower(Kitchen.name) == name.lower())) is not None:
+            raise services.Conflict("a kitchen with this name already exists here")
+        k = Kitchen(tenant_id=who.tenant_id, location_id=loc.id, name=name,
+                    printer_name=(body.printer_name or "").strip() or None, active=True, created_at=settings.clock())
+        s.add(k)
+        s.flush()
+        _audit_kitchen(s, who, "kitchen.created", {"kitchen_id": k.id, "name": k.name, "printer": k.printer_name})
+        s.commit()
+        return kitchen_admin_out(k)
+
+    @app.put("/api/v1/admin/kitchens/{kitchen_id}")
+    def admin_kitchen_update(kitchen_id: int, body: KitchenPatchIn, who: Who, s: Db):
+        k = _admin_kitchen(s, who, kitchen_id)
+        before = kitchen_admin_out(k)
+        if body.name is not None:
+            k.name = body.name.strip()
+        if "printer_name" in body.model_fields_set:
+            k.printer_name = (body.printer_name or "").strip() or None
+        if body.active is not None:
+            k.active = body.active
+        _audit_kitchen(s, who, "kitchen.changed", {"kitchen_id": k.id, "before": before, "after": kitchen_admin_out(k)})
+        try:
+            s.commit()
+        except IntegrityError:
+            s.rollback()
+            raise services.Conflict("a kitchen with this name already exists here")
+        return kitchen_admin_out(k)
+
+    @app.put("/api/v1/admin/kitchen-routes")
+    def admin_kitchen_routes(body: KitchenRoutesIn, who: Who, s: Db):
+        """Replace the routes of ONE place. Every register and kitchen must belong to it."""
+        auth.require_admin(who, body.location_id)
+        regs = {r.id for r in s.scalars(select(Register).where(Register.tenant_id == who.tenant_id,
+                                                               Register.location_id == body.location_id))}
+        kits = {k.id for k in s.scalars(select(Kitchen).where(Kitchen.tenant_id == who.tenant_id,
+                                                              Kitchen.location_id == body.location_id))}
+        seen = set()
+        for r in body.routes:
+            if r.register_id is not None and r.register_id not in regs:
+                raise orders.InvalidRoute("register is not at this place")
+            if r.kitchen_id is not None and r.kitchen_id not in kits:
+                raise orders.InvalidRoute("kitchen is not at this place")
+            if (r.register_id, r.station) in seen:
+                raise orders.InvalidRoute("one route per till and station")
+            seen.add((r.register_id, r.station))
+        s.execute(delete(KitchenRoute).where(KitchenRoute.tenant_id == who.tenant_id,
+                                             KitchenRoute.location_id == body.location_id))
+        for r in body.routes:
+            if r.kitchen_id is not None:
+                s.add(KitchenRoute(tenant_id=who.tenant_id, location_id=body.location_id, register_id=r.register_id,
+                                   station=r.station, kitchen_id=r.kitchen_id))
+        _audit_kitchen(s, who, "kitchen_routes.changed", {"location_id": body.location_id,
+                       "routes": [[r.register_id, r.station, r.kitchen_id] for r in body.routes if r.kitchen_id]})
+        s.commit()
+        return admin_kitchens(who, s)
 
     @app.post("/api/v1/admin/devices/{device_id}/revoke")
     def admin_revoke(device_id: str, who: Who, s: Db):

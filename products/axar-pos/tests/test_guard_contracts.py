@@ -129,6 +129,8 @@ NOT_A_LEDGER: dict[str, str] = {
     "tenants": "reference data", "locations": "reference data", "registers": "reference data",
     "tax_rates": "versioned reference data, read-only for the app",
     "dining_tables": "reference data",
+    "kitchens": "reference data (owner 08.12); changes audited in auth_events",
+    "kitchen_routes": "configuration (till -> kitchen); changes audited in auth_events",
     "product_availability": "sold-out marks; no money or stock", "warehouses": "reference data", "items": "reference data",
     "suppliers": "reference data", "product_groups": "display tree; no money or stock",
     "product_barcodes": "lookup keys", "price_lists": "names only; prices live in price_versions (R14)",

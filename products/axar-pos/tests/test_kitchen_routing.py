@@ -62,3 +62,24 @@ def test_a_busy_kitchen_elsewhere_never_pushes_an_unfinished_ticket_off_this_scr
     assert sum(t["status"] == "new" for t in peng) == 25                 # every unfinished one stays
     assert sum(t["status"] == "ready" for t in peng) == 20               # short "ready" history
     assert [t["sale_id"] for t in lion_kds.get("/api/v1/kitchen/tickets").json()] == [mine]
+
+
+def test_only_the_office_sets_routes_and_a_kitchen_screen_reads_only_its_place(world):
+    """Owner 08.12: routes are an office setting (password + TOTP), never a till action."""
+    adm = world.admin()
+    lion_till, lion_kds, lion_reg = place(world, adm, "L1", "4829", "9164")
+    peng_till, peng_kds, peng_reg = place(world, adm, "L2", "5372", "6481")
+    l1 = world.ids[("t-a", "L1")]
+    grill = adm.post("/api/v1/admin/kitchens", {"location_id": l1, "name": "Grill", "printer_name": "P1"})
+    assert grill.status_code == 201, grill.text
+    gid = grill.json()["id"]
+    body = {"location_id": l1, "routes": [{"register_id": lion_reg, "station": "kitchen", "kitchen_id": gid}]}
+    assert lion_till.c.put("/api/v1/admin/kitchen-routes", headers=lion_till.h, json=body).status_code == 403
+    assert adm.c.put("/api/v1/admin/kitchen-routes", headers=adm.h, json=body).status_code == 200
+    open_drawer(lion_till, lion_reg)
+    sale = lion_till.sell(lion_reg).json()
+    mine = lion_kds.get(f"/api/v1/kitchen/tickets?kitchen_id={gid}").json()
+    assert [t["sale_id"] for t in mine] == [sale["id"]] and mine[0]["lines"][0]["printer"] == "P1"
+    assert peng_kds.get(f"/api/v1/kitchen/tickets?kitchen_id={gid}").status_code in (403, 404)
+    assert [k["name"] for k in lion_kds.get("/api/v1/kitchen/kitchens").json()] == ["Grill"]
+    assert peng_kds.get("/api/v1/kitchen/kitchens").json() == []
