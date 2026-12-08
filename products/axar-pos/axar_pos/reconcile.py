@@ -455,6 +455,14 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
         ticket_qty[(holder(order_id), int(pid))] += -int(q) if kind == "void" else int(q)
         if kind == "void":
             void_qty[tid] = (order_id, int(pid), int(q))
+    # Items moved to another bill (owner 08.12) take their sent units with them; their
+    # tickets stay where they were printed.
+    from .models import OrderLineMove
+    for frm, to, pid, sent in s.execute(select(OrderLineMove.from_order_id, OrderLineMove.to_order_id,
+                                               OrderLineMove.product_id, OrderLineMove.sent_quantity)
+                                        .where(OrderLineMove.tenant_id == tenant_id)):
+        ticket_qty[(holder(frm), int(pid))] -= int(sent)
+        ticket_qty[(holder(to), int(pid))] += int(sent)
     for v in s.scalars(select(OrderVoid).where(OrderVoid.tenant_id == tenant_id)):
         f.checked += 1
         if void_qty.pop(v.ticket_id, None) != (v.order_id, v.product_id, v.quantity):

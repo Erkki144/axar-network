@@ -35,6 +35,7 @@ number, so the history is one straight line.
 | 0020 | `order_voids` (+ void kitchen tickets) | PR #120 (owner 07.12) | released |
 | 0021 | line discounts on `order_lines`/`sale_lines` + `pos_settings.discount_free_pct` | PR #123 (owner 07.12) | released |
 | 0022 | `orders.merged_into` (bill merge) | PR #126 (owner 07.12) | released |
-| 0023 | `kitchens`, `kitchen_routes`, `kitchen_ticket_lines.kitchen_id/ready_at` | PR pos-kitchen-routing (owner 08.12) | open |
+| 0023 | `kitchens`, `kitchen_routes`, `kitchen_ticket_lines.kitchen_id/ready_at` | PR #128 (owner 08.12) | released |
+| 0024 | `order_line_moves` (split a bill by items) | PR pos-split-bill (owner 08.12) | open |
 
 When a PR merges, update this table in the same PR.

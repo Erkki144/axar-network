@@ -373,6 +373,18 @@ class OrderMoveIn(Strict):
     table_id: Id
 
 
+class SplitLineIn(Strict):
+    product_id: Id
+    quantity: Annotated[int, Field(ge=1, le=9999)]
+
+
+class OrderSplitIn(Strict):
+    """Owner 08.12: some items of this open bill go to ``table_id`` (a new bill there or its open bill)."""
+    version: Version
+    table_id: Id
+    lines: Annotated[list[SplitLineIn], Field(min_length=1, max_length=200)]
+
+
 class OrderMergeIn(Strict):
     """Owner 07.12: this open bill joins ``target_order_id`` (both versions checked)."""
     version: Version
@@ -1265,6 +1277,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         orders.get_table(s, who.tenant_id, body.table_id)
         return order_out(orders.move_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
                                            now=settings.clock()))
+
+    @app.post("/api/v1/orders/{order_id}/split")
+    def order_split(order_id: str, body: OrderSplitIn, who: Waiter, s: Db):
+        """A guest's items go to another table (no money moves); returns this bill."""
+        visible_order(s, who, order_id)
+        orders.get_table(s, who.tenant_id, body.table_id)
+        return order_out(orders.split_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
+                                            lines=[(x.product_id, x.quantity) for x in body.lines],
+                                            actor=who.cashier_id, now=settings.clock()))
 
     @app.post("/api/v1/orders/{order_id}/merge")
     def order_merge(order_id: str, body: OrderMergeIn, who: Waiter, s: Db):

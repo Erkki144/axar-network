@@ -119,7 +119,7 @@ TABLE_COVERAGE: dict[str, str] = {
     # orders and kitchen
     "orders": "R11.orders_kitchen", "order_lines": "R11.orders_kitchen",
     "kitchen_tickets": "R11.orders_kitchen", "kitchen_ticket_lines": "R11.orders_kitchen",
-    "order_voids": "R11.orders_kitchen",
+    "order_voids": "R11.orders_kitchen", "order_line_moves": "R11.orders_kitchen",
     # offline tills
     "device_journal": "R13.offline_sync", "device_inbox": "R13.offline_sync", "device_cursors": "R13.offline_sync",
     # prices (P1-1a)
