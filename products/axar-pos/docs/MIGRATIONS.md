@@ -37,6 +37,7 @@ number, so the history is one straight line.
 | 0022 | `orders.merged_into` (bill merge) | PR #126 (owner 07.12) | released |
 | 0023 | `kitchens`, `kitchen_routes`, `kitchen_ticket_lines.kitchen_id/ready_at` | PR #128 (owner 08.12) | released |
 | 0024 | `order_line_moves` (split a bill by items) | PR #129 (owner 08.12) | released |
-| 0025 | `kitchen_ticket_lines.started_at`, `locations.kds_warn_min/kds_late_min` (KDS "töös" + timers) | PR pos-kds-in-progress (owner 08.12) | draft |
+| 0025 | `kitchen_ticket_lines.started_at`, `locations.kds_warn_min/kds_late_min` (KDS "töös" + timers) | PR #132 (owner 08.12) | released |
+| 0026 | `products.variant_of_id/variant_label` (forced choice as variants) | PR #133 (owner 08.12) | released |
 
 When a PR merges, update this table in the same PR.

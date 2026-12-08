@@ -181,7 +181,7 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
         availability.check_open_price(s, tenant_id, p, prices[pid])
     current = {ln.product_id: ln for ln in order.lines}
     more = [pid for pid, q in wanted.items() if q > (current[pid].quantity if pid in current else 0)]
-    availability.require_available(s, tenant_id, order.location_id, more)
+    availability.require_available(s, tenant_id, order.location_id, more, now)
     _bump(s, tenant_id, order_id, expected_version, now)
     for pid, ln in current.items():
         if wanted.get(pid, 0) < ln.sent_quantity:

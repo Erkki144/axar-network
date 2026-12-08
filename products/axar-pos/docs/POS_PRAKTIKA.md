@@ -87,7 +87,7 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 
 | # | Võimekus | Miks oluline | Kuidas tehakse (tavapraktika) |
 |---|---|---|---|
-| 1 | **Modifikaatorid ja märkused** („ilma sibulata“, „kaerapiim +0,50“, küpsusaste) | ilma nendeta helistab ettekandja kööki või kirjutab paberile | toote juures on modifikaatorite grupid. Kohustuslikud (*forced*: vali 1) avanevad kohe toote lisamisel, valikulised (*optional*) on nupu taga. Hind võib muutuda. Rida läheb piletile koos modifikaatoritega |
+| 1 | **Modifikaatorid ja märkused** (variandid tehtud, vt 4.10; märkus 07.12) („ilma sibulata“, „kaerapiim +0,50“, küpsusaste) | ilma nendeta helistab ettekandja kööki või kirjutab paberile | toote juures on modifikaatorite grupid. Kohustuslikud (*forced*: vali 1) avanevad kohe toote lisamisel, valikulised (*optional*) on nupu taga. Hind võib muutuda. Rida läheb piletile koos modifikaatoritega |
 | 2 | **Käigud: hoia / saada** (*course, hold & fire*) | eelroog ja pearoog ei tohi tulla korraga | real on käigu number. „Saada“ saadab 1. käigu, teised jäävad ootele („HOIA“). Ettekandja vajutab „Fire käik 2“ |
 | 3 | **Istekohad ja arve jagamine toodete järgi** (jagamine teise lauda tehtud, vt 4.6) | seltskond maksab „igaüks oma“ | rida saab istekoha numbri. „Jaga arve“ teeb istekohtade kaupa eraldi arved või lohistab tooteid arvete vahel |
 | 4 | **Tühistus vs kompensatsioon põhjusega** (tühistus tehtud, vt 4.1) (*void* enne kööki, *comp* pärast) | kao- ja pettusekontroll | void saadetud real nõuab juhataja PIN-i ja põhjust, köök saab „TÜHISTATUD“ pileti. Comp jätab rea alles 0-hinnaga ja läheb aruandesse eraldi |
@@ -251,6 +251,34 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 - Migratsioon 0025 lisab väljad `kitchen_ticket_lines.started_at` ja
   `locations.kds_warn_min/kds_late_min`. PostgreSQL-is saab rakenduse roll muuta piletireal
   ainult veerge `ready_at` ja `started_at`.
+
+### 4.10 Variandid – kohustuslik valik (08.12, PR pos-product-variants)
+
+Omaniku otsus: modifikaatorid tehakse kujul **„variandid + lisandid“**. Arve rea, köögipileti,
+tšeki ja kontrollide (R11, R14) loogika jääb samaks: üks rida ühe toote kohta.
+
+- **Kontor → Tooted → tootekaart → „Variandid“:** lisa nimi (nt „kaerapiim“) ja hind. Variant
+  on eraldi toode nimega „Latte · kaerapiim“ ja tootenumbriga `KOHV-V1`. Käibemaksu, rühma ja
+  köögi võtab see põhitootelt. **Hind on ettepanek ja hakkab kehtima alles siis, kui teine
+  inimene selle kinnitab** (neli silma, nagu kõigil hindadel). Variandil võib olla oma
+  vöötkood ja oma hind igas hinnakirjas.
+- **Kassa:** kui põhitootel on vähemalt üks variant, mille hind selles kohas on kinnitatud,
+  näitab nupp hinda „alates 4,50 €“ ja avab akna **„milline?“**. Variandid ise eraldi nuppudena
+  ei ole. Kokk näeb piletil „Latte · kaerapiim“.
+- **Server:** kui variant on olemas, keeldub server põhitoote lisamisest (`422 variant_required`),
+  nii letimüügis kui ka lauaarvel. Arve, millel põhitoode juba oli, jääb makstavaks. Kinnitamata
+  hinnaga variant ei muuda midagi: kuni hinna kinnitamiseni müüakse põhitoodet nagu varem.
+- Keelatud on: sama nimega teine variant (`409`), tühi või üle 60 märgi pikk nimi (`422`),
+  variandi variant (`422`) ja juba kasutusel olev tootenumber (`409`). Kassaseade varianti
+  lisada ei saa (`wrong_realm`).
+- **Lisandid** (nt „+ espresso 0,60“) on tavalised tooted eraldi real. Märkus („ilma sibulata“)
+  töötab nagu varem.
+- **Selle etapi piirangud ja käitumine:**
+  - ainult üks valikutase, kombinatsioone (suurus × piim) pole;
+  - põhitoote ümbernimetamine ei muuda variandi nime;
+  - kassa režiimis „Märgi otsas“ avab põhitoote nupp sama akna ja puudutus märgib selle
+    variandi otsas või jälle müüki.
+- Migratsioon 0026 lisab väljad `products.variant_of_id` ja `variant_label`.
 
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 

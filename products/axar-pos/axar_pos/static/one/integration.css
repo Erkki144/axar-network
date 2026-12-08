@@ -306,3 +306,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .ticket.started { border-left: 6px solid #2f6fb3; }
 .ticket-kind.started { background: #2f6fb3; color: #fff; }
 .ticket-start { margin-top: 8px; min-height: 48px; width: 100%; }
+/* Owner 08.12: which variant ("Latte · kaerapiim") */
+.variant-list { display: grid; gap: 8px; margin: 12px 0; }
+.variant-option { display: flex; justify-content: space-between; align-items: center; min-height: 56px; padding: 0 16px; font-size: 18px; border-radius: 10px; border: 1px solid #c9d2dc; background: #fff; }
+.variant-option:disabled { opacity: .5; }
+.variant-price { font-weight: 700; }

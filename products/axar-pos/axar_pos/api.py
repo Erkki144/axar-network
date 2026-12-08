@@ -150,6 +150,13 @@ class GroupIn(Strict):
     active: bool = True
 
 
+class VariantCreateIn(Strict):
+    """Owner 08.12: a forced choice of a product ("kaerapiim", "medium")."""
+    label: Annotated[str, Field(min_length=1, max_length=60)]
+    base_price_cents: PriceCents
+    sku: Annotated[str | None, Field(min_length=1, max_length=64)] = None
+
+
 class ProductCreateIn(Strict):
     sku: Annotated[str, Field(min_length=1, max_length=64)]
     name: Annotated[str, Field(min_length=1, max_length=200)]
@@ -2346,6 +2353,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tenant_wide(who)
         now = settings.clock()
         p, v = catalog.create_product(s, who.tenant_id, actor=who.staff_id, now=now, **body.model_dump())
+        s.commit()
+        return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v) if v else None}
+
+    @app.post("/api/v1/catalog/products/{product_id}/variants", status_code=201)
+    def cat_variant_new(product_id: int, body: VariantCreateIn, who: CatalogWriter, s: Db):
+        """Owner 08.12: "Latte" → "Latte · kaerapiim" (its price is a draft: four eyes)."""
+        tenant_wide(who)
+        now = settings.clock()
+        p, v = catalog.create_variant(s, who.tenant_id, product_id, actor=who.staff_id, now=now, label=body.label,
+                                      price_cents=body.base_price_cents, sku=body.sku)
         s.commit()
         return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v) if v else None}
 

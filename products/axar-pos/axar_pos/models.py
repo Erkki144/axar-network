@@ -165,6 +165,11 @@ class Product(Base):
     prep_station: Mapped[str | None] = mapped_column(String(16), nullable=True, default="kitchen",
                                                      server_default="kitchen")
 
+    # Owner 08.12: a forced choice ("kaerapiim", "medium") is a variant – a product of its own
+    # linked to its base product. The till asks which one; the base is not sold while it has any.
+    variant_of_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True, index=True)
+    variant_label: Mapped[str | None] = mapped_column(String(60), nullable=True)
+
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
 
 

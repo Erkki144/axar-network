@@ -706,7 +706,7 @@ def create_cash_sale(
     register = get_register(s, tenant_id, register_id)
     if refuse_sold_out:             # a new express sale; a bill already holding the product stays payable
         from . import availability
-        availability.require_available(s, tenant_id, register.location_id, [ln.product_id for ln in lines])
+        availability.require_available(s, tenant_id, register.location_id, [ln.product_id for ln in lines], now)
     drawer = get_open_drawer(s, tenant_id, register_id)
     if drawer is None:
         raise NoOpenDrawer("open this register's cash drawer before selling")

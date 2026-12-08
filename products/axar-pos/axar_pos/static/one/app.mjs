@@ -313,10 +313,11 @@ function setOnline(on) {
 function addProduct(id) {
   const p = product(id);
   if (!p) return;
-  if (S.markSoldOut) { toggleSoldOut(p); return; }
+  if (S.markSoldOut) { if (p.variants) openVariantDialog(p); else toggleSoldOut(p); return; }
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
   if (p.sold_out) { soldOutNotice(`${p.name} on otsas. Märgi see uuesti müüki nupust „Märgi otsas“.`); return; }
   if (p.open_price) { openFreeAmountDialog(p); return; }
+  if (p.variants) { openVariantDialog(p); return; }
   if (S.mode === 'tables') {
     mutateOrder((c) => { const n = (c[id] || 0) + 1; if (n > 999) return false; c[id] = n; return true; }, `${p.name} lisatud`);
     return;
@@ -777,6 +778,25 @@ function openFreeAmountDialog(p) {
   $('free-amount')?.focus();
 }
 
+// Owner 08.12: "Latte" → which one? (forced choice; the server never sells the base itself)
+function variantsOf(p) { return S.products.filter((x) => x.variant_of_id === p.id); }
+function openVariantDialog(p) {
+  openModal((c) => {
+    const title = el('h2', null, p.name); title.id = 'dialog-title';
+    const list = el('div', 'variant-list'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', `${p.name}: vali`);
+    for (const v of variantsOf(p)) {
+      const b = el('button', 'variant-option', null); b.type = 'button'; b.dataset.variant = v.variant_label || v.name;
+      b.append(el('span', 'variant-name', v.variant_label || v.name), el('span', 'variant-price', v.sold_out ? `OTSAS · ${formatEuro(v.price_cents)}` : formatEuro(v.price_cents)));
+      b.disabled = Boolean(v.sold_out) && !S.markSoldOut;   // in "Märgi otsas" mode a tap toggles it
+      b.addEventListener('click', () => { closeModal(); if (S.markSoldOut) toggleSoldOut(v); else addProduct(v.id); });
+      list.append(b);
+    }
+    const cancel = el('button', 'secondary-btn', 'Loobu'); cancel.type = 'button'; cancel.addEventListener('click', closeModal);
+    c.append(title, el('p', 'muted', 'Vali variant – hind ja köögipilet järgivad valikut.'), list, cancel);
+  });
+  document.querySelector('.variant-option:not([disabled])')?.focus();
+}
+
 // --------------------------------------------------- sold out ("otsas")
 // A cashier marks a product sold out at this place; every till of the place
 // shows it greyed out and the server refuses to sell more of it.
@@ -1098,7 +1118,9 @@ function renderProductGrid(root) {
     b.addEventListener('click', () => { S.category = c; cats.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x.textContent === c)); filterProducts(); });
     cats.append(b);
   }
+  const ids = new Set(S.products.map((p) => p.id));
   for (const p of S.products) {
+    if (p.variant_of_id && ids.has(p.variant_of_id)) continue;   // chosen in the base product's dialog
     const [icon, tone] = ICONS[p.category] || ICONS.Muud;
     const b = el('button', 'product'); b.type = 'button';
     b.dataset.product = String(p.id); b.dataset.category = p.category; b.dataset.name = p.name.toLocaleLowerCase('et');
@@ -1115,7 +1137,7 @@ function renderProductGrid(root) {
 /** Price text, sold-out badge and label of one product tile. */
 function paintProduct(p, b = document.querySelector(`#product-grid .product[data-product="${p.id}"]`)) {
   if (!b) return;
-  const price = p.open_price ? 'Vaba summa' : formatEuro(p.price_cents);
+  const price = p.open_price ? 'Vaba summa' : p.variants ? `alates ${formatEuro(p.price_cents)}` : formatEuro(p.price_cents);
   b.classList.toggle('sold-out', Boolean(p.sold_out));
   b.querySelector('.product-price').textContent = p.sold_out ? `OTSAS · ${price}` : price;
   b.setAttribute('aria-label', S.markSoldOut
