@@ -1,0 +1,693 @@
+{
+ "target": "axar-one-till",
+ "run_id": "20261208T214844Z",
+ "states": [
+  {
+   "url": "http://127.0.0.1:40475/one/",
+   "path": "/one/",
+   "title": "AXAR ONE — kassa",
+   "headings": [
+    {
+     "level": 2,
+     "text": "Kassamüük"
+    }
+   ],
+   "nav": [
+    {
+     "name": "Kiirmüük",
+     "selected": true,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 0
+    },
+    {
+     "name": "Lauad",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 1
+    },
+    {
+     "name": "Köök",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 2
+    },
+    {
+     "name": "Väljastus",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 3
+    },
+    {
+     "name": "Vahetus",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 4
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Ava kassa",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "Märgi otsas",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Kõik",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Kohv",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Toit",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Joogid",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Muud",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Cappuccino, 3,30 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Kaneelisaiake, 2,95 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Kohv, 2,50 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Latte, 3,80 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Mineraalvesi 0,5 l, 1,80 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Päevasupp, 5,90 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Raamat, 15,99 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Tee, 2,00 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Vaba summa (KM 24%), Vaba summa",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Võicroissant, 2,90 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Võileib, 4,99 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Õunamahl, 2,71 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Sularaha",
+     "disabled": true,
+     "region": "aside"
+    },
+    {
+     "name": "Kaart",
+     "disabled": true,
+     "region": "aside"
+    },
+    {
+     "name": "Jaga arve · osa sularahas, osa kaardiga",
+     "disabled": true,
+     "region": "aside"
+    }
+   ],
+   "links": [],
+   "fields": [
+    {
+     "label": "Otsi toodet",
+     "type": "search",
+     "required": false,
+     "region": "main",
+     "options": null
+    }
+   ],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "aside:Peamenüü",
+    "nav:Töövaated",
+    "main",
+    "header",
+    "footer",
+    "aside:Ostukorv"
+   ],
+   "forms": 0,
+   "id": "s01",
+   "signature": "cdac21078294",
+   "entry": "/one/",
+   "clicks": [],
+   "depth": 0,
+   "screenshot": "s01.jpg",
+   "aria": "s01.yml"
+  },
+  {
+   "url": "http://127.0.0.1:40475/one/",
+   "path": "/one/",
+   "title": "AXAR ONE — kassa",
+   "headings": [
+    {
+     "level": 2,
+     "text": "Vali laud"
+    }
+   ],
+   "nav": [
+    {
+     "name": "Kiirmüük",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 0
+    },
+    {
+     "name": "Lauad",
+     "selected": true,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 1
+    },
+    {
+     "name": "Köök",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 2
+    },
+    {
+     "name": "Väljastus",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 3
+    },
+    {
+     "name": "Vahetus",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 4
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Ava kassa",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "Laud 01 Vaba",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Laud 02 Vaba",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Laud 03 Vaba",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Laud 04 Vaba",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Terrass 01 Vaba",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Terrass 02 Vaba",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Terrass 03 Vaba",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Terrass 04 Vaba",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Märgi otsas",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Kõik",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Kohv",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Toit",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Joogid",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Muud",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Cappuccino, 3,30 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Kaneelisaiake, 2,95 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Kohv, 2,50 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Latte, 3,80 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Mineraalvesi 0,5 l, 1,80 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Päevasupp, 5,90 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Raamat, 15,99 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Tee, 2,00 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Vaba summa (KM 24%), Vaba summa",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Võicroissant, 2,90 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Võileib, 4,99 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa ostukorvi: Õunamahl, 2,71 €",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Sularaha",
+     "disabled": true,
+     "region": "aside"
+    },
+    {
+     "name": "Kaart",
+     "disabled": true,
+     "region": "aside"
+    },
+    {
+     "name": "Jaga arve · osa sularahas, osa kaardiga",
+     "disabled": true,
+     "region": "aside"
+    },
+    {
+     "name": "Saada kööki ↗",
+     "disabled": true,
+     "region": "aside"
+    }
+   ],
+   "links": [],
+   "fields": [
+    {
+     "label": "Otsi toodet",
+     "type": "search",
+     "required": false,
+     "region": "main",
+     "options": null
+    }
+   ],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "aside:Peamenüü",
+    "nav:Töövaated",
+    "main",
+    "header",
+    "footer",
+    "aside:Ostukorv"
+   ],
+   "forms": 0,
+   "id": "s02",
+   "signature": "543e4354ad54",
+   "entry": "/one/",
+   "clicks": [
+    "Lauad"
+   ],
+   "depth": 1,
+   "screenshot": "s02.jpg",
+   "aria": "s02.yml"
+  },
+  {
+   "url": "http://127.0.0.1:40475/one/",
+   "path": "/one/",
+   "title": "AXAR ONE — kassa",
+   "headings": [],
+   "nav": [
+    {
+     "name": "Kiirmüük",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 0
+    },
+    {
+     "name": "Lauad",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 1
+    },
+    {
+     "name": "Köök",
+     "selected": true,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 2
+    },
+    {
+     "name": "Väljastus",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 3
+    },
+    {
+     "name": "Vahetus",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 4
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Ava kassa",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "Kõik",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Köök",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Baar",
+     "disabled": false,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "aside:Peamenüü",
+    "nav:Töövaated",
+    "main",
+    "header",
+    "footer"
+   ],
+   "forms": 0,
+   "id": "s03",
+   "signature": "321c7248b6f8",
+   "entry": "/one/",
+   "clicks": [
+    "Köök"
+   ],
+   "depth": 1,
+   "screenshot": "s03.jpg",
+   "aria": "s03.yml"
+  },
+  {
+   "url": "http://127.0.0.1:40475/one/",
+   "path": "/one/",
+   "title": "AXAR ONE — kassa",
+   "headings": [
+    {
+     "level": 2,
+     "text": "Valmistamisel"
+    },
+    {
+     "level": 2,
+     "text": "Valmis – tule järele"
+    }
+   ],
+   "nav": [
+    {
+     "name": "Kiirmüük",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 0
+    },
+    {
+     "name": "Lauad",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 1
+    },
+    {
+     "name": "Köök",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 2
+    },
+    {
+     "name": "Väljastus",
+     "selected": true,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 3
+    },
+    {
+     "name": "Vahetus",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 4
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Ava kassa",
+     "disabled": false,
+     "region": "header"
+    }
+   ],
+   "links": [],
+   "fields": [],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "aside:Peamenüü",
+    "nav:Töövaated",
+    "main",
+    "header",
+    "footer"
+   ],
+   "forms": 0,
+   "id": "s04",
+   "signature": "96aef255fb20",
+   "entry": "/one/",
+   "clicks": [
+    "Väljastus"
+   ],
+   "depth": 1,
+   "screenshot": "s04.jpg",
+   "aria": "s04.yml"
+  },
+  {
+   "url": "http://127.0.0.1:40475/one/",
+   "path": "/one/",
+   "title": "AXAR ONE — kassa",
+   "headings": [],
+   "nav": [
+    {
+     "name": "Kiirmüük",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 0
+    },
+    {
+     "name": "Lauad",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 1
+    },
+    {
+     "name": "Köök",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 2
+    },
+    {
+     "name": "Väljastus",
+     "selected": false,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 3
+    },
+    {
+     "name": "Vahetus",
+     "selected": true,
+     "tag": "button",
+     "group": "Töövaated",
+     "index": 4
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Ava kassa",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "Sulge vahetus ja loe raha",
+     "disabled": true,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "aside:Peamenüü",
+    "nav:Töövaated",
+    "main",
+    "header",
+    "footer"
+   ],
+   "forms": 0,
+   "id": "s05",
+   "signature": "0e2ad56d5130",
+   "entry": "/one/",
+   "clicks": [
+    "Vahetus"
+   ],
+   "depth": 1,
+   "screenshot": "s05.jpg",
+   "aria": "s05.yml"
+  }
+ ],
+ "edges": [
+  {
+   "from": "s01",
+   "to": "s02",
+   "via": "Lauad"
+  },
+  {
+   "from": "s01",
+   "to": "s03",
+   "via": "Köök"
+  },
+  {
+   "from": "s01",
+   "to": "s04",
+   "via": "Väljastus"
+  },
+  {
+   "from": "s01",
+   "to": "s05",
+   "via": "Vahetus"
+  }
+ ]
+}

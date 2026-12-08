@@ -23,6 +23,8 @@ from .db import make_session_factory
 from .models import AuditEvent, Task
 
 STATIC = Path(__file__).parent / "static"
+# AXAR SCOUT writes its knowledge store here (products/axar-scout); the control center only reads it.
+SCOUT_INDEX = Path(__file__).resolve().parents[3] / "docs" / "discovery" / "scout" / "index.json"
 
 
 class AttachmentBody(BaseModel):
@@ -261,6 +263,23 @@ def create_app(session_factory=None, mapper=None, clock=None, env=None, model_tr
             outcome = github_events.handle(s, now(), gh_cfg, event, delivery, payload)
             s.commit()
         return {"outcome": outcome}
+
+    @app.get("/api/scout")
+    def scout_runs(w: auth.Who = Depends(need("viewer"))):
+        """Latest AXAR SCOUT analysis per application and the comparisons with AXAR ONE (read-only).
+        The file is written by ``python -m axar_scout``; nothing here starts a browser."""
+        import json as _json
+        path = Path(env.get("AXAR_BUILD_SCOUT_INDEX") or SCOUT_INDEX)
+        if not path.is_file():
+            return {"available": False, "runs": [], "comparisons": []}
+        try:
+            data = _json.loads(path.read_text(encoding="utf-8"))
+            latest: dict[str, dict] = {}
+            for r in sorted(data.get("runs", []), key=lambda r: r["run_id"], reverse=True):
+                latest.setdefault(r["target"], r)
+            return {"available": True, "runs": list(latest.values()), "comparisons": data.get("comparisons", [])}
+        except (ValueError, KeyError, TypeError):
+            return {"available": False, "error": "SCOUT index is not readable", "runs": [], "comparisons": []}
 
     @app.post("/api/worker/run-once")
     def run_worker(w: auth.Who = Depends(need("operator"))):

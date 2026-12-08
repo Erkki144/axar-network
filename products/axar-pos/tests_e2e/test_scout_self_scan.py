@@ -1,0 +1,76 @@
+"""AXAR SCOUT on AXAR ONE itself, as part of the browser suite.
+
+SCOUT presses every menu and tab of the till and the office on a fresh demo server, inventories each
+screen and runs the measured user journeys from products/axar-scout/targets/axar-one-*.json. A new
+screen that throws, answers HTTP >= 400 or drops a module from the menus fails here. The committed
+functionality map in docs/discovery/scout/ is produced by the same targets
+(``python -m axar_scout self-scan``).
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+SCOUT = Path(__file__).resolve().parents[2] / "axar-scout"
+sys.path.insert(0, str(SCOUT))
+
+from axar_scout.explore import explore, run_flows  # noqa: E402
+from axar_scout.target import load  # noqa: E402
+from conftest import Server  # noqa: E402
+
+TILL_MENU = ["Kiirmüük", "Lauad", "Köök", "Väljastus", "Vahetus"]
+OFFICE_TABS = ["Kooskõla", "Vahetused", "Tooted ja hinnad", "Töötajad", "Seadmed", "Köögid", "Kassa seaded",
+               "Võrguühenduseta kirjed"]
+
+
+@pytest.fixture
+def demo(tmp_path):
+    srv = Server(tmp_path, {"AXAR_POS_INPROCESS_WORKER": "1"})
+    yield srv
+    srv.stop()
+
+
+def scan(browser, demo, tmp_path, name):
+    t = load(SCOUT / "targets" / f"{name}.json", demo.base)
+    return t, explore(browser, t, tmp_path / "shots", None)
+
+
+def test_till_every_menu_screen_opens_without_errors(browser, demo, tmp_path):
+    _, m = scan(browser, demo, tmp_path, "axar-one-till")
+    first = m["states"][0]
+    assert [n["name"] for n in first["nav"]] == TILL_MENU
+    assert {s["clicks"][-1] for s in m["states"] if s["clicks"]} == set(TILL_MENU[1:])
+    assert m["page_errors"] == [], m["page_errors"]
+    assert m["blocked_requests"] == []          # exploring the till writes nothing
+    assert any(b["name"].startswith("Lisa ostukorvi: Kohv") for b in first["buttons"])
+
+
+def test_office_every_area_and_tab_opens_without_errors(browser, demo, tmp_path):
+    _, m = scan(browser, demo, tmp_path, "axar-one-office")
+    tabs = [n["name"] for n in m["states"][0]["nav"] if n["group"] == "" and n["tag"] == "button"
+            and n["name"] not in ("Kontor", "Ladu")]
+    assert tabs == OFFICE_TABS
+    reached = {" > ".join(s["clicks"]) for s in m["states"]}
+    assert set(OFFICE_TABS[1:]) <= reached
+    assert {"Ladu", "Ladu > Laoseis", "Ladu > Retseptid"} <= reached     # warehouse and recipes
+    assert m["page_errors"] == [], m["page_errors"]
+    assert m["blocked_requests"] == []
+
+
+@pytest.mark.parametrize("name", ["axar-one-till", "axar-one-office"])
+def test_measured_user_journeys_pass(browser, demo, tmp_path, name):
+    t = load(SCOUT / "targets" / f"{name}.json", demo.base)
+    flows = run_flows(browser, t, tmp_path)
+    assert [f["id"] for f in flows if not f["ok"]] == [], [s for f in flows for s in f["steps"] if not s["ok"]]
+    assert all(f["interactions"] >= 1 for f in flows)
+
+
+@pytest.mark.parametrize("name", ["axar-one-till", "axar-one-office"])
+@pytest.mark.xfail(strict=True, reason="SCOUT finding 08.12: till views Köök/Vahetus and every office tab have no "
+                                       "heading (screen readers and the functionality map cannot name them)")
+def test_every_screen_has_a_heading(browser, demo, tmp_path, name):
+    _, m = scan(browser, demo, tmp_path, name)
+    assert [" > ".join(s["clicks"]) or s["entry"] for s in m["states"] if not s["headings"]] == []

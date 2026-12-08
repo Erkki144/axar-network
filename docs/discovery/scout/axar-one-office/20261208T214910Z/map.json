@@ -1,0 +1,1515 @@
+{
+ "target": "axar-one-office",
+ "run_id": "20261208T214910Z",
+ "states": [
+  {
+   "url": "http://127.0.0.1:36103/office/",
+   "path": "/office/",
+   "title": "AXAR ONE — kontor",
+   "headings": [],
+   "nav": [
+    {
+     "name": "Kontor",
+     "selected": true,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 0
+    },
+    {
+     "name": "Ladu",
+     "selected": false,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 1
+    },
+    {
+     "name": "Kooskõla",
+     "selected": true,
+     "tag": "button",
+     "group": "",
+     "index": 2
+    },
+    {
+     "name": "Vahetused",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 3
+    },
+    {
+     "name": "Tooted ja hinnad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 4
+    },
+    {
+     "name": "Töötajad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 5
+    },
+    {
+     "name": "Seadmed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 6
+    },
+    {
+     "name": "Köögid",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 7
+    },
+    {
+     "name": "Kassa seaded",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 8
+    },
+    {
+     "name": "Võrguühenduseta kirjed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 9
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Logi välja",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "Kontrolli",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Jälgi müüki",
+     "disabled": false,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [
+    {
+     "label": "Müük",
+     "type": "text",
+     "required": false,
+     "region": "main",
+     "options": null
+    }
+   ],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Kontori alad",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s01",
+   "signature": "0c9410910977",
+   "entry": "/office/",
+   "clicks": [],
+   "depth": 0,
+   "screenshot": "s01.jpg",
+   "aria": "s01.yml"
+  },
+  {
+   "url": "http://127.0.0.1:36103/office/",
+   "path": "/office/",
+   "title": "AXAR ONE — kontor",
+   "headings": [],
+   "nav": [
+    {
+     "name": "Kontor",
+     "selected": false,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 0
+    },
+    {
+     "name": "Ladu",
+     "selected": true,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 1
+    },
+    {
+     "name": "Arved",
+     "selected": true,
+     "tag": "button",
+     "group": "",
+     "index": 2
+    },
+    {
+     "name": "Laoseis",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 3
+    },
+    {
+     "name": "Retseptid",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 4
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Logi välja",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "Uus ostuarve",
+     "disabled": false,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Kontori alad",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s02",
+   "signature": "c030ddd2f3b9",
+   "entry": "/office/",
+   "clicks": [
+    "Ladu"
+   ],
+   "depth": 1,
+   "screenshot": "s02.jpg",
+   "aria": "s02.yml"
+  },
+  {
+   "url": "http://127.0.0.1:36103/office/",
+   "path": "/office/",
+   "title": "AXAR ONE — kontor",
+   "headings": [],
+   "nav": [
+    {
+     "name": "Kontor",
+     "selected": true,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 0
+    },
+    {
+     "name": "Ladu",
+     "selected": false,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 1
+    },
+    {
+     "name": "Kooskõla",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 2
+    },
+    {
+     "name": "Vahetused",
+     "selected": true,
+     "tag": "button",
+     "group": "",
+     "index": 3
+    },
+    {
+     "name": "Tooted ja hinnad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 4
+    },
+    {
+     "name": "Töötajad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 5
+    },
+    {
+     "name": "Seadmed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 6
+    },
+    {
+     "name": "Köögid",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 7
+    },
+    {
+     "name": "Kassa seaded",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 8
+    },
+    {
+     "name": "Võrguühenduseta kirjed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 9
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Logi välja",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "Eelmine päev",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Järgmine päev",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Eelvaade",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Sulge päev (Z)",
+     "disabled": false,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [
+    {
+     "label": "Päev",
+     "type": "date",
+     "required": false,
+     "region": "main",
+     "options": null
+    }
+   ],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Kontori alad",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s03",
+   "signature": "a28e2275d043",
+   "entry": "/office/",
+   "clicks": [
+    "Vahetused"
+   ],
+   "depth": 1,
+   "screenshot": "s03.jpg",
+   "aria": "s03.yml"
+  },
+  {
+   "url": "http://127.0.0.1:36103/office/",
+   "path": "/office/",
+   "title": "AXAR ONE — kontor",
+   "headings": [],
+   "nav": [
+    {
+     "name": "Kontor",
+     "selected": true,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 0
+    },
+    {
+     "name": "Ladu",
+     "selected": false,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 1
+    },
+    {
+     "name": "Kooskõla",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 2
+    },
+    {
+     "name": "Vahetused",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 3
+    },
+    {
+     "name": "Tooted ja hinnad",
+     "selected": true,
+     "tag": "button",
+     "group": "",
+     "index": 4
+    },
+    {
+     "name": "Töötajad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 5
+    },
+    {
+     "name": "Seadmed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 6
+    },
+    {
+     "name": "Köögid",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 7
+    },
+    {
+     "name": "Kassa seaded",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 8
+    },
+    {
+     "name": "Võrguühenduseta kirjed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 9
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Logi välja",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "CAPPU · Cappuccino",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "SAIAKE · Kaneelisaiake",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "KOHV · Kohv",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "LATTE · Latte",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "VESI · Mineraalvesi 0,5 l",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "SUPP · Päevasupp",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "RAAMAT · Raamat",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "TEE · Tee",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "VABA24 · Vaba summa (KM 24%)",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "CROISSANT · Võicroissant",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "VOILEIB · Võileib",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "MAHL · Õunamahl",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa toode",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa rühm",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Lisa hinnakiri",
+     "disabled": false,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [
+    {
+     "label": "Otsing",
+     "type": "text",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Tootenumber",
+     "type": "text",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Nimi",
+     "type": "text",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Põhihind (KM-ga)",
+     "type": "text",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Vaba summa – kassapidaja sisestab hinna",
+     "type": "checkbox",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Rühm",
+     "type": "select",
+     "required": false,
+     "region": "main",
+     "options": [
+      "— rühmata —"
+     ]
+    },
+    {
+     "label": "Käibemaks",
+     "type": "select",
+     "required": false,
+     "region": "main",
+     "options": [
+      "Tavamäär",
+      "Vähendatud määr",
+      "0 %"
+     ]
+    },
+    {
+     "label": "Valmistatakse",
+     "type": "select",
+     "required": false,
+     "region": "main",
+     "options": [
+      "Köök",
+      "Baar",
+      "Ei kuhugi (valmis toode, nt pudelijook)"
+     ]
+    },
+    {
+     "label": "Nimi",
+     "type": "text",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Ülemrühm",
+     "type": "select",
+     "required": false,
+     "region": "main",
+     "options": [
+      "— ülemine tase —"
+     ]
+    },
+    {
+     "label": "Kesklinna kohvik: hinnakiri",
+     "type": "select",
+     "required": false,
+     "region": "main",
+     "options": [
+      "Põhihinnad"
+     ]
+    },
+    {
+     "label": "Uue hinnakirja nimi",
+     "type": "text",
+     "required": false,
+     "region": "main",
+     "options": null
+    }
+   ],
+   "tables": [
+    {
+     "headers": [],
+     "rows": 0
+    }
+   ],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Kontori alad",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s04",
+   "signature": "77a3c9568018",
+   "entry": "/office/",
+   "clicks": [
+    "Tooted ja hinnad"
+   ],
+   "depth": 1,
+   "screenshot": "s04.jpg",
+   "aria": "s04.yml"
+  },
+  {
+   "url": "http://127.0.0.1:36103/office/",
+   "path": "/office/",
+   "title": "AXAR ONE — kontor",
+   "headings": [],
+   "nav": [
+    {
+     "name": "Kontor",
+     "selected": true,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 0
+    },
+    {
+     "name": "Ladu",
+     "selected": false,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 1
+    },
+    {
+     "name": "Kooskõla",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 2
+    },
+    {
+     "name": "Vahetused",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 3
+    },
+    {
+     "name": "Tooted ja hinnad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 4
+    },
+    {
+     "name": "Töötajad",
+     "selected": true,
+     "tag": "button",
+     "group": "",
+     "index": 5
+    },
+    {
+     "name": "Seadmed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 6
+    },
+    {
+     "name": "Köögid",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 7
+    },
+    {
+     "name": "Kassa seaded",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 8
+    },
+    {
+     "name": "Võrguühenduseta kirjed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 9
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Logi välja",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "Lisa ja genereeri PIN",
+     "disabled": false,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [
+    {
+     "label": "Nimi",
+     "type": "text",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Roll",
+     "type": "select",
+     "required": false,
+     "region": "main",
+     "options": [
+      "kassapidaja",
+      "teenindaja",
+      "köök",
+      "juht"
+     ]
+    },
+    {
+     "label": "Asukoht",
+     "type": "select",
+     "required": false,
+     "region": "main",
+     "options": [
+      "Kesklinna kohvik"
+     ]
+    }
+   ],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Kontori alad",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s05",
+   "signature": "1d082237a220",
+   "entry": "/office/",
+   "clicks": [
+    "Töötajad"
+   ],
+   "depth": 1,
+   "screenshot": "s05.jpg",
+   "aria": "s05.yml"
+  },
+  {
+   "url": "http://127.0.0.1:36103/office/",
+   "path": "/office/",
+   "title": "AXAR ONE — kontor",
+   "headings": [],
+   "nav": [
+    {
+     "name": "Kontor",
+     "selected": true,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 0
+    },
+    {
+     "name": "Ladu",
+     "selected": false,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 1
+    },
+    {
+     "name": "Kooskõla",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 2
+    },
+    {
+     "name": "Vahetused",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 3
+    },
+    {
+     "name": "Tooted ja hinnad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 4
+    },
+    {
+     "name": "Töötajad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 5
+    },
+    {
+     "name": "Seadmed",
+     "selected": true,
+     "tag": "button",
+     "group": "",
+     "index": 6
+    },
+    {
+     "name": "Köögid",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 7
+    },
+    {
+     "name": "Kassa seaded",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 8
+    },
+    {
+     "name": "Võrguühenduseta kirjed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 9
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Logi välja",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "Loo sidumiskood",
+     "disabled": false,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [
+    {
+     "label": "Seadme nimi",
+     "type": "text",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Kassa",
+     "type": "select",
+     "required": false,
+     "region": "main",
+     "options": [
+      "Kesklinna kohvik · Kassa 1",
+      "Kesklinna kohvik · Kassa 2"
+     ]
+    }
+   ],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Kontori alad",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s06",
+   "signature": "b6c9c7667f49",
+   "entry": "/office/",
+   "clicks": [
+    "Seadmed"
+   ],
+   "depth": 1,
+   "screenshot": "s06.jpg",
+   "aria": "s06.yml"
+  },
+  {
+   "url": "http://127.0.0.1:36103/office/",
+   "path": "/office/",
+   "title": "AXAR ONE — kontor",
+   "headings": [
+    {
+     "level": 3,
+     "text": "Kesklinna kohvik"
+    }
+   ],
+   "nav": [
+    {
+     "name": "Kontor",
+     "selected": true,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 0
+    },
+    {
+     "name": "Ladu",
+     "selected": false,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 1
+    },
+    {
+     "name": "Kooskõla",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 2
+    },
+    {
+     "name": "Vahetused",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 3
+    },
+    {
+     "name": "Tooted ja hinnad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 4
+    },
+    {
+     "name": "Töötajad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 5
+    },
+    {
+     "name": "Seadmed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 6
+    },
+    {
+     "name": "Köögid",
+     "selected": true,
+     "tag": "button",
+     "group": "",
+     "index": 7
+    },
+    {
+     "name": "Kassa seaded",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 8
+    },
+    {
+     "name": "Võrguühenduseta kirjed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 9
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Logi välja",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "Lisa",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Salvesta taimer",
+     "disabled": false,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [
+    {
+     "label": "Nimi",
+     "type": "text",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Printer",
+     "type": "text",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Kollane pärast (min)",
+     "type": "number",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Punane pärast (min)",
+     "type": "number",
+     "required": false,
+     "region": "main",
+     "options": null
+    }
+   ],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Kontori alad",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s07",
+   "signature": "1d8c6ac7e0ef",
+   "entry": "/office/",
+   "clicks": [
+    "Köögid"
+   ],
+   "depth": 1,
+   "screenshot": "s07.jpg",
+   "aria": "s07.yml"
+  },
+  {
+   "url": "http://127.0.0.1:36103/office/",
+   "path": "/office/",
+   "title": "AXAR ONE — kontor",
+   "headings": [],
+   "nav": [
+    {
+     "name": "Kontor",
+     "selected": true,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 0
+    },
+    {
+     "name": "Ladu",
+     "selected": false,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 1
+    },
+    {
+     "name": "Kooskõla",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 2
+    },
+    {
+     "name": "Vahetused",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 3
+    },
+    {
+     "name": "Tooted ja hinnad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 4
+    },
+    {
+     "name": "Töötajad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 5
+    },
+    {
+     "name": "Seadmed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 6
+    },
+    {
+     "name": "Köögid",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 7
+    },
+    {
+     "name": "Kassa seaded",
+     "selected": true,
+     "tag": "button",
+     "group": "",
+     "index": 8
+    },
+    {
+     "name": "Võrguühenduseta kirjed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 9
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Logi välja",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "Salvesta",
+     "disabled": false,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [
+    {
+     "label": "Piirang (tundi)",
+     "type": "number",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Ülempiir (€)",
+     "type": "text",
+     "required": false,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Ilma juhita kuni (%)",
+     "type": "number",
+     "required": false,
+     "region": "main",
+     "options": null
+    }
+   ],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Kontori alad",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s08",
+   "signature": "4aa34581dd24",
+   "entry": "/office/",
+   "clicks": [
+    "Kassa seaded"
+   ],
+   "depth": 1,
+   "screenshot": "s08.jpg",
+   "aria": "s08.yml"
+  },
+  {
+   "url": "http://127.0.0.1:36103/office/",
+   "path": "/office/",
+   "title": "AXAR ONE — kontor",
+   "headings": [],
+   "nav": [
+    {
+     "name": "Kontor",
+     "selected": true,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 0
+    },
+    {
+     "name": "Ladu",
+     "selected": false,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 1
+    },
+    {
+     "name": "Kooskõla",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 2
+    },
+    {
+     "name": "Vahetused",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 3
+    },
+    {
+     "name": "Tooted ja hinnad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 4
+    },
+    {
+     "name": "Töötajad",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 5
+    },
+    {
+     "name": "Seadmed",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 6
+    },
+    {
+     "name": "Köögid",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 7
+    },
+    {
+     "name": "Kassa seaded",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 8
+    },
+    {
+     "name": "Võrguühenduseta kirjed",
+     "selected": true,
+     "tag": "button",
+     "group": "",
+     "index": 9
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Logi välja",
+     "disabled": false,
+     "region": "header"
+    }
+   ],
+   "links": [],
+   "fields": [],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Kontori alad",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s09",
+   "signature": "6b267498c4b6",
+   "entry": "/office/",
+   "clicks": [
+    "Võrguühenduseta kirjed"
+   ],
+   "depth": 1,
+   "screenshot": "s09.jpg",
+   "aria": "s09.yml"
+  },
+  {
+   "url": "http://127.0.0.1:36103/office/",
+   "path": "/office/",
+   "title": "AXAR ONE — kontor",
+   "headings": [],
+   "nav": [
+    {
+     "name": "Kontor",
+     "selected": false,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 0
+    },
+    {
+     "name": "Ladu",
+     "selected": true,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 1
+    },
+    {
+     "name": "Arved",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 2
+    },
+    {
+     "name": "Laoseis",
+     "selected": true,
+     "tag": "button",
+     "group": "",
+     "index": 3
+    },
+    {
+     "name": "Retseptid",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 4
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Logi välja",
+     "disabled": false,
+     "region": "header"
+    }
+   ],
+   "links": [],
+   "fields": [],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Kontori alad",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s10",
+   "signature": "c2a7a6d266dd",
+   "entry": "/office/",
+   "clicks": [
+    "Ladu",
+    "Laoseis"
+   ],
+   "depth": 2,
+   "screenshot": "s10.jpg",
+   "aria": "s10.yml"
+  },
+  {
+   "url": "http://127.0.0.1:36103/office/",
+   "path": "/office/",
+   "title": "AXAR ONE — kontor",
+   "headings": [],
+   "nav": [
+    {
+     "name": "Kontor",
+     "selected": false,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 0
+    },
+    {
+     "name": "Ladu",
+     "selected": true,
+     "tag": "button",
+     "group": "Kontori alad",
+     "index": 1
+    },
+    {
+     "name": "Arved",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 2
+    },
+    {
+     "name": "Laoseis",
+     "selected": false,
+     "tag": "button",
+     "group": "",
+     "index": 3
+    },
+    {
+     "name": "Retseptid",
+     "selected": true,
+     "tag": "button",
+     "group": "",
+     "index": 4
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Logi välja",
+     "disabled": false,
+     "region": "header"
+    },
+    {
+     "name": "Cappuccino laoga sidumata",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Kaneelisaiake laoga sidumata",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Kohv laoga sidumata",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Latte laoga sidumata",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Mineraalvesi 0,5 l laoga sidumata",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Päevasupp laoga sidumata",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Raamat laoga sidumata",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Tee laoga sidumata",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Vaba summa (KM 24%) laoga sidumata",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Võicroissant laoga sidumata",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Võileib laoga sidumata",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Õunamahl laoga sidumata",
+     "disabled": false,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Kontori alad",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s11",
+   "signature": "b66bb712a364",
+   "entry": "/office/",
+   "clicks": [
+    "Ladu",
+    "Retseptid"
+   ],
+   "depth": 2,
+   "screenshot": "s11.jpg",
+   "aria": "s11.yml"
+  }
+ ],
+ "edges": [
+  {
+   "from": "s01",
+   "to": "s02",
+   "via": "Ladu"
+  },
+  {
+   "from": "s01",
+   "to": "s03",
+   "via": "Vahetused"
+  },
+  {
+   "from": "s01",
+   "to": "s04",
+   "via": "Tooted ja hinnad"
+  },
+  {
+   "from": "s01",
+   "to": "s05",
+   "via": "Töötajad"
+  },
+  {
+   "from": "s01",
+   "to": "s06",
+   "via": "Seadmed"
+  },
+  {
+   "from": "s01",
+   "to": "s07",
+   "via": "Köögid"
+  },
+  {
+   "from": "s01",
+   "to": "s08",
+   "via": "Kassa seaded"
+  },
+  {
+   "from": "s01",
+   "to": "s09",
+   "via": "Võrguühenduseta kirjed"
+  },
+  {
+   "from": "s02",
+   "to": "s10",
+   "via": "Laoseis"
+  },
+  {
+   "from": "s02",
+   "to": "s11",
+   "via": "Retseptid"
+  }
+ ]
+}

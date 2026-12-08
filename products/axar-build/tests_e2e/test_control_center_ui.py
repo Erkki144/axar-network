@@ -193,3 +193,20 @@ def test_wrong_token_is_refused(server, browser):
     page.fill("#token", "nope")
     page.click("#login-btn")
     expect(page.locator("#login-error")).to_contain_text("Vale tõend")
+
+
+def test_viewer_sees_scout_analyses_from_the_knowledge_store(server, browser):
+    """AXAR SCOUT results (docs/discovery/scout/index.json, committed) appear in the control center."""
+    import json
+    from axar_build.api import SCOUT_INDEX
+    idx = json.loads(SCOUT_INDEX.read_text(encoding="utf-8"))
+    targets = sorted({r["target"] for r in idx["runs"]})
+    _pw, b = browser
+    page = b.new_page(viewport={"width": 1280, "height": 900})
+    login(page, server, "dev-viewer")
+    expect(page.locator("#scout-list li.scout-run")).to_have_count(len(targets))
+    for t in targets:
+        expect(page.locator(f'#scout-list li[data-target="{t}"]')).to_contain_text("töövood")
+    expect(page.locator("#scout-compare li.scout-compare")).to_have_count(len(idx["comparisons"]))
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    page.locator("section.scout").screenshot(path=str(SHOTS / "scout-panel.png"))

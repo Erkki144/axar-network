@@ -75,6 +75,15 @@ on eraldi ja seal pole võrgutransporti; GitHubi agentide kulu piirab käivitust
    Relay kutsub Gemini REST API-t otse (CLI-d ei paigaldata). Kui kutse ebaõnnestub (vale võti, kvoot täis,
    mudelit pole), postitab relay lõime selgituse ja sildi `needs-owner` – vaikset punast töövoogu ei jää.
 
+## Brauser ja rakenduste analüüs (kõik agendid)
+
+- **Interaktiivselt**: Playwright MCP server, sama käivitaja kõigil (`node tools/playwright/mcp-launch.mjs`):
+  Claude `.mcp.json`, Gemini CLI `.gemini/settings.json`, Codex `.codex/config.toml`. Juhend ja tõendid: `tools/playwright/README.md`.
+- **Korduvalt ja võrreldavalt**: AXAR SCOUT (`products/axar-scout`, `python -m axar_scout …`) — tulemused lähevad
+  `docs/discovery/scout/`-i ja AXAR BUILD juhtpaneelile. GitHubi töövoogudes (`gemini.yml`, `claude.yml`) MCP-d pole;
+  seal on tõend CI töö `axar-scout` (Ubuntu + Windows).
+- Uue süsteemi analüüs ainult omaniku kinnitusega issue's (luba, keskkond); vt `products/axar-scout/AGENTS.md`.
+
 ## Mida see ei tee
 
 - Ei ühenda, ei avalda, ei tee makseid, ei kasuta tasulist API-t ilma omaniku eraldi loata.

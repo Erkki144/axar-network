@@ -22,6 +22,10 @@ Iga valdkonna fail kirjeldab sama asja kolmes osas:
 | [people-customers-settings.md](people-customers-settings.md) | kasutajad, õigused, logid, kliendid ja lojaalsus, kassa seaded, KDS, saaliplaan, e-post, litsentsid | P1-8, P2-6, P2-3 |
 | [till-and-integrations.md](till-and-integrations.md) | kassa aktiveerimine, sisselogimine, võrguühenduseta töö, vahetused, arve tegevused, raamatupidamine, e-arve, kullerid, e-pood, EDI, ooteekraan | P2-1, P1-3, P3 |
 
+## Automaatne kaardistus (AXAR SCOUT)
+Brauseriga mõõdetud ekraanide, töövoogude ja võimekuste kaardid ning automaatne võrdlus AXAR ONE-ga:
+[`scout/`](scout/README.md). Ainult lubatud demo- või testkeskkonnad; teiste süsteemide ekraanipilte avalikku hoidlasse ei panda.
+
 ## Kuidas turu süsteem andmeid hoiab (päringute aadresside põhjal)
 - Kontori API (`CC5OfficeAPI2`) on uus kiht **vanema kassasüsteemi andmebaasi** peal. Seadistuste rajad algavad vana toote nimega,
   näiteks `CC4000 && Modules && CCInventory`.

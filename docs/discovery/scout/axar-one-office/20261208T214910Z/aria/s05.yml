@@ -1,0 +1,22 @@
+- banner:
+  - text: ◈ AXAR ONE KONTOR
+  - navigation "Kontori alad":
+    - button "Kontor"
+    - button "Ladu"
+  - text: kontor · Demo kohvik
+  - button "Logi välja"
+- main:
+  - tablist:
+    - tab "Kooskõla"
+    - tab "Vahetused"
+    - tab "Tooted ja hinnad"
+    - tab "Töötajad" [selected]
+    - tab "Seadmed"
+    - tab "Köögid"
+    - tab "Kassa seaded"
+    - tab "Võrguühenduseta kirjed"
+  - text: Töötajad, PIN-id ja kassad
+  - paragraph: Kassas sisestab töötaja ainult oma PIN-i. Kassa tuleb seadmest; siin otsustad, millistes kassades ta tohib töötada. Muudatus jõustub avatud kassasessioonile kohe järgmisel tegevusel.
+  - group: Lisa töötaja
+  - list
+- text: Kontori sisselogimine õnnestus
