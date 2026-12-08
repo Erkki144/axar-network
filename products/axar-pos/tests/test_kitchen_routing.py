@@ -83,3 +83,16 @@ def test_only_the_office_sets_routes_and_a_kitchen_screen_reads_only_its_place(w
     assert peng_kds.get(f"/api/v1/kitchen/tickets?kitchen_id={gid}").status_code in (403, 404)
     assert [k["name"] for k in lion_kds.get("/api/v1/kitchen/kitchens").json()] == ["Grill"]
     assert peng_kds.get("/api/v1/kitchen/kitchens").json() == []
+
+
+def test_only_the_office_sets_timers_and_a_screen_reads_its_own_place(world):
+    adm = world.admin()
+    lion_till, lion_kds, _ = place(world, adm, "L1", "4829", "9164")
+    _, peng_kds, _ = place(world, adm, "L2", "5372", "6481")
+    l1 = world.ids[("t-a", "L1")]
+    body = {"location_id": l1, "warn_min": 4, "late_min": 9}
+    assert lion_till.c.put("/api/v1/admin/kitchen-timers", headers=lion_till.h, json=body).status_code == 403
+    assert lion_kds.c.put("/api/v1/admin/kitchen-timers", headers=lion_kds.h, json=body).status_code == 403
+    assert adm.c.put("/api/v1/admin/kitchen-timers", headers=adm.h, json=body).status_code == 200
+    assert lion_kds.get("/api/v1/kitchen/timers").json() == {"location_id": l1, "warn_min": 4, "late_min": 9}
+    assert peng_kds.get("/api/v1/kitchen/timers").json()["warn_min"] == 8           # the other place: default

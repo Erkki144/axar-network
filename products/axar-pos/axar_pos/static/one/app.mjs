@@ -1327,7 +1327,14 @@ function renderKitchen() {
   kitchens.setAttribute('aria-label', 'Köök'); kitchens.hidden = true;
   root.append(kitchens, filter, grid);
   renderTicketGrid();
+  loadTimers();
   loadKitchens().then(loadTickets);
+}
+
+// Owner 08.12: the office sets when a ticket turns yellow / red at this place.
+async function loadTimers() {
+  try { S.kdsTimers = (await api('/api/v1/kitchen/timers')).data; } catch { /* keep the defaults */ }
+  if (S.mode === 'kitchen') renderTicketGrid();
 }
 
 const KDS_KITCHEN_KEY = 'axar.kds.kitchen';
@@ -1380,13 +1387,17 @@ function renderTicketGrid() {
   for (const tk of [...open, ...ready]) {
     const done = tk.status === 'ready' || tk.status === 'served';
     const served = tk.status === 'served';
-    const card = el('article', `ticket${done ? ' done' : ''}${tk.express ? ' counter' : ''}${tk.void ? ' void' : ''}`); card.dataset.ticket = String(tk.ticket_no);
+    const started = tk.status === 'in_progress';
+    const card = el('article', `ticket${done ? ' done' : ''}${started ? ' started' : ''}${tk.express ? ' counter' : ''}${tk.void ? ' void' : ''}`); card.dataset.ticket = String(tk.ticket_no);
+    card.dataset.status = tk.status;
     const mins = Math.max(0, Math.floor((Date.now() - Date.parse(tk.created_at)) / 60000));
-    // Ticket timer colours like a kitchen display: yellow from 8 min, red from 15.
-    const age = el('small', `ticket-age${!done && mins >= 15 ? ' late' : !done && mins >= 8 ? ' warn' : ''}`, served ? 'VÄLJA ANTUD' : done ? 'VALMIS' : mins < 1 ? 'just nüüd' : `${mins} min`);
+    // Ticket timer colours like a kitchen display; the office sets the minutes (default 8 / 15).
+    const { warn_min: warnMin = 8, late_min: lateMin = 15 } = S.kdsTimers || {};
+    const age = el('small', `ticket-age${!done && mins >= lateMin ? ' late' : !done && mins >= warnMin ? ' warn' : ''}`, served ? 'VÄLJA ANTUD' : done ? 'VALMIS' : mins < 1 ? 'just nüüd' : `${mins} min`);
     const head = el('div', 'ticket-head');
     const name = el('strong');
     if (tk.void) name.append(el('span', 'ticket-kind void', 'TÜHISTUS'));   // stop making these
+    if (started) name.append(el('span', 'ticket-kind started', 'TÖÖS'));
     if (tk.express) { const k = el('span', 'ticket-kind', 'LETT'); name.append(k, `Tellimus #${tk.ticket_no}`); }
     else name.append(`${tk.table_name} · #${tk.ticket_no}`);
     head.append(name, age);
@@ -1416,7 +1427,24 @@ function renderTicketGrid() {
       } catch (e) { S.ticketsError = e.message; }
       renderTicketGrid();
     });
-    card.append(head, list, b);
+    card.append(head, list);
+    // Owner 08.12 ("töös"): the cook takes the ticket; the waiter and the pickup screen see it.
+    if (tk.status === 'new' && !tk.void && can('kitchen.update')) {
+      const go = el('button', 'secondary-btn ticket-start', 'Alusta'); go.type = 'button';
+      go.setAttribute('aria-label', `Alusta: pilet #${tk.ticket_no}`);
+      go.addEventListener('click', async () => {
+        go.disabled = true;
+        try {
+          const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/start`, { method: 'POST', // idempotent
+            ...(S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {}) });
+          S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
+          announce(`Pilet #${tk.ticket_no} töös`);
+        } catch (e) { S.ticketsError = e.message; }
+        renderTicketGrid();
+      });
+      card.append(go);
+    }
+    card.append(b);
     // Owner 08.12: "valmis" tapped by mistake – bring the ticket back (this kitchen's lines only).
     // Owner 08.12: a ready counter order handed to the customer leaves the pickup screen.
     if (done && !served && tk.express && can('kitchen.update')) {

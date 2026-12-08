@@ -75,7 +75,7 @@ def test_grill_screen_sees_and_finishes_only_its_lines(device, server):  # noqa:
     ticket = kitchen.locator(".ticket", has_text="Terrass 01")
     expect(ticket).to_contain_text("1 × Päevasupp", timeout=10_000)
     expect(ticket).not_to_contain_text("Latte")                      # the bar's line is not on the grill screen
-    ticket.locator("button").click()
+    ticket.locator(".ticket-ready").click()
     expect(ticket).to_contain_text("VALMIS")
     t = httpx.get(f"{server.base}/api/v1/kitchen/tickets", headers=HEADERS).json()[0]
     assert t["status"] == "in_progress" or t["status"] == "new"      # the bar has not finished the Latte
@@ -84,3 +84,42 @@ def test_grill_screen_sees_and_finishes_only_its_lines(device, server):  # noqa:
     kitchen.reload()
     kitchen.click('[data-mode="kitchen"]')
     expect(kitchen.locator('#kds-kitchens [data-kitchen="Grill"]')).to_have_attribute("aria-pressed", "true")
+
+
+def test_office_sets_the_kitchen_timer(office):  # noqa: F811
+    """Owner 08.12: yellow / red minutes per place, set in the office; a bad pair is refused."""
+    p, srv = office, office.srv
+    open_office(p)
+    p.click("#office-tab-kitchens")
+    place = p.locator(".kitchen-place").first
+    expect(place.locator(".timer-warn")).to_have_value("8")
+    expect(place.locator(".timer-late")).to_have_value("15")
+    place.locator(".timer-warn").fill("20")
+    place.locator(".timer-late").fill("10")
+    place.locator(".timer-save").click()
+    expect(place.locator(".kitchen-timers [role=status]")).to_contain_text("väiksem kui punane")
+    place.locator(".timer-warn").fill("6")
+    place.locator(".timer-save").click()
+    expect(p.locator(".kitchen-place").first).to_contain_text("kollane 6 min, punane 10 min")
+    expect(p.locator(".kitchen-place").first.locator(".timer-warn")).to_have_value("6")
+    assert httpx.get(f"{srv.base}/api/v1/kitchen/timers", headers=HEADERS).json()["warn_min"] == 6
+
+
+def test_cook_starts_a_ticket_and_the_waiter_sees_it_in_progress(device, server):  # noqa: F811
+    """Owner 08.12 ("töös"): new → TÖÖS → valmis on the kitchen screen."""
+    waiter, kitchen = device(), device()
+    kitchen.click('[data-mode="kitchen"]')
+    open_table(waiter, "Terrass 01")
+    add(waiter, "Päevasupp", 1)
+    waiter.click("#send-button")
+    expect(waiter.locator("#order-message")).to_contain_text("Köögipilet #1 saadetud")
+    ticket = kitchen.locator(".ticket", has_text="Terrass 01")
+    expect(ticket).to_have_attribute("data-status", "new", timeout=10_000)
+    ticket.locator(".ticket-start").click()
+    expect(ticket).to_have_attribute("data-status", "in_progress")
+    expect(ticket).to_contain_text("TÖÖS")
+    expect(ticket.locator(".ticket-start")).to_have_count(0)
+    assert httpx.get(f"{server.base}/api/v1/kitchen/tickets", headers=HEADERS).json()[0]["status"] == "in_progress"
+    ticket.locator(".ticket-ready").click()
+    expect(ticket).to_contain_text("VALMIS")
+    expect(ticket).not_to_contain_text("TÖÖS")

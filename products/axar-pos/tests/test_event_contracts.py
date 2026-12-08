@@ -49,6 +49,7 @@ def events(a, app):
         {"product_id": a.product_id("KOHV"), "quantity": 2}]}).json()
     k = a.post(f"/api/v1/orders/{o['id']}/kitchen", {"version": o["version"]},
                headers={"Idempotency-Key": "contract-kitchen-1"}).json()
+    assert a.post(f"/api/v1/kitchen/tickets/{k['ticket']['id']}/start").status_code == 200   # "töös"
     assert a.post(f"/api/v1/kitchen/tickets/{k['ticket']['id']}/ready").status_code == 200
     # owner 08.12: "valmis" by mistake -> recalled -> ready again (each a new aggregate version)
     assert a.post(f"/api/v1/kitchen/tickets/{k['ticket']['id']}/recall").status_code == 200
@@ -78,7 +79,7 @@ def events(a, app):
 
 ALL_TYPES = {"pos.sale.completed", "pos.refund.completed", "drawer.opened", "drawer.closed", "order.opened",
              "order.changed", "order.closed", "kitchen.ticket.created", "kitchen.ticket.ready",
-             "kitchen.ticket.recalled", "kitchen.ticket.served"}
+             "kitchen.ticket.recalled", "kitchen.ticket.served", "kitchen.ticket.started"}
 
 
 def test_every_outbox_event_matches_its_committed_schema(events):

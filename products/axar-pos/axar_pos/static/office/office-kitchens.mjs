@@ -13,7 +13,7 @@ export function createKitchensOffice({ call, el, stateBox, announce, button, fie
 
   async function load() {
     const [{ data: k }, { data: regs }] = await Promise.all([call('/api/v1/admin/kitchens'), call('/api/v1/admin/registers')]);
-    st.kitchens = k.kitchens; st.routes = k.routes; st.registers = regs;
+    st.kitchens = k.kitchens; st.routes = k.routes; st.timers = k.timers || []; st.registers = regs;
   }
 
   function places() {
@@ -44,7 +44,31 @@ export function createKitchensOffice({ call, el, stateBox, announce, button, fie
     if (!mine.length) list.append(el('li', 'muted', 'Köökide pole veel lisatud – kõik piletid näeb iga köögiekraan.'));
     box.append(list, addForm(p, body));
     if (mine.some((k) => k.active)) box.append(routeTable(p, mine.filter((k) => k.active), body));
+    box.append(timerForm(p, body));
     return box;
+  }
+
+  // Owner 08.12: when a ticket turns yellow / red on this place's kitchen screens.
+  function timerForm(p, body) {
+    const cur = st.timers.find((x) => x.location_id === p.id) || { warn_min: 8, late_min: 15 };
+    const wrap = el('div', 'kitchen-timers');
+    wrap.append(el('div', 'section-label', 'Köögiekraani taimer'));
+    const mk = (v, cls) => { const i = el('input'); i.type = 'number'; i.min = '1'; i.max = '240'; i.step = '1'; i.value = String(v); i.className = cls; i.inputMode = 'numeric'; return i; };
+    const warn = mk(cur.warn_min, 'timer-warn'); const late = mk(cur.late_min, 'timer-late');
+    const msg = el('div'); msg.setAttribute('role', 'status');
+    wrap.append(field('Kollane pärast (min)', warn), field('Punane pärast (min)', late),
+      button('Salvesta taimer', 'primary-btn timer-save', null, async () => {
+        const w = Number(warn.value); const l = Number(late.value);
+        if (!Number.isInteger(w) || !Number.isInteger(l) || w < 1 || l > 240 || w >= l) {
+          msg.replaceChildren(stateBox('error', 'Kollane peab olema vähemalt 1 minut ja väiksem kui punane (kuni 240).')); return;
+        }
+        try {
+          await call('/api/v1/admin/kitchen-timers', { method: 'PUT', body: { location_id: p.id, warn_min: w, late_min: l } });
+          announce('Taimer salvestatud'); await render(body);
+          document.querySelector(`.kitchen-place[data-location="${p.id}"] .timer-save`)?.after(stateBox('ok', `Taimer salvestatud: kollane ${w} min, punane ${l} min.`));
+        } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+      }), msg);
+    return wrap;
   }
 
   function kitchenRow(k, body) {

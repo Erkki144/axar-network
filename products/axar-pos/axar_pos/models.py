@@ -92,6 +92,9 @@ class Location(Base):
     name: Mapped[str] = mapped_column(String(200))
     # P1-1a: the outlet's price list. NULL = base prices only (catalog.price_for).
     price_list_id: Mapped[int | None] = mapped_column(ForeignKey("price_lists.id"), nullable=True)
+    # Owner 08.12: kitchen screen timer – yellow / red after this many minutes (office sets).
+    kds_warn_min: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
+    kds_late_min: Mapped[int] = mapped_column(Integer, default=15, server_default="15")
 
     __table_args__ = (UniqueConstraint("tenant_id", "code"),)
 
@@ -728,7 +731,7 @@ class KitchenTicket(Base):
     kind: Mapped[str] = mapped_column(String(8), default="table", server_default="table")
     ticket_no: Mapped[int] = mapped_column(Integer)
     table_name: Mapped[str] = mapped_column(String(100))
-    status: Mapped[str] = mapped_column(String(16), default="new")  # new|ready|served
+    status: Mapped[str] = mapped_column(String(16), default="new")  # new|in_progress|ready|served
     idempotency_key: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime]
     ready_at: Mapped[datetime | None] = mapped_column(nullable=True)
@@ -756,6 +759,7 @@ class KitchenTicketLine(Base):
     # NULL = not routed (every screen of the place shows it, as before).
     kitchen_id: Mapped[int | None] = mapped_column(ForeignKey("kitchens.id"), nullable=True)
     ready_at: Mapped[datetime | None] = mapped_column(nullable=True)   # this kitchen's part is done
+    started_at: Mapped[datetime | None] = mapped_column(nullable=True)  # "töös": the kitchen started it
 
 
 class Kitchen(Base):

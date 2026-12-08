@@ -302,3 +302,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .pickup-numbers .pickup-empty { color: #b0bdb8; }
 .ticket-served { margin-top: 8px; min-height: 48px; }
 @media (max-width: 700px) { .pickup-board { grid-template-columns: 1fr; } }
+/* Owner 08.12: "töös" – the kitchen has started this ticket */
+.ticket.started { border-left: 6px solid #2f6fb3; }
+.ticket-kind.started { background: #2f6fb3; color: #fff; }
+.ticket-start { margin-top: 8px; min-height: 48px; width: 100%; }
