@@ -782,6 +782,12 @@ class KitchenRoute(Base):
     route of their own). kitchen_id is always set: "no route" is the absence of a row."""
 
     __tablename__ = "kitchen_routes"
+    __table_args__ = (
+        Index("uq_kitchen_route_register", "tenant_id", "register_id", "station", unique=True,
+              sqlite_where=text("register_id IS NOT NULL"), postgresql_where=text("register_id IS NOT NULL")),
+        Index("uq_kitchen_route_default", "tenant_id", "location_id", "station", unique=True,
+              sqlite_where=text("register_id IS NULL"), postgresql_where=text("register_id IS NULL")),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)

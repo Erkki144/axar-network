@@ -59,14 +59,18 @@ def upgrade() -> None:
         sa.Column("kitchen_id", sa.Integer(), sa.ForeignKey("kitchens.id"), nullable=False),
     )
     op.create_index("ix_kitchen_routes_tenant_id", "kitchen_routes", ["tenant_id"])
+    # One route per till and station, and one place default per station (partial unique indexes,
+    # declared on the model as well so the schema has no drift).
     op.create_index("uq_kitchen_route_register", "kitchen_routes", ["tenant_id", "register_id", "station"],
-                    unique=True, postgresql_where=sa.text("register_id IS NOT NULL"))
+                    unique=True, postgresql_where=sa.text("register_id IS NOT NULL"),
+                    sqlite_where=sa.text("register_id IS NOT NULL"))
+    op.create_index("uq_kitchen_route_default", "kitchen_routes", ["tenant_id", "location_id", "station"],
+                    unique=True, postgresql_where=sa.text("register_id IS NULL"),
+                    sqlite_where=sa.text("register_id IS NULL"))
     with op.batch_alter_table("kitchen_ticket_lines") as b:
         b.add_column(sa.Column("kitchen_id", sa.Integer(), sa.ForeignKey("kitchens.id"), nullable=True))
         b.add_column(sa.Column("ready_at", sa.DateTime(timezone=True), nullable=True))
     if op.get_bind().dialect.name == "postgresql":
-        op.create_index("uq_kitchen_route_default", "kitchen_routes", ["tenant_id", "location_id", "station"],
-                        unique=True, postgresql_where=sa.text("register_id IS NULL"))
         _rls("kitchens", "SELECT, INSERT, UPDATE")
         _rls("kitchen_routes", "SELECT, INSERT, UPDATE, DELETE")
         op.execute("""DO $$ BEGIN
