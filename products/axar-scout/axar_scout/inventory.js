@@ -91,7 +91,14 @@
     .filter((h) => h.text);
   const landmarks = all("header,nav,main,aside,footer,[role=banner],[role=navigation],[role=main],[role=complementary],[role=search],form")
     .map((el) => `${el.getAttribute("role") || el.tagName.toLowerCase()}${el.getAttribute("aria-label") ? ":" + clean(el.getAttribute("aria-label")) : ""}`);
+  // Technical identity of the screen, read from what the application already has (never added for SCOUT):
+  // data-testid, the selected menu items / tabs (aria-current, aria-selected), labelled regions.
+  const testids = [...new Set(all("[data-testid]").map((e) => clean(e.getAttribute("data-testid"))))].slice(0, 40);
+  const regions = [...new Set(all("[aria-label]").filter((e) => /^(SECTION|ASIDE|NAV|MAIN|FORM|DIALOG)$/.test(e.tagName) ||
+    ["region", "dialog", "navigation", "complementary", "main", "form"].includes(e.getAttribute("role")))
+    .map((e) => clean(e.getAttribute("aria-label"))))].slice(0, 20);
   return { url: location.href, path: location.pathname + location.hash, title: clean(document.title),
+           testids, regions,
            headings, nav, buttons, links, fields, tables, dialogs, landmarks: [...new Set(landmarks)],
            forms: all("form").length };
 }

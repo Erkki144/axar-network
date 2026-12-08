@@ -1,11 +1,15 @@
 {
  "target": "demo-app",
- "run_id": "20261208T214838Z",
+ "run_id": "20261208T221922Z",
  "states": [
   {
    "url": "http://127.0.0.1:8765/demo-app.html",
    "path": "/demo-app.html",
    "title": "AXAR proovirakendus",
+   "testids": [],
+   "regions": [
+    "Peamenüü"
+   ],
    "headings": [
     {
      "level": 1,
@@ -68,6 +72,10 @@
    "url": "http://127.0.0.1:8765/demo-app.html",
    "path": "/demo-app.html",
    "title": "AXAR proovirakendus",
+   "testids": [],
+   "regions": [
+    "Peamenüü"
+   ],
    "headings": [
     {
      "level": 1,
@@ -154,6 +162,10 @@
    "url": "http://127.0.0.1:8765/demo-app.html",
    "path": "/demo-app.html",
    "title": "AXAR proovirakendus",
+   "testids": [],
+   "regions": [
+    "Peamenüü"
+   ],
    "headings": [
     {
      "level": 1,
