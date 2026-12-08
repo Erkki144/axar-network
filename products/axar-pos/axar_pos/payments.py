@@ -492,6 +492,9 @@ def _after_change(s: Session, tenant_id: str, order: Order, now: datetime, setti
         s.execute(update(CustomerInvoice).where(CustomerInvoice.order_id == order.id,
                                                 CustomerInvoice.sale_id.is_(None)).values(sale_id=sale.id)
                   .execution_options(synchronize_session=False))
+        if order.table.kind == "express":   # #68 P0: counter order -> kitchen ticket in the same transaction
+            from . import orders
+            orders.counter_ticket_in_tx(s, tenant_id, sale.id, now)
     new_status = ("paid" if order.sale_id and st.pending_transfer == 0 else
                   "invoiced" if order.sale_id else
                   "partially_paid" if st.captured or st.pending_transfer or st.reserved else "open")

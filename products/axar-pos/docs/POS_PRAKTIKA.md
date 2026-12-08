@@ -149,7 +149,23 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
   midagi ja kassa palub uuesti proovida.
 - **Veel tegemata:** üksikute toodete tõstmine teisele arvele (jagamine toodete kaupa).
 
-## 5. Nupustruktuur – põhimõtted, mida järgime
+### 4.4 Letimakse → köök on üks tehing (07.12, #68 P0, PR pos-counter-kitchen-atomic)
+
+- Kiirmüügis (letis) tekib köögi- või baaripilet **serveris samas tehingus kui müük**. Kui makse on
+  kinnitatud, on pilet ja tellimuse number juba olemas. Kui kassa brauser suletakse kohe pärast
+  makset, ei kao tellimus köögist.
+- **Pileti saavad ainult märkega tooted.** Kontoris tootekaardil on valik „Valmistuskoht“: köök,
+  baar või puudub. Märkega „puudub“ toode (pudelivesi, raamat) piletile ei lähe. Kui müügis pole
+  ühtegi märkega toodet, piletit ei tehta.
+- Pileti ridadel on koguse kõrval ka rea märkused (näiteks „kaasa“, „ilma sibulata“).
+- Iga müügi kohta on täpselt üks pilet. Makse kordus sama võtmega ega kassa päring pärast makset
+  teist piletit ei tee. Kassa küsib pärast makset pileti numbri (`POST /sales/{id}/kitchen`) ja
+  server tagastab olemasoleva.
+- Lauaarve maksmine uut piletit ei tee, sest selle tooted läksid kööki avatud arvelt.
+- **Ei ole veel kaetud:** võrguühenduseta tehtud ja hiljem sünkroniseeritud müük ei tee hilinenud
+  piletit. Köök ei ole võrguühenduseta ajal piletit näinud ja hilinenud pilet võiks põhjustada
+  topelttegemise. See otsus on omaniku teha.
+ Nupustruktuur – põhimõtted, mida järgime
 
 1. **Üks peamine järgmine samm on alati kõige suurem nupp.** Ostukorvis on need Sularaha ja Kaart,
    makseekraanil kinnitusnupp koos summa ja tegevusega.

@@ -66,8 +66,8 @@ def test_a_counter_note_reaches_the_counter_ticket_and_never_changes_the_price(a
     assert noted["total_cents"] == plain["total_cents"]
     r = a.post("/api/v1/sales/cash", body, headers={"Idempotency-Key": str(uuid.uuid4())})
     assert r.status_code == 201, r.text
-    t = a.post(f"/api/v1/sales/{r.json()['id']}/kitchen")
-    assert t.status_code == 201, t.text
+    t = a.post(f"/api/v1/sales/{r.json()['id']}/kitchen")      # #68: written with the sale, replayed here
+    assert t.status_code == 200, t.text
     assert t.json()["ticket"]["lines"][0]["note"] == "kaasa"
 
 

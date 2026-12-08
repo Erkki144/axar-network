@@ -24,6 +24,17 @@ class ProcessDied(BaseException):
     pass
 
 
+
+@pytest.fixture(autouse=True)
+def _coffee_is_sold_at_the_counter(app):
+    """These tests count outbox events per sale. Since #68 a sale of an item a station makes
+    also writes its kitchen ticket (one more event), so here coffee (and B's item) are counter items."""
+    from sqlalchemy import update as _upd
+    from axar_pos.models import Product
+    with app.state.session_factory() as s:
+        s.execute(_upd(Product).where(Product.sku.in_(("KOHV", "B-SECRET"))).values(prep_station=None))
+        s.commit()
+
 def exports(app, tenant="t-a"):
     with app.state.session_factory() as s:
         return [(r.event_type, r.recorded_seq) for r in s.scalars(

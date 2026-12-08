@@ -957,6 +957,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         idempotency_key: Annotated[str, Header(min_length=8, max_length=128)],
     ):
         till_register(who, body.register_id)
+        sess_now = settings.clock()
         sale, replayed = services.create_cash_sale(
             s,
             tenant_id=who.tenant_id,
@@ -966,10 +967,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note) for ln in body.lines],
             tendered_cents=body.tendered_cents,
             settings=settings,
-            now=settings.clock(),
+            now=sess_now,
             actor_device_id=who.device_id,
             actor_session_id=who.session_id,
             refuse_sold_out=True,
+            # #68 P0: the counter ticket is written in the sale's own transaction
+            before_commit=lambda sess, sale: orders.counter_ticket_in_tx(sess, who.tenant_id, sale.id, sess_now),
         )
         return JSONResponse(
             status_code=200 if replayed else 201,
@@ -1340,8 +1343,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/kitchen/tickets")
     def kitchen_tickets(who: KitchenReader, s: Db):
-        return [ticket_out(t) for t in orders.list_tickets(s, who.tenant_id)
-                if who.location_id is None or t.location_id == who.location_id]
+        return [ticket_out(t) for t in orders.list_tickets(s, who.tenant_id, who.location_id)]
 
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/ready")
     def kitchen_ready(ticket_id: str, who: KitchenUser, s: Db):
