@@ -311,3 +311,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .variant-option { display: flex; justify-content: space-between; align-items: center; min-height: 56px; padding: 0 16px; font-size: 18px; border-radius: 10px; border: 1px solid #c9d2dc; background: #fff; }
 .variant-option:disabled { opacity: .5; }
 .variant-price { font-weight: 700; }
+/* Courses (owner 08.12): "Kohe" / "Käik 2" chip on a bill line, "Saada käik N" and the K2 tag on the KDS. */
+.course-btn { min-height: 48px; padding: 0 12px; border: 1px dashed #9fb4c9; background: #f3f7fb; border-radius: 10px; font-size: 11px; font-weight: 800; color: #2d4a66; }
+.course-btn.has-course { border-style: solid; background: #e1ecf7; }
+.course-btn:disabled { opacity: .55; }
+.fire-btn { background: #e9f1fb; border-color: #9fb4c9; color: #22476b; }
+.station-tag.course-tag { background: #e1ecf7; color: #22476b; }

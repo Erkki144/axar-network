@@ -88,7 +88,7 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 | # | Võimekus | Miks oluline | Kuidas tehakse (tavapraktika) |
 |---|---|---|---|
 | 1 | **Modifikaatorid ja märkused** (variandid tehtud, vt 4.10; märkus 07.12) („ilma sibulata“, „kaerapiim +0,50“, küpsusaste) | ilma nendeta helistab ettekandja kööki või kirjutab paberile | toote juures on modifikaatorite grupid. Kohustuslikud (*forced*: vali 1) avanevad kohe toote lisamisel, valikulised (*optional*) on nupu taga. Hind võib muutuda. Rida läheb piletile koos modifikaatoritega |
-| 2 | **Käigud: hoia / saada** (*course, hold & fire*) | eelroog ja pearoog ei tohi tulla korraga | real on käigu number. „Saada“ saadab 1. käigu, teised jäävad ootele („HOIA“). Ettekandja vajutab „Fire käik 2“ |
+| 2 | **Käigud: hoia / saada** (*course, hold & fire*) (tehtud 08.12, vt 4.11) | eelroog ja pearoog ei tohi tulla korraga | real on käigu number. „Saada“ saadab 1. käigu, teised jäävad ootele („HOIA“). Ettekandja vajutab „Fire käik 2“ |
 | 3 | **Istekohad ja arve jagamine toodete järgi** (jagamine teise lauda tehtud, vt 4.6) | seltskond maksab „igaüks oma“ | rida saab istekoha numbri. „Jaga arve“ teeb istekohtade kaupa eraldi arved või lohistab tooteid arvete vahel |
 | 4 | **Tühistus vs kompensatsioon põhjusega** (tühistus tehtud, vt 4.1) (*void* enne kööki, *comp* pärast) | kao- ja pettusekontroll | void saadetud real nõuab juhataja PIN-i ja põhjust, köök saab „TÜHISTATUD“ pileti. Comp jätab rea alles 0-hinnaga ja läheb aruandesse eraldi |
 | 5 | **Laua üleviimine / arvete ühendamine** (tehtud, vt 4.3) | laudu vahetatakse pidevalt | „Tõsta“ viib kogu arve või read teise lauda, „Ühenda“ liidab kaks arvet |
@@ -279,6 +279,32 @@ tšeki ja kontrollide (R11, R14) loogika jääb samaks: üks rida ühe toote koh
   - kassa režiimis „Märgi otsas“ avab põhitoote nupp sama akna ja puudutus märgib selle
     variandi otsas või jälle müüki.
 - Migratsioon 0026 lisab väljad `products.variant_of_id` ja `variant_label`.
+
+### 4.11 Käigud – hoia / saada (08.12, PR pos-courses)
+
+Ettekandja võtab kogu tellimuse korraga. Supp läheb kööki kohe, pearoog ootab, kuni ta selle
+välja kutsub.
+
+- **Kassa, lauaarve:** iga köögi- või baaritoote real on nupp **„▶ Kohe“**. Puudutus muudab
+  selle nupuks „⏸ Käik 2“, järgmine „⏸ Käik 3“ ja siis jälle „Kohe“. Ootel real on kirjas
+  „ootab käiku 2“.
+- **„Saada kööki“** saadab ainult kohe-tooted. Kui ootel on käik, ilmub nupp
+  **„Saada käik 2 (n) ↗“**, mis kutsub välja selle käigu ja saadab selle kööki. Pärast seda
+  lähevad selle käigu juurde lisatud tooted kohe. Käigu 3 väljakutsumine saadab kaasa ka
+  unustatud käigu 2.
+- **Köögiekraanil** on ootel käigu real silt **K2** / **K3**.
+- **Maksmine:** enne makset lähevad kööki ka ootel käigud, sest makstud arvet enam saata ei saa.
+- **Lukk:** kui rida on kööki saadetud, ei saa selle käiku muuta (`409 course_locked`). Ootel
+  rida võib vabalt tagasi „Kohe“ peale panna.
+- **Tühja käigu väljakutse** (`409 nothing_to_send`) ja vigane käik (`422`) ei muuda midagi:
+  versioon ei kasva ja piletit ei teki.
+- **Jagamine** viib rea koos käiguga uuele arvele, kus see jääb ootele. **Ühendamisel** jääb
+  arvele kahest kaugem väljakutsutud käik. Sama toode eri käikudes keelatakse ära (`409`).
+- **API:** `OrderLineIn.course` (1–4 või `null`), `POST /orders/{id}/kitchen {version, course}`
+  (2–4). Arve vastuses on väljad `fired_course` ja iga rea `course` ning `held`; köögipileti
+  real on `course`.
+- Migratsioon 0027 lisab väljad `orders.fired_course` (vaikimisi 1), `order_lines.course` ja
+  `kitchen_ticket_lines.course`. Uusi õigusi vaja ei ole.
 
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 
