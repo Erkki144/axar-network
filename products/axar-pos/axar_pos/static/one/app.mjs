@@ -113,7 +113,7 @@ const S = {
   orderBusy: false, orderQueue: Promise.resolve(), orderGen: 0, orderMsg: { text: '', cls: '' },
   bill: null, // table bill payment dialog (C3)
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
-  tickets: [], ticketsError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
+  tickets: [], kitchens: [], kdsKitchen: null, ticketsError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
   walkin: {},                 // registerId -> {productId: qty}, memory only
   walkinPrice: {},            // registerId -> {productId: typed cents}, open-price products only
   walkinNote: {},             // registerId -> {productId: kitchen note} ("ilma sibulata")
@@ -1277,13 +1277,47 @@ function renderKitchen() {
     filter.append(fb);
   }
   const grid = el('div', 'kds-grid'); grid.id = 'kds-grid';
-  root.append(filter, grid);
+  // Owner 08.12: kitchens set up in the office ("Grill", "Baar" …). This screen picks which
+  // kitchen it is and then shows and finishes only that kitchen's lines.
+  const kitchens = el('div', 'kds-filter kds-kitchens'); kitchens.id = 'kds-kitchens'; kitchens.setAttribute('role', 'group');
+  kitchens.setAttribute('aria-label', 'Köök'); kitchens.hidden = true;
+  root.append(kitchens, filter, grid);
   renderTicketGrid();
-  loadTickets();
+  loadKitchens().then(loadTickets);
+}
+
+const KDS_KITCHEN_KEY = 'axar.kds.kitchen';
+async function loadKitchens() {
+  try { S.kitchens = (await api('/api/v1/kitchen/kitchens')).data; } catch { S.kitchens = []; }
+  let saved = null;
+  try { saved = Number(localStorage.getItem(KDS_KITCHEN_KEY)) || null; } catch { /* private mode */ }
+  S.kdsKitchen = S.kitchens.some((k) => k.id === saved) ? saved : null;
+  renderKitchenPicker();
+}
+
+function renderKitchenPicker() {
+  const box = $('kds-kitchens');
+  if (!box) return;
+  box.replaceChildren();
+  box.hidden = !S.kitchens?.length;
+  const filter = $('kds-filter'); if (filter) filter.hidden = Boolean(S.kdsKitchen);
+  if (box.hidden) return;
+  for (const k of [{ id: null, name: 'Kõik köögid' }, ...S.kitchens]) {
+    const on = S.kdsKitchen === k.id;
+    const b = el('button', on ? 'active' : '', k.printer_name ? `${k.name} · 🖨 ${k.printer_name}` : k.name); b.type = 'button';
+    b.dataset.kitchen = k.id === null ? 'all' : k.name; b.setAttribute('aria-pressed', String(on));
+    b.addEventListener('click', () => {
+      S.kdsKitchen = k.id;
+      try { if (k.id) localStorage.setItem(KDS_KITCHEN_KEY, String(k.id)); else localStorage.removeItem(KDS_KITCHEN_KEY); } catch { /* ok */ }
+      renderKitchenPicker(); loadTickets();
+    });
+    box.append(b);
+  }
 }
 
 async function loadTickets() {
-  try { S.tickets = (await api('/api/v1/kitchen/tickets')).data; S.ticketsError = ''; } catch (e) { S.ticketsError = e.message; }
+  const q = S.kdsKitchen ? `?kitchen_id=${S.kdsKitchen}` : '';
+  try { S.tickets = (await api(`/api/v1/kitchen/tickets${q}`)).data; S.ticketsError = ''; } catch (e) { S.ticketsError = e.message; }
   if (S.mode === 'kitchen') renderTicketGrid();
 }
 
@@ -1293,7 +1327,7 @@ function renderTicketGrid() {
   grid.replaceChildren();
   if (S.ticketsError) grid.append(stateBox('error', `Pileteid ei saanud serverist laadida: ${S.ticketsError}`));
   // Open tickets oldest first (cook in order), then the most recent ready ones.
-  const st = S.kdsStation || 'all';
+  const st = S.kdsKitchen ? 'all' : S.kdsStation || 'all';   // a chosen kitchen already filters on the server
   const mine = (tk) => st === 'all' || tk.lines.some((l) => (l.station || 'kitchen') === st);
   const open = S.tickets.filter((x) => x.status !== 'ready' && mine(x)).sort((a, b) => a.ticket_no - b.ticket_no);
   const ready = S.tickets.filter((x) => x.status === 'ready' && mine(x)).slice(0, 12);
@@ -1314,7 +1348,9 @@ function renderTicketGrid() {
     for (const it of tk.lines) {
       if (st !== 'all' && (it.station || 'kitchen') !== st) continue;
       const li = el('li', tk.void ? 'voided' : null, `${it.quantity} × ${it.name}`);
-      if (it.station) li.append(el('span', `station-tag ${it.station}`, it.station === 'bar' ? 'BAAR' : 'KÖÖK'));
+      if (it.kitchen && !S.kdsKitchen) li.append(el('span', 'station-tag kitchen-tag', it.kitchen.toUpperCase()));
+      else if (it.station && !S.kdsKitchen) li.append(el('span', `station-tag ${it.station}`, it.station === 'bar' ? 'BAAR' : 'KÖÖK'));
+      if (it.ready && !done) li.classList.add('line-done');
       if (it.note) li.append(el('div', 'ticket-note', `↳ ${it.note}`));
       list.append(li);
     }
@@ -1327,7 +1363,8 @@ function renderTicketGrid() {
     b.addEventListener('click', async () => {
       b.disabled = true;
       try {
-        const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/ready`, { method: 'POST' }); // idempotent
+        const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/ready`, { method: 'POST', // idempotent
+          ...(S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {}) });
         S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
         announce(`Pilet #${tk.ticket_no} valmis`);
       } catch (e) { S.ticketsError = e.message; }

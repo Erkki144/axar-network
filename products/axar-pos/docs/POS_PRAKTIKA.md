@@ -165,7 +165,27 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 - **Ei ole veel kaetud:** võrguühenduseta tehtud ja hiljem sünkroniseeritud müük ei tee hilinenud
   piletit. Köök ei ole võrguühenduseta ajal piletit näinud ja hilinenud pilet võiks põhjustada
   topelttegemise. See otsus on omaniku teha.
- Nupustruktuur – põhimõtted, mida järgime
+
+### 4.5 Kontorist hallatavad köögid, printerid ja marsruudid (08.12, PR pos-kitchen-routing)
+
+- Kontoris on vahekaart **„Köögid“**. Seal lisab juhataja iga müügikoha köögid ja baarid (nt
+  Grill, Jäätis, Baar) koos printeri nimega. Köögi saab ümber nimetada ja välja lülitada.
+- Sama vahekaardi tabel ütleb **millisest kassast millisesse kööki** lähevad köögitooted ja
+  baaritooted. Rida „Vaikimisi“ kehtib lauaarvetele ja kassadele, millel oma rida pole.
+- Klient saab ikka **ühe tellimuse numbri**. Tellimuse read jagunevad köökide vahel: iga köögi-
+  ekraan valib, mis köök ta on, ning näeb ja märgib valmis ainult oma read. Baar ei saa grilli
+  rida valmis märkida; tellimus on valmis alles siis, kui kõik read on valmis.
+- Kui reale marsruuti pole (köök lülitati välja või marsruuti pole määratud), näevad seda rida
+  **kõik selle koha köögiekraanid**. Midagi ei kao.
+- Teise müügikoha köögiekraan teise koha piletit ei näe. Marsruutide muutmine mõjutab ainult
+  uusi tellimusi; juba tehtud piletid jäävad sinna, kuhu nad läksid. Tühistus läheb samasse
+  kööki, kuhu algne rida läks (ka ühendatud arvelt tulnud rida).
+- Muudatused teeb ainult kontor (juhataja), kassa ei saa marsruute muuta. Iga muudatus on
+  tegevuste logis.
+- **Ei ole veel kaetud:** füüsiline printimine. Printeri nimi on köögi juures kirjas ja näha
+  piletiridadel ning köögiekraanil; printeri riistvara ja ühendusviis on omaniku otsus.
+
+## 5. Nupustruktuur – põhimõtted, mida järgime
 
 1. **Üks peamine järgmine samm on alati kõige suurem nupp.** Ostukorvis on need Sularaha ja Kaart,
    makseekraanil kinnitusnupp koos summa ja tegevusega.

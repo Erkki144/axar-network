@@ -128,6 +128,9 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/admin/staff/${s.id}/deactivate`",
         # Z report: closes a business day (office, freezes figures; moves no money)
         "'/api/v1/admin/day-closures'",
+        # 08.12 kitchens + till->kitchen routes (office only; no money moves)
+        "'/api/v1/admin/kitchens'", "`/api/v1/admin/kitchens/${k.id}`", "`/api/v1/admin/kitchens/${k.id}`",
+        "'/api/v1/admin/kitchen-routes'",
     ]), paths
     assert src.count("method: 'POST'") + src.count("method: 'PUT'") == len(writes)
     for money in ("/api/v1/sales/cash'", "/pay-cash`", "/refunds`", "/payments`"):
