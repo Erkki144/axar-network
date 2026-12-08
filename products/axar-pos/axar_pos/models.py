@@ -681,6 +681,8 @@ class Order(Base):
     updated_at: Mapped[datetime]
     sale_id: Mapped[str | None] = mapped_column(ForeignKey("sales.id"), nullable=True, unique=True)
     merged_into: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True)
+    # Owner 08.12 (käigud): the highest course already called to the kitchen.
+    fired_course: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
     lines: Mapped[list["OrderLine"]] = relationship(
         back_populates="order", order_by="OrderLine.id", lazy="selectin"
@@ -716,6 +718,7 @@ class OrderLine(Base):
     discount_text: Mapped[str | None] = mapped_column(String(140), nullable=True)
     discount_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     discount_approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    course: Mapped[int | None] = mapped_column(Integer, nullable=True)   # 1–4; NULL = at once
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
@@ -765,6 +768,7 @@ class KitchenTicketLine(Base):
     kitchen_id: Mapped[int | None] = mapped_column(ForeignKey("kitchens.id"), nullable=True)
     ready_at: Mapped[datetime | None] = mapped_column(nullable=True)   # this kitchen's part is done
     started_at: Mapped[datetime | None] = mapped_column(nullable=True)  # "töös": the kitchen started it
+    course: Mapped[int | None] = mapped_column(Integer, nullable=True)      # "K2" on the kitchen screen
 
 
 class Kitchen(Base):

@@ -176,6 +176,24 @@ function currentNotes() {
   }
   return (S.walkinNote[S.registerId] ||= {});
 }
+/** Course of a table bill line (owner 08.12): null = straight away, 2–4 = held until called. */
+function currentCourses() {
+  const out = {};
+  if (S.mode === 'tables') for (const ln of S.order?.lines || []) if (ln.course) out[ln.product_id] = ln.course;
+  return out;
+}
+const lineOf = (pid) => (S.mode === 'tables' ? S.order?.lines.find((l) => l.product_id === pid) : null);
+/** Held: a later course the waiter has not called yet ("Saada käik N"). */
+const isHeld = (pid) => Boolean(lineOf(pid)?.held);
+/** The next course waiting on this bill and how many items it holds. */
+function nextHeldCourse(lines) {
+  const held = lines.filter((x) => x.product.prep_station && isHeld(x.product.id) && x.quantity > sentQuantity(x.product.id));
+  if (!held.length) return null;
+  const course = Math.min(...held.map((x) => lineOf(x.product.id).course));
+  const n = held.filter((x) => lineOf(x.product.id).course === course).reduce((m, x) => m + x.quantity - sentQuantity(x.product.id), 0);
+  return { course, n, last: Math.max(...held.map((x) => lineOf(x.product.id).course)) };
+}
+const COURSE_CYCLE = { null: 2, 2: 3, 3: null, 4: null };
 const withPrice = (pid, qty, prices, notes = {}) => ({
   product_id: pid, quantity: qty,
   ...(prices[pid] != null ? { unit_price_cents: prices[pid] } : {}),
@@ -887,6 +905,20 @@ function renderBasket() {
       nb.addEventListener('click', () => openNoteDialog(p));
       acts.append(nb);
     }
+    if (tableMode && S.order && p.prep_station) {   // owner 08.12: courses – hold the main, call it later
+      const course = lineOf(p.id)?.course ?? null;
+      const cb = el('button', `course-btn${course ? ' has-course' : ''}`, course ? `⏸ Käik ${course}` : '▶ Kohe'); cb.type = 'button';
+      cb.dataset.course = String(p.id);
+      cb.setAttribute('aria-label', `Käik: ${p.name} – ${course ? `käik ${course}` : 'kohe'}; puuduta, et muuta`);
+      cb.disabled = S.orderBusy || sent > 0;
+      if (sent > 0) cb.title = 'Köök on selle juba saanud – käiku ei saa muuta';
+      cb.addEventListener('click', () => mutateOrder((c, pr, n, co) => {
+        const next = COURSE_CYCLE[co[p.id] ?? null];
+        if (next) co[p.id] = next; else delete co[p.id];
+        return true;
+      }, `${p.name}: ${COURSE_CYCLE[course] ? `käik ${COURSE_CYCLE[course]} (ootab)` : 'kohe kööki'}`));
+      acts.append(cb);
+    }
     const disc = lineDiscount(p.id);
     if (tableMode && S.order) {   // owner 07.12: % off this line with a reason
       const db = el('button', `discount-btn${disc ? ' has-discount' : ''}`, disc ? `−${disc.discount_pct} %` : '% Soodustus'); db.type = 'button';
@@ -909,7 +941,8 @@ function renderBasket() {
     body.append(el('div', 'cart-name', p.name));
     if (note) body.append(el('div', 'cart-note', `↳ ${note}`));
     if (disc) body.append(el('div', 'cart-discount', `Soodustus −${disc.discount_pct} % · ${discountLabel(disc)}`));
-    body.append(el('div', 'cart-detail', `${detail}${tableMode && sent ? ` · köögis ${sent}` : ''}${p.sold_out ? ' · OTSAS' : ''}`), ctr);
+    const waits = tableMode && isHeld(p.id) && quantity > sent ? ` · ootab käiku ${lineOf(p.id).course}` : '';
+    body.append(el('div', 'cart-detail', `${detail}${tableMode && sent ? ` · köögis ${sent}` : ''}${waits}${p.sold_out ? ' · OTSAS' : ''}`), ctr);
     if (acts.childElementCount) body.append(acts);
     // Line gross from the server quote when available (price × qty is display only).
     const ql = S.quote && S.quoteSig === cartSig(lines) ? S.quote.lines.find((l) => l.product_id === p.id && l.quantity === quantity) : null;
@@ -924,11 +957,19 @@ function renderBasket() {
     const unsent = unsentStationLines(lines);
     const any = lines.some((x) => x.product.prep_station);
     const retry = S.kitchenPending && S.kitchenPending.orderId === S.order?.id;
+    const next = nextHeldCourse(lines);
     $('send-button').disabled = !S.order || S.orderBusy || !unsent.length;
     $('send-button').textContent = !lines.length ? 'Saada kööki ↗'
-      : unsent.length ? `${retry ? 'Proovi uuesti: saada' : 'Saada'} ${stationWord(unsent)} (${unsent.reduce((n, x) => n + x.quantity - sentQuantity(x.product.id), 0)}) ↗`
-        : any ? 'Kõik tooted kööki saadetud ✓' : 'Pole köögi ega baari tooteid';
-  }
+      : unsent.length ? `${retry && !S.kitchenPending.course ? 'Proovi uuesti: saada' : 'Saada'} ${stationWord(unsent)} (${unsent.reduce((n, x) => n + x.quantity - sentQuantity(x.product.id), 0)}) ↗`
+        : next ? 'Kohe-tooted saadetud ✓' : any ? 'Kõik tooted kööki saadetud ✓' : 'Pole köögi ega baari tooteid';
+    const fb = $('fire-course-button');
+    fb.hidden = !next;
+    if (next) {
+      fb.disabled = S.orderBusy;
+      fb.textContent = `${retry && S.kitchenPending.course === next.course ? 'Proovi uuesti: saada' : 'Saada'} käik ${next.course} (${next.n}) ↗`;
+      fb.dataset.course = String(next.course);
+    }
+  } else $('fire-course-button').hidden = true;
   const hint = $('kitchen-hint');
   const counterStation = !tableMode && lines.filter((x) => x.product.prep_station);
   hint.hidden = !(counterStation && counterStation.length);
@@ -938,7 +979,7 @@ function renderBasket() {
 
 /** Lines with items a station still has to make (quantity beyond what was sent). */
 function unsentStationLines(lines) {
-  return lines.filter((x) => x.product.prep_station && x.quantity > sentQuantity(x.product.id));
+  return lines.filter((x) => x.product.prep_station && x.quantity > sentQuantity(x.product.id) && !isHeld(x.product.id));
 }
 
 /** "kööki", "baari" or "kööki ja baari" (suffix 'le' → "köögile", "baarile", "köögile ja baarile"). */
@@ -1297,8 +1338,10 @@ function mutateOrder(apply, okMsg = '') {
     const cart = currentCart();
     const prices = currentPrices();
     const notes = currentNotes();
-    if (!apply(cart, prices, notes)) { refreshTableView(); return; }
-    const lines = Object.entries(cart).filter(([, q]) => q > 0).map(([pid, q]) => withPrice(Number(pid), q, prices, notes));
+    const courses = currentCourses();
+    if (!apply(cart, prices, notes, courses)) { refreshTableView(); return; }
+    const lines = Object.entries(cart).filter(([, q]) => q > 0).map(([pid, q]) => ({
+      ...withPrice(Number(pid), q, prices, notes), ...(courses[pid] ? { course: courses[pid] } : {}) }));
     const order = S.order;
     S.orderBusy = true; renderBasket();
     try {
@@ -1429,6 +1472,7 @@ function renderTicketGrid() {
       const li = el('li', tk.void ? 'voided' : null, `${it.quantity} × ${it.name}`);
       if (it.kitchen && !S.kdsKitchen) li.append(el('span', 'station-tag kitchen-tag', it.kitchen.toUpperCase()));
       else if (it.station && !S.kdsKitchen) li.append(el('span', `station-tag ${it.station}`, it.station === 'bar' ? 'BAAR' : 'KÖÖK'));
+      if (it.course) li.append(el('span', 'station-tag course-tag', `K${it.course}`));
       if (it.ready && !done) li.classList.add('line-done');
       if (it.note) li.append(el('div', 'ticket-note', `↳ ${it.note}`));
       list.append(li);
@@ -2092,10 +2136,12 @@ const roundCash5 = (c) => Math.floor((2 * c + 5) / 10) * 5; // == server round_c
  * payment does not open – the cashier sees why and retries.
  */
 async function withKitchenFirst(open) {
-  if (S.mode === 'tables' && S.order?.status === 'open' && unsentStationLines(cartLines()).length) {
-    sendToKitchen();
+  const waiting = () => unsentStationLines(cartLines()).length || nextHeldCourse(cartLines());
+  if (S.mode === 'tables' && S.order?.status === 'open' && waiting()) {
+    const held = nextHeldCourse(cartLines());
+    sendToKitchen(held ? held.last : null);   // calling the last course sends every earlier one with it
     await S.orderQueue;
-    if (unsentStationLines(cartLines()).length) return;
+    if (waiting()) return;
   }
   // A kitchen send (here or from another device, seen via the live stream) bumps
   // the order version, so the quote must match it before payment opens.
@@ -2604,29 +2650,31 @@ function openReceiptCopy(sale) {
 
 /** Idempotent per key: a retry after a lost answer re-sends the SAME key, so
  * the kitchen never gets the same ticket twice. */
-function sendToKitchen() {
+function sendToKitchen(course = null) {
+  if (typeof course !== 'number') course = null;   // the click handler passes an event
   if (S.mode !== 'tables' || !S.order) return;
   const gen = S.orderGen;
   S.orderQueue = S.orderQueue.then(async () => {
     const o = S.order;
     if (gen !== S.orderGen || !o || paymentLocked()) return;
-    if (!S.kitchenPending || S.kitchenPending.orderId !== o.id || S.kitchenPending.version !== o.version) {
-      S.kitchenPending = { orderId: o.id, version: o.version, key: newKey() };
+    const kpOld = S.kitchenPending;
+    if (!kpOld || kpOld.orderId !== o.id || kpOld.version !== o.version || kpOld.course !== course) {
+      S.kitchenPending = { orderId: o.id, version: o.version, course, key: newKey() };
     }
     const kp = S.kitchenPending;
     S.orderBusy = true; renderBasket();
     try {
-      const { data } = await api(`/api/v1/orders/${o.id}/kitchen`, { method: 'POST', body: { version: kp.version }, headers: { 'Idempotency-Key': kp.key } });
+      const { data } = await api(`/api/v1/orders/${o.id}/kitchen`, { method: 'POST', body: { version: kp.version, ...(kp.course ? { course: kp.course } : {}) }, headers: { 'Idempotency-Key': kp.key } });
       S.kitchenPending = null;
       if (S.order?.id === data.order.id) S.order = data.order;
       S.orderBusy = false;
-      setOrderMessage(`Köögipilet #${data.ticket.ticket_no} saadetud; arve jäi avatuks.`, 'ok');
+      setOrderMessage(`${kp.course ? `Käik ${kp.course}: k` : 'K'}öögipilet #${data.ticket.ticket_no} saadetud; arve jäi avatuks.`, 'ok');
     } catch (e) {
       S.orderBusy = false;
       if (e instanceof ApiError && ['order_changed', 'nothing_to_send', 'order_not_open'].includes(e.code)) {
         S.kitchenPending = null; S.orderGen++;
         await reloadOrder();
-        if (e.code !== 'order_not_open') setOrderMessage(e.code === 'nothing_to_send' ? 'Kõik tooted on juba kööki saadetud.' : 'Arvet muudeti teises seadmes – kontrolli arvet ja saada uuesti.', 'error');
+        if (e.code !== 'order_not_open') setOrderMessage(e.code === 'nothing_to_send' ? (course ? `Käigus ${course} pole enam midagi saata.` : 'Kõik tooted on juba kööki saadetud.') : 'Arvet muudeti teises seadmes – kontrolli arvet ja saada uuesti.', 'error');
       } else {
         // Unknown outcome: keep the key, the retry cannot create a second ticket.
         setOrderMessage(`Köögipileti saatmine ebaõnnestus (${e.message}). Proovi uuesti – topeltpiletit ei teki.`, 'error');
@@ -3213,6 +3261,7 @@ $('mini-pay').addEventListener('click', () => {
 });
 $('mini-view').addEventListener('click', () => $('checkout-panel').scrollIntoView({ behavior: 'smooth', block: 'start' }));
 $('send-button').addEventListener('click', sendToKitchen);
+$('fire-course-button').addEventListener('click', (e) => sendToKitchen(Number(e.currentTarget.dataset.course)));
 $('table-move-button').addEventListener('click', openTableMoveDialog);
 $('close-modal').addEventListener('click', closeModal);
 $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });

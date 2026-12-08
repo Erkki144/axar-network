@@ -79,6 +79,7 @@ class OrderLineIn(Strict):
     quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
     unit_price_cents: Annotated[int, Field(strict=True, ge=1, le=10_000_000)] | None = None
     note: Note = None
+    course: Annotated[int, Field(strict=True, ge=1, le=4)] | None = None   # owner 08.12: käik; None = at once
 
 
 class SoldOutIn(Strict):
@@ -93,6 +94,11 @@ class OrderLinesIn(Strict):
 
 class OrderVersionIn(Strict):
     version: Version
+
+
+class OrderSendIn(Strict):
+    version: Version
+    course: Annotated[int, Field(strict=True, ge=2, le=4)] | None = None   # "Saada käik N"
 
 
 class PayOrderIn(Strict):
@@ -1153,10 +1159,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "id": o.id, "table_id": o.table_id, "table_name": o.table.name, "status": o.status,
             "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id, "merged_into": o.merged_into,
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
+            "fired_course": o.fired_course,
             "lines": [{"product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
                        "unit_price_cents": ln.unit_price_cents, "note": ln.note,
                        "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
-                       "discount_text": ln.discount_text}
+                       "discount_text": ln.discount_text, "course": ln.course, "held": orders.held(o, ln)}
                       for ln in o.lines],
             # the till shows the manager PIN fields above this line discount (owner 07.12)
             "discount_free_pct": orders.discount_free_pct(object_session(o), o.tenant_id),
@@ -1178,7 +1185,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
                 "express": t.kind == "counter", "void": t.kind == "void", "sale_id": t.sale_id,
                 "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": ln.quantity,
-                           "station": ln.station, "note": ln.note, "kitchen_id": ln.kitchen_id,
+                           "station": ln.station, "note": ln.note, "kitchen_id": ln.kitchen_id, "course": ln.course,
                            "kitchen": kitchens[ln.kitchen_id].name if ln.kitchen_id in kitchens else None,
                            "printer": kitchens[ln.kitchen_id].printer_name if ln.kitchen_id in kitchens else None,
                            "ready": ln.ready_at is not None,
@@ -1227,7 +1234,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def order_lines(order_id: str, body: OrderLinesIn, who: Waiter, s: Db):
         visible_order(s, who, order_id)
         o = orders.set_lines(s, who.tenant_id, order_id, body.version,
-                             [(x.product_id, x.quantity, x.unit_price_cents, x.note) for x in body.lines],
+                             [(x.product_id, x.quantity, x.unit_price_cents, x.note, x.course) for x in body.lines],
                              settings.clock())
         return order_out(o)
 
@@ -1320,11 +1327,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                              now=settings.clock()))
 
     @app.post("/api/v1/orders/{order_id}/kitchen")
-    def order_kitchen(order_id: str, body: OrderVersionIn, who: Waiter, s: Db,
+    def order_kitchen(order_id: str, body: OrderSendIn, who: Waiter, s: Db,
                       idempotency_key: Annotated[str, Header(min_length=8, max_length=128)]):
         visible_order(s, who, order_id)
         ticket, replayed = orders.send_to_kitchen(s, who.tenant_id, order_id, body.version,
-                                                  idempotency_key, settings.clock(), register_id=who.register_id)
+                                                  idempotency_key, settings.clock(), register_id=who.register_id,
+                                                  course=body.course)
         return JSONResponse(status_code=200 if replayed else 201, content={
             "ticket": ticket_out(ticket), "order": order_out(orders.get_order(s, who.tenant_id, order_id))},
             headers={"Idempotent-Replayed": "true" if replayed else "false"})
