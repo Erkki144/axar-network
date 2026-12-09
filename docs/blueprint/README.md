@@ -45,7 +45,8 @@ GitHub on kanoniline; Notion võib olla ainult lugemiseks peegel.
 | `main` kaitse ja nõutud kontrollid | [`ops/BRANCH_PROTECTION.md`](../../products/axar-one/ops/BRANCH_PROTECTION.md) |
 | Privaatseks muutmise mõju | [`ops/REPO_VISIBILITY_PRIVATE.md`](../../products/axar-one/ops/REPO_VISIBILITY_PRIVATE.md) |
 | Varundus, migratsioonid, võtmete roteerimine | `products/axar-pos/docs/OPERATIONS_BACKUP.md`, `MIGRATIONS.md`, `runbooks/` |
-| CI | `.github/workflows/` (axar-pos, axar-build, axar-scout, security, gemini, claude) |
+| CI | `.github/workflows/` (axar-pos, axar-build, axar-scout, security, gemini, claude, agents) |
+| Veebi keskkonnad (arendus / test = Preview / tootmine) ja tootmisjuurutus ainult omaniku kinnitusega | [`docs/deploy/README.md`](../deploy/README.md); `deploy-production.yml`; poliitika `tools/deploy/` (CI `security / deploy-policy`) |
 | AXAR ONE brauseritestid moodulite kaupa (kassa, kontor, ladu, retseptuur, finantsid, töötajad, õigused, köök, offline) | [`tests_e2e/modules.json`](../../products/axar-pos/tests_e2e/modules.json); `pytest tests_e2e --axar-module=<moodul>`; `python tests_e2e/module_report.py` |
 
 ## 5. Ülesannete register ja otsused
