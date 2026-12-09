@@ -661,6 +661,10 @@ class DiningTable(Base):
     # already tested bill flow (day simulation S1). Never shown as a table.
     kind: Mapped[str] = mapped_column(String(16), default="table", server_default="table")
     register_id: Mapped[int | None] = mapped_column(ForeignKey("registers.id"), nullable=True)
+    # Owner 09.12 (saalikaart): guests it takes and its cell on the floor map (NULL = not placed).
+    seats: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    map_row: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    map_col: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     __table_args__ = (UniqueConstraint("tenant_id", "code"),)
 

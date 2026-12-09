@@ -1229,12 +1229,25 @@ function renderTableGrid() {
   if (!grid) return;
   grid.replaceChildren();
   if (S.tablesError) grid.append(stateBox('error', `Laudu ei saanud serverist laadida: ${S.tablesError}`));
+  // Owner 09.12 (saalikaart): placed tables stand where the office put them; the rest follow.
+  const placed = S.tables.filter((tb) => tb.map_row && tb.map_col);
+  const cols = Math.max(0, ...placed.map((tb) => tb.map_col));
+  grid.classList.toggle('floor-map', placed.length > 0);
+  grid.style.gridTemplateColumns = placed.length ? `repeat(${cols}, minmax(92px, 1fr))` : '';
+  const rows = Math.max(0, ...placed.map((tb) => tb.map_row));
   for (const tb of S.tables) {
-    const count = tb.open_order?.item_count || 0;
-    const b = el('button', `table-card${tb.id === S.tableId ? ' selected' : ''}${count ? ' occupied' : ''}`); b.type = 'button';
-    b.dataset.table = tb.code;
-    const partly = tb.open_order?.status === 'partially_paid';
-    b.append(el('strong', null, tb.name), el('small', null, count ? `${partly ? 'Osaliselt tasutud' : 'Arve avatud'} · ${count} tk` : 'Vaba'));
+    const o = tb.open_order;
+    const count = o?.item_count || 0;
+    const state = o ? (o.status === 'partially_paid' ? 'paying' : o.state || 'open') : 'free';
+    const b = el('button', `table-card state-${state}${tb.id === S.tableId ? ' selected' : ''}${count ? ' occupied' : ''}`); b.type = 'button';
+    b.dataset.table = tb.code; b.dataset.state = state;
+    if (tb.map_row && tb.map_col) { b.style.gridRow = String(tb.map_row); b.style.gridColumn = String(tb.map_col); }
+    else if (placed.length) b.style.gridRow = String(rows + 1);   // not placed: a row below the map
+    const mins = o?.opened_at ? Math.max(0, Math.floor((Date.now() - Date.parse(o.opened_at)) / 60000)) : null;
+    const word = { paying: 'Osaliselt tasutud', ready: 'Valmis – vii lauda', kitchen: 'Köögis', open: 'Arve avatud' }[state];
+    const head = el('strong', null, tb.name);
+    b.append(head, el('small', null, o ? `${word} · ${count} tk${mins != null ? ` · ${mins} min` : ''}` : `Vaba${tb.seats ? ` · ${tb.seats} kohta` : ''}`));
+    b.setAttribute('aria-label', `${tb.name}: ${o ? `${word}, ${count} toodet` : 'vaba'}${tb.seats ? `, ${tb.seats} kohta` : ''}`);
     b.addEventListener('click', () => selectTable(tb.id));
     grid.append(b);
   }
@@ -1252,7 +1265,7 @@ function setOrderMessage(text, cls = '') {
 function syncTableSummary() {
   if (!S.order) return;
   const tb = S.tables.find((x) => x.id === S.order.table_id);
-  if (tb) tb.open_order = { id: S.order.id, version: S.order.version, status: S.order.status, item_count: S.order.lines.reduce((n, l) => n + l.quantity, 0) };
+  if (tb) tb.open_order = { ...(tb.open_order || { state: 'open', opened_at: new Date().toISOString() }), id: S.order.id, version: S.order.version, status: S.order.status, item_count: S.order.lines.reduce((n, l) => n + l.quantity, 0) };
 }
 
 function refreshTableView() {

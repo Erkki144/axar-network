@@ -43,7 +43,7 @@ class NoCacheStatic(StaticFiles):
 from . import __version__, auth, availability, catalog, closing, events, realms, inventory, offline, orders, payments, proposals, reconcile, services, sync
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
-from .models import (DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Refund, Register,
+from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Refund, Register,
                      Sale, Tenant)
 
 STATIC = Path(__file__).parent / "static"
@@ -362,6 +362,30 @@ class KitchenIn(Strict):
 class KitchenPatchIn(Strict):
     name: Annotated[str | None, Field(min_length=1, max_length=60, pattern=r"^[^\x00-\x1f]+$")] = None
     printer_name: Annotated[str | None, Field(max_length=60, pattern=r"^[^\x00-\x1f]*$")] = None
+    active: bool | None = None
+
+
+Seats = Annotated[int, Field(strict=True, ge=1, le=50)]
+MapRow = Annotated[int, Field(strict=True, ge=1, le=20)]
+MapCol = Annotated[int, Field(strict=True, ge=1, le=12)]
+TableName = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f]+$")]
+
+
+class TableIn(Strict):
+    """Owner 09.12 (saalikaart): a table of a place, its seats and its cell on the floor map."""
+    location_id: Id
+    code: Annotated[str, Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
+    name: TableName
+    seats: Seats | None = None
+    map_row: MapRow | None = None
+    map_col: MapCol | None = None
+
+
+class TablePatchIn(Strict):
+    name: TableName | None = None
+    seats: Seats | None = None
+    map_row: MapRow | None = None
+    map_col: MapCol | None = None
     active: bool | None = None
 
 
@@ -1193,16 +1217,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/tables")
     def tables(who: Waiter, s: Db):
-        out = []
+        rows = []
         for t in orders.list_tables(s, who.tenant_id):
             if who.location_id is not None and t.location_id != who.location_id:
                 continue
-            o = orders.open_order_for_table(s, who.tenant_id, t.id)
-            out.append({"id": t.id, "code": t.code, "name": t.name, "location_id": t.location_id,
-                        "open_order": None if o is None else {
-                            "id": o.id, "version": o.version, "status": o.status,
-                            "item_count": sum(ln.quantity for ln in o.lines)}})
-        return out
+            rows.append((t, orders.open_order_for_table(s, who.tenant_id, t.id)))
+        states = orders.floor_states(s, who.tenant_id, [o for _, o in rows if o is not None])
+        return [{"id": t.id, "code": t.code, "name": t.name, "location_id": t.location_id,
+                 "seats": t.seats, "map_row": t.map_row, "map_col": t.map_col,
+                 "open_order": None if o is None else {
+                     "id": o.id, "version": o.version, "status": o.status,
+                     "item_count": sum(ln.quantity for ln in o.lines),
+                     "state": states[o.id], "opened_at": o.created_at.isoformat()}} for t, o in rows]
 
     @app.post("/api/v1/tables/{table_id}/order")
     def table_order(table_id: int, who: Waiter, s: Db):
@@ -1959,6 +1985,77 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.rollback()
             raise services.Conflict("a kitchen with this name already exists here")
         return kitchen_admin_out(k)
+
+    def table_admin_out(t: DiningTable) -> dict:
+        return {"id": t.id, "code": t.code, "name": t.name, "location_id": t.location_id, "active": t.active,
+                "seats": t.seats, "map_row": t.map_row, "map_col": t.map_col}
+
+    def _cell_taken(s: Session, who, t_id: int | None, location_id: int, row, col) -> None:
+        if row is None or col is None:
+            return
+        other = s.scalar(select(DiningTable.name).where(
+            DiningTable.tenant_id == who.tenant_id, DiningTable.location_id == location_id,
+            DiningTable.kind == "table", DiningTable.active.is_(True), DiningTable.map_row == row,
+            DiningTable.map_col == col, *([DiningTable.id != t_id] if t_id is not None else [])))
+        if other is not None:
+            raise services.Conflict(f"that place on the floor map is taken by {other}")
+
+    @app.get("/api/v1/admin/tables")
+    def admin_tables(who: Who, s: Db):
+        """Owner 09.12: the office's table list (also switched-off tables) of the places it administers."""
+        wide = who.demo or "owner" in who.roles or None in who.location_ids
+        locs = None if wide else set(who.location_ids)
+        auth.require_admin(who, None if wide else next(iter(locs), -1))
+        ts = s.scalars(select(DiningTable).where(DiningTable.tenant_id == who.tenant_id, DiningTable.kind == "table")
+                       .order_by(DiningTable.code))
+        return [table_admin_out(t) for t in ts if locs is None or t.location_id in locs]
+
+    @app.post("/api/v1/admin/tables", status_code=201)
+    def admin_table_create(body: TableIn, who: Who, s: Db):
+        auth.require_admin(who, body.location_id)
+        loc = s.scalar(select(Location).where(Location.id == body.location_id, Location.tenant_id == who.tenant_id))
+        if loc is None:
+            raise services.NotFound("location not found")
+        if (body.map_row is None) != (body.map_col is None):
+            raise orders.BadMapCell("give both map_row and map_col, or neither")
+        if s.scalar(select(DiningTable.id).where(DiningTable.tenant_id == who.tenant_id,
+                                                 func.lower(DiningTable.code) == body.code.lower())) is not None:
+            raise services.Conflict("a table with this code already exists")
+        _cell_taken(s, who, None, loc.id, body.map_row, body.map_col)
+        t = DiningTable(tenant_id=who.tenant_id, location_id=loc.id, code=body.code, name=body.name.strip(),
+                        seats=body.seats, map_row=body.map_row, map_col=body.map_col, active=True)
+        s.add(t)
+        s.flush()
+        _audit_kitchen(s, who, "table.created", table_admin_out(t))
+        s.commit()
+        return table_admin_out(t)
+
+    @app.put("/api/v1/admin/tables/{table_id}")
+    def admin_table_update(table_id: int, body: TablePatchIn, who: Who, s: Db):
+        t = s.scalar(select(DiningTable).where(DiningTable.id == table_id, DiningTable.tenant_id == who.tenant_id,
+                                               DiningTable.kind == "table"))
+        if t is None:
+            raise services.NotFound("table not found")
+        auth.require_admin(who, t.location_id)
+        before = table_admin_out(t)
+        f = body.model_fields_set
+        if ("map_row" in f) != ("map_col" in f) or (body.map_row is None) != (body.map_col is None):
+            raise orders.BadMapCell("give both map_row and map_col (both null takes the table off the map)")
+        if body.name is not None:
+            t.name = body.name.strip()
+        if "seats" in f:
+            t.seats = body.seats
+        if "map_row" in f:
+            t.map_row, t.map_col = body.map_row, body.map_col
+        if body.active is False and t.active and orders.open_order_for_table(s, who.tenant_id, t.id) is not None:
+            raise orders.TableBusy("the table has an open bill: pay, move or merge it first")
+        if body.active is not None:
+            t.active = body.active
+        if t.active:
+            _cell_taken(s, who, t.id, t.location_id, t.map_row, t.map_col)
+        _audit_kitchen(s, who, "table.changed", {"table_id": t.id, "before": before, "after": table_admin_out(t)})
+        s.commit()
+        return table_admin_out(t)
 
     @app.put("/api/v1/admin/kitchen-timers")
     def admin_kitchen_timers(body: KitchenTimersIn, who: Who, s: Db):

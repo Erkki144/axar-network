@@ -317,3 +317,11 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .course-btn:disabled { opacity: .55; }
 .fire-btn { background: #e9f1fb; border-color: #9fb4c9; color: #22476b; }
 .station-tag.course-tag { background: #e1ecf7; color: #22476b; }
+/* Floor map (owner 09.12): tables where they stand, coloured by what is going on. */
+#table-grid.floor-map { overflow-x: auto; grid-auto-rows: minmax(110px, auto); }
+#table-grid.floor-map .table-card { min-height: 110px; padding: 14px 11px; }
+.table-card.state-kitchen { background: #fdf3df; border-color: #e7c98f; }
+.table-card.state-ready { background: #e3f4e8; border-color: #4d9a7d; box-shadow: inset 0 0 0 2px #4d9a7d; }
+.table-card.state-ready small { color: #1f6b4c; font-weight: 800; }
+.table-card.state-paying { background: #eef0fb; border-color: #a9b2e2; }
+.table-card.state-paying small { color: #3d4a94; }

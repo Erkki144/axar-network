@@ -91,6 +91,28 @@ def open_order_for_table(s: Session, tenant_id: str, table_id: int) -> Order | N
                                         Order.status.in_(("open", "partially_paid"))))
 
 
+def floor_states(s: Session, tenant_id: str, orders_: list[Order]) -> dict[str, str]:
+    """Owner 09.12 (saalikaart): what a waiter needs to see on a table at a glance.
+
+    ``ready``: food or drinks are ready to take (a ticket is ready, not yet handed over);
+    ``kitchen``: something is being made; ``paying``: partly paid; ``open``: a bill with
+    nothing in the kitchen (ordering, or eating). Void tickets never count.
+    """
+    ids = [o.id for o in orders_]
+    if not ids:
+        return {}
+    tickets: dict[str, set[str]] = {}
+    for oid, st in s.execute(select(KitchenTicket.order_id, KitchenTicket.status).where(
+            KitchenTicket.tenant_id == tenant_id, KitchenTicket.order_id.in_(ids), KitchenTicket.kind != "void")):
+        tickets.setdefault(oid, set()).add(st)
+    out = {}
+    for o in orders_:
+        t = tickets.get(o.id, set())
+        out[o.id] = ("paying" if o.status == "partially_paid" else "ready" if "ready" in t
+                     else "kitchen" if t & {"new", "in_progress"} else "open")
+    return out
+
+
 def get_order(s: Session, tenant_id: str, order_id: str) -> Order:
     o = s.scalar(select(Order).where(Order.id == order_id, Order.tenant_id == tenant_id)
                  .execution_options(populate_existing=True))
@@ -790,6 +812,16 @@ def set_discount(s: Session, tenant_id: str, order_id: str, expected_version: in
 
 class TableOccupied(Conflict):
     code = "table_occupied"
+
+
+class TableBusy(Conflict):
+    """Owner 09.12: a table with an open bill is not switched off."""
+    code = "table_busy"
+
+
+class BadMapCell(DomainError):
+    status_code = 422
+    code = "bad_map_cell"
 
 
 class LinesConflict(Conflict):
