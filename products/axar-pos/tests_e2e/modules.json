@@ -68,6 +68,10 @@
    "kontor",
    "oigused"
   ],
+  "test_floor_map_ui.py": [
+   "kontor",
+   "kassa"
+  ],
   "test_inventory_ui.py": [
    "ladu",
    "retseptuur",

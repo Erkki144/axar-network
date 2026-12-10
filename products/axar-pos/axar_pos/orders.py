@@ -78,9 +78,12 @@ def express_table(s: Session, tenant_id: str, register) -> DiningTable:
     return t
 
 
-def get_table(s: Session, tenant_id: str, table_id: int) -> DiningTable:
-    t = s.scalar(select(DiningTable).where(DiningTable.id == table_id, DiningTable.tenant_id == tenant_id,
-                                           DiningTable.active.is_(True)))
+def get_table(s: Session, tenant_id: str, table_id: int, lock: bool = False) -> DiningTable:
+    """An active table. ``lock``: hold a SHARE lock on its row until commit, so the office cannot
+    switch it off while this transaction puts a bill on it (``set_table_active`` takes FOR UPDATE)."""
+    q = select(DiningTable).where(DiningTable.id == table_id, DiningTable.tenant_id == tenant_id,
+                                  DiningTable.active.is_(True))
+    t = s.scalar(q.with_for_update(read=True) if lock else q)
     if t is None:
         raise NotFound("table not found")
     return t
@@ -89,6 +92,49 @@ def get_table(s: Session, tenant_id: str, table_id: int) -> DiningTable:
 def open_order_for_table(s: Session, tenant_id: str, table_id: int) -> Order | None:
     return s.scalar(select(Order).where(Order.tenant_id == tenant_id, Order.table_id == table_id,
                                         Order.status.in_(("open", "partially_paid"))))
+
+
+def floor_states(s: Session, tenant_id: str, orders_: list[Order]) -> dict[str, dict]:
+    """Owner 09.12 (saalikaart): what a waiter needs to see on a table at a glance.
+
+    Kitchen and payment are separate signals (AION review 10.12: a part payment must never hide
+    food that is ready). ``state`` is the kitchen's: ``ready`` = something is ready to take to
+    the table (a ready ticket, or one kitchen's part of a ticket that another kitchen is still
+    making, e.g. the bar's drink); ``kitchen`` = something is being made; ``open`` = nothing in
+    the kitchen. ``cooking`` = something is still being made (also next to ``ready``);
+    ``partly_paid`` = money was already taken. Void tickets never count.
+    """
+    ids = [o.id for o in orders_]
+    if not ids:
+        return {}
+    ready_to_take: set[str] = set()
+    cooking: set[str] = set()
+    rows = s.execute(select(KitchenTicket.order_id, KitchenTicket.status, KitchenTicketLine.ready_at)
+                     .join(KitchenTicketLine, KitchenTicketLine.ticket_id == KitchenTicket.id)
+                     .where(KitchenTicket.tenant_id == tenant_id, KitchenTicket.order_id.in_(ids),
+                            KitchenTicket.kind != "void", KitchenTicket.status.in_(("new", "in_progress", "ready"))))
+    for oid, st, ready_at in rows:
+        if st == "ready" or ready_at is not None:
+            ready_to_take.add(oid)
+        else:
+            cooking.add(oid)
+    return {o.id: {"state": "ready" if o.id in ready_to_take else "kitchen" if o.id in cooking else "open",
+                   "cooking": o.id in cooking, "partly_paid": o.status == "partially_paid"} for o in orders_}
+
+
+def set_table_active(s: Session, tenant_id: str, table_id: int, active: bool) -> DiningTable:
+    """Switch a table on / off under FOR UPDATE on its row: a concurrent ``open_order`` (SHARE lock)
+    either commits its bill first, and then this refuses, or waits and finds the table off. So a
+    switched-off table never has an open bill. The caller commits."""
+    t = s.scalar(select(DiningTable).where(DiningTable.id == table_id, DiningTable.tenant_id == tenant_id,
+                                           DiningTable.kind == "table").with_for_update())
+    if t is None:
+        raise NotFound("table not found")
+    if not active and t.active and open_order_for_table(s, tenant_id, t.id) is not None:
+        s.rollback()
+        raise TableBusy("the table has an open bill: pay, move or merge it first")
+    t.active = active
+    return t
 
 
 def get_order(s: Session, tenant_id: str, order_id: str) -> Order:
@@ -118,7 +164,7 @@ def _ticket_event(s: Session, t: KitchenTicket, type_: str, now: datetime, versi
 
 def open_order(s: Session, tenant_id: str, table_id: int, cashier_id: str, now: datetime) -> Order:
     """Get-or-create the open order of a table (safe to call from many devices)."""
-    table = get_table(s, tenant_id, table_id)
+    table = get_table(s, tenant_id, table_id, lock=True)
     existing = open_order_for_table(s, tenant_id, table_id)
     if existing is not None:
         return existing
@@ -792,6 +838,16 @@ class TableOccupied(Conflict):
     code = "table_occupied"
 
 
+class TableBusy(Conflict):
+    """Owner 09.12: a table with an open bill is not switched off."""
+    code = "table_busy"
+
+
+class BadMapCell(DomainError):
+    status_code = 422
+    code = "bad_map_cell"
+
+
 class LinesConflict(Conflict):
     code = "lines_conflict"
 
@@ -800,7 +856,7 @@ def move_order(s: Session, tenant_id: str, order_id: str, expected_version: int,
                now: datetime) -> Order:
     """The whole bill (also a partly paid one) goes to a FREE table of the same place."""
     order = get_order(s, tenant_id, order_id)
-    target = get_table(s, tenant_id, table_id)
+    target = get_table(s, tenant_id, table_id, lock=True)
     if target.location_id != order.location_id:
         raise InvalidOrder("the table is in another place")
     if target.id == order.table_id:
@@ -931,7 +987,7 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
     src = get_order(s, tenant_id, order_id)
     if src.status != "open":
         raise OrderNotOpen("a partly paid or closed bill is not split: move the whole bill instead")
-    target = get_table(s, tenant_id, table_id)
+    target = get_table(s, tenant_id, table_id, lock=True)
     if target.location_id != src.location_id:
         raise InvalidOrder("the table is in another place")
     if target.id == src.table_id:

@@ -38,6 +38,14 @@ Väljundkood: 0 = korras, 1 = mõni töövoog kukkus, 2 = sihtmärk keelduti (vt
 Kaardile salvestatakse **ainult struktuur** (nimed, sildid, tüübid, loendid): mitte väljade väärtusi, tabelite ridu
 ega vabateksti. See järgib `docs/discovery` põhimõtet „ümber sõnastatud, mitte kopeeritud“.
 
+## Ekraani tuvastus (kohandub rakendusega)
+
+SCOUT ei nõua rakenduselt midagi uut. Ekraani nimi ja identiteet tulevad sellest, mis kasutajaliideses juba on: valitud
+menüüpunkt või sakk (`aria-current`, `aria-selected`, aktiivne klass), `data-testid`-d, `aria-label`-iga piirkonnad,
+siis pealkiri, siis klikitee. Ekraan ilma nähtava pealkirjata ei ole SCOUT-i jaoks viga. Test
+`products/axar-pos/tests_e2e/test_scout_self_scan.py::test_scout_names_every_screen_from_the_existing_ui` kontrollib, et
+iga AXAR ONE ekraan saab nii unikaalse nime. AXAR ONE rakenduse koodi (`products/axar-pos/axar_pos/`) SCOUT-i pärast ei muudeta.
+
 ## Võrdlus AXAR ONE-ga
 
 `axar_scout/taxonomy.json` on üks võimekuste sõnastik (eesti + inglise mustrid, moodulid samad mis AXAR ONE testides).

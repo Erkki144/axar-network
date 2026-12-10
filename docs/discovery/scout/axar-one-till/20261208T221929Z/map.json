@@ -1,11 +1,17 @@
 {
  "target": "axar-one-till",
- "run_id": "20261208T214844Z",
+ "run_id": "20261208T221929Z",
  "states": [
   {
-   "url": "http://127.0.0.1:40475/one/",
+   "url": "http://127.0.0.1:41361/one/",
    "path": "/one/",
    "title": "AXAR ONE — kassa",
+   "testids": [],
+   "regions": [
+    "Peamenüü",
+    "Töövaated",
+    "Ostukorv"
+   ],
    "headings": [
     {
      "level": 2,
@@ -191,9 +197,15 @@
    "aria": "s01.yml"
   },
   {
-   "url": "http://127.0.0.1:40475/one/",
+   "url": "http://127.0.0.1:41361/one/",
    "path": "/one/",
    "title": "AXAR ONE — kassa",
+   "testids": [],
+   "regions": [
+    "Peamenüü",
+    "Töövaated",
+    "Ostukorv"
+   ],
    "headings": [
     {
      "level": 2,
@@ -426,9 +438,14 @@
    "aria": "s02.yml"
   },
   {
-   "url": "http://127.0.0.1:40475/one/",
+   "url": "http://127.0.0.1:41361/one/",
    "path": "/one/",
    "title": "AXAR ONE — kassa",
+   "testids": [],
+   "regions": [
+    "Peamenüü",
+    "Töövaated"
+   ],
    "headings": [],
    "nav": [
     {
@@ -512,9 +529,14 @@
    "aria": "s03.yml"
   },
   {
-   "url": "http://127.0.0.1:40475/one/",
+   "url": "http://127.0.0.1:41361/one/",
    "path": "/one/",
    "title": "AXAR ONE — kassa",
+   "testids": [],
+   "regions": [
+    "Peamenüü",
+    "Töövaated"
+   ],
    "headings": [
     {
      "level": 2,
@@ -592,9 +614,14 @@
    "aria": "s04.yml"
   },
   {
-   "url": "http://127.0.0.1:40475/one/",
+   "url": "http://127.0.0.1:41361/one/",
    "path": "/one/",
    "title": "AXAR ONE — kassa",
+   "testids": [],
+   "regions": [
+    "Peamenüü",
+    "Töövaated"
+   ],
    "headings": [],
    "nav": [
     {
