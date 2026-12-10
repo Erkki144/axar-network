@@ -5,12 +5,18 @@
 // server generate a unique PIN that is shown once and never stored in clear.
 // Everything is decided and enforced by the server; this module only shows
 // its answers and sends the manager's choices.
+//
+// Office access (#60 golden journey): the owner gives a manager their own
+// office login (user name + password); the server returns the authenticator
+// key ONCE. Without it a new company has only the owner in the office, and the
+// four-eyes price approval could never be done in the browser.
 
 const ROLE_ET = { cashier: 'kassapidaja', waiter: 'teenindaja', kitchen: 'köök', manager: 'juht', owner: 'omanik' };
 const TILL_ROLES = ['cashier', 'waiter', 'kitchen', 'manager'];
+const OFFICE_ROLES = new Set(['manager', 'owner']);
 
 export function createStaffOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const st = { staff: [], registers: [], open: null, shownPin: null, confirmOff: null };
+  const st = { staff: [], registers: [], open: null, openAccess: null, shownPin: null, shownTotp: null, confirmOff: null };
 
   const locName = (id) => (id == null ? 'kõik asukohad'
     : st.registers.find((r) => r.location.id === id)?.location.name || `asukoht ${id}`);
@@ -45,6 +51,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       body.append(warn);
     }
     if (st.shownPin) body.append(pinOnce());
+    if (st.shownTotp) body.append(totpOnce());
     body.append(createForm(body));
     const list = el('ul', 'recon-list'); list.id = 'staff-list';
     for (const s of st.staff) list.append(row(s, body));
@@ -61,6 +68,48 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     return box;
   }
 
+  /** The authenticator key of a new office login is shown ONCE. */
+  function totpOnce() {
+    const box = el('div', 'state-box ok'); box.id = 'staff-totp-once';
+    const key = el('strong', 'pin-once'); key.id = 'staff-totp-value';
+    key.textContent = st.shownTotp.secret.replace(/(.{4})/g, '$1 ').trim();
+    const uri = el('code', 'muted', st.shownTotp.uri); uri.id = 'staff-totp-uri';
+    const more = el('details'); more.append(el('summary', null, 'Võtme link (kui rakendus seda toetab)'), uri);
+    box.append(el('span', null, `Kontori ligipääs: ${st.shownTotp.name}, kasutajanimi ${st.shownTotp.login}. `
+      + 'Lisa see võti tema autentimisrakendusse: '), key, more,
+      el('p', 'muted', 'Võtit ei näidata enam kunagi. Parooli ütleb ta ise; sina seda ei näe.'),
+      button('Peida', 'secondary-btn', 'staff-totp-hide', () => { st.shownTotp = null; box.remove(); }));
+    return box;
+  }
+
+  function accessEditor(s, body, msg) {
+    const box = el('fieldset', 'staff-access'); box.id = 'staff-access';
+    box.append(el('legend', null, `Kontori ligipääs: ${s.display_name}`));
+    const login = el('input'); login.id = 'staff-access-login'; login.maxLength = 64; login.autocomplete = 'off';
+    login.value = s.login || '';
+    const pw = el('input'); pw.id = 'staff-access-password'; pw.type = 'password'; pw.autocomplete = 'new-password';
+    const pw2 = el('input'); pw2.id = 'staff-access-password2'; pw2.type = 'password'; pw2.autocomplete = 'new-password';
+    const save = button('Salvesta ja näita võtit', 'primary-btn', 'staff-access-save', async () => {
+      const l = login.value.trim();
+      if (!/^[a-z0-9._-]{3,64}$/.test(l)) { msg.replaceChildren(stateBox('error', 'Kasutajanimi: 3–64 väiketähte, numbrit või . _ -')); return; }
+      if (pw.value.length < 12) { msg.replaceChildren(stateBox('error', 'Parool peab olema vähemalt 12 märki.')); return; }
+      if (pw.value !== pw2.value) { msg.replaceChildren(stateBox('error', 'Paroolid ei ühti.')); return; }
+      try {
+        const { data } = await call(`/api/v1/admin/staff/${s.id}/credentials`, { method: 'PUT',
+          body: { login: l, password: pw.value } });
+        pw.value = ''; pw2.value = '';
+        st.openAccess = null; st.shownTotp = { name: s.display_name, login: l, secret: data.totp_secret, uri: data.otpauth_uri };
+        announce(`${s.display_name}: kontori ligipääs antud`);
+        await render(body);
+      } catch (e) { pw.value = ''; pw2.value = ''; msg.replaceChildren(stateBox('error', errText(e))); }
+    });
+    box.append(el('p', 'muted', s.has_back_office_login
+      ? 'Uus parool ja uus võti: vana võti ja avatud kontorisessioonid lõpevad kohe.'
+      : 'Ainult omanik saab anda. Juht logib kontorisse oma kasutajanime, parooli ja autentimisrakenduse koodiga.'),
+      field('Kasutajanimi', login), field('Parool (vähemalt 12 märki)', pw), field('Parool uuesti', pw2), save);
+    return box;
+  }
+
   function createForm(body) {
     const wrap = el('details', 'staff-create'); wrap.id = 'staff-create';
     wrap.append(el('summary', null, 'Lisa töötaja'));
@@ -70,14 +119,19 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const loc = el('select'); loc.id = 'staff-new-location';
     const seen = new Map(st.registers.map((r) => [r.location.id, r.location.name]));
     for (const [id, n] of seen) { const o = el('option', null, n); o.value = String(id); loc.append(o); }
+    // #60: a manager for every location (approves base prices, sees the whole company). The server
+    // allows it only to an owner or another all-locations manager.
+    const all = el('option', null, 'Kõik asukohad'); all.value = 'all'; loc.append(all);
     const msg = el('div'); msg.setAttribute('role', 'status');
     const save = button('Lisa ja genereeri PIN', 'primary-btn', 'staff-new-save', async () => {
       if (!name.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta nimi.')); return; }
       try {
+        const everywhere = loc.value === 'all';
         const { data: created } = await call('/api/v1/admin/staff', { method: 'POST', body: {
-          display_name: name.value.trim(), roles: [{ role: role.value, location_id: Number(loc.value) }] } });
+          display_name: name.value.trim(), roles: [{ role: role.value, location_id: everywhere ? null : Number(loc.value) }] } });
         // #81 explicit grants: the new person may work on this location's tills (changeable under "Kassad").
-        const regs = st.registers.filter((r) => r.location.id === Number(loc.value) && r.active !== false).map((r) => r.id);
+        const regs = st.registers.filter((r) => (everywhere || r.location.id === Number(loc.value)) && r.active !== false)
+          .map((r) => r.id);
         await call(`/api/v1/admin/staff/${created.id}/registers`, { method: 'PUT', body: { register_ids: regs } });
         const { data } = await call(`/api/v1/admin/staff/${created.id}/pin/generate`, { method: 'POST' });
         st.shownPin = { name: created.display_name, pin: data.pin };
@@ -98,7 +152,8 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       : 'mitte ühtegi – ei saa kassas töötada';
     const top = el('div', 'recon-top');
     top.append(el('strong', 'staff-name', s.display_name), el('small', null, roles || '—'));
-    const info = el('p', 'muted staff-info', `${s.active ? '' : 'Deaktiveeritud · '}${pinState} · Kassad: ${granted}`);
+    const office = s.has_back_office_login ? ` · Kontor: ${s.login}` : '';
+    const info = el('p', 'muted staff-info', `${s.active ? '' : 'Deaktiveeritud · '}${pinState} · Kassad: ${granted}${office}`);
     li.append(top, info);
     if (!s.active) return li;
     const msg = el('div'); msg.setAttribute('role', 'status');
@@ -121,9 +176,15 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
         } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
       })
       : button('Deaktiveeri', 'secondary-btn staff-deactivate', null, () => { st.confirmOff = s.id; render(body); });
-    const actions = el('div', 'q-actions'); actions.append(gen, edit, off);
+    const actions = el('div', 'q-actions'); actions.append(gen, edit);
+    if (s.roles.some((r) => OFFICE_ROLES.has(r.role))) {
+      actions.append(button(s.has_back_office_login ? 'Uus kontori parool' : 'Anna kontori ligipääs',
+        'secondary-btn staff-office-access', null, () => { st.openAccess = st.openAccess === s.id ? null : s.id; render(body); }));
+    }
+    actions.append(off);
     li.append(actions);
     if (st.open === s.id) li.append(grantsEditor(s, body, msg));
+    if (st.openAccess === s.id) li.append(accessEditor(s, body, msg));
     li.append(msg);
     return li;
   }

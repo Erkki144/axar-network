@@ -358,6 +358,22 @@ välja kutsub.
   Uusi õigusi vaja ei ole.
 - **Veel tegemata:** lohistamine, laua kuju ja suurus ning „ootab arvet“ (ettekandja märge).
 
+### 4.13 Kuldne teekond tühjast paigaldusest (10.12, #60)
+Brauseritest `tests_e2e/test_golden_journey_ui.py` teeb läbi terve päeva ilma SQL-i, demoandmete
+ja käsureata: seadistus → omanik kontoris → töötajad → seade → tooted, variandid ja hinnad →
+ostuarved ja retseptid → kassas sularaha- ja kaardimüük → köök valmis ja välja antud →
+tagastus teise juhi PIN-iga → sahtli sulgemine → kontroll.
+Teekonnal leitud ja parandatud lüngad:
+- **Kontor → Töötajad → „Anna kontori ligipääs“** (ainult omanik): juhile kasutajanimi ja parool;
+  autentimisrakenduse võti näidatakse üks kord. Varem sai seda teha ainult API kaudu, nii et uus
+  ettevõte ei saanud hinda brauseris neljasilma-põhimõttel kinnitada.
+- **Töötaja lisamisel „Kõik asukohad“**: juht kõigile müügikohtadele (põhihinna kinnitamiseks
+  vajalik). Ainult omanik või teine kõigi asukohtade juht saab sellist rolli anda.
+- Kinnitamist ootavas hinnas on esitaja **nimi**, mitte sisemine tunnus.
+Kontrollitakse käsitsi arvutatud summadega: käive, käibemaks, sularaha, laojääk, omahind.
+**Lahtine:** raamatupidamisse saatmine koos vastuvõtja kinnitusega (ACK) puudub main'is
+(AXAR CONNECT #8); R8 näitab kirjeid ootel ja test kontrollib, et ootel on täpselt 3.
+
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 
 1. **Üks peamine järgmine samm on alati kõige suurem nupp.** Ostukorvis on need Sularaha ja Kaart,
