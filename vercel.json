@@ -1,4 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':(exclude)products' ':(exclude).github' ':(exclude)docs' ':(exclude)vercel.json'"
+  "git": {
+    "deploymentEnabled": {
+      "main": false
+    }
+  },
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- src public data package.json package-lock.json next.config.ts tsconfig.json postcss.config.mjs eslint.config.mjs vercel.json"
 }
