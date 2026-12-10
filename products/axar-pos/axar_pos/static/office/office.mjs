@@ -12,10 +12,11 @@ import { createCatalogOffice } from './office-catalog.mjs';
 import { createStaffOffice } from './office-staff.mjs';
 import { createDevicesOffice } from './office-devices.mjs';
 import { createKitchensOffice } from './office-kitchens.mjs';
+import { createTablesOffice } from './office-tables.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
 const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
-  ['devices', 'Seadmed'], ['kitchens', 'Köögid'], ['settings', 'Kassa seaded'], ['log', 'Tegevuste logi'], ['quarantine', 'Võrguühenduseta kirjed']];
+  ['devices', 'Seadmed'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['settings', 'Kassa seaded'], ['log', 'Tegevuste logi'], ['quarantine', 'Võrguühenduseta kirjed']];
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
 const TAB_KEY = 'axar.office.tab';
 function recalled() {
@@ -47,6 +48,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const devicesUi = createDevicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
+  const tablesUi = createTablesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
+    errText: (e) => errText(e) });
   const kitchensUi = createKitchensOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
 
@@ -73,6 +76,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'catalog') await catalogUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
     else if (st.tab === 'devices') await devicesUi.render(body);
+    else if (st.tab === 'tables') await tablesUi.render(body);
     else if (st.tab === 'kitchens') await kitchensUi.render(body);
     else if (st.tab === 'shifts') await renderShifts(body);
     else if (st.tab === 'log') await renderLog(body);

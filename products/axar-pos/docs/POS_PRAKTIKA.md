@@ -93,7 +93,7 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 | 4 | **Tühistus vs kompensatsioon põhjusega** (tühistus tehtud, vt 4.1) (*void* enne kööki, *comp* pärast) | kao- ja pettusekontroll | void saadetud real nõuab juhataja PIN-i ja põhjust, köök saab „TÜHISTATUD“ pileti. Comp jätab rea alles 0-hinnaga ja läheb aruandesse eraldi |
 | 5 | **Laua üleviimine / arvete ühendamine** (tehtud, vt 4.3) | laudu vahetatakse pidevalt | „Tõsta“ viib kogu arve või read teise lauda, „Ühenda“ liidab kaks arvet |
 | 6 | **Köögiekraani tagasikutsumine ja olekud** (tehtud: tagasikutsumine 4.7, „töös“ ja taimer 4.9) | köök vajutab kogemata „valmis“ | olekud: uus → töös → valmis → välja antud. „Kutsu tagasi“ (*recall*) toob viimased valmis piletid tagasi. Taimeri läved seadistatakse |
-| 7 | **Saalikaart** | ettekandja näeb, kus mis toimub | lauad joonistatakse nagu saalis, värviga (vaba / tellinud / söövad / ootab arvet) ja ajaga |
+| 7 | **Saalikaart** (tehtud 09.12, vt 4.12) | ettekandja näeb, kus mis toimub | lauad joonistatakse nagu saalis, värviga (vaba / tellinud / söövad / ootab arvet) ja ajaga |
 | 8 | **Allahindlused** (protsent / summa, real / arvel) (lauas tehtud, vt 4.2) | sooduskampaaniad, töötajahind | eelseadistatud allahindlused ja õigused, suurem allahindlus nõuab juhatajat |
 | 9 | **Jootraha** | Eestis väiksem, aga kaardiga sage | terminal küsib jootraha, see läheb eraldi kontole ja vahetuse aruandesse |
 | 10 | **Tellimuse number kliendiekraanile** (tehtud, vt 4.8) | letis on number kõige olulisem | „valmis“ olekus number kuvatakse ootajate ekraanil |
@@ -305,6 +305,53 @@ välja kutsub.
   real on `course`.
 - Migratsioon 0027 lisab väljad `orders.fired_course` (vaikimisi 1), `order_lines.course` ja
   `kitchen_ticket_lines.course`. Uusi õigusi vaja ei ole.
+
+### 4.12 Saalikaart (09.12, PR pos-floor-map)
+
+- **Kontor → Lauad:** iga müügikoha saal on ruudustik, kuni 20 rida ja 12 veergu.
+  - **Puuduta lauda ja siis tühja ruutu:** laud tõstetakse sinna.
+  - **Puuduta tühja ruutu:** sinna lisatakse uus laud (nimi ja kohtade arv). Koodi võib tühjaks
+    jätta, siis valib server selle ise (`P<koht>-<n>`).
+  - **Valitud laual** saab muuta nime ja kohtade arvu (1–50), selle kaardilt eemaldada või
+    välja lülitada.
+  - Iga muudatus läheb tegevuste logisse (`table.created` / `table.changed`).
+- **Kassa → Lauad:** paigutatud lauad on samas kohas nagu saalis. Paigutamata lauad on kaardi
+  all. Kitsal ekraanil saab kaarti kerida külgsuunas. Laua kaart näitab olekut ja aega arve
+  avamisest:
+  - **Vaba · 4 kohta**;
+  - **Arve avatud** – köögis pole midagi: tellitakse või juba süüakse;
+  - **Köögis** (kollane) – kööki saadetud ja valmistamisel;
+  - **Valmis – vii lauda** (roheline) – midagi on valmis ja ootab lauda viimist. Siia kuulub
+    ka segatellimus: baari jook on valmis, aga grill alles teeb toitu. Siis lisandub tekst
+    „köögis veel“;
+  - **Osaliselt tasutud** (sinine), kui köögis midagi pole. Köögi olekut see ei varja: kui toit
+    on valmis, on kaart roheline ja tekstis on lisaks „Osaliselt tasutud“ (AION-i ülevaatus 10.12).
+- **Server keelab:**
+  - kaks aktiivset lauda samal ruudul. Seda tagab andmebaas (osaline unikaalne indeks
+    `uq_table_map_cell`), seega ka kaks samaaegset päringut ei saa ruutu kahekordselt võtta.
+    Vastus on `409`, kus on kirjas, kes ruudul on;
+  - sama koodiga teist lauda, tõstutundetult (`409`);
+  - poolikut asukohta, kus on ainult rida või ainult veerg (`422`);
+  - vigast koodi, nime või kohtade arvu (`422`). Ainult tühikutest koosnev nimi on samuti
+    vigane;
+  - **avatud arvega laua väljalülitamist** (`409 table_busy`). Väljalülitamine lukustab laua
+    rea (`FOR UPDATE`), arve avamine, tõstmine ja jagamine võtavad sellele lugemisluku
+    (`FOR SHARE`). Seega kas arve jõuab enne ja väljalülitamine keelatakse, või ootab kassa ja
+    leiab laua väljalülitatuna. Väljalülitatud laual ei ole kunagi avatud arvet.
+- **Kood ja nimi:**
+  - nimi („Laud 1“) on see, mida töötajad näevad, ja võib teises kohas korduda;
+  - kood on ettevõtte sisemine tunnus, mis on kogu ettevõttes unikaalne (viited, sünkroonimine)
+    ja mida ei muudeta.
+
+  Välja lülitatud laud vabastab oma ruudu. Kui see laud uuesti sisse lülitada, aga ruut on
+  vahepeal hõivatud, vastab server `409`. Kassaseade laudu muuta ei saa (`403`).
+- **API:**
+  - `GET/POST /api/v1/admin/tables` ja `PUT /api/v1/admin/tables/{id}` (kontor, parool + TOTP);
+  - `GET /api/v1/tables` tagastab nüüd ka `seats`, `map_row` ja `map_col` ning avatud arvel
+    `state` ja `opened_at`.
+- Migratsioon 0028 lisab tabelisse `dining_tables` väljad `seats`, `map_row` ja `map_col`.
+  Uusi õigusi vaja ei ole.
+- **Veel tegemata:** lohistamine, laua kuju ja suurus ning „ootab arvet“ (ettekandja märge).
 
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 
