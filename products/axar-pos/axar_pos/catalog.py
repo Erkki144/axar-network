@@ -139,6 +139,13 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
         if p.variant_of_id is not None and not p.hidden_at_till and prices.get(p.id) is not None:
             sellable.setdefault(p.variant_of_id, []).append(prices[p.id])
     has_variants = set(sellable)
+    by_id = {p.id: p for p in rows}
+
+    def stock_mode_of(p: Product) -> str:
+        """A variant without stock settings of its own follows its base (services.stock_source)."""
+        if p.stock_mode == "none" and p.variant_of_id in by_id:
+            return by_id[p.variant_of_id].stock_mode
+        return p.stock_mode
     for p in rows:
         if p.hidden_at_till:
             continue
@@ -153,7 +160,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
                     "open_price_max_cents": limit if open_price else None,
                     "price_cents": price, "tax_category": p.tax_category,
                     "category": groups.get(p.group_id) or p.category, "version": p.version,
-                    "stock_mode": p.stock_mode, "prep_station": p.prep_station})       # #48: the refund dialog offers only allowed dispositions
+                    "stock_mode": stock_mode_of(p), "prep_station": p.prep_station})   # #48: the refund dialog offers only allowed dispositions
     return out
 
 

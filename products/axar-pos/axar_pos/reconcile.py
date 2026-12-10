@@ -340,8 +340,8 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
     for ref_id, ref_line in s.execute(select(StockMovement.ref_id, StockMovement.ref_line).where(
             StockMovement.tenant_id == tenant_id, StockMovement.kind == "sale_consumption")):
         moved[ref_id].add(int(ref_line) // 100)
-    stocked = {sku: mode for sku, mode in s.execute(select(Product.sku, Product.stock_mode)
-                                                    .where(Product.tenant_id == tenant_id))}
+    stocked = {p.sku: services.stock_source(s, tenant_id, p).stock_mode     # variants follow their base
+               for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
     for sale_id, ev in events_by_sale.items():
         f.checked += 1
         if ev.id not in applied:
