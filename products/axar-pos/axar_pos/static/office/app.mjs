@@ -65,6 +65,7 @@ function renderLogin(message) {
   const field = (label, input) => { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; };
   const tenant = el('input'); tenant.id = 'login-tenant'; tenant.autocomplete = 'organization';
   try { tenant.value = localStorage.getItem(LS_TENANT) || ''; } catch { /* ignore */ }
+  tenant.value = new URLSearchParams(location.search).get('tenant') || tenant.value;  // from the setup screen
   const login = el('input'); login.id = 'login-user'; login.autocomplete = 'username';
   const pw = el('input'); pw.id = 'login-password'; pw.type = 'password'; pw.autocomplete = 'current-password';
   const totp = el('input'); totp.id = 'login-totp'; totp.inputMode = 'numeric'; totp.maxLength = 6; totp.autocomplete = 'one-time-code';
