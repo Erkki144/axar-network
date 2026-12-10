@@ -64,6 +64,10 @@
    "kassa",
    "kontor"
   ],
+  "test_first_run_ui.py": [
+   "kontor",
+   "oigused"
+  ],
   "test_inventory_ui.py": [
    "ladu",
    "retseptuur",
