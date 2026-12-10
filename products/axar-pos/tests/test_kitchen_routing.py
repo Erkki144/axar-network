@@ -96,3 +96,20 @@ def test_only_the_office_sets_timers_and_a_screen_reads_its_own_place(world):
     assert adm.c.put("/api/v1/admin/kitchen-timers", headers=adm.h, json=body).status_code == 200
     assert lion_kds.get("/api/v1/kitchen/timers").json() == {"location_id": l1, "warn_min": 4, "late_min": 9}
     assert peng_kds.get("/api/v1/kitchen/timers").json()["warn_min"] == 8           # the other place: default
+
+
+def test_only_the_office_adds_tables_and_a_till_sees_only_its_places_tables(world):
+    """Owner 09.12 (saalikaart): tables are an office setting (password + TOTP)."""
+    adm = world.admin()
+    lion_till, _, _ = place(world, adm, "L1", "4829", "9164")
+    peng_till, _, _ = place(world, adm, "L2", "5372", "6481")
+    l1 = world.ids[("t-a", "L1")]
+    body = {"location_id": l1, "code": "T9", "name": "Terrass 9", "seats": 4, "map_row": 1, "map_col": 1}
+    assert lion_till.c.post("/api/v1/admin/tables", headers=lion_till.h, json=body).status_code == 403
+    r = adm.post("/api/v1/admin/tables", body)
+    assert r.status_code == 201, r.text
+    assert lion_till.c.put(f"/api/v1/admin/tables/{r.json()['id']}", headers=lion_till.h,
+                           json={"seats": 9}).status_code == 403
+    mine = {t["code"]: t for t in lion_till.get("/api/v1/tables").json()}
+    assert (mine["T9"]["seats"], mine["T9"]["map_row"], mine["T9"]["map_col"]) == (4, 1, 1)
+    assert "T9" not in {t["code"] for t in peng_till.get("/api/v1/tables").json()}

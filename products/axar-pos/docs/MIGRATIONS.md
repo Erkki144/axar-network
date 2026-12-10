@@ -39,6 +39,7 @@ number, so the history is one straight line.
 | 0024 | `order_line_moves` (split a bill by items) | PR #129 (owner 08.12) | released |
 | 0025 | `kitchen_ticket_lines.started_at`, `locations.kds_warn_min/kds_late_min` (KDS "töös" + timers) | PR #132 (owner 08.12) | released |
 | 0026 | `products.variant_of_id/variant_label` (forced choice as variants) | PR #133 (owner 08.12) | released |
-| 0027 | `orders.fired_course`, `order_lines.course`, `kitchen_ticket_lines.course` (courses: hold / fire) | PR pos-courses (owner 08.12) | draft |
+| 0027 | `orders.fired_course`, `order_lines.course`, `kitchen_ticket_lines.course` (courses: hold / fire) | PR #135 (owner 08.12) | released |
+| 0028 | `dining_tables.seats/map_row/map_col` (floor map) | PR pos-floor-map (owner 09.12) | draft |
 
 When a PR merges, update this table in the same PR.

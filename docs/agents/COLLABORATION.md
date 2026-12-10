@@ -86,6 +86,8 @@ on eraldi ja seal pole võrgutransporti; GitHubi agentide kulu piirab käivitust
 
 ## Mida see ei tee
 
+- Ei juuruta tootmisse: veebileht läheb tootmisse ainult `deploy-production` töövooga omaniku kinnitusel
+  (`docs/deploy/README.md`).
 - Ei ühenda, ei avalda, ei tee makseid, ei kasuta tasulist API-t ilma omaniku eraldi loata.
 - AION-i automaatset käivitamist teiste agentide poolt ei garanteeri: Codex reageerib inimese `@codex` käsule ja
   oma automaatsetele PR-ülevaatustele. Täisautomaatne AION vajaks OpenAI API võtit (tasuline → omaniku luba).

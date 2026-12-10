@@ -3,18 +3,18 @@
  "target": {
   "target": "demo-app",
   "name": "AXAR proovirakendus (tools/playwright/fixture)",
-  "run_id": "20261208T214838Z"
+  "run_id": "20261208T221922Z"
  },
  "axar": [
   {
    "target": "axar-one-till",
    "name": "AXAR ONE kassa (/one/)",
-   "run_id": "20261208T214844Z"
+   "run_id": "20261208T221929Z"
   },
   {
    "target": "axar-one-office",
    "name": "AXAR ONE kontor (/office/)",
-   "run_id": "20261208T214910Z"
+   "run_id": "20261208T221955Z"
   }
  ],
  "summary": {
@@ -126,7 +126,7 @@
    "axar_flow": {
     "flow": "cash-sale",
     "interactions": 5,
-    "ms": 2005
+    "ms": 2056
    }
   },
   {
@@ -295,7 +295,7 @@
    "axar_flow": {
     "flow": "open-drawer",
     "interactions": 3,
-    "ms": 1052
+    "ms": 1061
    }
   },
   {
@@ -421,7 +421,7 @@
    "target_flow": {
     "flow": "product-search",
     "interactions": 2,
-    "ms": 286
+    "ms": 284
    },
    "axar_flow": null,
    "better_ux_elsewhere": []
@@ -616,7 +616,7 @@
    "axar_flow": {
     "flow": "recipes",
     "interactions": 2,
-    "ms": 1084
+    "ms": 1079
    }
   },
   {
@@ -656,7 +656,7 @@
    "axar_flow": {
     "flow": "staff",
     "interactions": 1,
-    "ms": 732
+    "ms": 722
    }
   },
   {
@@ -759,7 +759,7 @@
    "axar_flow": {
     "flow": "kitchen-view",
     "interactions": 1,
-    "ms": 735
+    "ms": 719
    }
   },
   {
@@ -832,7 +832,7 @@
    "axar_flow": {
     "flow": "offline-limit",
     "interactions": 5,
-    "ms": 1424
+    "ms": 1437
    },
    "better_ux_elsewhere": []
   },
@@ -882,7 +882,7 @@
    "target_flow": {
     "flow": "settings-save",
     "interactions": 5,
-    "ms": 472
+    "ms": 474
    },
    "axar_flow": null,
    "better_ux_elsewhere": []

@@ -132,6 +132,8 @@ def test_ui_has_no_client_side_money_authority():
         # 08.12 kitchens + till->kitchen routes (office only; no money moves)
         "'/api/v1/admin/kitchens'", "`/api/v1/admin/kitchens/${k.id}`", "`/api/v1/admin/kitchens/${k.id}`",
         "'/api/v1/admin/kitchen-routes'", "'/api/v1/admin/kitchen-timers'",
+        # 09.12 tables + floor map (office only; no money moves)
+        "'/api/v1/admin/tables'", "`/api/v1/admin/tables/${sel.id}`", "`/api/v1/admin/tables/${t.id}`",
     ]), paths
     assert src.count("method: 'POST'") + src.count("method: 'PUT'") == len(writes)
     for money in ("/api/v1/sales/cash'", "/pay-cash`", "/refunds`", "/payments`"):

@@ -1,6 +1,6 @@
 # Võrdlus: AXAR proovirakendus (tools/playwright/fixture) ↔ AXAR ONE
 
-Sihtmärgi käivitus `20261208T214838Z`; AXAR ONE: `axar-one-till` 20261208T214844Z, `axar-one-office` 20261208T214910Z.
+Sihtmärgi käivitus `20261208T221922Z`; AXAR ONE: `axar-one-till` 20261208T221929Z, `axar-one-office` 20261208T221955Z.
 
 Mõlemas 7 · **puudub AXAR-is 1** · ainult AXAR-is 19 · parem kasutus mujal 0. Nõuandev: iga puudujääk on küsimus #60 tööjärjekorrale, mitte otsus.
 
