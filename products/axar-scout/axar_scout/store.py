@@ -99,11 +99,17 @@ def prune(store: Path, target_id: str, keep: int) -> None:
 
 
 def screen_title(s: dict) -> str:
-    """The most specific heading: the deepest level, last on the page (menus come first)."""
-    if not s["headings"]:      # no heading on the screen (a finding of its own): name it by the menu path
-        return (s.get("clicks") or [None])[-1] or s["title"] or s["id"]
-    deepest = max(h["level"] for h in s["headings"] if h["level"] <= 2) if any(h["level"] <= 2 for h in s["headings"]) else s["headings"][0]["level"]
-    return [h["text"] for h in s["headings"] if h["level"] == deepest][-1]
+    """The screen's name from what the application already exposes, in this order: the selected menu items
+    and tabs (aria-current / aria-selected / active), then the most specific heading, then the click path.
+    SCOUT adapts to the application: a screen without a visible heading is not a defect for SCOUT."""
+    sel = [n["name"] for n in s.get("nav", []) if n.get("selected")]
+    if sel:
+        return " › ".join(dict.fromkeys(sel))
+    if s.get("headings"):
+        low = [h for h in s["headings"] if h["level"] <= 2] or s["headings"]
+        deepest = max(h["level"] for h in low)
+        return [h["text"] for h in low if h["level"] == deepest][-1]
+    return (s.get("clicks") or [None])[-1] or s.get("title") or s["id"]
 
 
 def _cell(s: str) -> str:
@@ -128,9 +134,9 @@ def report_md(run: dict, states: list[dict], edges: list[dict], flows: list[dict
         for e in edges:
             L.append(f'  {e["from"]} -->|{_cell(e["via"]).replace("|", "/")}| {e["to"]}')
         L += ["```", "", "## Ekraanid", "",
-              "| id | tee | pealkirjad | menüü | nupud | väljad | tabelid |", "|---|---|---|---|---|---|---|"]
+              "| id | ekraan | tee | pealkirjad | menüü | nupud | väljad | tabelid |", "|---|---|---|---|---|---|---|---|"]
         for s in states:
-            L.append(f"| {s['id']} | {_cell(' › '.join(s['clicks']) or s['entry'])} | "
+            L.append(f"| {s['id']} | {_cell(screen_title(s))} | {_cell(' › '.join(s['clicks']) or s['entry'])} | "
                      f"{_cell('; '.join(h['text'] for h in s['headings'][:4]))} | {len(s['nav'])} | "
                      f"{_cell(', '.join(sorted({b['name'] for b in s['buttons']})[:12]))} | "
                      f"{_cell(', '.join(f['label'] or f['type'] for f in s['fields'][:10]))} | "

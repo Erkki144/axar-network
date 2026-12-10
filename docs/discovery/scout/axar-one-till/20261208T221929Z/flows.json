@@ -1,6 +1,6 @@
 {
  "target": "axar-one-till",
- "run_id": "20261208T214844Z",
+ "run_id": "20261208T221929Z",
  "flows": [
   {
    "id": "open-drawer",
@@ -13,7 +13,7 @@
      "do": "goto",
      "path": "/one/",
      "ok": true,
-     "ms": 353
+     "ms": 363
     },
     {
      "do": "click",
@@ -26,13 +26,13 @@
      "selector": "#float-input",
      "value": "50,00",
      "ok": true,
-     "ms": 9
+     "ms": 7
     },
     {
      "do": "click",
      "selector": "#confirm-open-drawer",
      "ok": true,
-     "ms": 339
+     "ms": 340
     },
     {
      "do": "expect",
@@ -42,7 +42,7 @@
     }
    ],
    "interactions": 3,
-   "ms": 1052,
+   "ms": 1061,
    "blocked_requests": [],
    "page_errors": []
   },
@@ -63,37 +63,37 @@
      "do": "click",
      "selector": "#product-grid button[aria-label^='Lisa ostukorvi: Kohv,']",
      "ok": true,
-     "ms": 349
+     "ms": 350
     },
     {
      "do": "expect",
      "selector": "#quote-state:has-text('Summad arvutas server.')",
      "ok": true,
-     "ms": 3
+     "ms": 4
     },
     {
      "do": "click",
      "selector": "#pay-button",
      "ok": true,
-     "ms": 324
+     "ms": 327
     },
     {
      "do": "click",
      "selector": "#tender-input",
      "ok": true,
-     "ms": 313
+     "ms": 332
     },
     {
      "do": "click",
      "selector": ".quick-amounts button:has-text('10 €')",
      "ok": true,
-     "ms": 320
+     "ms": 333
     },
     {
      "do": "click",
      "selector": "#confirm-payment",
      "ok": true,
-     "ms": 314
+     "ms": 316
     },
     {
      "do": "expect",
@@ -112,11 +112,11 @@
      "name": "receipt",
      "screenshot": "flow-cash-sale-10-receipt.jpg",
      "ok": true,
-     "ms": 21
+     "ms": 35
     }
    ],
    "interactions": 5,
-   "ms": 2005,
+   "ms": 2056,
    "blocked_requests": [],
    "page_errors": []
   },
@@ -131,25 +131,25 @@
      "do": "goto",
      "path": "/one/",
      "ok": true,
-     "ms": 345
+     "ms": 350
     },
     {
      "do": "click",
      "role": "button",
      "name": "Köök",
      "ok": true,
-     "ms": 366
+     "ms": 350
     },
     {
      "do": "screenshot",
      "name": "kitchen",
      "screenshot": "flow-kitchen-view-03-kitchen.jpg",
      "ok": true,
-     "ms": 24
+     "ms": 18
     }
    ],
    "interactions": 1,
-   "ms": 735,
+   "ms": 719,
    "blocked_requests": [],
    "page_errors": []
   }
