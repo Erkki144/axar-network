@@ -109,6 +109,19 @@ REFUND_ROLES = ("manager", "owner")
 # --------------------------------------------------------------------------- time
 
 
+
+def stock_source(s: Session, tenant_id: str, p: Product) -> Product:
+    """Owner 08.12 variants: "Latte · kaerapiim" without stock settings of its own
+    follows its base ("Latte"): the base's recipe or stocked item is consumed until
+    the variant gets a recipe or item of its own (then that one, e.g. oat milk).
+    Without this a new variant would sell without consuming anything (#60)."""
+    if p.stock_mode == "none" and p.variant_of_id is not None:
+        base = s.scalar(select(Product).where(Product.id == p.variant_of_id, Product.tenant_id == tenant_id))
+        if base is not None:
+            return base
+    return p
+
+
 def business_date_for(moment: datetime, settings: Settings) -> date:
     local = moment.astimezone(ZoneInfo(settings.business_timezone))
     return (local - timedelta(hours=settings.business_day_cutoff_hour)).date()
@@ -884,7 +897,8 @@ def _check_disposition(s: Session, tenant_id: str, sl: SaleLine, req: RefundLine
     - a product without stock tracking can only be "none"."""
     if req.disposition not in DISPOSITIONS:
         raise InvalidRefund(f"line {req.line_no}: disposition must be restock, waste or none")
-    mode = s.scalar(select(Product.stock_mode).where(Product.id == sl.product_id, Product.tenant_id == tenant_id))
+    sold = s.scalar(select(Product).where(Product.id == sl.product_id, Product.tenant_id == tenant_id))
+    mode = stock_source(s, tenant_id, sold).stock_mode if sold is not None else None
     if req.disposition == "restock" and mode != "item":
         raise InvalidRefund(f"line {req.line_no}: only sealed stocked goods can go back to stock"
                             + (" (prepared food is written off, never restocked as ingredients)"

@@ -51,7 +51,7 @@ from .models import (
     SupplierDocumentLine,
     Warehouse,
 )
-from .services import Conflict, DomainError, NotFound
+from .services import Conflict, DomainError, NotFound, stock_source
 
 ITEM_KINDS = ("ingredient", "finished", "resale", "packaging")
 UOMS = ("kg", "l", "pcs")
@@ -499,6 +499,8 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
     plan: list[tuple[int, int, int]] = []  # (line_no, item_id, qty_micro)
     for line_no, (sku, qty) in enumerate(lines, start=1):
         p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == sku))
+        if p is not None:
+            p = stock_source(s, tenant_id, p)      # a variant without its own recipe follows its base
         if p is None or p.stock_mode == "none":
             continue
         if wh is None:

@@ -279,6 +279,11 @@ tšeki ja kontrollide (R11, R14) loogika jääb samaks: üks rida ühe toote koh
   - kassa režiimis „Märgi otsas“ avab põhitoote nupp sama akna ja puudutus märgib selle
     variandi otsas või jälle müüki.
 - Migratsioon 0026 lisab väljad `products.variant_of_id` ja `variant_label`.
+- **Laokulu (10.12, #60):** variant, millel pole oma retsepti ega laokaupa, kulutab **põhitoote**
+  retsepti või laokaupa (nt „Latte · tavaline piim“ = Latte retsept). Kui variandile salvestada oma
+  retsept (nt kaerajoogiga), kulub ainult see. Varem müüdi uus variant ilma laokuluta ja R9 seda ei
+  märganud. Tagastusel on põhitoote retseptiga variant valmistoit: ainult „maha kanda“, mitte lattu.
+  Muudatus kehtib edaspidistele müükidele; juba töödeldud müüke tagantjärele ei muudeta.
 
 ### 4.11 Käigud – hoia / saada (08.12, PR pos-courses)
 
