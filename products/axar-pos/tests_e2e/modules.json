@@ -72,6 +72,16 @@
    "kontor",
    "kassa"
   ],
+  "test_golden_journey_ui.py": [
+   "kontor",
+   "tootajad",
+   "oigused",
+   "kassa",
+   "kook",
+   "ladu",
+   "retseptuur",
+   "finantsid"
+  ],
   "test_inventory_ui.py": [
    "ladu",
    "retseptuur",

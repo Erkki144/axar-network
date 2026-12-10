@@ -127,6 +127,7 @@ def test_ui_has_no_client_side_money_authority():
         # button audit G4/G7: devices (one-time enrolment code, revoke) and leaving staff
         "'/api/v1/admin/enrollment-codes'", "`/api/v1/admin/devices/${d.id}/revoke`",
         "`/api/v1/admin/staff/${s.id}/deactivate`",
+        "`/api/v1/admin/staff/${s.id}/credentials`",  # #60: owner gives a manager office access
         # Z report: closes a business day (office, freezes figures; moves no money)
         "'/api/v1/admin/day-closures'",
         # 08.12 kitchens + till->kitchen routes (office only; no money moves)

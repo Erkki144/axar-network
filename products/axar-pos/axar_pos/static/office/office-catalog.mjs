@@ -50,7 +50,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
       const li = el('li', 'recon-row warning'); li.dataset.version = v.id;
       const top = el('div', 'recon-top');
       top.append(el('strong', null, `${v.product_name} · ${v.price_list_name}: ${priceText(v.price_cents)}`),
-        el('small', null, `esitas ${v.created_by} · ${when(v.created_at)} · kehtib alates ${when(v.valid_from)}`));
+        el('small', null, `esitas ${v.created_by_name || v.created_by} · ${when(v.created_at)} · kehtib alates ${when(v.valid_from)}`));
       li.append(top);
       if (v.reason) li.append(el('p', 'muted', `Põhjus: ${v.reason}`));
       const out = el('div'); out.setAttribute('role', 'status');

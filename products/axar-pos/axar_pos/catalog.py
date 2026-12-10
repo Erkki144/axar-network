@@ -592,7 +592,11 @@ def reject_price(s: Session, tenant_id: str, version_id: str, *, actor: str, now
 def pending_prices(s: Session, tenant_id: str) -> list[dict]:
     names = dict(s.execute(select(Product.id, Product.name).where(Product.tenant_id == tenant_id)).all())
     lists = dict(s.execute(select(PriceList.id, PriceList.name).where(PriceList.tenant_id == tenant_id)).all())
+    from .models import Staff   # who proposed it, by name (the approver must know who the other person is)
+
+    people = dict(s.execute(select(Staff.id, Staff.display_name).where(Staff.tenant_id == tenant_id)).all())
     return [{**version_out(v), "product_name": names.get(v.product_id),
+             "created_by_name": people.get(v.created_by, v.created_by),
              "price_list_name": lists.get(v.price_list_id) if v.price_list_id else "Põhihind"}
             for v in s.scalars(select(PriceVersion).where(PriceVersion.tenant_id == tenant_id,
                                                           PriceVersion.status == "draft")
