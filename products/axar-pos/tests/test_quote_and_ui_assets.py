@@ -90,10 +90,15 @@ def test_ui_has_no_client_side_money_authority():
         "rec.path",
         "'/api/v1/sales/quote'", "'/api/v1/drawer/open'", "`/api/v1/drawer/${d.id}/close`",
         "`/api/v1/tables/${id}/order`", "`/api/v1/orders/${order.id}/lines`",
-        "`/api/v1/orders/${o.id}/kitchen`", "`/api/v1/kitchen/tickets/${tk.id}/ready`",
+        "`/api/v1/orders/${o.id}/kitchen`",
+        # S1 express card: get the register's hidden express bill, put the basket on it (no money)
+        "`/api/v1/registers/${S.registerId}/express-order`",
+        # sold-out mark ("otsas") at this till's place: no money
+        "`/api/v1/registers/${S.registerId}/sold-out`", "`/api/v1/orders/${order.id}/lines`", "`/api/v1/kitchen/tickets/${tk.id}/ready`", "`/api/v1/kitchen/tickets/${tk.id}/recall`", "`/api/v1/kitchen/tickets/${tk.id}/served`", "`/api/v1/kitchen/tickets/${tk.id}/start`",
         # identity (RFC-0002): enrol, PIN login, logout, two step-up approvals
         "'/api/v1/auth/devices/enroll'", "'/api/v1/auth/pin-login'", "'/api/v1/auth/logout'",
-        "'/api/v1/auth/approvals'", "'/api/v1/auth/approvals'",
+        "'/api/v1/auth/approvals'", "'/api/v1/auth/approvals'", "'/api/v1/auth/approvals'",
+        "'/api/v1/auth/approvals'",
         # inventory screens (#14): master data, invoice draft/post, recipes
         "'/api/v1/inventory/suppliers'", "'/api/v1/inventory/items'", "'/api/v1/inventory/documents'",
         "`/api/v1/inventory/documents/${d.id}/post`", "'/api/v1/inventory/recipes/preview'",
@@ -104,15 +109,29 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/auth/login'", "'/api/v1/auth/logout'", "'/api/v1/admin/pos-settings'",
         # office application (#76): its own login / logout
         "'/api/v1/auth/login'", "'/api/v1/auth/logout'",
+        "`/api/v1/sales/${sale.id}/kitchen`",  # 07.12: paid counter sale -> kitchen ticket (no money moves)
+        "`/api/v1/orders/${o.id}/void`",  # 07.12: void a sent item on an OPEN bill (no money moves)
+        "`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`",  # 07.12: % off a line of an OPEN bill
+        "`/api/v1/orders/${o.id}/move`", "`/api/v1/orders/${o.id}/merge`",  # 07.12: tables; no money moves
+        "`/api/v1/orders/${o.id}/split`",  # 08.12: some items to another table; no money moves
         "`/api/v1/sync/quarantine/${r.id}/retry`", "`/api/v1/sync/quarantine/${r.id}/dismiss`",
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
-        "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "'/api/v1/catalog/groups'",
+        "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`", "'/api/v1/catalog/groups'",
         "'/api/v1/pricing/prices'", "`/api/v1/pricing/prices/${v.id}/approve`",
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",
         "'/api/v1/pricing/lists'", "`/api/v1/pricing/outlets/${o.id}`",
         # staff, PINs and till grants (#81): the server generates the PIN; grants are office-only
         "'/api/v1/admin/staff'", "`/api/v1/admin/staff/${created.id}/pin/generate`",
         "`/api/v1/admin/staff/${s.id}/pin/generate`", "`/api/v1/admin/staff/${s.id}/registers`",
+        "`/api/v1/admin/staff/${created.id}/registers`",  # #81: explicit grants for a new person
+        # button audit G4/G7: devices (one-time enrolment code, revoke) and leaving staff
+        "'/api/v1/admin/enrollment-codes'", "`/api/v1/admin/devices/${d.id}/revoke`",
+        "`/api/v1/admin/staff/${s.id}/deactivate`",
+        # Z report: closes a business day (office, freezes figures; moves no money)
+        "'/api/v1/admin/day-closures'",
+        # 08.12 kitchens + till->kitchen routes (office only; no money moves)
+        "'/api/v1/admin/kitchens'", "`/api/v1/admin/kitchens/${k.id}`", "`/api/v1/admin/kitchens/${k.id}`",
+        "'/api/v1/admin/kitchen-routes'", "'/api/v1/admin/kitchen-timers'",
     ]), paths
     assert src.count("method: 'POST'") + src.count("method: 'PUT'") == len(writes)
     for money in ("/api/v1/sales/cash'", "/pay-cash`", "/refunds`", "/payments`"):
@@ -123,7 +142,8 @@ def test_ui_has_no_client_side_money_authority():
 
 def test_till_and_office_are_separate_applications():
     """#76: the till bundle has no office code or navigation; the office bundle
-    has no till money operations. Shared: design system and format helpers."""
+    has no till money operations. Shared: design system, format helpers and the
+    read-only X/Z report view."""
     till_html = (STATIC_ONE / "index.html").read_text(encoding="utf-8")
     till_js = "\n".join(p.read_text(encoding="utf-8") for p in STATIC_ONE.glob("*.mjs"))
     for forbidden in ('data-mode="office"', 'data-mode="inventory"'):
@@ -137,7 +157,8 @@ def test_till_and_office_are_separate_applications():
                       "/api/v1/auth/pin-login", "/api/v1/tables"):
         assert forbidden not in office_js, forbidden
     imports = [l for l in office_js.splitlines() if l.startswith("import ")]
-    assert all("'./" in l or "'../one/format.mjs'" in l for l in imports), imports
+    # shared display-only helpers: money formatting and the X/Z report view
+    assert all("'./" in l or "'../one/format.mjs'" in l or "'../one/closing-report.mjs'" in l for l in imports), imports
 
 
 def test_office_and_pos_urls(client):

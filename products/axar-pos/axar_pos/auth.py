@@ -37,7 +37,7 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from .config import Settings
 from .models import (
@@ -75,6 +75,7 @@ PERMISSIONS: dict[str, tuple[str, ...]] = {
     "receivables": MANAGER_ROLES,  # customer invoices, bank statement import/matching (C3)
     "catalog.write": MANAGER_ROLES,    # groups, product card, price DRAFTS (P1-1a)
     "pricing.approve": MANAGER_ROLES,  # approve / reject drafts; never one's own (four eyes)
+    "ai.review": MANAGER_ROLES,        # see AI proposals; approving also needs the intent's own permission
 }
 
 PIN_MIN, PIN_MAX = 4, 8
@@ -128,6 +129,10 @@ class PinUnavailable(Conflict):
     """#81: the PIN is taken by another active staff member of this tenant.
     Deliberately does not say whose; prefer the server-generated PIN."""
     code = "pin_unavailable"
+
+
+class PinOnlyMode(Forbidden):
+    code = "pin_only_mode"
 
 
 class InvalidGrant(DomainError):
@@ -333,13 +338,28 @@ def roles_at(staff: Staff, location_id: int | None) -> frozenset[str]:
 
 
 def may_work_on(staff: Staff, device: Device) -> bool:
-    """#81: active, a role at the device's location and, when the staff member
-    has register grants, the device's register is one of them. The DEVICE
-    decides the register; the client never names it."""
+    """#81, fail-closed. All of these must hold, checked on login AND on every
+    till request (``resolve_session``):
+
+    - the staff member is active, in the device's tenant, with a role at the
+      device's location;
+    - the device is bound to a register (an unbound device sells nothing);
+    - that register is active and belongs to the device's tenant and location;
+    - the register is EXPLICITLY granted to the staff member. No grants = no
+      till. There is no implicit "all registers", so a register added later is
+      never granted without an office decision.
+
+    The DEVICE decides the register; the client never names it."""
     if not staff.active or staff.tenant_id != device.tenant_id or not roles_at(staff, device.location_id):
         return False
-    granted = {g.register_id for g in staff.register_grants}
-    return not granted or device.register_id is None or device.register_id in granted
+    if device.register_id is None:
+        return False
+    s = object_session(device) or object_session(staff)
+    reg = s.get(Register, device.register_id) if s is not None else None
+    if reg is None or not reg.active or reg.tenant_id != device.tenant_id or reg.location_id != device.location_id:
+        return False
+    return any(g.register_id == device.register_id and g.tenant_id == device.tenant_id
+               for g in staff.register_grants)
 
 
 def device_by_token(s: Session, raw: str | None) -> Device | None:
@@ -357,6 +377,8 @@ def _new_session(s: Session, *, staff: Staff, device: Device | None, kind: str, 
                        staff_id=staff.id, device_id=device.id if device else None, kind=kind, mfa=mfa,
                        created_at=now, last_seen_at=now, expires_at=now + absolute)
     s.add(sess)
+    if device is not None:
+        device.last_seen_at = now  # office "last used" (button audit G4): a login counts
     return sess, raw
 
 
@@ -458,7 +480,7 @@ def enroll_device(s: Session, *, code: str, ip: str | None, now: datetime) -> tu
     raw = token()
     dev = Device(id=str(uuid.uuid4()), tenant_id=ec.tenant_id, location_id=ec.location_id,
                  register_id=ec.register_id, name=ec.device_name, token_hash=token_hash(raw),
-                 enrolled_by=ec.created_by, created_at=now)
+                 enrolled_by=ec.created_by, created_at=now, last_seen_at=now)
     # Single use under concurrency: conditional UPDATE claims the code.
     res = s.execute(update(EnrollmentCode).where(EnrollmentCode.id == ec.id, EnrollmentCode.used_at.is_(None))
                     .values(used_at=now, device_id=dev.id).execution_options(synchronize_session=False))
@@ -589,12 +611,22 @@ def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | No
 
 def pin_login(s: Session, *, device: Device, staff_id: str | None, pin: str, settings: Settings, now: datetime,
               ip: str | None, pepper: bytes | None = None) -> tuple[AuthSession, str, Staff]:
-    """staff_id None = #81 PIN-only (the server finds the person). A given
-    staff_id is the pre-#81 name-grid path: still verified by the server, and
-    a successful login backfills the blind index (lazy migration)."""
+    """staff_id None = #81 PIN-only (the server finds the person).
+
+    A client-named staff_id (the pre-#81 name grid) is accepted ONLY when PIN
+    identity is not configured (no pepper: demo / legacy installs). With a
+    pepper, the server never trusts a staff id from the till: it is refused
+    before any PIN is checked, so it cannot be used to bypass PIN-only mode or
+    to aim guesses at one person. Legacy PINs without an index get a new PIN
+    in OFFICE (the staff list warns about them)."""
     from .db import bind_tenant
 
     bind_tenant(s, device.tenant_id)
+    if staff_id is not None and pepper is not None:
+        audit(s, now, "login.pin", "fail", tenant_id=device.tenant_id, device_id=device.id, ip=ip,
+              detail="mode=staff_select refused: pin_only")
+        s.commit()
+        raise PinOnlyMode("this till signs in with the PIN only")
     if staff_id is None:
         staff = _identify_by_pin(s, device=device, pin=pin, pepper=pepper, now=now, ip=ip)
     else:
@@ -604,27 +636,7 @@ def pin_login(s: Session, *, device: Device, staff_id: str | None, pin: str, set
     audit(s, now, "login.pin", "ok", tenant_id=device.tenant_id, staff_id=staff.id, device_id=device.id,
           session_id=sess.id, ip=ip, detail="mode=pin_only" if staff_id is None else "mode=staff_select")
     s.commit()
-    if staff_id is not None and pepper is not None and staff.pin_index is None:
-        _backfill_pin_index(s, staff, pin, pepper, now)
     return sess, raw, staff
-
-
-def _backfill_pin_index(s: Session, staff: Staff, pin: str, pepper: bytes, now: datetime) -> None:
-    """Legacy Argon2-only PINs cannot be indexed offline (the PIN is not
-    recoverable). The first successful login computes it. If another active
-    person already holds the same PIN, the index stays empty and the office
-    is told to issue a new PIN (audit 'pin_index.backfill' conflict)."""
-    staff.pin_index = pin_index(pepper, staff.tenant_id, pin)
-    try:
-        s.commit()
-        outcome = "ok"
-    except IntegrityError as e:
-        s.rollback()
-        if not _pin_conflict(e):
-            raise
-        outcome = "conflict"
-    audit(s, now, "pin_index.backfill", outcome, tenant_id=staff.tenant_id, staff_id=staff.id)
-    s.commit()
 
 
 # ------------------------------------------------------- password + TOTP
@@ -850,9 +862,10 @@ def generate_pin(s: Session, who: Principal, staff_id: str, now: datetime, peppe
 
 def set_register_grants(s: Session, who: Principal, staff_id: str, register_ids: list[int],
                         now: datetime) -> Staff:
-    """Replace the registers a staff member may work on. Empty list = every
-    register at their role locations. Takes effect at the next request of an
-    open till session (resolve_session)."""
+    """Replace the registers a staff member may work on (#81, explicit).
+    An empty list means NO till at all (not "all"). Only active registers at
+    a location where the person holds a role can be granted. Takes effect at
+    the next request of an open till session (``resolve_session``)."""
     st = _managed_staff(s, who, staff_id)
     ids = sorted(set(register_ids))
     regs = s.scalars(select(Register).where(Register.tenant_id == who.tenant_id, Register.id.in_(ids))).all() \
@@ -861,12 +874,24 @@ def set_register_grants(s: Session, who: Principal, staff_id: str, register_ids:
         raise NotFound("register not found")
     for reg in regs:
         require_admin(who, reg.location_id)
+        if not reg.active:
+            raise InvalidGrant(f"register {reg.code} is not active")
         if not roles_at(st, reg.location_id):
             raise InvalidGrant("give the staff member a role at this register's location first")
-    st.register_grants = [StaffRegisterGrant(tenant_id=who.tenant_id, register_id=r.id, created_by=who.staff_id,
-                                             created_at=now) for r in regs]
+    # Diff, not replace: re-saving a register that is already granted must not
+    # insert a duplicate row before the old one is deleted.
+    keep = set(ids)
+    for g in list(st.register_grants):
+        if g.register_id not in keep:
+            st.register_grants.remove(g)
+    s.flush()
+    have = {g.register_id for g in st.register_grants}
+    for r in regs:
+        if r.id not in have:
+            st.register_grants.append(StaffRegisterGrant(tenant_id=who.tenant_id, register_id=r.id,
+                                                         created_by=who.staff_id, created_at=now))
     audit(s, now, "staff.registers_set", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
-          session_id=who.session_id, detail=f"target={st.id} registers={ids or 'all_at_role_locations'}")
+          session_id=who.session_id, detail=f"target={st.id} registers={ids or 'none'}")
     s.commit()
     return st
 

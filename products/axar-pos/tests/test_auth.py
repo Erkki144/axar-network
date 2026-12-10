@@ -83,11 +83,21 @@ class World:
         assert r.status_code == 200, r.text
         return Client(self.c, r.json()["token"])
 
-    def staff(self, adm, name, roles, pin):
+    def staff(self, adm, name, roles, pin, grant=True):
+        """Create a person like the office does: roles, PIN and (#81, explicit)
+        the tills they may work on: here every active register at their role
+        locations. grant=False leaves them without any till."""
         r = adm.post("/api/v1/admin/staff", {"display_name": name, "pin": pin,
                                              "roles": [{"role": ro, "location_id": loc} for ro, loc in roles]})
         assert r.status_code == 201, r.text
-        return r.json()["id"]
+        sid = r.json()["id"]
+        if grant:
+            locs = {loc for _, loc in roles}
+            regs = [x["id"] for x in adm.get("/api/v1/admin/registers").json()
+                    if None in locs or x["location"]["id"] in locs]
+            g = adm.put(f"/api/v1/admin/staff/{sid}/registers", {"register_ids": regs})
+            assert g.status_code == 200, g.text
+        return sid
 
     def device(self, adm, tenant="t-a", loc="L1", reg="R1", name="Kassa"):
         body = {"location_id": self.ids[(tenant, loc)], "device_name": name,
@@ -99,8 +109,8 @@ class World:
         return r.json()["device_token"]
 
     def till(self, device_token, staff_id, pin):
-        r = self.c.post("/api/v1/auth/pin-login", json={"staff_id": staff_id, "pin": pin},
-                        headers={"X-Device-Token": device_token})
+        # #81: PIN only; the server finds the person (staff_id is kept for readability).
+        r = self.c.post("/api/v1/auth/pin-login", json={"pin": pin}, headers={"X-Device-Token": device_token})
         assert r.status_code == 200, r.text
         return Client(self.c, r.json()["token"], device_token)
 
@@ -241,7 +251,7 @@ def test_device_token_is_stored_hashed(shop):
 
 def test_correct_pin_from_unenrolled_or_foreign_device_is_rejected(shop, world):
     c = world.c
-    body = {"staff_id": shop["cashier"], "pin": "4829"}
+    body = {"pin": "4829"}
     assert c.post("/api/v1/auth/pin-login", json=body).status_code == 401
     assert c.post("/api/v1/auth/pin-login", json=body, headers={"X-Device-Token": "forged"}).status_code == 401
     adm_b = world.admin("t-b")
@@ -251,7 +261,7 @@ def test_correct_pin_from_unenrolled_or_foreign_device_is_rejected(shop, world):
 
 def test_pin_works_only_at_staff_location(shop, world):
     dev_l2 = world.device(shop["adm"], loc="L2")
-    r = world.c.post("/api/v1/auth/pin-login", json={"staff_id": shop["cashier"], "pin": "4829"},
+    r = world.c.post("/api/v1/auth/pin-login", json={"pin": "4829"},
                      headers={"X-Device-Token": dev_l2})
     assert r.status_code == 401
     staff = world.c.get("/api/v1/auth/device", headers={"X-Device-Token": dev_l2}).json()["staff"]
@@ -261,13 +271,13 @@ def test_pin_works_only_at_staff_location(shop, world):
 def test_pin_brute_force_locks_staff_and_device(shop, world):
     c, dev = world.c, shop["dev"]
     for _ in range(auth.LOCK_AFTER):
-        r = c.post("/api/v1/auth/pin-login", json={"staff_id": shop["cashier"], "pin": "0000"},
+        r = c.post("/api/v1/auth/pin-login", json={"pin": "0000"},
                    headers={"X-Device-Token": dev})
         assert r.status_code == 401
-    r = c.post("/api/v1/auth/pin-login", json={"staff_id": shop["cashier"], "pin": "4829"},
+    r = c.post("/api/v1/auth/pin-login", json={"pin": "4829"},
                headers={"X-Device-Token": dev})
     assert r.status_code == 429                                   # locked even with the right PIN
-    r = c.post("/api/v1/auth/pin-login", json={"staff_id": shop["manager"], "pin": "7351"},
+    r = c.post("/api/v1/auth/pin-login", json={"pin": "7351"},
                headers={"X-Device-Token": dev})
     assert r.status_code == 429                                   # the device is locked too
     world.clock.at += timedelta(seconds=31)
@@ -538,7 +548,7 @@ def test_cashier_closes_without_approval_when_count_matches(shop):
 
 
 def test_auth_events_are_recorded_and_append_only(shop, world):
-    world.c.post("/api/v1/auth/pin-login", json={"staff_id": shop["cashier"], "pin": "0000"},
+    world.c.post("/api/v1/auth/pin-login", json={"pin": "0000"},
                  headers={"X-Device-Token": shop["dev"]})
     events = shop["adm"].get("/api/v1/admin/auth-events").json()
     kinds = {(e["event"], e["outcome"]) for e in events}
@@ -591,14 +601,15 @@ def test_rls_hides_other_tenants_staff_on_postgres(shop, world):
 
 def test_concurrent_wrong_pins_are_all_counted(shop, world):
     """No lost updates: N parallel wrong PINs must count N failures on the
-    device and on the staff member (real race on PostgreSQL)."""
+    device (real race on PostgreSQL). #81 PIN-only: a wrong PIN names nobody,
+    so the device carries the lockout; no staff member's counter moves."""
     from concurrent.futures import ThreadPoolExecutor
 
     from axar_pos.models import Device
 
     n = 12
     world.clock.at = world.clock.at  # frozen clock: all attempts in the same window
-    body = {"staff_id": shop["cashier"], "pin": "0000"}
+    body = {"pin": "0000"}
 
     def attempt(_):
         return world.c.post("/api/v1/auth/pin-login", json=body, headers={"X-Device-Token": shop["dev"]}).status_code
@@ -610,9 +621,9 @@ def test_concurrent_wrong_pins_are_all_counted(shop, world):
         st = s.get(Staff, shop["cashier"])
         dev = s.scalar(select(Device).where(Device.token_hash == auth.token_hash(shop["dev"])))
     failed = codes.count(401)
-    assert st.failed_pin_attempts == failed and dev.failed_pin_attempts == failed, (codes, st.failed_pin_attempts,
-                                                                                     dev.failed_pin_attempts)
-    assert st.pin_locked_until is not None and dev.pin_locked_until is not None
+    assert st.failed_pin_attempts == 0 and dev.failed_pin_attempts == failed, (codes, st.failed_pin_attempts,
+                                                                                dev.failed_pin_attempts)
+    assert dev.pin_locked_until is not None
     # Parallel guesses cannot all slip past the lockout check: exactly
     # LOCK_AFTER are evaluated, the rest are refused as locked.
     assert failed == auth.LOCK_AFTER and codes.count(429) == n - auth.LOCK_AFTER, codes
@@ -774,10 +785,72 @@ def test_owner_changes_a_staff_pin_old_pin_stops_and_new_pin_works(shop, world):
     adm, dev = shop["adm"], shop["dev"]
     r = adm.put(f"/api/v1/admin/staff/{shop['cashier']}/pin", {"pin": "6157"})
     assert r.status_code == 204, r.text
-    old = world.c.post("/api/v1/auth/pin-login", json={"staff_id": shop["cashier"], "pin": "4829"},
+    old = world.c.post("/api/v1/auth/pin-login", json={"pin": "4829"},
                        headers={"X-Device-Token": dev})
     assert old.status_code == 401
     assert world.till(dev, shop["cashier"], "6157").get("/api/v1/auth/me").status_code == 200
     ev = adm.get("/api/v1/admin/auth-events").json()
     rows = ev if isinstance(ev, list) else ev.get("events", [])
     assert any("pin" in (x.get("event") or "") and x.get("outcome") == "ok" for x in rows), rows[:5]
+
+
+# ------------------------------------------- shifts in OFFICE (button audit)
+
+
+def test_office_shift_history_is_location_scoped_and_shows_movements(shop, world):
+    """What the till did with cash stays viewable in OFFICE: the drawer list for
+    the day and each drawer's cash movements. A location manager sees only
+    their location; a till session sees nothing."""
+    loc2 = world.ids[("t-a", "L2")]
+    reg2 = world.ids[("t-a", "L2", "R1")]
+    d1 = open_drawer(shop["till"], shop["reg"])
+    did = shop["till"].get(f"/api/v1/registers/{shop['reg']}/drawer").json()["drawer"]["id"]
+    r = shop["till"].post(f"/api/v1/drawer/{did}/movements",
+                          {"direction": "in", "amount_cents": 1000, "reason_code": "FLOAT_TOPUP",
+                           "reason_text": "Vahetusraha"},
+                          {"Idempotency-Key": str(uuid.uuid4())})
+    assert r.status_code in (200, 201), r.text
+    cash2 = world.staff(shop["adm"], "Liis", [("cashier", loc2)], "6183")
+    open_drawer(world.till(world.device(shop["adm"], loc="L2"), cash2, "6183"), reg2)
+
+    day = world.clock().date().isoformat()
+    owner = shop["adm"].get(f"/api/v1/admin/drawers?business_date={day}").json()
+    assert {d["register"]["id"] for d in owner["drawers"]} == {shop["reg"], reg2}
+    mine = next(d for d in owner["drawers"] if d["id"] == did)
+    assert (mine["opened_by_name"], mine["location"]["id"]) == ("Kati", shop["loc"])
+
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                             {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)       # manager of L1 only
+    assert [d["id"] for d in mgr.get(f"/api/v1/admin/drawers?business_date={day}").json()["drawers"]] == [did]
+    other = next(d["id"] for d in owner["drawers"] if d["id"] != did)
+    assert mgr.get(f"/api/v1/admin/drawers/{other}").status_code == 403
+
+    detail = mgr.get(f"/api/v1/admin/drawers/{did}").json()
+    assert [(m["direction"], m["amount_cents"], m["actor_name"]) for m in detail["movements"]] == [("in", 1000, "Kati")]
+    assert shop["till"].get(f"/api/v1/admin/drawers?business_date={day}").status_code in (401, 403)
+    assert d1 is not None
+
+
+def test_office_activity_log_names_people_and_devices_and_filters_problems(shop, world):
+    """Button audit G5: the append-only log is readable in OFFICE with names,
+    not ids, and can show only the problems. Location managers may not read it."""
+    adm = shop["adm"]
+    assert adm.post(f"/api/v1/admin/staff/{shop['cook']}/deactivate").status_code == 200
+    r = world.c.post("/api/v1/auth/pin-login", json={"pin": "0000"}, headers={"X-Device-Token": shop["dev"]})
+    assert r.status_code == 401
+    rows = adm.get("/api/v1/admin/auth-events?limit=50").json()
+    off = next(x for x in rows if x["event"] == "staff.deactivate")
+    assert off["staff_name"] == "Omanik" and off["detail_text"] == "kellele: Kokk"
+    pin = next(x for x in rows if x["event"] == "login.pin" and x["outcome"] == "ok")
+    assert (pin["staff_name"], pin["device_name"]) == ("Kati", "Kassa")
+    problems = adm.get("/api/v1/admin/auth-events?problems_only=true").json()
+    assert problems and all(x["outcome"] != "ok" for x in problems)
+    assert any(x["event"] == "login.pin" and x["device_name"] == "Kassa" for x in problems)
+    secret = adm.put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                     {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)       # manager of L1 only
+    assert mgr.get("/api/v1/admin/auth-events").status_code == 403
+    # The office offers the tab only to whom the server will show it (no red 403 screen).
+    assert mgr.get("/api/v1/auth/me").json()["audit_log"] is False
+    assert adm.get("/api/v1/auth/me").json()["audit_log"] is True

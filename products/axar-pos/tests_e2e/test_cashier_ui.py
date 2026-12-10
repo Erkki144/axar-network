@@ -22,6 +22,12 @@ def open_drawer(page: Page, float_eur: str = "50,00"):
     expect(page.locator("#drawer-status")).to_contain_text("avatud")
 
 
+def drawer_action(page: Page, action_id: str):
+    """Owner 07.12: cash in / out and closing live behind the top-row Kassa button."""
+    page.click("#drawer-menu")
+    page.click(f"#{action_id}")
+
+
 def add(page: Page, name: str, times: int = 1):
     btn = page.locator(f'#product-grid button[aria-label^="Lisa ostukorvi: {name},"]')
     for _ in range(times):
@@ -82,7 +88,7 @@ def test_catalog_comes_from_api_and_sale_uses_server_amounts(phone, server):
     s = sales(server)
     assert len(s) == 1 and s[0]["total_cents"] == 795 and s[0]["change_cents"] == 205
     phone.click("#next-customer")
-    expect(phone.locator("#drawer-status")).to_contain_text("oodatav sularaha 57,95 €")
+    expect(phone.locator("#drawer-status")).to_contain_text("57,95 €")
     expect(phone.locator("#basket-count")).to_have_text("0")
     no_horizontal_scroll(phone)
     record("express_sale_3_items", clicks_after_drawer_open=clicks - 2, ms_pay_to_receipt=latency_ms)
@@ -242,7 +248,9 @@ def test_two_registers_are_isolated(phone, server):
     add(phone, "Kohv")
     pay(phone, "2,50")
     phone.click("#next-customer")
-    phone.select_option("#register-select", str(regs[1]["id"]))
+    phone.goto(f"{server.base}/one/?kassa={regs[1]['code']}")     # demo/test start parameter; no picker in the UI
+    phone.wait_for_selector("#product-grid .product")
+    expect(phone.locator("#register-select")).to_have_count(0)
     expect(phone.locator("#drawer-status")).to_contain_text("Kassa on suletud")
     open_drawer(phone, "20,00")
     add(phone, "Latte")

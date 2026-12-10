@@ -82,7 +82,14 @@ def test_invoice_to_stock_to_recipe_to_sale(page):
     page.locator("button.inv-offer[data-offer='Päevasupp']").click()
     rl = page.locator(".recipe-line").first
     rl.locator("select").select_option(label="Kartul (kg)")
+    rl.locator("input").fill("0..2")                                  # typo: the row is named and marked
+    expect(page.locator("#recipe-cost")).to_contain_text("Kartul: „0..2“ ei ole kogus")
+    expect(rl.locator("input")).to_have_attribute("aria-invalid", "true")
+    page.click("#recipe-save")
+    expect(page.locator("#recipe-editor")).to_contain_text("Salvestamata: Kartul: „0..2“ ei ole kogus")
+    expect(page.locator("#recipe-editor")).not_to_contain_text("Kehtiv versioon")
     rl.locator("input").fill("0,2")
+    expect(rl.locator("input")).not_to_have_attribute("aria-invalid", "true")
     expect(page.locator("#cost-per-portion")).to_have_text("1,00 €")
     expect(page.locator("#price-net")).to_have_text("4,76 €")          # 5,90 incl. 24 % VAT
     expect(page.locator("#margin")).to_have_text("3,76 €")
@@ -151,7 +158,8 @@ def test_stock_card_redrawn_by_click_and_live_event_at_once_shows_one_table(page
     _post_invoice(other, "A-2", "1", "5,00")                           # another device: stock changes
     while len(held) < 2 and time.monotonic() < deadline + 10:
         page.wait_for_timeout(50)                                       # render 2 from the live event
-    page.wait_for_timeout(300)  # a posted invoice may emit more than one stock event (CI saw 3 renders)
+    # One posting from another device may send more than one "stock changed" event; each one
+    # redraws the open card. What matters: however many answers arrive together, ONE table.
     assert len(held) >= 2, "the live event did not redraw the open card"
     for route in held:                                                  # answers arrive together
         route.continue_()
@@ -159,3 +167,65 @@ def test_stock_card_redrawn_by_click_and_live_event_at_once_shows_one_table(page
     expect(page.locator("tr[data-kind='receipt']")).to_have_count(2)    # A-1 and A-2, once each
     expect(page.locator("table.inv-card")).to_have_count(1)
     other_ctx.close()
+
+
+def test_refund_puts_sealed_goods_back_and_asks_only_for_stocked_lines(page):
+    """#48 slice 1 in the browser: the refund dialog asks what happens to each
+    stocked line; sealed goods go back into stock at their cost."""
+    import httpx
+
+    from conftest import HEADERS
+
+    srv, mgr = page.srv, {**HEADERS, "X-Role": "manager"}
+
+    def post(path, body):
+        r = httpx.post(f"{srv.base}{path}", json=body, headers=mgr, timeout=5)
+        assert r.status_code in (200, 201), r.text
+        return r.json()
+
+    loc = next(r for r in srv.api("/api/v1/registers") if r["code"] == "KASSA1")["location"]["id"]
+    wh = post("/api/v1/inventory/warehouses", {"location_id": loc, "code": "W1", "name": "Ladu", "is_default": True})
+    bottle = post("/api/v1/inventory/items", {"sku": "VESIPUDEL", "name": "Vesi pudel", "kind": "resale", "uom": "pcs"})
+    sup = post("/api/v1/inventory/suppliers", {"code": "VESI", "name": "Vesi OÜ"})
+    doc = post("/api/v1/inventory/documents", {
+        "supplier_id": sup["id"], "doc_type": "delivery_note", "doc_no": "V-1", "doc_date": "2026-03-10",
+        "warehouse_id": wh["id"], "freight_cents": 0, "matches_document_id": None,
+        "lines": [{"item_id": bottle["id"], "qty_micro": 10_000_000, "net_cents": 1000, "vat_rate_bp": 2400}]})
+    post(f"/api/v1/inventory/documents/{doc['id']}/post", None)
+    water = next(p for p in srv.api("/api/v1/products") if p["sku"] == "VESI")
+    post("/api/v1/inventory/sell-item", {"product_id": water["id"], "item_id": bottle["id"]})
+
+    def bottles():
+        rows = httpx.get(f"{srv.base}/api/v1/inventory/stock", headers=mgr, timeout=5).json()
+        return next(x for x in rows if x["item_id"] == bottle["id"])["qty_micro"] // 1_000_000
+
+    page.reload()
+    page.wait_for_selector("#product-grid .product")
+    open_drawer(page)
+    add(page, "Mineraalvesi 0,5 l", 2)
+    add(page, "Kohv")
+    pay(page, "10,00")
+    page.click("#next-customer")
+    for _ in range(50):
+        if bottles() == 8:
+            break
+        time.sleep(0.1)
+    assert bottles() == 8
+
+    page.click('[data-mode="manager"]')
+    page.locator("#sales-list button", has_text="Tagasta").first.click()
+    page.locator('button[aria-label="Tagasta veel: Kohv"]').click()
+    expect(page.locator(".refund-disposition")).to_have_count(0)                  # coffee: not stock-tracked
+    page.locator('button[aria-label="Tagasta veel: Mineraalvesi 0,5 l"]').click()
+    sel = page.locator('.refund-disposition')
+    expect(sel).to_have_count(1)
+    page.fill("#refund-reason", "pudel avamata")
+    expect(page.locator("#confirm-refund")).to_be_disabled()                      # the cashier must choose
+    sel.select_option("restock")
+    page.click("#confirm-refund")
+    expect(page.locator("#refund-paid")).to_be_visible()
+    for _ in range(50):
+        if bottles() == 9:
+            break
+        time.sleep(0.1)
+    assert bottles() == 9                                                          # one sealed bottle back

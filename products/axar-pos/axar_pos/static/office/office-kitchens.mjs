@@ -1,0 +1,155 @@
+// AXAR ONE — office: kitchens, printers and routes (owner 08.12).
+//
+// "From which till to which kitchen printer": every place (location) has its kitchens
+// (Grill, Jäätis, Baar …) each with the printer its tickets print on. Routes say which
+// kitchen makes a till's kitchen items and its bar items; the place default covers table
+// bills and tills without their own route. A line without any route is shown on every
+// kitchen screen of the place, so nothing is ever lost. The server validates and audits.
+
+const STATIONS = [['kitchen', 'Köögitooted'], ['bar', 'Baaritooted']];
+
+export function createKitchensOffice({ call, el, stateBox, announce, button, field, errText }) {
+  const st = { kitchens: [], routes: [], registers: [], edit: null };
+
+  async function load() {
+    const [{ data: k }, { data: regs }] = await Promise.all([call('/api/v1/admin/kitchens'), call('/api/v1/admin/registers')]);
+    st.kitchens = k.kitchens; st.routes = k.routes; st.timers = k.timers || []; st.registers = regs;
+  }
+
+  function places() {
+    const m = new Map();
+    for (const r of st.registers) {
+      if (!m.has(r.location.id)) m.set(r.location.id, { ...r.location, registers: [] });
+      m.get(r.location.id).registers.push(r);
+    }
+    return [...m.values()];
+  }
+
+  async function render(body) {
+    body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
+    try { await load(); } catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
+    body.replaceChildren(el('div', 'section-label', 'Köögid ja printerid'),
+      el('p', 'muted', 'Määra iga müügikoha köögid ja nende printerid ning see, millisest kassast lähevad köögi- ja ' +
+        'baaritooted millisesse kööki. Tellimus jääb kliendile üheks numbriks; iga köök näeb ja prindib ainult oma ridu. ' +
+        'Rida, millele marsruuti pole, näevad kõik selle koha köögid.'));
+    for (const p of places()) body.append(placeBox(p, body));
+  }
+
+  function placeBox(p, body) {
+    const box = el('section', 'kitchen-place'); box.dataset.location = String(p.id);
+    const mine = st.kitchens.filter((k) => k.location_id === p.id);
+    box.append(el('h3', null, p.name));
+    const list = el('ul', 'recon-list kitchen-list');
+    for (const k of mine) list.append(kitchenRow(k, body));
+    if (!mine.length) list.append(el('li', 'muted', 'Köökide pole veel lisatud – kõik piletid näeb iga köögiekraan.'));
+    box.append(list, addForm(p, body));
+    if (mine.some((k) => k.active)) box.append(routeTable(p, mine.filter((k) => k.active), body));
+    box.append(timerForm(p, body));
+    return box;
+  }
+
+  // Owner 08.12: when a ticket turns yellow / red on this place's kitchen screens.
+  function timerForm(p, body) {
+    const cur = st.timers.find((x) => x.location_id === p.id) || { warn_min: 8, late_min: 15 };
+    const wrap = el('div', 'kitchen-timers');
+    wrap.append(el('div', 'section-label', 'Köögiekraani taimer'));
+    const mk = (v, cls) => { const i = el('input'); i.type = 'number'; i.min = '1'; i.max = '240'; i.step = '1'; i.value = String(v); i.className = cls; i.inputMode = 'numeric'; return i; };
+    const warn = mk(cur.warn_min, 'timer-warn'); const late = mk(cur.late_min, 'timer-late');
+    const msg = el('div'); msg.setAttribute('role', 'status');
+    wrap.append(field('Kollane pärast (min)', warn), field('Punane pärast (min)', late),
+      button('Salvesta taimer', 'primary-btn timer-save', null, async () => {
+        const w = Number(warn.value); const l = Number(late.value);
+        if (!Number.isInteger(w) || !Number.isInteger(l) || w < 1 || l > 240 || w >= l) {
+          msg.replaceChildren(stateBox('error', 'Kollane peab olema vähemalt 1 minut ja väiksem kui punane (kuni 240).')); return;
+        }
+        try {
+          await call('/api/v1/admin/kitchen-timers', { method: 'PUT', body: { location_id: p.id, warn_min: w, late_min: l } });
+          announce('Taimer salvestatud'); await render(body);
+          document.querySelector(`.kitchen-place[data-location="${p.id}"] .timer-save`)?.after(stateBox('ok', `Taimer salvestatud: kollane ${w} min, punane ${l} min.`));
+        } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+      }), msg);
+    return wrap;
+  }
+
+  function kitchenRow(k, body) {
+    const li = el('li', `recon-row ${k.active ? 'ok' : 'warning'}`); li.dataset.kitchen = k.name;
+    const msg = el('div'); msg.setAttribute('role', 'status');
+    if (st.edit === k.id) {
+      const name = el('input'); name.value = k.name; name.maxLength = 60; name.className = 'kitchen-edit-name';
+      const pr = el('input'); pr.value = k.printer_name || ''; pr.maxLength = 60; pr.className = 'kitchen-edit-printer';
+      li.append(field('Nimi', name), field('Printer', pr),
+        button('Salvesta', 'primary-btn kitchen-save', null, async () => {
+          try {
+            await call(`/api/v1/admin/kitchens/${k.id}`, { method: 'PUT', body: { name: name.value.trim(), printer_name: pr.value.trim() || null } });
+            st.edit = null; announce(`Köök ${name.value.trim()} salvestatud`); await render(body);
+          } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+        }),
+        button('Loobu', 'secondary-btn', null, () => { st.edit = null; render(body); }), msg);
+      return li;
+    }
+    const top = el('div', 'recon-top');
+    top.append(el('strong', null, k.name), el('small', null, k.active ? (k.printer_name ? `Printer: ${k.printer_name}` : 'printer määramata') : 'välja lülitatud'));
+    const actions = el('div', 'q-actions');
+    actions.append(button('Muuda', 'secondary-btn kitchen-edit', null, () => { st.edit = k.id; render(body); }),
+      button(k.active ? 'Lülita välja' : 'Lülita sisse', 'secondary-btn kitchen-toggle', null, async () => {
+        try {
+          await call(`/api/v1/admin/kitchens/${k.id}`, { method: 'PUT', body: { active: !k.active } });
+          announce(`Köök ${k.name} ${k.active ? 'välja lülitatud' : 'sisse lülitatud'}`); await render(body);
+        } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+      }));
+    li.append(top, actions, msg);
+    return li;
+  }
+
+  function addForm(p, body) {
+    const wrap = el('details', 'staff-create kitchen-create');
+    wrap.append(el('summary', null, 'Lisa köök või baar'));
+    const name = el('input'); name.maxLength = 60; name.placeholder = 'nt Grill'; name.className = 'kitchen-new-name';
+    const pr = el('input'); pr.maxLength = 60; pr.placeholder = 'nt Grilli printer'; pr.className = 'kitchen-new-printer';
+    const msg = el('div'); msg.setAttribute('role', 'status');
+    wrap.append(field('Nimi', name), field('Printer', pr), button('Lisa', 'primary-btn kitchen-add', null, async () => {
+      if (!name.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta köögi nimi.')); return; }
+      try {
+        await call('/api/v1/admin/kitchens', { method: 'POST', body: { location_id: p.id, name: name.value.trim(), printer_name: pr.value.trim() || null } });
+        announce(`Köök ${name.value.trim()} lisatud`); await render(body);
+      } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+    }), msg);
+    return wrap;
+  }
+
+  function routeTable(p, kitchens, body) {
+    const wrap = el('div', 'kitchen-routes');
+    wrap.append(el('div', 'section-label', 'Kuhu tellimused lähevad'));
+    const table = el('table', 'report-table route-table');
+    const head = el('tr'); head.append(el('th', null, 'Kassa'), ...STATIONS.map(([, l]) => el('th', null, l)));
+    table.append(head);
+    const rows = [{ id: null, name: 'Vaikimisi (lauad ja teised kassad)' }, ...p.registers];
+    const selects = [];
+    for (const r of rows) {
+      const tr = el('tr'); tr.dataset.register = r.id === null ? 'default' : r.code;
+      tr.append(el('td', null, r.name));
+      for (const [stn] of STATIONS) {
+        const sel = el('select'); sel.dataset.station = stn; sel.className = 'route-select';
+        const none = el('option', null, '— kõik köögid —'); none.value = ''; sel.append(none);
+        for (const k of kitchens) { const o = el('option', null, k.name); o.value = String(k.id); sel.append(o); }
+        const cur = st.routes.find((x) => x.location_id === p.id && x.register_id === r.id && x.station === stn);
+        sel.value = cur && kitchens.some((k) => k.id === cur.kitchen_id) ? String(cur.kitchen_id) : '';
+        selects.push({ sel, register_id: r.id, station: stn });
+        const td = el('td'); td.append(sel); tr.append(td);
+      }
+      table.append(tr);
+    }
+    const msg = el('div'); msg.setAttribute('role', 'status');
+    wrap.append(table, button('Salvesta marsruudid', 'primary-btn route-save', null, async () => {
+      const routes = selects.filter((x) => x.sel.value).map((x) => ({ register_id: x.register_id, station: x.station, kitchen_id: Number(x.sel.value) }));
+      try {
+        await call('/api/v1/admin/kitchen-routes', { method: 'PUT', body: { location_id: p.id, routes } });
+        announce('Marsruudid salvestatud'); await render(body);
+        document.querySelector(`.kitchen-place[data-location="${p.id}"] .route-save`)?.after(stateBox('ok', 'Marsruudid salvestatud. Uued tellimused lähevad nii; varasemad piletid jäävad, kuhu nad läksid.'));
+      } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+    }), msg);
+    return wrap;
+  }
+
+  return { render };
+}

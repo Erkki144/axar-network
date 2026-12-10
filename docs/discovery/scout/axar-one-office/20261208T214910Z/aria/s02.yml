@@ -1,0 +1,17 @@
+- banner:
+  - text: ◈ AXAR ONE KONTOR
+  - navigation "Kontori alad":
+    - button "Kontor"
+    - button "Ladu"
+  - text: kontor · Demo kohvik
+  - button "Logi välja"
+- main:
+  - tablist:
+    - tab "Arved" [selected]
+    - tab "Laoseis"
+    - tab "Retseptid"
+  - text: Ostuarved
+  - button "Uus ostuarve"
+  - paragraph: Kaup võetakse lattu ostuarve alusel. Mustand ei muuda laoseisu; „Kinnita“ võtab kauba lattu.
+  - paragraph: Arveid veel pole.
+- text: Kontori sisselogimine õnnestus

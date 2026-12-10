@@ -82,12 +82,14 @@ def _plan_sale(s: Session, tenant_id: str, payload: dict, settings, now) -> tupl
     if reg is None:
         raise _Quarantine(f"unknown register {payload.get('register_code')!r}")
     lines = []
-    for sku, qty in payload.get("lines", []):
+    for row in payload.get("lines", []):
+        sku, qty = row[0], row[1]
+        typed = int(row[2]) if len(row) > 2 else None        # open-price amount ("vaba summa")
         pid = s.scalar(select(Product.id).where(Product.tenant_id == tenant_id, Product.sku == sku,
                                                 Product.active.is_(True)))
         if pid is None:
             raise _Quarantine(f"unknown or inactive product {sku!r}")
-        lines.append(services.LineRequest(pid, int(qty)))
+        lines.append(services.LineRequest(pid, int(qty), typed))
     if not lines:
         raise _Quarantine("sale without lines")
     priced = services._price_lines(s, tenant_id, lines, services.business_date_for(now, settings), None,

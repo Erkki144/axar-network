@@ -28,5 +28,17 @@ number, so the history is one straight line.
 | 0006 | `offline_sync` | PR #53 (O1b) | open |
 | 0007 | `offline_limit` | PR O1c (stacked on #53) | open |
 | 0008 | `payments_c3` | PR #26 (stacked on O1c) | open |
+| 0009–0016 | catalog, drawer, PIN, grants, refunds, express, day closures, sold out | `main` | released |
+| 0017 | `ai_proposals` | PR CORE-P0 AI proposals | open |
+| 0018 | `products.prep_station`, `kitchen_ticket_lines.station`, counter `kitchen_tickets` | PR #117 (owner 07.12) | released |
+| 0019 | `note` on `order_lines`, `sale_lines`, `kitchen_ticket_lines` | PR #118 (owner 07.12) | released |
+| 0020 | `order_voids` (+ void kitchen tickets) | PR #120 (owner 07.12) | released |
+| 0021 | line discounts on `order_lines`/`sale_lines` + `pos_settings.discount_free_pct` | PR #123 (owner 07.12) | released |
+| 0022 | `orders.merged_into` (bill merge) | PR #126 (owner 07.12) | released |
+| 0023 | `kitchens`, `kitchen_routes`, `kitchen_ticket_lines.kitchen_id/ready_at` | PR #128 (owner 08.12) | released |
+| 0024 | `order_line_moves` (split a bill by items) | PR #129 (owner 08.12) | released |
+| 0025 | `kitchen_ticket_lines.started_at`, `locations.kds_warn_min/kds_late_min` (KDS "töös" + timers) | PR #132 (owner 08.12) | released |
+| 0026 | `products.variant_of_id/variant_label` (forced choice as variants) | PR #133 (owner 08.12) | released |
+| 0027 | `orders.fired_course`, `order_lines.course`, `kitchen_ticket_lines.course` (courses: hold / fire) | PR pos-courses (owner 08.12) | draft |
 
 When a PR merges, update this table in the same PR.

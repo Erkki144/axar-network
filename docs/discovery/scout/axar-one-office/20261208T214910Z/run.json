@@ -1,0 +1,47 @@
+{
+ "schema": 1,
+ "run_id": "20261208T214910Z",
+ "target": "axar-one-office",
+ "name": "AXAR ONE kontor (/office/)",
+ "base_url": "http://127.0.0.1:36103",
+ "authorization": {
+  "basis": "own",
+  "granted_by": "AXAR (own system)",
+  "environment": "local",
+  "reference": "products/axar-pos demo seed; started by `python -m axar_scout self-scan`"
+ },
+ "mode": "demo_writes",
+ "allowed_origins": [
+  "http://127.0.0.1:36103"
+ ],
+ "publish": {
+  "screenshots": true,
+  "aria": true
+ },
+ "screenshots_at": "docs/discovery/scout/axar-one-office/20261208T214910Z/screens",
+ "versions": {
+  "playwright": "1.63.0",
+  "browser": "158.0.8127.88",
+  "python": "3.13.18",
+  "os": "Linux"
+ },
+ "totals": {
+  "screens": 11,
+  "edges": 10,
+  "menu_items": 95,
+  "buttons": 50,
+  "fields": 26,
+  "tables": 1,
+  "flows": 3,
+  "flows_passed": 3,
+  "flows_failed": 0
+ },
+ "guards": {
+  "requests": 1392,
+  "blocked": []
+ },
+ "crawl_seconds": 71.6,
+ "truncated": false,
+ "page_errors": [],
+ "notes": "Demo identity (manager). Exploration presses only menus and tabs; writes happen only in the flows."
+}

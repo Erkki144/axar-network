@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="et">
+<head>
+  <meta charset="utf-8">
+  <title>AXAR proovirakendus</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; }
+    header { background: #112b35; color: #fff; padding: 12px 16px; }
+    nav button { margin-right: 8px; }
+    main { padding: 16px; }
+    section[hidden] { display: none; }
+    label { display: block; margin: 8px 0 4px; }
+  </style>
+</head>
+<body>
+  <!-- Small, self-contained test application for the AXAR Playwright smoke tests and SCOUT tests.
+       A menu, three screens, a form with validation, a table and a dialog. No network. -->
+  <header>
+    <h1>Proovirakendus</h1>
+    <nav aria-label="Peamenüü">
+      <button type="button" data-screen="home">Avaleht</button>
+      <button type="button" data-screen="products">Tooted</button>
+      <button type="button" data-screen="settings">Seaded</button>
+    </nav>
+  </header>
+  <main>
+    <section id="home">
+      <h2>Avaleht</h2>
+      <p>Tere tulemast.</p>
+      <button type="button" id="open-help">Abi</button>
+      <dialog id="help"><h3>Abi</h3><p>See on abi.</p><button type="button" id="close-help">Sulge</button></dialog>
+    </section>
+    <section id="products" hidden>
+      <h2>Tooted</h2>
+      <label for="search">Otsi toodet</label><input id="search" type="search" placeholder="nimi">
+      <table><thead><tr><th>Toode</th><th>Hind</th><th>Laoseis</th></tr></thead>
+        <tbody><tr><td>Kohv</td><td>2,50</td><td>40</td></tr><tr><td>Sai</td><td>1,80</td><td>12</td></tr></tbody></table>
+      <button type="button" id="add-product">Lisa toode</button>
+      <button type="button" disabled>Kustuta valitud</button>
+    </section>
+    <section id="settings" hidden>
+      <h2>Seaded</h2>
+      <form id="settings-form">
+        <label for="shop-name">Poe nimi</label><input id="shop-name" name="shop" required>
+        <label for="vat">Käibemaks</label>
+        <select id="vat" name="vat"><option value="22">22 %</option><option value="24">24 %</option><option value="9">9 %</option></select>
+        <label><input type="checkbox" id="offline" name="offline"> Luba võrguühenduseta müük</label>
+        <button type="submit">Salvesta</button>
+      </form>
+      <p id="saved" role="status"></p>
+    </section>
+  </main>
+  <script>
+    const show = (id) => document.querySelectorAll("main > section").forEach((s) => { s.hidden = s.id !== id; });
+    document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.screen)));
+    document.getElementById("open-help").onclick = () => document.getElementById("help").showModal();
+    document.getElementById("close-help").onclick = () => document.getElementById("help").close();
+    document.getElementById("settings-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      document.getElementById("saved").textContent =
+        `Salvestatud: ${f.get("shop")}, käibemaks ${f.get("vat")} %, offline ${f.get("offline") ? "jah" : "ei"}`;
+    });
+  </script>
+</body>
+</html>

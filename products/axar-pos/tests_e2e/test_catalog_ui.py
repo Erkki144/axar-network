@@ -102,9 +102,9 @@ def test_new_product_four_eyes_live_till_and_outlet_price(shop):
     regs = {r["code"]: r["id"] for r in srv.api("/api/v1/registers")}
     p.goto(f"{srv.base}/one/")
     p.wait_for_selector("#product-grid .product")
-    p.select_option("#register-select", str(regs["SADAM1"]))
+    p.goto(f"{srv.base}/one/?kassa=SADAM1"); p.wait_for_selector("#product-grid .product")
     expect(tile(p, "Seljanka")).to_contain_text("6,90 €", timeout=10_000)
-    p.select_option("#register-select", str(regs["KASSA1"]))
+    p.goto(f"{srv.base}/one/?kassa=KASSA1"); p.wait_for_selector("#product-grid .product")
     expect(tile(p, "Seljanka")).to_contain_text("6,50 €", timeout=10_000)
 
     # 5. an earlier sale keeps its price after a base price change
@@ -120,3 +120,36 @@ def test_new_product_four_eyes_live_till_and_outlet_price(shop):
     rep = second(srv, "GET", "/api/v1/admin/reconciliation")
     r14 = next(c for c in rep["checks"] if c["check"] == "R14.sale_prices")
     assert r14["status"] == "ok" and r14["problem_count"] == 0
+
+
+def test_office_adds_variants_and_the_till_asks_which_one(shop):
+    """Owner 08.12 (modifikaatorid): "Latte" → "kaerapiim" / "tavaline piim", each its own price."""
+    p, srv = shop, shop.srv
+    p.goto(f"{srv.base}/office/")
+    p.click("#office-tab-catalog")
+    p.fill("#cat-search", "Latte")
+    p.locator(".cat-open", has_text="Latte").first.click()
+    expect(p.locator("#cat-variants")).to_contain_text("Variante pole")
+    for label, price in (("tavaline piim", "4,50"), ("kaerapiim", "5,00")):
+        p.fill("#variant-label", label)
+        p.fill("#variant-price", price)
+        p.click("#variant-add")
+        expect(p.locator("#cat-variants")).to_contain_text(f"Variant „{label}“ lisatud")
+    expect(p.locator(".variant-admin-list li")).to_have_count(2)
+    p.fill("#variant-label", "KAERAPIIM")                              # the same name again
+    p.fill("#variant-price", "5,10")
+    p.click("#variant-add")
+    expect(p.locator("#variant-msg")).not_to_be_empty()
+    for v in pending(srv):                                             # the second person approves
+        second(srv, "POST", f"/api/v1/pricing/prices/{v['id']}/approve", {})
+
+    till = p.context.new_page()
+    till.goto(f"{srv.base}/one/")
+    latte = tile(till, "Latte")
+    expect(latte).to_contain_text("alates 4,50 €")
+    expect(tile(till, "kaerapiim")).to_have_count(0)                   # chosen in the dialog, not a tile
+    latte.click()
+    expect(till.locator(".variant-option")).to_have_count(2)
+    till.locator('.variant-option[data-variant="kaerapiim"]').click()
+    expect(till.locator("body")).to_contain_text("Latte · kaerapiim")
+    expect(till.locator("#modal")).to_be_hidden()

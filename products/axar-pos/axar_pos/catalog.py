@@ -28,7 +28,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, null, select
 from sqlalchemy.orm import Session
 
 from . import events
@@ -44,7 +44,7 @@ from .models import (
 )
 from .services import Conflict, DomainError, Forbidden, NotFound, tax_rate_for
 
-PRODUCT_KINDS = ("standard", "system", "gift_card")
+PRODUCT_KINDS = ("standard", "system", "gift_card", "open_price")   # open_price: the cashier types the amount
 STOCK_MODES = ("none", "item", "recipe")
 TAX_CATEGORIES = ("standard", "reduced", "zero")
 MAX_PRICE_CENTS = 10_000_000  # 100 000 € per unit: a typo guard, not a business rule
@@ -119,17 +119,41 @@ def price_for(s: Session, tenant_id: str, product: Product, location_id: int | N
 
 
 def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: datetime) -> list[dict]:
-    """What a till may sell: active, not hidden, with an approved price here."""
+    """What a till may sell: active, not hidden, with an approved price here
+    (an open-price product needs none: the cashier types the amount).
+    ``sold_out``: marked "otsas" at this place."""
+    from . import availability
+
+    gone = availability.sold_out_ids(s, tenant_id, location_id)
+    limit = availability.open_price_limit(s, tenant_id)
     groups = {g.id: g.name for g in s.scalars(select(ProductGroup).where(ProductGroup.tenant_id == tenant_id))}
     out = []
-    for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True),
-                                             Product.hidden_at_till.is_(False)).order_by(Product.name)):
-        price, _src, _vid = resolve(s, tenant_id, p, location_id, at)
-        if price is None:
+    rows = list(s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True))
+                          .order_by(Product.name)))
+    # Owner 08.12: a base product with a variant sold HERE is a chooser on the till, "from" the
+    # lowest variant price; it is never sold itself (availability.require_available).
+    # A variant whose price is still a draft changes nothing: the base sells as itself until then.
+    prices = {p.id: resolve(s, tenant_id, p, location_id, at)[0] for p in rows if p.kind != availability.OPEN_PRICE}
+    sellable = {}
+    for p in rows:
+        if p.variant_of_id is not None and not p.hidden_at_till and prices.get(p.id) is not None:
+            sellable.setdefault(p.variant_of_id, []).append(prices[p.id])
+    has_variants = set(sellable)
+    for p in rows:
+        if p.hidden_at_till:
+            continue
+        open_price = p.kind == availability.OPEN_PRICE
+        chooser = p.id in has_variants
+        price = min(sellable[p.id]) if chooser else prices.get(p.id)
+        if price is None and not open_price:
             continue
         out.append({"id": p.id, "sku": p.sku, "name": p.name, "short_name": p.short_name,
+                    "variants": chooser, "variant_of_id": p.variant_of_id, "variant_label": p.variant_label,
+                    "open_price": open_price, "sold_out": p.id in gone,
+                    "open_price_max_cents": limit if open_price else None,
                     "price_cents": price, "tax_category": p.tax_category,
-                    "category": groups.get(p.group_id) or p.category, "version": p.version})
+                    "category": groups.get(p.group_id) or p.category, "version": p.version,
+                    "stock_mode": p.stock_mode, "prep_station": p.prep_station})       # #48: the refund dialog offers only allowed dispositions
     return out
 
 
@@ -218,7 +242,9 @@ def product_card(s: Session, tenant_id: str, product_id: int, now: datetime) -> 
         v = _latest_approved(s, tenant_id, p.id, pl.id, now)
         prices.append({"price_list_id": pl.id, "name": pl.name, "override": v is not None,
                        "price_cents": v.price_cents if v else None, "version_id": v.id if v else None})
-    return {**_product_out(p), "barcodes": _barcodes(s, tenant_id, p.id), "prices": prices,
+    variants = [_product_out(v) for v in s.scalars(select(Product).where(
+        Product.tenant_id == tenant_id, Product.variant_of_id == p.id).order_by(Product.id))]
+    return {**_product_out(p), "barcodes": _barcodes(s, tenant_id, p.id), "prices": prices, "variants": variants,
             "pending": [version_out(v) for v in s.scalars(
                 select(PriceVersion).where(PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == p.id,
                                            PriceVersion.status == "draft").order_by(PriceVersion.created_at))],
@@ -231,7 +257,9 @@ def product_card(s: Session, tenant_id: str, product_id: int, now: datetime) -> 
 def _product_out(p: Product) -> dict:
     return {"id": p.id, "sku": p.sku, "name": p.name, "short_name": p.short_name, "group_id": p.group_id,
             "kind": p.kind, "tax_category": p.tax_category, "stock_mode": p.stock_mode, "active": p.active,
-            "hidden_at_till": p.hidden_at_till, "description": p.description, "version": p.version}
+            "hidden_at_till": p.hidden_at_till, "description": p.description, "version": p.version,
+            "prep_station": p.prep_station or "none", "variant_of_id": p.variant_of_id,
+            "variant_label": p.variant_label}
 
 
 def list_products(s: Session, tenant_id: str, *, group_id: int | None = None, include_inactive: bool = False,
@@ -256,6 +284,15 @@ def _validate(fields: dict) -> None:
         raise InvalidCatalog(f"stock_mode must be one of {STOCK_MODES}")
     if "tax_category" in fields and fields["tax_category"] not in TAX_CATEGORIES:
         raise InvalidCatalog(f"tax_category must be one of {TAX_CATEGORIES}")
+    if "prep_station" in fields and fields["prep_station"] not in PREP_STATIONS:
+        raise InvalidCatalog(f"prep_station must be one of {PREP_STATIONS}")
+
+
+PREP_STATIONS = ("kitchen", "bar", "none")     # "none": handed over at the counter, never on a ticket
+
+
+def _station(value: str) -> str | None:
+    return None if value == "none" else value
 
 
 def _set_barcodes(s: Session, tenant_id: str, product_id: int, codes: list[str]) -> None:
@@ -293,26 +330,73 @@ def create_product(s: Session, tenant_id: str, *, actor: str, now: datetime, sku
                    base_price_cents: int, group_id: int | None = None, tax_category: str = "standard",
                    kind: str = "standard", short_name: str | None = None, description: str | None = None,
                    hidden_at_till: bool = False, stock_mode: str = "none", barcodes: list[str] | None = None,
-                   reason: str | None = None) -> tuple[Product, PriceVersion]:
+                   reason: str | None = None, prep_station: str = "kitchen") -> tuple[Product, PriceVersion | None]:
     """A new product starts with a base-price DRAFT: it is sold nowhere until a
     second person approves that price."""
     sku = (sku or "").strip().upper()
     if not sku or len(sku) > 64:
         raise InvalidCatalog("product number (sku) is required, max 64 characters")
-    _validate({"name": name, "kind": kind, "tax_category": tax_category, "stock_mode": stock_mode})
+    _validate({"name": name, "kind": kind, "tax_category": tax_category, "stock_mode": stock_mode,
+               "prep_station": prep_station})
     if group_id is not None:
         _group(s, tenant_id, group_id)
     if s.scalar(select(Product.id).where(Product.tenant_id == tenant_id, Product.sku == sku)) is not None:
         raise Conflict(f"product number {sku} is already used")
     p = Product(tenant_id=tenant_id, sku=sku, name=name.strip()[:200], price_cents=0, tax_category=tax_category,
                 category="Muud", group_id=group_id, kind=kind, short_name=(short_name or None),
-                description=(description or None), hidden_at_till=hidden_at_till, stock_mode=stock_mode, version=1)
+                description=(description or None), hidden_at_till=hidden_at_till, stock_mode=stock_mode, version=1,
+                prep_station=_station(prep_station) or null())  # NULL, not the column default
     s.add(p)
     s.flush()
     _set_barcodes(s, tenant_id, p.id, barcodes or [])
-    v = propose_price(s, tenant_id, actor=actor, now=now, product_id=p.id, price_list_id=None,
-                      price_cents=base_price_cents, reason=reason or "uus toode")
+    # an open-price product has no price to approve: the cashier types it, within the POS limit
+    v = None if kind == "open_price" else propose_price(
+        s, tenant_id, actor=actor, now=now, product_id=p.id, price_list_id=None,
+        price_cents=base_price_cents, reason=reason or "uus toode")
     _emit_product(s, p, now, "created")
+    return p, v
+
+
+def variant_bases(s: Session, tenant_id: str, location_id: int | None, product_ids, at: datetime) -> set[int]:
+    """Those of ``product_ids`` that have an active variant with an approved price at this place."""
+    ids = set(product_ids)
+    if not ids:
+        return set()
+    out = set()
+    for v in s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True),
+                                             Product.variant_of_id.in_(ids))):
+        if v.variant_of_id not in out and resolve(s, tenant_id, v, location_id, at)[0] is not None:
+            out.add(v.variant_of_id)
+    return out
+
+
+def create_variant(s: Session, tenant_id: str, base_id: int, *, actor: str, now: datetime, label: str,
+                   price_cents: int, sku: str | None = None) -> tuple[Product, PriceVersion | None]:
+    """Owner 08.12: "Latte" → "Latte · kaerapiim". A normal product (own SKU, barcode, price
+    with four eyes) that takes VAT, group and kitchen station from its base. One level only."""
+    base = _product(s, tenant_id, base_id)
+    label = " ".join((label or "").split())
+    if not label or len(label) > 60:
+        raise InvalidCatalog("variant name is required, max 60 characters")
+    if base.variant_of_id is not None:
+        raise InvalidCatalog("a variant cannot have variants of its own")
+    if base.kind != "standard":
+        raise InvalidCatalog("only a standard product can have variants")
+    siblings = list(s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.variant_of_id == base.id)))
+    if any((v.variant_label or "").lower() == label.lower() for v in siblings):
+        raise Conflict("this product already has a variant with this name")
+    if not sku:
+        n = len(siblings) + 1
+        while s.scalar(select(Product.id).where(Product.tenant_id == tenant_id,
+                                                Product.sku == f"{base.sku}-V{n}")) is not None:
+            n += 1
+        sku = f"{base.sku}-V{n}"
+    p, v = create_product(s, tenant_id, actor=actor, now=now, sku=sku, name=f"{base.name} · {label}"[:200],
+                          base_price_cents=price_cents, group_id=base.group_id, tax_category=base.tax_category,
+                          short_name=None, stock_mode="none", reason=f"variant: {label}",
+                          prep_station=base.prep_station or "none")
+    p.variant_of_id, p.variant_label = base.id, label
+    s.flush()
     return p, v
 
 
@@ -332,17 +416,24 @@ def update_product(s: Session, tenant_id: str, product_id: int, *, now: datetime
     if p.version != expected_version:
         raise Conflict("someone else changed this product; reload it")
     allowed = {"name", "short_name", "group_id", "kind", "tax_category", "description", "hidden_at_till",
-               "active", "stock_mode"}
+               "active", "stock_mode", "prep_station"}
     unknown = set(fields) - allowed
     if unknown:
         raise InvalidCatalog(f"unknown fields: {sorted(unknown)}")
     _validate(fields)
     if fields.get("group_id") is not None:
         _group(s, tenant_id, fields["group_id"])
+    if "kind" in fields and (fields["kind"] == "open_price") != (p.kind == "open_price"):
+        from .models import SaleLine
+        if s.scalar(select(SaleLine.id).where(SaleLine.tenant_id == tenant_id, SaleLine.product_id == p.id).limit(1)):
+            raise Conflict("this product has been sold: create a new product instead of switching it "
+                           "to or from an open price (the sale history must keep its meaning)")
     was_active = p.active
     for k, v in fields.items():
         if k == "name":
             v = v.strip()[:200]
+        if k == "prep_station":
+            v = _station(v)
         setattr(p, k, v)
     if barcodes is not None:
         _set_barcodes(s, tenant_id, p.id, barcodes)

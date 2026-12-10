@@ -114,10 +114,12 @@ TABLE_COVERAGE: dict[str, str] = {
     "recipes": "R9.stock_consumption", "recipe_lines": "R9.stock_consumption",
     "production_batches": "R10.stock_ledger", "supplier_documents": "R10.stock_ledger",
     "drawer_cash_movements": "R1.drawer_cash",
+    "day_closures": "R15.day_closures",
     "supplier_document_lines": "R10.stock_ledger",
     # orders and kitchen
     "orders": "R11.orders_kitchen", "order_lines": "R11.orders_kitchen",
     "kitchen_tickets": "R11.orders_kitchen", "kitchen_ticket_lines": "R11.orders_kitchen",
+    "order_voids": "R11.orders_kitchen", "order_line_moves": "R11.orders_kitchen",
     # offline tills
     "device_journal": "R13.offline_sync", "device_inbox": "R13.offline_sync", "device_cursors": "R13.offline_sync",
     # prices (P1-1a)
@@ -126,7 +128,10 @@ TABLE_COVERAGE: dict[str, str] = {
 NOT_A_LEDGER: dict[str, str] = {
     "tenants": "reference data", "locations": "reference data", "registers": "reference data",
     "tax_rates": "versioned reference data, read-only for the app",
-    "dining_tables": "reference data", "warehouses": "reference data", "items": "reference data",
+    "dining_tables": "reference data",
+    "kitchens": "reference data (owner 08.12); changes audited in auth_events",
+    "kitchen_routes": "configuration (till -> kitchen); changes audited in auth_events",
+    "product_availability": "sold-out marks; no money or stock", "warehouses": "reference data", "items": "reference data",
     "suppliers": "reference data", "product_groups": "display tree; no money or stock",
     "product_barcodes": "lookup keys", "price_lists": "names only; prices live in price_versions (R14)",
     "staff": "identity; audited in auth_events", "staff_roles": "identity; audited in auth_events",
@@ -137,6 +142,7 @@ NOT_A_LEDGER: dict[str, str] = {
     "pos_settings": "configuration; changes audited",
     "edge_sync_state": "edge-node cursor; R13 checks the documents it produced",
     "sync_outbox": "edge-node queue; R13 checks central effects",
+    "ai_proposals": "proposals only; an approved one runs a domain command whose ledger is checked (R14 for prices)",
 }
 
 

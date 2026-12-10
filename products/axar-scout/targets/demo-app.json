@@ -1,0 +1,32 @@
+{
+ "id": "demo-app",
+ "name": "AXAR proovirakendus (tools/playwright/fixture)",
+ "base_url": "${ENV:SCOUT_DEMO_URL}",
+ "authorization": {"basis": "own", "granted_by": "AXAR (own test fixture)", "environment": "local",
+                   "reference": "tools/playwright/fixture/demo-app.html"},
+ "entry": ["/demo-app.html"],
+ "mode": "demo_writes",
+ "publish": {"screenshots": true, "aria": true},
+ "limits": {"max_states": 10, "max_depth": 2, "delay_ms": 0, "settle_ms": 100},
+ "notes": "Stands in for 'another vendor's web application' in tests: menu, three screens, form, table, dialog.",
+ "flows": [
+  {"id": "settings-save", "title": "Seadete salvestamine", "capability": "settings.general", "module": "kontor",
+   "steps": [
+    {"do": "goto", "path": "/demo-app.html"},
+    {"do": "click", "role": "button", "name": "Seaded"},
+    {"do": "fill", "label": "Poe nimi", "value": "AXAR Kohvik"},
+    {"do": "select", "label": "Käibemaks", "value": "24"},
+    {"do": "check", "label": "Luba võrguühenduseta müük"},
+    {"do": "click", "role": "button", "name": "Salvesta"},
+    {"do": "expect", "text": "Salvestatud: AXAR Kohvik, käibemaks 24 %, offline jah"},
+    {"do": "screenshot", "name": "saved"}
+   ]},
+  {"id": "product-search", "title": "Toote otsing", "capability": "catalog.products", "module": "kontor",
+   "steps": [
+    {"do": "goto", "path": "/demo-app.html"},
+    {"do": "click", "role": "button", "name": "Tooted"},
+    {"do": "fill", "label": "Otsi toodet", "value": "Kohv"},
+    {"do": "expect", "role": "cell", "name": "Kohv"}
+   ]}
+ ]
+}

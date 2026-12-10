@@ -1,0 +1,21 @@
+- banner:
+  - text: ◈ AXAR ONE KONTOR
+  - navigation "Kontori alad":
+    - button "Kontor"
+    - button "Ladu"
+  - text: kontor · Demo kohvik
+  - button "Logi välja"
+- main:
+  - tablist:
+    - tab "Kooskõla"
+    - tab "Vahetused"
+    - tab "Tooted ja hinnad"
+    - tab "Töötajad"
+    - tab "Seadmed"
+    - tab "Köögid"
+    - tab "Kassa seaded"
+    - tab "Võrguühenduseta kirjed" [selected]
+  - text: Läbivaatust ootavad kassade kirjed
+  - paragraph: Kassa saatis need kirjed, aga keskserver ei saanud neid rakendada. Midagi pole kadunud. Paranda põhjus (nt ava kassa) ja proovi uuesti, või lükka tagasi koos põhjusega.
+  - status: Läbivaatust ootavaid kirjeid pole.
+- text: Kontori sisselogimine õnnestus

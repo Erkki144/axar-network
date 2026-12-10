@@ -1,0 +1,25 @@
+- complementary "Peamenüü":
+  - text: ◈ AXAR ONE
+  - navigation "Töövaated":
+    - button "Kiirmüük"
+    - button "Lauad"
+    - button "Köök"
+    - button "Väljastus"
+    - button "Vahetus"
+  - text: DEMO kassapidaja
+- main:
+  - strong: Kesklinna kohvik
+  - text: Kassa 1
+  - status:
+    - text: Kassa on suletud.
+    - button "Ava kassa"
+  - text: ● DEMO
+  - status: ● Server ühendatud · reaalajas
+  - text: Ettevõte ja kassapidaja on DEMO päised, mitte sisselogimine (RFC-0002).
+  - group "Köök"
+  - group "Valmistuskoht":
+    - button "Kõik" [pressed]
+    - button "Köök"
+    - button "Baar"
+  - paragraph: Köögipileteid pole.
+  - text: Kõik andmed tulevad AXAR POS serverist. Simuleeritud maksed – päris kaardi- ega pangamakseid ei töödelda.

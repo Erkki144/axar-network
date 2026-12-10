@@ -10,7 +10,7 @@ const ROLE_ET = { cashier: 'kassapidaja', waiter: 'teenindaja', kitchen: 'köök
 const TILL_ROLES = ['cashier', 'waiter', 'kitchen', 'manager'];
 
 export function createStaffOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const st = { staff: [], registers: [], open: null, shownPin: null };
+  const st = { staff: [], registers: [], open: null, shownPin: null, confirmOff: null };
 
   const locName = (id) => (id == null ? 'kõik asukohad'
     : st.registers.find((r) => r.location.id === id)?.location.name || `asukoht ${id}`);
@@ -76,6 +76,9 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       try {
         const { data: created } = await call('/api/v1/admin/staff', { method: 'POST', body: {
           display_name: name.value.trim(), roles: [{ role: role.value, location_id: Number(loc.value) }] } });
+        // #81 explicit grants: the new person may work on this location's tills (changeable under "Kassad").
+        const regs = st.registers.filter((r) => r.location.id === Number(loc.value) && r.active !== false).map((r) => r.id);
+        await call(`/api/v1/admin/staff/${created.id}/registers`, { method: 'PUT', body: { register_ids: regs } });
         const { data } = await call(`/api/v1/admin/staff/${created.id}/pin/generate`, { method: 'POST' });
         st.shownPin = { name: created.display_name, pin: data.pin };
         announce(`Töötaja ${created.display_name} lisatud`);
@@ -92,7 +95,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const pinState = !s.has_pin ? 'PIN puudub' : s.pin_indexed ? 'PIN korras' : 'PIN vajab uuendamist';
     const granted = s.register_ids.length
       ? s.register_ids.map((id) => st.registers.find((r) => r.id === id)?.name || `kassa ${id}`).join(', ')
-      : 'kõik oma asukoha kassad';
+      : 'mitte ühtegi – ei saa kassas töötada';
     const top = el('div', 'recon-top');
     top.append(el('strong', 'staff-name', s.display_name), el('small', null, roles || '—'));
     const info = el('p', 'muted staff-info', `${s.active ? '' : 'Deaktiveeritud · '}${pinState} · Kassad: ${granted}`);
@@ -109,7 +112,16 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const edit = button('Kassad', 'secondary-btn staff-edit-grants', null, () => {
       st.open = st.open === s.id ? null : s.id; render(body);
     });
-    const actions = el('div', 'q-actions'); actions.append(gen, edit);
+    // Leaving staff: two explicit steps; the server ends their sessions and frees the PIN.
+    const off = st.confirmOff === s.id
+      ? button('Kinnita deaktiveerimine', 'primary-btn staff-deactivate-confirm', null, async () => {
+        try {
+          await call(`/api/v1/admin/staff/${s.id}/deactivate`, { method: 'POST' });
+          st.confirmOff = null; announce(`${s.display_name} deaktiveeritud`); await render(body);
+        } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+      })
+      : button('Deaktiveeri', 'secondary-btn staff-deactivate', null, () => { st.confirmOff = s.id; render(body); });
+    const actions = el('div', 'q-actions'); actions.append(gen, edit, off);
     li.append(actions);
     if (st.open === s.id) li.append(grantsEditor(s, body, msg));
     li.append(msg);
@@ -124,17 +136,16 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const boxes = [];
     for (const r of regs) {
       const cb = el('input'); cb.type = 'checkbox'; cb.value = String(r.id); cb.dataset.register = r.code;
-      cb.checked = !s.register_ids.length || s.register_ids.includes(r.id);
+      cb.checked = s.register_ids.includes(r.id);
       const l = el('label', 'staff-grant'); l.append(cb, el('span', null, `${r.location.name} · ${r.name}`));
       boxes.push(cb); box.append(l);
     }
-    box.append(el('p', 'muted', 'Kõik märgitud = kõik tema asukoha kassad, ka hiljem lisatavad.'));
+    box.append(el('p', 'muted', 'Ainult märgitud kassad. Hiljem lisatud kassa tuleb siin eraldi märkida.'));
     const save = button('Salvesta kassad', 'primary-btn', 'staff-grants-save', async () => {
       const chosen = boxes.filter((b) => b.checked).map((b) => Number(b.value));
       if (!chosen.length) { msg.replaceChildren(stateBox('error', 'Vali vähemalt üks kassa (või deaktiveeri töötaja).')); return; }
-      const ids = chosen.length === boxes.length ? [] : chosen;
       try {
-        await call(`/api/v1/admin/staff/${s.id}/registers`, { method: 'PUT', body: { register_ids: ids } });
+        await call(`/api/v1/admin/staff/${s.id}/registers`, { method: 'PUT', body: { register_ids: chosen } });
         st.open = null; announce('Kassad salvestatud'); await render(body);
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });

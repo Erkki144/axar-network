@@ -1,0 +1,30 @@
+- banner:
+  - text: ◈ AXAR ONE KONTOR
+  - navigation "Kontori alad":
+    - button "Kontor"
+    - button "Ladu"
+  - text: kontor · Demo kohvik
+  - button "Logi välja"
+- main:
+  - tablist:
+    - tab "Kooskõla"
+    - tab "Vahetused" [selected]
+    - tab "Tooted ja hinnad"
+    - tab "Töötajad"
+    - tab "Seadmed"
+    - tab "Köögid"
+    - tab "Kassa seaded"
+    - tab "Võrguühenduseta kirjed"
+  - text: Kassavahetused
+  - paragraph: "Iga kassasahtli avamine ja sulgemine: algsumma, sularahamüük, tagastused, sularaha sisse ja välja, oodatud ja loetud summa ning vahe."
+  - button "Eelmine päev": ◀
+  - text: Päev
+  - textbox "Päev": 2026-12-08
+  - button "Järgmine päev": ▶
+  - text: Päeva sulgemine (Z)
+  - strong: Kesklinna kohvik
+  - text: 0 müüki · neto 0,00 € · vahe 0,00 €
+  - button "Eelvaade"
+  - button "Sulge päev (Z)"
+  - status: Sel päeval ei avatud ühtegi kassasahtlit.
+- text: Kontori sisselogimine õnnestus

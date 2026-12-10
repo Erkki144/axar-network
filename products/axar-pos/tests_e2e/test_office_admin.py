@@ -117,6 +117,21 @@ def test_manager_sets_the_offline_limit_in_the_settings_screen(office):
     expect(p.locator("#offline-limit")).to_have_value("24")
 
 
+def test_owner_sets_the_discount_limit_in_the_settings_screen(office):
+    p, srv = office, office.srv
+    open_office(p)
+    p.click("#office-tab-settings")
+    expect(p.locator("#discount-free-pct")).to_have_value("10")
+    p.fill("#discount-free-pct", "150")
+    p.click("#settings-save")
+    expect(p.locator("#settings-msg")).to_contain_text("0–100")
+    p.fill("#discount-free-pct", "0")
+    p.click("#settings-save")
+    expect(p.locator("#settings-msg")).to_contain_text("soodustus ilma juhita kuni 0 %")
+    got = httpx.get(f"{srv.base}/api/v1/admin/pos-settings", headers=MANAGER, timeout=5).json()
+    assert got["discount_free_pct"] == 0
+
+
 @pytest.fixture
 def till(tmp_path):
     """A real edge node: own SQLite, same demo catalog, AXAR_POS_EDGE_DEVICE_ID."""

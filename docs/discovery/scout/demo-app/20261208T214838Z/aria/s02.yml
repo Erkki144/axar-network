@@ -1,0 +1,27 @@
+- banner:
+  - heading "Proovirakendus" [level=1]
+  - navigation "Peamenüü":
+    - button "Avaleht"
+    - button "Tooted"
+    - button "Seaded"
+- main:
+  - heading "Tooted" [level=2]
+  - text: Otsi toodet
+  - searchbox "Otsi toodet"
+  - table:
+    - rowgroup:
+      - row "Toode Hind Laoseis":
+        - columnheader "Toode"
+        - columnheader "Hind"
+        - columnheader "Laoseis"
+    - rowgroup:
+      - row "Kohv 2,50 40":
+        - cell "Kohv"
+        - cell "2,50"
+        - cell "40"
+      - row "Sai 1,80 12":
+        - cell "Sai"
+        - cell "1,80"
+        - cell "12"
+  - button "Lisa toode"
+  - button "Kustuta valitud" [disabled]

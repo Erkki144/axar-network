@@ -32,10 +32,13 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/products": POS,
     "/api/v1/registers": POS,
     "/api/v1/registers/{register_id}/drawer": POS,
+    "/api/v1/registers/{register_id}/express-order": POS,
     "/api/v1/drawer/open": POS,
     "/api/v1/drawer/{drawer_id}": POS,
     "/api/v1/drawer/{drawer_id}/close": POS,
     "/api/v1/drawer/{drawer_id}/movements": POS,
+    "/api/v1/drawer/{drawer_id}/x-report": POS,
+    "/api/v1/registers/{register_id}/sold-out": POS,
     "/api/v1/sales/quote": POS,
     "/api/v1/sales/cash": POS,
     "/api/v1/tables": POS,
@@ -43,13 +46,25 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/orders/{order_id}": POS,
     "/api/v1/orders/{order_id}/lines": POS,
     "/api/v1/orders/{order_id}/kitchen": POS,
+    "/api/v1/orders/{order_id}/void": POS,
+    "/api/v1/orders/{order_id}/move": POS,
+    "/api/v1/orders/{order_id}/merge": POS,
+    "/api/v1/orders/{order_id}/split": POS,
+    "/api/v1/orders/{order_id}/lines/{product_id}/discount": POS,
+    "/api/v1/sales/{sale_id}/kitchen": POS,      # counter sale: paid first, then made (owner 07.12)
     "/api/v1/orders/{order_id}/pay-cash": POS,
     "/api/v1/orders/{order_id}/bill": POS,
     "/api/v1/orders/{order_id}/payments": POS,
     "/api/v1/orders/{order_id}/settle": POS,
     "/api/v1/payments/{payment_id}/reconcile": POS,
     "/api/v1/kitchen/tickets": POS,
+    "/api/v1/kitchen/kitchens": POS,             # owner 08.12: which kitchen this screen is
     "/api/v1/kitchen/tickets/{ticket_id}/ready": POS,
+    "/api/v1/kitchen/tickets/{ticket_id}/start": POS,   # owner 08.12: "töös"
+    "/api/v1/kitchen/timers": POS,
+    "/api/v1/kitchen/tickets/{ticket_id}/recall": POS,
+    "/api/v1/kitchen/tickets/{ticket_id}/served": POS,
+    "/api/v1/kitchen/pickup": POS,
     "/api/v1/operations/{idempotency_key}": POS,
     "/api/v1/sync/push": POS,
     "/api/v1/sync/status": POS,
@@ -76,7 +91,7 @@ ROUTE_REALMS: dict[str, str] = {
 # Whole office areas by prefix: master data, prices, stock, people, devices,
 # receivables, reconciliation and the offline review queue.
 OFFICE_PREFIXES = ("/api/v1/admin/", "/api/v1/catalog/", "/api/v1/pricing/", "/api/v1/inventory/",
-                   "/api/v1/receivables/", "/api/v1/sync/quarantine")
+                   "/api/v1/receivables/", "/api/v1/sync/quarantine", "/api/v1/ai/")
 
 # Writes on a READ path that belong to one realm.
 WRITE_OVERRIDES: dict[tuple[str, str], str] = {

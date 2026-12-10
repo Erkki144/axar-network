@@ -11,6 +11,8 @@ on:
     paths:
       - "products/axar-pos/**"
       - "products/axar-one/**"
+      - "products/axar-scout/**"
+      - "products/axar-scout/**"
 
 permissions:
   contents: read
@@ -33,7 +35,7 @@ jobs:
           if ! changed=$(git diff --name-only "$BASE" HEAD 2>/dev/null); then
             echo "pos=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if echo "$changed" | grep -qE '^(products/axar-pos/|products/axar-one/|\.github/workflows/axar-pos\.yml$)'; then
+          if echo "$changed" | grep -qE '^(products/axar-scout/|products/axar-pos/|products/axar-one/|\.github/workflows/axar-pos\.yml$)'; then
             echo "pos=true" >> "$GITHUB_OUTPUT"
           else
             echo "pos=false" >> "$GITHUB_OUTPUT"
@@ -87,7 +89,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-24.04   # pinned: needs postgresql-client-16 (not packaged on 26.04)
-    timeout-minutes: 15
+    timeout-minutes: 25   # the suite takes 10.5–13.5 min (12.2026); 15 cancelled a green run under load
     services:
       postgres:
         image: postgres:16

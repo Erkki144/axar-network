@@ -19,30 +19,21 @@
         <button type="button" class="nav-item active" data-mode="express" aria-current="page"><span aria-hidden="true">▦</span><small>Kiirmüük</small></button>
         <button type="button" class="nav-item" data-mode="tables"><span aria-hidden="true">▤</span><small>Lauad</small></button>
         <button type="button" class="nav-item" data-mode="kitchen"><span aria-hidden="true">♨</span><small>Köök</small></button>
-        <button type="button" class="nav-item" data-mode="manager"><span aria-hidden="true">▥</span><small>Juht</small></button>
+        <button type="button" class="nav-item" data-mode="pickup"><span aria-hidden="true">#</span><small>Väljastus</small></button>
+        <button type="button" class="nav-item" data-mode="manager"><span aria-hidden="true">▥</span><small>Vahetus</small></button>
       </nav>
       <div class="side-lower"><div class="avatar" id="cashier-initials" aria-hidden="true">KL</div><span id="cashier-name">Kassapidaja</span><button type="button" id="lock-button" class="lock-button" hidden>Lukusta</button></div>
     </aside>
     <main class="main" id="main-area">
       <header class="topbar">
-        <div class="location-heading"><div class="location-dot" aria-hidden="true"></div><div><strong id="location-name">AXAR ONE</strong><small id="register-name">Laadin kassasid…</small></div></div>
-        <div class="top-right"><span class="demo-pill" id="mode-pill">● DEMO</span><button type="button" id="lock-top" class="lock-top" hidden aria-label="Lukusta kassa">🔒</button><span class="status-pill" id="net-status" role="status">◌ Ühendan…</span><span class="date" id="local-clock"></span></div>
+        <div class="location-heading"><div class="location-dot" aria-hidden="true"></div><div id="register-fixed-label" class="register-fixed-label" aria-live="polite"><strong id="location-name">AXAR ONE</strong><small id="register-name">Laadin kassat…</small></div></div>
+        <div class="top-right"><div id="drawer-status" class="drawer-status" role="status"></div><span class="demo-pill" id="mode-pill">● DEMO</span><button type="button" id="lock-top" class="lock-top" hidden aria-label="Lukusta kassa">🔒</button><span class="status-pill" id="net-status" role="status">◌ Ühendan…</span><span class="date" id="local-clock"></span></div>
       </header>
       <div id="offline-banner" class="offline-banner" role="alert" hidden></div>
-      <section class="headline">
-        <div><p class="eyebrow" id="section-eyebrow">MÜÜGI TÖÖLAUD</p><h1 id="section-title">Kiire teenindus.<br><em>Vähem samme.</em></h1><p class="subtitle" id="section-subtitle">Tooted, tellimused ja maksmine ühes vaates.</p></div>
-        <div class="note-card"><span class="spark" aria-hidden="true">✳</span><span>Teadmiseks<small id="hint-message">Hinnad, käibemaks ja tagastusraha tulevad serverist.</small></span></div>
-      </section>
       <div class="workspace-body" id="view-root"></div>
       <footer class="safe-note"><span aria-hidden="true">⊘</span> Kõik andmed tulevad AXAR POS serverist. Simuleeritud maksed – päris kaardi- ega pangamakseid ei töödelda.</footer>
     </main>
     <aside class="checkout" id="checkout-panel" aria-label="Ostukorv">
-      <div class="register-bar">
-        <label for="register-select" class="section-label">Kassa</label>
-        <select id="register-select" aria-label="Vali kassa (ainult demorežiimis)"></select>
-        <strong id="register-fixed-label" class="register-fixed-label" aria-live="polite" hidden></strong>
-        <div id="drawer-status" class="drawer-status" role="status"></div>
-      </div>
       <div class="checkout-heading"><div><p class="eyebrow">AKTIIVNE TELLIMUS</p><h2 id="basket-title">Kassamüük</h2></div><span class="basket-count" id="basket-count">0</span></div>
       <div class="basket-items" id="basket-items"></div>
       <div class="basket-footer">
@@ -51,9 +42,15 @@
         <div class="summary-line rounding"><span>Sularaha ümardus</span><span id="rounding">0,00 €</span></div>
         <div class="total-line"><span>Maksta</span><strong id="total">0,00 €</strong></div>
         <p class="quote-state" id="quote-state" role="status"></p>
-        <button id="pay-button" class="primary-btn" disabled>Võta sularaha <span aria-hidden="true">→</span></button>
-        <button id="split-button" class="secondary-btn" type="button" hidden>Jaga arve / kaart / ülekanne</button>
-        <button id="send-button" class="secondary-btn" hidden>Saada kööki <span aria-hidden="true">↗</span></button>
+        <p class="kitchen-hint" id="kitchen-hint" hidden></p>
+        <div class="tender-buttons" role="group" aria-label="Makseviis">
+          <button id="pay-button" class="primary-btn tender-btn" disabled>Sularaha <span aria-hidden="true">€</span></button>
+          <button id="card-button" class="primary-btn tender-btn card" type="button" disabled hidden>Kaart <span aria-hidden="true">▭</span></button>
+        </div>
+        <button id="split-button" class="secondary-btn" type="button" hidden>Jaga arve · osa sularahas, osa kaardiga</button>
+        <button id="send-button" class="secondary-btn send-btn" hidden>Saada kööki <span aria-hidden="true">↗</span></button>
+        <button id="fire-course-button" class="secondary-btn send-btn fire-btn" type="button" hidden>Saada käik 2 <span aria-hidden="true">↗</span></button>
+        <button id="table-move-button" class="secondary-btn" type="button" hidden>⇄ Tõsta teise lauda / ühenda arved</button>
         <p class="payment-warning">Simuleeritud maksed (sularaha, DEMO-kaardi terminal, pank) – pärismakseid ei töödelda.</p>
       </div>
     </aside>

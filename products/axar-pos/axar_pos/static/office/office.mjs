@@ -6,15 +6,26 @@
 // Server mode: these are back-office actions (owner or tenant-wide manager,
 // password + TOTP). The office session token lives in memory only and never
 // replaces the till's own session.
-import { formatEuro } from '../one/format.mjs';
+import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
+import { previewMeta, printReport, reportView, zMeta } from '../one/closing-report.mjs';
 import { createCatalogOffice } from './office-catalog.mjs';
 import { createStaffOffice } from './office-staff.mjs';
+import { createDevicesOffice } from './office-devices.mjs';
+import { createKitchensOffice } from './office-kitchens.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
+const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
+  ['devices', 'Seadmed'], ['kitchens', 'Köögid'], ['settings', 'Kassa seaded'], ['log', 'Tegevuste logi'], ['quarantine', 'Võrguühenduseta kirjed']];
+// Per-viewer convenience only: the office reopens on the tab last used. Never data.
+const TAB_KEY = 'axar.office.tab';
+function recalled() {
+  try { const t = localStorage.getItem(TAB_KEY); return TABS.some(([k]) => k === t) ? t : 'recon'; } catch { return 'recon'; }
+}
+function remember(tab) { try { localStorage.setItem(TAB_KEY, tab); } catch { /* private mode: fine */ } }
 const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus' };
 
-export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId }) {
-  const st = { tab: 'recon', token: null, report: null, trace: null, busy: false };
+export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, me = () => null }) {
+  const st = { tab: recalled(), token: null, report: null, trace: null, busy: false };
   let root = null;
 
   const opts = (extra = {}) => ({ ...extra, noLock: true,
@@ -34,21 +45,37 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const staffUi = createStaffOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
+  const devicesUi = createDevicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
+    errText: (e) => errText(e) });
+  const kitchensUi = createKitchensOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
+    errText: (e) => errText(e) });
 
   async function render(container) {
     root = container; root.replaceChildren();
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    for (const [k, label] of [['recon', 'Kooskõla'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'], ['settings', 'Kassa seaded'], ['quarantine', 'Võrguühenduseta kirjed']]) {
-      const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => { st.tab = k; render(root); });
+    // Daily checks first (reconciliation, shifts), set-up after, rare reviews last.
+    // A tab the server would refuse is not offered at all (the server still decides).
+    const shown = TABS.filter(([k]) => k !== 'log' || me()?.audit_log !== false);
+    if (!shown.some(([k]) => k === st.tab)) st.tab = 'recon';
+    for (const [k, label] of shown) {
+      const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => {
+        st.tab = k; remember(k); render(root);
+      });
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k));
       tabs.append(b);
     }
+    tabs.classList.add('office-tabs');
     const body = el('section', 'inv-body'); body.id = 'office-body';
     root.append(tabs, body);
+    tabs.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
     if (needsLogin()) { renderLogin(body); return; }
     if (st.tab === 'recon') renderRecon(body);
     else if (st.tab === 'catalog') await catalogUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
+    else if (st.tab === 'devices') await devicesUi.render(body);
+    else if (st.tab === 'kitchens') await kitchensUi.render(body);
+    else if (st.tab === 'shifts') await renderShifts(body);
+    else if (st.tab === 'log') await renderLog(body);
     else if (st.tab === 'settings') await renderSettings(body);
     else await renderQuarantine(body);
   }
@@ -150,6 +177,205 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     out.replaceChildren(ul);
   }
 
+  // ------------------------------------------------------------------ shifts
+  // What the tills did with cash, viewable afterwards: every drawer session of a
+  // day with its close figures, and per session every cash-in / cash-out.
+
+  const MOVE_ET = { in: 'Sisse', out: 'Välja' };
+  const REASON_ET = { SAFE_DROP: 'Seifi üleandmine', FLOAT_TOPUP: 'Vahetusraha täiendamine', BANK_DEPOSIT: 'Panka üleandmine',
+    CASH_CORRECTION: 'Kassa korrigeerimine', OTHER: 'Muu' };
+
+  /** The shift's figures as label / amount pairs, readable at a glance on a phone too. */
+  function figures(d) {
+    const dl = el('dl', 'shift-figures');
+    const add = (key, label, cents, extra = '') => {
+      const w = el('div', 'fig'); w.dataset.fig = key;
+      w.append(el('dt', null, label), el('dd', null, `${formatEuro(cents)}${extra}`));
+      dl.append(w);
+    };
+    add('float', 'Algsumma', d.opening_float_cents);
+    add('sales', 'Sularahamüük', d.cash_sales_cents, ` (${d.sale_count})`);
+    add('refunds', 'Tagastused', d.cash_refunds_cents, ` (${d.refund_count})`);
+    add('in', 'Sisse', d.cash_in_cents);
+    add('out', 'Välja', d.cash_out_cents);
+    add('expected', 'Oodatud', d.expected_cents);
+    if (d.status === 'closed') {
+      add('counted', 'Loetud', d.counted_cents);
+      add('variance', 'Vahe', d.variance_cents);
+      dl.lastChild.classList.add(d.variance_cents === 0 ? 'fig-ok' : 'fig-bad');
+    }
+    return dl;
+  }
+  const localDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(new Date());
+  const time = (iso) => (iso ? new Date(iso).toLocaleTimeString('et-EE', { hour: '2-digit', minute: '2-digit' }) : '—');
+
+  async function renderShifts(body) {
+    st.shiftDay = st.shiftDay || localDay();
+    const day = el('input'); day.type = 'date'; day.id = 'shift-day'; day.value = st.shiftDay;
+    day.addEventListener('change', () => { st.shiftDay = day.value; st.shift = null; renderShifts(body); });
+    const shift = (n) => () => {
+      const d = new Date(`${st.shiftDay}T12:00:00`); d.setDate(d.getDate() + n);
+      st.shiftDay = d.toISOString().slice(0, 10); st.shift = null; renderShifts(body);
+    };
+    const nav = el('div', 'day-nav');
+    const prev = button('◀', 'secondary-btn day-step', 'shift-prev', shift(-1)); prev.setAttribute('aria-label', 'Eelmine päev');
+    const next = button('▶', 'secondary-btn day-step', 'shift-next', shift(1)); next.setAttribute('aria-label', 'Järgmine päev');
+    nav.append(prev, field('Päev', day), next);
+    if (st.shiftDay !== localDay()) nav.append(button('Täna', 'secondary-btn', 'shift-today', () => {
+      st.shiftDay = localDay(); st.shift = null; renderShifts(body);
+    }));
+    body.replaceChildren(el('div', 'section-label', 'Kassavahetused'),
+      el('p', 'muted', 'Iga kassasahtli avamine ja sulgemine: algsumma, sularahamüük, tagastused, sularaha sisse ja välja, oodatud ja loetud summa ning vahe.'),
+      nav);
+    let data;
+    try { ({ data } = await call(`/api/v1/admin/drawers?business_date=${encodeURIComponent(st.shiftDay)}`)); }
+    catch (e) { body.append(stateBox('error', errText(e))); return; }
+    body.append(await dayClosing(body));
+    if (!data.drawers.length) { body.append(stateBox('ok', 'Sel päeval ei avatud ühtegi kassasahtlit.')); return; }
+    const list = el('ul', 'recon-list'); list.id = 'shift-list';
+    for (const d of data.drawers) {
+      const bad = d.status === 'closed' && d.variance_cents !== 0;
+      const li = el('li', `recon-row ${d.status === 'open' ? 'warning' : bad ? 'fail' : 'ok'}`); li.dataset.drawer = String(d.id);
+      const top = el('div', 'recon-top');
+      top.append(el('strong', null, `${d.register.name} · ${d.location.name}`),
+        el('small', null, `${d.status === 'open' ? `avatud alates ${time(d.opened_at)}` : `${time(d.opened_at)}–${time(d.closed_at)}`}` +
+          ` · avas ${d.opened_by_name}${d.closed_by_name ? `, sulges ${d.closed_by_name}` : ''}`));
+      li.append(top, figures(d));
+      const open = button(st.shift === d.id ? 'Peida liikumised' : 'Näita liikumisi', 'secondary-btn shift-open', null,
+        () => { st.shift = st.shift === d.id ? null : d.id; renderShifts(body); });
+      li.append(open);
+      if (st.shift === d.id) li.append(await shiftDetail(d.id));
+      list.append(li);
+    }
+    body.append(list);
+  }
+
+  // ------------------------------------------------ day closing (Z report)
+  // One Z per place and business day, once every shift is closed. After it no
+  // till of that place may open a shift for that day; the figures are frozen.
+
+  async function dayClosing(body) {
+    const box = el('section', 'z-section'); box.id = 'z-section';
+    box.append(el('div', 'section-label', 'Päeva sulgemine (Z)'));
+    let places;
+    try {
+      const { data: regs } = await call('/api/v1/admin/registers');
+      places = [...new Map(regs.map((r) => [r.location.id, r.location])).values()];
+    } catch (e) { box.append(stateBox('error', errText(e))); return box; }
+    for (const loc of places) {
+      const item = el('div', 'z-place recon-row'); item.dataset.location = String(loc.id);
+      let p;
+      try {
+        ({ data: p } = await call(`/api/v1/admin/day-closures/preview?location_id=${loc.id}&business_date=${encodeURIComponent(st.shiftDay)}`));
+      } catch (e) { item.append(el('strong', null, loc.name), stateBox('error', errText(e))); box.append(item); continue; }
+      const top = el('div', 'recon-top');
+      top.append(el('strong', null, loc.name));
+      const acts = el('div', 'report-actions');
+      const show = st.zShow === loc.id;
+      if (p.closure) {
+        item.classList.add('ok');
+        top.append(el('small', null, `Z${p.closure.z_no} tehtud · ${p.closure.created_by_name} · ${zStamp(p.closure.created_at)}`));
+        acts.append(button(show ? 'Peida Z' : 'Näita Z-aruannet', 'secondary-btn', `z-show-${loc.id}`,
+          () => { st.zShow = show ? null : loc.id; renderShifts(body); }));
+        if (show) acts.append(button('Prindi', 'secondary-btn', `z-print-${loc.id}`, printReport));
+        item.append(top, acts);
+        if (show) item.append(reportView(p.closure.report, zMeta(p.closure)));
+      } else if (p.blockers.length) {
+        item.classList.add('warning');
+        top.append(el('small', null, 'Päeva ei saa veel sulgeda: sulge enne kõik vahetused kassas.'));
+        const ul = el('ul', 'z-blockers'); p.blockers.forEach((b) => ul.append(el('li', null, b)));
+        acts.append(button(show ? 'Peida eelvaade' : 'Eelvaade', 'secondary-btn', `z-preview-${loc.id}`,
+          () => { st.zShow = show ? null : loc.id; renderShifts(body); }));
+        item.append(top, ul, acts);
+        if (show) item.append(reportView(p, previewMeta(p)));
+      } else {
+        top.append(el('small', null, `${p.sale_count} müüki · neto ${formatEuro(p.net_cents)} · vahe ${formatEuro(p.variance_cents)}`));
+        acts.append(button(show ? 'Peida eelvaade' : 'Eelvaade', 'secondary-btn', `z-preview-${loc.id}`,
+          () => { st.zShow = show ? null : loc.id; st.zConfirm = null; renderShifts(body); }));
+        if (st.zConfirm === loc.id) {
+          const go = button(`Kinnita: sulge ${loc.name} päev`, 'primary-btn', `z-confirm-${loc.id}`, async () => {
+            go.disabled = true;
+            try {
+              await call('/api/v1/admin/day-closures', { method: 'POST', body: { location_id: loc.id, business_date: st.shiftDay } });
+              st.zConfirm = null; st.zShow = loc.id; announce?.(`${loc.name}: päev suletud.`);
+              await renderShifts(body);
+            } catch (e) { go.disabled = false; item.append(stateBox('error', errText(e))); }
+          });
+          acts.append(go, button('Loobu', 'secondary-btn', `z-cancel-${loc.id}`, () => { st.zConfirm = null; renderShifts(body); }));
+          item.append(top, el('p', 'muted', 'Pärast sulgemist ei saa selle koha kassad sel päeval enam vahetust avada ega müüa. Aruannet ei saa muuta.'), acts);
+        } else {
+          acts.append(button('Sulge päev (Z)', 'primary-btn', `z-close-${loc.id}`, () => { st.zConfirm = loc.id; renderShifts(body); }));
+          item.append(top, acts);
+        }
+        if (show) item.append(reportView(p, previewMeta(p)));
+      }
+      box.append(item);
+    }
+    return box;
+  }
+  const zStamp = (iso) => new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'short' });
+
+  async function shiftDetail(id) {
+    const box = el('div', 'shift-detail'); box.id = 'shift-detail';
+    try {
+      const { data } = await call(`/api/v1/admin/drawers/${id}`);
+      if (!data.movements.length) { box.append(el('p', 'muted', 'Sularaha sisse- ega väljamakseid ei olnud.')); return box; }
+      const ul = el('ul', 'trace-list'); ul.id = 'shift-movements';
+      for (const m of data.movements) {
+        ul.append(el('li', null, `${time(m.created_at)} · ${MOVE_ET[m.direction] || m.direction} ${formatEuro(m.amount_cents)} · ` +
+          `${REASON_ET[m.reason_code] || m.reason_code}${m.reason_text ? ` (${m.reason_text})` : ''} · ${m.actor_name}` +
+          `${m.approval_id ? ' · juhi kinnitusega' : ''}`));
+      }
+      box.append(ul);
+      if (data.note) box.append(el('p', 'muted', `Sulgemise märkus: ${data.note}`));
+    } catch (e) { box.append(stateBox('error', errText(e))); }
+    return box;
+  }
+
+  // ------------------------------------------------------- activity log (G5)
+  // Every login, approval, PIN / till-grant change, device and settings change
+  // is stored append-only on the server; here it is readable afterwards.
+
+  const EVENT_ET = {
+    'bootstrap.owner': 'Omanik loodud', 'login.password': 'Kontori sisselogimine', 'login.pin': 'Kassa PIN-sisselogimine',
+    logout: 'Väljalogimine', 'session.revoked': 'Sessioon lõpetatud', 'device.enroll': 'Seade seotud',
+    'device.revoke': 'Seade tühistatud', 'enroll_code.create': 'Sidumiskood loodud', 'staff.create': 'Töötaja lisatud',
+    'staff.pin_set': 'PIN muudetud', 'staff.registers_set': 'Kassaõigused muudetud', 'staff.credentials_set': 'Kontori ligipääs antud',
+    'staff.deactivate': 'Töötaja deaktiveeritud', 'pos_settings.changed': 'Kassa seaded muudetud',
+    'receipt_series.changed': 'Tšekiseeria muudetud', 'card.late_approval': 'Kaardimakse hiline kinnitus',
+    'card.provider_mismatch': 'Kaardimakse lahknevus', 'sync.conflict': 'Võrguühenduseta kirje konflikt',
+    'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
+  };
+  const APPROVAL_ET = { refund: 'tagastus', drawer_close: 'kassa sulgemine vahega', drawer_cash_out: 'sularaha väljamakse' };
+  const OUTCOME_ET = { ok: 'korras', fail: 'ebaõnnestus', locked: 'lukustatud', denied: 'keelatud', refused: 'tagasi lükatud',
+    grant: 'õigus eemaldatud', conflict: 'konflikt' };
+  const eventEt = (e) => (e.startsWith('approval.') ? `Juhi kinnitus: ${APPROVAL_ET[e.slice(9)] || e.slice(9)}` : EVENT_ET[e] || e);
+  const stamp = (iso) => new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'medium' });
+
+  async function renderLog(body) {
+    const only = el('input'); only.type = 'checkbox'; only.id = 'log-problems'; only.checked = !!st.logProblems;
+    only.addEventListener('change', () => { st.logProblems = only.checked; renderLog(body); });
+    const lab = el('label', 'staff-grant'); lab.append(only, el('span', null, 'Ainult probleemid (ebaõnnestunud, keelatud, lukustatud)'));
+    body.replaceChildren(el('div', 'section-label', 'Tegevuste logi'),
+      el('p', 'muted', 'Sisselogimised, juhi kinnitused, PIN-i ja kassaõiguste muutused, seadmed ja seadete muudatused. ' +
+        'Logi täieneb ainult juurde; seda ei saa muuta ega kustutada. Viimased 200 kirjet.'), lab);
+    let rows;
+    try { ({ data: rows } = await call(`/api/v1/admin/auth-events?limit=200${st.logProblems ? '&problems_only=true' : ''}`)); }
+    catch (e) { body.append(stateBox('error', errText(e))); return; }
+    if (!rows.length) { body.append(stateBox('ok', 'Kirjeid pole.')); return; }
+    const list = el('ul', 'recon-list'); list.id = 'log-list';
+    for (const r of rows) {
+      const li = el('li', `recon-row ${r.outcome === 'ok' ? 'ok' : 'fail'}`); li.dataset.event = r.event;
+      const top = el('div', 'recon-top');
+      top.append(el('strong', null, eventEt(r.event)), el('small', null, `${stamp(r.at)} · ${OUTCOME_ET[r.outcome] || r.outcome}`));
+      const who = [r.staff_name && `kes: ${r.staff_name}`, r.device_name && `seade: ${r.device_name}`, r.detail_text]
+        .filter(Boolean).join(' · ');
+      li.append(top, el('p', 'muted log-info', who || '—'));
+      list.append(li);
+    }
+    body.append(list);
+  }
+
   // ---------------------------------------------------------------- settings
 
   async function renderSettings(body) {
@@ -159,21 +385,41 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     catch (e) { body.replaceChildren(stateBox('error', errText(e))); if (needsLogin()) render(root); return; }
     const hours = el('input'); hours.id = 'offline-limit'; hours.type = 'number'; hours.min = '1';
     hours.max = String(cur.offline_limit_max_hours); hours.value = String(cur.offline_limit_hours);
+    const openMax = el('input'); openMax.id = 'open-price-max'; openMax.inputMode = 'decimal';
+    openMax.value = centsToInput(cur.open_price_max_cents);
+    const discFree = el('input'); discFree.id = 'discount-free-pct'; discFree.type = 'number'; discFree.min = '0'; discFree.max = '100';
+    discFree.value = String(cur.discount_free_pct ?? 10);
     const msg = el('div'); msg.id = 'settings-msg'; msg.setAttribute('role', 'status');
     const save = button('Salvesta', 'primary-btn', 'settings-save', async () => {
       const v = Number(hours.value);
       if (!Number.isInteger(v) || v < 1 || v > cur.offline_limit_max_hours) {
         msg.replaceChildren(stateBox('error', `Sisesta täisarv 1–${cur.offline_limit_max_hours}.`)); return;
       }
+      const maxCents = parseEuroInput(openMax.value);
+      if (maxCents === null || maxCents < 100) {
+        msg.replaceChildren(stateBox('error', 'Vaba summa ülempiir: sisesta summa vähemalt 1,00 €, nt 200,00.')); return;
+      }
+      const pct = Number(discFree.value);
+      if (!Number.isInteger(pct) || pct < 0 || pct > 100) {
+        msg.replaceChildren(stateBox('error', 'Soodustuse piir: sisesta täisarv 0–100 (%).')); return;
+      }
       try {
-        const { data } = await call('/api/v1/admin/pos-settings', { method: 'PUT', body: { offline_limit_hours: v } });
+        const { data } = await call('/api/v1/admin/pos-settings', { method: 'PUT', body: { offline_limit_hours: v, open_price_max_cents: maxCents, discount_free_pct: pct } });
         hours.value = String(data.offline_limit_hours);
-        msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h. Kassad saavad uue piirangu järgmisel ühendusel.`));
+        openMax.value = centsToInput(data.open_price_max_cents);
+        discFree.value = String(data.discount_free_pct);
+        msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhita kuni ${data.discount_free_pct} %. Kassad saavad uue piirangu järgmisel ühendusel.`));
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
     body.replaceChildren(el('div', 'section-label', 'Võrguühenduseta müük'),
       el('p', 'muted', `Kui kaua tohib kassa müüa ilma keskserverita (1–${cur.offline_limit_max_hours} h). Piiri ületamisel kassa lukustub; tehtud müügid jäävad alles.`),
-      field('Piirang (tundi)', hours), save, msg);
+      field('Piirang (tundi)', hours),
+      el('div', 'section-label', 'Vaba summa'),
+      el('p', 'muted', 'Suurim summa, mille kassapidaja võib vaba summaga tootele (nt „Muu kaup“) ise sisestada. Suurem summa lükatakse tagasi.'),
+      field('Ülempiir (€)', openMax),
+      el('div', 'section-label', 'Soodustused'),
+      el('p', 'muted', 'Suurim soodustus (%), mille ettekandja või kassapidaja annab ise. Suurema kinnitab teine juht oma PIN-iga. 0 = alati juhi kinnitusega.'),
+      field('Ilma juhita kuni (%)', discFree), save, msg);
   }
 
   // -------------------------------------------------------------- quarantine

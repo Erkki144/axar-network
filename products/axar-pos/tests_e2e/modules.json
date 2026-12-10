@@ -1,0 +1,119 @@
+{
+ "schema": 1,
+ "note": "AXAR ONE browser test coverage by business module. Every tests_e2e/test_*.py is listed (enforced by tests/test_e2e_module_map.py). Run one module: python -m pytest tests_e2e --axar-module=ladu. Report: python tests_e2e/module_report.py. Module ids are shared with AXAR SCOUT (products/axar-scout/axar_scout/taxonomy.json).",
+ "modules": {
+  "kassa": "Kassa: müük, maksed, tšekk, lauad, tühistus, allahindlus",
+  "kontor": "Kontor: kataloog, hinnad, seaded, kooskõla, seadmed",
+  "ladu": "Ladu: sisseost, laoseis, liikumised, tagastuse ladu",
+  "retseptuur": "Retseptuur: retseptid, omahind, kulu müügil",
+  "finantsid": "Finantsid: sahtel, vahetus, X/Z aruanne, jagatud makse, ülekanne, kooskõla",
+  "tootajad": "Töötajad: PIN, töötaja loomine ja deaktiveerimine",
+  "oigused": "Õigused: rollid, kassade load, juhi kinnitus, OFFICE vs POS eraldus",
+  "kook": "Köök: köögiekraan, marsruudid, käigud, märkused",
+  "offline": "Offline: piirang, krahh, korduskatse, karantiin, sünkroon"
+ },
+ "files": {
+  "test_bill_payments_ui.py": [
+   "kassa",
+   "finantsid"
+  ],
+  "test_cash_drawer_ui.py": [
+   "finantsid"
+  ],
+  "test_cashier_ui.py": [
+   "kassa"
+  ],
+  "test_catalog_ui.py": [
+   "kontor",
+   "oigused"
+  ],
+  "test_courses_ui.py": [
+   "kook",
+   "kassa"
+  ],
+  "test_crash_recovery.py": [
+   "offline",
+   "kassa"
+  ],
+  "test_crash_recovery_round2.py": [
+   "offline"
+  ],
+  "test_cross_device_orders.py": [
+   "kassa",
+   "kook"
+  ],
+  "test_day_closing_ui.py": [
+   "finantsid"
+  ],
+  "test_day_simulation.py": [
+   "kassa",
+   "finantsid",
+   "tootajad",
+   "oigused",
+   "kontor"
+  ],
+  "test_discount_ui.py": [
+   "kassa",
+   "oigused"
+  ],
+  "test_durability.py": [
+   "offline",
+   "kassa"
+  ],
+  "test_ergonomics.py": [
+   "kassa",
+   "kontor"
+  ],
+  "test_inventory_ui.py": [
+   "ladu",
+   "retseptuur",
+   "kassa"
+  ],
+  "test_kitchen_routes_ui.py": [
+   "kook",
+   "kontor"
+  ],
+  "test_line_notes_ui.py": [
+   "kook"
+  ],
+  "test_office_admin.py": [
+   "kontor",
+   "finantsid",
+   "offline"
+  ],
+  "test_offline_banner.py": [
+   "offline"
+  ],
+  "test_pay_and_kitchen_ui.py": [
+   "kassa",
+   "kook",
+   "finantsid"
+  ],
+  "test_server_auth.py": [
+   "tootajad",
+   "oigused",
+   "kassa"
+  ],
+  "test_sold_out_open_price_ui.py": [
+   "kassa"
+  ],
+  "test_table_transfer_ui.py": [
+   "kassa",
+   "kook"
+  ],
+  "test_void_ui.py": [
+   "kassa",
+   "kook",
+   "oigused"
+  ],
+  "test_scout_self_scan.py": [
+   "kassa",
+   "kontor",
+   "ladu",
+   "retseptuur",
+   "tootajad",
+   "kook",
+   "offline"
+  ]
+ }
+}

@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from . import events, inventory, services
 from .consumers import BOOKS_EVENTS
 from .models import (
+    QTY_SCALE,
     CustomerInvoice,
     DeadLetter,
     DeviceInbox,
@@ -138,6 +139,15 @@ def _sale_totals(s: Session, tenant_id: str) -> _Finding:
                 or sale.net_cents + sale.vat_cents != sale.total_cents:
             f.fail(sale_id=sale.id, sale=[sale.total_cents, sale.vat_cents, sale.net_cents], lines=[g, v, n],
                    line_count=c)
+    # owner 07.12: a line's gross is its base minus exactly its (half-up) discount
+    for sid, no, unit, qty, pct, off, gross in s.execute(
+            select(SaleLine.sale_id, SaleLine.line_no, SaleLine.unit_price_cents, SaleLine.quantity,
+                   SaleLine.discount_pct, SaleLine.discount_cents, SaleLine.gross_cents)
+            .where(SaleLine.tenant_id == tenant_id)):
+        base = int(unit) * int(qty)
+        if int(off or 0) != services.discount_cents(base, pct) or int(gross) != base - int(off or 0):
+            f.fail(sale_id=sid, line_no=no, base_cents=base, discount_pct=pct, discount_cents=off,
+                   gross_cents=gross, reason="line gross is not unit × qty − discount")
     return f
 
 
@@ -354,7 +364,50 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
     sales = set(s.scalars(select(Sale.id).where(Sale.tenant_id == tenant_id)))
     for sale_id in set(moved) - sales:
         f.fail(sale_id=sale_id, reason="stock movement for a sale that does not exist")
+    _refund_restocks(s, tenant_id, f, applied)
     return f
+
+
+def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: set[str]) -> None:
+    """R9 part 2 (#48): every refund line marked "restock" whose refund event
+    was applied put the goods back exactly once, only lines marked restock
+    did, and no sale line got back more than it gave out."""
+    ref_events = {ev.aggregate_id: ev.id for ev in s.scalars(select(OutboxEvent).where(
+        OutboxEvent.tenant_id == tenant_id, OutboxEvent.type == "pos.refund.completed"))}
+    back = defaultdict(int)       # (refund_id, line_no) -> movements
+    for ref_id, ref_line in s.execute(select(StockMovement.ref_id, StockMovement.ref_line).where(
+            StockMovement.tenant_id == tenant_id, StockMovement.kind == "refund_restock")):
+        back[(ref_id, int(ref_line))] += 1
+    given = defaultdict(int)      # (sale_id, line_no) -> qty_micro consumed
+    for ref_id, ref_line, q in s.execute(select(StockMovement.ref_id, StockMovement.ref_line, StockMovement.qty_micro)
+                                         .where(StockMovement.tenant_id == tenant_id,
+                                                StockMovement.kind == "sale_consumption")):
+        given[(ref_id, int(ref_line) // 100)] += -int(q)
+    restocked = defaultdict(int)  # (sale_id, line_no) -> qty_micro back
+    marked = set()
+    rows = s.execute(select(RefundLine, SaleLine).join(SaleLine, SaleLine.id == RefundLine.sale_line_id)
+                     .where(RefundLine.tenant_id == tenant_id, RefundLine.disposition == "restock"))
+    for rl, sl in rows:
+        f.checked += 1
+        key = (rl.refund_id, rl.line_no)
+        marked.add(key)
+        if ref_events.get(rl.refund_id) not in applied:
+            f.wait(refund_id=rl.refund_id, line_no=rl.line_no, reason="restock not applied yet")
+            continue
+        if not given.get((sl.sale_id, sl.line_no)):
+            f.wait(refund_id=rl.refund_id, line_no=rl.line_no,
+                   reason="restock asked, but the sale never took this item from stock")
+            continue
+        if back.get(key, 0) != 1:
+            f.fail(refund_id=rl.refund_id, line_no=rl.line_no, movements=back.get(key, 0),
+                   reason="restocked line must have exactly one stock movement")
+        restocked[(sl.sale_id, sl.line_no)] += rl.quantity * QTY_SCALE
+    for key in set(back) - marked:
+        f.fail(refund_id=key[0], line_no=key[1], reason="stock put back for a line not marked restock")
+    for key, q in restocked.items():
+        if q > given.get(key, 0):
+            f.fail(sale_id=key[0], line_no=key[1], restocked_micro=q, consumed_micro=given.get(key, 0),
+                   reason="more put back than the sale took out")
 
 
 def _stock_ledger(s: Session, tenant_id: str) -> _Finding:
@@ -378,19 +431,56 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
     """R11: a settled order points to a sale with the same lines; what went to
     the kitchen equals the order's sent quantities."""
     f = _Finding("R11.orders_kitchen", "Tellimus = müük; köögi tšekid = saadetud kogused")
+    from .models import OrderVoid
+
+    # A merged bill's tickets count under the bill that now holds its lines (owner 07.12).
+    merged = dict(s.execute(select(Order.id, Order.merged_into).where(
+        Order.tenant_id == tenant_id, Order.merged_into.is_not(None))).all())
+
+    def holder(oid):
+        seen = set()
+        while oid in merged and oid not in seen:
+            seen.add(oid)
+            oid = merged[oid]
+        return oid
+
     ticket_qty = defaultdict(int)
-    for order_id, pid, q in s.execute(
-            select(KitchenTicket.order_id, KitchenTicketLine.product_id, KitchenTicketLine.quantity)
+    void_qty: dict[str, tuple] = {}
+    for tid, kind, order_id, pid, q in s.execute(
+            select(KitchenTicket.id, KitchenTicket.kind, KitchenTicket.order_id,
+                   KitchenTicketLine.product_id, KitchenTicketLine.quantity)
             .join(KitchenTicketLine, KitchenTicketLine.ticket_id == KitchenTicket.id)
             .where(KitchenTicket.tenant_id == tenant_id)):
-        ticket_qty[(order_id, int(pid))] += int(q)
+        # a void ticket takes back what an earlier ticket sent (owner 07.12 "tühistus")
+        ticket_qty[(holder(order_id), int(pid))] += -int(q) if kind == "void" else int(q)
+        if kind == "void":
+            void_qty[tid] = (order_id, int(pid), int(q))
+    # Items moved to another bill (owner 08.12) take their sent units with them; their
+    # tickets stay where they were printed.
+    from .models import OrderLineMove
+    for frm, to, pid, sent in s.execute(select(OrderLineMove.from_order_id, OrderLineMove.to_order_id,
+                                               OrderLineMove.product_id, OrderLineMove.sent_quantity)
+                                        .where(OrderLineMove.tenant_id == tenant_id)):
+        ticket_qty[(holder(frm), int(pid))] -= int(sent)
+        ticket_qty[(holder(to), int(pid))] += int(sent)
+    for v in s.scalars(select(OrderVoid).where(OrderVoid.tenant_id == tenant_id)):
+        f.checked += 1
+        if void_qty.pop(v.ticket_id, None) != (v.order_id, v.product_id, v.quantity):
+            f.fail(void_id=v.id, ticket_id=v.ticket_id, reason="void record and void ticket differ")
+    for tid in void_qty:
+        f.fail(ticket_id=tid, reason="void ticket without a void record (reason, approver)")
+    on_lines: set[tuple] = set()
     covered = defaultdict(int)
     for oid, amount in s.execute(select(Payment.order_id, Payment.amount_cents).where(
             Payment.tenant_id == tenant_id, Payment.status.in_(SETTLING))):
         covered[oid] += int(amount)
     for o in s.scalars(select(Order).where(Order.tenant_id == tenant_id)):
         f.checked += 1
+        if o.status == "merged" and (o.lines or o.merged_into is None):
+            f.fail(order_id=o.id, merged_into=o.merged_into, lines=len(o.lines),
+                   reason="a merged bill keeps no lines and names the bill that holds them")
         for ln in o.lines:
+            on_lines.add((o.id, ln.product_id))
             if ticket_qty.get((o.id, ln.product_id), 0) != ln.sent_quantity or ln.sent_quantity > ln.quantity:
                 f.fail(order_id=o.id, product_id=ln.product_id, ordered=ln.quantity, sent=ln.sent_quantity,
                        on_tickets=ticket_qty.get((o.id, ln.product_id), 0))
@@ -409,6 +499,9 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
             got = sorted((ln.product_id, ln.quantity) for ln in sale.lines) if sale else None
             if got != want:
                 f.fail(order_id=o.id, sale_id=o.sale_id, order_lines=want, sale_lines=got)
+    for (oid, pid), net in ticket_qty.items():
+        if oid is not None and (oid, pid) not in on_lines and net != 0:  # fully voided line: tickets net to 0
+            f.fail(order_id=oid, product_id=pid, ordered=0, sent=0, on_tickets=net)
     return f
 
 
@@ -426,6 +519,13 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
         loc = sale.register.location_id
         for ln in sale.lines:
             f.checked += 1
+            p = products.get(ln.product_id)
+            if p is not None and p.kind == "open_price":
+                # "vaba summa": the typed amount; the server checked it against the POS limit
+                if ln.unit_price_cents < 1:
+                    f.fail(sale_id=sale.id, line_no=ln.line_no, product_id=ln.product_id,
+                           charged_cents=ln.unit_price_cents, reason="open price must be positive")
+                continue
             key = (ln.product_id, loc, sale.created_at)
             if key not in cache:
                 p = products.get(ln.product_id)
@@ -575,6 +675,24 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
     }
 
 
+def _day_closures(s: Session, tenant_id: str) -> _Finding:
+    """R15: every Z report is intact and still matches the documents it froze."""
+    from . import closing
+    from .models import DayClosure
+
+    f = _Finding("R15.day_closures", "Päeva sulgemise (Z) aruanne = tollased müügid, tagastused ja vahetused")
+    for c in s.scalars(select(DayClosure).where(DayClosure.tenant_id == tenant_id).order_by(DayClosure.id)):
+        f.checked += 1
+        stored, now = closing.recompute(s, tenant_id, c)
+        if stored != c.report_hash:
+            f.fail(z_no=c.z_no, location_id=c.location_id, business_date=c.business_date.isoformat(),
+                   what="report text changed", report_hash=c.report_hash, text_hash=stored)
+        elif now != c.report_hash:
+            f.fail(z_no=c.z_no, location_id=c.location_id, business_date=c.business_date.isoformat(),
+                   what="documents changed after closing", report_hash=c.report_hash, recomputed_hash=now)
+    return f
+
+
 # Every invariant, in report order. Tests and screens count rules from here.
 RULES = (
     _drawers,
@@ -591,4 +709,5 @@ RULES = (
     _receivables,
     _sync_inbox,
     _sale_prices,
+    _day_closures,
 )

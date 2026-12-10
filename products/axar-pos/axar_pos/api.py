@@ -10,12 +10,14 @@ import mimetypes
 
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
-from sqlalchemy.orm import Session, sessionmaker
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, object_session, sessionmaker
 
 import asyncio
 import json
+import re
 import logging
 import time
 import uuid
@@ -38,11 +40,12 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, catalog, events, realms, inventory, offline, orders, payments, reconcile, services, sync
+from . import __version__, auth, availability, catalog, closing, events, realms, inventory, offline, orders, payments, proposals, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
-from .models import DrawerCashMovement, DrawerSession, Refund, Register, Sale, Tenant
+from .models import (DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Refund, Register,
+                     Sale, Tenant)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -54,9 +57,16 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# Owner 07.12: a short kitchen note per line. Trimmed, one line, no control characters.
+Note = Annotated[str, Field(min_length=1, max_length=140, pattern=r"^[^\x00-\x1f\x7f]*\S[^\x00-\x1f\x7f]*$")] | None
+
+
 class SaleLineIn(Strict):
     product_id: Annotated[int, Field(strict=True, ge=1)]
     quantity: Qty
+    # open-price product only ("vaba summa"); the server checks kind and limit
+    unit_price_cents: Annotated[int, Field(strict=True, ge=1, le=10_000_000)] | None = None
+    note: Note = None   # kitchen note ("ilma sibulata"); never changes the price
 
 
 Id = Annotated[int, Field(strict=True, ge=1)]
@@ -68,6 +78,14 @@ Version = Annotated[int, Field(strict=True, ge=1)]
 class OrderLineIn(Strict):
     product_id: Annotated[int, Field(strict=True, ge=1)]
     quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
+    unit_price_cents: Annotated[int, Field(strict=True, ge=1, le=10_000_000)] | None = None
+    note: Note = None
+    course: Annotated[int, Field(strict=True, ge=1, le=4)] | None = None   # owner 08.12: käik; None = at once
+
+
+class SoldOutIn(Strict):
+    product_id: Id
+    sold_out: bool
 
 
 class OrderLinesIn(Strict):
@@ -77,6 +95,11 @@ class OrderLinesIn(Strict):
 
 class OrderVersionIn(Strict):
     version: Version
+
+
+class OrderSendIn(Strict):
+    version: Version
+    course: Annotated[int, Field(strict=True, ge=2, le=4)] | None = None   # "Saada käik N"
 
 
 class PayOrderIn(Strict):
@@ -111,8 +134,14 @@ class BankImportIn(Strict):
     lines: Annotated[list[BankLineIn], Field(min_length=1, max_length=1000)]
 
 
+class QuoteLineIn(SaleLineIn):
+    # Preview of a table bill's discounted line (the discount itself lives on the bill line)
+    discount_pct: Annotated[int, Field(strict=True, ge=1, le=100)] | None = None
+    discount_reason: Literal["STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER"] | None = None
+
+
 class QuoteIn(Strict):
-    lines: Annotated[list[SaleLineIn], Field(min_length=1, max_length=200)]
+    lines: Annotated[list[QuoteLineIn], Field(min_length=1, max_length=200)]
     register_id: int | None = None  # outlet prices (P1-1a); till sessions use their own register
 
 
@@ -128,19 +157,27 @@ class GroupIn(Strict):
     active: bool = True
 
 
+class VariantCreateIn(Strict):
+    """Owner 08.12: a forced choice of a product ("kaerapiim", "medium")."""
+    label: Annotated[str, Field(min_length=1, max_length=60)]
+    base_price_cents: PriceCents
+    sku: Annotated[str | None, Field(min_length=1, max_length=64)] = None
+
+
 class ProductCreateIn(Strict):
     sku: Annotated[str, Field(min_length=1, max_length=64)]
     name: Annotated[str, Field(min_length=1, max_length=200)]
     base_price_cents: PriceCents
     group_id: int | None = None
     tax_category: Literal["standard", "reduced", "zero"] = "standard"
-    kind: Literal["standard", "system", "gift_card"] = "standard"
+    kind: Literal["standard", "system", "gift_card", "open_price"] = "standard"
     short_name: Annotated[str | None, Field(max_length=40)] = None
     description: Annotated[str | None, Field(max_length=500)] = None
     hidden_at_till: bool = False
     stock_mode: Literal["none", "item", "recipe"] = "none"
     barcodes: Annotated[list[str], Field(max_length=20)] = []
     reason: Annotated[str | None, Field(max_length=200)] = None
+    prep_station: Literal["kitchen", "bar", "none"] = "kitchen"
 
 
 class ProductUpdateIn(Strict):
@@ -149,12 +186,13 @@ class ProductUpdateIn(Strict):
     short_name: Annotated[str | None, Field(max_length=40)] = None
     group_id: int | None = None
     tax_category: Literal["standard", "reduced", "zero"] | None = None
-    kind: Literal["standard", "system", "gift_card"] | None = None
+    kind: Literal["standard", "system", "gift_card", "open_price"] | None = None
     description: Annotated[str | None, Field(max_length=500)] = None
     hidden_at_till: bool | None = None
     active: bool | None = None
     stock_mode: Literal["none", "item", "recipe"] | None = None
     barcodes: Annotated[list[str] | None, Field(max_length=20)] = None
+    prep_station: Literal["kitchen", "bar", "none"] | None = None
 
 
 class PriceListIn(Strict):
@@ -174,6 +212,11 @@ class PriceProposalIn(Strict):
 
 
 class DecisionIn(Strict):
+    note: Annotated[str | None, Field(max_length=200)] = None
+
+
+class ProposalApproveIn(Strict):
+    payload_hash: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     note: Annotated[str | None, Field(max_length=200)] = None
 
 
@@ -199,6 +242,10 @@ class PosSettingsIn(Strict):
     """POS settings a manager edits (owner decision 2026-11-25: limits are set
     in the POS settings screen). Offline limit: 1-72 h."""
     offline_limit_hours: Annotated[int, Field(ge=1, le=offline.MAX_OFFLINE_HOURS)]
+    # highest amount a cashier may type for an open-price product ("vaba summa")
+    open_price_max_cents: Annotated[int, Field(strict=True, ge=100, le=10_000_000)] | None = None
+    # highest line discount (%) a waiter gives alone; above it a different manager approves (0 = always)
+    discount_free_pct: Annotated[int, Field(strict=True, ge=0, le=100)] | None = None
 
 
 class DismissIn(Strict):
@@ -212,6 +259,11 @@ class ReceiptSeriesIn(Strict):
     next_number: Annotated[int, Field(strict=True, ge=1, le=99_999_999)]
 
 
+class DayCloseIn(Strict):
+    location_id: Id
+    business_date: date
+
+
 class DrawerOpenIn(Strict):
     register_id: Id
     opening_float_cents: Cents
@@ -220,6 +272,9 @@ class DrawerOpenIn(Strict):
 class RefundLineIn(Strict):
     line_no: Id
     quantity: Qty
+    # #48: what happens to the returned goods (server rules in services._check_disposition)
+    disposition: Literal["restock", "waste", "none"] = "none"
+    waste_reason: Annotated[str | None, Field(max_length=200)] = None
 
 
 class CashRefundIn(Strict):
@@ -277,8 +332,111 @@ class DrawerCloseApprovalRequest(Strict):
     counted_cents: Cents
 
 
+class OrderVoidIn(Strict):
+    """Owner 07.12: take an item the kitchen already has off an open bill."""
+    version: Version
+    product_id: Id
+    quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
+    reason_code: Literal["CUSTOMER_CHANGED", "KITCHEN_ERROR", "WRONG_ITEM", "OTHER"]
+    reason_text: Annotated[str, Field(max_length=300)] | None = None
+
+
+DiscountReason = Literal["STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER"]
+Pct = Annotated[int, Field(strict=True, ge=1, le=100)]
+
+
+class OrderDiscountIn(Strict):
+    """Owner 07.12: % off one line of an open bill (null pct removes the discount)."""
+    version: Version
+    pct: Pct | None
+    reason_code: DiscountReason | None = None
+    reason_text: Annotated[str, Field(max_length=140)] | None = None
+
+
+class KitchenIn(Strict):
+    """Owner 08.12: a kitchen / bar of a place and the printer its tickets print on."""
+    location_id: Id
+    name: Annotated[str, Field(min_length=1, max_length=60, pattern=r"^[^\x00-\x1f]+$")]
+    printer_name: Annotated[str | None, Field(max_length=60, pattern=r"^[^\x00-\x1f]*$")] = None
+
+
+class KitchenPatchIn(Strict):
+    name: Annotated[str | None, Field(min_length=1, max_length=60, pattern=r"^[^\x00-\x1f]+$")] = None
+    printer_name: Annotated[str | None, Field(max_length=60, pattern=r"^[^\x00-\x1f]*$")] = None
+    active: bool | None = None
+
+
+class KitchenRouteIn(Strict):
+    register_id: Id | None = None          # None = the location default (tables, tills without own route)
+    station: Literal["kitchen", "bar"]
+    kitchen_id: Id | None = None           # None = no route (screens of the place show the line)
+
+
+class KitchenRoutesIn(Strict):
+    location_id: Id
+    routes: Annotated[list[KitchenRouteIn], Field(max_length=400)]
+
+
+class KitchenTimersIn(Strict):
+    """Owner 08.12: yellow after ``warn_min``, red after ``late_min`` minutes (1–240)."""
+    location_id: Id
+    warn_min: Annotated[int, Field(ge=1, le=240)]
+    late_min: Annotated[int, Field(ge=1, le=240)]
+
+    @model_validator(mode="after")
+    def _order(self):
+        if self.warn_min >= self.late_min:
+            raise ValueError("warn_min must be less than late_min")
+        return self
+
+
+class KitchenReadyIn(Strict):
+    kitchen_id: Id | None = None
+
+
+class OrderMoveIn(Strict):
+    """Owner 07.12: the whole bill to a free table of the same place."""
+    version: Version
+    table_id: Id
+
+
+class SplitLineIn(Strict):
+    product_id: Id
+    quantity: Annotated[int, Field(ge=1, le=9999)]
+
+
+class OrderSplitIn(Strict):
+    """Owner 08.12: some items of this open bill go to ``table_id`` (a new bill there or its open bill)."""
+    version: Version
+    table_id: Id
+    lines: Annotated[list[SplitLineIn], Field(min_length=1, max_length=200)]
+
+
+class OrderMergeIn(Strict):
+    """Owner 07.12: this open bill joins ``target_order_id`` (both versions checked)."""
+    version: Version
+    target_order_id: Annotated[str, Field(min_length=1, max_length=36)]
+    target_version: Version
+
+
+class DiscountApprovalRequest(Strict):
+    order_id: Annotated[str, Field(min_length=1, max_length=36)]
+    product_id: Id
+    pct: Pct
+    reason_code: DiscountReason
+    reason_text: Annotated[str, Field(max_length=140)] | None = None
+
+
+class OrderVoidApprovalRequest(Strict):
+    order_id: Annotated[str, Field(min_length=1, max_length=36)]
+    product_id: Id
+    quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
+    reason_code: Literal["CUSTOMER_CHANGED", "KITCHEN_ERROR", "WRONG_ITEM", "OTHER"]
+    reason_text: Annotated[str, Field(max_length=300)] | None = None
+
+
 class ApprovalIn(Strict):
-    action: Literal["refund", "drawer_close", "drawer_cash_out"]
+    action: Literal["refund", "drawer_close", "drawer_cash_out", "order_void", "discount"]
     # #81: omit = the manager types only their PIN (the server finds them).
     approver_id: Annotated[str | None, Field(min_length=1, max_length=36)] = None
     pin: Annotated[str, Field(min_length=1, max_length=16)]
@@ -313,7 +471,7 @@ class PinIn(Strict):
 
 
 class RegisterGrantsIn(Strict):
-    """#81: the tills this person may work on; [] = all at their role locations."""
+    """#81: the tills this person may work on, explicitly; [] = no till at all (never "all")."""
     register_ids: Annotated[list[Annotated[int, Field(strict=True, ge=1)]], Field(max_length=200)]
 
 
@@ -474,7 +632,8 @@ def _refund_out(r: Refund) -> dict:
             {"line_no": ln.line_no, "sale_line_id": ln.sale_line_id, "sku": ln.sku,
              "name": ln.name, "unit_price_cents": ln.unit_price_cents,
              "quantity": ln.quantity, "gross_cents": ln.gross_cents,
-             "vat_rate_bp": ln.vat_rate_bp, "vat_cents": ln.vat_cents, "net_cents": ln.net_cents}
+             "vat_rate_bp": ln.vat_rate_bp, "vat_cents": ln.vat_cents, "net_cents": ln.net_cents,
+             "disposition": ln.disposition, "waste_reason": ln.waste_reason}
             for ln in r.lines
         ],
     }
@@ -784,9 +943,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/drawer/open", status_code=201)
     def drawer_open(body: DrawerOpenIn, who: DrawerUser, s: Db):
         till_register(who, body.register_id)
+        now = settings.clock()
+        reg = services.get_register(s, who.tenant_id, body.register_id)
+        if closing.is_closed(s, who.tenant_id, reg.location_id, services.business_date_for(now, settings)):
+            raise closing.DayAlreadyClosed("today's business day is already closed (Z) for this place")
         d = services.open_drawer(s, who.tenant_id, body.register_id, who.cashier_id,
-                                 body.opening_float_cents, settings.clock())
+                                 body.opening_float_cents, now)
         return _drawer_out(d)
+
+    @app.get("/api/v1/drawer/{drawer_id}/x-report")
+    def drawer_x_report(drawer_id: int, who: DrawerUser, s: Db):
+        """Interim (X) report of one shift: reads only, may be printed any time."""
+        d = services.get_drawer(s, who.tenant_id, drawer_id)
+        till_register(who, d.register_id)
+        names = _names(s, who.tenant_id)
+        out = closing.x_report(s, who.tenant_id, drawer_id, settings.clock())
+        out["drawer"]["opened_by_name"] = names.get(d.opened_by, d.opened_by)
+        return out
 
     @app.post("/api/v1/drawer/{drawer_id}/close")
     def drawer_close(drawer_id: int, body: DrawerCloseIn, who: DrawerUser, s: Db,
@@ -853,13 +1026,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             idempotency_key=idempotency_key, now=settings.clock())
         return _cash_movement_out(m)
 
+    @app.put("/api/v1/registers/{register_id}/sold-out")
+    def register_sold_out(register_id: int, body: SoldOutIn, who: Waiter, s: Db):
+        """Mark a product sold out ("otsas") at this till's place, or available
+        again. Every till of the place sees it; no money moves."""
+        till_register(who, register_id)
+        reg = services.get_register(s, who.tenant_id, register_id)
+        state = availability.set_sold_out(s, tenant_id=who.tenant_id, location_id=reg.location_id,
+                                          product_id=body.product_id, sold_out=body.sold_out,
+                                          actor=who.staff_id or who.cashier_id, now=settings.clock(),
+                                          device_id=who.device_id, session_id=who.session_id)
+        return {"product_id": body.product_id, "location_id": reg.location_id, "sold_out": state}
+
     @app.post("/api/v1/sales/quote")
     def quote_sale(body: QuoteIn, who: Catalog, s: Db):
         """Non-binding server price preview for the basket. Writes nothing."""
         return services.quote_cash_sale(
             s,
             tenant_id=who.tenant_id,
-            lines=[services.LineRequest(ln.product_id, ln.quantity) for ln in body.lines],
+            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
+                                        ln.discount_pct, ln.discount_reason) for ln in body.lines],
             settings=settings,
             now=settings.clock(),
             location_id=outlet_of(who, s, body.register_id),
@@ -873,18 +1059,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         idempotency_key: Annotated[str, Header(min_length=8, max_length=128)],
     ):
         till_register(who, body.register_id)
+        sess_now = settings.clock()
         sale, replayed = services.create_cash_sale(
             s,
             tenant_id=who.tenant_id,
             register_id=body.register_id,
             cashier_id=who.cashier_id,
             idempotency_key=idempotency_key,
-            lines=[services.LineRequest(ln.product_id, ln.quantity) for ln in body.lines],
+            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note) for ln in body.lines],
             tendered_cents=body.tendered_cents,
             settings=settings,
-            now=settings.clock(),
+            now=sess_now,
             actor_device_id=who.device_id,
             actor_session_id=who.session_id,
+            refuse_sold_out=True,
+            # #68 P0: the counter ticket is written in the sale's own transaction
+            before_commit=lambda sess, sale: orders.counter_ticket_in_tx(sess, who.tenant_id, sale.id, sess_now),
         )
         return JSONResponse(
             status_code=200 if replayed else 201,
@@ -925,7 +1115,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not who.demo:
             visible_sale(s, who, sale_id)
         now = settings.clock()
-        lines = [services.RefundLineRequest(x.line_no, x.quantity) for x in body.lines]
+        lines = [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in body.lines]
         role, approved_by, before_commit = who.role, None, None
         if not who.demo:
             existing = services._find_refund_by_key(s, who.tenant_id, idempotency_key)
@@ -1001,17 +1191,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # amounts come from the server quote and the sale.
         return {
             "id": o.id, "table_id": o.table_id, "table_name": o.table.name, "status": o.status,
-            "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id,
+            "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id, "merged_into": o.merged_into,
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
-            "lines": [{"product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity}
+            "fired_course": o.fired_course,
+            "lines": [{"product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
+                       "unit_price_cents": ln.unit_price_cents, "note": ln.note,
+                       "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
+                       "discount_text": ln.discount_text, "course": ln.course, "held": orders.held(o, ln)}
                       for ln in o.lines],
+            # the till shows the manager PIN fields above this line discount (owner 07.12)
+            "discount_free_pct": orders.discount_free_pct(object_session(o), o.tenant_id),
         }
 
-    def ticket_out(t) -> dict:
+    def ticket_out(t, kitchen_id: int | None = None, kitchens: dict | None = None) -> dict:
+        """With ``kitchen_id`` (owner 08.12) only that kitchen's lines (and unrouted ones) and
+        that kitchen's own status; ``ticket_status`` is the whole order's."""
+        if kitchens is None:
+            kitchens = {k.id: k for k in object_session(t).scalars(
+                select(Kitchen).where(Kitchen.tenant_id == t.tenant_id))}
+        lines = [ln for ln in t.lines if kitchen_id is None or ln.kitchen_id in (kitchen_id, None)]
+        mine_done = bool(lines) and all(ln.ready_at is not None for ln in lines)
+        mine_started = any(ln.started_at is not None and ln.ready_at is None for ln in lines)
+        status = t.status if kitchen_id is None or t.status == "served" else (
+            "ready" if t.status == "ready" or mine_done else "in_progress" if mine_started else "new")
         return {"id": t.id, "ticket_no": t.ticket_no, "order_id": t.order_id, "table_name": t.table_name,
-                "status": t.status, "created_at": t.created_at.isoformat(),
+                "status": status, "ticket_status": t.status, "created_at": t.created_at.isoformat(),
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
-                "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": ln.quantity} for ln in t.lines]}
+                "express": t.kind == "counter", "void": t.kind == "void", "sale_id": t.sale_id,
+                "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": ln.quantity,
+                           "station": ln.station, "note": ln.note, "kitchen_id": ln.kitchen_id, "course": ln.course,
+                           "kitchen": kitchens[ln.kitchen_id].name if ln.kitchen_id in kitchens else None,
+                           "printer": kitchens[ln.kitchen_id].printer_name if ln.kitchen_id in kitchens else None,
+                           "ready": ln.ready_at is not None,
+                           "started": ln.started_at is not None} for ln in lines]}
 
     @app.get("/api/v1/tables")
     def tables(who: Waiter, s: Db):
@@ -1032,6 +1244,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         same_location(who, orders.get_table(s, who.tenant_id, table_id).location_id)
         return order_out(orders.open_order(s, who.tenant_id, table_id, who.cashier_id, settings.clock()))
 
+    @app.post("/api/v1/registers/{register_id}/express-order")
+    def express_order(register_id: int, who: Seller, s: Db):
+        """Day simulation S1: the express sale's card / split payment. Get-or-create
+        the open order on this register's hidden express table; the till then sets
+        its lines and pays it through the normal bill flow."""
+        till_register(who, register_id)
+        reg = services.get_register(s, who.tenant_id, register_id)
+        same_location(who, reg.location_id)
+        t = orders.express_table(s, who.tenant_id, reg)
+        return order_out(orders.open_order(s, who.tenant_id, t.id, who.cashier_id, settings.clock()))
+
     @app.get("/api/v1/orders/{order_id}")
     def order_get(order_id: str, who: Waiter, s: Db):
         return order_out(visible_order(s, who, order_id))
@@ -1045,18 +1268,119 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def order_lines(order_id: str, body: OrderLinesIn, who: Waiter, s: Db):
         visible_order(s, who, order_id)
         o = orders.set_lines(s, who.tenant_id, order_id, body.version,
-                             [(x.product_id, x.quantity) for x in body.lines], settings.clock())
+                             [(x.product_id, x.quantity, x.unit_price_cents, x.note, x.course) for x in body.lines],
+                             settings.clock())
         return order_out(o)
 
+    @app.post("/api/v1/orders/{order_id}/void")
+    def order_void(order_id: str, body: OrderVoidIn, who: Waiter, s: Db,
+                   idempotency_key: Annotated[str, Header(min_length=8, max_length=128)],
+                   x_approval_id: Annotated[str | None, Header(max_length=36)] = None):
+        """Void a SENT item (owner 07.12): reason + a different manager's PIN approval,
+        unless the person is a manager. The kitchen gets a void ticket."""
+        visible_order(s, who, order_id)
+        now = settings.clock()
+        approved_by, approval_id, before_commit = None, None, None
+        if who.demo or who.roles & set(auth.MANAGER_ROLES):
+            approved_by = who.staff_id or who.cashier_id
+        else:
+            replay = s.scalar(select(KitchenTicket.id).where(KitchenTicket.tenant_id == who.tenant_id,
+                                                             KitchenTicket.idempotency_key == idempotency_key))
+            if replay is None:   # a replay was approved (and the approval consumed) the first time
+                a = auth.peek_approval(s, who, x_approval_id, "order_void",
+                                       orders.void_request_hash(order_id, body.product_id, body.quantity,
+                                                                body.reason_code, body.reason_text), now)
+                approved_by, approval_id = a.approver_id, a.id
+
+                def before_commit(sess, approval_id=a.id):
+                    auth.consume_approval(sess, approval_id, now)
+        v, ticket, replayed = orders.void_sent(
+            s, who.tenant_id, order_id, body.version, product_id=body.product_id, quantity=body.quantity,
+            reason_code=body.reason_code, reason_text=body.reason_text, actor=who.staff_id or who.cashier_id,
+            approved_by=approved_by, approval_id=approval_id, idempotency_key=idempotency_key, now=now,
+            before_commit=before_commit)
+        return JSONResponse(status_code=200 if replayed else 201, headers={"Idempotent-Replayed": str(replayed).lower()},
+                            content={"void": {"id": v.id, "product_id": v.product_id, "name": v.name,
+                                              "quantity": v.quantity, "reason_code": v.reason_code,
+                                              "reason_text": v.reason_text, "voided_by": v.voided_by,
+                                              "approved_by": v.approved_by, "created_at": v.created_at.isoformat()},
+                                     "ticket": ticket_out(ticket),
+                                     "order": order_out(orders.get_order(s, who.tenant_id, order_id))})
+
+    @app.put("/api/v1/orders/{order_id}/lines/{product_id}/discount")
+    def order_discount(order_id: str, product_id: int, body: OrderDiscountIn, who: Waiter, s: Db,
+                       x_approval_id: Annotated[str | None, Header(max_length=36)] = None):
+        """% off one line (owner 07.12). Up to the POS limit the waiter decides; above it a
+        DIFFERENT manager approves exactly this line, percentage and reason (single use)."""
+        visible_order(s, who, order_id)
+        now = settings.clock()
+        if body.pct is not None and body.reason_code is None:
+            raise services.InvalidDiscount("a discount needs a reason")
+        approved_by, before_commit = None, None
+        limit = orders.discount_free_pct(s, who.tenant_id)
+        if body.pct is not None and body.pct > limit:
+            if who.demo or who.roles & set(auth.MANAGER_ROLES):
+                approved_by = who.staff_id or who.cashier_id
+            else:
+                a = auth.peek_approval(s, who, x_approval_id, "discount", orders.discount_request_hash(
+                    order_id, product_id, body.pct, body.reason_code, body.reason_text), now)
+                approved_by = a.approver_id
+
+                def before_commit(sess, approval_id=a.id):
+                    auth.consume_approval(sess, approval_id, now)
+        o = orders.set_discount(s, who.tenant_id, order_id, body.version, product_id=product_id, pct=body.pct,
+                                reason_code=body.reason_code, reason_text=body.reason_text,
+                                actor=who.staff_id or who.cashier_id, approved_by=approved_by, now=now,
+                                before_commit=before_commit)
+        return order_out(o)
+
+    @app.post("/api/v1/orders/{order_id}/move")
+    def order_move(order_id: str, body: OrderMoveIn, who: Waiter, s: Db):
+        """Guests changed tables: the bill moves with them (no money moves)."""
+        visible_order(s, who, order_id)
+        orders.get_table(s, who.tenant_id, body.table_id)
+        return order_out(orders.move_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
+                                           now=settings.clock()))
+
+    @app.post("/api/v1/orders/{order_id}/split")
+    def order_split(order_id: str, body: OrderSplitIn, who: Waiter, s: Db):
+        """A guest's items go to another table (no money moves); returns this bill."""
+        visible_order(s, who, order_id)
+        orders.get_table(s, who.tenant_id, body.table_id)
+        return order_out(orders.split_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
+                                            lines=[(x.product_id, x.quantity) for x in body.lines],
+                                            actor=who.cashier_id, now=settings.clock()))
+
+    @app.post("/api/v1/orders/{order_id}/merge")
+    def order_merge(order_id: str, body: OrderMergeIn, who: Waiter, s: Db):
+        """Two tables pay together: this bill's lines join the target bill (no money moves)."""
+        visible_order(s, who, order_id)
+        visible_order(s, who, body.target_order_id)
+        return order_out(orders.merge_orders(s, who.tenant_id, order_id, body.version,
+                                             target_id=body.target_order_id, target_version=body.target_version,
+                                             now=settings.clock()))
+
     @app.post("/api/v1/orders/{order_id}/kitchen")
-    def order_kitchen(order_id: str, body: OrderVersionIn, who: Waiter, s: Db,
+    def order_kitchen(order_id: str, body: OrderSendIn, who: Waiter, s: Db,
                       idempotency_key: Annotated[str, Header(min_length=8, max_length=128)]):
         visible_order(s, who, order_id)
         ticket, replayed = orders.send_to_kitchen(s, who.tenant_id, order_id, body.version,
-                                                  idempotency_key, settings.clock())
+                                                  idempotency_key, settings.clock(), register_id=who.register_id,
+                                                  course=body.course)
         return JSONResponse(status_code=200 if replayed else 201, content={
             "ticket": ticket_out(ticket), "order": order_out(orders.get_order(s, who.tenant_id, order_id))},
             headers={"Idempotent-Replayed": "true" if replayed else "false"})
+
+    @app.post("/api/v1/sales/{sale_id}/kitchen")
+    def sale_kitchen(sale_id: str, who: Seller, s: Db):
+        """Counter sale paid first, then made (owner 07.12). One ticket per sale; a retry replays it."""
+        sale = s.scalar(select(Sale).where(Sale.id == sale_id, Sale.tenant_id == who.tenant_id))
+        if sale is None:
+            raise services.NotFound("sale not found")
+        same_location(who, sale.register.location_id)
+        ticket, replayed = orders.send_sale_to_kitchen(s, who.tenant_id, sale_id, settings.clock())
+        return JSONResponse(status_code=200 if replayed else 201, content={"ticket": ticket_out(ticket)},
+                            headers={"Idempotent-Replayed": "true" if replayed else "false"})
 
     @app.post("/api/v1/orders/{order_id}/pay-cash")
     def order_pay(order_id: str, body: PayOrderIn, who: Seller, s: Db,
@@ -1145,14 +1469,66 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    for x in body.lines])
 
     @app.get("/api/v1/kitchen/tickets")
-    def kitchen_tickets(who: KitchenReader, s: Db):
-        return [ticket_out(t) for t in orders.list_tickets(s, who.tenant_id)
-                if who.location_id is None or t.location_id == who.location_id]
+    def kitchen_tickets(who: KitchenReader, s: Db, kitchen_id: int | None = None):
+        if kitchen_id is not None:
+            k = s.scalar(select(Kitchen).where(Kitchen.id == kitchen_id, Kitchen.tenant_id == who.tenant_id))
+            if k is None:
+                raise services.NotFound("kitchen not found")
+            same_location(who, k.location_id)
+        names = {k.id: k for k in s.scalars(select(Kitchen).where(Kitchen.tenant_id == who.tenant_id))}
+        return [ticket_out(t, kitchen_id, names)
+                for t in orders.list_tickets(s, who.tenant_id, who.location_id, kitchen_id)]
+
+    @app.get("/api/v1/kitchen/kitchens")
+    def kitchen_kitchens(who: KitchenReader, s: Db):
+        """The kitchens of this place, for the kitchen screen's "which kitchen am I" choice."""
+        q = select(Kitchen).where(Kitchen.tenant_id == who.tenant_id, Kitchen.active.is_(True))
+        if who.location_id is not None:
+            q = q.where(Kitchen.location_id == who.location_id)
+        return [{"id": k.id, "name": k.name, "printer_name": k.printer_name, "location_id": k.location_id}
+                for k in s.scalars(q.order_by(Kitchen.name))]
 
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/ready")
-    def kitchen_ready(ticket_id: str, who: KitchenUser, s: Db):
+    def kitchen_ready(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
-        return ticket_out(orders.mark_ready(s, who.tenant_id, ticket_id, settings.clock()))
+        k = body.kitchen_id if body else None
+        return ticket_out(orders.mark_ready(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+
+    @app.post("/api/v1/kitchen/tickets/{ticket_id}/start")
+    def kitchen_start(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
+        """Owner 08.12: "töös" – the kitchen started this ticket (its own lines)."""
+        same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
+        k = body.kitchen_id if body else None
+        return ticket_out(orders.start_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+
+    @app.get("/api/v1/kitchen/timers")
+    def kitchen_timers(who: KitchenReader, s: Db):
+        """When tickets turn yellow / red on this place's kitchen screens (set in the office)."""
+        q = select(Location).where(Location.tenant_id == who.tenant_id)
+        if who.location_id is not None:
+            q = q.where(Location.id == who.location_id)
+        locs = list(s.scalars(q.limit(2)))
+        loc = locs[0] if len(locs) == 1 else None      # no single place: the defaults
+        return {"location_id": loc.id if loc else None, "warn_min": loc.kds_warn_min if loc else 8,
+                "late_min": loc.kds_late_min if loc else 15}
+
+    @app.post("/api/v1/kitchen/tickets/{ticket_id}/recall")
+    def kitchen_recall(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
+        """Owner 08.12: "valmis" tapped by mistake – the ticket comes back on the screen."""
+        same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
+        k = body.kitchen_id if body else None
+        return ticket_out(orders.recall_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+
+    @app.post("/api/v1/kitchen/tickets/{ticket_id}/served")
+    def kitchen_served(ticket_id: str, who: KitchenUser, s: Db):
+        """Owner 08.12: the ready order was handed over; its number leaves the pickup screen."""
+        same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
+        return ticket_out(orders.mark_served(s, who.tenant_id, ticket_id, settings.clock()))
+
+    @app.get("/api/v1/kitchen/pickup")
+    def kitchen_pickup(who: KitchenReader, s: Db):
+        """Customer display: counter order numbers being made / ready at this place."""
+        return orders.pickup_board(s, who.tenant_id, who.location_id, settings.clock())
 
     @app.get("/api/v1/operations/{idempotency_key}")
     def operation(idempotency_key: str, who: SalesReader, s: Db):
@@ -1346,6 +1722,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         loc = s.get(auth.Location, d.location_id)
         return {"device": device_out(d), "tenant_name": tenant.name, "location_name": loc.name,
                 "register_name": reg.name if reg else None, "pin_only": pepper is not None,
+                # #81 fail-closed: an unbound device, or one bound to an inactive or
+                # foreign register, cannot sell; the till says so before any PIN.
+                "register_ready": bool(reg and reg.active and reg.location_id == d.location_id),
                 # #81: with the PIN index on, the till gets NO names at all: the
                 # cashier and the approving manager both type only their PIN.
                 # The list remains only for a server without AXAR_POS_SECRET_KEY.
@@ -1380,7 +1759,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"tenant_id": who.tenant_id, "tenant_name": who.tenant_name, "staff_id": who.staff_id,
                 "display_name": who.staff_name, "roles": sorted(who.roles), "kind": who.kind, "mfa": who.mfa,
                 "device_id": who.device_id, "location_id": who.location_id, "register_id": who.register_id,
-                "permissions": sorted(p for p in auth.PERMISSIONS if who.can(p)), "demo": who.demo}
+                "permissions": sorted(p for p in auth.PERMISSIONS if who.can(p)), "demo": who.demo,
+                # the office shows the activity-log tab only to whom the server will show it
+                "audit_log": "owner" in who.roles or None in who.location_ids}
 
     @app.post("/api/v1/auth/approvals", status_code=201)
     def approve(body: ApprovalIn, request: Request, who: Who, s: Db,
@@ -1393,8 +1774,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not who.can("refund.request"):
                 raise services.Forbidden("your role may not request refunds")
             req_hash = services._refund_request_hash(
-                r.sale_id, r.register_id, [services.RefundLineRequest(x.line_no, x.quantity) for x in r.lines],
+                r.sale_id, r.register_id, [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in r.lines],
                 r.reason)
+        elif body.action == "order_void":
+            r = OrderVoidApprovalRequest.model_validate(body.request)
+            visible_order(s, who, r.order_id)
+            req_hash = orders.void_request_hash(r.order_id, r.product_id, r.quantity, r.reason_code, r.reason_text)
+        elif body.action == "discount":
+            r = DiscountApprovalRequest.model_validate(body.request)
+            visible_order(s, who, r.order_id)
+            req_hash = orders.discount_request_hash(r.order_id, r.product_id, r.pct, r.reason_code, r.reason_text)
         elif body.action == "drawer_close":
             r = DrawerCloseApprovalRequest.model_validate(body.request)
             req_hash = drawer_close_hash(r.drawer_id, r.counted_cents)
@@ -1463,6 +1852,96 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return [device_out(d) for d in s.scalars(select(auth.Device).where(auth.Device.tenant_id == who.tenant_id))
                 if "owner" in who.roles or None in who.location_ids or d.location_id in who.location_ids]
 
+    # ------------------------------------------- shifts / drawer history (office)
+
+    def _names(s: Session, tenant_id: str) -> dict[str, str]:
+        return dict(s.execute(select(auth.Staff.id, auth.Staff.display_name)
+                              .where(auth.Staff.tenant_id == tenant_id)).all())
+
+    def _shift_out(d: DrawerSession, names: dict[str, str]) -> dict:
+        reg = d.register
+        return {**_drawer_out(d), "register": {"id": reg.id, "code": reg.code, "name": reg.name},
+                "location": {"id": reg.location.id, "name": reg.location.name},
+                "opened_by_name": names.get(d.opened_by, d.opened_by),
+                "closed_by_name": names.get(d.closed_by, d.closed_by) if d.closed_by else None}
+
+    @app.get("/api/v1/admin/drawers")
+    def admin_drawers(who: Who, s: Db, business_date: date | None = None):
+        """Every drawer session opened on a business day (local time), with its
+        close figures: what the till did is viewable afterwards in OFFICE.
+        A location manager sees only their locations."""
+        tenant_wide = who.demo or "owner" in who.roles or None in who.location_ids
+        # Office session with MFA; a location manager is checked against one of
+        # their own locations and then sees only those.
+        auth.require_admin(who) if tenant_wide else auth.require_admin(who, next(iter(who.location_ids), -1))
+        day = business_date or services.business_date_for(settings.clock(), settings)
+        rows = services.list_drawers_for_day(s, who.tenant_id, day, settings)
+        if not tenant_wide:
+            rows = [d for d in rows if d.register.location_id in who.location_ids]
+        names = _names(s, who.tenant_id)
+        return {"business_date": day.isoformat(), "drawers": [_shift_out(d, names) for d in rows]}
+
+    @app.get("/api/v1/admin/drawers/{drawer_id}")
+    def admin_drawer(drawer_id: int, who: Who, s: Db):
+        """One drawer session with every cash-in / cash-out movement."""
+        d = services.get_drawer(s, who.tenant_id, drawer_id)
+        auth.require_admin(who, d.register.location_id)
+        names = _names(s, who.tenant_id)
+        return {**_shift_out(d, names), "movements": [
+            {**_cash_movement_out(m), "actor_name": names.get(m.actor, m.actor)}
+            for m in services.list_cash_movements(s, who.tenant_id, drawer_id)]}
+
+    # ------------------------------------------------- day closing (Z, office)
+
+    def _z_scope(who) -> set[int] | None:
+        """None = every place of the tenant; else the manager's own places."""
+        if who.demo or "owner" in who.roles or None in who.location_ids:
+            auth.require_admin(who)
+            return None
+        auth.require_admin(who, next(iter(who.location_ids), -1))
+        return {x for x in who.location_ids if x is not None}
+
+    def _z_out(c, names: dict[str, str]) -> dict:
+        return {**closing.closure_out(c), "created_by_name": names.get(c.created_by, c.created_by)}
+
+    @app.get("/api/v1/admin/day-closures/preview")
+    def admin_day_close_preview(location_id: int, who: Who, s: Db, business_date: date | None = None):
+        """What the Z would say now, and what still blocks it (open shifts)."""
+        auth.require_admin(who, location_id)
+        day = business_date or services.business_date_for(settings.clock(), settings)
+        out = closing.preview(s, who.tenant_id, location_id, day, settings)
+        if out["closure"]:
+            out["closure"]["created_by_name"] = _names(s, who.tenant_id).get(out["closure"]["created_by"],
+                                                                             out["closure"]["created_by"])
+        return out
+
+    @app.post("/api/v1/admin/day-closures", status_code=201)
+    def admin_day_close(body: DayCloseIn, who: Who, s: Db):
+        """Close one place's business day (Z). Once only; needs every shift closed."""
+        auth.require_admin(who, body.location_id)
+        now = settings.clock()
+        c = closing.close_day(s, who.tenant_id, body.location_id, body.business_date, who.staff_id, now, settings)
+        auth.audit(s, now, "day.closed", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                   device_id=who.device_id, session_id=who.session_id,
+                   detail=json.dumps({"location_id": c.location_id, "business_date": body.business_date.isoformat(),
+                                      "z_no": c.z_no, "hash": c.report_hash}))
+        s.commit()
+        return _z_out(c, _names(s, who.tenant_id))
+
+    @app.get("/api/v1/admin/day-closures")
+    def admin_day_closures(who: Who, s: Db, limit: Annotated[int, Query(ge=1, le=366)] = 60):
+        names = _names(s, who.tenant_id)
+        return [_z_out(c, names) for c in closing.list_closures(s, who.tenant_id, _z_scope(who), limit)]
+
+    @app.get("/api/v1/admin/day-closures/{closure_id}")
+    def admin_day_closure(closure_id: int, who: Who, s: Db):
+        from .models import DayClosure
+        c = s.get(DayClosure, closure_id)
+        if c is None or c.tenant_id != who.tenant_id:
+            raise services.NotFound("day closure not found")
+        auth.require_admin(who, c.location_id)
+        return _z_out(c, _names(s, who.tenant_id))
+
     @app.get("/api/v1/admin/registers")
     def admin_registers(who: Who, s: Db):
         """#81 office: the tills a manager may grant staff to (the till's own
@@ -1471,7 +1950,120 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return [{"id": r.id, "code": r.code, "name": r.name,
                  "location": {"id": r.location.id, "code": r.location.code, "name": r.location.name}}
                 for r in services.list_registers(s, who.tenant_id)
-                if "owner" in who.roles or None in who.location_ids or r.location_id in who.location_ids]
+                if who.demo or "owner" in who.roles or None in who.location_ids or r.location_id in who.location_ids]
+
+    # ------------------------------------------- kitchens + routes (owner 08.12)
+    # The office decides from which till which kitchen (and its printer) makes the items.
+
+    def kitchen_admin_out(k) -> dict:
+        return {"id": k.id, "location_id": k.location_id, "name": k.name, "printer_name": k.printer_name,
+                "active": k.active}
+
+    def _admin_kitchen(s: Session, who, kitchen_id: int) -> Kitchen:
+        k = s.scalar(select(Kitchen).where(Kitchen.id == kitchen_id, Kitchen.tenant_id == who.tenant_id))
+        if k is None:
+            raise services.NotFound("kitchen not found")
+        auth.require_admin(who, k.location_id)
+        return k
+
+    def _audit_kitchen(s: Session, who, event: str, detail: dict) -> None:
+        auth.audit(s, settings.clock(), event, "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                   device_id=who.device_id, session_id=who.session_id, detail=json.dumps(detail, ensure_ascii=False))
+
+    @app.get("/api/v1/admin/kitchens")
+    def admin_kitchens(who: Who, s: Db):
+        wide = who.demo or "owner" in who.roles or None in who.location_ids
+        locs = None if wide else set(who.location_ids)
+        auth.require_admin(who, None if wide else next(iter(locs), -1))
+        ks = [k for k in s.scalars(select(Kitchen).where(Kitchen.tenant_id == who.tenant_id).order_by(Kitchen.name))
+              if locs is None or k.location_id in locs]
+        rs = [r for r in s.scalars(select(KitchenRoute).where(KitchenRoute.tenant_id == who.tenant_id))
+              if locs is None or r.location_id in locs]
+        ls = [x for x in s.scalars(select(Location).where(Location.tenant_id == who.tenant_id))
+              if locs is None or x.id in locs]
+        return {"kitchens": [kitchen_admin_out(k) for k in ks],
+                "timers": [{"location_id": x.id, "warn_min": x.kds_warn_min, "late_min": x.kds_late_min}
+                           for x in sorted(ls, key=lambda x: x.id)],
+                "routes": [{"location_id": r.location_id, "register_id": r.register_id, "station": r.station,
+                            "kitchen_id": r.kitchen_id} for r in rs]}
+
+    @app.post("/api/v1/admin/kitchens", status_code=201)
+    def admin_kitchen_create(body: KitchenIn, who: Who, s: Db):
+        auth.require_admin(who, body.location_id)
+        loc = s.scalar(select(Location).where(Location.id == body.location_id, Location.tenant_id == who.tenant_id))
+        if loc is None:
+            raise services.NotFound("location not found")
+        name = body.name.strip()
+        if s.scalar(select(Kitchen.id).where(Kitchen.tenant_id == who.tenant_id, Kitchen.location_id == loc.id,
+                                             func.lower(Kitchen.name) == name.lower())) is not None:
+            raise services.Conflict("a kitchen with this name already exists here")
+        k = Kitchen(tenant_id=who.tenant_id, location_id=loc.id, name=name,
+                    printer_name=(body.printer_name or "").strip() or None, active=True, created_at=settings.clock())
+        s.add(k)
+        s.flush()
+        _audit_kitchen(s, who, "kitchen.created", {"kitchen_id": k.id, "name": k.name, "printer": k.printer_name})
+        s.commit()
+        return kitchen_admin_out(k)
+
+    @app.put("/api/v1/admin/kitchens/{kitchen_id}")
+    def admin_kitchen_update(kitchen_id: int, body: KitchenPatchIn, who: Who, s: Db):
+        k = _admin_kitchen(s, who, kitchen_id)
+        before = kitchen_admin_out(k)
+        if body.name is not None:
+            k.name = body.name.strip()
+        if "printer_name" in body.model_fields_set:
+            k.printer_name = (body.printer_name or "").strip() or None
+        if body.active is not None:
+            k.active = body.active
+        _audit_kitchen(s, who, "kitchen.changed", {"kitchen_id": k.id, "before": before, "after": kitchen_admin_out(k)})
+        try:
+            s.commit()
+        except IntegrityError:
+            s.rollback()
+            raise services.Conflict("a kitchen with this name already exists here")
+        return kitchen_admin_out(k)
+
+    @app.put("/api/v1/admin/kitchen-timers")
+    def admin_kitchen_timers(body: KitchenTimersIn, who: Who, s: Db):
+        """Owner 08.12: the office sets when tickets turn yellow / red on a place's screens."""
+        auth.require_admin(who, body.location_id)
+        loc = s.scalar(select(Location).where(Location.id == body.location_id, Location.tenant_id == who.tenant_id))
+        if loc is None:
+            raise services.NotFound("location not found")
+        before = [loc.kds_warn_min, loc.kds_late_min]
+        loc.kds_warn_min, loc.kds_late_min = body.warn_min, body.late_min
+        _audit_kitchen(s, who, "kitchen_timers.changed", {"location_id": loc.id, "before": before,
+                                                          "after": [body.warn_min, body.late_min]})
+        s.commit()
+        return {"location_id": loc.id, "warn_min": loc.kds_warn_min, "late_min": loc.kds_late_min}
+
+    @app.put("/api/v1/admin/kitchen-routes")
+    def admin_kitchen_routes(body: KitchenRoutesIn, who: Who, s: Db):
+        """Replace the routes of ONE place. Every register and kitchen must belong to it."""
+        auth.require_admin(who, body.location_id)
+        regs = {r.id for r in s.scalars(select(Register).where(Register.tenant_id == who.tenant_id,
+                                                               Register.location_id == body.location_id))}
+        kits = {k.id for k in s.scalars(select(Kitchen).where(Kitchen.tenant_id == who.tenant_id,
+                                                              Kitchen.location_id == body.location_id))}
+        seen = set()
+        for r in body.routes:
+            if r.register_id is not None and r.register_id not in regs:
+                raise orders.InvalidRoute("register is not at this place")
+            if r.kitchen_id is not None and r.kitchen_id not in kits:
+                raise orders.InvalidRoute("kitchen is not at this place")
+            if (r.register_id, r.station) in seen:
+                raise orders.InvalidRoute("one route per till and station")
+            seen.add((r.register_id, r.station))
+        s.execute(delete(KitchenRoute).where(KitchenRoute.tenant_id == who.tenant_id,
+                                             KitchenRoute.location_id == body.location_id))
+        for r in body.routes:
+            if r.kitchen_id is not None:
+                s.add(KitchenRoute(tenant_id=who.tenant_id, location_id=body.location_id, register_id=r.register_id,
+                                   station=r.station, kitchen_id=r.kitchen_id))
+        _audit_kitchen(s, who, "kitchen_routes.changed", {"location_id": body.location_id,
+                       "routes": [[r.register_id, r.station, r.kitchen_id] for r in body.routes if r.kitchen_id]})
+        s.commit()
+        return admin_kitchens(who, s)
 
     @app.post("/api/v1/admin/devices/{device_id}/revoke")
     def admin_revoke(device_id: str, who: Who, s: Db):
@@ -1547,21 +2139,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def sync_status(who: Seller, s: Db):
         """EDGE: may this till sell, and for how long without contact."""
         if not settings.edge_device_id:
-            raise services.NotFound("not an edge node")
+            return {"edge": False}   # the central server is never limited; a plain answer, no 404 noise
         return offline.status(s, tenant_id=who.tenant_id, device_id=settings.edge_device_id, now=settings.clock())
 
     @app.get("/api/v1/admin/pos-settings")
     def pos_settings_get(who: Who, s: Db):
         auth.require_admin(who)
         return {"offline_limit_hours": offline.offline_limit_hours(s, who.tenant_id),
-                "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS}
+                "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS,
+                "open_price_max_cents": availability.open_price_limit(s, who.tenant_id),
+                "discount_free_pct": orders.discount_free_pct(s, who.tenant_id)}
 
     @app.put("/api/v1/admin/pos-settings")
     def pos_settings_put(body: PosSettingsIn, who: Who, s: Db):
         auth.require_admin(who)   # no location given: owner or tenant-wide manager only (applies everywhere)
         hours = offline.set_offline_limit(s, tenant_id=who.tenant_id, hours=body.offline_limit_hours,
-                                          actor=who.staff_id or who.cashier_id, now=settings.clock())
-        return {"offline_limit_hours": hours, "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS}
+                                          actor=who.staff_id or who.cashier_id, now=settings.clock(),
+                                          open_price_max_cents=body.open_price_max_cents,
+                                          discount_free_pct=body.discount_free_pct)
+        return {"offline_limit_hours": hours, "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS,
+                "open_price_max_cents": availability.open_price_limit(s, who.tenant_id),
+                "discount_free_pct": orders.discount_free_pct(s, who.tenant_id)}
 
     def inbox_out(r) -> dict:
         return {"id": r.id, "device_id": r.device_id, "seq": r.seq, "entry_id": r.entry_id,
@@ -1583,15 +2181,60 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return inbox_out(sync.dismiss(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
                                       note=body.note, now=settings.clock()))
 
+    _PIN_REASON = {"no_match": "PIN ei sobinud", "not_granted": "tal pole selles kassas õigust",
+                   "staff_locked": "töötaja on ajutiselt lukus"}
+    _ROLE = {"cashier": "kassapidaja", "waiter": "teenindaja", "kitchen": "köök", "manager": "juht", "owner": "omanik"}
+
+    def _readable(detail: str | None, names: dict[str, str], regs: dict[int, str], locs: dict[int, str]) -> str | None:
+        """The audit detail in plain Estonian for OFFICE: names instead of ids;
+        internal ids (approval) and modes left out. Unknown parts stay as they are."""
+        if not detail:
+            return detail
+        parts = re.findall(r"(\w+)=(\[[^\]]*\]|\S+)", detail)
+        if not parts:
+            return {"same person": "sama inimene ei saa ise kinnitada"}.get(detail, detail)
+        out = []
+        for k, v in parts:
+            ids = [x.strip(" '\"") for x in v.strip("[]").split(",") if x.strip(" '\"")]
+            if k in ("mode", "approval"):
+                continue
+            if k == "reason":
+                out.append(_PIN_REASON.get(v, v))
+            elif k in ("target", "new"):
+                out.append(f"{'kellele' if k == 'target' else 'uus'}: {names.get(v, v)}")
+            elif k == "roles":
+                out.append("rollid: " + ", ".join(_ROLE.get(r, r) for r in ids))
+            elif k == "registers":
+                out.append("kassad: " + (", ".join(regs.get(int(i), i) if i.isdigit() else i for i in ids)
+                                         if ids and ids != ["none"] else "mitte ühtegi"))
+            elif k == "register":
+                out.append(f"kassa: {regs.get(int(v), v) if v.isdigit() else 'määramata'}")
+            elif k == "location":
+                out.append(f"asukoht: {locs.get(int(v), v) if v.isdigit() else v}")
+            else:
+                out.append(f"{k}={v}")
+        return " · ".join(out)
+
     @app.get("/api/v1/admin/auth-events")
-    def admin_events(who: Who, s: Db, limit: Annotated[int, Query(ge=1, le=500)] = 100):
+    def admin_events(who: Who, s: Db, limit: Annotated[int, Query(ge=1, le=500)] = 100,
+                     problems_only: bool = False):
         auth.require_admin(who)
         if "owner" not in who.roles and None not in who.location_ids:
             raise services.Forbidden("the audit log needs an owner or tenant-wide manager")
-        rows = s.scalars(select(auth.AuthEvent).where(auth.AuthEvent.tenant_id == who.tenant_id)
-                         .order_by(auth.AuthEvent.id.desc()).limit(limit))
+        q = select(auth.AuthEvent).where(auth.AuthEvent.tenant_id == who.tenant_id)
+        if problems_only:
+            q = q.where(auth.AuthEvent.outcome != "ok")
+        rows = list(s.scalars(q.order_by(auth.AuthEvent.id.desc()).limit(limit)))
+        # Button audit G5: names, so OFFICE shows who and which till, not ids.
+        names = _names(s, who.tenant_id)
+        devices = dict(s.execute(select(auth.Device.id, auth.Device.name)
+                                 .where(auth.Device.tenant_id == who.tenant_id)).all())
+        regs = {r.id: r.name for r in services.list_registers(s, who.tenant_id)}
+        locs = {r.location_id: r.location.name for r in services.list_registers(s, who.tenant_id)}
         return [{"at": e.at.isoformat(), "event": e.event, "outcome": e.outcome, "staff_id": e.staff_id,
-                 "device_id": e.device_id, "detail": e.detail} for e in rows]
+                 "staff_name": names.get(e.staff_id) if e.staff_id else None,
+                 "device_id": e.device_id, "device_name": devices.get(e.device_id) if e.device_id else None,
+                 "detail": e.detail, "detail_text": _readable(e.detail, names, regs, locs)} for e in rows]
 
     # ------------------------------------------------------ inventory (#14)
 
@@ -1782,7 +2425,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = settings.clock()
         p, v = catalog.create_product(s, who.tenant_id, actor=who.staff_id, now=now, **body.model_dump())
         s.commit()
-        return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v)}
+        return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v) if v else None}
+
+    @app.post("/api/v1/catalog/products/{product_id}/variants", status_code=201)
+    def cat_variant_new(product_id: int, body: VariantCreateIn, who: CatalogWriter, s: Db):
+        """Owner 08.12: "Latte" → "Latte · kaerapiim" (its price is a draft: four eyes)."""
+        tenant_wide(who)
+        now = settings.clock()
+        p, v = catalog.create_variant(s, who.tenant_id, product_id, actor=who.staff_id, now=now, label=body.label,
+                                      price_cents=body.base_price_cents, sku=body.sku)
+        s.commit()
+        return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v) if v else None}
 
     @app.get("/api/v1/catalog/products/{product_id}")
     def cat_product(product_id: int, who: CatalogWriter, s: Db):
@@ -1869,5 +2522,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                  note=body.note, withdraw=True)
         s.commit()
         return catalog.version_out(v)
+
+    # ------------------------------------------------------------ AI proposals (ADR-0007, CORE P0)
+    # AI files proposals server-side (proposals.submit); there is no route by which an AI writes.
+    # People review here; approving runs the ordinary domain command as that person.
+
+    AiReviewer = Annotated[auth.Principal, Depends(need("ai.review"))]
+
+    @app.get("/api/v1/ai/proposals")
+    def ai_proposals(who: AiReviewer, s: Db):
+        return proposals.pending(s, who.tenant_id, settings.clock())
+
+    @app.get("/api/v1/ai/proposals/{proposal_id}")
+    def ai_proposal(proposal_id: str, who: AiReviewer, s: Db):
+        p = proposals.get(s, who.tenant_id, proposal_id)
+        fresh, reason = True, None
+        try:
+            proposals.check_fresh(s, p, settings.clock())
+        except services.DomainError as e:
+            fresh, reason = False, e.code
+        return {**proposals.out(p), "approvable": fresh, "blocked_by": reason}
+
+    @app.post("/api/v1/ai/proposals/{proposal_id}/approve")
+    def ai_proposal_approve(proposal_id: str, body: ProposalApproveIn, who: AiReviewer, s: Db):
+        p = proposals.approve(s, who, proposal_id, payload_hash=body.payload_hash, now=settings.clock(),
+                              note=body.note)
+        s.commit()
+        return proposals.out(p)
+
+    @app.post("/api/v1/ai/proposals/{proposal_id}/reject")
+    def ai_proposal_reject(proposal_id: str, body: DecisionIn, who: AiReviewer, s: Db):
+        p = proposals.reject(s, who, proposal_id, now=settings.clock(), note=body.note)
+        s.commit()
+        return proposals.out(p)
 
     return app

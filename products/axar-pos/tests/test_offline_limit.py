@@ -69,7 +69,8 @@ def test_failed_contact_does_not_extend_the_window(edge, central, app, clock):
 
 def test_manager_sets_the_limit_and_the_till_gets_it_on_the_next_contact(edge, central, app, clock):
     m = central.as_role("manager")
-    assert m.get("/api/v1/admin/pos-settings").json() == {"offline_limit_hours": 72, "offline_limit_max_hours": 72}
+    assert m.get("/api/v1/admin/pos-settings").json() == {"offline_limit_hours": 72, "offline_limit_max_hours": 72,
+                                                       "open_price_max_cents": 20000, "discount_free_pct": 10}
     for bad in (0, 73, 500):
         assert m.put("/api/v1/admin/pos-settings", {"offline_limit_hours": bad}).status_code == 422
     r = m.put("/api/v1/admin/pos-settings", {"offline_limit_hours": 12})
@@ -116,6 +117,6 @@ def test_a_till_that_never_connected_cannot_sell(edge, clock):
 def test_the_central_server_is_never_limited(central, app, clock):
     clock.at += 500 * H
     assert central.sell([("KOHV", 1)], 1000).status_code == 201
-    assert central.get("/api/v1/sync/status").status_code == 404
+    assert central.get("/api/v1/sync/status").json() == {"edge": False}
     with app.state.session_factory() as s:
         assert s.scalar(select(func.count()).select_from(EdgeSyncState)) == 0

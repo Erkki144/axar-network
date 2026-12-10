@@ -89,7 +89,7 @@ class BillState:
 
 
 def _lines(order: Order) -> list[services.LineRequest]:
-    return [services.LineRequest(ln.product_id, ln.quantity) for ln in order.lines]
+    return [services.line_request(ln) for ln in order.lines]
 
 
 def bill_state(s: Session, tenant_id: str, order: Order, now: datetime, settings: Settings) -> BillState:
@@ -492,6 +492,9 @@ def _after_change(s: Session, tenant_id: str, order: Order, now: datetime, setti
         s.execute(update(CustomerInvoice).where(CustomerInvoice.order_id == order.id,
                                                 CustomerInvoice.sale_id.is_(None)).values(sale_id=sale.id)
                   .execution_options(synchronize_session=False))
+        if order.table.kind == "express":   # #68 P0: counter order -> kitchen ticket in the same transaction
+            from . import orders
+            orders.counter_ticket_in_tx(s, tenant_id, sale.id, now)
     new_status = ("paid" if order.sale_id and st.pending_transfer == 0 else
                   "invoiced" if order.sale_id else
                   "partially_paid" if st.captured or st.pending_transfer or st.reserved else "open")
@@ -547,7 +550,8 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                    entity_id=sale_id, summary=journal.sale_summary(sale, lines), now=now,
                    payload={"kind": "bill", "register_code": services.get_register(s, tenant_id, register_id).code,
                             "cashier_id": actor, "order_id": order.id, "local_time": now.isoformat(),
-                            "lines": [[ln.sku, ln.quantity] for ln in lines],
+                            "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
+                                                              else []) for ln, rq in zip(lines, _lines(order))],
                             "tenders": [[p.method, p.amount_cents] for p in st.payments
                                         if p.status in ("captured", "pending")],
                             "expect": {"total_cents": total, "register_receipt_no": register_receipt_no,

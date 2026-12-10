@@ -1,0 +1,257 @@
+{
+ "target": "demo-app",
+ "run_id": "20261208T214838Z",
+ "states": [
+  {
+   "url": "http://127.0.0.1:8765/demo-app.html",
+   "path": "/demo-app.html",
+   "title": "AXAR proovirakendus",
+   "headings": [
+    {
+     "level": 1,
+     "text": "Proovirakendus"
+    },
+    {
+     "level": 2,
+     "text": "Avaleht"
+    }
+   ],
+   "nav": [
+    {
+     "name": "Avaleht",
+     "selected": false,
+     "tag": "button",
+     "group": "Peamenüü",
+     "index": 0
+    },
+    {
+     "name": "Tooted",
+     "selected": false,
+     "tag": "button",
+     "group": "Peamenüü",
+     "index": 1
+    },
+    {
+     "name": "Seaded",
+     "selected": false,
+     "tag": "button",
+     "group": "Peamenüü",
+     "index": 2
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Abi",
+     "disabled": false,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Peamenüü",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s01",
+   "signature": "86f559fcf8e3",
+   "entry": "/demo-app.html",
+   "clicks": [],
+   "depth": 0,
+   "screenshot": "s01.jpg",
+   "aria": "s01.yml"
+  },
+  {
+   "url": "http://127.0.0.1:8765/demo-app.html",
+   "path": "/demo-app.html",
+   "title": "AXAR proovirakendus",
+   "headings": [
+    {
+     "level": 1,
+     "text": "Proovirakendus"
+    },
+    {
+     "level": 2,
+     "text": "Tooted"
+    }
+   ],
+   "nav": [
+    {
+     "name": "Avaleht",
+     "selected": false,
+     "tag": "button",
+     "group": "Peamenüü",
+     "index": 0
+    },
+    {
+     "name": "Tooted",
+     "selected": false,
+     "tag": "button",
+     "group": "Peamenüü",
+     "index": 1
+    },
+    {
+     "name": "Seaded",
+     "selected": false,
+     "tag": "button",
+     "group": "Peamenüü",
+     "index": 2
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Lisa toode",
+     "disabled": false,
+     "region": "main"
+    },
+    {
+     "name": "Kustuta valitud",
+     "disabled": true,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [
+    {
+     "label": "Otsi toodet",
+     "type": "search",
+     "required": false,
+     "region": "main",
+     "options": null
+    }
+   ],
+   "tables": [
+    {
+     "headers": [
+      "Toode",
+      "Hind",
+      "Laoseis"
+     ],
+     "rows": 2
+    }
+   ],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Peamenüü",
+    "main"
+   ],
+   "forms": 0,
+   "id": "s02",
+   "signature": "2b91f936e5e1",
+   "entry": "/demo-app.html",
+   "clicks": [
+    "Tooted"
+   ],
+   "depth": 1,
+   "screenshot": "s02.jpg",
+   "aria": "s02.yml"
+  },
+  {
+   "url": "http://127.0.0.1:8765/demo-app.html",
+   "path": "/demo-app.html",
+   "title": "AXAR proovirakendus",
+   "headings": [
+    {
+     "level": 1,
+     "text": "Proovirakendus"
+    },
+    {
+     "level": 2,
+     "text": "Seaded"
+    }
+   ],
+   "nav": [
+    {
+     "name": "Avaleht",
+     "selected": false,
+     "tag": "button",
+     "group": "Peamenüü",
+     "index": 0
+    },
+    {
+     "name": "Tooted",
+     "selected": false,
+     "tag": "button",
+     "group": "Peamenüü",
+     "index": 1
+    },
+    {
+     "name": "Seaded",
+     "selected": false,
+     "tag": "button",
+     "group": "Peamenüü",
+     "index": 2
+    }
+   ],
+   "buttons": [
+    {
+     "name": "Salvesta",
+     "disabled": false,
+     "region": "main"
+    }
+   ],
+   "links": [],
+   "fields": [
+    {
+     "label": "Poe nimi",
+     "type": "text",
+     "required": true,
+     "region": "main",
+     "options": null
+    },
+    {
+     "label": "Käibemaks",
+     "type": "select",
+     "required": false,
+     "region": "main",
+     "options": [
+      "22 %",
+      "24 %",
+      "9 %"
+     ]
+    },
+    {
+     "label": "Luba võrguühenduseta müük",
+     "type": "checkbox",
+     "required": false,
+     "region": "main",
+     "options": null
+    }
+   ],
+   "tables": [],
+   "dialogs": [],
+   "landmarks": [
+    "header",
+    "nav:Peamenüü",
+    "main",
+    "form"
+   ],
+   "forms": 1,
+   "id": "s03",
+   "signature": "b0c2b0aa4ffc",
+   "entry": "/demo-app.html",
+   "clicks": [
+    "Seaded"
+   ],
+   "depth": 1,
+   "screenshot": "s03.jpg",
+   "aria": "s03.yml"
+  }
+ ],
+ "edges": [
+  {
+   "from": "s01",
+   "to": "s02",
+   "via": "Tooted"
+  },
+  {
+   "from": "s01",
+   "to": "s03",
+   "via": "Seaded"
+  }
+ ]
+}

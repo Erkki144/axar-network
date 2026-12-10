@@ -1,0 +1,30 @@
+- banner:
+  - text: ◈ AXAR ONE KONTOR
+  - navigation "Kontori alad":
+    - button "Kontor"
+    - button "Ladu"
+  - text: kontor · Demo kohvik
+  - button "Logi välja"
+- main:
+  - tablist:
+    - tab "Kooskõla"
+    - tab "Vahetused"
+    - tab "Tooted ja hinnad"
+    - tab "Töötajad"
+    - tab "Seadmed"
+    - tab "Köögid" [selected]
+    - tab "Kassa seaded"
+    - tab "Võrguühenduseta kirjed"
+  - text: Köögid ja printerid
+  - paragraph: Määra iga müügikoha köögid ja nende printerid ning see, millisest kassast lähevad köögi- ja baaritooted millisesse kööki. Tellimus jääb kliendile üheks numbriks; iga köök näeb ja prindib ainult oma ridu. Rida, millele marsruuti pole, näevad kõik selle koha köögid.
+  - heading "Kesklinna kohvik" [level=3]
+  - list:
+    - listitem: Köökide pole veel lisatud – kõik piletid näeb iga köögiekraan.
+  - group: Lisa köök või baar
+  - text: Köögiekraani taimer Kollane pärast (min)
+  - spinbutton "Kollane pärast (min)": "8"
+  - text: Punane pärast (min)
+  - spinbutton "Punane pärast (min)": "15"
+  - button "Salvesta taimer"
+  - status
+- text: Kontori sisselogimine õnnestus

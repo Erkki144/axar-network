@@ -128,3 +128,192 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .trace-list{margin:4px 0;padding-left:18px;display:grid;gap:4px}
 .q-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .q-actions input{flex:1 1 220px;min-height:44px}
+
+/* A field the user must fix (recipe quantities etc.) */
+.inv-line input.invalid,.inv-line select.invalid{border-color:#b42318;box-shadow:0 0 0 2px #fdecec}
+.sales-table .sale-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.sales-table .refund-later{font-size:11px;color:#6d7f7b;max-width:180px;line-height:1.3}
+
+/* Simulation 07.12 (ergonomics): on a phone the day's sales are cards, nothing is cut off. */
+@media (max-width: 640px) {
+  .sales-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .sales-table, .sales-table tbody { display: block; }
+  .sales-table tr { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center;
+    padding: 10px 0; border-bottom: 1px solid #e8efec; }
+  .sales-table td { border: 0; padding: 2px 0; }
+  .sales-table td:nth-child(1) { font-weight: 700; }
+  .sales-table td:nth-child(3) { display: none; }            /* register: the till shows its own register */
+  .sales-table td:nth-child(5) { grid-column: 3; grid-row: 1; font-weight: 700; }
+  .sales-table td:nth-child(2) { grid-column: 2; grid-row: 1; color: #4a5a60; }
+  .sales-table td:nth-child(4) { grid-column: 1 / 3; grid-row: 2; color: #4a5a60; }
+  .sales-table td:nth-child(6) { grid-column: 1 / 4; grid-row: 3; }
+  .sales-table .refund-later { max-width: none; }
+}
+.nav-item small { font-size: 12px; }
+.search-wrap input{height:100%}
+/* Owner 07.12: drawer actions in the top row (chip opens "Kassa ja vahetus"); no slogans. */
+.top-right .drawer-status{min-height:0;display:flex;align-items:center}
+.drawer-chip{min-height:44px;border-radius:12px;border:1px solid #b8d7ca;background:#f3faf5;color:#205f56;font-weight:800;font-size:13px;padding:0 14px;white-space:nowrap}
+.drawer-chip.closed{background:#185c55;color:#fff;border-color:#185c55}
+.drawer-chip strong{font-variant-numeric:tabular-nums}
+.drawer-figure{display:flex;justify-content:space-between;align-items:baseline;margin:16px 0;padding:14px 16px;border-radius:12px;background:#f2f7f4}
+.drawer-figure strong{font-size:24px;font-variant-numeric:tabular-nums;color:#185b54}
+.drawer-actions{display:grid;gap:10px}
+.drawer-actions .secondary-btn{margin-top:0}
+.workspace-body{padding-top:24px}
+.register-fixed-label strong,.register-fixed-label small{display:block}
+@media (max-width:640px){
+  .drawer-chip .chip-label,.drawer-chip .chip-caret{display:none}
+  .drawer-chip{padding:0 12px}
+  .workspace-body{padding-top:18px}
+}
+
+/* X / Z closing reports (till modal and office) */
+.closing-report { display: grid; gap: 12px; }
+.closing-report .report-title { margin: 0; font-size: 20px; }
+.closing-report .report-sub, .closing-report .report-note, .closing-report .report-foot { margin: 0; color: var(--muted, #5b6470); }
+.report-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.report-table caption { text-align: left; font-weight: 700; padding: 4px 0; }
+.report-table th, .report-table td { padding: 6px 4px; border-bottom: 1px solid var(--line, #dde2e8); text-align: left; font-weight: 400; }
+.report-table thead th { font-size: 13px; color: var(--muted, #5b6470); }
+.report-table .num { text-align: right; white-space: nowrap; }
+.report-table tfoot th, .report-table tfoot td { font-weight: 700; border-bottom: 0; }
+.report-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.z-place { display: grid; gap: 10px; }
+.z-blockers { margin: 0; padding-left: 20px; }
+@media print {
+  body.printing-report * { visibility: hidden !important; }
+  body.printing-report .print-area, body.printing-report .print-area * { visibility: visible !important; }
+  body.printing-report .print-area { position: absolute; inset: 0 auto auto 0; width: 100%; color: #000; background: #fff; }
+}
+.closing-report { max-width: 760px; }
+.z-section { display: grid; gap: 10px; margin: 8px 0 18px; }
+
+/* Sold out ("otsas") and free amount ("vaba summa") */
+.sold-out-toggle { min-height: 46px; }
+.sold-out-toggle.active { background: #193e49; color: #fff; border-color: #193e49; }
+.sold-out-note { margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: #fff4dc; color: #7a4b06; font-size: 13px; }
+.sold-out-note[hidden] { display: none; }
+.product.sold-out { opacity: .55; background: #f3f3f1; }
+.product.sold-out .product-price { color: #a53030; font-weight: 800; }
+.product-grid.marking .product { outline: 2px dashed #b8d7ca; outline-offset: -4px; }
+.product-grid.marking .product.sold-out { opacity: .8; }
+.keypad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 4px 0 8px; }
+.keypad .key { min-height: 56px; border: 1px solid #dfeae3; background: #f1f6f2; border-radius: 12px; font-size: 22px; font-weight: 700; color: #193e49; }
+/* Owner 07.12: tender buttons like a real till – cash and card side by side,
+   split below, kitchen send separate. */
+.tender-buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tender-buttons .tender-btn{min-height:64px;font-size:16px;flex-direction:column;gap:2px}
+.tender-buttons .tender-btn span{font-size:18px;opacity:.85}
+.tender-buttons .tender-btn.card{background:#193e49;box-shadow:0 10px 22px rgba(25,62,73,.18)}
+.tender-buttons .tender-btn.card:hover:not(:disabled){background:#102c35}
+.tender-buttons .tender-btn[hidden]{display:none}
+.tender-buttons:has(> .tender-btn[hidden]){grid-template-columns:1fr}
+.send-btn{background:#fff7e8;border-color:#e7c98f;color:#7a4d06}
+.kitchen-hint{font-size:11px;color:#7a4d06;background:#fff7e8;border-radius:10px;padding:8px 10px;margin:0 0 10px;line-height:1.5}
+/* Bill payment screen */
+.pay-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;background:#f1f7f4;border-radius:16px;padding:16px 18px;margin:12px 0}
+.pay-hero small{display:block;font-size:11px;color:#6c8580;font-weight:800;letter-spacing:.08em}
+.pay-hero>div:first-child strong{font-size:38px;letter-spacing:-.04em;color:#143e3c;line-height:1.1}
+.pay-hero .pay-hero-side strong{font-size:13px;color:#30434a}
+.pay-hero .pay-hero-side{text-align:right;font-size:12px;color:#6c8580;line-height:1.6}
+.method-tabs button{min-height:60px;font-size:15px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.method-tabs button span{font-size:18px}
+.split-even{display:flex;gap:8px;flex-wrap:wrap;margin:-6px 0 14px}
+.split-even button{flex:1;min-height:44px;background:#fff;border:1px dashed #9cc4b4;border-radius:10px;font-weight:800;color:#205f56;font-size:12px}
+.change-big{display:flex;justify-content:space-between;align-items:center;background:#fff7e8;border-radius:12px;padding:12px 14px;margin:0 0 6px;font-weight:800;color:#7a4d06}
+.change-big strong{font-size:24px}
+.demo-terminal{display:flex;align-items:center;gap:10px;font-size:12px;color:#7d8f8a;margin:4px 0 6px}
+.demo-terminal select{min-height:40px;border:1px solid #d6e4de;border-radius:10px;padding:0 8px;background:#fff}
+.bill-steps{margin:0 0 10px;padding-left:18px;font-size:12px;color:#5d7671;line-height:1.7}
+.kitchen-sent{background:#fff7e8;border:1px solid #e7c98f;border-radius:12px;padding:10px 14px;margin:10px 0;color:#7a4d06;font-weight:800}
+.kitchen-sent strong{font-size:22px}
+/* Kitchen display: station filter + tags */
+.kds-filter{display:flex;gap:8px;margin:0 0 14px;flex-wrap:wrap}
+.kds-filter button{min-height:44px;padding:0 18px;border:1px solid #d6e4de;background:#fff;border-radius:12px;font-weight:800;color:#36675d}
+.kds-filter button.active{background:#193e49;border-color:#193e49;color:#fff}
+.ticket.counter{border-color:#e7c98f;background:#fffcf5}
+.ticket-kind{display:inline-block;font-size:9px;letter-spacing:.08em;font-weight:800;border-radius:6px;padding:2px 6px;background:#fff0d6;color:#7a4d06;margin-right:6px}
+.station-tag{display:inline-block;font-size:9px;letter-spacing:.06em;font-weight:800;border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle}
+.station-tag.kitchen{background:#fde8e3;color:#9a3b22}
+.station-tag.bar{background:#e3eefb;color:#245a94}
+.ticket-age.warn{color:#a36b00;font-weight:800}
+.ticket-age.late{color:#a53030;font-weight:800}
+.bill-sums:has(> .pay-hero){background:none;border:0;padding:0}
+/* Kitchen note per line ("ilma sibulata") */
+.note-btn{min-height:48px;padding:0 12px;border:1px dashed #c9b27a;background:#fffaf0;border-radius:10px;font-size:11px;font-weight:800;color:#7a4d06;margin-left:auto}
+.note-btn.has-note{border-style:solid;background:#fff0d6}
+.cart-note{font-size:11px;font-weight:800;color:#7a4d06;margin-top:3px}
+.note-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.note-chips button{min-height:44px;padding:0 12px;border:1px solid #e7c98f;background:#fffaf0;border-radius:22px;font-weight:700;color:#7a4d06}
+.ticket-note{font-weight:800;color:#a53030;line-height:1.4;padding-left:16px}
+
+/* Owner 07.12: void of an item the kitchen already has */
+.void-btn { min-height: 48px; padding: 0 10px; border-radius: 8px; border: 1px solid #c0392b; background: #fff;
+  color: #a93226; font-weight: 600; cursor: pointer; }
+.void-btn:disabled { opacity: .5; cursor: not-allowed; }
+.void-qty { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
+.void-reasons button.selected { background: #a93226; color: #fff; border-color: #a93226; }
+.primary-btn.danger { background: #a93226; }
+.primary-btn.danger:disabled { background: #d9a7a1; }
+.ticket.void { border: 3px solid #c0392b; background: #fdecea; }
+.ticket-kind.void { background: #c0392b; color: #fff; }
+.ticket-list li.voided { text-decoration: line-through; text-decoration-thickness: 2px; color: #a93226; font-weight: 700; }
+@media (prefers-color-scheme: dark) {
+  .void-btn { background: transparent; color: #f1948a; border-color: #f1948a; }
+  .ticket.void { background: #3b1a17; }
+  .ticket-list li.voided { color: #f1948a; }
+}
+
+/* Owner 07.12: line discounts */
+.discount-btn { min-height: 48px; padding: 0 10px; border-radius: 8px; border: 1px solid #1e8449; background: #fff;
+  color: #1e8449; font-weight: 600; cursor: pointer; }
+.discount-btn.has-discount { background: #1e8449; color: #fff; }
+.discount-btn:disabled { opacity: .5; cursor: not-allowed; }
+.cart-discount { color: #1e8449; font-size: .9em; font-weight: 600; }
+.discount-pcts button.selected, .discount-reasons button.selected { background: #1e8449; color: #fff; border-color: #1e8449; }
+@media (prefers-color-scheme: dark) {
+  .discount-btn { background: transparent; color: #82e0aa; border-color: #82e0aa; }
+  .discount-btn.has-discount { background: #1e8449; color: #fff; }
+  .cart-discount { color: #82e0aa; }
+}
+
+/* the line's secondary actions wrap under the quantity buttons (phone width) */
+.cart-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.cart-actions .note-btn { margin-left: 0; }
+/* note, discount and actions run full width under the name/quantity grid; long titles wrap */
+.cart-body > .cart-note, .cart-body > .cart-discount, .cart-body > .cart-actions { grid-column: 1 / -1; }
+.dialog h2#dialog-title { padding-right: 52px; overflow-wrap: anywhere; }
+.move-grid{margin:12px 0}.move-grid .table-card{min-height:0;padding:10px 12px}.move-grid .table-card strong{font-size:1.05rem}
+
+/* Owner 08.12: office-managed kitchens; a screen picks its kitchen, other kitchens' lines are tagged */
+.kds-kitchens { flex-wrap: wrap; }
+.station-tag.kitchen-tag { background: #efeae0; color: #3d3428; }
+.line-done { opacity: .5; text-decoration: line-through; }
+
+/* Owner 08.12: customer pickup display (order numbers only) */
+.pickup-board { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.pickup-col { background: #fff; border: 1px solid #e3ebe7; border-radius: 18px; padding: 22px; min-height: 60vh; }
+.pickup-col h2 { margin: 0 0 16px; font-size: 26px; }
+.pickup-col.ready { background: #eaf6ee; border-color: #b9dcc6; }
+.pickup-numbers { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 14px; }
+.pickup-numbers li { font-size: clamp(36px, 6vw, 72px); font-weight: 800; min-width: 2.4em; text-align: center; }
+.pickup-col.ready .pickup-numbers li { color: #1f6b47; }
+.pickup-numbers .pickup-empty { color: #b0bdb8; }
+.ticket-served { margin-top: 8px; min-height: 48px; }
+@media (max-width: 700px) { .pickup-board { grid-template-columns: 1fr; } }
+/* Owner 08.12: "töös" – the kitchen has started this ticket */
+.ticket.started { border-left: 6px solid #2f6fb3; }
+.ticket-kind.started { background: #2f6fb3; color: #fff; }
+.ticket-start { margin-top: 8px; min-height: 48px; width: 100%; }
+/* Owner 08.12: which variant ("Latte · kaerapiim") */
+.variant-list { display: grid; gap: 8px; margin: 12px 0; }
+.variant-option { display: flex; justify-content: space-between; align-items: center; min-height: 56px; padding: 0 16px; font-size: 18px; border-radius: 10px; border: 1px solid #c9d2dc; background: #fff; }
+.variant-option:disabled { opacity: .5; }
+.variant-price { font-weight: 700; }
+/* Courses (owner 08.12): "Kohe" / "Käik 2" chip on a bill line, "Saada käik N" and the K2 tag on the KDS. */
+.course-btn { min-height: 48px; padding: 0 12px; border: 1px dashed #9fb4c9; background: #f3f7fb; border-radius: 10px; font-size: 11px; font-weight: 800; color: #2d4a66; }
+.course-btn.has-course { border-style: solid; background: #e1ecf7; }
+.course-btn:disabled { opacity: .55; }
+.fire-btn { background: #e9f1fb; border-color: #9fb4c9; color: #22476b; }
+.station-tag.course-tag { background: #e1ecf7; color: #22476b; }

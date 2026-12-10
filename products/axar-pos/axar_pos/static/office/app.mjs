@@ -53,7 +53,7 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
 
 const officeUi = createOffice({ api, el, stateBox, announce, ApiError,
   authMode: () => 'office-app',                                 // login is this app's job
-  tenantId: () => S.me?.tenant_id });
+  tenantId: () => S.me?.tenant_id, me: () => S.me });
 const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError });
 
 function renderLogin(message) {

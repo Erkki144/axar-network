@@ -297,6 +297,19 @@ def cash_movement_hash(drawer_id: int, direction: str, amount_cents: int,
                                "reason_text": reason_text.strip()}))
 
 
+def list_drawers_for_day(s: Session, tenant_id: str, day: date, settings: Settings) -> list[DrawerSession]:
+    """Drawer sessions opened on a local business day, by register then time."""
+    from datetime import time as dtime
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo(settings.business_timezone)
+    start = datetime.combine(day, dtime.min, tzinfo=tz)
+    end = datetime.combine(day + timedelta(days=1), dtime.min, tzinfo=tz)
+    return list(s.scalars(select(DrawerSession).where(
+        DrawerSession.tenant_id == tenant_id, DrawerSession.opened_at >= start, DrawerSession.opened_at < end)
+        .order_by(DrawerSession.register_id, DrawerSession.opened_at)))
+
+
 def list_cash_movements(s: Session, tenant_id: str, drawer_id: int) -> list[DrawerCashMovement]:
     get_drawer(s, tenant_id, drawer_id)
     return list(s.scalars(select(DrawerCashMovement)
@@ -505,6 +518,33 @@ def close_drawer(
 class LineRequest:
     product_id: int
     quantity: int
+    unit_price_cents: int | None = None   # open-price product only ("vaba summa")
+    note: str | None = None               # kitchen note ("ilma sibulata"), not a price input
+    discount_pct: int | None = None       # owner 07.12: % off this line (1..100), with a reason
+    discount_reason: str | None = None
+
+
+DISCOUNT_REASONS = ("STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER")
+DISCOUNT_LABELS = {"STAFF": "töötaja", "REGULAR": "püsiklient", "COMPLAINT": "heastamine",
+                   "PROMO": "kampaania", "OTHER": ""}
+
+
+class InvalidDiscount(DomainError):
+    status_code = 422
+    code = "invalid_discount"
+
+
+def discount_cents(base_cents: int, pct: int | None) -> int:
+    """Half-up share of the line base (unit × qty); 100 % takes it all."""
+    if not pct:
+        return 0
+    return (base_cents * pct + 50) // 100
+
+
+def line_request(ln) -> "LineRequest":
+    """The pricing request for an order line (one place: payments, close, reconcile)."""
+    return LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
+                       getattr(ln, "discount_pct", None), getattr(ln, "discount_reason", None))
 
 
 def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: int,
@@ -513,7 +553,11 @@ def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: in
         "register_id": register_id,
         "payment_method": "cash",
         "tendered_cents": tendered_cents,
-        "lines": [[ln.product_id, ln.quantity] for ln in lines],
+        # an open-price line adds its typed amount; other lines keep their old shape
+        "lines": [[ln.product_id, ln.quantity] + ([ln.unit_price_cents] if ln.unit_price_cents is not None else [])
+                  + ([{"note": ln.note}] if ln.note else [])   # only when present: old hashes unchanged
+                  + ([{"discount": [ln.discount_pct, ln.discount_reason]}] if ln.discount_pct else [])
+                  for ln in lines],
     }
     if extra:  # only added when present, so existing hashes are unchanged
         body["extra"] = extra
@@ -530,7 +574,7 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
     (``catalog.price_for``, P1-1a); ``at`` None = now. Returns unsaved
     SaleLine snapshots (never added to the session here).
     """
-    from . import catalog  # local: catalog imports this module
+    from . import availability, catalog  # local: both import this module
 
     at = at or datetime.now(timezone.utc)
     out: list[SaleLine] = []
@@ -546,8 +590,14 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             # Same response for "missing" and "belongs to another tenant".
             raise NotFound(f"product {req.product_id} not found")
         rate = tax_rate_for(s, p.tax_category, bdate)
-        unit = catalog.price_for(s, tenant_id, p, location_id, at)
-        gross = unit * req.quantity
+        typed = availability.check_open_price(s, tenant_id, p, req.unit_price_cents)
+        unit = typed if typed is not None else catalog.price_for(s, tenant_id, p, location_id, at)
+        pct = req.discount_pct or None
+        if pct is not None:
+            if not (isinstance(pct, int) and 1 <= pct <= 100) or req.discount_reason not in DISCOUNT_REASONS:
+                raise InvalidDiscount("a discount is 1-100 % with a known reason")
+        off = discount_cents(unit * req.quantity, pct)
+        gross = unit * req.quantity - off
         vat = vat_from_gross(gross, rate)
         out.append(SaleLine(
             sale_id=sale_id,
@@ -558,6 +608,10 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             name=p.name,
             unit_price_cents=unit,
             quantity=req.quantity,
+            note=req.note or None,
+            discount_pct=pct,
+            discount_reason=req.discount_reason if pct else None,
+            discount_cents=off,
             gross_cents=gross,
             tax_category=p.tax_category,
             vat_rate_bp=rate,
@@ -591,6 +645,7 @@ def quote_cash_sale(s: Session, *, tenant_id: str, lines: list[LineRequest],
             {"line_no": ln.line_no, "product_id": ln.product_id, "sku": ln.sku,
              "name": ln.name, "unit_price_cents": ln.unit_price_cents,
              "quantity": ln.quantity, "gross_cents": ln.gross_cents,
+             "discount_pct": ln.discount_pct, "discount_cents": ln.discount_cents,
              "vat_rate_bp": ln.vat_rate_bp, "vat_cents": ln.vat_cents}
             for ln in priced
         ],
@@ -627,6 +682,7 @@ def create_cash_sale(
     hash_extra: dict | None = None,
     actor_device_id: str | None = None,
     actor_session_id: str | None = None,
+    refuse_sold_out: bool = False,
 ) -> tuple[Sale, bool]:
     """Create a cash sale on one register. Returns ``(sale, replayed)``.
 
@@ -648,6 +704,9 @@ def create_cash_sale(
     offline.guard(s, settings, tenant_id, now)
 
     register = get_register(s, tenant_id, register_id)
+    if refuse_sold_out:             # a new express sale; a bill already holding the product stays payable
+        from . import availability
+        availability.require_available(s, tenant_id, register.location_id, [ln.product_id for ln in lines], now)
     drawer = get_open_drawer(s, tenant_id, register_id)
     if drawer is None:
         raise NoOpenDrawer("open this register's cash drawer before selling")
@@ -711,7 +770,8 @@ def create_cash_sale(
                        entity_id=sale_id, summary=journal.sale_summary(sale, sale_lines), now=now,
                        payload={"register_code": register.code, "cashier_id": cashier_id,
                                 "tendered_cents": tendered_cents, "local_time": now.isoformat(),
-                                "lines": [[ln.sku, ln.quantity] for ln in sale_lines],
+                                "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
+                                                                  else []) for ln, rq in zip(sale_lines, lines)],
                                 "expect": {"total_cents": total, "cash_due_cents": cash_due,
                                            "register_receipt_no": register_receipt_no,
                                            "receipt_label": receipt_label}})
@@ -799,6 +859,11 @@ def list_sales(s: Session, tenant_id: str, business_date: date | None = None) ->
 class RefundLineRequest:
     line_no: int
     quantity: int
+    disposition: str = "none"          # #48: restock | waste | none
+    waste_reason: str | None = None
+
+
+DISPOSITIONS = ("restock", "waste", "none")
 
 
 def refund_state(s: Session, tenant_id: str, sale_id: str) -> dict[int, RefundAllocation]:
@@ -811,6 +876,26 @@ def refund_state(s: Session, tenant_id: str, sale_id: str) -> dict[int, RefundAl
     return {r.sale_line_id: r for r in rows}
 
 
+def _check_disposition(s: Session, tenant_id: str, sl: SaleLine, req: RefundLineRequest) -> None:
+    """#48 rules, enforced on the server whatever the till sends:
+    - restock only for a stocked ITEM (sealed resale goods); prepared food
+      (recipe) is never put back as raw ingredients;
+    - waste needs a reason and only applies to stocked products;
+    - a product without stock tracking can only be "none"."""
+    if req.disposition not in DISPOSITIONS:
+        raise InvalidRefund(f"line {req.line_no}: disposition must be restock, waste or none")
+    mode = s.scalar(select(Product.stock_mode).where(Product.id == sl.product_id, Product.tenant_id == tenant_id))
+    if req.disposition == "restock" and mode != "item":
+        raise InvalidRefund(f"line {req.line_no}: only sealed stocked goods can go back to stock"
+                            + (" (prepared food is written off, never restocked as ingredients)"
+                               if mode == "recipe" else ""))
+    if req.disposition == "waste":
+        if mode not in ("item", "recipe"):
+            raise InvalidRefund(f"line {req.line_no}: this product is not stock-tracked; use disposition none")
+        if len((req.waste_reason or "").strip()) < 3:
+            raise InvalidRefund(f"line {req.line_no}: a write-off needs a reason")
+
+
 def _refund_request_hash(sale_id: str, register_id: int, lines: list[RefundLineRequest],
                          reason: str) -> str:
     return _sha256(_canonical({
@@ -818,7 +903,11 @@ def _refund_request_hash(sale_id: str, register_id: int, lines: list[RefundLineR
         "register_id": register_id,
         "payment_method": "cash",
         "reason": reason,
-        "lines": sorted([ln.line_no, ln.quantity] for ln in lines),
+        # #48: the disposition is part of the request (an approval for "restock"
+        # does not authorise "waste"); "none" keeps the pre-#48 hash unchanged.
+        "lines": sorted([ln.line_no, ln.quantity] + ([] if ln.disposition == "none" and not ln.waste_reason
+                                                      else [ln.disposition, ln.waste_reason or ""])
+                        for ln in lines),
     }))
 
 
@@ -918,6 +1007,7 @@ def _create_cash_refund(
         alloc = allocations.get(sl.id)
         if alloc is None:
             raise LedgerMismatch(f"no refund allocation for sale line {sl.id}")
+        _check_disposition(s, tenant_id, sl, req)
         seen_qty = alloc.refunded_quantity
         remaining = alloc.original_quantity - seen_qty
         if req.quantity > remaining:
@@ -928,7 +1018,9 @@ def _create_cash_refund(
         # VAT refunded after k of n units = half_up(line_vat * k / n). Each
         # refund takes (target after) − (already refunded). Monotonic, exact at
         # 100 %, and never front- or back-loads VAT onto one refund.
-        gross = sl.unit_price_cents * req.quantity
+        # Gross the same way as VAT: a discounted line refunds what was really paid
+        # (without a discount this is exactly unit × qty, as before).
+        gross = allocate_half_up(sl.gross_cents, seen_qty + req.quantity, sl.quantity) - alloc.refunded_gross_cents
         vat = allocate_half_up(sl.vat_cents, seen_qty + req.quantity,
                                sl.quantity) - alloc.refunded_vat_cents
         if not 0 <= vat <= gross:
@@ -972,6 +1064,8 @@ def _create_cash_refund(
             vat_rate_bp=sl.vat_rate_bp,
             vat_cents=vat,
             net_cents=gross - vat,
+            disposition=req.disposition,
+            waste_reason=(req.waste_reason or "").strip()[:200] or None,
         ))
 
     total = sum(x.gross_cents for x in refund_lines)
@@ -1221,7 +1315,11 @@ def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashie
     for ln in sale.lines:
         out.append(ln.name[:width])
         qty = f"  {ln.quantity} x {format_eur(ln.unit_price_cents)}"
-        out.append(f"{qty}{format_eur(ln.gross_cents):>{width - len(qty)}}")
+        off = ln.discount_cents or 0
+        out.append(f"{qty}{format_eur(ln.gross_cents + off):>{width - len(qty)}}")
+        if off:   # owner 07.12: the discount is shown, with its reason, under the line
+            why = f"  Soodustus {ln.discount_pct}% {DISCOUNT_LABELS.get(ln.discount_reason, '')}".rstrip()[:width - 12]
+            out.append(f"{why}{format_eur(-off):>{width - len(why)}}")
     out.append("-" * width)
 
     def row(label: str, cents: int) -> str:

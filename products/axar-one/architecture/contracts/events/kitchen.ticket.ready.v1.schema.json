@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "axar://events/kitchen.ticket.ready/1",
   "title": "kitchen.ticket.ready v1 payload",
-  "description": "Ticket marked ready; emitted exactly once even under concurrent taps (orders.mark_ready).",
+  "description": "Ticket marked ready (all its lines done); emitted once per transition even under concurrent taps (orders.mark_ready). After a recall it can be ready again, with a higher aggregate_version.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -21,8 +21,12 @@
       "minimum": 1
     },
     "order_id": {
-      "type": "string",
-      "format": "uuid"
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid",
+      "description": "The table bill; null for a counter (express) sale ticket, which belongs to a sale (orders.counter_ticket_in_tx, #68)."
     },
     "status": {
       "const": "ready"

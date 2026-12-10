@@ -11,6 +11,7 @@ import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 
 const STATUS_ET = { draft: 'Ootab kinnitust', approved: 'Kinnitatud', rejected: 'Tagasi lükatud', withdrawn: 'Tagasi võetud' };
 const TAX_ET = { standard: 'Tavamäär', reduced: 'Vähendatud määr', zero: '0 %' };
+const STATION_OPTIONS = [['kitchen', 'Köök'], ['bar', 'Baar'], ['none', 'Ei kuhugi (valmis toode, nt pudelijook)']];
 
 export function createCatalogOffice({ call, el, stateBox, announce, button, field, errText }) {
   const st = { q: '', product: null, groups: [], lists: [] };
@@ -105,7 +106,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
       st.q = q.value.trim();
       try {
         const { data } = await call(`/api/v1/catalog/products?include_inactive=true${st.q ? `&q=${encodeURIComponent(st.q)}` : ''}`);
-        const ul = el('ul', 'trace-list');
+        const ul = el('ul', 'trace-list cat-list');
         for (const p of data) {
           const li = el('li');
           li.append(button(`${p.sku} · ${p.name}${p.active ? '' : ' (mitteaktiivne)'}`, 'link-btn cat-open', null, () => openProduct(body, p.id)));
@@ -133,6 +134,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
     const hidden = el('input'); hidden.type = 'checkbox'; hidden.id = 'card-hidden'; hidden.checked = p.hidden_at_till;
     const active = el('input'); active.type = 'checkbox'; active.id = 'card-active'; active.checked = p.active;
     const codes = el('input'); codes.id = 'card-barcodes'; codes.value = p.barcodes.join(', ');
+    const station = select('card-station', STATION_OPTIONS, p.prep_station || 'none');
     const msg = el('div'); msg.id = 'card-msg'; msg.setAttribute('role', 'status');
     const save = button('Salvesta tootekaart', 'primary-btn', 'card-save', async () => {
       if (!active.checked && p.active) {
@@ -145,17 +147,54 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
         await call(`/api/v1/catalog/products/${p.id}`, { method: 'PUT', body: {
           version: p.version, name: name.value.trim(), short_name: short.value.trim() || null,
           group_id: group.value ? Number(group.value) : null, tax_category: tax.value,
-          hidden_at_till: hidden.checked, active: active.checked,
+          hidden_at_till: hidden.checked, active: active.checked, prep_station: station.value,
           barcodes: codes.value.split(',').map((x) => x.trim()).filter(Boolean) } });
         announce('Tootekaart salvestati'); await openProduct(body, p.id);
       } catch (e) { msg.replaceChildren(stateBox('error', e.status === 409 ? `${e.message}` : errText(e))); }
     });
-    const head = el('div', 'section-label', `Tootekaart: ${p.sku} · ${p.name}`);
+    const head = el('div', 'section-label', `Tootekaart: ${p.sku} · ${p.name}${p.kind === 'open_price' ? ' · vaba summa' : ''}`);
     const flags = el('div', 'cat-flags');
     const lab = (input, text) => { const l = el('label', 'cat-check'); l.append(input, el('span', null, text)); return l; };
     flags.append(lab(active, 'Aktiivne'), lab(hidden, 'Peida kassast'));
     card.replaceChildren(head, field('Nimi', name), field('Lühinimi', short), field('Rühm', group),
-      field('Käibemaks', tax), field('Vöötkoodid (komaga)', codes), flags, save, msg, pricesBox(body, p));
+      field('Käibemaks', tax), field('Valmistatakse (kuhu tellimus läheb)', station), field('Vöötkoodid (komaga)', codes), flags, save, msg, pricesBox(body, p), variantsBox(body, p));
+  }
+
+  // Owner 08.12: forced choices ("kaerapiim", "medium") are variants – products of their own
+  // with their own price (four eyes). The till asks which one; the base is not sold by itself.
+  function variantsBox(body, p) {
+    const box = el('div', 'cat-variants'); box.id = 'cat-variants';
+    if (p.variant_of_id) {
+      box.append(el('p', 'muted', `See on variant „${p.variant_label}“. Kassas valitakse see põhitoote nupu alt.`),
+        button('Ava põhitoode', 'link-btn', 'variant-base', () => openProduct(body, p.variant_of_id)));
+      return box;
+    }
+    if (p.kind !== 'standard') return box;
+    box.append(el('div', 'section-label', 'Variandid (kohustuslik valik kassas)'),
+      el('p', 'muted', 'Nt piim, suurus või küpsusaste. Igal variandil on oma hind (kinnitab teine inimene), käibemaks ja köök tulevad põhitootelt. Kui mõnel variandil on kinnitatud hind, küsib kassa „milline?“ ja põhitoodet eraldi ei müüda.'));
+    const ul = el('ul', 'trace-list variant-admin-list');
+    for (const v of p.variants) {
+      const li = el('li'); li.dataset.variant = v.variant_label;
+      li.append(button(`${v.variant_label} · ${v.sku}${v.active ? '' : ' (mitteaktiivne)'}`, 'link-btn variant-open', null, () => openProduct(body, v.id)));
+      ul.append(li);
+    }
+    if (!p.variants.length) ul.append(el('li', 'muted', 'Variante pole – toodet müüakse nii nagu on.'));
+    const label = el('input'); label.id = 'variant-label'; label.maxLength = 60; label.placeholder = 'nt kaerapiim';
+    const price = el('input'); price.id = 'variant-price'; price.placeholder = '0,00'; price.inputMode = 'decimal';
+    const msg = el('div'); msg.id = 'variant-msg'; msg.setAttribute('role', 'status');
+    const add = button('Lisa variant', 'primary-btn', 'variant-add', async () => {
+      const cents = parseEuroInput(price.value);
+      if (!label.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta variandi nimi.')); return; }
+      if (cents === null) { msg.replaceChildren(stateBox('error', `Vigane hind: ${price.value}`)); return; }
+      try {
+        await call(`/api/v1/catalog/products/${p.id}/variants`, { method: 'POST', body: { label: label.value.trim(), base_price_cents: cents } });
+        announce('Variant lisatud, hind ootab kinnitust');
+        await openProduct(body, p.id);
+        document.querySelector('#cat-variants')?.append(stateBox('ok', `Variant „${label.value.trim()}“ lisatud. Hind ${priceText(cents)} hakkab kehtima pärast teise inimese kinnitust.`));
+      } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+    });
+    box.append(ul, field('Variandi nimi', label), field('Hind (€)', price), add, msg);
+    return box;
   }
 
   function pricesBox(body, p) {
@@ -223,20 +262,28 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
     const price = el('input'); price.id = 'new-price'; price.placeholder = '0,00'; price.inputMode = 'decimal';
     const group = select('new-group', groupOptions(), '');
     const tax = select('new-tax', Object.entries(TAX_ET), 'standard');
+    const station = select('new-station', STATION_OPTIONS, 'kitchen');
+    // "Vaba summa": the cashier types the amount at the till (within the POS settings limit)
+    const open = el('input'); open.type = 'checkbox'; open.id = 'new-open-price';
+    open.addEventListener('change', () => { price.disabled = open.checked; if (open.checked) price.value = ''; });
+    const openLab = el('label', 'cat-check'); openLab.append(open, el('span', null, 'Vaba summa – kassapidaja sisestab hinna'));
     const msg = el('div'); msg.id = 'new-msg'; msg.setAttribute('role', 'status');
     const go = button('Lisa toode', 'primary-btn', 'new-submit', async () => {
-      const cents = parseEuroInput(price.value);
+      const cents = open.checked ? 0 : parseEuroInput(price.value);
       if (!sku.value.trim() || !name.value.trim() || cents === null) { msg.replaceChildren(stateBox('error', 'Täida tootenumber, nimi ja hind.')); return; }
       try {
         const { data } = await call('/api/v1/catalog/products', { method: 'POST', body: {
           sku: sku.value.trim(), name: name.value.trim(), base_price_cents: cents,
-          group_id: group.value ? Number(group.value) : null, tax_category: tax.value } });
-        msg.replaceChildren(stateBox('ok', `Toode ${data.product.sku} lisati. Hind ${formatEuro(cents)} ootab teise inimese kinnitust; enne seda kassas seda ei müüda.`));
+          group_id: group.value ? Number(group.value) : null, tax_category: tax.value, prep_station: station.value,
+          ...(open.checked ? { kind: 'open_price' } : {}) } });
+        msg.replaceChildren(stateBox('ok', open.checked
+          ? `Toode ${data.product.sku} lisati vaba summaga: kassas saab seda kohe müüa, summa sisestab kassapidaja.`
+          : `Toode ${data.product.sku} lisati. Hind ${formatEuro(cents)} ootab teise inimese kinnitust; enne seda kassas seda ei müüda.`));
         st.product = data.product.id; announce('Toode lisati'); await render(body);
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
     box.append(el('div', 'section-label', 'Uus toode'), field('Tootenumber', sku), field('Nimi', name),
-      field('Põhihind (KM-ga)', price), field('Rühm', group), field('Käibemaks', tax), go, msg);
+      field('Põhihind (KM-ga)', price), openLab, field('Rühm', group), field('Käibemaks', tax), field('Valmistatakse', station), go, msg);
     return box;
   }
 
@@ -274,6 +321,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
       const tr = el('tr'); tr.dataset.outlet = String(o.id);
       const s = select(null, [['', 'Põhihinnad'], ...st.lists.map((l) => [String(l.id), l.name])], o.price_list_id ? String(o.price_list_id) : '');
       s.className = 'outlet-list';
+      s.setAttribute('aria-label', `${o.name}: hinnakiri`);
       s.addEventListener('change', async () => {
         try {
           await call(`/api/v1/pricing/outlets/${o.id}`, { method: 'PUT', body: { price_list_id: s.value ? Number(s.value) : null } });

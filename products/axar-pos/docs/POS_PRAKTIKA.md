@@ -1,0 +1,337 @@
+# Kuidas päris POS-süsteemid töötavad – ja kus AXAR POS on
+
+Omanik 07.12: *„arve tasumise loogika ei toimi … kööki infot ei saa saata … nuppude struktuur on algeline.
+Mine ja õpi, mida tehakse, kuidas ja miks.“*
+
+See dokument võtab kokku, kuidas levinud restorani- ja jaemüügi-POS-id (Toast, Square for Restaurants,
+Lightspeed Restaurant, LS Central, NCR Aloha, TouchBistro, Lavu) kassatööd korraldavad. Sellega
+võrreldakse AXAR POS-i ja pannakse paika järgmised lõigud. Allikad on tootjate avalikud
+abikeskused ja juhendid, need on loetletud lõpus. Kus allikas ei ütle midagi kindlat, on see märgitud
+kui *tavapraktika*.
+
+## 1. Kaks teenindusviisi – kaks erinevat voogu
+
+| | Lauateenindus (*full service*) | Letiteenindus (*quick service*, kohvik, kiirtoit) |
+|---|---|---|
+| Järjekord | tellimus → **saada kööki** → (lisatellimused) → arve → maksmine | tellimus → **maksmine** → automaatselt kööki **tellimuse numbriga** |
+| Arve | jääb avatuks kogu külastuse ajaks, laua küljes | kestab mõne sekundi, lauda pole |
+| Köök | saab pileti kohe, kui ettekandja vajutab „Saada“ / „Fire“ | saab pileti siis, kui makse on kinnitatud |
+| Klient ootab | lauas | leti juures, numbri järgi (ekraan või hüüd) |
+
+**Miks:** lauas saab klient süüa enne maksmist. Letis pole kliendil hiljem maksmise kohustust,
+seega makstakse kõigepealt. Toast ja Square lubavad mõlemat: valitakse, kas tellimus läheb kööki
+„Saada“-nupust või makse järel. Pay-first on kiirtoidu vaikeseade.
+
+**AXAR nüüd (see PR):** lauavoog jääb „saada kööki enne maksmist“. Kui arvel on veel saatmata
+köögitooteid, saadab maksmise nupp need **enne makset ise ära**. Nii ei jää ükski toit tegemata, sest
+tasutud arvelt kööki enam saata ei saa. Letimüük saadab pärast makset köögipileti tellimuse
+numbriga. See on idempotentne müügi kohta: kordus ega taastamine ei tee teist piletit.
+
+## 2. Valmistuskoht (*prep station*, *routing*)
+
+Igal tootel on koht, kus seda valmistatakse: köök, baar, kohvimasin või grill. Valmis kaupa
+(pudelijook, raamat) ei valmistata kuskil. POS jagab tellimuse ridade kaupa õigetele
+ekraanidele/printeritele. Köök ei näe kohvi ja baar ei näe suppi. Ekspediitor (*expo*) näeb kogu
+tellimust ja annab selle välja, kui kõik osad on valmis.
+
+**AXAR nüüd:**
+- Tootel on väli `prep_station`: köök / baar / ei kuhugi. Omanik valib selle tootekaardil.
+- Pileti iga rida teab oma valmistuskohta.
+- Köögiekraanil on filter **Kõik / Köök / Baar**. „Kõik“ on ekspediitori või juhataja vaade.
+- Ridadel on sildid KÖÖK / BAAR ja letitellimused on märgitud „LETT · Tellimus #N“.
+- Taimer läheb kollaseks 8 minuti ja punaseks 15 minuti järel. Läved on praegu koodis, hiljem
+  peaksid need olema seadistatavad.
+- Valmis kaup („ei kuhugi“) piletile ei lähe ja seda ei lukustata kui „köögis“.
+
+## 3. Maksmine: mitu makseviisi ühel arvel (*split tender*)
+
+Kõik uuritud süsteemid eristavad kahte asja:
+
+1. **Makse jagamine** (*split payment / split tender*): üks arve, mitu makset. Näiteks 20 € sularahas
+   ja ülejäänu kaardiga. Kassapidaja sisestab esimese makseviisi summa, POS arvutab jäägi ja küsib
+   järgmise makseviisi. Arve sulgub ja tšekk tuleb siis, kui jääk on 0.
+2. **Arve jagamine** (*split check*): üks laud, mitu arvet. See käib istekohtade (*by seat*), toodete
+   (*by item*, toode tõstetakse teisele arvele) või võrdsete osade (*evenly*, nt 3 inimest) järgi. Iga
+   osa makstakse eraldi.
+
+Levinud nupud ja käitumine:
+- Makseekraanil on **suured makseviisi nupud**: Sularaha, Kaart, (Kinkekaart, Ülekanne).
+- **Kaart = üks puudutus**: summa läheb terminali, kassa ootab vastust. Keeldumine jätab jäägi
+  alles.
+- **Kiirsularaha nupud** pakuvad täpset summat ja järgmisi „ümmargusi“ rahatähti, mille klient
+  tõenäoliselt annab (5 / 10 / 20 / 50 € üle jäägi). Tagastusraha on suurelt näha.
+- **Jääk on alati kõige suurem number** ekraanil.
+- **Võrdne jagamine** („Jaga 2 / 3 / 4“) pakub ühe osa summa.
+- Osaliselt makstud arve ridu enam ei muudeta. Muutmiseks tuleb makse tühistada, mis on juhataja
+  õigus.
+
+**AXAR nüüd (see PR):**
+- Ostukorvi all on kaks suurt nuppu, **Sularaha** ja **Kaart**. Nende all on **„Jaga arve · osa
+  sularahas, osa kaardiga“**.
+- Makseekraani ülaosas on suurelt „JÄÄK TASUDA“. Makseviisid on ikoonidega nupud.
+- Saab valida „Kogu jääk“, „Jaga 2/3/4“ või sisestada summa käsitsi.
+- Sularaha all on kiirnupud (Täpne, 10, 20, 50 €) ja suur „Tagasi anda“.
+- Kinnitusnupp ütleb, mis juhtub: „Võta sularaha 5,00 € · jääk jääb“, „Saada terminali 8,60 €“.
+- Pärast osamakset valib ekraan ülejäänule teise makseviisi ise (sularaha järel kaart ja vastupidi).
+  Sõnum ütleb: „Sularaha 5,00 € registreeritud. Jääk 8,60 €“.
+- Kaardi DEMO-vastus (kinnitatud / keeldus / side katkes) on väike rida, mis on mõeldud vaid
+  testimiseks.
+
+Mis jäi samaks, sest see töötas ja on testitud: server arvutab kõik summad; iga makse on
+Idempotency-Key ja kassapäevikuga kaitstud; kaotatud vastus taastatakse; teadmata
+kaardimakse kontrollitakse terminalist („Küsi terminalist“).
+
+## 4. Mida päris süsteemid teevad, aga AXAR veel mitte (järgmised lõigud)
+
+Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed testid.
+
+| # | Võimekus | Miks oluline | Kuidas tehakse (tavapraktika) |
+|---|---|---|---|
+| 1 | **Modifikaatorid ja märkused** (variandid tehtud, vt 4.10; märkus 07.12) („ilma sibulata“, „kaerapiim +0,50“, küpsusaste) | ilma nendeta helistab ettekandja kööki või kirjutab paberile | toote juures on modifikaatorite grupid. Kohustuslikud (*forced*: vali 1) avanevad kohe toote lisamisel, valikulised (*optional*) on nupu taga. Hind võib muutuda. Rida läheb piletile koos modifikaatoritega |
+| 2 | **Käigud: hoia / saada** (*course, hold & fire*) (tehtud 08.12, vt 4.11) | eelroog ja pearoog ei tohi tulla korraga | real on käigu number. „Saada“ saadab 1. käigu, teised jäävad ootele („HOIA“). Ettekandja vajutab „Fire käik 2“ |
+| 3 | **Istekohad ja arve jagamine toodete järgi** (jagamine teise lauda tehtud, vt 4.6) | seltskond maksab „igaüks oma“ | rida saab istekoha numbri. „Jaga arve“ teeb istekohtade kaupa eraldi arved või lohistab tooteid arvete vahel |
+| 4 | **Tühistus vs kompensatsioon põhjusega** (tühistus tehtud, vt 4.1) (*void* enne kööki, *comp* pärast) | kao- ja pettusekontroll | void saadetud real nõuab juhataja PIN-i ja põhjust, köök saab „TÜHISTATUD“ pileti. Comp jätab rea alles 0-hinnaga ja läheb aruandesse eraldi |
+| 5 | **Laua üleviimine / arvete ühendamine** (tehtud, vt 4.3) | laudu vahetatakse pidevalt | „Tõsta“ viib kogu arve või read teise lauda, „Ühenda“ liidab kaks arvet |
+| 6 | **Köögiekraani tagasikutsumine ja olekud** (tehtud: tagasikutsumine 4.7, „töös“ ja taimer 4.9) | köök vajutab kogemata „valmis“ | olekud: uus → töös → valmis → välja antud. „Kutsu tagasi“ (*recall*) toob viimased valmis piletid tagasi. Taimeri läved seadistatakse |
+| 7 | **Saalikaart** | ettekandja näeb, kus mis toimub | lauad joonistatakse nagu saalis, värviga (vaba / tellinud / söövad / ootab arvet) ja ajaga |
+| 8 | **Allahindlused** (protsent / summa, real / arvel) (lauas tehtud, vt 4.2) | sooduskampaaniad, töötajahind | eelseadistatud allahindlused ja õigused, suurem allahindlus nõuab juhatajat |
+| 9 | **Jootraha** | Eestis väiksem, aga kaardiga sage | terminal küsib jootraha, see läheb eraldi kontole ja vahetuse aruandesse |
+| 10 | **Tellimuse number kliendiekraanile** (tehtud, vt 4.8) | letis on number kõige olulisem | „valmis“ olekus number kuvatakse ootajate ekraanil |
+
+### 4.1 Tühistus pärast kööki saatmist (07.12, PR pos-void)
+
+- Laua arvel on köögis olevat toodet enam „−“ nupuga vähendada ei saa. Real on nupp **„⊘ Tühista“**.
+- Tühistamise aken küsib koguse (kuni köögile saadetud kogus) ja põhjuse: *Klient loobus*, *Köök tegi
+  vea*, *Vale toode* või *Muu põhjus*. „Muu“ puhul tuleb põhjus kirja panna.
+- Kui tühistab ettekandja või kassapidaja, kinnitab selle **teine juht oma PIN-iga**. Kinnitus kehtib
+  just sellele tootele, kogusele ja põhjusele ning ainult üks kord. Juht ise tühistab ilma teise
+  inimeseta.
+- Köögiekraanile tuleb punane **TÜHISTUS** kaart läbi kriipsutatud ridadega („Selge, ei tee“).
+- Iga tühistus salvestub tabelisse `order_voids`: kes, kes kinnitas, põhjus ja aeg. Kirjeid muuta ega
+  kustutada ei saa. Kontroll R11 nõuab, et iga tühistuspilet vastaks tühistuskirjele ja köögi
+  netokogus võrduks saadetud kogusega.
+- **Veel tegemata:** kompensatsioon (*comp*), kus rida jääb arvele 0-hinnaga, ja tühistuste aruanne
+  päeva lõpus.
+
+### 4.2 Soodustused (07.12, PR pos-discounts)
+
+- Laua arve igal real on nupp **„% Soodustus“**. Valid protsendi (5 / 10 / 15 / 20 / 25 / 50 % või
+  **Tasuta 100 %**) ja põhjuse: *Töötaja*, *Püsiklient*, *Heastamine*, *Kampaania* või *Muu põhjus*.
+  „Muu“ puhul tuleb põhjus kirja panna.
+- Soodustuse piiri seab omanik kontoris (Seaded → Soodustused, vaikimisi 10 %). Kuni selle piirini
+  annab ettekandja soodustuse ise. Suurema kinnitab **teine juht oma PIN-iga** ja kinnitus kehtib
+  just sellele reale, protsendile ja põhjusele. Piir 0 tähendab, et kinnitust küsitakse alati.
+- „Tasuta (100 %)“ on sama, mis kompensatsioon: toode jääb arvele, aga hind on 0.
+- Soodustus näidatakse ostukorvis („Soodustus −20 % · töötaja“) ja tšekil rea all eraldi reana.
+  Summad arvutab alati server: rida = hind × kogus − soodustus (ümardatud sendini).
+- Soodustusega rea tagastamisel makstakse tagasi täpselt see, mis maksti, mitte täishinda.
+  Kontroll R2 nõuab, et iga müügirea summa võrduks hind × kogus − soodustus.
+- **Veel tegemata:** soodustus kiirmüügis (letis), soodustus kogu arvele ja soodustuste aruanne
+  päeva lõpus.
+
+### 4.3 Laua tõstmine ja arvete ühendamine (07.12, PR pos-table-transfer)
+
+- Laua arve all on nupp **„⇄ Tõsta teise lauda / ühenda arved“**. See avab sama koha laudade valiku.
+- **Vaba laud:** kogu arve liigub sinna koos köögiinfoga, ka osaliselt tasutud arve. Kui laual on
+  ainult tühi arve (keegi puudutas lauda, ridu pole), suletakse see ja laud loetakse vabaks.
+- **Laud, kus on arve:** selle laua read liidetakse sihtlaua arvele ja tasutakse ühe arvena. Sama
+  toode liidetakse üheks reaks (kogused ja köögile saadetud kogused liituvad). Kui samal tootel on
+  arvetel erinev märkus, soodustus või hind, keeldub server ühendamast ja ettekandja ühtlustab need
+  enne. Osaliselt tasutud arvet ei ühendata, sest selle raha kuulub ühele arvele.
+- Ühendatud arve võlg on alati täpselt kahe arve summa. Soodustus ümardatakse rea kaupa: 2 × 1,99 €
+  50 % soodustusega on eraldi 1,98 €, ühe reana 1,99 €. Sellist ühendamist server ei tee (AION #126) ja
+  kassa soovitab arved eraldi tasuda. Käibemaks arvutatakse lõpliku rea pealt, täpselt nagu sama
+  koguse otse sisestamisel.
+- Raha ei liigu. Köögipiletid ja tühistused jäävad algse arve juurde ajalukku. Ühendatud arve saab
+  oleku `merged` ja viite sihtarvele (`merged_into`). Kontroll R11 arvestab nende pileteid arve all,
+  kus read nüüd on. R11 annab vea, kui ühendatud arvel on veel ridu.
+- Mõlemad toimingud kasutavad arve versiooni. Kui arvet muudeti vahepeal teises seadmes, ei muutu
+  midagi ja kassa palub uuesti proovida.
+- **Veel tegemata:** üksikute toodete tõstmine teisele arvele (jagamine toodete kaupa).
+
+### 4.4 Letimakse → köök on üks tehing (07.12, #68 P0, PR pos-counter-kitchen-atomic)
+
+- Kiirmüügis (letis) tekib köögi- või baaripilet **serveris samas tehingus kui müük**. Kui makse on
+  kinnitatud, on pilet ja tellimuse number juba olemas. Kui kassa brauser suletakse kohe pärast
+  makset, ei kao tellimus köögist.
+- **Pileti saavad ainult märkega tooted.** Kontoris tootekaardil on valik „Valmistuskoht“: köök,
+  baar või puudub. Märkega „puudub“ toode (pudelivesi, raamat) piletile ei lähe. Kui müügis pole
+  ühtegi märkega toodet, piletit ei tehta.
+- Pileti ridadel on koguse kõrval ka rea märkused (näiteks „kaasa“, „ilma sibulata“).
+- Iga müügi kohta on täpselt üks pilet. Makse kordus sama võtmega ega kassa päring pärast makset
+  teist piletit ei tee. Kassa küsib pärast makset pileti numbri (`POST /sales/{id}/kitchen`) ja
+  server tagastab olemasoleva.
+- Lauaarve maksmine uut piletit ei tee, sest selle tooted läksid kööki avatud arvelt.
+- **Ei ole veel kaetud:** võrguühenduseta tehtud ja hiljem sünkroniseeritud müük ei tee hilinenud
+  piletit. Köök ei ole võrguühenduseta ajal piletit näinud ja hilinenud pilet võiks põhjustada
+  topelttegemise. See otsus on omaniku teha.
+
+### 4.5 Kontorist hallatavad köögid, printerid ja marsruudid (08.12, PR pos-kitchen-routing)
+
+- Kontoris on vahekaart **„Köögid“**. Seal lisab juhataja iga müügikoha köögid ja baarid (nt
+  Grill, Jäätis, Baar) koos printeri nimega. Köögi saab ümber nimetada ja välja lülitada.
+- Sama vahekaardi tabel ütleb **millisest kassast millisesse kööki** lähevad köögitooted ja
+  baaritooted. Rida „Vaikimisi“ kehtib lauaarvetele ja kassadele, millel oma rida pole.
+- Klient saab ikka **ühe tellimuse numbri**. Tellimuse read jagunevad köökide vahel: iga köögi-
+  ekraan valib, mis köök ta on, ning näeb ja märgib valmis ainult oma read. Baar ei saa grilli
+  rida valmis märkida; tellimus on valmis alles siis, kui kõik read on valmis.
+- Kui reale marsruuti pole (köök lülitati välja või marsruuti pole määratud), näevad seda rida
+  **kõik selle koha köögiekraanid**. Midagi ei kao.
+- Teise müügikoha köögiekraan teise koha piletit ei näe. Marsruutide muutmine mõjutab ainult
+  uusi tellimusi; juba tehtud piletid jäävad sinna, kuhu nad läksid. Tühistus läheb samasse
+  kööki, kuhu algne rida läks (ka ühendatud arvelt tulnud rida).
+- Muudatused teeb ainult kontor (juhataja), kassa ei saa marsruute muuta. Iga muudatus on
+  tegevuste logis.
+- **Ei ole veel kaetud:** füüsiline printimine. Printeri nimi on köögi juures kirjas ja näha
+  piletiridadel ning köögiekraanil; printeri riistvara ja ühendusviis on omaniku otsus.
+
+### 4.6 Arve jagamine toodete järgi (08.12, PR pos-split-bill)
+
+- Laua nupp **„Tõsta / ühenda“** avab dialoogi, kus on kaks valikut: **„Kogu arve“** (nagu
+  varem) ja **„Valitud tooted“**. Teise valikuga valib ettekandja + / − nuppudega, mitu tükki
+  millestki teise lauda läheb (näiteks külaline, kes maksab eraldi), ja seejärel laua.
+- Vabas lauas tekib nende toodetega uus arve. Kui laual on avatud arve, lisatakse tooted sinna
+  samade reeglitega nagu ühendamisel: kui samal tootel on erinev märkus, soodustus või hind,
+  siis keeldutakse.
+- **Köögiinfo liigub kaasa.** Kõigepealt liiguvad tükid, mis on juba köögis. Piletid jäävad
+  sinna, kus need prinditi, ja iga tõstmine salvestatakse muutumatu kirjena (`order_line_moves`:
+  kes, millal, mida ja kui palju sellest oli köögis). Kontroll R11 arvestab selle kirjega ja
+  hilisem tühistus läheb samasse kööki.
+- **Raha ei liigu.** Osaliselt tasutud arvet ei jagata ja sellele ei lisata midagi. Kaks arvet
+  kokku võlgnevad täpselt sama palju kui enne. Kui soodustuse ümardus muudaks summat (näiteks
+  2 × 50 %), siis keeldutakse: tõsta kogu rida või maksa koos.
+- Kõikide toodete valimine keelatakse: selleks on „Kogu arve“.
+
+### 4.7 Köögiekraani tagasikutsumine (08.12, PR pos-kds-recall)
+
+- Valmis pileti all on nupp **„Kutsu tagasi“**. Kui kokk vajutas „valmis“ kogemata, tuleb
+  pilet ekraanile tagasi ja selle read on jälle avatud.
+- Kui köögiekraanil on valitud köök, avab see ainult **oma** read. Baar ei saa grilli juba
+  valmis märgitud toitu tagasi avada.
+- Valmis pileti tagasikutsumine teeb sündmuse `kitchen.ticket.recalled` (leping
+  `kitchen.ticket.recalled.v1`). Kui pilet uuesti valmis märgitakse, tuleb uus `ready`-sündmus
+  suurema versiooniga. Pileti sündmuste versioonid on järjest: 1 loodud, 2 valmis, 3 tagasi,
+  4 valmis.
+- Lõpetamata pileti tagasikutsumine ei muuda midagi (kordus on ohutu). Teise ettevõtte piletit
+  ei leita (404).
+- **Ei ole veel tehtud:** vahepealne olek „töös“ ja „välja antud“ ning taimeri piiride
+  seadistamine kontoris.
+
+### 4.8 Väljastusekraan ja „Välja antud“ (08.12, PR pos-pickup-display)
+
+- Kassas on uus vaade **„Väljastus“**. See on kliendiekraan leti juurde (eraldi tahvel või
+  ekraan). Seal on kaks tulpa: **„Valmistamisel“** ja **„Valmis – tule järele“**. Ekraanil on
+  ainult **suured tellimuse numbrid**, mitte nimed ega tooted.
+- Ekraanil on ainult selle koha letitellimused viimase 4 tunni jooksul. Lauatellimusi ja teise
+  ettevõtte tellimusi seal pole. Ekraan uueneb reaalajas, ühenduse katkemisel küsitluse kaudu.
+- Köögiekraanil on valmis letitellimusel nupp **„Välja antud“**. Kui klient on tellimuse kätte
+  saanud, kaob number väljastusekraanilt. Köögiekraanil jääb see ajalukku märkega
+  „VÄLJA ANTUD“.
+- „Välja antud“ on lubatud ainult valmis tellimusel (muidu `409 ticket_not_ready`) ja kordus
+  ei muuda midagi. Välja antud tellimust tagasi ei kutsuta (`409 ticket_served`). Sündmus on
+  `kitchen.ticket.served` (leping v1).
+
+### 4.9 Olek „töös“ ja kontorist seatav taimer (08.12, PR pos-kds-in-progress)
+
+- Köögiekraanil on uuel piletil nupp **„Alusta“**. Kokk vajutab seda, kui võtab pileti ette.
+  Pilet saab sinise ääre ja märke **„TÖÖS“**. Olekud on nüüd: uus → töös → valmis → välja antud.
+- Mitme köögiga kohas alustab iga köök ainult oma ridu. Kui baar alustab jooki, jääb grilli
+  ekraanil sama tellimus olekusse „uus“. Tellimuse koondolek (`ticket_status`) on „töös“, kui
+  mõni köök on alustanud. Sündmus `kitchen.ticket.started` (leping v1) tuleb pileti kohta
+  ainult üks kord.
+- Valmis, välja antud ja tühistuspiletit alustada ei saa (`409 ticket_done`). Korduv vajutus
+  ei muuda midagi. Väljastusekraanil on alustatud letitellimus endiselt „Valmistamisel“.
+- „Kutsu tagasi“ viib pileti tagasi olekusse **„uus“** (nagu varem, leping
+  `kitchen.ticket.recalled` ei muutunud). Kokk vajutab siis uuesti „Alusta“.
+- **Taimer:** kontoris on vahekaardil „Köögid“ iga koha juures **„Köögiekraani taimer“**:
+  „Kollane pärast (min)“ ja „Punane pärast (min)“. Vaikimisi on 8 ja 15 minutit, nagu varem.
+  Kollane peab olema väiksem kui punane, lubatud vahemik on 1–240 minutit (muidu `422`).
+  Muudatus läheb auditisse (`kitchen_timers.changed`). Taimerit seab ainult kontor, mitte
+  kassa ega köögiseade (`403`). Iga köögiekraan loeb oma koha taimerit (`GET /api/v1/kitchen/timers`).
+- Migratsioon 0025 lisab väljad `kitchen_ticket_lines.started_at` ja
+  `locations.kds_warn_min/kds_late_min`. PostgreSQL-is saab rakenduse roll muuta piletireal
+  ainult veerge `ready_at` ja `started_at`.
+
+### 4.10 Variandid – kohustuslik valik (08.12, PR pos-product-variants)
+
+Omaniku otsus: modifikaatorid tehakse kujul **„variandid + lisandid“**. Arve rea, köögipileti,
+tšeki ja kontrollide (R11, R14) loogika jääb samaks: üks rida ühe toote kohta.
+
+- **Kontor → Tooted → tootekaart → „Variandid“:** lisa nimi (nt „kaerapiim“) ja hind. Variant
+  on eraldi toode nimega „Latte · kaerapiim“ ja tootenumbriga `KOHV-V1`. Käibemaksu, rühma ja
+  köögi võtab see põhitootelt. **Hind on ettepanek ja hakkab kehtima alles siis, kui teine
+  inimene selle kinnitab** (neli silma, nagu kõigil hindadel). Variandil võib olla oma
+  vöötkood ja oma hind igas hinnakirjas.
+- **Kassa:** kui põhitootel on vähemalt üks variant, mille hind selles kohas on kinnitatud,
+  näitab nupp hinda „alates 4,50 €“ ja avab akna **„milline?“**. Variandid ise eraldi nuppudena
+  ei ole. Kokk näeb piletil „Latte · kaerapiim“.
+- **Server:** kui variant on olemas, keeldub server põhitoote lisamisest (`422 variant_required`),
+  nii letimüügis kui ka lauaarvel. Arve, millel põhitoode juba oli, jääb makstavaks. Kinnitamata
+  hinnaga variant ei muuda midagi: kuni hinna kinnitamiseni müüakse põhitoodet nagu varem.
+- Keelatud on: sama nimega teine variant (`409`), tühi või üle 60 märgi pikk nimi (`422`),
+  variandi variant (`422`) ja juba kasutusel olev tootenumber (`409`). Kassaseade varianti
+  lisada ei saa (`wrong_realm`).
+- **Lisandid** (nt „+ espresso 0,60“) on tavalised tooted eraldi real. Märkus („ilma sibulata“)
+  töötab nagu varem.
+- **Selle etapi piirangud ja käitumine:**
+  - ainult üks valikutase, kombinatsioone (suurus × piim) pole;
+  - põhitoote ümbernimetamine ei muuda variandi nime;
+  - kassa režiimis „Märgi otsas“ avab põhitoote nupp sama akna ja puudutus märgib selle
+    variandi otsas või jälle müüki.
+- Migratsioon 0026 lisab väljad `products.variant_of_id` ja `variant_label`.
+
+### 4.11 Käigud – hoia / saada (08.12, PR pos-courses)
+
+Ettekandja võtab kogu tellimuse korraga. Supp läheb kööki kohe, pearoog ootab, kuni ta selle
+välja kutsub.
+
+- **Kassa, lauaarve:** iga köögi- või baaritoote real on nupp **„▶ Kohe“**. Puudutus muudab
+  selle nupuks „⏸ Käik 2“, järgmine „⏸ Käik 3“ ja siis jälle „Kohe“. Ootel real on kirjas
+  „ootab käiku 2“.
+- **„Saada kööki“** saadab ainult kohe-tooted. Kui ootel on käik, ilmub nupp
+  **„Saada käik 2 (n) ↗“**, mis kutsub välja selle käigu ja saadab selle kööki. Pärast seda
+  lähevad selle käigu juurde lisatud tooted kohe. Käigu 3 väljakutsumine saadab kaasa ka
+  unustatud käigu 2.
+- **Köögiekraanil** on ootel käigu real silt **K2** / **K3**.
+- **Maksmine:** enne makset lähevad kööki ka ootel käigud, sest makstud arvet enam saata ei saa.
+- **Lukk:** kui rida on kööki saadetud, ei saa selle käiku muuta (`409 course_locked`). Ootel
+  rida võib vabalt tagasi „Kohe“ peale panna.
+- **Tühja käigu väljakutse** (`409 nothing_to_send`) ja vigane käik (`422`) ei muuda midagi:
+  versioon ei kasva ja piletit ei teki.
+- **Jagamine** viib rea koos käiguga uuele arvele, kus see jääb ootele. **Ühendamisel** jääb
+  arvele kahest kaugem väljakutsutud käik. Sama toode eri käikudes keelatakse ära (`409`).
+- **API:** `OrderLineIn.course` (1–4 või `null`), `POST /orders/{id}/kitchen {version, course}`
+  (2–4). Arve vastuses on väljad `fired_course` ja iga rea `course` ning `held`; köögipileti
+  real on `course`.
+- Migratsioon 0027 lisab väljad `orders.fired_course` (vaikimisi 1), `order_lines.course` ja
+  `kitchen_ticket_lines.course`. Uusi õigusi vaja ei ole.
+
+## 5. Nupustruktuur – põhimõtted, mida järgime
+
+1. **Üks peamine järgmine samm on alati kõige suurem nupp.** Ostukorvis on need Sularaha ja Kaart,
+   makseekraanil kinnitusnupp koos summa ja tegevusega.
+2. **Nupu tekst ütleb tulemuse, mitte tegevuse nime.** „Saada kööki ja baari (4)“, mitte „Saada“.
+   „Saada terminali 8,60 €“, mitte „Registreeri“.
+3. **Ohtlikud või harvad tegevused on teisejärgulised.** Ülekanne ja DEMO-terminali valik on
+   väiksemad.
+4. **Iga tegevus annab nähtava tulemuse.** Näiteks tšekil on „Tellimus #12 saadeti kööki“ ja
+   osamakse järel „registreeritud, jääk X“.
+5. **Ühe käega ja puutega:** nupud on vähemalt 48 px ning olulised summad ja jääk on loetavad ka
+   eemalt.
+
+## 6. Allikad
+
+- Toast: *Split payments and checks*; *Kitchen Display System: routing, expediting, fire times*;
+  *Order Ready/Fire courses*; *Void vs comp reasons*. Allikas: support.toasttab.com.
+- Square for Restaurants: *Split a check*, *Course firing*, *Kitchen Display: station routing*,
+  *Quick-service order numbers*. Allikas: squareup.com/help.
+- Lightspeed Restaurant (K-series): *Split bill by seat/item/evenly*, *Production centers (routing)*.
+  Allikas: k-series-support.lightspeedhq.com.
+- LS Central (Microsoft Dynamics 365 BC): *Hospitality – KDS, production sections, courses*.
+  Allikas: help.lscentral.lsretail.com.
+- NCR Aloha: *Split check, comp/void with manager approval, hold & fire*. Allikas: NCR Aloha
+  kasutajajuhendid.
+- TouchBistro, Lavu: *Floor plan, seat numbers, split by seat*. Allikas: tootjate abikeskused.
+
+Need allikad kirjeldavad üldlevinud funktsioone. Ühtegi tootjate disaini, nime ega koodi ei
+kopeeritud.

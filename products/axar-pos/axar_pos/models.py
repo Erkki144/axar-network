@@ -92,6 +92,9 @@ class Location(Base):
     name: Mapped[str] = mapped_column(String(200))
     # P1-1a: the outlet's price list. NULL = base prices only (catalog.price_for).
     price_list_id: Mapped[int | None] = mapped_column(ForeignKey("price_lists.id"), nullable=True)
+    # Owner 08.12: kitchen screen timer – yellow / red after this many minutes (office sets).
+    kds_warn_min: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
+    kds_late_min: Mapped[int] = mapped_column(Integer, default=15, server_default="15")
 
     __table_args__ = (UniqueConstraint("tenant_id", "code"),)
 
@@ -156,8 +159,34 @@ class Product(Base):
     hidden_at_till: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     description: Mapped[str | None] = mapped_column(String(500), nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # Where it is made (owner 07.12, "kööki infot ei saa saata"): kitchen | bar, or NULL = handed over
+    # at the counter (bottled water, a book) and never put on a kitchen ticket. Like a prep-station
+    # route in a real restaurant POS.
+    prep_station: Mapped[str | None] = mapped_column(String(16), nullable=True, default="kitchen",
+                                                     server_default="kitchen")
+
+    # Owner 08.12: a forced choice ("kaerapiim", "medium") is a variant – a product of its own
+    # linked to its base product. The till asks which one; the base is not sold while it has any.
+    variant_of_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True, index=True)
+    variant_label: Mapped[str | None] = mapped_column(String(60), nullable=True)
 
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
+
+
+class ProductAvailability(Base):
+    """A product marked sold out ("otsas") at one place. The row exists while
+    it is sold out; marking it available again deletes the row. No money."""
+
+    __tablename__ = "product_availability"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    sold_out_at: Mapped[datetime]
+    sold_out_by: Mapped[str] = mapped_column(String(64))
+
+    __table_args__ = (UniqueConstraint("tenant_id", "location_id", "product_id", name="uq_product_sold_out"),)
 
 
 class ProductGroup(Base):
@@ -195,6 +224,40 @@ class PriceList(Base):
     active: Mapped[bool] = mapped_column(default=True)
 
     __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_price_list_name"),)
+
+
+class AiProposal(Base):
+    """A typed action an AI agent proposes (ADR-0007, CORE P0). Never executed by
+    the AI: a person approves the exact payload hash, then the server runs the
+    ordinary domain command with that person as the actor.
+
+    pending -> executed | rejected | expired | failed. Payload, hash and agent
+    never change after insert; only the decision columns are written once."""
+
+    __tablename__ = "ai_proposals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    intent: Mapped[str] = mapped_column(String(40))
+    payload: Mapped[str] = mapped_column(Text)                 # canonical JSON
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    observed_hash: Mapped[str] = mapped_column(String(64))     # state the AI saw; stale if it moved
+    agent: Mapped[str] = mapped_column(String(64))              # "ai:<name>", never a staff id
+    idempotency_key: Mapped[str] = mapped_column(String(80))
+    rationale: Mapped[str | None] = mapped_column(String(500), nullable=True)   # data, never instructions
+    source_ref: Mapped[str | None] = mapped_column(String(100), nullable=True)  # e.g. model call id
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    result_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)   # id the domain command made
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "agent", "idempotency_key", name="uq_ai_proposal_key"),
+        Index("ix_ai_proposals_status", "tenant_id", "status", "created_at"),
+    )
 
 
 class PriceVersion(Base):
@@ -350,6 +413,12 @@ class SaleLine(Base):
     name: Mapped[str] = mapped_column(String(200))
     unit_price_cents: Mapped[int] = mapped_column(BigInteger)
     quantity: Mapped[int] = mapped_column(Integer)
+    # Kitchen note carried from the basket (counter sale → kitchen ticket); not printed on the receipt.
+    note: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    # Owner 07.12: gross = unit × qty − discount_cents; discount_cents = half-up(unit × qty × pct / 100).
+    discount_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    discount_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    discount_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     gross_cents: Mapped[int] = mapped_column(BigInteger)
     tax_category: Mapped[str] = mapped_column(String(32))
     vat_rate_bp: Mapped[int] = mapped_column(Integer)
@@ -451,6 +520,11 @@ class RefundLine(Base):
     vat_rate_bp: Mapped[int] = mapped_column(Integer)  # from the original line
     vat_cents: Mapped[int] = mapped_column(BigInteger)
     net_cents: Mapped[int] = mapped_column(BigInteger)
+    # #48 what happens to the returned goods: restock (sealed resale goods
+    # only, back into stock at the cost they left with) | waste (written off,
+    # reason required) | none (no physical stock movement, e.g. never served)
+    disposition: Mapped[str] = mapped_column(String(8), default="none", server_default="none")
+    waste_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     refund: Mapped[Refund] = relationship(back_populates="lines")
 
@@ -582,6 +656,11 @@ class DiningTable(Base):
     code: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(100))
     active: Mapped[bool] = mapped_column(default=True)
+    # "table": a real table in the room. "express": one hidden table per register
+    # that carries the express sale's card / split payment through the same,
+    # already tested bill flow (day simulation S1). Never shown as a table.
+    kind: Mapped[str] = mapped_column(String(16), default="table", server_default="table")
+    register_id: Mapped[int | None] = mapped_column(ForeignKey("registers.id"), nullable=True)
 
     __table_args__ = (UniqueConstraint("tenant_id", "code"),)
 
@@ -594,12 +673,16 @@ class Order(Base):
     location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
     table_id: Mapped[int] = mapped_column(ForeignKey("dining_tables.id"), index=True)
     # open | partially_paid | paid | invoiced (closed; remainder is a receivable) | voided
+    # | merged (owner 07.12: its lines went to ``merged_into``; its tickets/voids stay as history)
     status: Mapped[str] = mapped_column(String(16), default="open")
     version: Mapped[int] = mapped_column(Integer, default=1)
     opened_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
     sale_id: Mapped[str | None] = mapped_column(ForeignKey("sales.id"), nullable=True, unique=True)
+    merged_into: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True)
+    # Owner 08.12 (käigud): the highest course already called to the kitchen.
+    fired_course: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
     lines: Mapped[list["OrderLine"]] = relationship(
         back_populates="order", order_by="OrderLine.id", lazy="selectin"
@@ -623,6 +706,19 @@ class OrderLine(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
     quantity: Mapped[int] = mapped_column(Integer)
     sent_quantity: Mapped[int] = mapped_column(Integer, default=0)  # already sent to kitchen
+    # Open-price product only ("vaba summa"): the amount the cashier typed,
+    # checked against the POS limit by the server. NULL for priced products.
+    unit_price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Owner 07.12: a note for the kitchen ("ilma sibulata"). Locked once the line was sent.
+    note: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    # Owner 07.12 ("allahindlus"): percentage off this line with a reason; above the POS
+    # limit a different manager approved it (approvals table). 100 % = on the house.
+    discount_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    discount_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    discount_text: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    discount_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    discount_approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    course: Mapped[int | None] = mapped_column(Integer, nullable=True)   # 1–4; NULL = at once
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
@@ -635,10 +731,15 @@ class KitchenTicket(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
-    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
+    # A table ticket belongs to its open order; a counter ticket (express sale, paid first like a
+    # quick-service POS) belongs to its sale and has no order (owner 07.12).
+    order_id: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), index=True, nullable=True)
+    sale_id: Mapped[str | None] = mapped_column(ForeignKey("sales.id"), nullable=True, unique=True)
+    # table | counter | void (owner 07.12: "stop making this" – a sent item was cancelled)
+    kind: Mapped[str] = mapped_column(String(8), default="table", server_default="table")
     ticket_no: Mapped[int] = mapped_column(Integer)
     table_name: Mapped[str] = mapped_column(String(100))
-    status: Mapped[str] = mapped_column(String(16), default="new")  # new|ready
+    status: Mapped[str] = mapped_column(String(16), default="new")  # new|in_progress|ready|served
     idempotency_key: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime]
     ready_at: Mapped[datetime | None] = mapped_column(nullable=True)
@@ -660,6 +761,98 @@ class KitchenTicketLine(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
     name: Mapped[str] = mapped_column(String(200))
     quantity: Mapped[int] = mapped_column(Integer)
+    station: Mapped[str | None] = mapped_column(String(16), nullable=True)   # kitchen | bar
+    note: Mapped[str | None] = mapped_column(String(140), nullable=True)     # "ilma sibulata"
+    # Owner 08.12: the office decides which kitchen (and its printer) makes each line;
+    # NULL = not routed (every screen of the place shows it, as before).
+    kitchen_id: Mapped[int | None] = mapped_column(ForeignKey("kitchens.id"), nullable=True)
+    ready_at: Mapped[datetime | None] = mapped_column(nullable=True)   # this kitchen's part is done
+    started_at: Mapped[datetime | None] = mapped_column(nullable=True)  # "töös": the kitchen started it
+    course: Mapped[int | None] = mapped_column(Integer, nullable=True)      # "K2" on the kitchen screen
+
+
+class Kitchen(Base):
+    """A place where food or drinks are made (owner 08.12: "Grill", "Jäätis", "Baar"),
+    with the printer its tickets print on. Managed in the office, per location."""
+
+    __tablename__ = "kitchens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
+    name: Mapped[str] = mapped_column(String(60))
+    printer_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime]
+
+    __table_args__ = (UniqueConstraint("tenant_id", "location_id", "name", name="uq_kitchen_name"),)
+
+
+class KitchenRoute(Base):
+    """Which kitchen makes a station's items sold at a register (owner 08.12).
+
+    register_id NULL = the default of the location (table bills and tills without a
+    route of their own). kitchen_id is always set: "no route" is the absence of a row."""
+
+    __tablename__ = "kitchen_routes"
+    __table_args__ = (
+        Index("uq_kitchen_route_register", "tenant_id", "register_id", "station", unique=True,
+              sqlite_where=text("register_id IS NOT NULL"), postgresql_where=text("register_id IS NOT NULL")),
+        Index("uq_kitchen_route_default", "tenant_id", "location_id", "station", unique=True,
+              sqlite_where=text("register_id IS NULL"), postgresql_where=text("register_id IS NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
+    register_id: Mapped[int | None] = mapped_column(ForeignKey("registers.id"), nullable=True)
+    station: Mapped[str] = mapped_column(String(16))          # kitchen | bar
+    kitchen_id: Mapped[int] = mapped_column(ForeignKey("kitchens.id"))
+
+
+class OrderLineMove(Base):
+    """Items moved from one open bill to another (owner 08.12, "jaga arve toodete järgi").
+
+    Append-only. ``sent_quantity`` is how many of the moved units the kitchen already had:
+    their tickets stay where they were printed, so reconciliation (R11) and a later void
+    follow the units through this record. No money moves."""
+
+    __tablename__ = "order_line_moves"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    from_order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
+    to_order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    quantity: Mapped[int] = mapped_column(Integer)
+    sent_quantity: Mapped[int] = mapped_column(Integer)
+    moved_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+
+class OrderVoid(Base):
+    """A sent item taken off an open bill (owner 07.12, "tühistus").
+
+    Real POS practice: once the kitchen has an item, removing it is a void with a
+    reason, approved by a manager, and the kitchen gets a void ticket so it stops
+    making it. Append-only; the order line is reduced in the same transaction.
+    """
+
+    __tablename__ = "order_voids"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("kitchen_tickets.id"), unique=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    quantity: Mapped[int] = mapped_column(Integer)
+    reason_code: Mapped[str] = mapped_column(String(20))   # CUSTOMER_CHANGED | KITCHEN_ERROR | WRONG_ITEM | OTHER
+    reason_text: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    voided_by: Mapped[str] = mapped_column(String(64))
+    approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approval_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime]
 
 
 # ------------------------------------------------------------ payments (C3, #15)
@@ -1188,6 +1381,10 @@ class PosSettings(Base):
 
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
     offline_limit_hours: Mapped[int] = mapped_column(Integer, default=72)
+    # Highest amount a cashier may type for an open-price product ("vaba summa").
+    open_price_max_cents: Mapped[int] = mapped_column(BigInteger, default=20000, server_default="20000")
+    # Highest line discount (%) a waiter/cashier gives alone; above it a different manager approves.
+    discount_free_pct: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
     updated_at: Mapped[datetime]
     updated_by: Mapped[str] = mapped_column(String(64))
 
@@ -1207,9 +1404,33 @@ class EdgeSyncState(Base):
     offline_limit_hours: Mapped[int] = mapped_column(Integer)
 
 
+class DayClosure(Base):
+    """Z report: one place, one business day, closed once (append-only).
+
+    The figures are frozen as canonical JSON with its SHA-256; reconciliation
+    rule R15 recomputes them from the immutable sales, refunds and drawers.
+    """
+    __tablename__ = "day_closures"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"), index=True)
+    business_date: Mapped[date] = mapped_column(Date)
+    z_no: Mapped[int] = mapped_column(Integer)                 # per place: Z1, Z2, ...
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    report_json: Mapped[str] = mapped_column(Text)
+    report_hash: Mapped[str] = mapped_column(String(64))
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "location_id", "business_date", name="uq_day_closure_day"),
+        UniqueConstraint("tenant_id", "location_id", "z_no", name="uq_day_closure_no"),
+    )
+
+
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
-               BankTransaction, DeviceJournalEntry)
+               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove)
 
 
 class AppendOnlyViolation(RuntimeError):

@@ -1,0 +1,41 @@
+{
+ "id": "axar-one-till",
+ "name": "AXAR ONE kassa (/one/)",
+ "base_url": "http://127.0.0.1:8000",
+ "authorization": {"basis": "own", "granted_by": "AXAR (own system)", "environment": "local",
+                   "reference": "products/axar-pos demo seed; started by `python -m axar_scout self-scan`"},
+ "entry": ["/one/"],
+ "mode": "demo_writes",
+ "publish": {"screenshots": true, "aria": true},
+ "limits": {"max_states": 20, "max_depth": 2, "delay_ms": 0, "settle_ms": 300},
+ "notes": "Demo identity, simulated payments only. Flows run in order on one fresh server: the drawer opened in the first flow is used by the sale.",
+ "flows": [
+  {"id": "open-drawer", "title": "Kassasahtli avamine", "capability": "drawer.shift", "module": "finantsid",
+   "steps": [
+    {"do": "goto", "path": "/one/"},
+    {"do": "click", "selector": "#open-drawer"},
+    {"do": "fill", "selector": "#float-input", "value": "50,00"},
+    {"do": "click", "selector": "#confirm-open-drawer"},
+    {"do": "expect", "selector": "#drawer-status:has-text('avatud')"}
+   ]},
+  {"id": "cash-sale", "title": "Sularahamüük (kohv, 10 €, tagastusraha)", "capability": "sale.pay_cash", "module": "kassa",
+   "steps": [
+    {"do": "goto", "path": "/one/"},
+    {"do": "click", "selector": "#product-grid button[aria-label^='Lisa ostukorvi: Kohv,']"},
+    {"do": "expect", "selector": "#quote-state:has-text('Summad arvutas server.')"},
+    {"do": "click", "selector": "#pay-button"},
+    {"do": "click", "selector": "#tender-input"},
+    {"do": "click", "selector": ".quick-amounts button:has-text('10 €')"},
+    {"do": "click", "selector": "#confirm-payment"},
+    {"do": "expect", "selector": "#change-due:has-text('Tagasi 7,50 €')"},
+    {"do": "expect", "selector": "#receipt:has-text('SIMULEERITUD')"},
+    {"do": "screenshot", "name": "receipt"}
+   ]},
+  {"id": "kitchen-view", "title": "Köögivaade", "capability": "kitchen.display", "module": "kook",
+   "steps": [
+    {"do": "goto", "path": "/one/"},
+    {"do": "click", "role": "button", "name": "Köök"},
+    {"do": "screenshot", "name": "kitchen"}
+   ]}
+ ]
+}
