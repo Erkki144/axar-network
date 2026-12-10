@@ -17,6 +17,7 @@ import pytest
 SCOUT = Path(__file__).resolve().parents[2] / "axar-scout"
 sys.path.insert(0, str(SCOUT))
 
+from axar_scout import store  # noqa: E402
 from axar_scout.explore import explore, run_flows  # noqa: E402
 from axar_scout.target import load  # noqa: E402
 from conftest import Server  # noqa: E402
@@ -69,8 +70,13 @@ def test_measured_user_journeys_pass(browser, demo, tmp_path, name):
 
 
 @pytest.mark.parametrize("name", ["axar-one-till", "axar-one-office"])
-@pytest.mark.xfail(strict=True, reason="SCOUT finding 08.12: till views Köök/Vahetus and every office tab have no "
-                                       "heading (screen readers and the functionality map cannot name them)")
-def test_every_screen_has_a_heading(browser, demo, tmp_path, name):
+def test_scout_names_every_screen_from_the_existing_ui(browser, demo, tmp_path, name):
+    """SCOUT adapts to AXAR ONE, not the other way round (owner 08.12): every screen is identified by what the
+    UI already exposes (selected menu item / tab via aria-current or aria-selected) — no heading or button is
+    added for testing, and two different screens never get the same name."""
     _, m = scan(browser, demo, tmp_path, name)
-    assert [" > ".join(s["clicks"]) or s["entry"] for s in m["states"] if not s["headings"]] == []
+    names = [store.screen_title(s) for s in m["states"]]
+    assert all(names) and len(set(names)) == len(names), names
+    for s in m["states"]:
+        if s["clicks"]:
+            assert s["clicks"][-1] in store.screen_title(s), (s["clicks"], store.screen_title(s))

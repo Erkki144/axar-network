@@ -19,7 +19,7 @@
   - paragraph: "Iga kassasahtli avamine ja sulgemine: algsumma, sularahamüük, tagastused, sularaha sisse ja välja, oodatud ja loetud summa ning vahe."
   - button "Eelmine päev": ◀
   - text: Päev
-  - textbox "Päev": 2026-12-08
+  - textbox "Päev": 2026-12-09
   - button "Järgmine päev": ▶
   - text: Päeva sulgemine (Z)
   - strong: Kesklinna kohvik
