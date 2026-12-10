@@ -666,7 +666,13 @@ class DiningTable(Base):
     map_row: Mapped[int | None] = mapped_column(Integer, nullable=True)
     map_col: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    __table_args__ = (UniqueConstraint("tenant_id", "code"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "code"),
+        # One ACTIVE table per square of a place's floor map (migration 0028).
+        Index("uq_table_map_cell", "tenant_id", "location_id", "map_row", "map_col", unique=True,
+              sqlite_where=text("active AND map_row IS NOT NULL AND map_col IS NOT NULL"),
+              postgresql_where=text("active AND map_row IS NOT NULL AND map_col IS NOT NULL")),
+    )
 
 
 class Order(Base):

@@ -1238,13 +1238,16 @@ function renderTableGrid() {
   for (const tb of S.tables) {
     const o = tb.open_order;
     const count = o?.item_count || 0;
-    const state = o ? (o.status === 'partially_paid' ? 'paying' : o.state || 'open') : 'free';
+    // Kitchen and payment are separate signals: ready food shows also on a part-paid bill (AION 10.12).
+    const paid = Boolean(o && (o.partly_paid || o.status === 'partially_paid'));
+    const state = o ? (o.state === 'open' && paid ? 'paying' : o.state || 'open') : 'free';
     const b = el('button', `table-card state-${state}${tb.id === S.tableId ? ' selected' : ''}${count ? ' occupied' : ''}`); b.type = 'button';
     b.dataset.table = tb.code; b.dataset.state = state;
     if (tb.map_row && tb.map_col) { b.style.gridRow = String(tb.map_row); b.style.gridColumn = String(tb.map_col); }
     else if (placed.length) b.style.gridRow = String(rows + 1);   // not placed: a row below the map
     const mins = o?.opened_at ? Math.max(0, Math.floor((Date.now() - Date.parse(o.opened_at)) / 60000)) : null;
-    const word = { paying: 'Osaliselt tasutud', ready: 'Valmis – vii lauda', kitchen: 'Köögis', open: 'Arve avatud' }[state];
+    const word = [{ paying: 'Osaliselt tasutud', ready: 'Valmis – vii lauda', kitchen: 'Köögis', open: 'Arve avatud' }[state],
+      state === 'ready' && o.cooking ? 'köögis veel' : '', paid && state !== 'paying' ? 'Osaliselt tasutud' : ''].filter(Boolean).join(' · ');
     const head = el('strong', null, tb.name);
     b.append(head, el('small', null, o ? `${word} · ${count} tk${mins != null ? ` · ${mins} min` : ''}` : `Vaba${tb.seats ? ` · ${tb.seats} kohta` : ''}`));
     b.setAttribute('aria-label', `${tb.name}: ${o ? `${word}, ${count} toodet` : 'vaba'}${tb.seats ? `, ${tb.seats} kohta` : ''}`);

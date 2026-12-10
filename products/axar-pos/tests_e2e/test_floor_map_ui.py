@@ -20,7 +20,7 @@ def test_office_places_and_adds_tables(office):  # noqa: F811
     expect(p.locator("#office-body")).to_contain_text("Laud 01 tõstetud: rida 1, veerg 2")
     expect(p.locator('.floor-cell.table[data-row="1"][data-col="2"]')).to_contain_text("Laud 01")
     p.locator('.floor-cell.empty[data-row="2"][data-col="1"]').click()
-    p.locator(".table-new-code").fill("T5"); p.locator(".table-new-name").fill("Terrass 5"); p.locator(".table-new-seats").fill("6")
+    p.locator(".table-new-name").fill("Terrass 5"); p.locator(".table-new-seats").fill("6")     # code: the server's
     p.locator(".table-add").click()
     expect(p.locator('.floor-cell.table[data-row="2"][data-col="1"]')).to_contain_text("Terrass 5 · 6")
     p.locator('.floor-cell.table[data-row="1"][data-col="2"]').click()
@@ -28,7 +28,8 @@ def test_office_places_and_adds_tables(office):  # noqa: F811
     expect(p.locator(".floor-edit")).to_contain_text("Kohti on 1–50")       # refused before the server
     tables = {t["code"]: t for t in call(srv, "GET", "/api/v1/admin/tables")}
     assert (tables["L01"]["map_row"], tables["L01"]["map_col"], tables["L01"]["seats"]) == (1, 2, None)
-    assert (tables["T5"]["map_row"], tables["T5"]["seats"]) == (2, 6)
+    new = next(t for t in tables.values() if t["name"] == "Terrass 5")
+    assert (new["map_row"], new["seats"], new["code"]) == (2, 6, f"P{new['location_id']}-1")
 
 
 def test_the_till_shows_the_map_and_a_ready_table(phone, server):

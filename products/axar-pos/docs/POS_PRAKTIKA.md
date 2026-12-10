@@ -310,7 +310,8 @@ välja kutsub.
 
 - **Kontor → Lauad:** iga müügikoha saal on ruudustik, kuni 20 rida ja 12 veergu.
   - **Puuduta lauda ja siis tühja ruutu:** laud tõstetakse sinna.
-  - **Puuduta tühja ruutu:** sinna lisatakse uus laud (kood, nimi, kohtade arv).
+  - **Puuduta tühja ruutu:** sinna lisatakse uus laud (nimi ja kohtade arv). Koodi võib tühjaks
+    jätta, siis valib server selle ise (`P<koht>-<n>`).
   - **Valitud laual** saab muuta nime ja kohtade arvu (1–50), selle kaardilt eemaldada või
     välja lülitada.
   - Iga muudatus läheb tegevuste logisse (`table.created` / `table.changed`).
@@ -320,14 +321,27 @@ välja kutsub.
   - **Vaba · 4 kohta**;
   - **Arve avatud** – köögis pole midagi: tellitakse või juba süüakse;
   - **Köögis** (kollane) – kööki saadetud ja valmistamisel;
-  - **Valmis – vii lauda** (roheline) – köök märkis valmis, aga ei ole veel välja antud;
-  - **Osaliselt tasutud** (sinine).
+  - **Valmis – vii lauda** (roheline) – midagi on valmis ja ootab lauda viimist. Siia kuulub
+    ka segatellimus: baari jook on valmis, aga grill alles teeb toitu. Siis lisandub tekst
+    „köögis veel“;
+  - **Osaliselt tasutud** (sinine), kui köögis midagi pole. Köögi olekut see ei varja: kui toit
+    on valmis, on kaart roheline ja tekstis on lisaks „Osaliselt tasutud“ (AION-i ülevaatus 10.12).
 - **Server keelab:**
-  - kaks aktiivset lauda samal ruudul (`409`, vastuses on kirjas, kes seal on);
+  - kaks aktiivset lauda samal ruudul. Seda tagab andmebaas (osaline unikaalne indeks
+    `uq_table_map_cell`), seega ka kaks samaaegset päringut ei saa ruutu kahekordselt võtta.
+    Vastus on `409`, kus on kirjas, kes ruudul on;
   - sama koodiga teist lauda, tõstutundetult (`409`);
   - poolikut asukohta, kus on ainult rida või ainult veerg (`422`);
-  - vigast koodi, nime või kohtade arvu (`422`);
-  - **avatud arvega laua väljalülitamist** (`409 table_busy`).
+  - vigast koodi, nime või kohtade arvu (`422`). Ainult tühikutest koosnev nimi on samuti
+    vigane;
+  - **avatud arvega laua väljalülitamist** (`409 table_busy`). Väljalülitamine lukustab laua
+    rea (`FOR UPDATE`), arve avamine, tõstmine ja jagamine võtavad sellele lugemisluku
+    (`FOR SHARE`). Seega kas arve jõuab enne ja väljalülitamine keelatakse, või ootab kassa ja
+    leiab laua väljalülitatuna. Väljalülitatud laual ei ole kunagi avatud arvet.
+- **Kood ja nimi:**
+  - nimi („Laud 1“) on see, mida töötajad näevad, ja võib teises kohas korduda;
+  - kood on ettevõtte sisemine tunnus, mis on kogu ettevõttes unikaalne (viited, sünkroonimine)
+    ja mida ei muudeta.
 
   Välja lülitatud laud vabastab oma ruudu. Kui see laud uuesti sisse lülitada, aga ruut on
   vahepeal hõivatud, vastab server `409`. Kassaseade laudu muuta ei saa (`403`).

@@ -105,18 +105,19 @@ export function createTablesOffice({ call, el, stateBox, announce, button, field
 
   function addForm(p, at, body) {
     const wrap = el('div', 'floor-edit floor-add');
-    const code = el('input'); code.maxLength = 32; code.placeholder = 'nt T5'; code.className = 'table-new-code';
+    // The name is what staff see ("Laud 1", may repeat in another place); the code is optional.
+    const code = el('input'); code.maxLength = 32; code.placeholder = 'automaatne'; code.className = 'table-new-code';
     const name = el('input'); name.maxLength = 100; name.placeholder = 'nt Terrass 5'; name.className = 'table-new-name';
     const seats = num(null, 50, 'table-new-seats');
     const msg = el('div'); msg.setAttribute('role', 'status');
-    wrap.append(el('div', 'section-label', `Uus laud: rida ${at.r}, veerg ${at.c}`), field('Kood', code), field('Nimi', name), field('Kohti', seats),
+    wrap.append(el('div', 'section-label', `Uus laud: rida ${at.r}, veerg ${at.c}`), field('Nimi', name), field('Kohti', seats), field('Kood (valikuline)', code),
       button('Lisa laud', 'primary-btn table-add', null, async () => {
         const s = seatsOf(seats);
-        if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(code.value.trim())) { msg.replaceChildren(stateBox('error', 'Kood: tähed ja numbrid, ilma tühikuteta (nt T5).')); return; }
+        if (code.value.trim() && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(code.value.trim())) { msg.replaceChildren(stateBox('error', 'Kood: tähed ja numbrid, ilma tühikuteta (nt T5).')); return; }
         if (!name.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta laua nimi.')); return; }
         if (s !== null && (!Number.isInteger(s) || s < 1 || s > 50)) { msg.replaceChildren(stateBox('error', 'Kohti on 1–50 või jäta tühjaks.')); return; }
         try {
-          await call('/api/v1/admin/tables', { method: 'POST', body: { location_id: p.id, code: code.value.trim(), name: name.value.trim(), seats: s, map_row: at.r, map_col: at.c } });
+          await call('/api/v1/admin/tables', { method: 'POST', body: { location_id: p.id, code: code.value.trim() || null, name: name.value.trim(), seats: s, map_row: at.r, map_col: at.c } });
           st.add = null; await done(body, `${name.value.trim()} lisatud`);
         } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
       }),
