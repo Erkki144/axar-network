@@ -36,6 +36,7 @@ import argparse
 import json
 import multiprocessing as mp
 import os
+import re
 import signal
 import socket
 import statistics
@@ -227,11 +228,14 @@ def run_till(args, start_at: float) -> dict:
                 errors.append(f"refund {i} {rf.status_code} {rf.text[:200]}")
             else:
                 expected -= price
-    d = c.get(f"/api/v1/registers/{reg}/drawer").json()["drawer"]
-    r = call("close", "POST", f"/api/v1/drawer/{d['id']}/close", {"counted_cents": expected})
-    closed = r.json() if r.status_code == 200 else {}
-    if r.status_code != 200 or closed.get("variance_cents") != 0 or closed.get("expected_cents") != expected:
-        errors.append(f"close {r.status_code} expected {expected} got {r.text[:200]}")
+    d = c.get(f"/api/v1/registers/{reg}/drawer").json().get("drawer")
+    if d is None:                                   # the open itself failed (recorded above)
+        errors.append("close: no open drawer")
+    else:
+        r = call("close", "POST", f"/api/v1/drawer/{d['id']}/close", {"counted_cents": expected})
+        closed = r.json() if r.status_code == 200 else {}
+        if r.status_code != 200 or closed.get("variance_cents") != 0 or closed.get("expected_cents") != expected:
+            errors.append(f"close {r.status_code} expected {expected} got {r.text[:200]}")
     c.close()
     return {"reg": reg, "tenant": tenant, "lat": lat, "errors": errors, "expected": expected,
             "seconds": time.perf_counter() - t_start, "first_sale": first_sale}
@@ -351,7 +355,13 @@ def main(argv=None) -> int:
                 ops[kind] = {"n": len(xs), "p50_ms": round(pct(xs, 50)), "p95_ms": round(pct(xs, 95)),
                              "p99_ms": round(pct(xs, 99)), "max_ms": round(max(xs) * 1000)}
         all_lat = [x for r in results for k in r["lat"] for x in r["lat"][k]]
-        out = {"outlets": n.outlets, "tills": len(a_regs), "tenant_b_tills": 1, "uvicorn_workers": n.workers,
+        statuses: dict[str, int] = {}
+        for r in results:
+            for e in r["errors"]:
+                m = re.search(r"\b([1-5]\d\d)\b", e)
+                code = m.group(1) if m else e.split(":")[0]
+                statuses[code] = statuses.get(code, 0) + 1
+        out = {"failed_requests_by_status": statuses, "outlets": n.outlets, "tills": len(a_regs), "tenant_b_tills": 1, "uvicorn_workers": n.workers,
                "think_ms": n.think_ms, "client_procs": procs, "cpus": os.cpu_count(),
                "requests": len(all_lat), "wall_s": round(wall, 2), "req_per_s": round(len(all_lat) / wall, 1),
                "sales_per_s": round(sum(len(r["lat"]["sale"]) for r in results) / wall, 1),
