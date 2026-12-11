@@ -367,33 +367,71 @@ class TableSale(Conflict):
     code = "table_sale"
 
 
-def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime) -> KitchenTicket | None:
+class CounterTicketPlan:
+    """#60 load test (11.12): what a NEW counter sale's ticket needs that does not depend on
+    the sale row - the products' stations, the register and its kitchen routes - read
+    BEFORE the sale takes the tenant receipt counter. That counter's row lock is held until
+    commit and every till of the tenant queues on it, so inside that window only the
+    ticket rows themselves are written. Reading early changes nothing else: the same
+    rows are read in the same transaction, just before the drawer and counter locks."""
+
+    def __init__(self, s: Session, tenant_id: str, register_id: int, product_ids: list[int]):
+        self.tenant_id = tenant_id
+        self.stations: dict[int, str | None] = dict(s.execute(select(Product.id, Product.prep_station).where(
+            Product.tenant_id == tenant_id, Product.id.in_(product_ids))).all()) if product_ids else {}
+        self.register: Register | None = None
+        self.route: Router | None = None
+        if any(self.stations.values()):
+            self.register = s.scalar(select(Register).where(Register.tenant_id == tenant_id,
+                                                            Register.id == register_id))
+            if self.register is not None:
+                self.route = Router(s, tenant_id, self.register.location_id, self.register.id)
+                for station in {x for x in self.stations.values() if x}:
+                    self.route(station)                       # warm the cache now, not under the lock
+
+    def write(self, s: Session, sale: Sale, now: datetime) -> KitchenTicket | None:
+        """``before_commit`` of the new sale: add its ticket (no commit)."""
+        return counter_ticket_in_tx(s, self.tenant_id, sale.id, now, plan=self, sale=sale)
+
+
+def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime, *,
+                         plan: CounterTicketPlan | None = None, sale: Sale | None = None) -> KitchenTicket | None:
     """Add the kitchen / bar ticket of a counter sale to the CURRENT transaction (no commit).
 
     #68 P0: called just before the sale commits, so money and the ticket are one atomic
     write: a browser closed right after the payment can no longer leave a paid order that
     the kitchen never sees. Returns None when nothing on the sale is made at a station or
-    when the ticket already exists (key ``sale:<id>``)."""
+    when the ticket already exists (key ``sale:<id>``).
+
+    With ``plan`` (a sale created in this transaction) nothing is read here: the sale id is
+    new, so no ticket can exist yet (``uq_ticket_idempotency`` still guards it), and the
+    stations and routes were read before the receipt counter was taken."""
     key = f"sale:{sale_id}"
-    if s.scalar(select(KitchenTicket.id).where(KitchenTicket.tenant_id == tenant_id,
-                                               KitchenTicket.idempotency_key == key)) is not None:
-        return None
-    s.flush()
-    sale = s.scalar(select(Sale).where(Sale.id == sale_id, Sale.tenant_id == tenant_id))
-    lines = list(s.scalars(select(SaleLine).where(SaleLine.sale_id == sale_id).order_by(SaleLine.line_no)))
-    stations = dict(s.execute(select(Product.id, Product.prep_station).where(
-        Product.tenant_id == tenant_id, Product.id.in_([ln.product_id for ln in lines]))).all())
-    made = [ln for ln in lines if stations.get(ln.product_id)]
-    if not made:
-        return None
+    if plan is not None and sale is not None and (plan.register is not None or not any(plan.stations.values())):
+        stations, route, reg = plan.stations, plan.route, plan.register
+        made = [ln for ln in sale.lines if stations.get(ln.product_id)]
+        if not made:
+            return None
+    else:
+        if s.scalar(select(KitchenTicket.id).where(KitchenTicket.tenant_id == tenant_id,
+                                                   KitchenTicket.idempotency_key == key)) is not None:
+            return None
+        s.flush()
+        sale = s.scalar(select(Sale).where(Sale.id == sale_id, Sale.tenant_id == tenant_id))
+        lines = list(s.scalars(select(SaleLine).where(SaleLine.sale_id == sale_id).order_by(SaleLine.line_no)))
+        stations = dict(s.execute(select(Product.id, Product.prep_station).where(
+            Product.tenant_id == tenant_id, Product.id.in_([ln.product_id for ln in lines]))).all())
+        made = [ln for ln in lines if stations.get(ln.product_id)]
+        if not made:
+            return None
+        reg = s.scalar(select(Register).where(Register.id == sale.register_id))
+        route = Router(s, tenant_id, reg.location_id, reg.id)
     no = services.next_number(s, tenant_id, "kitchen_ticket", KitchenTicket, KitchenTicket.ticket_no)
-    reg = s.scalar(select(Register).where(Register.id == sale.register_id))
     ticket = KitchenTicket(id=str(uuid.uuid4()), tenant_id=tenant_id, location_id=reg.location_id,
                            order_id=None, sale_id=sale_id, kind="counter", ticket_no=no,
                            table_name=f"Leti tellimus · {reg.name}", status="new", idempotency_key=key,
                            created_at=now)
     s.add(ticket)
-    route = Router(s, tenant_id, reg.location_id, reg.id)
     for ln in made:
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=ln.name,
                                 quantity=ln.quantity, station=stations[ln.product_id], note=ln.note,

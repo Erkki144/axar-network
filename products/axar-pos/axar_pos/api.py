@@ -1093,6 +1093,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         till_register(who, body.register_id)
         sess_now = settings.clock()
+        # read before the sale takes the tenant receipt counter (held until commit)
+        ticket_plan = orders.CounterTicketPlan(s, who.tenant_id, body.register_id,
+                                               [ln.product_id for ln in body.lines])
         sale, replayed = services.create_cash_sale(
             s,
             tenant_id=who.tenant_id,
@@ -1107,7 +1110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             actor_session_id=who.session_id,
             refuse_sold_out=True,
             # #68 P0: the counter ticket is written in the sale's own transaction
-            before_commit=lambda sess, sale: orders.counter_ticket_in_tx(sess, who.tenant_id, sale.id, sess_now),
+            before_commit=lambda sess, sale: ticket_plan.write(sess, sale, sess_now),
         )
         return JSONResponse(
             status_code=200 if replayed else 201,

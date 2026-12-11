@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from . import events
 from .config import Settings
@@ -779,6 +780,8 @@ def create_cash_sale(
     _sale_completed_event(s, sale, sale_lines, now, register.location_id)
     try:
         s.flush()  # assigns sale line ids; a concurrent same-key sale fails HERE (handled below)
+        # The lines are known: mark the collection loaded so before_commit hooks read it without SQL.
+        set_committed_value(sale, "lines", sorted(sale_lines, key=lambda ln: ln.line_no))
         journal.record(s, settings, tenant_id=tenant_id, register_id=register_id, entry_type="sale",
                        entity_id=sale_id, summary=journal.sale_summary(sale, sale_lines), now=now,
                        payload={"register_code": register.code, "cashier_id": cashier_id,
