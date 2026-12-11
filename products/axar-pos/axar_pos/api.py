@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import TimeoutError as SAPoolTimeout
 from sqlalchemy.orm import Session, object_session, sessionmaker
 
 import asyncio
@@ -716,11 +717,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise RuntimeError(f"unknown AXAR_POS_PROFILE {settings.profile!r}")
     if settings.profile == "pilot" and settings.pilot_problems():
         raise RuntimeError("refusing to start the pilot profile: " + "; ".join(settings.pilot_problems()))
-    admin_engine = make_engine(settings.admin_database_url or settings.database_url)
+    admin_engine = make_engine(settings.admin_database_url or settings.database_url, settings.db_pool_timeout_s)
     admin_factory: sessionmaker[Session] = init_db(admin_engine)
     if settings.seed_demo_data:
         seed_demo(admin_factory)
-    engine = make_engine(settings.database_url) if settings.admin_database_url else admin_engine
+    engine = make_engine(settings.database_url, settings.db_pool_timeout_s) if settings.admin_database_url \
+        else admin_engine
     factory = request_factory(engine)
 
     if settings.demo_identity and settings.secret_key:
@@ -788,6 +790,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=exc.status_code,
             content={"error": exc.code, "message": exc.message},
         )
+
+    @app.exception_handler(SAPoolTimeout)
+    async def _pool_busy(_req: Request, _exc: SAPoolTimeout):
+        """#60 load test: every connection is busy (overload). Nothing was written - the request
+        never got a connection - so the till may retry the SAME request (same Idempotency-Key):
+        a recorded sale replays, an unrecorded one is created once. 503 + Retry-After says so,
+        instead of an anonymous 500."""
+        return JSONResponse(status_code=503, headers={"Retry-After": "2"}, content={
+            "error": "server_busy",
+            "message": "Server on hetkel hõivatud. Proovi mõne sekundi pärast uuesti - sama makset kaks korda ei võeta."})
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):

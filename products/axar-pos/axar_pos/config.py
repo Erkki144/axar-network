@@ -47,6 +47,10 @@ class Settings:
     session_absolute_hours: int = 12
     admin_idle_minutes: int = 15
     admin_absolute_hours: int = 8
+    # How long a request waits for a free database connection (PostgreSQL pool)
+    # before the server answers 503 "server_busy". Below the till's 8 s request
+    # timeout, so the till gets a clear answer instead of giving up blind.
+    db_pool_timeout_s: float = 5.0
     # Realtime feed: DB poll interval per open stream and session re-check.
     stream_poll_s: float = 0.5
     stream_auth_recheck_s: float = 15.0
@@ -81,4 +85,5 @@ class Settings:
             inprocess_worker=os.environ.get("AXAR_POS_INPROCESS_WORKER") == "1",
             edge_device_id=os.environ.get("AXAR_POS_EDGE_DEVICE_ID") or None,
             till_idle_minutes=int(os.environ.get("AXAR_POS_TILL_IDLE_MINUTES", "15")),
+            db_pool_timeout_s=float(os.environ.get("AXAR_POS_DB_POOL_TIMEOUT", "5")),
         )
