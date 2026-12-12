@@ -2046,6 +2046,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return s.scalar(select(model.id).where(model.tenant_id == tenant_id,
                                                func.upper(model.code) == code.upper())) is not None
 
+    def warehouse_out(w) -> dict:
+        return {"id": w.id, "code": w.code, "name": w.name, "location_id": w.location_id, "is_default": w.is_default}
+
+    def _free_wh_code(s: Session, tenant_id: str, place_code: str) -> str:
+        base = f"{place_code[:26]}-LADU"
+        code, n = base, 1
+        while _code_taken(s, inventory.Warehouse, tenant_id, code):
+            n += 1
+            code = f"{base}{n}"
+        return code
+
     def _admin_location(s: Session, who, location_id: int) -> Location:
         loc = s.scalar(select(Location).where(Location.id == location_id, Location.tenant_id == who.tenant_id))
         if loc is None:
@@ -2061,9 +2072,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         locs = [x for x in s.scalars(select(Location).where(Location.tenant_id == who.tenant_id).order_by(Location.code))
                 if vis is None or x.id in vis]
         regs = s.scalars(select(Register).where(Register.tenant_id == who.tenant_id).order_by(Register.code)).all()
+        whs = s.scalars(select(inventory.Warehouse).where(inventory.Warehouse.tenant_id == who.tenant_id)
+                        .order_by(inventory.Warehouse.code)).all()
         return {"can_add_location": vis is None,
                 "locations": [{"id": x.id, "code": x.code, "name": x.name,
-                               "registers": [register_admin_out(r) for r in regs if r.location_id == x.id]}
+                               "registers": [register_admin_out(r) for r in regs if r.location_id == x.id],
+                               "warehouses": [warehouse_out(w) for w in whs if w.location_id == x.id]}
                               for x in locs]}
 
     @app.post("/api/v1/admin/locations", status_code=201)
@@ -2075,13 +2089,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         loc = Location(tenant_id=who.tenant_id, code=body.code, name=body.name.strip())
         s.add(loc)
         s.flush()
-        _place_audit(s, who, "location.created", {"location_id": loc.id, "code": loc.code, "name": loc.name})
+        # A place sells stock-tracked goods only from its default warehouse (inventory.consume_for_sale),
+        # so the place gets one in the same transaction - as the first-run setup does.
+        wh = inventory.Warehouse(tenant_id=who.tenant_id, location_id=loc.id, code=_free_wh_code(s, who.tenant_id, loc.code),
+                                 name=f"{loc.name} ladu"[:100], is_default=True)
+        s.add(wh)
+        s.flush()
+        _place_audit(s, who, "location.created", {"location_id": loc.id, "code": loc.code, "name": loc.name,
+                                                  "warehouse": wh.code})
         try:
             s.commit()
         except IntegrityError:
             s.rollback()
             raise services.Conflict(f"a place with code {body.code} already exists")
-        return {"id": loc.id, "code": loc.code, "name": loc.name, "registers": []}
+        return {"id": loc.id, "code": loc.code, "name": loc.name, "registers": [], "warehouses": [warehouse_out(wh)]}
 
     @app.put("/api/v1/admin/locations/{location_id}")
     def admin_location_update(location_id: int, body: LocationPatchIn, who: Who, s: Db):
@@ -2535,6 +2556,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/inventory/warehouses", status_code=201)
     def inv_wh(body: WarehouseIn, who: Stockkeeper, s: Db):
+        vis = who.visible_locations()
+        if vis is not None and body.location_id not in vis:
+            raise services.Forbidden("a warehouse can be added only at your own location")
         w = inventory.create_warehouse(s, who.tenant_id, location_id=body.location_id, code=body.code,
                                        name=body.name, is_default=body.is_default)
         return {"id": w.id, "code": w.code, "location_id": w.location_id, "is_default": w.is_default}
