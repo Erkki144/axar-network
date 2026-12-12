@@ -119,6 +119,9 @@
   "test_sold_out_open_price_ui.py": [
    "kassa"
   ],
+  "test_stock_transfer_ui.py": [
+   "ladu"
+  ],
   "test_table_transfer_ui.py": [
    "kassa",
    "kook"
