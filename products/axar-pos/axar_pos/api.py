@@ -366,6 +366,32 @@ class KitchenPatchIn(Strict):
     active: bool | None = None
 
 
+PlaceCode = Annotated[str, Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
+PlaceName = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f]*\S[^\x00-\x1f]*$")]
+
+
+class LocationIn(Strict):
+    """#27: a place (outlet) created from OFFICE. The code is permanent (reports, imports)."""
+    code: PlaceCode
+    name: PlaceName
+
+
+class LocationPatchIn(Strict):
+    name: PlaceName
+
+
+class RegisterIn(Strict):
+    """#27: a till of a place. The code is permanent; the receipt series is set separately."""
+    location_id: Id
+    code: PlaceCode
+    name: PlaceName
+
+
+class RegisterPatchIn(Strict):
+    name: PlaceName | None = None
+    active: bool | None = None
+
+
 Seats = Annotated[int, Field(strict=True, ge=1, le=50)]
 MapRow = Annotated[int, Field(strict=True, ge=1, le=20)]
 MapCol = Annotated[int, Field(strict=True, ge=1, le=12)]
@@ -1986,6 +2012,111 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                  "location": {"id": r.location.id, "code": r.location.code, "name": r.location.name}}
                 for r in services.list_registers(s, who.tenant_id)
                 if who.demo or "owner" in who.roles or None in who.location_ids or r.location_id in who.location_ids]
+
+    # ------------------------------------------- places and tills from OFFICE (#27)
+    # A new tenant is set up in the browser: places (outlets) and their tills. Codes are
+    # permanent; a till is switched off, never deleted (its receipts and journal stay).
+    # A NEW place affects the whole tenant, so only the owner or a tenant-wide manager
+    # adds one; a place's manager may rename it and add / rename / switch off its tills.
+
+    def register_admin_out(r: Register) -> dict:
+        return {"id": r.id, "code": r.code, "name": r.name, "active": r.active, "location_id": r.location_id,
+                "receipt_prefix": r.receipt_prefix}
+
+    def _place_audit(s: Session, who, event: str, detail: dict) -> None:
+        auth.audit(s, settings.clock(), event, "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                   device_id=who.device_id, session_id=who.session_id, detail=json.dumps(detail, ensure_ascii=False))
+
+    def _code_taken(s: Session, model, tenant_id: str, code: str) -> bool:
+        return s.scalar(select(model.id).where(model.tenant_id == tenant_id,
+                                               func.upper(model.code) == code.upper())) is not None
+
+    def _admin_location(s: Session, who, location_id: int) -> Location:
+        loc = s.scalar(select(Location).where(Location.id == location_id, Location.tenant_id == who.tenant_id))
+        if loc is None:
+            raise services.NotFound("location not found")
+        auth.require_admin(who, loc.id)
+        return loc
+
+    @app.get("/api/v1/admin/locations")
+    def admin_locations(who: Who, s: Db):
+        """Places with ALL their tills (switched-off ones too) for the office."""
+        vis = who.visible_locations()
+        auth.require_admin(who, None if vis is None else next(iter(vis), -1))
+        locs = [x for x in s.scalars(select(Location).where(Location.tenant_id == who.tenant_id).order_by(Location.code))
+                if vis is None or x.id in vis]
+        regs = s.scalars(select(Register).where(Register.tenant_id == who.tenant_id).order_by(Register.code)).all()
+        return {"can_add_location": vis is None,
+                "locations": [{"id": x.id, "code": x.code, "name": x.name,
+                               "registers": [register_admin_out(r) for r in regs if r.location_id == x.id]}
+                              for x in locs]}
+
+    @app.post("/api/v1/admin/locations", status_code=201)
+    def admin_location_create(body: LocationIn, who: Who, s: Db):
+        auth.require_admin(who, None)
+        tenant_wide(who)
+        if _code_taken(s, Location, who.tenant_id, body.code):
+            raise services.Conflict(f"a place with code {body.code} already exists")
+        loc = Location(tenant_id=who.tenant_id, code=body.code, name=body.name.strip())
+        s.add(loc)
+        s.flush()
+        _place_audit(s, who, "location.created", {"location_id": loc.id, "code": loc.code, "name": loc.name})
+        try:
+            s.commit()
+        except IntegrityError:
+            s.rollback()
+            raise services.Conflict(f"a place with code {body.code} already exists")
+        return {"id": loc.id, "code": loc.code, "name": loc.name, "registers": []}
+
+    @app.put("/api/v1/admin/locations/{location_id}")
+    def admin_location_update(location_id: int, body: LocationPatchIn, who: Who, s: Db):
+        loc = _admin_location(s, who, location_id)
+        before = loc.name
+        loc.name = body.name.strip()
+        _place_audit(s, who, "location.changed", {"location_id": loc.id, "before": before, "after": loc.name})
+        s.commit()
+        return {"id": loc.id, "code": loc.code, "name": loc.name}
+
+    @app.post("/api/v1/admin/registers", status_code=201)
+    def admin_register_create(body: RegisterIn, who: Who, s: Db):
+        loc = _admin_location(s, who, body.location_id)
+        if _code_taken(s, Register, who.tenant_id, body.code):
+            raise services.Conflict(f"a till with code {body.code} already exists")
+        reg = Register(tenant_id=who.tenant_id, location_id=loc.id, code=body.code, name=body.name.strip(),
+                       active=True)
+        s.add(reg)
+        s.flush()
+        _place_audit(s, who, "register.created", {"register_id": reg.id, "location_id": loc.id, "code": reg.code,
+                                                  "name": reg.name})
+        try:
+            s.commit()
+        except IntegrityError:
+            s.rollback()
+            raise services.Conflict(f"a till with code {body.code} already exists")
+        return register_admin_out(reg)
+
+    @app.put("/api/v1/admin/registers/{register_id}")
+    def admin_register_update(register_id: int, body: RegisterPatchIn, who: Who, s: Db):
+        reg = s.scalar(select(Register).where(Register.id == register_id, Register.tenant_id == who.tenant_id)
+                       .with_for_update(of=Register))
+        if reg is None:
+            raise services.NotFound("register not found")
+        auth.require_admin(who, reg.location_id)
+        before = register_admin_out(reg)
+        if body.name is not None:
+            reg.name = body.name.strip()
+        if body.active is False and reg.active:
+            # Money first: a till with cash in an open drawer cannot disappear from the floor.
+            if s.scalar(select(DrawerSession.id).where(DrawerSession.tenant_id == who.tenant_id,
+                                                       DrawerSession.register_id == reg.id,
+                                                       DrawerSession.status == "open")) is not None:
+                raise services.Conflict("close the drawer of this till before switching it off")
+        if body.active is not None:
+            reg.active = body.active
+        _place_audit(s, who, "register.changed", {"register_id": reg.id, "before": before,
+                                                  "after": register_admin_out(reg)})
+        s.commit()
+        return register_admin_out(reg)
 
     # ------------------------------------------- kitchens + routes (owner 08.12)
     # The office decides from which till which kitchen (and its printer) makes the items.

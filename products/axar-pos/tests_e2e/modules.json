@@ -99,6 +99,10 @@
    "finantsid",
    "offline"
   ],
+  "test_office_places_ui.py": [
+   "kontor",
+   "oigused"
+  ],
   "test_offline_banner.py": [
    "offline"
   ],

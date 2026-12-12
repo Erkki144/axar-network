@@ -16,7 +16,7 @@ server's own calculations.
 
 What does not exist yet is marked xfail(strict=True), so it shows up in every
 run and turns red the day it starts to work (the marker must then go):
-creating locations/registers from OFFICE (#27), stock transfers (#14), and
+stock transfers (#14), and
 invoice credit notes (#48; per-line refund restock / write-off exists).
 """
 
@@ -160,10 +160,12 @@ def test_golden_path_from_office_setup_to_reconciliation(path):
 # ------------------------------------------------------------ known gaps
 
 
-@pytest.mark.xfail(strict=True, reason="#27: OFFICE cannot create a location or a register yet (seed/DB only)")
 def test_office_creates_a_location_and_a_register(path):
+    """#27 first slice (was xfail): OFFICE adds a place and its till; full checks in test_office_places.py."""
     r = path["adm"].post("/api/v1/admin/registers", {"location_id": path["loc"], "code": "R9", "name": "Kassa 9"})
-    assert r.status_code == 201
+    assert r.status_code == 201, r.text
+    loc = path["adm"].post("/api/v1/admin/locations", {"code": "L9", "name": "Koht 9"})
+    assert loc.status_code == 201, loc.text
 
 
 @pytest.mark.xfail(strict=True, reason="#14: no stock transfer between warehouses yet")
