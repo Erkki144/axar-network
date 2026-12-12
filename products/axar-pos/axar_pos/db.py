@@ -20,12 +20,14 @@ EE_TAX_RATES = [
 ]
 
 
-def make_engine(url: str) -> Engine:
+def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
     kwargs: dict = {}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
         if url in ("sqlite://", "sqlite:///:memory:"):
             kwargs["poolclass"] = StaticPool
+    if pool_timeout is not None and "poolclass" not in kwargs:
+        kwargs["pool_timeout"] = pool_timeout     # QueuePool: wait for a free connection, then TimeoutError
     engine = create_engine(url, **kwargs)
 
     if url.startswith("sqlite"):
