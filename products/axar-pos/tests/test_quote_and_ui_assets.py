@@ -133,6 +133,9 @@ def test_ui_has_no_client_side_money_authority():
         # 08.12 kitchens + till->kitchen routes (office only; no money moves)
         "'/api/v1/admin/kitchens'", "`/api/v1/admin/kitchens/${k.id}`", "`/api/v1/admin/kitchens/${k.id}`",
         "'/api/v1/admin/kitchen-routes'", "'/api/v1/admin/kitchen-timers'",
+        # #27 places and tills from the office (no money moves; a till with an open drawer stays on)
+        "'/api/v1/admin/locations'", "`/api/v1/admin/locations/${p.id}`", "'/api/v1/admin/registers'",
+        "`/api/v1/admin/registers/${r.id}`", "`/api/v1/admin/registers/${r.id}`",
         # 09.12 tables + floor map (office only; no money moves)
         "'/api/v1/admin/tables'", "`/api/v1/admin/tables/${sel.id}`", "`/api/v1/admin/tables/${t.id}`",
     ]), paths
