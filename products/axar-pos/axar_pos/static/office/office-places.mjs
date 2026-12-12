@@ -30,7 +30,7 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
     try { await load(); } catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
     body.replaceChildren(el('div', 'section-label', 'Kohad ja kassad'),
       el('p', 'muted', 'Lisa müügikohad ja nende kassad. Kood on püsiv (aruanded, import); nime saab muuta. ' +
-        'Kassat ei kustutata, see lülitatakse välja – tšekid ja päevik jäävad alles. Uus kassa müüb, kui sellele on ' +
+        'Kassat ei kustutata, see lülitatakse välja – tšekid ja päevik jäävad alles. Uus koht saab kohe oma lao. Uus kassa müüb, kui sellele on ' +
         'seotud seade (Seadmed) ja töötajatele antud luba (Töötajad).'));
     if (st.flash) { body.append(stateBox('ok', st.flash)); st.flash = null; }
     if (st.canAdd) body.append(addPlaceForm(body));
@@ -59,7 +59,7 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
       if (!checked(c, n, msg)) return;
       try {
         await call('/api/v1/admin/locations', { method: 'POST', body: { code: c, name: n } });
-        st.flash = `Koht ${n} lisatud. Lisa sellele kassad.`; announce(`Koht ${n} lisatud`); await render(body);
+        st.flash = `Koht ${n} lisatud koos oma laoga. Lisa sellele kassad.`; announce(`Koht ${n} lisatud`); await render(body);
       } catch (e) { msg.replaceChildren(stateBox('error', why(e, 'koht'))); }
     }), msg);
     return wrap;
@@ -85,6 +85,10 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
         button('Muuda nime', 'secondary-btn place-edit', null, () => { st.edit = `l${p.id}`; render(body); }));
       box.append(top, msg);
     }
+    const wh = (p.warehouses || []).find((w) => w.is_default);
+    box.append(el('p', `muted place-warehouse${wh ? '' : ' warn'}`, wh
+      ? `Ladu: ${wh.name} (${wh.code}) – müük võtab kaubad siit.`
+      : 'Sellel kohal pole vaikeladu – laoarvestusega tooteid siin müüa ei saa. Lisa ladu (Ladu).'));
     const list = el('ul', 'recon-list register-list');
     for (const r of p.registers) list.append(registerRow(r, body));
     if (!p.registers.length) list.append(el('li', 'muted', 'Kassasid pole veel. Lisa esimene kassa.'));
