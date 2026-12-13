@@ -69,6 +69,16 @@ class Session:
         self.page.on("response", lambda r: r.status >= 400 and self.errors.append(
             f"http {r.status}: {r.request.method} {urlsplit(r.url).path}"))
         self.page.on("dialog", lambda d: d.dismiss())          # never accept a confirm() while exploring
+        # API calls in flight (fetch / XHR; an EventSource stream never ends and is not counted).
+        self.inflight: set = set()
+        busy = lambda r: r.resource_type in ("fetch", "xhr")   # noqa: E731
+        self.page.on("request", lambda r: busy(r) and self.inflight.add(r))
+        self.page.on("requestfinished", lambda r: self.inflight.discard(r))
+        self.page.on("requestfailed", lambda r: self.inflight.discard(r))
+        # A server-sent event stream read with fetch() (AXAR ONE live updates) answers once and then stays
+        # open: it counts as done when its answer starts.
+        self.page.on("response", lambda r: "event-stream" in (r.headers.get("content-type") or "")
+                     and self.inflight.discard(r.request))
         self.page.set_default_timeout(int(target.limit["step_timeout_ms"]))
         self.page.set_default_navigation_timeout(int(target.limit["step_timeout_ms"]) * 2)
 
@@ -92,6 +102,25 @@ class Session:
 
     def inventory(self) -> dict:
         return self.page.evaluate(JS, {"navSelectors": self.target.nav_selectors, "mark": None})
+
+    def stable_inventory(self, max_ms: int = 4000, step_ms: int = 200) -> dict:
+        """The inventory once the screen stopped changing: no API call in flight and two reads ``step_ms``
+        apart give the same signature. A screen that renders its content after an API answer (headings per
+        place) would otherwise be recorded half-loaded on a slow machine and again fully loaded on another
+        path - one screen counted twice (CI 13.12, office "browser-e2e")."""
+        waited = 0
+        while self.inflight and waited < max_ms:
+            self.page.wait_for_timeout(50)
+            waited += 50
+        inv = self.inventory()
+        while waited < max_ms:
+            self.page.wait_for_timeout(step_ms)
+            waited += step_ms
+            nxt = self.inventory()
+            if not self.inflight and signature(nxt) == signature(inv):
+                return nxt
+            inv = nxt
+        return inv
 
     def click_nav(self, name: str, occurrence: int) -> bool:
         if not self.page.evaluate(JS, {"navSelectors": self.target.nav_selectors,
@@ -234,7 +263,7 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
         if sess is None:
             continue
         try:
-            inv = sess.inventory()
+            inv = sess.stable_inventory()
             sig = signature(inv)
             if sig in states:
                 continue

@@ -128,14 +128,15 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       if (!name.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta nimi.')); return; }
       try {
         const everywhere = loc.value === 'all';
-        const { data: created } = await call('/api/v1/admin/staff', { method: 'POST', body: {
-          display_name: name.value.trim(), roles: [{ role: role.value, location_id: everywhere ? null : Number(loc.value) }] } });
         // #81 explicit grants: the new person may work on this location's tills (changeable under "Kassad").
         const regs = st.registers.filter((r) => (everywhere || r.location.id === Number(loc.value)) && r.active !== false)
           .map((r) => r.id);
-        await call(`/api/v1/admin/staff/${created.id}/registers`, { method: 'PUT', body: { register_ids: regs } });
-        const { data } = await call(`/api/v1/admin/staff/${created.id}/pin/generate`, { method: 'POST' });
-        st.shownPin = { name: created.display_name, pin: data.pin };
+        // Button audit 13.12: person, grants and a generated PIN in ONE server transaction -
+        // a failure leaves nobody half-created.
+        const { data: created } = await call('/api/v1/admin/staff', { method: 'POST', body: {
+          display_name: name.value.trim(), roles: [{ role: role.value, location_id: everywhere ? null : Number(loc.value) }],
+          register_ids: regs, generate_pin: true } });
+        st.shownPin = { name: created.display_name, pin: created.pin };
         announce(`Töötaja ${created.display_name} lisatud`);
         await render(body);
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
