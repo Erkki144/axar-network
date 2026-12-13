@@ -1,0 +1,113 @@
+"""Button audit G3 (13.12): bank-transfer invoices and the bank statement in the office.
+
+Found: a bill paid "Ülekandega" at the till becomes an invoice that is paid only when a bank line with its
+reference number arrives - but the invoices and the statement import existed only as an API. Nobody could
+see what was still owed, nor import a statement, nor see a payment that matched nothing. Now the office
+"Ülekanded" tab shows open and overdue invoices, imports a pasted statement (SANDBOX: no bank connection)
+and lists what each bank line did; everything is read back from the server after a reload.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import httpx
+from playwright.sync_api import expect
+
+from test_office_admin import MANAGER, office, open_office, registers  # noqa: F401 - office is a fixture
+
+SUSPECT = "Ülemakse – vaata üle"
+
+
+def call(srv, method, path, body=None):
+    h = {**MANAGER, "Idempotency-Key": str(uuid.uuid4())}
+    r = httpx.request(method, f"{srv.base}{path}", json=body, headers=h, timeout=5)
+    assert r.status_code in (200, 201), r.text
+    return r.json()
+
+
+def transfer_invoice(srv, customer="OÜ Puuviljad", qty=4):
+    """A table bill paid by bank transfer at the till -> one invoice with a reference number."""
+    reg = registers(srv)["KASSA1"]
+    call(srv, "POST", "/api/v1/drawer/open", {"register_id": reg, "opening_float_cents": 5000})
+    table = srv.api("/api/v1/tables")[0]["id"]
+    order = call(srv, "POST", f"/api/v1/tables/{table}/order")
+    coffee = next(p for p in srv.api("/api/v1/products") if p["name"] == "Kohv")
+    order = call(srv, "PUT", f"/api/v1/orders/{order['id']}/lines",
+                 {"version": order["version"], "lines": [{"product_id": coffee["id"], "quantity": qty}]})
+    total = call(srv, "GET", f"/api/v1/orders/{order['id']}/bill")["total_cents"]
+    call(srv, "POST", f"/api/v1/orders/{order['id']}/payments",
+         {"method": "transfer", "register_id": reg, "expected_total_cents": total, "amount_cents": total,
+          "customer_name": customer})
+    return next(i for i in call(srv, "GET", "/api/v1/receivables/invoices") if i["customer_name"] == customer)
+
+
+def open_tab(p):
+    open_office(p)
+    p.click("#office-tab-receivables")
+    expect(p.locator("#receivables-summary")).to_be_visible()
+
+
+def fig(p, key):
+    return p.locator(f'#receivables-summary [data-fig="{key}"] dd')
+
+
+def test_owed_invoice_is_paid_from_a_pasted_statement_and_stays_visible_after_reload(office):
+    p, srv = office, office.srv
+    inv = transfer_invoice(srv)
+    half = inv["amount_cents"] // 2
+    euro = lambda c: f"{c // 100},{c % 100:02d}"                                     # noqa: E731
+    open_tab(p)
+    row = p.locator(f'#invoice-list [data-invoice="{inv["invoice_no"]}"]')
+    expect(row).to_contain_text("OÜ Puuviljad")
+    expect(row).to_contain_text(inv["reference_no"])
+    expect(row.locator('[data-fig="due"] dd')).to_have_text(f"{euro(inv['amount_cents'])} €")
+    expect(fig(p, "open")).to_have_text(f"{euro(inv['amount_cents'])} € (1)")
+
+    # A statement with a column-title row: half of the invoice, and a payment with a wrong reference.
+    p.fill("#bank-statement", "Tehingu id;Kuupäev;Summa;Viide;Maksja\n"
+                              f"TX-1;11.12.2026;{euro(half)};{inv['reference_no']};OÜ Puuviljad\n"
+                              "TX-2;11.12.2026;12,00;12345678901;Mari Maasikas")
+    p.click("#bank-import-save")
+    expect(p.locator("#bank-import-result")).to_contain_text("Imporditud 2 rida")
+    expect(row).to_contain_text("Osaliselt tasutud")
+    expect(row.locator('[data-fig="due"] dd')).to_have_text(f"{euro(inv['amount_cents'] - half)} €")
+    expect(p.locator('#bank-line-list [data-bank-tx="TX-2"]')).to_contain_text("Ei leidnud arvet")
+    expect(fig(p, "review")).to_have_text("1")
+
+    p.reload()
+    p.click("#office-tab-receivables")
+    expect(row.locator('[data-fig="due"] dd')).to_have_text(f"{euro(inv['amount_cents'] - half)} €")
+    expect(p.locator("#bank-line-list li")).to_have_count(2)
+    expect(p.locator('#bank-line-list [data-bank-tx="TX-1"]')).to_contain_text(f"arve {inv['invoice_no']}")
+
+    # The rest, one euro too much, and the same first line again: paid, surplus kept, nothing counted twice.
+    rest = inv["amount_cents"] - half + 100
+    p.fill("#bank-statement", f"TX-3;2026-12-12;{euro(rest)};{inv['reference_no']};OÜ Puuviljad\n"
+                              f"TX-1;11.12.2026;{euro(half)};{inv['reference_no']};OÜ Puuviljad")
+    p.click("#bank-import-save")
+    expect(p.locator("#bank-import-result")).to_contain_text("juba imporditud 1")
+    expect(p.locator('#bank-line-list [data-bank-tx="TX-3"]')).to_contain_text(SUSPECT)
+    expect(p.locator('#bank-line-list [data-bank-tx="TX-3"]')).to_contain_text("arvele mitte kantud 1,00 €")
+    expect(row).to_have_count(0)                                                   # paid: off the owed list
+    expect(fig(p, "open")).to_have_text("0,00 € (0)")
+    p.click("#invoice-show-paid")
+    expect(row).to_contain_text("Tasutud")
+    got = call(srv, "GET", "/api/v1/receivables/invoices")[0]
+    assert (got["status"], got["paid_cents"]) == ("paid", inv["amount_cents"])
+    assert len(call(srv, "GET", "/api/v1/receivables/bank-transactions")) == 3
+
+
+def test_a_bad_statement_is_refused_before_anything_is_sent(office):
+    p, srv = office, office.srv
+    transfer_invoice(srv)
+    open_tab(p)
+    for text, said in (("TX-1;32.12.2026;5,00;1", "Rida 1: kuupäev „32.12.2026“ ei sobi"),
+                       ("TX-1;11.12.2026;5,00;1\nTX-2;11.12.2026;viis;1", "Rida 2: summa „viis“ ei sobi"),
+                       ("TX-1;11.12.2026;0,00;1", "summa „0,00“ ei sobi"),
+                       ("   ", "Väljavõttes pole ühtegi rida")):
+        p.fill("#bank-statement", text)
+        p.click("#bank-import-save")
+        expect(p.locator("#bank-import-msg")).to_contain_text(said)
+    assert call(srv, "GET", "/api/v1/receivables/bank-transactions") == []
+    expect(p.locator("#bank-line-list")).to_have_count(0)

@@ -33,6 +33,7 @@ Every write endpoint already has a unit test; the gaps below are about
 | Tooted ja hinnad | products, price drafts, 4-eyes approval | yes (list + draft status) |
 | Töötajad | staff, roles, PIN, office login, till grants | yes |
 | **Vahetused (new)** | read only | drawers of a day + movements with names |
+| Ülekanded (13.12) | bank statement import (sandbox) | invoices owed / overdue / paid, every bank line with its outcome |
 | Kassa seaded | POS settings (offline limit etc.), audited | yes |
 | Võrguühenduseta kirjed | quarantine decisions | yes |
 | Ladu (inventory app) | suppliers, items, documents, posting, recipes | stock, item card, documents |
@@ -42,7 +43,7 @@ Every write endpoint already has a unit test; the gaps below are about
 | # | What | Status |
 |---|---|---|
 | G1/G2 | Closed drawers and cash movements were visible only while the drawer was open | **fixed in this PR** (office Vahetused + e2e after reload) |
-| G3 | Receivables / bank import: API exists, no office screen | next PR |
+| G3 | Receivables / bank import: API exists, no office screen | **fixed 13.12**: office Ülekanded (open and overdue invoices, pasted or file statement import - sandbox, what each bank line did; `GET /receivables/bank-transactions`) |
 | G4 | Devices: enrolment code, list, revoke only via API | **fixed**: office Seadmed (one-time code, list with register and last use, two-step revoke) |
 | G5 | Audit log: stored, no screen | **fixed**: office Tegevuste logi (names instead of ids, problems-only filter; owner or tenant-wide manager) |
 | G7 | Staff deactivate: API exists, no button | **fixed**: two-step Deaktiveeri in Töötajad; sessions end, PIN freed |

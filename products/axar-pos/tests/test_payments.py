@@ -427,3 +427,28 @@ def test_bill_sale_gets_register_number_and_journal_entry(a, app):
     assert [(e.seq, e.entity_id) for e in es][-1] == (2, sale_id)
     v = a.as_role("manager").get(f"/api/v1/admin/registers/{a.register_id()}/journal/verify").json()
     assert v["ok"] is True and v["entries"] == 2
+
+
+# ------------------------------------------------------------- bank lines read back (button audit G3)
+
+
+def test_imported_bank_lines_are_read_back_with_what_each_did(a):
+    _o, m, inv = _transfer_bill(a, 1000)
+    ref = inv["reference_no"]
+    line = lambda tx, cents, r=ref: {"bank_tx_id": tx, "booked_date": "2026-03-11", "amount_cents": cents,
+                                     "reference": r, "payer": "OÜ Klient"}
+    m.post("/api/v1/receivables/bank-import", {"lines": [line("TX1", 400), line("TX2", 700), line("TX3", 90, "")]})
+    rows = m.get("/api/v1/receivables/bank-transactions").json()
+    assert [(r["bank_tx_id"], r["status"], r["allocated_cents"], r["unallocated_cents"], r["invoice_no"])
+            for r in rows] == [("TX3", "unmatched", 0, 90, None),
+                               ("TX2", "overpaid", 600, 100, inv["invoice_no"]),
+                               ("TX1", "partial", 400, 0, inv["invoice_no"])]
+    assert rows[0]["booked_date"] == "2026-03-11" and rows[0]["payer"] == "OÜ Klient"
+
+
+def test_bank_lines_are_read_only_by_their_own_company(a, b):
+    _o, m, inv = _transfer_bill(a, 500)
+    m.post("/api/v1/receivables/bank-import", {"lines": [
+        {"bank_tx_id": "A-1", "booked_date": "2026-03-11", "amount_cents": 500, "reference": inv["reference_no"]}]})
+    assert b.as_role("manager").get("/api/v1/receivables/bank-transactions").json() == []
+    assert len(m.get("/api/v1/receivables/bank-transactions").json()) == 1

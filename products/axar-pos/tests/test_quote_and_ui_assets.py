@@ -104,6 +104,8 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/inventory/documents/${d.id}/post`", "'/api/v1/inventory/recipes/preview'",
         "'/api/v1/inventory/recipes'",
         "'/api/v1/inventory/transfers'",  # #14 goods between warehouses (keyed, no money moves)
+        # G3 sandbox bank statement: each line is applied once by its bank transaction id (server-side)
+        "'/api/v1/receivables/bank-import'",
         # C3: ask the (mock) provider about a lost card answer; creates no money
         "`/api/v1/payments/${paymentId}/reconcile`",
         # office (#60 P0-2): back-office login / logout, POS settings, offline review queue

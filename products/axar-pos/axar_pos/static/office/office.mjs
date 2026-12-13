@@ -14,9 +14,10 @@ import { createDevicesOffice } from './office-devices.mjs';
 import { createKitchensOffice } from './office-kitchens.mjs';
 import { createPlacesOffice } from './office-places.mjs';
 import { createTablesOffice } from './office-tables.mjs';
+import { createReceivablesOffice } from './office-receivables.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
-const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
+const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['receivables', 'Ülekanded'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
   ['places', 'Kohad ja kassad'], ['devices', 'Seadmed'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['settings', 'Kassa seaded'], ['log', 'Tegevuste logi'], ['quarantine', 'Võrguühenduseta kirjed']];
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
 const TAB_KEY = 'axar.office.tab';
@@ -55,6 +56,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const kitchensUi = createKitchensOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
+  const receivablesUi = createReceivablesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
+    errText: (e) => errText(e) });
 
   async function render(container) {
     root = container; root.replaceChildren();
@@ -83,6 +86,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'tables') await tablesUi.render(body);
     else if (st.tab === 'kitchens') await kitchensUi.render(body);
     else if (st.tab === 'shifts') await renderShifts(body);
+    else if (st.tab === 'receivables') await receivablesUi.render(body);
     else if (st.tab === 'log') await renderLog(body);
     else if (st.tab === 'settings') await renderSettings(body);
     else await renderQuarantine(body);

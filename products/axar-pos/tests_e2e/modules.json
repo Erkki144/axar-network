@@ -116,6 +116,10 @@
    "kontor",
    "oigused"
   ],
+  "test_office_receivables_ui.py": [
+   "kontor",
+   "finantsid"
+  ],
   "test_offline_banner.py": [
    "offline"
   ],
