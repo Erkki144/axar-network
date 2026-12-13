@@ -380,6 +380,88 @@ def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id:
                                                 StockMovement.ref_line == 1000 + n))
 
 
+# ------------------------------------------------------------- transfers (#14)
+
+
+@dataclass
+class TransferLine:
+    item_id: int
+    qty_micro: int
+
+
+def _transfer_out(s: Session, tenant_id: str, key: str) -> dict | None:
+    rows = s.execute(select(StockMovement, Item).join(Item, Item.id == StockMovement.item_id).where(
+        StockMovement.tenant_id == tenant_id, StockMovement.ref_type == "transfer", StockMovement.ref_id == key)
+        .order_by(StockMovement.ref_line, StockMovement.qty_micro)).all()
+    if not rows:
+        return None
+    outs = [m for m, _ in rows if m.kind == "transfer_out"]
+    ins = [m for m, _ in rows if m.kind == "transfer_in"]
+    names = {it.id: (it.sku, it.name, it.uom) for _, it in rows}
+    return {"id": key, "from_warehouse_id": outs[0].warehouse_id, "to_warehouse_id": ins[0].warehouse_id,
+            "business_date": outs[0].business_date.isoformat(), "created_at": outs[0].created_at.isoformat(),
+            "value_cents": sum(-m.value_cents for m in outs),
+            "lines": [{"line_no": m.ref_line, "item_id": m.item_id, "sku": names[m.item_id][0],
+                       "name": names[m.item_id][1], "uom": names[m.item_id][2], "qty_micro": -m.qty_micro,
+                       "value_cents": -m.value_cents} for m in outs]}
+
+
+def transfer(s: Session, tenant_id: str, *, from_warehouse_id: int, to_warehouse_id: int,
+             lines: list[TransferLine], key: str, now: datetime) -> tuple[dict, bool]:
+    """#14: move goods between two warehouses of the tenant at moving-average cost.
+
+    Both legs are written in one transaction; stock value is conserved and nothing goes to COGS.
+    A transfer never makes the source negative. Idempotent per key (the movements' ref_id):
+    the same key with the same body returns the first result, with another body it is refused.
+    Returns (transfer, created)."""
+    want = sorted((ln.item_id, ln.qty_micro) for ln in lines)
+    done = _transfer_out(s, tenant_id, key)
+    if done is not None:
+        same = (done["from_warehouse_id"], done["to_warehouse_id"],
+                sorted((x["item_id"], x["qty_micro"]) for x in done["lines"]))
+        if same != (from_warehouse_id, to_warehouse_id, want):
+            raise Conflict("this Idempotency-Key was used for another transfer")
+        return done, False
+    if from_warehouse_id == to_warehouse_id:
+        raise InvalidInventory("choose two different warehouses")
+    if not lines or len({ln.item_id for ln in lines}) != len(lines) or any(ln.qty_micro <= 0 for ln in lines):
+        raise InvalidInventory("each item once, with a positive quantity")
+    _warehouse(s, tenant_id, from_warehouse_id)
+    _warehouse(s, tenant_id, to_warehouse_id)
+    for ln in lines:
+        _item(s, tenant_id, ln.item_id)
+    bals = _lock_balances(s, tenant_id, [(ln.item_id, w) for ln in lines for w in (from_warehouse_id, to_warehouse_id)])
+    short = [ln.item_id for ln in lines if bals[(ln.item_id, from_warehouse_id)].qty_micro < ln.qty_micro]
+    if short:
+        s.rollback()
+        raise InvalidInventory(f"not enough stock to move for item(s) {', '.join(map(str, short))}")
+    for i, ln in enumerate(lines, start=1):
+        cost = _consume(s, bals[(ln.item_id, from_warehouse_id)], ln.qty_micro, kind="transfer_out",
+                        ref_type="transfer", ref_id=key, ref_line=i, bdate=now.date(), now=now, to_cogs=False)
+        _move(s, bals[(ln.item_id, to_warehouse_id)], kind="transfer_in", qty=ln.qty_micro, value=cost,
+              ref_type="transfer", ref_id=key, ref_line=i, bdate=now.date(), now=now)
+    ids = [ln.item_id for ln in lines]
+    _stock_changed(s, tenant_id, from_warehouse_id, ids, "transfer_out", key, now)
+    _stock_changed(s, tenant_id, to_warehouse_id, ids, "transfer_in", key, now)
+    try:
+        s.commit()
+    except IntegrityError:
+        s.rollback()          # the same key won a race: answer with that transfer
+        again = _transfer_out(s, tenant_id, key)
+        if again is None:
+            raise
+        return transfer(s, tenant_id, from_warehouse_id=from_warehouse_id, to_warehouse_id=to_warehouse_id,
+                        lines=lines, key=key, now=now)
+    return _transfer_out(s, tenant_id, key), True
+
+
+def list_transfers(s: Session, tenant_id: str, limit: int = 50) -> list[dict]:
+    keys = s.execute(select(StockMovement.ref_id, func.max(StockMovement.id).label("m")).where(
+        StockMovement.tenant_id == tenant_id, StockMovement.kind == "transfer_out")
+        .group_by(StockMovement.ref_id).order_by(func.max(StockMovement.id).desc()).limit(limit)).all()
+    return [_transfer_out(s, tenant_id, k) for k, _ in keys]
+
+
 # ------------------------------------------------------------- recipes
 
 

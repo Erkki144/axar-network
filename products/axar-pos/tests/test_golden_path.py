@@ -16,7 +16,6 @@ server's own calculations.
 
 What does not exist yet is marked xfail(strict=True), so it shows up in every
 run and turns red the day it starts to work (the marker must then go):
-stock transfers (#14), and
 invoice credit notes (#48; per-line refund restock / write-off exists).
 """
 
@@ -168,10 +167,11 @@ def test_office_creates_a_location_and_a_register(path):
     assert loc.status_code == 201, loc.text
 
 
-@pytest.mark.xfail(strict=True, reason="#14: no stock transfer between warehouses yet")
 def test_stock_transfer_between_warehouses(path):
-    r = path["adm"].post("/api/v1/inventory/transfers", {"from_warehouse_id": 1, "to_warehouse_id": 2, "lines": []})
-    assert r.status_code == 201
+    """#14 (was xfail): the endpoint exists and refuses an empty transfer; full checks in test_stock_transfers.py."""
+    r = path["adm"].post("/api/v1/inventory/transfers", {"from_warehouse_id": 1, "to_warehouse_id": 2, "lines": []},
+                         {"Idempotency-Key": key()})
+    assert r.status_code == 422, r.text
 
 
 @pytest.mark.xfail(strict=True, reason="#48 remaining: credit notes / invoice correction (restock & write-off exist)")

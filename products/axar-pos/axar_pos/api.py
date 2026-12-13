@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Annotated, Iterator, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 import mimetypes
 
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
@@ -558,6 +558,18 @@ class WarehouseIn(Strict):
     code: Annotated[str, Field(min_length=1, max_length=32)]
     name: Annotated[str, Field(min_length=1, max_length=100)]
     is_default: bool = False
+
+
+class TransferLineIn(Strict):
+    item_id: Id
+    qty_micro: Annotated[int, Field(strict=True, ge=1, le=10**15)]
+
+
+class TransferIn(Strict):
+    """#14: goods from one warehouse of the company to another (at average cost)."""
+    from_warehouse_id: Id
+    to_warehouse_id: Id
+    lines: Annotated[list[TransferLineIn], Field(min_length=1, max_length=50)]
 
 
 class SupplierIn(Strict):
@@ -2600,6 +2612,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inv_sell_item(body: SellItemIn, who: Stockkeeper, s: Db):
         p = inventory.sell_item(s, who.tenant_id, product_id=body.product_id, item_id=body.item_id)
         return {"product_id": p.id, "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id}
+
+    @app.post("/api/v1/inventory/transfers", status_code=201)
+    def inv_transfer(body: TransferIn, who: Stockkeeper, s: Db, response: Response,
+                     idempotency_key: Annotated[str, Header(min_length=8, max_length=64)]):
+        """#14: the SENDING place decides (its manager / stockkeeper); the receiver may be any place."""
+        src = s.scalar(select(inventory.Warehouse).where(inventory.Warehouse.id == body.from_warehouse_id,
+                                                         inventory.Warehouse.tenant_id == who.tenant_id))
+        if src is None:
+            raise services.NotFound("warehouse not found")
+        vis = who.visible_locations()
+        if vis is not None and src.location_id not in vis:
+            raise services.Forbidden("goods are sent from your own location's warehouse")
+        out, created = inventory.transfer(
+            s, who.tenant_id, from_warehouse_id=body.from_warehouse_id, to_warehouse_id=body.to_warehouse_id,
+            lines=[inventory.TransferLine(x.item_id, x.qty_micro) for x in body.lines], key=idempotency_key,
+            now=settings.clock())
+        if created:
+            auth.audit(s, settings.clock(), "stock.transferred", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                       device_id=who.device_id, session_id=who.session_id,
+                       detail=json.dumps({"transfer": out["id"], "from": out["from_warehouse_id"],
+                                          "to": out["to_warehouse_id"], "value_cents": out["value_cents"]}))
+            s.commit()
+        else:
+            response.status_code = 200
+        return out
+
+    @app.get("/api/v1/inventory/transfers")
+    def inv_transfers(who: Stockkeeper, s: Db):
+        return inventory.list_transfers(s, who.tenant_id)
 
     @app.post("/api/v1/inventory/production", status_code=201)
     def inv_produce(body: ProduceIn, who: Stockkeeper, s: Db,
