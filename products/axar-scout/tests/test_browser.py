@@ -99,6 +99,31 @@ def test_a_screen_that_renders_after_its_data_is_recorded_once_and_complete(brow
     assert [h["text"] for h in late[0]["headings"]] == ["Kohad", "Kesklinn"]
 
 
+SWALLOW = """<!doctype html><meta charset="utf-8"><title>tabs</title>
+<div role="tablist"><button role="tab" aria-selected="true" id="a">Avaleht</button>
+<button role="tab" aria-selected="false" id="b">Seaded</button></div><main id="m"><h1>Avaleht</h1></main>
+<script>
+const wire = () => { document.getElementById('b').onclick = () => {
+  document.getElementById('a').setAttribute('aria-selected', 'false');
+  document.getElementById('b').setAttribute('aria-selected', 'true');
+  document.getElementById('m').innerHTML = '<h1>Seaded</h1>'; }; };
+// the second page load (the first click on "Seaded") is wired late, every other one at once
+fetch('/api/count/wire').then((r) => r.json()).then((j) => j.n === 2 ? setTimeout(wire, 1500) : wire());
+</script>"""
+
+
+def test_a_click_the_app_was_not_ready_for_is_tried_again(browser, pages, tmp_path):
+    """CI 13.12: one office tab click landed before the screen was wired and changed nothing, so the tab
+    was missing from the map. A click that leaves the screen as it was is now replayed once."""
+    d, base, *_ = pages
+    (d / "tabs.html").write_text(SWALLOW, encoding="utf-8")
+    t = from_dict({"id": "tabs", "name": "tabs", "base_url": base, "authorization": AUTH, "entry": ["/tabs.html"],
+                   "limits": {"delay_ms": 0, "settle_ms": 100, "max_depth": 1}})
+    m = explore(browser, t, tmp_path / "s", None)
+    assert [s["clicks"] for s in m["states"]] == [[], ["Seaded"]], [s["clicks"] for s in m["states"]]
+    assert m["page_errors"] == []
+
+
 def test_demo_writes_lets_flows_write_but_never_to_another_origin(browser, pages, tmp_path):
     d, base, seen, other_base, other_seen = pages
     (d / "one.html").write_text(GUARDED.replace("OTHER", other_base), encoding="utf-8")
