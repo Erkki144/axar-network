@@ -11,11 +11,10 @@ export function createTablesOffice({ call, el, stateBox, announce, button, field
   const st = { tables: [], places: [], sel: null, add: null, msg: null };
 
   async function load() {
-    const [{ data: tables }, { data: regs }] = await Promise.all([call('/api/v1/admin/tables'), call('/api/v1/admin/registers')]);
+    // Button audit 13.12: every place from "Kohad ja kassad", also one without tills yet.
+    const [{ data: tables }, { data: locs }] = await Promise.all([call('/api/v1/admin/tables'), call('/api/v1/admin/locations')]);
     st.tables = tables;
-    const m = new Map();
-    for (const r of regs) if (!m.has(r.location.id)) m.set(r.location.id, { ...r.location });
-    st.places = [...m.values()];
+    st.places = locs.locations.map(({ id, code, name }) => ({ id, code, name }));
   }
 
   async function render(body) {

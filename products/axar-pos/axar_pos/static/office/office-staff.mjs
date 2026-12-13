@@ -16,10 +16,10 @@ const TILL_ROLES = ['cashier', 'waiter', 'kitchen', 'manager'];
 const OFFICE_ROLES = new Set(['manager', 'owner']);
 
 export function createStaffOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const st = { staff: [], registers: [], open: null, openAccess: null, shownPin: null, shownTotp: null, confirmOff: null };
+  const st = { staff: [], registers: [], places: [], open: null, openAccess: null, shownPin: null, shownTotp: null, confirmOff: null };
 
   const locName = (id) => (id == null ? 'kõik asukohad'
-    : st.registers.find((r) => r.location.id === id)?.location.name || `asukoht ${id}`);
+    : st.places.find((p) => p.id === id)?.name || `asukoht ${id}`);
 
   /** Registers at the locations where this person holds a role. */
   function eligible(s) {
@@ -28,9 +28,11 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
   }
 
   async function load() {
-    const [{ data: staff }, { data: registers }] = await Promise.all([
-      call('/api/v1/admin/staff'), call('/api/v1/admin/registers')]);
-    st.staff = staff; st.registers = registers;
+    // Button audit 13.12: places come from "Kohad ja kassad", so staff can be added to a
+    // place before its first till exists (grants are added later under "Kassad").
+    const [{ data: staff }, { data: registers }, { data: locs }] = await Promise.all([
+      call('/api/v1/admin/staff'), call('/api/v1/admin/registers'), call('/api/v1/admin/locations')]);
+    st.staff = staff; st.registers = registers; st.places = locs.locations;
   }
 
   async function render(body) {
@@ -117,8 +119,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const role = el('select'); role.id = 'staff-new-role';
     for (const r of TILL_ROLES) { const o = el('option', null, ROLE_ET[r]); o.value = r; role.append(o); }
     const loc = el('select'); loc.id = 'staff-new-location';
-    const seen = new Map(st.registers.map((r) => [r.location.id, r.location.name]));
-    for (const [id, n] of seen) { const o = el('option', null, n); o.value = String(id); loc.append(o); }
+    for (const p of st.places) { const o = el('option', null, p.name); o.value = String(p.id); loc.append(o); }
     // #60: a manager for every location (approves base prices, sees the whole company). The server
     // allows it only to an owner or another all-locations manager.
     const all = el('option', null, 'Kõik asukohad'); all.value = 'all'; loc.append(all);
