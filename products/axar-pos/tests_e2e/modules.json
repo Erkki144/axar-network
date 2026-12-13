@@ -20,6 +20,10 @@
   "test_cash_drawer_ui.py": [
    "finantsid"
   ],
+  "test_till_basket_reload_ui.py": [
+   "kassa",
+   "offline"
+  ],
   "test_cashier_ui.py": [
    "kassa"
   ],
