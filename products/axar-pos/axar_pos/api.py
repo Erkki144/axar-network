@@ -512,6 +512,10 @@ class StaffIn(Strict):
     display_name: Annotated[str, Field(min_length=1, max_length=100)]
     roles: Annotated[list[RoleIn], Field(min_length=1, max_length=20)]
     pin: Annotated[str | None, Field(min_length=4, max_length=8)] = None
+    # Button audit 13.12: with these the person, their grants and a generated PIN are saved in ONE
+    # transaction (the office "Lisa töötaja"); register_ids [] = no till at all (#81, never "all").
+    register_ids: Annotated[list[Annotated[int, Field(strict=True, ge=1)]] | None, Field(max_length=200)] = None
+    generate_pin: bool = False
 
 
 class SetupIn(Strict):
@@ -1898,6 +1902,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/admin/staff", status_code=201)
     def admin_create_staff(body: StaffIn, who: Who, s: Db):
+        if body.generate_pin:
+            if body.pin is not None or body.register_ids is None:
+                raise HTTPException(422, "generate_pin goes with register_ids and without pin")
+            st, pin = auth.create_staff_ready(s, who, display_name=body.display_name,
+                                              roles=[(r.role, r.location_id) for r in body.roles],
+                                              register_ids=body.register_ids, now=settings.clock(), pepper=pepper)
+            return {**staff_out(st), "pin": pin}       # shown ONCE, never stored in clear
+        if body.register_ids is not None:
+            raise HTTPException(422, "register_ids goes with generate_pin")
         st = auth.create_staff(s, who, display_name=body.display_name,
                                roles=[(r.role, r.location_id) for r in body.roles], pin=body.pin,
                                now=settings.clock(), pepper=pepper)

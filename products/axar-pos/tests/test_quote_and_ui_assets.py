@@ -122,9 +122,8 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",
         "'/api/v1/pricing/lists'", "`/api/v1/pricing/outlets/${o.id}`",
         # staff, PINs and till grants (#81): the server generates the PIN; grants are office-only
-        "'/api/v1/admin/staff'", "`/api/v1/admin/staff/${created.id}/pin/generate`",
+        "'/api/v1/admin/staff'",  # button audit 13.12: person + grants + generated PIN in ONE call
         "`/api/v1/admin/staff/${s.id}/pin/generate`", "`/api/v1/admin/staff/${s.id}/registers`",
-        "`/api/v1/admin/staff/${created.id}/registers`",  # #81: explicit grants for a new person
         # button audit G4/G7: devices (one-time enrolment code, revoke) and leaving staff
         "'/api/v1/admin/enrollment-codes'", "`/api/v1/admin/devices/${d.id}/revoke`",
         "`/api/v1/admin/staff/${s.id}/deactivate`",

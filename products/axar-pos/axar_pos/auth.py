@@ -802,6 +802,53 @@ def create_staff(s: Session, who: Principal, *, display_name: str, roles: list[t
     return st
 
 
+def create_staff_ready(s: Session, who: Principal, *, display_name: str, roles: list[tuple[str, int | None]],
+                       register_ids: list[int], now: datetime, pepper: bytes | None) -> tuple[Staff, str]:
+    """Button audit 13.12: "Lisa töötaja" in ONE transaction - the person, their roles, their
+    till grants (#81, explicit) and a server-generated PIN (shown once). Either all of it is
+    saved or nothing: no person without a PIN or without the grants the manager chose."""
+    if pepper is None:
+        raise InvalidGrant("PIN identity needs AXAR_POS_SECRET_KEY on the server")
+    _check_roles(s, who, roles)
+    if not roles:
+        raise WeakSecret("at least one role is required")
+    ids = sorted(set(register_ids))
+    regs = s.scalars(select(Register).where(Register.tenant_id == who.tenant_id, Register.id.in_(ids))).all() \
+        if ids else []
+    if len(regs) != len(ids):
+        raise NotFound("register not found")
+    for reg in regs:
+        require_admin(who, reg.location_id)
+        if not reg.active:
+            raise InvalidGrant(f"register {reg.code} is not active")
+        if not any(loc is None or loc == reg.location_id for _, loc in roles):
+            raise InvalidGrant("give the staff member a role at this register's location first")
+    for _ in range(25):
+        pin = "".join(secrets.choice("0123456789") for _ in range(6))
+        try:
+            check_pin(pin)
+        except WeakSecret:
+            continue
+        st = Staff(id=str(uuid.uuid4()), tenant_id=who.tenant_id, display_name=display_name, created_at=now)
+        _assign_pin(st, pin, pepper)
+        st.roles = [StaffRole(tenant_id=who.tenant_id, role=r, location_id=loc) for r, loc in roles]
+        st.register_grants = [StaffRegisterGrant(tenant_id=who.tenant_id, register_id=r.id, created_by=who.staff_id,
+                                                 created_at=now) for r in regs]
+        s.add(st)
+        audit(s, now, "staff.create", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+              session_id=who.session_id,
+              detail=f"new={st.id} roles={sorted(r for r, _ in roles)} registers={ids or 'none'} pin=generated")
+        try:
+            s.commit()
+            return st, pin
+        except IntegrityError as e:
+            s.rollback()
+            if _pin_conflict(e):
+                continue                     # another person holds it: draw again, nothing was saved
+            raise Conflict("a staff member with this name already exists") from e
+    raise Conflict("could not find a free PIN; try again")
+
+
 def _managed_staff(s: Session, who: Principal, staff_id: str) -> Staff:
     st = s.scalar(select(Staff).where(Staff.id == staff_id, Staff.tenant_id == who.tenant_id))
     if st is None:
