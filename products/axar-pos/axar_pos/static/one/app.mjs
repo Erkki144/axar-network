@@ -35,6 +35,11 @@ const LS_REGISTER = 'axar.one.register';
 // Crash-safe journal of the ONE in-flight money operation (sale or refund).
 // Written BEFORE the POST, cleared only after a definitive server answer.
 const LS_PENDING = 'axar.one.pending.v1';
+// Button audit 13.12: the counter basket survives a reload (an accidental refresh or a tablet that
+// reloads the page). This tab only, like the staff session; never money - a payment is its own
+// journal (LS_PENDING), and a paid basket is cleared in the same step as before.
+const SS_BASKET = 'axar.one.basket.v1';
+const BASKET_MAX_AGE_MS = 12 * 3600 * 1000;
 const PENDING_PATHS = [/^\/api\/v1\/sales\/cash$/, /^\/api\/v1\/sales\/[0-9a-f-]{36}\/refunds$/,
   /^\/api\/v1\/orders\/[0-9a-f-]{36}\/pay-cash$/, /^\/api\/v1\/orders\/[0-9a-f-]{36}\/payments$/,
   /^\/api\/v1\/drawer\/\d+\/movements$/];
@@ -114,7 +119,7 @@ const S = {
   bill: null, // table bill payment dialog (C3)
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
   tickets: [], kitchens: [], kdsKitchen: null, ticketsError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
-  walkin: {},                 // registerId -> {productId: qty}, memory only
+  walkin: {},                 // registerId -> {productId: qty}; this tab's copy in SS_BASKET
   walkinPrice: {},            // registerId -> {productId: typed cents}, open-price products only
   walkinNote: {},             // registerId -> {productId: kitchen note} ("ilma sibulata")
   markSoldOut: false,         // "Märgi otsas" mode: a tap marks / unmarks a product sold out
@@ -861,7 +866,42 @@ function scheduleQuote() {
 
 // ------------------------------------------------------------------- rendering
 
+/** Keep this register's counter basket in this tab (sessionStorage) so a reload does not lose it. */
+function saveBasket() {
+  if (!S.registerId) return;
+  try {
+    const qty = S.walkin[S.registerId] || {};
+    if (!Object.keys(qty).length) { sessionStorage.removeItem(SS_BASKET); return; }
+    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty,
+      price: S.walkinPrice[S.registerId] || {}, note: S.walkinNote[S.registerId] || {} }));
+  } catch { /* private mode / full: the basket stays in memory as before */ }
+}
+
+/** Put back a saved basket of THIS register; anything unknown or out of range is dropped. */
+function restoreBasket() {
+  let rec;
+  try { rec = JSON.parse(sessionStorage.getItem(SS_BASKET) || 'null'); } catch { rec = null; }
+  if (!rec || rec.v !== 1 || rec.registerId !== S.registerId || typeof rec.at !== 'number'
+      || Date.now() - rec.at > BASKET_MAX_AGE_MS || typeof rec.qty !== 'object' || !rec.qty) return 0;
+  const qty = {}, price = {}, note = {};
+  for (const [k, n] of Object.entries(rec.qty)) {
+    const p = product(Number(k));
+    if (!p || !Number.isInteger(n) || n < 1 || n > 999) continue;
+    if (p.open_price) {
+      const c = rec.price?.[k];
+      if (!Number.isInteger(c) || c < 1 || c > 10_000_000) continue;     // the server checks the limit again
+      price[p.id] = c;
+    }
+    qty[p.id] = n;
+    const t = rec.note?.[k];
+    if (typeof t === 'string' && t.trim() && t.length <= 200) note[p.id] = t;
+  }
+  S.walkin[S.registerId] = qty; S.walkinPrice[S.registerId] = price; S.walkinNote[S.registerId] = note;
+  return Object.keys(qty).length;
+}
+
 function renderBasket() {
+  saveBasket();
   const panel = $('checkout-panel');
   panel.hidden = S.mode === 'kitchen' || S.mode === 'manager' || S.mode === 'pickup';
   document.querySelector('.app-shell').classList.toggle('no-checkout', panel.hidden);
@@ -1190,7 +1230,7 @@ function paintProduct(p, b = document.querySelector(`#product-grid .product[data
 async function refreshSoldOut() {
   try { await loadProducts(); } catch { return; }
   S.products.forEach((p) => paintProduct(p));
-  renderBasket();
+  cartChanged();          // loadProducts dropped the quote: ask the server again (else Pay stays disabled)
 }
 
 function filterProducts() {
@@ -1645,7 +1685,9 @@ async function applyLive() {
     try {
       await loadProducts();
       if (S.mode === 'express' && !$('product-grid')?.contains(document.activeElement)) renderExpress();
-      if (S.mode === 'express' || S.mode === 'tables') renderBasket();
+      // loadProducts dropped the quote (prices may have changed): ask the server again, else the
+      // basket waits on "Arvutan serveris…" with Pay disabled until the cashier changes it.
+      if (S.mode === 'express' || S.mode === 'tables') cartChanged();
     } catch { /* the next event or reload retries */ }
   }
 }
@@ -3251,12 +3293,14 @@ async function loadWorkspace() {
     S.registerId = S.registers.some((r) => r.id === saved) ? saved : S.registers[0].id;
   }
   await loadProducts();
+  const restored = restoreBasket();
   renderRegisterSelect();
   renderIdentity();
   S.storageOk = storageWorks();
   S.locksOk = Boolean(globalThis.navigator?.locks && typeof navigator.locks.request === 'function');
   await refreshDrawer();
   activateMode(S.mode || 'express');
+  if (restored) { scheduleQuote(); announce(`Ostukorv taastati (${restored} toodet).`); }
   checkPendingJournal(); // crash/reload recovery before any new sale
   startLive();
 }

@@ -35,7 +35,9 @@ class Recorder(SimpleHTTPRequestHandler):
             self.send_header("content-type", "application/json")
             self.send_header("access-control-allow-origin", "*")
             self.end_headers()
-            self.wfile.write(b"{}")
+            # /api/count answers how many times this server has been asked for that path
+            n = self.seen.count(("GET", self.path)) if self.path.startswith("/api/count") else 0
+            self.wfile.write(b'{"n": %d}' % n if n else b"{}")
             return
         super().do_GET()
 

@@ -252,19 +252,38 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
             sess.close()
             raise
 
+    def reach(entry, clicks):
+        """Open a path and read its screen. A click that changed nothing (the app was still wiring its
+        buttons) or a replay that failed is tried once more before it counts: CI 13.12, office "Kassa
+        seaded" was reached only through a longer path."""
+        for attempt in (1, 2):
+            try:
+                sess = open_path(entry, clicks)
+            except Exception as e:     # noqa: BLE001 - one unreachable screen does not stop the map
+                if attempt == 2:
+                    errors.append(f"replay {' > '.join(c[0] for c in clicks)}: {str(e).splitlines()[0][:160]}")
+                    return None, None
+                continue
+            if sess is None:
+                return None, None
+            inv = sess.stable_inventory()
+            parent = path_sig.get((entry, tuple(c[0] for c in clicks[:-1])))
+            if attempt == 1 and clicks and signature(inv) == parent:
+                sess.close()
+                continue
+            return sess, inv
+        return None, None
+
+    path_sig: dict[tuple, str] = {}
     deadline = time.monotonic() + lim["max_seconds"]
     while queue and len(states) < lim["max_states"] and time.monotonic() < deadline:
         entry, clicks = queue.popleft()
-        try:
-            sess = open_path(entry, clicks)
-        except Exception as e:     # noqa: BLE001 - one unreachable screen does not stop the map
-            errors.append(f"replay {' > '.join(c[0] for c in clicks)}: {str(e).splitlines()[0][:160]}")
-            continue
+        sess, inv = reach(entry, clicks)
         if sess is None:
             continue
         try:
-            inv = sess.stable_inventory()
             sig = signature(inv)
+            path_sig[(entry, tuple(c[0] for c in clicks))] = sig
             if sig in states:
                 continue
             sid = f"s{len(states) + 1:02d}"
