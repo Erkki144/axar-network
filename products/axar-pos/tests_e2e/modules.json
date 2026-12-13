@@ -99,6 +99,11 @@
    "finantsid",
    "offline"
   ],
+  "test_office_new_place_ui.py": [
+   "kontor",
+   "kook",
+   "tootajad"
+  ],
   "test_office_places_ui.py": [
    "kontor",
    "oigused"

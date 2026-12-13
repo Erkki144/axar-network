@@ -9,21 +9,17 @@
 const STATIONS = [['kitchen', 'Köögitooted'], ['bar', 'Baaritooted']];
 
 export function createKitchensOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const st = { kitchens: [], routes: [], registers: [], edit: null };
+  const st = { kitchens: [], routes: [], places: [], edit: null };
 
+  // Button audit 13.12: every place from "Kohad ja kassad", also one without tills yet
+  // (its kitchens and timer can be set up first); routes list only the place's working tills.
   async function load() {
-    const [{ data: k }, { data: regs }] = await Promise.all([call('/api/v1/admin/kitchens'), call('/api/v1/admin/registers')]);
-    st.kitchens = k.kitchens; st.routes = k.routes; st.timers = k.timers || []; st.registers = regs;
+    const [{ data: k }, { data: locs }] = await Promise.all([call('/api/v1/admin/kitchens'), call('/api/v1/admin/locations')]);
+    st.kitchens = k.kitchens; st.routes = k.routes; st.timers = k.timers || [];
+    st.places = locs.locations.map((p) => ({ ...p, registers: p.registers.filter((r) => r.active) }));
   }
 
-  function places() {
-    const m = new Map();
-    for (const r of st.registers) {
-      if (!m.has(r.location.id)) m.set(r.location.id, { ...r.location, registers: [] });
-      m.get(r.location.id).registers.push(r);
-    }
-    return [...m.values()];
-  }
+  const places = () => st.places;
 
   async function render(body) {
     body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
