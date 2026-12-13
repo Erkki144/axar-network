@@ -55,7 +55,8 @@ def test_owner_sets_up_a_new_place_with_tills_and_sells_there(shop, world):
     assert sale.status_code == 201, sale.text
     assert sale.json()["total_cents"] == 500
 
-    assert audits(world, "location.created") == [{"location_id": loc, "code": "L3", "name": "Sadama kohvik"}]
+    assert audits(world, "location.created") == [{"location_id": loc, "code": "L3", "name": "Sadama kohvik",
+                                                 "warehouse": "L3-LADU"}]
     assert [a["code"] for a in audits(world, "register.created")] == ["L3R1", "L3R2"]
 
 
@@ -141,3 +142,68 @@ def test_till_and_other_tenant_cannot_touch_places(shop, world):
     assert all(p["id"] != loc for p in b.get("/api/v1/admin/locations").json()["locations"])
     with world.app.state.session_factory() as s:
         assert s.get(Register, reg).active is True and s.get(Location, loc).name == "t-a L1"
+
+
+# ------------------------------------------------ the place's own warehouse (#27 slice 2)
+
+def test_a_new_place_gets_its_own_default_warehouse_and_sells_stock_from_it(shop, world):
+    """Without it a stock-tracked sale at the new place cannot be consumed (InvalidInventory)."""
+    from axar_pos import worker
+    from axar_pos.models import Product, StockBalance
+
+    adm = shop["adm"]
+    place = adm.post("/api/v1/admin/locations", {"code": "L3", "name": "Sadama kohvik"}).json()
+    assert [(w["code"], w["name"], w["is_default"]) for w in place["warehouses"]] == [
+        ("L3-LADU", "Sadama kohvik ladu", True)]
+    wh = place["warehouses"][0]["id"]
+    listed = next(p for p in adm.get("/api/v1/admin/locations").json()["locations"] if p["id"] == place["id"])
+    assert [w["id"] for w in listed["warehouses"]] == [wh]
+    reg = adm.post("/api/v1/admin/registers", {"location_id": place["id"], "code": "L3R1", "name": "Kassa"}).json()
+
+    # 10 pcs of coffee beans delivered into the new place's warehouse, € 1.00 net each.
+    item = adm.post("/api/v1/inventory/items", {"sku": "KOHVIOAD", "name": "Kohv tass", "kind": "resale",
+                                                "uom": "pcs"}).json()
+    sup = adm.post("/api/v1/inventory/suppliers", {"code": "ROST", "name": "Röstikoda"}).json()
+    doc = adm.post("/api/v1/inventory/documents", {
+        "supplier_id": sup["id"], "doc_type": "delivery_note", "doc_no": "R-1", "doc_date": "2026-03-10",
+        "warehouse_id": wh, "freight_cents": 0, "matches_document_id": None,
+        "lines": [{"item_id": item["id"], "qty_micro": 10 * 1_000_000, "net_cents": 1000, "vat_rate_bp": 2400}]})
+    assert doc.status_code == 201, doc.text
+    assert adm.post(f"/api/v1/inventory/documents/{doc.json()['id']}/post").status_code == 200
+    with world.app.state.session_factory() as s:                 # KOHV is sold straight from that item
+        p = s.scalar(select(Product).where(Product.tenant_id == "t-a", Product.sku == "KOHV"))
+        p.stock_mode, p.stock_item_id = "item", item["id"]
+        s.commit()
+
+    world.ids[("t-a", "L3")], world.ids[("t-a", "L3", "R1")] = place["id"], reg["id"]
+    kai = world.staff(adm, "Kai", [("cashier", place["id"])], "5162")
+    till = world.till(world.device(adm, loc="L3", reg="R1"), kai, "5162")
+    open_drawer(till, reg["id"])
+    assert till.sell(reg["id"], qty=3, tendered=750).status_code == 201
+    worker.run_once(world.app.state.request_factory, world.app.state.settings, "places")
+    worker.run_once(world.app.state.request_factory, world.app.state.settings, "places")   # stock.changed
+    with world.app.state.session_factory() as s:
+        bal = s.get(StockBalance, {"item_id": item["id"], "warehouse_id": wh})
+        assert (bal.qty_micro, bal.value_cents) == (7 * 1_000_000, 700)       # 10 - 3 pcs, 3 × 100 to COGS
+    rec = adm.get("/api/v1/admin/reconciliation").json()
+    bad = {c["check"] for c in rec["checks"] if c["status"] != "ok"}
+    assert bad <= {"R8.books_export"}, [c for c in rec["checks"] if c["status"] != "ok"]
+
+
+def test_warehouse_codes_never_collide_and_duplicates_are_409(shop, world):
+    adm = shop["adm"]
+    taken = adm.post("/api/v1/inventory/warehouses", {"location_id": shop["loc"], "code": "L4-LADU", "name": "x"})
+    assert taken.status_code == 201, taken.text
+    place = adm.post("/api/v1/admin/locations", {"code": "L4", "name": "Neljas"}).json()
+    assert [w["code"] for w in place["warehouses"]] == ["L4-LADU2"]
+    dup = adm.post("/api/v1/inventory/warehouses", {"location_id": shop["loc"], "code": "L4-LADU", "name": "y"})
+    assert dup.status_code == 409, dup.text                                    # was an unhandled 500
+
+
+def test_location_manager_adds_a_warehouse_only_at_own_place(shop, world):
+    mgr = manager_office(shop, world, shop["manager"])                  # manager of L1 only
+    other = mgr.post("/api/v1/inventory/warehouses", {"location_id": world.ids[("t-a", "L2")], "code": "W2",
+                                                      "name": "Võõras"})
+    assert other.status_code == 403, other.text
+    own = mgr.post("/api/v1/inventory/warehouses", {"location_id": shop["loc"], "code": "W1B", "name": "Oma"})
+    assert own.status_code == 201, own.text

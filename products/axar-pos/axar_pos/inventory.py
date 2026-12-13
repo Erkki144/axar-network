@@ -106,7 +106,11 @@ def create_warehouse(s: Session, tenant_id: str, *, location_id: int, code: str,
                   .values(is_default=False))
     w = Warehouse(tenant_id=tenant_id, location_id=location_id, code=code, name=name, is_default=is_default)
     s.add(w)
-    s.commit()
+    try:
+        s.commit()
+    except IntegrityError:
+        s.rollback()
+        raise Conflict("a warehouse with this code exists") from None
     return w
 
 
