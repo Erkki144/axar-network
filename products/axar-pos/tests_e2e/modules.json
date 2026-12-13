@@ -24,6 +24,10 @@
    "kassa",
    "offline"
   ],
+  "test_till_view_reload_ui.py": [
+   "kassa",
+   "kook"
+  ],
   "test_cashier_ui.py": [
    "kassa"
   ],
