@@ -78,6 +78,27 @@ def test_read_only_blocks_every_write_and_every_other_origin(browser, pages, tmp
     assert other_seen == [], "a request reached another origin"
 
 
+LATE = """<!doctype html><meta charset="utf-8"><title>late</title>
+<nav><a href="/one.html">Üks</a> <a href="/late.html">Hiline</a></nav><main id="m">Laadin…</main>
+<script>fetch('/api/slow/places').then(() => { document.getElementById('m').innerHTML = '<h2>Kohad</h2><h3>Kesklinn</h3>'; });</script>"""
+
+
+def test_a_screen_that_renders_after_its_data_is_recorded_once_and_complete(browser, pages, tmp_path):
+    """CI 13.12: a screen whose headings come after an API answer was recorded half-loaded on one path and
+    complete on another - the same screen twice. SCOUT now reads a screen once it stops changing."""
+    d, base, *_ = pages
+    (d / "one.html").write_text('<!doctype html><meta charset="utf-8"><title>1</title>'
+                                '<nav><a href="/one.html">Üks</a> <a href="/late.html">Hiline</a></nav><h1>Üks</h1>',
+                                encoding="utf-8")
+    (d / "late.html").write_text(LATE, encoding="utf-8")
+    t = from_dict({"id": "late", "name": "late", "base_url": base, "authorization": AUTH, "entry": ["/one.html"],
+                   "limits": {"delay_ms": 0, "settle_ms": 100, "max_depth": 2}})
+    m = explore(browser, t, tmp_path / "s", None)
+    late = [s for s in m["states"] if s["url"].endswith("/late.html")]
+    assert len(late) == 1, [(s["clicks"], s["headings"]) for s in late]
+    assert [h["text"] for h in late[0]["headings"]] == ["Kohad", "Kesklinn"]
+
+
 def test_demo_writes_lets_flows_write_but_never_to_another_origin(browser, pages, tmp_path):
     d, base, seen, other_base, other_seen = pages
     (d / "one.html").write_text(GUARDED.replace("OTHER", other_base), encoding="utf-8")

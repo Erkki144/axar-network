@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,6 +28,8 @@ class Recorder(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         self.seen.append(("GET", self.path))
+        if self.path.startswith("/api/slow"):
+            time.sleep(0.9)                    # an API that answers late (screen renders after it)
         if self.path.startswith("/api/"):
             self.send_response(200)
             self.send_header("content-type", "application/json")
