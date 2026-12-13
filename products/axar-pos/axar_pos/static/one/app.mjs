@@ -40,6 +40,9 @@ const LS_PENDING = 'axar.one.pending.v1';
 // journal (LS_PENDING), and a paid basket is cleared in the same step as before.
 const SS_BASKET = 'axar.one.basket.v1';
 const BASKET_MAX_AGE_MS = 12 * 3600 * 1000;
+// The screen this tab was on (mode, open table) - a reload puts the same person back where they were.
+const SS_VIEW = 'axar.one.view.v1';
+const VIEW_MODES = ['express', 'tables', 'kitchen', 'pickup', 'manager'];
 const PENDING_PATHS = [/^\/api\/v1\/sales\/cash$/, /^\/api\/v1\/sales\/[0-9a-f-]{36}\/refunds$/,
   /^\/api\/v1\/orders\/[0-9a-f-]{36}\/pay-cash$/, /^\/api\/v1\/orders\/[0-9a-f-]{36}\/payments$/,
   /^\/api\/v1\/drawer\/\d+\/movements$/];
@@ -631,7 +634,7 @@ function submitTableMove() {
         ({ data } = await api(`/api/v1/orders/${o.id}/merge`, { method: 'POST',
           body: { version: o.version, target_order_id: dst.id, target_version: dst.version } }));
       }
-      S.orderGen++; S.order = data; S.tableId = data.table_id; S.kitchenPending = null;
+      S.orderGen++; S.order = data; S.tableId = data.table_id; S.kitchenPending = null; saveView();
       S.moving = null; closeModal();
       await loadTables();
       setOrderMessage(m.split ? `${Object.values(m.qty).reduce((n, q) => n + q, 0)} toodet tõsteti lauda ${m.target.name}.`
@@ -875,6 +878,30 @@ function saveBasket() {
     sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty,
       price: S.walkinPrice[S.registerId] || {}, note: S.walkinNote[S.registerId] || {} }));
   } catch { /* private mode / full: the basket stays in memory as before */ }
+}
+
+/** Remember this tab's screen; only the same person on the same register gets it back. */
+function saveView() {
+  try {
+    sessionStorage.setItem(SS_VIEW, JSON.stringify({ v: 1, registerId: S.registerId, staff: AUTH.me?.staff_id ?? null,
+      at: Date.now(), mode: S.mode, tableId: S.mode === 'tables' ? S.tableId : null }));
+  } catch { /* private mode: the till still works, it just starts on the counter screen */ }
+}
+
+function savedView() {
+  let rec;
+  try { rec = JSON.parse(sessionStorage.getItem(SS_VIEW) || 'null'); } catch { rec = null; }
+  if (!rec || rec.v !== 1 || rec.registerId !== S.registerId || rec.staff !== (AUTH.me?.staff_id ?? null)
+      || typeof rec.at !== 'number' || Date.now() - rec.at > BASKET_MAX_AGE_MS || !VIEW_MODES.includes(rec.mode)) return null;
+  return { mode: rec.mode, tableId: rec.mode === 'tables' && Number.isInteger(rec.tableId) && rec.tableId > 0 ? rec.tableId : null };
+}
+
+/** Re-open the table that was open before the reload - only while it still has an open bill (never creates one). */
+async function restoreTable(id) {
+  await loadTables();
+  const tb = S.tables.find((x) => x.id === id);
+  if (S.mode !== 'tables' || S.tableId || !tb?.open_order) { saveView(); return; }
+  selectTable(id);
 }
 
 /** Put back a saved basket of THIS register; anything unknown or out of range is dropped. */
@@ -1156,8 +1183,9 @@ function renderRegisterSelect() {
 }
 
 function activateMode(next) {
-  if (!['express', 'tables', 'kitchen', 'pickup', 'manager'].includes(next)) return;
+  if (!VIEW_MODES.includes(next)) return;
   S.mode = next; S.category = 'Kõik'; S.markSoldOut = false;
+  saveView();
   document.querySelectorAll('.nav-item').forEach((b) => {
     const on = b.dataset.mode === next;
     b.classList.toggle('active', on);
@@ -1329,14 +1357,14 @@ async function reloadOrder() {
     const { data } = await api(`/api/v1/orders/${cur.id}`);
     if (S.order?.id !== data.id) return;
     if (!['open', 'partially_paid'].includes(data.status)) {
-      S.order = null; S.tableId = null; S.orderGen++;
+      S.order = null; S.tableId = null; S.orderGen++; saveView();
       setOrderMessage(data.status === 'merged' ? `${data.table_name}: arve liideti teise laua arvega (teises seadmes).`
         : `${data.table_name}: arve on tasutud (teises seadmes või aknas).`);
       return;
     }
-    if (data.version >= S.order.version) { S.order = data; S.tableId = data.table_id; } // moved on another device
+    if (data.version >= S.order.version) { S.order = data; S.tableId = data.table_id; saveView(); } // moved on another device
   } catch (e) {
-    if (!(e instanceof NetworkError) && S.order?.id === cur.id) { S.order = null; S.tableId = null; S.orderGen++; }
+    if (!(e instanceof NetworkError) && S.order?.id === cur.id) { S.order = null; S.tableId = null; S.orderGen++; saveView(); }
   }
 }
 
@@ -1364,6 +1392,7 @@ function selectTable(id) {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne laua vahetamist.'); return; }
   const gen = ++S.orderGen; // drop edits queued for the previous bill
   S.tableId = id; S.order = null; S.kitchenPending = null; S.orderMsg = { text: '', cls: '' };
+  saveView();
   refreshTableView();
   S.orderQueue = S.orderQueue.then(async () => {
     if (gen !== S.orderGen) return;
@@ -1374,7 +1403,7 @@ function selectTable(id) {
       announce(`Valitud ${data.table_name}`);
     } catch (e) {
       if (gen !== S.orderGen) return;
-      S.tableId = null;
+      S.tableId = null; saveView();
       setOrderMessage(`Arvet ei saanud avada: ${e.message}`, 'error');
     }
     refreshTableView();
@@ -2630,7 +2659,7 @@ function clearPaidCart(key) {
     // The server closed the bill in the payment transaction: nothing durable
     // is kept on this device, we only drop our view of it.
     const id = key.slice('order:'.length);
-    if (S.order?.id === id) { S.order = null; S.tableId = null; S.orderGen++; }
+    if (S.order?.id === id) { S.order = null; S.tableId = null; S.orderGen++; saveView(); }
     S.tables.forEach((tb) => { if (tb.open_order?.id === id) tb.open_order = null; });
     loadTables().then(() => { if (S.mode === 'tables') renderTableGrid(); });
   } else if (key.startsWith('walkin:')) {
@@ -3299,7 +3328,9 @@ async function loadWorkspace() {
   S.storageOk = storageWorks();
   S.locksOk = Boolean(globalThis.navigator?.locks && typeof navigator.locks.request === 'function');
   await refreshDrawer();
-  activateMode(S.mode || 'express');
+  const view = savedView();
+  activateMode(view?.mode || S.mode || 'express');
+  if (view?.tableId) await restoreTable(view.tableId);
   if (restored) { scheduleQuote(); announce(`Ostukorv taastati (${restored} toodet).`); }
   checkPendingJournal(); // crash/reload recovery before any new sale
   startLive();
