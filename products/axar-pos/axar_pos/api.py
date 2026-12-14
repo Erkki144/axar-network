@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, availability, catalog, closing, events, realms, inventory, offline, orders, payments, proposals, reconcile, services, sync
+from . import __version__, auth, availability, catalog, closing, events, losses, realms, inventory, offline, orders, payments, proposals, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -2015,6 +2015,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def _z_out(c, names: dict[str, str]) -> dict:
         return {**closing.closure_out(c), "created_by_name": names.get(c.created_by, c.created_by)}
+
+    @app.get("/api/v1/admin/losses")
+    def admin_losses(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None):
+        """Written-off returns and voids after the kitchen for business days date_from..date_to (button audit G9).
+        Default: the current business day. A location manager sees only their own places."""
+        scope = _z_scope(who)
+        today = services.business_date_for(settings.clock(), settings)
+        first, last = date_from or date_to or today, date_to or date_from or today
+        if last < first:
+            raise HTTPException(422, "date_to is before date_from")
+        if (last - first).days >= losses.MAX_DAYS:
+            raise HTTPException(422, f"at most {losses.MAX_DAYS} days at a time")
+        return losses.losses(s, who.tenant_id, first, last, settings, scope, _names(s, who.tenant_id))
 
     @app.get("/api/v1/admin/day-closures/preview")
     def admin_day_close_preview(location_id: int, who: Who, s: Db, business_date: date | None = None):

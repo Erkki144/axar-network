@@ -33,6 +33,7 @@ Every write endpoint already has a unit test; the gaps below are about
 | Tooted ja hinnad | products, price drafts, 4-eyes approval | yes (list + draft status) |
 | Töötajad | staff, roles, PIN, office login, till grants | yes |
 | **Vahetused (new)** | read only | drawers of a day + movements with names |
+| Kaod (14.12) | read only | written-off returns and kitchen voids of a period, per product |
 | Ülekanded (13.12) | bank statement import (sandbox) | invoices owed / overdue / paid, every bank line with its outcome |
 | Kassa seaded | POS settings (offline limit etc.), audited | yes |
 | Võrguühenduseta kirjed | quarantine decisions | yes |
@@ -48,4 +49,4 @@ Every write endpoint already has a unit test; the gaps below are about
 | G5 | Audit log: stored, no screen | **fixed**: office Tegevuste logi (names instead of ids, problems-only filter; owner or tenant-wide manager) |
 | G7 | Staff deactivate: API exists, no button | **fixed**: two-step Deaktiveeri in Töötajad; sessions end, PIN freed |
 | G8 | Inventory production / returns / extra warehouse / sell-item setup: API only | later PR |
-| G9 | Waste report (refund waste, PR #92): rows exist on the stock card, no summary | after #92 |
+| G9 | Waste report (refund waste, PR #92): rows exist on the stock card, no summary | **fixed 14.12**: office Kaod (written-off returns + voids after the kitchen for a period, per product and line by line, with reasons and people; `GET /admin/losses`) |
