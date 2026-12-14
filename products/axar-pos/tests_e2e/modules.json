@@ -116,6 +116,11 @@
    "kontor",
    "oigused"
   ],
+  "test_office_losses_ui.py": [
+   "kontor",
+   "ladu",
+   "kook"
+  ],
   "test_office_receivables_ui.py": [
    "kontor",
    "finantsid"

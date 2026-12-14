@@ -732,6 +732,12 @@ def test_bank_lines_and_invoices_are_back_office_only(shop):
         assert shop["adm"].get(path).status_code == 200                   # owner back office
 
 
+def test_losses_report_is_back_office_only(shop):
+    """Button audit G9: written-off returns and voids name people and reasons - not for a till session."""
+    assert shop["till"].get("/api/v1/admin/losses").status_code == 403                   # cashier till
+    assert shop["adm"].get("/api/v1/admin/losses").status_code == 200                    # owner back office
+
+
 def test_offline_limit_setting_needs_an_owner_or_tenant_wide_manager(shop, world):
     """POS settings apply to every location: a cashier till and a manager of one
     location may read nothing / change nothing; the owner may (audited)."""
