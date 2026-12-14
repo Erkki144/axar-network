@@ -88,6 +88,9 @@ def test_only_this_registers_sane_basket_is_put_back(tablet, server):
     reload_with({**saved, "qty": {str(kohv): 3, "999999": 1, str(kohv + 1): 5000}})
     expect(p.locator("#basket-count")).to_have_text("3")
     assert lines(p) == ["Kohv"]
+    # The restored basket asks the server for its sums and saves itself again when they come back;
+    # wait for that, or (on a slow machine) it lands after the next record is written and replaces it.
+    wait_quote(p)
     for bad in ({**saved, "registerId": saved["registerId"] + 1000},          # another register's basket
                 {**saved, "at": saved["at"] - 13 * 3600 * 1000},              # older than 12 h
                 {**saved, "v": 2},                                             # unknown format
