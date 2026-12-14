@@ -725,6 +725,13 @@ def test_sync_push_only_for_the_devices_own_journal_and_quarantine_needs_a_manag
     assert shop["adm"].get("/api/v1/sync/quarantine").status_code == 200         # owner back office
 
 
+def test_bank_lines_and_invoices_are_back_office_only(shop):
+    """Button audit G3: the statement lines say who paid what - not for a till session."""
+    for path in ("/api/v1/receivables/bank-transactions", "/api/v1/receivables/invoices"):
+        assert shop["till"].get(path).status_code == 403                  # cashier till
+        assert shop["adm"].get(path).status_code == 200                   # owner back office
+
+
 def test_offline_limit_setting_needs_an_owner_or_tenant_wide_manager(shop, world):
     """POS settings apply to every location: a cashier till and a manager of one
     location may read nothing / change nothing; the owner may (audited)."""

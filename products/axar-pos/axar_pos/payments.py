@@ -649,6 +649,16 @@ def invoices(s: Session, tenant_id: str) -> list[CustomerInvoice]:
                           .order_by(CustomerInvoice.invoice_no.desc()).limit(200)))
 
 
+def bank_transactions(s: Session, tenant_id: str, limit: int = 200) -> list[tuple[BankTransaction, str | None]]:
+    """Imported statement lines, newest first, with the number of the invoice each one paid (if any)."""
+    q = (select(BankTransaction, CustomerInvoice.invoice_no)
+         .outerjoin(CustomerInvoice, (CustomerInvoice.id == BankTransaction.invoice_id)
+                    & (CustomerInvoice.tenant_id == tenant_id))
+         .where(BankTransaction.tenant_id == tenant_id)
+         .order_by(BankTransaction.id.desc()).limit(limit))
+    return [(t, no) for t, no in s.execute(q)]
+
+
 def cash_in_payments(s: Session, tenant_id: str, drawer_id: int) -> int:
     return s.scalar(select(func.coalesce(func.sum(Payment.amount_cents + Payment.rounding_cents), 0)).where(
         Payment.tenant_id == tenant_id, Payment.drawer_session_id == drawer_id, Payment.method == "cash",

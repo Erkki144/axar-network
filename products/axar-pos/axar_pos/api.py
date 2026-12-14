@@ -1560,6 +1560,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             lines=[payments.BankLine(x.bank_tx_id, x.booked_date, x.amount_cents, x.reference, x.payer)
                    for x in body.lines])
 
+    @app.get("/api/v1/receivables/bank-transactions")
+    def bank_transactions(who: Receivables, s: Db):
+        """What each imported statement line did: paid an invoice, part of it, more than it (surplus kept for a
+        person) or matched nothing. The office reads it back after an import (button audit G3)."""
+        return [{"id": t.id, "bank_tx_id": t.bank_tx_id, "booked_date": t.booked_date.isoformat(),
+                 "amount_cents": t.amount_cents, "reference": t.reference, "payer": t.payer,
+                 "invoice_id": t.invoice_id, "invoice_no": no, "allocated_cents": t.allocated_cents,
+                 "unallocated_cents": t.amount_cents - t.allocated_cents, "status": t.status,
+                 "created_at": t.created_at.isoformat()}
+                for t, no in payments.bank_transactions(s, who.tenant_id)]
+
     @app.get("/api/v1/kitchen/tickets")
     def kitchen_tickets(who: KitchenReader, s: Db, kitchen_id: int | None = None):
         if kitchen_id is not None:
