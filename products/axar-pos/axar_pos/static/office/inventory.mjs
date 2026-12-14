@@ -99,12 +99,67 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         });
         td.append(post);
       }
+      const extra = [];
+      if (d.status === 'posted' && !(d.doc_type === 'invoice' && d.matches_document_id)) {
+        const back = el('button', 'secondary-btn inv-return', 'Tagasta tarnijale'); back.type = 'button';
+        back.addEventListener('click', () => {
+          const open = tb.querySelector(`tr.inv-return-row[data-doc="${CSS.escape(d.doc_no)}"]`);
+          if (open) { open.remove(); return; }
+          tr.after(returnRow(d, body));
+        });
+        td.append(back);
+      }
+      for (const r of d.returns || []) {
+        const rr = el('tr', 'inv-returned'); rr.dataset.doc = d.doc_no; rr.dataset.return = r.return_no;
+        const c = el('td', 'muted', `↩ Tagastus ${r.return_no} (${r.business_date}): ${r.name} ${formatQty(r.qty_micro, r.uom)}, laost välja ${formatEuro(r.value_cents)}`);
+        c.colSpan = 7; rr.append(c); extra.push(rr);
+      }
       tr.append(el('td', null, sup ? sup.name : '?'), el('td', null, d.doc_no), el('td', null, d.doc_date),
         el('td', 'num', formatEuro(d.net_cents)), el('td', 'num', formatEuro(d.gross_cents)),
         el('td', null, d.status === 'draft' ? 'Mustand' : 'Kinnitatud'), td);
-      tb.append(tr);
+      tb.append(tr, ...extra);
     }
     table.append(th, tb); body.append(table);
+  }
+
+  /** Return to the supplier (G8): goods of a posted receipt go back at average cost. The return
+   * note number is the server's idempotency key, so a double click or a retry returns once. */
+  function returnRow(d, body) {
+    const row = el('tr', 'inv-return-row'); row.dataset.doc = d.doc_no;
+    const cell = el('td'); cell.colSpan = 7;
+    const itSel = el('select'); itSel.id = 'ret-item'; itSel.setAttribute('aria-label', 'Tagastatav kaup');
+    for (const id of [...new Set(d.lines.map((l) => l.item_id))]) {
+      const x = item(id); const got = d.lines.filter((l) => l.item_id === id).reduce((a, l) => a + l.qty_micro, 0);
+      const gone = (d.returns || []).filter((r) => r.item_id === id).reduce((a, r) => a + r.qty_micro, 0);
+      itSel.append(option(id, `${x ? x.name : `kaup ${id}`} (saadud ${formatQty(got, x?.uom)}, tagastatud ${formatQty(gone, x?.uom)})`));
+    }
+    const qty = el('input'); qty.id = 'ret-qty'; qty.inputMode = 'decimal'; qty.placeholder = 'nt 2 või 0,5';
+    const no = el('input'); no.id = 'ret-no'; no.autocomplete = 'off'; no.placeholder = 'tagastuslehe nr';
+    const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'ret-msg';
+    const go = el('button', 'primary-btn', 'Kinnita tagastus'); go.type = 'button'; go.id = 'ret-save';
+    go.addEventListener('click', async () => {
+      const q = parseQty(qty.value);
+      if (q === null) { msg.replaceChildren(stateBox('error', 'Kogus on vigane (nt 2 või 0,5).')); return; }
+      if (!no.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta tagastuslehe number.')); return; }
+      go.disabled = true;
+      try {
+        await api(`/api/v1/inventory/documents/${d.id}/returns`, { method: 'POST',
+          body: { item_id: Number(itSel.value), qty_micro: q, return_no: no.value.trim() } });
+        announce(`Tagastus ${no.value.trim()} kinnitatud`);
+        renderInvoices(body);
+      } catch (e) {
+        go.disabled = false;
+        msg.replaceChildren(stateBox('error', e instanceof ApiError && e.code === 'invalid_inventory'
+          ? (/more than was received/.test(e.message) ? 'Rohkem kui sellelt arvelt saadi, tagastada ei saa.' : 'Kontrolli kogust ja numbrit.')
+          : e instanceof ApiError && e.status === 409 ? 'See tagastuslehe number on selle kauba jaoks juba teise kogusega kasutatud.'
+          : e.message));
+      }
+    });
+    const form = el('div', 'inv-form transfer-form');
+    form.append(field('Kaup', itSel), field('Kogus', qty), field('Tagastuslehe nr', no), go, msg);
+    cell.append(el('p', 'muted', 'Kaup läheb laost välja keskmise omahinnaga; kulusse ei lähe midagi. Tarnija kreeditarve tuleb eraldi.'), form);
+    row.append(cell);
+    return row;
   }
 
   function renderInvoiceForm(body) {

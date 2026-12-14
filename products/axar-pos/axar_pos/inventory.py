@@ -49,6 +49,7 @@ from .models import (
     Supplier,
     SupplierDocument,
     SupplierDocumentLine,
+    SupplierReturn,
     Warehouse,
 )
 from .services import Conflict, DomainError, NotFound, stock_source
@@ -351,12 +352,33 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
 
 
 def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id: int, qty_micro: int,
-                       return_no: str, now: datetime) -> StockMovement:
-    """Partial return of received goods at current average cost."""
+                       return_no: str, now: datetime, actor: str | None = None,
+                       bdate: date | None = None) -> tuple[SupplierReturn, bool]:
+    """Partial return of received goods at current average cost.
+
+    The return note number is stored and is the idempotency key: the same (document, number,
+    item) again returns the first return (created=False) and moves nothing; the same number
+    with another quantity is refused."""
+    return_no = return_no.strip()
+    if not return_no:
+        raise InvalidInventory("return number is required")
     doc = s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id,
                                                   SupplierDocument.tenant_id == tenant_id))
     if doc is None or doc.status != "posted" or (doc.doc_type == "invoice" and doc.matches_document_id):
         raise InvalidInventory("returns are made against the posted receipt document")
+
+    def same() -> SupplierReturn | None:
+        return s.scalar(select(SupplierReturn).where(
+            SupplierReturn.tenant_id == tenant_id, SupplierReturn.document_id == document_id,
+            SupplierReturn.return_no == return_no, SupplierReturn.item_id == item_id))
+
+    def replay(r: SupplierReturn) -> tuple[SupplierReturn, bool]:
+        if r.qty_micro != qty_micro:
+            raise Conflict("this return number is already used for this item with another quantity")
+        return r, False
+
+    if (r := same()) is not None:
+        return replay(r)
     received = sum(ln.qty_micro for ln in doc.lines if ln.item_id == item_id)
     returned = s.scalar(select(func.coalesce(func.sum(-StockMovement.qty_micro), 0)).where(
         StockMovement.tenant_id == tenant_id, StockMovement.kind == "supplier_return",
@@ -368,16 +390,35 @@ def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id:
     n = s.scalar(select(func.count()).select_from(StockMovement).where(
         StockMovement.tenant_id == tenant_id, StockMovement.kind == "supplier_return",
         StockMovement.ref_id == document_id)) or 0
-    _consume(s, bal, qty_micro, kind="supplier_return", ref_type="supplier_document", ref_id=document_id,
-             ref_line=1000 + n, bdate=now.date(), now=now, to_cogs=False)
+    day = bdate or now.date()
+    cost = _consume(s, bal, qty_micro, kind="supplier_return", ref_type="supplier_document", ref_id=document_id,
+                    ref_line=1000 + n, bdate=day, now=now, to_cogs=False)
+    r = SupplierReturn(tenant_id=tenant_id, document_id=document_id, return_no=return_no, item_id=item_id,
+                       qty_micro=qty_micro, value_cents=cost, ref_line=1000 + n, business_date=day,
+                       returned_by=actor, created_at=now)
+    s.add(r)
     _stock_changed(s, tenant_id, doc.warehouse_id, [item_id], "supplier_return", document_id, now)
     try:
         s.commit()
     except IntegrityError:
         s.rollback()
+        if (r := same()) is not None:       # the same return arrived twice at once: one of them wins
+            return replay(r)
         raise Conflict("concurrent return; retry") from None
-    return s.scalar(select(StockMovement).where(StockMovement.ref_id == document_id,
-                                                StockMovement.ref_line == 1000 + n))
+    return r, True
+
+
+def supplier_returns(s: Session, tenant_id: str) -> dict[str, list[dict]]:
+    """Every return to a supplier, by receipt document, oldest first."""
+    rows = s.execute(select(SupplierReturn, Item).join(Item, Item.id == SupplierReturn.item_id).where(
+        SupplierReturn.tenant_id == tenant_id).order_by(SupplierReturn.id)).all()
+    out: dict[str, list[dict]] = {}
+    for r, it in rows:
+        out.setdefault(r.document_id, []).append(
+            {"return_no": r.return_no, "item_id": r.item_id, "name": it.name, "uom": it.uom,
+             "qty_micro": r.qty_micro, "value_cents": r.value_cents, "business_date": r.business_date.isoformat(),
+             "returned_by": r.returned_by})
+    return out
 
 
 # ------------------------------------------------------------- transfers (#14)

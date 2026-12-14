@@ -118,13 +118,48 @@ def test_partial_return_to_supplier_at_average_cost(inv):
     doc = deliver(inv)
     r = inv["m"].post(f"/api/v1/inventory/documents/{doc}/returns",
                       {"item_id": inv["potato"], "qty_micro": KG, "return_no": "TAG-1"})
-    assert r.status_code == 201 and r.json() == {"qty_micro": -KG, "value_cents": -500}
+    assert r.status_code == 201
+    assert {k: r.json()[k] for k in ("return_no", "qty_micro", "value_cents")} == {"return_no": "TAG-1", "qty_micro": -KG,
+                                                                                   "value_cents": -500}
     st = stock_of(inv, inv["potato"])
     assert (st["qty_micro"], st["value_cents"]) == (9 * KG, 4500)
     r = inv["m"].post(f"/api/v1/inventory/documents/{doc}/returns",
                       {"item_id": inv["potato"], "qty_micro": 10 * KG, "return_no": "TAG-2"})
     assert r.status_code == 422                                                # more than received
     assert recon(inv)["cogs_cents"] == 0                                       # a return is not COGS
+
+
+def test_a_return_note_is_kept_and_the_same_return_twice_moves_stock_once(inv):
+    """Button audit G8 (14.12): the return number was accepted and dropped, and the same return sent
+    twice (double click, retry after a lost answer) took the goods off the stock twice."""
+    doc = deliver(inv)
+    body = {"item_id": inv["potato"], "qty_micro": 2 * KG, "return_no": "TAG-7"}
+    first = inv["m"].post(f"/api/v1/inventory/documents/{doc}/returns", body)
+    again = inv["m"].post(f"/api/v1/inventory/documents/{doc}/returns", body)
+    assert (first.status_code, again.status_code) == (201, 200)
+    assert again.json() == first.json()
+    assert stock_of(inv, inv["potato"])["qty_micro"] == 8 * KG                  # taken off once
+    clash = inv["m"].post(f"/api/v1/inventory/documents/{doc}/returns", {**body, "qty_micro": KG})
+    assert clash.status_code == 409                                             # same number, other quantity
+    blank = inv["m"].post(f"/api/v1/inventory/documents/{doc}/returns", {**body, "return_no": "   "})
+    assert blank.status_code == 422
+    assert stock_of(inv, inv["potato"])["qty_micro"] == 8 * KG
+    kinds = [x["kind"] for x in inv["m"].get(f"/api/v1/inventory/items/{inv['potato']}/card").json()]
+    assert kinds.count("supplier_return") == 1
+    listed = next(d for d in inv["m"].get("/api/v1/inventory/documents").json() if d["id"] == doc)["returns"]
+    assert [(x["return_no"], x["name"], x["qty_micro"], x["value_cents"]) for x in listed] == [("TAG-7", "Kartul", 2 * KG, 1000)]
+    assert listed[0]["returned_by"]
+    recon(inv)
+
+
+def test_another_company_cannot_see_or_return_against_a_document(inv, b):
+    doc = deliver(inv)
+    inv["m"].post(f"/api/v1/inventory/documents/{doc}/returns", {"item_id": inv["potato"], "qty_micro": KG, "return_no": "T1"})
+    mb = b.as_role("manager")
+    r = mb.post(f"/api/v1/inventory/documents/{doc}/returns", {"item_id": inv["potato"], "qty_micro": KG, "return_no": "T1"})
+    assert r.status_code in (404, 422)
+    assert all(not d["returns"] for d in mb.get("/api/v1/inventory/documents").json())
+    assert stock_of(inv, inv["potato"])["qty_micro"] == 9 * KG
 
 
 def test_batch_production_then_sale_never_double_deducts(a, inv):
