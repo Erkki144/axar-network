@@ -10,3 +10,7 @@
 
 /* Minimum 48px touch targets throughout normal cashier operation. */
 .qty-btn{min-width:48px;width:48px;min-height:48px;height:48px}.search-wrap{height:48px}.category-btn{height:48px}.outline-button{min-height:48px}.quick-amounts button{min-height:48px}.close-modal{width:48px;height:48px}
+/* UX-1 (#60 UX gate 15.12): on a till/tablet (>980px) the screen is a fixed-height shell - the menu and the
+   basket scroll inside their own panels and the payment block never leaves the screen (was: the whole page
+   scrolled, Sularaha/Kaart sat below 800px on 1280x800 and the page jumped 198px on the first tap at 1024x768). */
+@media(min-width:981px){.app-shell{height:100dvh;min-height:0;overflow:hidden}.sr-only{top:0;left:0}.main{min-height:0;overflow-y:auto;overscroll-behavior:contain}.checkout{min-height:0;overflow-y:auto;overscroll-behavior:contain}.basket-items{flex:1 1 auto;min-height:96px;max-height:none}.basket-footer{position:sticky;bottom:0;background:#fff;z-index:1;flex-shrink:0}.topbar{position:sticky;top:0;z-index:2;background:#f8faf9;flex-shrink:0}}
