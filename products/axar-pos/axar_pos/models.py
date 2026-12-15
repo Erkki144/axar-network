@@ -1047,6 +1047,31 @@ class SupplierDocumentLine(Base):
     vat_recoverable: Mapped[bool] = mapped_column(default=True)
 
 
+class SupplierReturn(Base):
+    """Goods sent back to the supplier against a posted receipt document (button audit G8).
+
+    Append-only. The return note number is kept (it was accepted and dropped before) and is
+    the idempotency key: the same number, document and item again is the same return, so a
+    double click or a retry after a lost answer takes the goods off the stock only once."""
+
+    __tablename__ = "supplier_returns"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), index=True)
+    return_no: Mapped[str] = mapped_column(String(64))
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    qty_micro: Mapped[int] = mapped_column(BigInteger)       # positive: how much went back
+    value_cents: Mapped[int] = mapped_column(BigInteger)     # positive: stock value that left
+    ref_line: Mapped[int] = mapped_column(Integer)           # the stock movement's ref_line
+    business_date: Mapped[date] = mapped_column(Date)
+    returned_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime]
+
+    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "return_no", "item_id",
+                                       name="uq_supplier_return"),)
+
+
 class StockBalance(Base):
     __tablename__ = "stock_balances"
 
