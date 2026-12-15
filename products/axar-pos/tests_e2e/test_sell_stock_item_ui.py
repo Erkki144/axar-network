@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from playwright.sync_api import expect
 
-from test_cashier_ui import add, open_drawer, pay
+from test_cashier_ui import add, open_drawer, wait_quote
 from test_inventory_ui import open_inventory, open_till, page  # noqa: F401  (fixture)
 
 
@@ -63,20 +63,27 @@ def test_bottle_is_linked_sold_refunded_to_stock_and_unlinked(page):  # noqa: F8
     open_till(p)
     open_drawer(p)
     add(p, "Mineraalvesi 0,5 l", 3)
-    pay(p, "20,00")
+    wait_quote(p)
+    p.click("#pay-button")
+    p.fill("#tender-input", "20,00")
+    p.dblclick("#confirm-payment")                                     # an impatient double click sells once
     p.click("#next-customer")
     p.click('[data-mode="manager"]')
     p.locator("#sales-list button", has_text="Tagasta").first.click()
     p.locator('button[aria-label="Tagasta veel: Mineraalvesi 0,5 l"]').click()
     p.locator(".refund-disposition").select_option("restock")
     p.fill("#refund-reason", "pudel avamata")
-    p.click("#confirm-refund")
+    p.dblclick("#confirm-refund")                                      # ... and refunds once
     expect(p.locator("#refund-paid")).to_be_visible()
 
     open_inventory(p)                                                  # 10 - 3 + 1 at 1,00 € each
     row = stock_row(p, "VEEPUDEL")
     expect(row).to_contain_text("8 tk")
     expect(row).to_contain_text("8,00 €")
+    row.locator("button").click()                                      # the card: each step exactly once
+    for kind, qty in (("receipt", "10 tk"), ("sale_consumption", "−3 tk"), ("refund_restock", "1 tk")):
+        expect(p.locator(f"tr[data-kind='{kind}']")).to_have_count(1)
+        expect(p.locator(f"tr[data-kind='{kind}']")).to_contain_text(qty)
 
     # another item, entered as an ingredient: the choice says what happens, one click does it
     p.locator('[data-tab="recipes"]').click()

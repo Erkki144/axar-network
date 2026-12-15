@@ -148,6 +148,30 @@ def test_catalog_cannot_set_item_mode_without_an_item(shop):
     assert r.status_code == 422, r.text
 
 
+def test_repeating_the_sale_or_the_refund_moves_stock_once(shop, app, settings):
+    """Lost answer: the till sends the same sale and the same refund again (same keys), and the worker
+    runs again. 24 bottles - 3 sold + 1 back = 22, at € 1.00 each."""
+    assert link(shop, shop["bottle"]).status_code == 200
+    a, m = shop["a"], shop["m"]
+    first, again = a.sell([("COLA", 3)], 1000, key="sale-key-1"), a.sell([("COLA", 3)], 1000, key="sale-key-1")
+    assert (first.status_code, again.status_code) == (201, 200) and first.json()["id"] == again.json()["id"]
+    run(shop)
+    run(shop)
+    assert pieces(shop, "bottle") == (21, 2100)
+    body = {"register_id": a.register_id(), "reason": "pudel avamata",
+            "lines": [{"line_no": 1, "quantity": 1, "disposition": "restock"}]}
+    path = f"/api/v1/sales/{first.json()['id']}/refunds"
+    codes = [m.post(path, body, headers={"Idempotency-Key": "refund-key-1"}).status_code for _ in range(2)]
+    assert codes == [201, 200]
+    run(shop)
+    run(shop)
+    assert pieces(shop, "bottle") == (22, 2200)
+    card = m.get(f"/api/v1/inventory/items/{shop['bottle']}/card").json()
+    assert [(x["kind"], x["qty_micro"] // KG) for x in card] == [("receipt", 24), ("sale_consumption", -3),
+                                                                ("refund_restock", 1)]
+    assert r9(shop)["status"] == "ok"
+
+
 def test_another_company_cannot_link(shop, b):
     r = b.as_role("manager").post("/api/v1/inventory/sell-item", {"product_id": shop["cola"], "item_id": shop["bottle"]})
     assert r.status_code == 404
