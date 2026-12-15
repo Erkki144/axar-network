@@ -358,7 +358,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     'device.revoke': 'Seade tühistatud', 'enroll_code.create': 'Sidumiskood loodud', 'staff.create': 'Töötaja lisatud',
     'staff.pin_set': 'PIN muudetud', 'staff.registers_set': 'Kassaõigused muudetud', 'staff.credentials_set': 'Kontori ligipääs antud',
     'staff.deactivate': 'Töötaja deaktiveeritud', 'pos_settings.changed': 'Kassa seaded muudetud',
-    'receipt_series.changed': 'Tšekiseeria muudetud', 'card.late_approval': 'Kaardimakse hiline kinnitus',
+    'stock.offer_linked': 'Toote laokaup muudetud', 'receipt_series.changed': 'Tšekiseeria muudetud', 'card.late_approval': 'Kaardimakse hiline kinnitus',
     'card.provider_mismatch': 'Kaardimakse lahknevus', 'sync.conflict': 'Võrguühenduseta kirje konflikt',
     'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
   };

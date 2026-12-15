@@ -52,7 +52,7 @@ from .models import (
     SupplierReturn,
     Warehouse,
 )
-from .services import Conflict, DomainError, NotFound, stock_source
+from .services import Conflict, DomainError, NotFound, set_stock_mode, stock_source
 
 ITEM_KINDS = ("ingredient", "finished", "resale", "packaging")
 UOMS = ("kg", "l", "pcs")
@@ -523,7 +523,8 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
             raise NotFound("product not found")
         if p.stock_mode == "item":
             raise InvalidInventory("this offer sells a stocked item; it cannot also consume a recipe")
-        p.stock_mode = "recipe"
+        if p.stock_mode != "recipe":
+            set_stock_mode(s, tenant_id, p, "recipe", None, now)
         key = Recipe.product_id == product_id
     else:
         _item(s, tenant_id, output_item_id)
@@ -538,17 +539,40 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
     return r
 
 
-def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int) -> Product:
-    """The offer consumes ONE unit of a finished/resale item per sale unit."""
-    p = s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id))
+def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | None, now: datetime,
+              as_resale: bool = False) -> tuple[Product, dict | None]:
+    """The offer consumes ONE piece of a finished/resale item per sale unit.
+
+    ``item_id`` None removes the link: the offer goes back to its recipe, if it has one, else to
+    "not tracked". ``as_resale`` also turns an ingredient into resale goods (the office made every
+    new item an ingredient before 15.12). Does not commit; returns the product and what changed
+    (None when it was already so)."""
+    from . import catalog
+
+    p = s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id).with_for_update())
     if p is None:
         raise NotFound("product not found")
-    it = _item(s, tenant_id, item_id)
-    if it.kind not in ("finished", "resale"):
-        raise InvalidInventory("only finished or resale items can be sold directly")
-    p.stock_mode, p.stock_item_id = "item", item_id
-    s.commit()
-    return p
+    before = {"mode": p.stock_mode, "item": p.stock_item_id}
+    if item_id is None:
+        if p.stock_mode != "item":
+            return p, None
+        has_recipe = s.scalar(select(Recipe.id).where(Recipe.tenant_id == tenant_id,
+                                                      Recipe.product_id == product_id).limit(1)) is not None
+        set_stock_mode(s, tenant_id, p, "recipe" if has_recipe else "none", None, now)
+    else:
+        it = _item(s, tenant_id, item_id)
+        if it.uom != "pcs":
+            raise InvalidInventory("only items counted in pieces can be sold one to one; use a recipe instead")
+        if it.kind not in ("finished", "resale"):
+            if not (as_resale and it.kind == "ingredient"):
+                raise InvalidInventory("only finished or resale items can be sold directly")
+            it.kind = "resale"
+        if before == {"mode": "item", "item": item_id}:
+            return p, None
+        set_stock_mode(s, tenant_id, p, "item", item_id, now)
+    p.version += 1
+    catalog._emit_product(s, p, now, "updated")        # the tills re-read it (refund choices depend on it)
+    return p, {"product_id": p.id, "before": before, "after": {"mode": p.stock_mode, "item": p.stock_item_id}}
 
 
 def recipe_for(s: Session, tenant_id: str, *, product_id: int | None = None, output_item_id: int | None = None,

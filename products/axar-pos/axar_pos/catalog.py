@@ -42,7 +42,7 @@ from .models import (
     ProductBarcode,
     ProductGroup,
 )
-from .services import Conflict, DomainError, Forbidden, NotFound, tax_rate_for
+from .services import Conflict, DomainError, Forbidden, NotFound, set_stock_mode, tax_rate_for
 
 PRODUCT_KINDS = ("standard", "system", "gift_card", "open_price")   # open_price: the cashier types the amount
 STOCK_MODES = ("none", "item", "recipe")
@@ -345,6 +345,8 @@ def create_product(s: Session, tenant_id: str, *, actor: str, now: datetime, sku
         raise InvalidCatalog("product number (sku) is required, max 64 characters")
     _validate({"name": name, "kind": kind, "tax_category": tax_category, "stock_mode": stock_mode,
                "prep_station": prep_station})
+    if stock_mode == "item":
+        raise InvalidCatalog("link the product to a stock item after creating it (inventory, sell-item)")
     if group_id is not None:
         _group(s, tenant_id, group_id)
     if s.scalar(select(Product.id).where(Product.tenant_id == tenant_id, Product.sku == sku)) is not None:
@@ -436,6 +438,11 @@ def update_product(s: Session, tenant_id: str, product_id: int, *, now: datetime
             raise Conflict("this product has been sold: create a new product instead of switching it "
                            "to or from an open price (the sale history must keep its meaning)")
     was_active = p.active
+    fields = dict(fields)
+    if (mode := fields.pop("stock_mode", None)) is not None and mode != p.stock_mode:
+        if mode == "item" and p.stock_item_id is None:
+            raise InvalidCatalog("link the product to a stock item first (inventory, sell-item)")
+        set_stock_mode(s, tenant_id, p, mode, p.stock_item_id, now)
     for k, v in fields.items():
         if k == "name":
             v = v.strip()[:200]

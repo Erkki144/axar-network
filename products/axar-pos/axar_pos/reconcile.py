@@ -22,6 +22,8 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter, defaultdict
+from collections.abc import Container
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -333,22 +335,29 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
     its stocked lines (recipe ingredients or the stocked item), and no sale
     consumption points to a sale that does not exist."""
     f = _Finding("R9.stock_consumption", "Iga müügi laoliikumised on olemas (retsept / laokaup)")
-    applied = _applied(s, tenant_id, "stock.consume")
+    applied = dict(s.execute(select(InboxEntry.event_id, InboxEntry.processed_at).where(
+        InboxEntry.tenant_id == tenant_id, InboxEntry.consumer == "stock.consume")).all())
     events_by_sale = {ev.aggregate_id: ev for ev in s.scalars(select(OutboxEvent).where(
         OutboxEvent.tenant_id == tenant_id, OutboxEvent.type == "pos.sale.completed"))}
     moved = defaultdict(set)   # sale_id -> {line_no}
     for ref_id, ref_line in s.execute(select(StockMovement.ref_id, StockMovement.ref_line).where(
             StockMovement.tenant_id == tenant_id, StockMovement.kind == "sale_consumption")):
         moved[ref_id].add(int(ref_line) // 100)
-    stocked = {p.sku: services.stock_source(s, tenant_id, p).stock_mode     # variants follow their base
-               for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
+    source = {p.sku: services.stock_source(s, tenant_id, p)     # variants follow their base
+              for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
+
+    def due(sku: str, at: datetime) -> bool:
+        """Was this offer stocked when the sale was applied? Unknown since when = judged as it is now."""
+        p = source.get(sku)
+        return p is not None and p.stock_mode != "none" and (p.stock_since is None or at >= p.stock_since)
+
     for sale_id, ev in events_by_sale.items():
         f.checked += 1
         if ev.id not in applied:
             f.wait(sale_id=sale_id, reason="stock not consumed yet")
             continue
         lines = json.loads(ev.payload)["lines"]
-        want = {n for n, ln in enumerate(lines, start=1) if stocked.get(ln["sku"], "none") != "none"}
+        want = {n for n, ln in enumerate(lines, start=1) if due(ln["sku"], applied[ev.id])}
         missing = sorted(want - moved.get(sale_id, set()))
         if not missing:
             continue
@@ -368,7 +377,7 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
     return f
 
 
-def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: set[str]) -> None:
+def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: Container[str]) -> None:
     """R9 part 2 (#48): every refund line marked "restock" whose refund event
     was applied put the goods back exactly once, only lines marked restock
     did, and no sale line got back more than it gave out."""

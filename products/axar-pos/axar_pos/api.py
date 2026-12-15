@@ -624,7 +624,8 @@ class RecipeIn(Strict):
 
 class SellItemIn(Strict):
     product_id: Id
-    item_id: Id
+    item_id: Id | None            # None removes the link
+    as_resale: bool = False       # the item was entered as an ingredient: make it resale goods
 
 
 class ProduceIn(Strict):
@@ -2652,7 +2653,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/inventory/sell-item")
     def inv_sell_item(body: SellItemIn, who: Stockkeeper, s: Db):
-        p = inventory.sell_item(s, who.tenant_id, product_id=body.product_id, item_id=body.item_id)
+        tenant_wide(who)              # like the product card: the link affects every outlet
+        now = settings.clock()
+        p, change = inventory.sell_item(s, who.tenant_id, product_id=body.product_id, item_id=body.item_id, now=now,
+                                        as_resale=body.as_resale)
+        if change:
+            auth.audit(s, now, "stock.offer_linked", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                       device_id=who.device_id, session_id=who.session_id, detail=json.dumps(change))
+        s.commit()
         return {"product_id": p.id, "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id}
 
     @app.post("/api/v1/inventory/transfers", status_code=201)
