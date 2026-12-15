@@ -135,7 +135,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25   # green runs took 12.5-14.6 min (14.12); 15 cancelled one at the cap
     defaults:
       run:
         working-directory: products/axar-pos
@@ -148,9 +148,9 @@ jobs:
           cache-dependency-path: products/axar-pos/requirements-e2e.txt
       - run: pip install -r requirements-e2e.txt
       - run: python -m playwright install --with-deps chromium
-      # -v names each test as it runs and --timeout fails a test that hangs (with its stack) instead of
-      # the job being cancelled at 15 min with only dots in the log (seen twice on 14.12 at 54 %).
-      - run: python -m pytest tests_e2e -p no:cacheprovider -rA -v --durations=10 --timeout=240
+      # -v names each test as it runs, --durations=10 shows where the time goes, and --timeout fails one
+      # stuck test with its stack instead of the job being cancelled with only dots in the log (14.12).
+      - run: python -m pytest tests_e2e -p no:cacheprovider -rA -v --durations=10 --timeout=420
 
   dependency-audit:
     # #34 SEC-3: known vulnerabilities in pinned Python dependencies (PyPI/OSV advisories).
