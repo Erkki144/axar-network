@@ -352,3 +352,31 @@ def test_recipe_preview_shows_live_cost_food_cost_and_margin(inv):
 
 def stock_of_or_none(inv, item):
     return next((x for x in inv["m"].get("/api/v1/inventory/stock").json() if x["item_id"] == item), None)
+
+
+def test_sales_take_stock_from_the_warehouse_the_place_chose(a, inv):
+    """Button audit G8 (15.12): a second warehouse at the place becomes the one its sales use
+    („Müük võtab siit“). Expected: 2 portions x 0.2 kg leave the cold store, the first warehouse
+    keeps its 10 kg, and only one warehouse of the place is the sales one."""
+    m = inv["m"]
+    loc = next(w for w in m.get("/api/v1/inventory/warehouses").json() if w["id"] == inv["wh"])["location_id"]
+    cold = m.post("/api/v1/inventory/warehouses", {"location_id": loc, "code": "KYLM", "name": "Külmladu"}).json()
+    assert cold["is_default"] is False
+    deliver(inv)                                                        # 10 kg into the first warehouse
+    body = {"supplier_id": inv["sup"], "doc_type": "delivery_note", "doc_no": "SL-K", "doc_date": "2026-03-10",
+            "warehouse_id": cold["id"], "freight_cents": 0, "matches_document_id": None,
+            "lines": [{"item_id": inv["potato"], "qty_micro": 5 * KG, "net_cents": 2500, "vat_rate_bp": 2400}]}
+    doc = m.post("/api/v1/inventory/documents", body).json()
+    assert m.post(f"/api/v1/inventory/documents/{doc['id']}/post").status_code == 200
+    r = m.put(f"/api/v1/inventory/warehouses/{cold['id']}", {"is_default": True})
+    assert r.status_code == 200 and r.json()["is_default"] is True
+    whs = {w["id"]: w["is_default"] for w in m.get("/api/v1/inventory/warehouses").json()}
+    assert (whs[inv["wh"]], whs[cold["id"]]) == (False, True)
+    recipe(inv)
+    a.open_drawer()
+    assert a.sell([("SUPP", 2)], 2 * GROSS_10_NET).status_code == 201
+    run_worker(inv)
+    rows = {x["warehouse_id"]: x["qty_micro"] for x in m.get("/api/v1/inventory/stock").json()
+            if x["item_id"] == inv["potato"]}
+    assert rows == {inv["wh"]: 10 * KG, cold["id"]: 5 * KG - 2 * 200_000}
+    recon(inv)

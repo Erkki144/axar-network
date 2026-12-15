@@ -564,6 +564,11 @@ class WarehouseIn(Strict):
     is_default: bool = False
 
 
+class WarehouseUpdateIn(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=100)] | None = None
+    is_default: Literal[True] | None = None     # a place keeps one: make ANOTHER the default instead
+
+
 class TransferLineIn(Strict):
     item_id: Id
     qty_micro: Annotated[int, Field(strict=True, ge=1, le=10**15)]
@@ -2610,7 +2615,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise services.Forbidden("a warehouse can be added only at your own location")
         w = inventory.create_warehouse(s, who.tenant_id, location_id=body.location_id, code=body.code,
                                        name=body.name, is_default=body.is_default)
-        return {"id": w.id, "code": w.code, "location_id": w.location_id, "is_default": w.is_default}
+        out = {"id": w.id, "code": w.code, "name": w.name, "location_id": w.location_id, "is_default": w.is_default}
+        auth.audit(s, settings.clock(), "stock.warehouse_created", "ok", tenant_id=who.tenant_id,
+                   staff_id=who.staff_id, device_id=who.device_id, session_id=who.session_id, detail=json.dumps(out))
+        s.commit()
+        return out
+
+    @app.put("/api/v1/inventory/warehouses/{warehouse_id}")
+    def inv_wh_update(warehouse_id: int, body: WarehouseUpdateIn, who: Stockkeeper, s: Db):
+        """Button audit G8: rename / "sales take stock from here". Which warehouse a place's sales
+        consume from changes its cost of goods sold, so it is the place's own decision and logged."""
+        w = s.scalar(select(inventory.Warehouse).where(inventory.Warehouse.id == warehouse_id,
+                                                       inventory.Warehouse.tenant_id == who.tenant_id))
+        if w is None:
+            raise services.NotFound("warehouse not found")
+        vis = who.visible_locations()
+        if vis is not None and w.location_id not in vis:
+            raise services.Forbidden("a warehouse is managed by its own location")
+        w, was = inventory.update_warehouse(s, who.tenant_id, warehouse_id, name=body.name,
+                                            make_default=bool(body.is_default))
+        now = {"name": w.name, "is_default": w.is_default}
+        if now != was:
+            auth.audit(s, settings.clock(), "stock.warehouse_changed", "ok", tenant_id=who.tenant_id,
+                       staff_id=who.staff_id, device_id=who.device_id, session_id=who.session_id,
+                       detail=json.dumps({"warehouse": w.id, "code": w.code, "location": w.location_id,
+                                          "was": was, "now": now}))
+        s.commit()
+        return {"id": w.id, "code": w.code, "name": w.name, "location_id": w.location_id, "is_default": w.is_default}
+
+    @app.get("/api/v1/inventory/locations")
+    def inv_locations(who: Stockkeeper, s: Db):
+        """The places this person may add or manage a warehouse at."""
+        vis = who.visible_locations()
+        return [{"id": x.id, "code": x.code, "name": x.name}
+                for x in s.scalars(select(Location).where(Location.tenant_id == who.tenant_id).order_by(Location.code))
+                if vis is None or x.id in vis]
 
     @app.post("/api/v1/inventory/suppliers", status_code=201)
     def inv_supplier(body: SupplierIn, who: Stockkeeper, s: Db):
