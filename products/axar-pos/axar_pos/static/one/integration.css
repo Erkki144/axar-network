@@ -371,3 +371,13 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .drawer-chip{min-height:48px}
 .sold-out-toggle{min-height:48px}
 .search-wrap{height:auto;min-height:50px}.search-wrap input{min-height:48px}
+/* UX-3 (#60 UX gate): the other till views (tables, kitchen, pickup, shift) to WCAG 2.2 AA and 48 px.
+   Table states 2.65/3.41:1, shift stats 2.3/2.95:1, empty-state lines 3.4:1 were below 4.5:1. */
+.table-card small{color:#5a6e6a}
+.table-card.occupied small{color:#7d5a24}
+.muted-p{color:#55696a}
+.pickup-numbers .pickup-empty{color:#7f918b}
+.stat small{color:#4f6a62}
+.stat p{color:#5a6e6a;font-size:11px}
+.kds-filter button,.ticket-ready{min-height:48px}
+.ticket-head small{color:#5a6e6a;font-size:11px}
