@@ -147,7 +147,10 @@ jobs:
           cache: pip
           cache-dependency-path: products/axar-pos/requirements-e2e.txt
       - run: pip install -r requirements-e2e.txt
-      - run: python -m playwright install --with-deps chromium
+      - run: |
+          # packages.microsoft.com answered apt 403 on 4 runs 15.12; Chromium deps come from Ubuntu
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          python -m playwright install --with-deps chromium
       # -v names each test as it runs, --durations=10 shows where the time goes, and --timeout fails one
       # stuck test with its stack instead of the job being cancelled with only dots in the log (14.12).
       - run: python -m pytest tests_e2e -p no:cacheprovider -rA -v --durations=10 --timeout=420
