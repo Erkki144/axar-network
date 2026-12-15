@@ -70,3 +70,16 @@ body.office-app { display: block; min-height: 100vh; }
 .floor-unplaced { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 .floor-unplaced .secondary-btn { width: auto; margin-top: 0; }
 .floor-edit { margin-top: 14px; padding: 14px; border: 1px solid #e2ebe7; border-radius: 14px; background: #fff; }
+/* UX-3 (#60 UX gate): office to WCAG 2.2 AA text contrast and 48 px targets like the till.
+   Brand on the white bar was 1.44/2.36:1, field labels 4.29:1, empty floor cells 2.18:1. */
+.office-bar .brand-glyph { color: #2b7a62; }
+.office-bar .brand-name span { color: #5a6e6a; }
+.office-app .inv-field > span { color: #4f6460; }
+.floor-cell.empty { color: #5a6e6a; }
+.office-app input:not([type=checkbox]):not([type=radio]), .office-app select,
+.office-app .inv-field input:not([type=checkbox]), .office-app .inv-field select, .office-app .outlet-list { min-height: 48px; }
+.office-app .secondary-btn, .day-nav .secondary-btn, .office-app .cat-list .cat-open,
+.office-app details > summary { min-height: 48px; }
+.office-app .cat-check { display: flex; align-items: center; gap: 12px; min-height: 48px; cursor: pointer; }
+.office-app .cat-check input[type=checkbox] { width: 24px; height: 24px; flex: none; margin: 0; }
+@media (max-width: 640px) { .office-nav .category-btn { min-height: 48px; } }
