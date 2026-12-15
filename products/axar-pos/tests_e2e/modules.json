@@ -36,6 +36,7 @@
    "kassa",
    "kook"
   ],
+  "test_pay_tap_ui.py": ["kassa"],
   "test_cashier_ui.py": [
    "kassa"
   ],

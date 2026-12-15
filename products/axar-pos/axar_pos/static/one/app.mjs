@@ -1091,8 +1091,15 @@ function renderTotals() {
   const pay = $('pay-button');
   const resuming = (S.payment?.state === 'unconfirmed' && S.payment.sig === cartSig(lines))
     || (S.mode === 'tables' && S.bill?.state === 'unconfirmed' && S.bill.orderId === S.order?.id);
+  // A background refresh (this device's quote, or a bill update another device caused) is
+  // "settling", not blocked: the button stays live and a tap waits for it (withKitchenFirst).
+  // Disabling it for those ~0.1-1 s silently swallowed taps (#60 UX gate; CI cross-device test).
+  const settling = Boolean(S.drawer && lines.length && !S.quoteError && (S.mode !== 'tables' || S.order)
+    && (!ready || (S.mode === 'tables' && S.orderBusy)));
   const orderReady = S.mode !== 'tables' || (S.order && !S.orderBusy);
-  pay.disabled = !S.storageOk || !S.locksOk || Boolean(S.recovery) || (!(S.drawer && ready && lines.length && orderReady) && !resuming);
+  pay.disabled = !S.storageOk || !S.locksOk || Boolean(S.recovery)
+    || (!(S.drawer && ready && lines.length && orderReady) && !settling && !resuming);
+  pay.setAttribute('aria-busy', String(settling && !resuming));
   const partly = S.mode === 'tables' && S.order?.status === 'partially_paid';
   pay.firstChild.textContent = resuming ? 'Lõpeta pooleli makse ' : partly ? 'Maksa ülejäänu ' : 'Sularaha ';
   const tills = S.mode === 'tables' || S.mode === 'express';
@@ -2223,7 +2230,29 @@ const roundCash5 = (c) => Math.floor((2 * c + 5) / 10) * 5; // == server round_c
  * bill is paid (a paid order can no longer be sent). If the send fails the
  * payment does not open – the cashier sees why and retries.
  */
+/** Resolves true once no bill refresh is running and the quote matches the cart (max ~6 s). */
+async function settled() {
+  for (let i = 0; i < 60 && S.mode === 'tables' && S.orderBusy; i++) await new Promise((r) => setTimeout(r, 100));
+  if (S.mode === 'tables' && S.orderBusy) return false;
+  return freshQuote();
+}
+
 async function withKitchenFirst(open) {
+  if (S.payOpening) return;                    // a second tap while the first one waits
+  S.payOpening = true;
+  try {
+    const resuming = S.payment?.state === 'unconfirmed' || S.bill?.state === 'unconfirmed';
+    if (!resuming && $('pay-button').getAttribute('aria-busy') === 'true') {
+      announce('Arvutan serveris – makse avaneb kohe.');
+      if (!(await settled())) { renderTotals(); announce('Summasid ei saanud serverist – proovi uuesti.'); return; }
+      renderTotals();
+      if ($('pay-button').disabled) return;    // the refresh showed a real block (drawer, error…)
+    }
+    return await kitchenThenOpen(open);
+  } finally { S.payOpening = false; }
+}
+
+async function kitchenThenOpen(open) {
   const waiting = () => unsentStationLines(cartLines()).length || nextHeldCourse(cartLines());
   if (S.mode === 'tables' && S.order?.status === 'open' && waiting()) {
     const held = nextHeldCourse(cartLines());
@@ -2234,7 +2263,7 @@ async function withKitchenFirst(open) {
   // A kitchen send (here or from another device, seen via the live stream) bumps
   // the order version, so the quote must match it before payment opens.
   if (S.mode === 'tables' && S.order?.status === 'open' && !(await freshQuote())) return;
-  return open();
+  open();   // not awaited: a dialog stays open for as long as the cashier needs it
 }
 
 /** Resolves true once the server quote matches the current cart (max ~5 s). */
