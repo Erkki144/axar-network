@@ -345,3 +345,16 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .basket-footer .secondary-btn{margin-top:8px}
   .payment-warning{margin:6px 0 0}
 }
+/* UX-1c (#60 UX gate): a line with a single action (e.g. "✎ Märkus" in quick sale) puts that button on the
+   quantity row instead of a row of its own, so a 1024-1366 px wide till shows more basket lines. Only when
+   the line is wide enough for both (container query); else the button wraps under, as before. */
+.cart-body.one-action{container-type:inline-size}
+@container (min-width:214px){
+  .one-action>.cart-name{grid-row:1;grid-column:1/-1}
+  .one-action>.cart-note{grid-row:2}
+  .one-action>.cart-discount{grid-row:3}
+  .one-action>.cart-detail{grid-row:4;grid-column:1/-1}
+  .one-action>.cart-actions{grid-row:5;grid-column:1;margin-top:2px;align-self:center}
+  .one-action>.cart-controls{grid-row:5;grid-column:2;margin-top:2px;justify-content:flex-end}
+  .one-action .note-btn{padding:0 10px}
+}
