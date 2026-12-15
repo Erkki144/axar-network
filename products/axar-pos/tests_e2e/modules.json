@@ -17,6 +17,7 @@
    "kassa",
    "finantsid"
   ],
+  "test_till_layout_ui.py": ["kassa"],
   "test_cash_drawer_ui.py": [
    "finantsid"
   ],
