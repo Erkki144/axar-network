@@ -1011,6 +1011,7 @@ function renderBasket() {
     const waits = tableMode && isHeld(p.id) && quantity > sent ? ` · ootab käiku ${lineOf(p.id).course}` : '';
     body.append(el('div', 'cart-detail', `${detail}${tableMode && sent ? ` · köögis ${sent}` : ''}${waits}${p.sold_out ? ' · OTSAS' : ''}`), ctr);
     if (acts.childElementCount) body.append(acts);
+    body.classList.toggle('one-action', acts.childElementCount === 1);   // UX-1c: one action shares the quantity row
     // Line gross from the server quote when available (price × qty is display only).
     const ql = S.quote && S.quoteSig === cartSig(lines) ? S.quote.lines.find((l) => l.product_id === p.id && l.quantity === quantity) : null;
     row.append(el('span', 'cart-icon', icon), body, el('strong', 'cart-price', ql ? formatEuro(ql.gross_cents) : '…'));
