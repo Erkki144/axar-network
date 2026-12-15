@@ -2685,12 +2685,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return inventory.list_transfers(s, who.tenant_id)
 
     @app.post("/api/v1/inventory/production", status_code=201)
-    def inv_produce(body: ProduceIn, who: Stockkeeper, s: Db,
+    def inv_produce(body: ProduceIn, who: Stockkeeper, s: Db, response: Response,
                     idempotency_key: Annotated[str, Header(min_length=8, max_length=128)]):
-        b = inventory.produce(s, who.tenant_id, output_item_id=body.output_item_id, warehouse_id=body.warehouse_id,
-                              batches=body.batches, idempotency_key=idempotency_key, actor=who.staff_id,
-                              now=settings.clock())
-        return {"id": b.id, "output_qty_micro": b.output_qty_micro, "cost_cents": b.cost_cents}
+        """Button audit G8: a place produces in its own warehouse (like a transfer is sent from it)."""
+        wh = s.scalar(select(inventory.Warehouse).where(inventory.Warehouse.id == body.warehouse_id,
+                                                        inventory.Warehouse.tenant_id == who.tenant_id))
+        if wh is None:
+            raise services.NotFound("warehouse not found")
+        vis = who.visible_locations()
+        if vis is not None and wh.location_id not in vis:
+            raise services.Forbidden("a batch is produced in your own location's warehouse")
+        now = settings.clock()
+        b, created = inventory.produce(
+            s, who.tenant_id, output_item_id=body.output_item_id, warehouse_id=body.warehouse_id,
+            batches=body.batches, idempotency_key=idempotency_key, actor=who.staff_id, now=now,
+            bdate=services.business_date_for(now, settings))
+        out = inventory.batch_out(s, b)
+        if created:
+            auth.audit(s, now, "stock.produced", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                       device_id=who.device_id, session_id=who.session_id,
+                       detail=json.dumps({"batch": b.id, "item": b.output_item_id, "warehouse": b.warehouse_id,
+                                          "batches": out["batches"], "cost_cents": b.cost_cents}))
+            s.commit()
+        else:
+            response.status_code = 200      # the same key again: nothing was produced twice
+        return out
+
+    @app.get("/api/v1/inventory/production")
+    def inv_production(who: Stockkeeper, s: Db):
+        return inventory.list_production(s, who.tenant_id)
 
     @app.get("/api/v1/inventory/stock")
     def inv_stock(who: Stockkeeper, s: Db):
