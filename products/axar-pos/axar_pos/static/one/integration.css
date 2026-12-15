@@ -325,3 +325,23 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .table-card.state-ready small { color: #1f6b4c; font-weight: 800; }
 .table-card.state-paying { background: #eef0fb; border-color: #a9b2e2; }
 .table-card.state-paying small { color: #3d4a94; }
+/* UX-1b (#60 UX gate): on a short till screen (<=900px high, e.g. 1024x768, 1366x768, 1280x800) the
+   heading and the payment block are tighter so the basket shows more lines. Touch targets stay >= 48px. */
+@media (min-width:981px) and (max-height:900px){
+  .checkout-heading{padding:14px 20px 10px}
+  .checkout-heading .eyebrow{margin-bottom:4px}
+  .checkout-heading h2{font-size:21px}
+  .basket-items{padding:6px 20px}
+  .cart-row{padding:8px 0}
+  .cart-detail{margin:3px 0 4px}
+  .cart-actions{margin-top:4px}
+  .basket-footer{padding:12px 20px 12px}
+  .summary-line{margin:0 0 4px}
+  .rounding{padding-bottom:8px}
+  .total-line{margin:8px 0 4px}
+  .total-line strong{font-size:28px}
+  .quote-state{margin:0 0 6px}
+  .kitchen-hint{padding:5px 8px;margin:0 0 8px;line-height:1.35}
+  .basket-footer .secondary-btn{margin-top:8px}
+  .payment-warning{margin:6px 0 0}
+}
