@@ -1,0 +1,117 @@
+{
+ "1024x768": {
+  "empty": {
+   "controls": 28,
+   "small_targets": [],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "◇",
+     "ratio": 1.29,
+     "size": "50px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 768,
+   "viewport_h": 768
+  },
+  "basket": {
+   "controls": 34,
+   "small_targets": [],
+   "unnamed_buttons": 0,
+   "low_contrast": [],
+   "horizontal_scroll": false,
+   "page_height": 768,
+   "viewport_h": 768
+  }
+ },
+ "1280x800": {
+  "empty": {
+   "controls": 28,
+   "small_targets": [],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "◇",
+     "ratio": 1.29,
+     "size": "50px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 800,
+   "viewport_h": 800
+  },
+  "basket": {
+   "controls": 34,
+   "small_targets": [],
+   "unnamed_buttons": 0,
+   "low_contrast": [],
+   "horizontal_scroll": false,
+   "page_height": 800,
+   "viewport_h": 800
+  }
+ },
+ "1920x1080": {
+  "empty": {
+   "controls": 28,
+   "small_targets": [],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "15. dets, 18:36",
+     "ratio": 3.04,
+     "size": "11px"
+    },
+    {
+     "el": "◇",
+     "ratio": 1.29,
+     "size": "50px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 1080,
+   "viewport_h": 1080
+  },
+  "basket": {
+   "controls": 34,
+   "small_targets": [],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "15. dets, 18:36",
+     "ratio": 3.04,
+     "size": "11px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 1080,
+   "viewport_h": 1080
+  }
+ },
+ "mobile-390x844": {
+  "empty": {
+   "controls": 28,
+   "small_targets": [],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "◇",
+     "ratio": 1.29,
+     "size": "50px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 2186,
+   "viewport_h": 844
+  },
+  "basket": {
+   "controls": 36,
+   "small_targets": [],
+   "unnamed_buttons": 0,
+   "low_contrast": [],
+   "horizontal_scroll": false,
+   "page_height": 2244,
+   "viewport_h": 844
+  }
+ }
+}

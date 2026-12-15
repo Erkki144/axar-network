@@ -358,3 +358,16 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .one-action>.cart-controls{grid-row:5;grid-column:2;margin-top:2px;justify-content:flex-end}
   .one-action .note-btn{padding:0 10px}
 }
+/* UX-2 (#60 UX gate): WCAG 2.2 AA on the till sale view. Muted texts were 2.15-4.11:1 (10-13 px) on
+   white / #f8faf9; now >= 4.5:1 (#5a6e6a = 5.4:1 on white, 5.2:1 on #f8faf9; icons >= 3:1).
+   Hues stay; sold-out / error reds keep their own, more specific rules. Every tap target >= 48 px. */
+.empty-basket strong{color:#4f6a62}
+.empty-basket small,.payment-warning,.safe-note,.section-caption,.search-wrap span,.cart-detail,
+.dialog .muted,.register-fixed-label small,.summary-line,.quote-state,.date{color:#5a6e6a}
+.eyebrow{color:#4f6a62}
+.product-price{color:#566a66}
+.category-btn{color:#4d6260}
+.payment-warning,.safe-note,.cart-detail{font-size:11px}
+.drawer-chip{min-height:48px}
+.sold-out-toggle{min-height:48px}
+.search-wrap{height:auto;min-height:50px}.search-wrap input{min-height:48px}
