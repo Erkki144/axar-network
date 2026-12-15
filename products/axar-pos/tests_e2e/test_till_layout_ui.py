@@ -11,7 +11,7 @@ import pytest
 from playwright.sync_api import expect
 
 from conftest import Server
-from test_cashier_ui import open_drawer
+from test_cashier_ui import add, open_drawer, wait_quote
 
 PRODUCTS = ["Kohv", "Päevasupp", "Latte", "Tee", "Võileib", "Cappuccino", "Kaneelisaiake", "Raamat", "Õunamahl",
             "Võicroissant"]
@@ -65,7 +65,7 @@ def test_phone_keeps_the_sticky_pay_bar(browser, srv):
     ctx.close()
 
 
-@pytest.mark.parametrize("w,h,rows", [(1024, 768, 2), (1366, 768, 2), (1280, 800, 3)])
+@pytest.mark.parametrize("w,h,rows", [(1024, 768, 3), (1366, 768, 3), (1280, 800, 3)])
 def test_short_screens_show_basket_lines_and_keep_touch_targets(browser, srv, w, h, rows):
     """UX-1b: on a short till screen the payment block is tighter (was 455 px high, one basket line
     visible at 1024x768) - but no button gets smaller than 48 px."""
@@ -90,4 +90,70 @@ def test_short_screens_show_basket_lines_and_keep_touch_targets(browser, srv, w,
     assert m["footer"] <= 380, m
     for el in ("pay-button", "card-button", "total"):
         assert p.evaluate(IN_VIEW, el), (w, h, el)
+    ctx.close()
+
+
+GEOM = """() => [...document.querySelectorAll('#basket-items .cart-row')].map((row) => {
+  const box = (s) => { const e = row.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect();
+    return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) }; };
+  return { name: row.querySelector('.cart-name').textContent, h: Math.round(row.getBoundingClientRect().height),
+           one: row.querySelector('.cart-body').classList.contains('one-action'), acts: box('.cart-actions'),
+           ctr: box('.cart-controls'), body: box('.cart-body'), n: row.querySelectorAll('.cart-actions button').length }; })"""
+
+
+def _till(browser, srv, w, h):
+    ctx = browser.new_context(viewport={"width": w, "height": h})
+    p = ctx.new_page()
+    p.goto(f"{srv.base}/one/")
+    p.wait_for_selector("#product-grid .product")
+    if p.locator("#open-drawer").is_visible():
+        open_drawer(p)
+    return ctx, p
+
+
+@pytest.mark.parametrize("w,h", [(1024, 768), (1366, 768), (1920, 1080)])
+def test_a_single_line_action_shares_the_quantity_row(browser, srv, w, h):
+    """UX-1c: in quick sale "✎ Märkus" sat on a row of its own (line 117 px high). Now it sits left of
+    the quantity buttons on the same row: the line is <=105 px, nothing overlaps, every target >=48 px."""
+    ctx, p = _till(browser, srv, w, h)
+    for name in PRODUCTS[:3]:
+        p.locator(f'#product-grid button[aria-label^="Lisa ostukorvi: {name},"]').click()
+    expect(p.locator("#basket-count")).to_have_text("3")
+    for g in p.evaluate(GEOM):
+        assert g["one"] and g["n"] == 1, g
+        a, c = g["acts"], g["ctr"]
+        assert abs(a["top"] - c["top"]) <= 2, g            # same row
+        assert a["right"] <= c["left"], g                  # side by side, no overlap
+        assert c["right"] <= g["body"]["right"] + 1, g     # nothing spills out of the line
+        assert g["h"] <= 105, g
+    p.locator(".note-btn").first.click()                   # the moved button still works
+    expect(p.locator("#dialog-title")).to_have_text("Märkus köögile")
+    ctx.close()
+
+
+def test_several_line_actions_still_wrap_under_the_quantity(browser, srv):
+    """A table bill line has note, course and discount: those keep their own row under the quantity
+    buttons (they do not fit beside them), so nothing is squeezed or hidden."""
+    ctx, p = _till(browser, srv, 1024, 768)
+    p.click('[data-mode="tables"]')
+    p.locator("#table-grid .table-card", has_text="Laud 02").click()
+    add(p, "Päevasupp", 1)
+    wait_quote(p)
+    expect(p.locator("#basket-items .cart-row .discount-btn")).to_be_visible()
+    (g,) = p.evaluate(GEOM)
+    assert g["n"] >= 2 and not g["one"], g
+    assert g["acts"]["top"] >= g["ctr"]["bottom"], g
+    ctx.close()
+
+
+def test_a_narrow_line_wraps_the_action_under(browser, srv):
+    """Where the line is too narrow for the button and the quantity side by side, the button wraps
+    under as before (container query), instead of overflowing the basket."""
+    ctx, p = _till(browser, srv, 1024, 768)
+    p.locator('#product-grid button[aria-label^="Lisa ostukorvi: Kohv,"]').click()
+    p.add_style_tag(content=".checkout{width:260px;max-width:260px}.app-shell{grid-template-columns:96px minmax(0,1fr) 260px}")
+    (g,) = p.evaluate(GEOM)
+    assert g["body"]["right"] - g["body"]["left"] < 214, g   # really narrower than the side-by-side need
+    assert g["one"] and g["acts"]["top"] >= g["ctr"]["bottom"], g
+    assert g["acts"]["right"] <= g["body"]["right"] + 1, g
     ctx.close()
