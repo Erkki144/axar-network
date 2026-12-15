@@ -63,3 +63,31 @@ def test_phone_keeps_the_sticky_pay_bar(browser, srv):
     expect(p.locator("#mini-cart")).to_be_visible()
     assert p.evaluate(IN_VIEW, "mini-cart")
     ctx.close()
+
+
+@pytest.mark.parametrize("w,h,rows", [(1024, 768, 2), (1366, 768, 2), (1280, 800, 3)])
+def test_short_screens_show_basket_lines_and_keep_touch_targets(browser, srv, w, h, rows):
+    """UX-1b: on a short till screen the payment block is tighter (was 455 px high, one basket line
+    visible at 1024x768) - but no button gets smaller than 48 px."""
+    ctx = browser.new_context(viewport={"width": w, "height": h})
+    p = ctx.new_page()
+    p.goto(f"{srv.base}/one/")
+    p.wait_for_selector("#product-grid .product")
+    if p.locator("#open-drawer").is_visible():
+        open_drawer(p)
+    for name in PRODUCTS[:6]:
+        p.locator(f'#product-grid button[aria-label^="Lisa ostukorvi: {name},"]').click()
+    expect(p.locator("#basket-count")).to_have_text("6")
+    m = p.evaluate("""() => { const bi = document.getElementById('basket-items'); const c = bi.getBoundingClientRect();
+      const full = [...bi.querySelectorAll('.cart-row')].filter((x) => { const r = x.getBoundingClientRect();
+        return r.top >= c.top - 1 && r.bottom <= c.bottom + 1; }).length;
+      const small = [...document.querySelectorAll('#checkout-panel button')].filter((b) => b.offsetParent)
+        .map((b) => { const r = b.getBoundingClientRect(); return [b.id || b.className, Math.round(r.height)]; })
+        .filter(([, hgt]) => hgt < 48);
+      return { full, small, footer: Math.round(document.querySelector('.basket-footer').getBoundingClientRect().height) }; }""")
+    assert m["full"] >= rows, m
+    assert m["small"] == [], m
+    assert m["footer"] <= 380, m
+    for el in ("pay-button", "card-button", "total"):
+        assert p.evaluate(IN_VIEW, el), (w, h, el)
+    ctx.close()
