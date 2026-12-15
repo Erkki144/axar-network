@@ -1,0 +1,79 @@
+"""Button audit G8 (15.12): batch production from the office.
+
+Found: the server could produce a batch (ingredients out, the output in at their cost), but the office
+had no batch recipe editor and no "Toota" button. Now Ladu > Tootmine: a new finished good, its batch
+recipe (2 kg potatoes -> 10 portions), and "Toota" for N batches. Expected numbers from the inputs:
+10 kg at € 50.00 net = € 5.00 / kg; 2 batches take 4 kg = € 20.00 and give 20 portions at € 1.00."""
+
+from __future__ import annotations
+
+import httpx
+from playwright.sync_api import expect
+
+from test_inventory_ui import open_inventory, page  # noqa: F401  (fixture)
+
+MGR = {"X-Tenant-ID": "demo", "X-Cashier-ID": "kassa1", "X-Role": "manager"}
+
+
+def qty(srv, name):
+    rows = httpx.get(f"{srv.base}/api/v1/inventory/stock", headers=MGR, timeout=5).json()
+    return next((x["qty_micro"] / 1_000_000, x["value_cents"]) for x in rows if x["name"] == name)
+
+
+def test_batch_recipe_and_produce(page):  # noqa: F811
+    p = page
+    open_inventory(p)
+    p.click("#new-invoice")
+    p.select_option("#inv-supplier", "new")
+    p.fill("#inv-new-supplier", "Talu OÜ")
+    p.fill("#inv-no", "T-1")
+    line = p.locator(".inv-line").first
+    line.locator(".inv-item").select_option("new")
+    line.locator(".inv-new-item").fill("Kartul")
+    line.locator(".inv-new-uom").select_option("kg")
+    line.locator(".inv-qty").fill("10")
+    line.locator(".inv-net").fill("50,00")
+    p.click("#inv-save")
+    p.locator("tr[data-doc='T-1'] .inv-post").click()
+    expect(p.locator("tr[data-doc='T-1']").first).to_contain_text("Kinnitatud")
+
+    p.locator('[data-tab="production"]').click()
+    expect(p.locator("#inv-body")).to_contain_text("Partiisid pole veel toodetud")
+    p.select_option("#prod-item", "new")
+    p.click("#prod-new-save")
+    expect(p.locator("#prod-editor")).to_contain_text("Kirjuta valmistoote nimi")
+    p.fill("#prod-new-name", "Supp portsjon")
+    p.select_option("#prod-new-uom", "pcs")
+    p.click("#prod-new-save")
+    expect(p.locator("#prod-editor")).to_contain_text("Retsepti veel pole")
+    expect(p.locator("#prod-go")).to_have_count(0)                  # no recipe -> nothing to produce
+    row = p.locator("#prod-lines .recipe-line").first
+    row.locator("select").select_option(label="Kartul (kg)")
+    row.locator("input").fill("2")
+    p.click("#prod-recipe-save")
+    expect(p.locator("#prod-editor")).to_contain_text("Kirjuta, kui palju partiist valmib")
+    p.fill("#prod-yield", "10")
+    expect(p.locator("#prod-unit-cost")).to_have_text("1,00 €/tk")  # server: 2 kg x € 5 / 10
+    p.click("#prod-recipe-save")
+    expect(p.locator("#prod-editor")).to_contain_text("Kehtiv versioon 1")
+
+    p.fill("#prod-batches", "0")
+    p.click("#prod-go")
+    expect(p.locator("#prod-msg")).to_contain_text("täisarv")
+    p.fill("#prod-batches", "2")
+    p.locator("#prod-go").dblclick()                                 # a double click produces once
+    expect(p.locator("#inv-body")).to_contain_text("Toodetud 20 tk Supp portsjon")
+    expect(p.locator("#inv-body")).to_contain_text("omahind 20,00 € (1,00 €/tk)")
+    expect(p.locator("table.inv-batches tbody tr")).to_have_count(1)
+    assert qty(p.srv, "Kartul") == (6.0, 3000)
+    assert qty(p.srv, "Supp portsjon") == (20.0, 2000)
+
+    p.reload()                                                       # stored, not just shown
+    p.click("#area-inventory")
+    p.locator('[data-tab="production"]').click()
+    batch = p.locator("table.inv-batches tbody tr")
+    expect(batch).to_have_count(1)
+    expect(batch).to_contain_text("Supp portsjon")
+    expect(batch).to_contain_text("20,00 €")
+    p.locator('[data-tab="stock"]').click()
+    expect(p.locator("#inv-body")).to_contain_text("Supp portsjon")
