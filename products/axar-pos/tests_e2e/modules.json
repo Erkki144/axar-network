@@ -22,6 +22,7 @@
    "finantsid"
   ],
   "test_production_ui.py": ["ladu", "retseptuur"],
+  "test_warehouses_ui.py": ["ladu", "retseptuur", "kassa"],
   "test_supplier_return_ui.py": [
    "ladu",
    "kontor"
