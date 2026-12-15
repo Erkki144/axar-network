@@ -1,2 +1,3 @@
 -r requirements-dev.txt
 playwright==1.63.0
+pytest-timeout==2.4.0   # a hanging browser test fails alone with its stack, not the whole job
