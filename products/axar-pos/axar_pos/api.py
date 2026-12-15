@@ -2633,10 +2633,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                                now=settings.clock()))
 
     @app.post("/api/v1/inventory/documents/{document_id}/returns", status_code=201)
-    def inv_return(document_id: str, body: ReturnIn, who: Stockkeeper, s: Db):
-        m = inventory.return_to_supplier(s, who.tenant_id, document_id, item_id=body.item_id,
-                                         qty_micro=body.qty_micro, return_no=body.return_no, now=settings.clock())
-        return {"qty_micro": m.qty_micro, "value_cents": m.value_cents}
+    def inv_return(document_id: str, body: ReturnIn, who: Stockkeeper, s: Db, response: Response):
+        now = settings.clock()
+        r, created = inventory.return_to_supplier(
+            s, who.tenant_id, document_id, item_id=body.item_id, qty_micro=body.qty_micro, return_no=body.return_no,
+            now=now, actor=who.staff_id, bdate=services.business_date_for(now, settings))
+        if not created:
+            response.status_code = 200      # the same return number again: nothing moved
+        return {"return_no": r.return_no, "item_id": r.item_id, "qty_micro": -r.qty_micro,
+                "value_cents": -r.value_cents, "business_date": r.business_date.isoformat()}
 
     @app.post("/api/v1/inventory/recipes", status_code=201)
     def inv_recipe(body: RecipeIn, who: Stockkeeper, s: Db):
@@ -2734,7 +2739,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inventory/documents")
     def inv_docs(who: Stockkeeper, s: Db, status: Literal["draft", "posted"] | None = None):
-        return [{**doc_out(d), **inventory.document_total(d)} for d in inventory.list_documents(s, who.tenant_id, status)]
+        back = inventory.supplier_returns(s, who.tenant_id)
+        return [{**doc_out(d), **inventory.document_total(d), "returns": back.get(d.id, [])}
+                for d in inventory.list_documents(s, who.tenant_id, status)]
 
     @app.get("/api/v1/inventory/documents/{document_id}")
     def inv_doc_get(document_id: str, who: Stockkeeper, s: Db):
