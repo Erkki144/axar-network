@@ -325,6 +325,12 @@ def _set_barcodes(s: Session, tenant_id: str, product_id: int, codes: list[str])
         s.add(ProductBarcode(tenant_id=tenant_id, product_id=product_id, code=c))
 
 
+# Button audit G8 (15.12): "item" on the product card with no stock item linked made every sale of it
+# fail in the stock consumer (NOT NULL item_id) and held the tenant's stock pipeline until the event was
+# dead-lettered. The link is made in the warehouse screen (inventory.sell_item), which sets both fields.
+NO_LINKED_ITEM = "link the stock item it sells first (Ladu > Retseptid > Müüb laokaupa)"
+
+
 def _emit_product(s: Session, p: Product, now: datetime, change: str) -> None:
     events.emit(s, tenant_id=p.tenant_id, type="catalog.product.changed",
                 payload={"product_id": p.id, "sku": p.sku, "name": p.name, "group_id": p.group_id, "kind": p.kind,
@@ -345,6 +351,8 @@ def create_product(s: Session, tenant_id: str, *, actor: str, now: datetime, sku
         raise InvalidCatalog("product number (sku) is required, max 64 characters")
     _validate({"name": name, "kind": kind, "tax_category": tax_category, "stock_mode": stock_mode,
                "prep_station": prep_station})
+    if stock_mode == "item":
+        raise InvalidCatalog(NO_LINKED_ITEM)
     if group_id is not None:
         _group(s, tenant_id, group_id)
     if s.scalar(select(Product.id).where(Product.tenant_id == tenant_id, Product.sku == sku)) is not None:
@@ -428,6 +436,8 @@ def update_product(s: Session, tenant_id: str, product_id: int, *, now: datetime
     if unknown:
         raise InvalidCatalog(f"unknown fields: {sorted(unknown)}")
     _validate(fields)
+    if fields.get("stock_mode") == "item" and p.stock_item_id is None:
+        raise InvalidCatalog(NO_LINKED_ITEM)
     if fields.get("group_id") is not None:
         _group(s, tenant_id, fields["group_id"])
     if "kind" in fields and (fields["kind"] == "open_price") != (p.kind == "open_price"):

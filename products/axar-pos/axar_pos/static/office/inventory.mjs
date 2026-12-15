@@ -221,7 +221,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     itSel.append(option('', '– kaup –'), ...st.items.map((x) => option(x.id, `${x.name} (${UOM_ET[x.uom]})`)), option('new', '+ uus kaup…'));
     const newName = el('input', 'inv-new-item'); newName.placeholder = 'Uue kauba nimi'; newName.hidden = true;
     const newUom = el('select', 'inv-new-uom'); newUom.append(option('kg', 'kg'), option('l', 'l'), option('pcs', 'tk')); newUom.hidden = true;
-    itSel.addEventListener('change', () => { newName.hidden = newUom.hidden = itSel.value !== 'new'; });
+    // G8: a bottle of water is sold as it is; only a resale good can be linked to a menu product
+    const newKind = el('select', 'inv-new-kind'); newKind.setAttribute('aria-label', 'Kauba liik');
+    newKind.append(option('ingredient', 'Tooraine (retseptidesse)'), option('resale', 'Edasimüük (müüakse nagu on)')); newKind.hidden = true;
+    itSel.addEventListener('change', () => { newName.hidden = newUom.hidden = newKind.hidden = itSel.value !== 'new'; });
     const qty = el('input', 'inv-qty'); qty.inputMode = 'decimal'; qty.placeholder = 'Kogus'; qty.setAttribute('aria-label', 'Kogus');
     const net = el('input', 'inv-net'); net.inputMode = 'decimal'; net.placeholder = 'Netosumma €'; net.setAttribute('aria-label', 'Rea netosumma');
     const vat = el('select', 'inv-vat'); vat.setAttribute('aria-label', 'Käibemaks');
@@ -229,17 +232,17 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const nr = el('label', 'inv-nonrec'); const nrc = el('input'); nrc.type = 'checkbox'; nr.append(nrc, el('span', null, 'KM ei ole tagasinõutav'));
     const del = el('button', 'qty-btn', '×'); del.type = 'button'; del.setAttribute('aria-label', 'Eemalda rida');
     del.addEventListener('click', () => row.remove());
-    row.append(itSel, newName, newUom, qty, net, vat, nr, del);
+    row.append(itSel, newName, newUom, newKind, qty, net, vat, nr, del);
     row.read = async () => {
       let itemId = Number(itSel.value);
       if (itSel.value === 'new') {
         if (!newName.value.trim()) throw new Error('Sisesta uue kauba nimi.');
         const { data } = await api('/api/v1/inventory/items', { method: 'POST', body: {
           sku: `${slug(newName.value)}-${Date.now().toString(36).slice(-4).toUpperCase()}`, name: newName.value.trim(),
-          kind: 'ingredient', uom: newUom.value } });
+          kind: newKind.value, uom: newUom.value } });
         st.items.push(data); itemId = data.id;
         itSel.append(option(data.id, `${data.name} (${UOM_ET[data.uom]})`)); itSel.value = String(data.id);
-        newName.hidden = newUom.hidden = true;
+        newName.hidden = newUom.hidden = newKind.hidden = true;
       }
       if (!itemId) throw new Error('Vali igale reale kaup.');
       const q = parseQty(qty.value); if (q === null) throw new Error('Kogus on vigane (nt 10 või 0,5).');
@@ -371,15 +374,23 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const list = el('div', 'inv-offer-list'); list.setAttribute('role', 'list');
     for (const o of st.offers) {
       const b = el('button', `inv-offer${st.recipeOffer === o.id ? ' selected' : ''}`); b.type = 'button'; b.dataset.offer = o.name;
-      b.append(el('strong', null, o.name), el('small', null, o.stock_mode === 'recipe' ? 'retsept' : o.stock_mode === 'item' ? 'laokaup' : 'laoga sidumata'));
-      b.addEventListener('click', () => { st.recipeOffer = o.id; renderRecipes(body); });
+      b.append(el('strong', null, o.name), el('small', null, o.stock_mode === 'recipe' ? 'retsept'
+        : o.stock_mode === 'item' ? `laokaup: ${item(o.stock_item_id)?.name || '?'}` : 'laoga sidumata'));
+      b.addEventListener('click', () => { st.recipeOffer = o.id; st.stockView = null; renderRecipes(body); });
       list.append(b);
     }
     const editor = el('div', 'inv-editor'); editor.id = 'recipe-editor';
     wrap.append(list, editor); body.append(wrap);
     if (!st.recipeOffer) { editor.append(el('p', 'muted-p', 'Vali vasakult menüütoode, et selle retsepti muuta.')); return; }
     const offer = st.offers.find((o) => o.id === st.recipeOffer);
-    if (offer.stock_mode === 'item') { editor.append(stateBox('unconfirmed', 'See toode müüb valmis laokaupa (nt partiitoodang); retsepti sellel pole.')); return; }
+    const view = st.stockView || (offer.stock_mode === 'item' ? 'item' : 'recipe');
+    editor.append(stockModeBar(offer, view, body));
+    if (view === 'item') { renderSellItem(editor, offer, body); return; }
+    if (offer.stock_mode === 'item') {
+      editor.append(stateBox('unconfirmed', `See toode müüb praegu laokaupa „${item(offer.stock_item_id)?.name || '?'}“. ` +
+        'Retsepti kasutamiseks lõpeta enne laokauba müük („Müüb laokaupa“ → „Lõpeta sidumine“).'));
+      return;
+    }
     const { data: current } = await api(`/api/v1/inventory/recipes?product_id=${offer.id}`);
     editor.append(el('div', 'section-label', `Retsept: ${offer.name}`),
       el('p', 'muted', current ? `Kehtiv versioon ${current.version} (alates ${current.valid_from}). Salvestamine loob uue versiooni; vanad müügid ei muutu.` : 'Retsepti veel pole. Koostisosad ühe portsjoni kohta.'));
@@ -425,6 +436,57 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     });
     editor.append(rows, add, result, msg, save);
     preview();
+  }
+
+  /** G8: how a sale of this menu product takes stock - by a recipe or as a ready stock item. */
+  function stockModeBar(offer, view, body) {
+    const bar = el('div', 'inv-tabs stock-mode'); bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', 'Kuidas müük laost maha läheb');
+    for (const [k, label] of [['recipe', 'Retsept (koostisosad)'], ['item', 'Müüb laokaupa']]) {
+      const b = el('button', `category-btn${view === k ? ' active' : ''}`, label); b.type = 'button'; b.dataset.stockView = k;
+      b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(view === k));
+      b.addEventListener('click', () => { st.stockView = k; renderRecipes(body); });
+      bar.append(b);
+    }
+    return bar;
+  }
+
+  function renderSellItem(editor, offer, body) {
+    const goods = st.items.filter((x) => x.kind === 'resale' || x.kind === 'finished');
+    editor.append(el('div', 'section-label', `Laokaup: ${offer.name}`),
+      el('p', 'muted', 'Iga müüdud toode võtab laost ühe ühiku seda kaupa (nt pudel vett, partiina valmistatud supiportsjon). ' +
+        'Muudatus kehtib kõigis kohtades ja jääb logisse.'));
+    if (offer.stock_mode === 'recipe') editor.append(stateBox('unconfirmed', 'Sellel tootel on praegu retsept; laokauba valimine asendab selle.'));
+    if (!goods.length) {
+      editor.append(stateBox('unconfirmed', 'Edasimüüdavat kaupa pole veel. Lisa see ostuarvele liigiga „Edasimüük (müüakse nagu on)“.'));
+      return;
+    }
+    const sel = el('select'); sel.id = 'sell-item';
+    sel.append(option('', '– vali kaup –'), ...goods.map((x) => option(x.id, `${x.name} (${UOM_ET[x.uom] || x.uom})`, x.id === offer.stock_item_id)));
+    const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'sell-item-msg';
+    const save = el('button', 'primary-btn', 'Seo laokaubaga'); save.type = 'button'; save.id = 'sell-item-save';
+    const send = async (itemId, done) => {
+      save.disabled = true;
+      try {
+        await api('/api/v1/inventory/sell-item', { method: 'POST', body: { product_id: offer.id, item_id: itemId } });
+        announce(done); await loadMasters(); st.stockView = itemId ? 'item' : 'recipe'; await renderRecipes(body);
+      } catch (e) {
+        save.disabled = false;
+        msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403
+          ? 'Toote laoviisi muudab omanik või kõigi kohtade juhataja (see kehtib igas kohas).' : e.message));
+      }
+    };
+    save.addEventListener('click', () => {
+      if (!sel.value) { msg.replaceChildren(stateBox('error', 'Vali kaup.')); return; }
+      send(Number(sel.value), `${offer.name} müüb nüüd laokaupa`);
+    });
+    const form = el('div', 'inv-form transfer-form'); form.append(field('Kaup', sel), save);
+    if (offer.stock_mode === 'item') {
+      const off = el('button', 'secondary-btn', 'Lõpeta sidumine'); off.type = 'button'; off.id = 'sell-item-unlink';
+      off.addEventListener('click', () => send(null, `${offer.name} ei võta enam laost`));
+      form.append(off);
+    }
+    form.append(msg);
+    editor.append(form);
   }
 
   /** Recipe rows -> {lines, problems}. Every problem names its ingredient and

@@ -20,6 +20,11 @@
   "test_cash_drawer_ui.py": [
    "finantsid"
   ],
+  "test_sell_item_ui.py": [
+   "ladu",
+   "retseptuur",
+   "kassa"
+  ],
   "test_supplier_return_ui.py": [
    "ladu",
    "kontor"

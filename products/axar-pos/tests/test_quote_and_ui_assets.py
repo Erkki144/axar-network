@@ -102,6 +102,7 @@ def test_ui_has_no_client_side_money_authority():
         # inventory screens (#14): master data, invoice draft/post, recipes
         "'/api/v1/inventory/suppliers'", "'/api/v1/inventory/items'", "'/api/v1/inventory/documents'",
         "`/api/v1/inventory/documents/${d.id}/post`", "`/api/v1/inventory/documents/${d.id}/returns`",  # G8: stock back to supplier, keyed by return no
+        "'/api/v1/inventory/sell-item'",  # G8: what a menu product takes off stock (tenant-wide, audited)
         "'/api/v1/inventory/recipes/preview'",
         "'/api/v1/inventory/recipes'",
         "'/api/v1/inventory/transfers'",  # #14 goods between warehouses (keyed, no money moves)

@@ -624,7 +624,7 @@ class RecipeIn(Strict):
 
 class SellItemIn(Strict):
     product_id: Id
-    item_id: Id
+    item_id: Id | None          # None: sold without stock (unlink)
 
 
 class ProduceIn(Strict):
@@ -2652,7 +2652,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/inventory/sell-item")
     def inv_sell_item(body: SellItemIn, who: Stockkeeper, s: Db):
-        p = inventory.sell_item(s, who.tenant_id, product_id=body.product_id, item_id=body.item_id)
+        tenant_wide(who)                    # the product card (what every outlet's sale takes off stock)
+        now = settings.clock()
+        p, was = inventory.sell_item(s, who.tenant_id, product_id=body.product_id, item_id=body.item_id, now=now)
+        if (p.stock_mode, p.stock_item_id) != (was["stock_mode"], was["stock_item_id"]):
+            # what a sale takes off the stock changes the cost of goods sold: who changed it is kept
+            auth.audit(s, now, "stock.sell_item", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                       device_id=who.device_id, session_id=who.session_id,
+                       detail=json.dumps({"product": p.id, "sku": p.sku, "was": was,
+                                          "now": {"stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id}}))
+            s.commit()
         return {"product_id": p.id, "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id}
 
     @app.post("/api/v1/inventory/transfers", status_code=201)

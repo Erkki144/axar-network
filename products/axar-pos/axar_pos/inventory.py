@@ -538,17 +538,31 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
     return r
 
 
-def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int) -> Product:
-    """The offer consumes ONE unit of a finished/resale item per sale unit."""
+def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | None,
+              now: datetime) -> tuple[Product, dict]:
+    """The offer consumes ONE unit of a finished/resale item per sale unit; ``item_id=None`` unlinks
+    it (sold without stock). Bumps the product version and tells the tills (their refund dialog
+    offers a stock choice only for stock-tracked products). Returns the product and what it was."""
+    from .catalog import _emit_product
+
     p = s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id))
     if p is None:
         raise NotFound("product not found")
-    it = _item(s, tenant_id, item_id)
-    if it.kind not in ("finished", "resale"):
-        raise InvalidInventory("only finished or resale items can be sold directly")
-    p.stock_mode, p.stock_item_id = "item", item_id
+    was = {"stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id}
+    if item_id is None:
+        if p.stock_mode == "item":
+            p.stock_mode = "none"
+        p.stock_item_id = None
+    else:
+        it = _item(s, tenant_id, item_id)
+        if it.kind not in ("finished", "resale"):
+            raise InvalidInventory("only finished or resale items can be sold directly")
+        p.stock_mode, p.stock_item_id = "item", item_id
+    if (p.stock_mode, p.stock_item_id) != (was["stock_mode"], was["stock_item_id"]):
+        p.version += 1
+        _emit_product(s, p, now, "updated")
     s.commit()
-    return p
+    return p, was
 
 
 def recipe_for(s: Session, tenant_id: str, *, product_id: int | None = None, output_item_id: int | None = None,

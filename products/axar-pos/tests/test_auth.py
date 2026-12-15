@@ -870,3 +870,20 @@ def test_office_activity_log_names_people_and_devices_and_filters_problems(shop,
     # The office offers the tab only to whom the server will show it (no red 403 screen).
     assert mgr.get("/api/v1/auth/me").json()["audit_log"] is False
     assert adm.get("/api/v1/auth/me").json()["audit_log"] is True
+
+
+def test_what_a_product_takes_off_stock_is_set_tenant_wide(shop, world):
+    """Button audit G8 (15.12): the product card is the same in every outlet, so linking the stock
+    item a sale takes off is for the owner or a tenant-wide manager, like the rest of the card."""
+    adm = shop["adm"]
+    pid = next(p["id"] for p in adm.get("/api/v1/inventory/offers").json())
+    item = adm.post("/api/v1/inventory/items", {"sku": "VESI", "name": "Vesi", "kind": "resale", "uom": "pcs"}).json()
+    body = {"product_id": pid, "item_id": item["id"]}
+    assert shop["till"].post("/api/v1/inventory/sell-item", body).status_code in (401, 403)
+    secret = adm.put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                     {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    local_mgr = world.admin(login="mart", password=MGR_PW, secret=secret)       # manager of L1 only
+    assert local_mgr.get("/api/v1/inventory/offers").status_code == 200       # does see the warehouse
+    assert local_mgr.post("/api/v1/inventory/sell-item", body).status_code == 403
+    r = adm.post("/api/v1/inventory/sell-item", body)
+    assert r.status_code == 200 and r.json()["stock_item_id"] == item["id"]

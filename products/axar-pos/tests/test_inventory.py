@@ -5,7 +5,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from axar_pos import worker
 from axar_pos.models import AppendOnlyViolation, Product, StockMovement
@@ -352,3 +352,71 @@ def test_recipe_preview_shows_live_cost_food_cost_and_margin(inv):
 
 def stock_of_or_none(inv, item):
     return next((x for x in inv["m"].get("/api/v1/inventory/stock").json() if x["item_id"] == item), None)
+
+
+# ------------------------------------------------------------- sell a stocked item (button audit G8, 15.12)
+
+
+def _card(m, pid):
+    return m.get(f"/api/v1/catalog/products/{pid}").json()
+
+
+def test_the_product_card_cannot_say_stocked_item_without_one(inv):
+    """Found: "item" on the card with no stock item made every sale of it fail in the stock consumer
+    (NOT NULL item_id) and held the tenant's stock pipeline until the event was dead-lettered."""
+    m, pid = inv["m"], inv["supp2"]
+    r = m.put(f"/api/v1/catalog/products/{pid}", {"version": _card(m, pid)["version"], "stock_mode": "item"})
+    assert r.status_code == 422 and "Müüb laokaupa" in r.text
+    assert _card(m, pid)["stock_mode"] == "none"
+    r = m.post("/api/v1/catalog/products", {"sku": "VESI9", "name": "Vesi", "base_price_cents": 200, "stock_mode": "item"})
+    assert r.status_code == 422
+
+
+def test_link_unlink_and_relink_a_stocked_item(a, inv):
+    from axar_pos.models import AuthEvent, OutboxEvent
+
+    m, pid = inv["m"], inv["supp2"]
+    water = m.post("/api/v1/inventory/items", {"sku": "VESI", "name": "Vesi pudel", "kind": "resale", "uom": "pcs"}).json()
+    v0 = _card(m, pid)["version"]
+    r = m.post("/api/v1/inventory/sell-item", {"product_id": pid, "item_id": water["id"]})
+    assert r.status_code == 200 and r.json() == {"product_id": pid, "stock_mode": "item", "stock_item_id": water["id"]}
+    assert _card(m, pid)["version"] == v0 + 1                                     # the tills hear about it
+    again = m.post("/api/v1/inventory/sell-item", {"product_id": pid, "item_id": water["id"]})
+    assert again.status_code == 200 and _card(m, pid)["version"] == v0 + 1      # no change, no new version
+    # the card may now go back to "item" after an unlink only while the link is kept: unlink clears it
+    r = m.post("/api/v1/inventory/sell-item", {"product_id": pid, "item_id": None})
+    assert r.json() == {"product_id": pid, "stock_mode": "none", "stock_item_id": None}
+    r = m.put(f"/api/v1/catalog/products/{pid}", {"version": _card(m, pid)["version"], "stock_mode": "item"})
+    assert r.status_code == 422
+    # unlinked, it can take a recipe; a recipe product can be switched to an item and back
+    assert m.post("/api/v1/inventory/recipes", {"product_id": pid, "valid_from": "2026-01-01",
+                  "lines": [{"item_id": inv["potato"], "qty_micro": 200_000}]}).status_code == 201
+    assert m.post("/api/v1/inventory/sell-item", {"product_id": pid, "item_id": water["id"]}).json()["stock_mode"] == "item"
+    # an ingredient is not sold as it is
+    r = m.post("/api/v1/inventory/sell-item", {"product_id": pid, "item_id": inv["potato"]})
+    assert r.status_code == 422
+    with inv["app"].state.session_factory() as s:
+        audits = [e.detail for e in s.scalars(select(AuthEvent).where(AuthEvent.event == "stock.sell_item")
+                                              .order_by(AuthEvent.id))]
+        changed = s.scalar(select(func.count()).select_from(OutboxEvent).where(
+            OutboxEvent.type == "catalog.product.changed", OutboxEvent.aggregate_id == str(pid)))
+    assert len(audits) == 3                                       # link, unlink, link again (the no-op is not kept)
+    assert '"stock_mode": "none"' in audits[1] and changed == 3
+
+
+def test_an_unlinked_product_takes_nothing_off_the_stock(a, inv):
+    m, pid = inv["m"], inv["supp2"]
+    water = m.post("/api/v1/inventory/items", {"sku": "VESI", "name": "Vesi pudel", "kind": "resale", "uom": "pcs"}).json()
+    deliver(inv, doc_no="SL-W", qty=10 * KG, net=1000,
+            extra_lines=[{"item_id": water["id"], "qty_micro": 10 * KG, "net_cents": 500, "vat_rate_bp": 2400}])
+    m.post("/api/v1/inventory/sell-item", {"product_id": pid, "item_id": water["id"]})
+    a.open_drawer()
+    a.sell([("SUPP2", 2)], 2 * GROSS_10_NET)
+    run_worker(inv)
+    assert stock_of(inv, water["id"])["qty_micro"] == 8 * KG
+    m.post("/api/v1/inventory/sell-item", {"product_id": pid, "item_id": None})
+    a.sell([("SUPP2", 1)], GROSS_10_NET)
+    run_worker(inv)
+    assert stock_of(inv, water["id"])["qty_micro"] == 8 * KG
+    recon(inv)
+
