@@ -88,7 +88,7 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
     const wh = (p.warehouses || []).find((w) => w.is_default);
     box.append(el('p', `muted place-warehouse${wh ? '' : ' warn'}`, wh
       ? `Ladu: ${wh.name} (${wh.code}) – müük võtab kaubad siit.`
-      : 'Sellel kohal pole vaikeladu – laoarvestusega tooteid siin müüa ei saa. Lisa ladu (Ladu).'));
+      : 'Sellel kohal pole vaikeladu – laoarvestusega tooteid siin müüa ei saa. Lisa ladu: Ladu → Laod.'));
     const list = el('ul', 'recon-list register-list');
     for (const r of p.registers) list.append(registerRow(r, body));
     if (!p.registers.length) list.append(el('li', 'muted', 'Kassasid pole veel. Lisa esimene kassa.'));
