@@ -115,6 +115,23 @@ def create_warehouse(s: Session, tenant_id: str, *, location_id: int, code: str,
     return w
 
 
+def update_warehouse(s: Session, tenant_id: str, warehouse_id: int, *, name: str | None,
+                     make_default: bool) -> tuple[Warehouse, dict]:
+    """Rename a warehouse and/or make it the one its place's sales take stock from (the others
+    of that place stop being it). A place always keeps exactly one such warehouse, so "not
+    the default any more" is said by making another one the default. Returns (warehouse, was)."""
+    w = _warehouse(s, tenant_id, warehouse_id)
+    was = {"name": w.name, "is_default": w.is_default}
+    if name is not None:
+        w.name = name
+    if make_default and not w.is_default:
+        s.execute(update(Warehouse).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == w.location_id,
+                                          Warehouse.id != w.id).values(is_default=False))
+        w.is_default = True
+    s.flush()
+    return w, was
+
+
 def create_supplier(s: Session, tenant_id: str, *, code: str, name: str) -> Supplier:
     sp = Supplier(tenant_id=tenant_id, code=code, name=name)
     s.add(sp)

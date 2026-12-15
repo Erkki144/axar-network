@@ -56,7 +56,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   async function render(container) {
     root = container; root.replaceChildren();
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    for (const [k, label] of [['invoices', 'Arved'], ['stock', 'Laoseis'], ['transfers', 'Liikumised'], ['recipes', 'Retseptid'], ['production', 'Tootmine']]) {
+    for (const [k, label] of [['invoices', 'Arved'], ['stock', 'Laoseis'], ['transfers', 'Liikumised'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['warehouses', 'Laod']]) {
       const b = el('button', `category-btn${st.tab === k ? ' active' : ''}`, label); b.type = 'button';
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k)); b.dataset.tab = k;
       b.addEventListener('click', () => { st.tab = k; st.card = null; render(root); });
@@ -66,7 +66,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     root.append(tabs, body);
     body.append(el('p', 'muted-p', 'Laadin…'));
     try { await loadMasters(); } catch (e) { body.replaceChildren(stateBox('error', `Laoandmeid ei saanud laadida: ${e.message}`)); return; }
-    if (!st.warehouses.length) { body.replaceChildren(stateBox('error', 'Ladu puudub. Loo kõigepealt ladu (juhi seadetes).')); return; }
+    if (st.tab === 'warehouses') { await renderWarehouses(body); return; }
+    if (!st.warehouses.length) {
+      body.replaceChildren(stateBox('error', 'Ladu puudub. Lisa kõigepealt ladu.'));
+      const go = el('button', 'primary-btn', 'Lisa ladu'); go.type = 'button'; go.id = 'wh-first';
+      go.addEventListener('click', () => { st.tab = 'warehouses'; render(root); });
+      body.append(go); return;
+    }
     if (st.tab === 'invoices') await renderInvoices(body);
     else if (st.tab === 'stock') await (st.card ? renderCard(body) : renderStock(body));
     else if (st.tab === 'transfers') await renderTransfers(body);
@@ -416,6 +422,78 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     });
     editor.append(rows, add, result, msg, save);
     preview();
+  }
+
+  // ---------------------------------------------------------------- warehouses (G8)
+  // Every place has one warehouse its sales take stock from („müük võtab siit“); more may be added
+  // (a cold store, a bar). Changing which one sales use is the place's own decision and is logged.
+
+  async function renderWarehouses(body, flash) {
+    const { data: places } = await api('/api/v1/inventory/locations');
+    body.replaceChildren(el('div', 'section-label', 'Laod'),
+      el('p', 'muted', 'Igal kohal on üks ladu, kust müük kaubad võtab. Lisalao (nt külmladu, baar) kaupa saab sinna ' +
+        'liigutada ja seal toota. Kumb ladu on müügi oma, otsustab koht ise; muudatus jääb logisse.'));
+    if (flash) body.append(stateBox('ok', flash));
+    const placeName = (id) => places.find((x) => x.id === id)?.name;
+    const table = el('table', 'sales-table inv-warehouses'); const th = el('thead'); const hr = el('tr');
+    for (const h of ['Koht', 'Ladu', 'Kood', 'Müük', '']) hr.append(el('th', null, h));
+    th.append(hr); const tb = el('tbody');
+    for (const w of [...st.warehouses].sort((a, b) => a.location_id - b.location_id || a.id - b.id)) {
+      const mine = placeName(w.location_id) !== undefined;
+      const tr = el('tr'); tr.dataset.warehouse = w.code;
+      const act = el('td'); const msg = el('div'); msg.setAttribute('role', 'status');
+      const put = async (bodyIn, done) => {
+        try {
+          await api(`/api/v1/inventory/warehouses/${w.id}`, { method: 'PUT', body: bodyIn });
+          announce(done); await loadMasters(); await renderWarehouses(body, done);
+        } catch (e) { msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seda ladu haldab tema oma koht.' : e.message)); }
+      };
+      if (mine && st.whEdit === w.id) {
+        const name = el('input'); name.className = 'wh-edit-name'; name.value = w.name; name.maxLength = 100;
+        const save = el('button', 'primary-btn wh-rename-save', 'Salvesta'); save.type = 'button';
+        save.addEventListener('click', () => { const n = name.value.trim(); if (!n) { msg.replaceChildren(stateBox('error', 'Nimi puudub.')); return; } st.whEdit = null; put({ name: n }, `Ladu ${n} salvestatud`); });
+        const cancel = el('button', 'secondary-btn', 'Loobu'); cancel.type = 'button';
+        cancel.addEventListener('click', () => { st.whEdit = null; renderWarehouses(body); });
+        act.append(name, save, cancel);
+      } else if (mine) {
+        const ren = el('button', 'secondary-btn wh-rename', 'Muuda nime'); ren.type = 'button';
+        ren.addEventListener('click', () => { st.whEdit = w.id; renderWarehouses(body); });
+        act.append(ren);
+        if (!w.is_default) {
+          const def = el('button', 'secondary-btn wh-make-default', 'Müük võtab siit'); def.type = 'button';
+          def.addEventListener('click', () => put({ is_default: true }, `${placeName(w.location_id)}: müük võtab nüüd laost ${w.name}`));
+          act.append(def);
+        }
+      }
+      act.append(msg);
+      tr.append(el('td', null, placeName(w.location_id) || '(teine koht)'), el('td', null, w.name), el('td', null, w.code),
+        el('td', null, w.is_default ? 'müük võtab siit' : '—'), act);
+      tb.append(tr);
+    }
+    table.append(th, tb);
+    if (st.warehouses.length) body.append(table);
+    if (!places.length) return;
+    const name = el('input'); name.id = 'wh-name'; name.placeholder = 'nt Külmladu'; name.maxLength = 100;
+    const loc = el('select'); loc.id = 'wh-loc';
+    places.forEach((x, i) => loc.append(option(x.id, x.name, i === 0)));
+    const def = el('input'); def.type = 'checkbox'; def.id = 'wh-default';
+    const defL = el('label', 'inv-field'); defL.append(def, el('span', null, ' Müük võtab siit'));
+    const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'wh-msg';
+    const save = el('button', 'primary-btn', 'Lisa ladu'); save.type = 'button'; save.id = 'wh-save';
+    save.addEventListener('click', async () => {
+      const n = name.value.trim();
+      if (!n) { msg.replaceChildren(stateBox('error', 'Kirjuta lao nimi.')); return; }
+      save.disabled = true;
+      try {
+        await api('/api/v1/inventory/warehouses', { method: 'POST', body: {
+          location_id: Number(loc.value), name: n, is_default: def.checked,
+          code: `${slug(n).slice(0, 20)}-${Date.now().toString(36).slice(-5).toUpperCase()}` } });
+        announce(`Ladu ${n} lisatud`); await loadMasters(); await renderWarehouses(body, `Ladu ${n} lisatud.`);
+      } catch (e) { save.disabled = false; msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Ladu saab lisada ainult oma kohta.' : e.message)); }
+    });
+    const form = el('div', 'inv-form transfer-form');
+    form.append(field('Uue lao nimi', name), field('Koht', loc), defL, save, msg);
+    body.append(el('div', 'section-label', 'Lisa ladu'), form);
   }
 
   /** One ingredient row (select + quantity + remove) appended to ``rows``; ``onChange`` re-prices. */
