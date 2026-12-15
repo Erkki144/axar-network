@@ -34,13 +34,26 @@ def demo(tmp_path):
     srv.stop()
 
 
-def scan(browser, demo, tmp_path, name):
-    t = load(SCOUT / "targets" / f"{name}.json", demo.base)
-    return t, explore(browser, t, tmp_path / "shots", None)
+@pytest.fixture(scope="module")
+def scanned(browser, tmp_path_factory):
+    """One exploration per target for the whole module: exploring writes nothing (asserted below), so the
+    two tests that read a scan share it. Exploring the office twice cost 3-4 min of a CI job capped at 25."""
+    tmp = tmp_path_factory.mktemp("scout")
+    srv = Server(tmp, {"AXAR_POS_INPROCESS_WORKER": "1"})
+    done: dict[str, dict] = {}
+
+    def get(name):
+        if name not in done:
+            t = load(SCOUT / "targets" / f"{name}.json", srv.base)
+            done[name] = explore(browser, t, tmp / name, None)
+        return done[name]
+
+    yield get
+    srv.stop()
 
 
-def test_till_every_menu_screen_opens_without_errors(browser, demo, tmp_path):
-    _, m = scan(browser, demo, tmp_path, "axar-one-till")
+def test_till_every_menu_screen_opens_without_errors(scanned):
+    m = scanned("axar-one-till")
     first = m["states"][0]
     assert [n["name"] for n in first["nav"]] == TILL_MENU
     assert {s["clicks"][-1] for s in m["states"] if s["clicks"]} == set(TILL_MENU[1:])
@@ -49,8 +62,8 @@ def test_till_every_menu_screen_opens_without_errors(browser, demo, tmp_path):
     assert any(b["name"].startswith("Lisa ostukorvi: Kohv") for b in first["buttons"])
 
 
-def test_office_every_area_and_tab_opens_without_errors(browser, demo, tmp_path):
-    _, m = scan(browser, demo, tmp_path, "axar-one-office")
+def test_office_every_area_and_tab_opens_without_errors(scanned):
+    m = scanned("axar-one-office")
     tabs = [n["name"] for n in m["states"][0]["nav"] if n["group"] == "" and n["tag"] == "button"
             and n["name"] not in ("Kontor", "Ladu")]
     assert tabs == OFFICE_TABS
@@ -70,11 +83,12 @@ def test_measured_user_journeys_pass(browser, demo, tmp_path, name):
 
 
 @pytest.mark.parametrize("name", ["axar-one-till", "axar-one-office"])
-def test_scout_names_every_screen_from_the_existing_ui(browser, demo, tmp_path, name):
+def test_scout_names_every_screen_from_the_existing_ui(scanned, name):
     """SCOUT adapts to AXAR ONE, not the other way round (owner 08.12): every screen is identified by what the
     UI already exposes (selected menu item / tab via aria-current or aria-selected) — no heading or button is
     added for testing, and two different screens never get the same name."""
-    _, m = scan(browser, demo, tmp_path, name)
+    m = scanned(name)
+    assert m["blocked_requests"] == []          # nothing was written, so sharing the scan is sound
     names = [store.screen_title(s) for s in m["states"]]
     assert all(names) and len(set(names)) == len(names), names
     for s in m["states"]:
