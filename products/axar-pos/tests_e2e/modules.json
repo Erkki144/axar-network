@@ -38,6 +38,7 @@
    "kook"
   ],
   "test_pay_tap_ui.py": ["kassa"],
+  "test_shift_workflow_ui.py": ["kassa", "finantsid", "oigused"],
   "test_cashier_ui.py": [
    "kassa"
   ],
