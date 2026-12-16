@@ -154,6 +154,11 @@
   "test_stock_transfer_ui.py": [
    "ladu"
   ],
+  "test_stock_workflow_ui.py": [
+   "ladu",
+   "retseptuur",
+   "kassa"
+  ],
   "test_table_transfer_ui.py": [
    "kassa",
    "kook"

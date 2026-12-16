@@ -1,0 +1,82 @@
+{
+ "viewports": {
+  "office": "1280x800",
+  "till": "1024x768"
+ },
+ "steps": {
+  "invoice_new_supplier": {
+   "taps": 13,
+   "keys": 31,
+   "ms": 296
+  },
+  "invoice_post": {
+   "taps": 1,
+   "keys": 0,
+   "ms": 111
+  },
+  "recipe": {
+   "taps": 6,
+   "keys": 3,
+   "ms": 590
+  },
+  "till_sale": {
+   "taps": 4,
+   "keys": 0,
+   "ms": 407
+  },
+  "stock_check": {
+   "taps": 2,
+   "keys": 0,
+   "ms": 1375
+  },
+  "invoice_existing_supplier": {
+   "taps": 11,
+   "keys": 18,
+   "ms": 232
+  },
+  "post_offline_retry": {
+   "taps": 2,
+   "keys": 0,
+   "ms": 163
+  },
+  "supplier_return": {
+   "taps": 4,
+   "keys": 4,
+   "ms": 171
+  }
+ },
+ "budget": {
+  "invoice_new_supplier": [
+   15,
+   37
+  ],
+  "invoice_post": [
+   1,
+   0
+  ],
+  "recipe": [
+   6,
+   3
+  ],
+  "till_sale": [
+   4,
+   0
+  ],
+  "stock_check": [
+   2,
+   0
+  ],
+  "invoice_existing_supplier": [
+   11,
+   18
+  ],
+  "post_offline_retry": [
+   2,
+   0
+  ],
+  "supplier_return": [
+   6,
+   5
+  ]
+ }
+}
