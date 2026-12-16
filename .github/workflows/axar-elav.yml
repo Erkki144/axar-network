@@ -38,4 +38,6 @@ jobs:
         working-directory: products/axar-elav
         shell: bash
         run: |
-          python -m axar_elav --home "$RUNNER_TEMP/elav" demo | tee /dev/stderr | grep -q "mudelikutseid: 0, töövoog: jah"
+          out=$(python -m axar_elav --home "$RUNNER_TEMP/elav" demo)
+          echo "$out"
+          grep -q "mudelikutseid: 0, töövoog: jah" <<< "$out"
