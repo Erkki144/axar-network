@@ -225,11 +225,13 @@ def _card_refunds(s: Session, tenant_id: str, f: _Finding) -> None:
         elif att.status in ("sending", "unknown"):
             f.wait(card_refund_attempt=att.id, sale_id=att.sale_id, amount_cents=att.amount_cents,
                    reason="terminal answer not known yet; retry the refund with the same key")
-    for rf in s.scalars(select(Refund).where(Refund.tenant_id == tenant_id, Refund.payment_method == "card")):
+    for rf in s.scalars(select(Refund).where(Refund.tenant_id == tenant_id, Refund.card_refund_cents > 0)):
         f.checked += 1
         done = by_refund.pop(rf.id, [])
-        if len(done) != 1 or done[0].amount_cents != rf.total_cents or rf.cash_paid_cents != 0:
+        if len(done) != 1 or done[0].amount_cents != rf.card_refund_cents \
+                or (rf.payment_method == "card" and (rf.cash_paid_cents != 0 or rf.card_refund_cents != rf.total_cents)):
             f.fail(refund_id=rf.id, total_cents=rf.total_cents, cash_paid_cents=rf.cash_paid_cents,
+                   card_refund_cents=rf.card_refund_cents,
                    attempts=[(a.id, a.amount_cents) for a in done], reason="card refund without one matching "
                    "terminal refund")
     for refund_id, atts in by_refund.items():

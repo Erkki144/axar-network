@@ -61,6 +61,7 @@
    "kook"
   ],
   "test_card_refund_ui.py": ["kassa", "finantsid"],
+  "test_mixed_refund_ui.py": ["kassa", "finantsid"],
   "test_full_day_ui.py": ["kassa", "finantsid"],
   "test_day_closing_ui.py": [
    "finantsid"

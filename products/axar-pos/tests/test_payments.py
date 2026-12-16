@@ -320,13 +320,15 @@ def test_v2_sale_feeds_books_export_and_reports(a, app, settings):
     assert a.drawer()["expected_cents"] == 5000 + 400 + 250
 
 
-def test_mixed_sale_cannot_be_refunded_in_cash(a):
+def test_mixed_sale_is_refunded_card_first_then_cash(a):
+    """#48 slice 3 (was: refused). 2,00 card + 3,00 cash; refund 2,50 = 2,00 card + 0,50 cash."""
     a.open_drawer(50_000)
     o = open_bill(a, [("KOHV", 2)])
     pay(a, o["id"], "card", 200, 500)
     sale_id = pay(a, o["id"], "cash", 300, 500, tendered_cents=300).json()["bill"]["sale_id"]
     r = a.as_role("manager").refund(sale_id, [(1, 1)])
-    assert r.status_code == 422 and r.json()["error"] == "invalid_refund"
+    assert r.status_code == 201, r.text
+    assert (r.json()["payment_method"], r.json()["card_refund_cents"], r.json()["cash_paid_cents"]) == ("mixed", 200, 50)
 
 
 def test_all_cash_bill_refund_and_drawer_close_balance(a):

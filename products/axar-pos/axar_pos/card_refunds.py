@@ -1,4 +1,9 @@
-"""Card refunds: money back to the card through the terminal adapter (#48 slice 2).
+"""Card refunds: money back to the card through the terminal adapter (#48 slices 2-3).
+
+A card sale goes back to the card in full. A mixed (cash + card) sale goes back
+CARD FIRST, up to what is still unrefunded on the card; the rest is paid in cash
+from this register's drawer (cumulative cash rounding), in the same refund. Once
+the card part is used up, a mixed refund is cash only and the terminal is not asked.
 
 SIMULATED provider only (``terminals.recorded``); no real card processing.
 
@@ -34,7 +39,7 @@ from sqlalchemy.orm import Session
 
 from . import services
 from .config import Settings
-from .models import CardRefundAttempt, Payment, Refund, SaleRefundState
+from .models import CardRefundAttempt, DrawerSession, Payment, Refund, SaleRefundState
 from .services import Conflict, DomainError, IdempotencyConflict, InvalidRefund, NoOpenDrawer
 
 DISPATCH_LEASE = timedelta(minutes=2)   # how long a request owns a "sending" attempt
@@ -91,6 +96,12 @@ def _create_card_refund(
 
     att, fresh = _attempt(s, tenant_id, register_id, cashier_id, role, approved_by, sale_id, idempotency_key,
                           req_hash, lines, settings, now, before_commit)
+    if att is None:                  # mixed sale, card part already used up: a plain cash refund
+        return services.create_cash_refund(
+            s, tenant_id=tenant_id, register_id=register_id, cashier_id=cashier_id, role=role, sale_id=sale_id,
+            idempotency_key=idempotency_key, lines=lines, reason=reason, settings=settings, now=now,
+            approved_by=approved_by, actor_device_id=actor_device_id, actor_session_id=actor_session_id,
+            before_commit=before_commit, method="mixed", card_cents=0)
     if att.status != "approved":
         prev = att.status
         s.commit()                   # never hold the database while the terminal works
@@ -123,14 +134,15 @@ def _create_card_refund(
 
 def _attempt(s: Session, tenant_id: str, register_id: int, cashier_id: str, role: str, approved_by: str | None,
              sale_id: str, key: str, req_hash: str, lines, settings: Settings, now: datetime,
-             before_commit) -> tuple[CardRefundAttempt, bool]:
+             before_commit) -> tuple[CardRefundAttempt | None, bool]:
     """The existing attempt for this key (retry), or a new one committed as
-    ``sending`` (returns ``fresh=True``)."""
+    ``sending`` (returns ``fresh=True``). ``None``: a mixed sale whose card part
+    is already refunded, nothing goes to the terminal."""
     att = attempt_by_key(s, tenant_id, key)
     if att is None:
         sale = services.get_sale(s, tenant_id, sale_id)      # 404 across tenants
-        if sale.payment_method != "card":
-            raise InvalidRefund("only card sales are refunded to the card; mixed and transfer refunds "
+        if sale.payment_method not in ("card", "mixed"):
+            raise InvalidRefund("only card and mixed sales are refunded to the card; transfer refunds "
                                 "are a later slice")
         s.execute(select(SaleRefundState.sale_id).where(
             SaleRefundState.sale_id == sale.id, SaleRefundState.tenant_id == tenant_id).with_for_update())
@@ -149,13 +161,26 @@ def _attempt(s: Session, tenant_id: str, register_id: int, cashier_id: str, role
     services.get_register(s, tenant_id, register_id)
     if services.get_open_drawer(s, tenant_id, register_id) is None:
         raise NoOpenDrawer("open this register's cash drawer before refunding")
-    cards = s.scalars(select(Payment).where(Payment.tenant_id == tenant_id, Payment.sale_id == sale.id,
-                                            Payment.method == "card", Payment.status == "captured")).all()
+    tenders = s.scalars(select(Payment).where(Payment.tenant_id == tenant_id, Payment.sale_id == sale.id,
+                                              Payment.status.in_(("captured", "pending")))).all()
+    if any(p.method not in ("cash", "card") for p in tenders):
+        raise InvalidRefund("a sale paid partly by bank transfer cannot be refunded yet (later slice)")
+    cards = [p for p in tenders if p.method == "card"]
     if len(cards) != 1:
         raise InvalidRefund("a sale paid with several card payments cannot be refunded to the card yet")
-    amount = sum(gross for *_, gross, _vat in services.refund_plan(s, tenant_id, sale, lines))
-    if amount <= 0:
+    total = sum(gross for *_, gross, _vat in services.refund_plan(s, tenant_id, sale, lines))
+    if total <= 0:
         raise InvalidRefund("nothing to refund")
+    # Card first, up to what is still unrefunded on the card; the rest in cash.
+    amount = min(total, cards[0].amount_cents - services.card_refunded_cents(s, tenant_id, sale.id))
+    cash_paid = services.refund_cash_due(s, tenant_id, sale, total - amount, settings)
+    drawer = services.get_open_drawer(s, tenant_id, register_id)
+    if cash_paid and s.scalar(select(services._expected_cash_expr()).where(DrawerSession.id == drawer.id)) < cash_paid:
+        raise services.InsufficientDrawerCash("not enough cash in this drawer for the cash part of the refund")
+    if amount <= 0:
+        if sale.payment_method == "card":
+            raise services.LedgerMismatch("card sale with nothing left on the card")
+        return None, False
     att = CardRefundAttempt(id=str(uuid.uuid4()), tenant_id=tenant_id, sale_id=sale.id, payment_id=cards[0].id,
                             register_id=register_id, idempotency_key=key, request_hash=req_hash,
                             amount_cents=amount, status="sending", cashier_id=cashier_id,
@@ -181,9 +206,9 @@ def _record(s: Session, tenant_id: str, att: CardRefundAttempt, lines, reason: s
     """The terminal approved: book the refund (same counters and VAT as a cash
     refund, no cash) and close the attempt in ONE transaction."""
     def close_attempt(sess: Session, refund: Refund) -> None:
-        if refund.total_cents != att.amount_cents:
+        if refund.card_refund_cents != att.amount_cents:
             raise services.LedgerMismatch(
-                f"card refunded {att.amount_cents}, refund lines give {refund.total_cents}")
+                f"card refunded {att.amount_cents}, refund books {refund.card_refund_cents} to the card")
         res = sess.execute(update(CardRefundAttempt)
                            .where(CardRefundAttempt.id == att.id, CardRefundAttempt.status == "approved")
                            .values(status="done", refund_id=refund.id, updated_at=now)
@@ -191,12 +216,13 @@ def _record(s: Session, tenant_id: str, att: CardRefundAttempt, lines, reason: s
         if res.rowcount != 1:
             raise Conflict("card refund attempt changed meanwhile; retry with the same Idempotency-Key")
 
+    method = services.get_sale(s, tenant_id, att.sale_id).payment_method
     try:
         refund, replayed = services.create_cash_refund(
             s, tenant_id=tenant_id, register_id=att.register_id, cashier_id=att.cashier_id,
             role=att.approver_role, sale_id=att.sale_id, idempotency_key=att.idempotency_key, lines=lines,
             reason=reason, settings=settings, now=now, approved_by=att.approved_by, actor_device_id=device_id,
-            actor_session_id=session_id, before_commit=close_attempt, method="card")
+            actor_session_id=session_id, before_commit=close_attempt, method=method, card_cents=att.amount_cents)
     except DomainError as e:
         raise CardRefundUnrecorded(
             f"the terminal refunded {att.amount_cents / 100:.2f} € to the card but it could not be recorded "

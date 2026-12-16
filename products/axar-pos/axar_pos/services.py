@@ -105,6 +105,7 @@ class InsufficientDrawerCash(Conflict):
 
 ROLES = ("cashier", "manager", "owner")
 REFUND_ROLES = ("manager", "owner")
+CASH_REFUND_METHODS = ("cash", "mixed")   # refunds that pay cash out of the drawer (and count there)
 
 
 # --------------------------------------------------------------------------- time
@@ -287,7 +288,7 @@ def ledger_cash_refunds(s: Session, tenant_id: str, drawer_id: int) -> tuple[int
         select(func.coalesce(func.sum(Refund.cash_paid_cents), 0), func.count(Refund.id)).where(
             Refund.tenant_id == tenant_id,
             Refund.drawer_session_id == drawer_id,
-            Refund.payment_method == "cash",
+            Refund.payment_method.in_(CASH_REFUND_METHODS),
         )
     ).one()
     return int(total), int(n)
@@ -942,6 +943,30 @@ def _refund_replay_or_conflict(existing: Refund, req_hash: str) -> tuple[Refund,
     return existing, True
 
 
+REFUND_METHODS = ("cash", "card", "mixed")
+
+
+def card_refunded_cents(s: Session, tenant_id: str, sale_id: str) -> int:
+    """Σ already sent back to the card for this sale (immutable refunds ledger)."""
+    return int(s.scalar(select(func.coalesce(func.sum(Refund.card_refund_cents), 0)).where(
+        Refund.tenant_id == tenant_id, Refund.original_sale_id == sale_id)) or 0)
+
+
+def refund_cash_due(s: Session, tenant_id: str, sale: Sale, cash_part: int, settings: Settings) -> int:
+    """Cash to pay out for ``cash_part`` of gross refunded in cash, with the
+    cumulative per-sale cash rounding: round(Σ cash gross after) − Σ cash paid.
+    Card parts never take part in the rounding."""
+    state = s.scalar(select(SaleRefundState).where(
+        SaleRefundState.sale_id == sale.id, SaleRefundState.tenant_id == tenant_id)
+        .execution_options(populate_existing=True))
+    if state is None:
+        raise LedgerMismatch(f"no refund state for sale {sale.id}")
+    cash_gross_before = state.refunded_gross_cents - card_refunded_cents(s, tenant_id, sale.id)
+    if cash_part == 0:
+        return 0
+    return round_cash(cash_gross_before + cash_part, settings.cash_rounding_step_cents) - state.refunded_cash_cents
+
+
 def refund_plan(s: Session, tenant_id: str, sale: Sale, lines: list[RefundLineRequest]) -> list[tuple]:
     """Validate a refund request and price it, WITHOUT changing anything.
     Returns ``(sale_line, request, refunded_before, gross, vat)`` per line, in
@@ -1014,6 +1039,7 @@ def _create_cash_refund(
     actor_session_id: str | None = None,
     before_commit=None,
     method: str = "cash",
+    card_cents: int | None = None,
 ) -> tuple[Refund, bool]:
     """Simulated cash refund against an existing sale. Returns ``(refund, replayed)``.
 
@@ -1024,9 +1050,11 @@ def _create_cash_refund(
       refunded line nets to zero VAT with no rounding drift;
     - cash is paid out of an *open* drawer that holds enough expected cash.
 
-    ``method="card"`` is used ONLY by ``card_refunds`` after the terminal
-    approved the refund: same lines, VAT and counters, but no cash leaves the
-    drawer (the refund is still booked on this register's open drawer session).
+    ``method="card"`` / ``"mixed"`` are used ONLY by ``card_refunds`` after the
+    terminal approved the card part (``card_cents``): same lines, VAT and
+    counters. A card refund moves no cash (it is still booked on this register's
+    open drawer session); a mixed refund pays the rest (total − card_cents) in
+    cash from the drawer, with the cumulative cash rounding.
     """
     if role not in REFUND_ROLES:
         raise Forbidden("refunds require the manager or owner role")
@@ -1037,11 +1065,11 @@ def _create_cash_refund(
         return _refund_replay_or_conflict(existing, req_hash)
 
     sale = get_sale(s, tenant_id, sale_id)  # 404 across tenants
-    if method not in ("cash", "card"):
-        raise InvalidRefund("refund method must be cash or card")
+    if method not in REFUND_METHODS:
+        raise InvalidRefund("refund method must be cash, card or mixed")
     if sale.payment_method != method:
-        raise InvalidRefund("only cash sales can be refunded in cash and card sales to the card; "
-                            "mixed and transfer refunds are a later slice")
+        raise InvalidRefund("only cash sales can be refunded in cash; card and mixed sales go back to the card "
+                            "first; transfer refunds are a later slice")
     # Serialize refunds of ONE sale: on PostgreSQL concurrent refunds would
     # otherwise lose the compare-and-swap below (false "over_refund") or
     # deadlock on line rows taken in different orders. Everything read after
@@ -1114,9 +1142,11 @@ def _create_cash_refund(
     if state is None:
         raise LedgerMismatch(f"no refund state for sale {sale.id}")
     gross_before, cash_before = state.refunded_gross_cents, state.refunded_cash_cents
-    cash_after = (round_cash(gross_before + total, settings.cash_rounding_step_cents) if method == "cash"
-                  else cash_before)          # card: the exact amount goes back to the card, no cash
-    cash_paid = cash_after - cash_before
+    card_part = {"cash": 0, "card": total}.get(method, card_cents)
+    if card_part is None or not 0 <= card_part <= total:
+        raise LedgerMismatch(f"card part {card_part} outside [0, {total}]")
+    cash_paid = refund_cash_due(s, tenant_id, sale, total - card_part, settings)
+    cash_after = cash_before + cash_paid
     if cash_paid < 0:
         raise LedgerMismatch("negative cumulative cash refund")
     res = s.execute(
@@ -1137,7 +1167,7 @@ def _create_cash_refund(
     # Pay out of the drawer only if it is still open and holds enough cash.
     # A card refund moves no cash: it only needs the drawer session still open.
     paid_in_cash = (dict(cash_refunds_cents=DrawerSession.cash_refunds_cents + cash_paid,
-                         refund_count=DrawerSession.refund_count + 1) if method == "cash"
+                         refund_count=DrawerSession.refund_count + 1) if method in CASH_REFUND_METHODS
                     else dict(status=DrawerSession.status))
     res = s.execute(
         update(DrawerSession)
@@ -1180,7 +1210,8 @@ def _create_cash_refund(
         total_cents=total,
         vat_cents=vat_total,
         net_cents=total - vat_total,
-        cash_rounding_cents=cash_paid - total if method == "cash" else 0,
+        cash_rounding_cents=cash_paid - (total - card_part) if method in CASH_REFUND_METHODS else 0,
+        card_refund_cents=card_part,
         cash_paid_cents=cash_paid,
     )
     s.add(refund)
@@ -1303,7 +1334,7 @@ def daily_summary(s: Session, tenant_id: str, business_date: date) -> dict:
     cash_in = sum(x.cash_due_cents for x in sales if x.payment_method in ("cash", "mixed"))
     refund_total = sum(x.total_cents for x in refunds)
     refund_vat = sum(x.vat_cents for x in refunds)
-    cash_out = sum(x.cash_paid_cents for x in refunds if x.payment_method == "cash")
+    cash_out = sum(x.cash_paid_cents for x in refunds if x.payment_method in CASH_REFUND_METHODS)
     return {
         "refund_count": len(refunds),
         "refund_total_cents": refund_total,
@@ -1421,9 +1452,9 @@ def render_refund_receipt_text(refund: Refund, tenant_name: str, settings: Setti
     out.extend(_vat_rows(refund.lines, row))
     if refund.cash_rounding_cents:
         out.append(row("Ümardus", refund.cash_rounding_cents))
-    if refund.payment_method == "card":      # #48: money back to the card, never cash
-        out.append(row("Kaardile tagasi", refund.total_cents))
-    else:
+    if refund.card_refund_cents:             # #48: money back to the card first
+        out.append(row("Kaardile tagasi", refund.card_refund_cents))
+    if refund.payment_method != "card":
         out.append(row("Sularahas välja", refund.cash_paid_cents))
     out.append("-" * width)
     out.append(f"ID {refund.id}")
