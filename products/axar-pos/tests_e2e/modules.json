@@ -60,6 +60,7 @@
    "kassa",
    "kook"
   ],
+  "test_full_day_ui.py": ["kassa", "finantsid"],
   "test_day_closing_ui.py": [
    "finantsid"
   ],
