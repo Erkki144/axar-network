@@ -51,6 +51,29 @@ Someone without `sale` but with `kitchen.update` starts on Köök. Demo mode is 
 - With the old `app.mjs` and CSS the new test fails (the views are not limited, and the error text is wrong).
 - `test_waiter_sees_no_drawer_button_and_is_told_who_opens_the_till` covers K3.
 
+## AION review 16.12 (P1): the lock must survive a re-draw
+
+Found statically by AION on `ef599ca` and confirmed in the browser: `ticketAction` disabled only
+the tapped button. A poll or live refresh during the request runs `renderTicketGrid`, which draws
+new, **enabled** buttons for the same ticket. A list (GET) that the server answered before an
+action finished but that reached the screen after it put the old status back on the card.
+
+Fix (`app.mjs`, UI only, the server endpoints were already idempotent):
+- the lock belongs to the ticket: every action button of a ticket in flight is disabled in any
+  re-drawn DOM (`aria-busy`), other tickets stay usable, and the lock is lifted on success and on error;
+- each finished action stamps its ticket; a list that started earlier keeps the screen's newer copy
+  of that ticket and applies everything else; lists that return out of order are dropped.
+
+`tests_e2e/test_kitchen_pending_lock_ui.py` (Playwright routes on the kitchen screen):
+- A: "Märgi valmis" on #1 is held, order #2 re-draws the grid; #1's ready and start stay disabled
+  and a scripted click sends nothing, #2 can be started; released: exactly one ready POST for #1, no start;
+- B: the first ready on #2 fails on the network; the error names #2, the button is enabled again and the retry works;
+- C: a list fetched before ready on #3 is delivered after it; #3 stays ready and the new order #4 appears.
+- Server at the end: #1–#3 `ready`, #4 `new`; 4 ready POSTs (one of them the failed one) and 1 start.
+
+Negative checks: with the old `ticketAction`, A fails (the button is enabled in the new DOM); with
+the list merge removed, C fails (#3 goes back to `new`).
+
 ## Not done
 
 - Kitchen picker ("Grill"/"Baar") and course ("käik") flows. These are covered by `test_kitchen_routes_ui.py` and `test_courses_ui.py`, but without a tap budget.

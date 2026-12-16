@@ -1536,9 +1536,24 @@ function renderKitchenPicker() {
   }
 }
 
+// AION review #171: a list the server answered before a ticket action finished must not put
+// the old status back. Each ticket action stamps the ticket; a list started before that stamp
+// (or while the action is still in flight) keeps the screen's newer copy of that ticket.
+// Lists that come back out of order are dropped (only the newest started one is applied).
+const KDS = { pending: new Set(), touched: new Map(), clock: 0, loadSeq: 0, applied: 0 };
+
 async function loadTickets() {
   const q = S.kdsKitchen ? `?kitchen_id=${S.kdsKitchen}` : '';
-  try { S.tickets = (await api(`/api/v1/kitchen/tickets${q}`)).data; S.ticketsError = ''; } catch (e) { S.ticketsError = e.message; }
+  const seq = ++KDS.loadSeq; const startedAt = KDS.clock;
+  try {
+    const fresh = (await api(`/api/v1/kitchen/tickets${q}`)).data;
+    if (seq < KDS.applied) return;                     // a newer list is already on screen
+    KDS.applied = seq;
+    const mine = new Map(S.tickets.map((x) => [x.id, x]));
+    const newer = (id) => mine.has(id) && (KDS.pending.has(id) || (KDS.touched.get(id) ?? -1) > startedAt);
+    S.tickets = fresh.map((x) => (newer(x.id) ? mine.get(x.id) : x));
+    S.ticketsError = '';
+  } catch (e) { if (seq >= KDS.applied) S.ticketsError = e.message; }
   if (S.mode === 'kitchen') renderTicketGrid();
 }
 
@@ -1555,8 +1570,14 @@ const KDS_SEND = { // each endpoint is idempotent; paths stay literal (tests/tes
   served: (tk) => api(`/api/v1/kitchen/tickets/${tk.id}/served`, { method: 'POST' }),
 };
 
+// AION review #171: the lock belongs to the TICKET, not to the tapped DOM button – a poll or
+// live refresh during the request re-draws the cards, and the new buttons stay locked until
+// the server answers. Other tickets stay usable; after an error the same button is the retry.
 async function ticketAction(tk, action, btn) {
+  if (KDS.pending.has(tk.id)) return;
+  KDS.pending.add(tk.id);
   btn.disabled = true;
+  renderTicketGrid();
   try {
     const { data } = await KDS_SEND[action](tk);
     S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
@@ -1564,6 +1585,9 @@ async function ticketAction(tk, action, btn) {
     announce(`${tk.express && action === 'served' ? 'Tellimus' : 'Pilet'} #${tk.ticket_no} ${KDS_DONE[action]}`);
   } catch (e) {
     S.kdsActionError = `Pilet #${tk.ticket_no} ${KDS_FAILED[action]}: ${e.message} Proovi uuesti.`;
+  } finally {
+    KDS.pending.delete(tk.id);
+    KDS.touched.set(tk.id, ++KDS.clock);
   }
   renderTicketGrid();
 }
@@ -1587,6 +1611,8 @@ function renderTicketGrid() {
     const started = tk.status === 'in_progress';
     const card = el('article', `ticket${done ? ' done' : ''}${started ? ' started' : ''}${tk.express ? ' counter' : ''}${tk.void ? ' void' : ''}`); card.dataset.ticket = String(tk.ticket_no);
     card.dataset.status = tk.status;
+    const busy = KDS.pending.has(tk.id);
+    if (busy) card.setAttribute('aria-busy', 'true');
     const mins = Math.max(0, Math.floor((Date.now() - Date.parse(tk.created_at)) / 60000));
     // Ticket timer colours like a kitchen display; the office sets the minutes (default 8 / 15).
     const { warn_min: warnMin = 8, late_min: lateMin = 15 } = S.kdsTimers || {};
@@ -1639,6 +1665,7 @@ function renderTicketGrid() {
       back.addEventListener('click', () => ticketAction(tk, 'recall', back));
       card.append(back);
     }
+    if (busy) card.querySelectorAll('button').forEach((x) => { x.disabled = true; });
     grid.append(card);
   }
 }
