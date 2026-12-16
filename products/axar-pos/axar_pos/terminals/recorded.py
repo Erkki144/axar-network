@@ -29,7 +29,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models import MockTerminalTxn
+from ..models import MockTerminalRefund, MockTerminalTxn
 from .base import (
     Capabilities, CapabilityNotSupported, Health, PaymentRequest, RefundRequest, SettlementLine, Status,
     TerminalResult, TerminalTimeout, TerminalUnavailable,
@@ -60,7 +60,7 @@ class RecordedSandboxTerminal:
         # cancel_pending: cancelling an attempt id the provider has not seen leaves a
         # tombstone, so a late arrival of that request is answered "cancelled".
         return Capabilities(purchase=True, partial_amount=True, status_query=True, cancel_pending=True,
-                            refund=False, settlement_report=True)
+                            refund=True, settlement_report=True)
 
     def health(self, terminal_id: str) -> Health:
         return Health(terminal_id, self.script != "offline", "" if self.script != "offline" else "terminal offline")
@@ -130,7 +130,49 @@ class RecordedSandboxTerminal:
             s.close()
 
     def refund(self, req: RefundRequest) -> TerminalResult:
-        raise CapabilityNotSupported("refund")     # card refunds come with #48
+        """Send money back to the card of an APPROVED attempt (#48 slice 2).
+
+        ``req.refund_id`` is the idempotency key: the same refund sent again
+        (retry after a lost answer) returns the first outcome and refunds once.
+        More than the approved amount in total, or a refund of an attempt that
+        took no money, is refused (``ValueError``) and nothing is stored.
+        ``decline`` stores a declined refund (no money moves);
+        ``timeout_after_approve`` refunds and then loses the answer;
+        ``offline`` never reaches the provider."""
+        if self.script == "offline":
+            raise TerminalUnavailable("terminal offline; refund not sent")
+        s = self._session()
+        try:
+            row = s.get(MockTerminalRefund, req.refund_id)
+            if row is None:
+                orig = s.get(MockTerminalTxn, req.original_attempt_id)
+                if orig is None or orig.result != "approved":
+                    raise ValueError("can only refund an approved attempt")
+                done = sum(r.amount_cents for r in s.scalars(select(MockTerminalRefund).where(
+                    MockTerminalRefund.payment_id == orig.payment_id, MockTerminalRefund.result == "approved")))
+                if req.amount_cents <= 0 or done + req.amount_cents > orig.amount_cents:
+                    raise ValueError("refund exceeds the approved amount")
+                row = MockTerminalRefund(refund_id=req.refund_id, tenant_id=self.tenant_id,
+                                         payment_id=orig.payment_id, amount_cents=req.amount_cents,
+                                         result="declined" if self.script == "decline" else "approved",
+                                         created_at=datetime.now(timezone.utc))
+                s.add(row)
+                try:
+                    s.commit()
+                except IntegrityError:                    # the same refund raced: read the winner
+                    s.rollback()
+                    s.begin()
+                    row = s.get(MockTerminalRefund, req.refund_id)
+            elif row.payment_id != req.original_attempt_id or row.amount_cents != req.amount_cents:
+                raise ValueError("refund id reused for another attempt or amount")
+            status = Status.APPROVED if row.result == "approved" else Status.DECLINED
+            res = TerminalResult(row.refund_id, status, row.amount_cents, provider_ref=f"SBX-{row.payment_id[:8]}",
+                                 at=row.created_at, raw_status="refunded" if status == Status.APPROVED else "declined")
+        finally:
+            s.close()
+        if self.script == "timeout_after_approve":
+            raise TerminalTimeout("no answer from the terminal (the provider may have refunded)")
+        return res
 
     def settlements(self, day: str) -> list[SettlementLine]:
         s = self._session()

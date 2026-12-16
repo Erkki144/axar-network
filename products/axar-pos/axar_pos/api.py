@@ -17,6 +17,7 @@ from sqlalchemy.exc import TimeoutError as SAPoolTimeout
 from sqlalchemy.orm import Session, object_session, sessionmaker
 
 import asyncio
+import functools
 import json
 import re
 import logging
@@ -41,7 +42,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, availability, catalog, closing, events, losses, realms, inventory, offline, orders, payments, proposals, reconcile, services, sync
+from . import __version__, auth, availability, card_refunds, catalog, closing, events, losses, realms, inventory, offline, orders, payments, proposals, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -282,6 +283,10 @@ class CashRefundIn(Strict):
     register_id: Id
     lines: Annotated[list[RefundLineIn], Field(min_length=1, max_length=200)]
     reason: Annotated[str, Field(min_length=3, max_length=500)]
+    # Card sales only: what the SIMULATED terminal does. Not part of the request
+    # hash: a retry after a lost answer may send another value, the attempt id
+    # (not this) decides what the provider does with the same refund.
+    simulate: Literal["approved", "declined", "timeout", "offline"] | None = None
 
 
 class DrawerCloseIn(Strict):
@@ -1212,9 +1217,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = settings.clock()
         lines = [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in body.lines]
         role, approved_by, before_commit = who.role, None, None
+        card = services.get_sale(s, who.tenant_id, sale_id).payment_method == "card"
+        if body.simulate is not None and not card:
+            raise services.InvalidRefund("simulate applies to card refunds only")
         if not who.demo:
-            existing = services._find_refund_by_key(s, who.tenant_id, idempotency_key)
-            if existing is not None:   # replay: approval was consumed by the original
+            existing = (services._find_refund_by_key(s, who.tenant_id, idempotency_key)
+                        or card_refunds.attempt_by_key(s, who.tenant_id, idempotency_key))
+            if existing is not None:   # replay / retry: the approval was consumed by the original
                 role, approved_by = existing.approver_role, existing.approved_by
             else:
                 req_hash = services._refund_request_hash(sale_id, body.register_id, lines, body.reason)
@@ -1223,7 +1232,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
                 def before_commit(sess, _refund, approval_id=a.id):
                     auth.consume_approval(sess, approval_id, now)
-        refund, replayed = services.create_cash_refund(
+        create = services.create_cash_refund
+        if card:
+            create = functools.partial(card_refunds.create_card_refund, simulate=body.simulate or "approved")
+        refund, replayed = create(
             s,
             tenant_id=who.tenant_id,
             register_id=body.register_id,
