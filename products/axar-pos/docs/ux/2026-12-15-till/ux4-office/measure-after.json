@@ -1,0 +1,56 @@
+{
+ "office_login": {
+  "taps": 5,
+  "keys": 35,
+  "ms": 303,
+  "budget": [
+   5,
+   35
+  ]
+ },
+ "add_staff": {
+  "taps": 5,
+  "keys": 4,
+  "ms": 276,
+  "budget": [
+   5,
+   4
+  ]
+ },
+ "bind_device": {
+  "taps": 4,
+  "keys": 7,
+  "ms": 132,
+  "budget": [
+   4,
+   7
+  ]
+ },
+ "till_enrol_login": {
+  "taps": 9,
+  "keys": 19,
+  "ms": 459,
+  "budget": [
+   9,
+   19
+  ]
+ },
+ "till_shift": {
+  "taps": 14,
+  "keys": 10,
+  "ms": 1079,
+  "budget": [
+   14,
+   10
+  ]
+ },
+ "office_report": {
+  "taps": 3,
+  "keys": 0,
+  "ms": 348,
+  "budget": [
+   3,
+   0
+  ]
+ }
+}

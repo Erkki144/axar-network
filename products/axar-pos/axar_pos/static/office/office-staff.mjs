@@ -125,7 +125,10 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const all = el('option', null, 'Kõik asukohad'); all.value = 'all'; loc.append(all);
     const msg = el('div'); msg.setAttribute('role', 'status');
     const save = button('Lisa ja genereeri PIN', 'primary-btn', 'staff-new-save', async () => {
+      if (save.disabled) return;
       if (!name.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta nimi.')); return; }
+      // UX-4d (#60): one tap, one request - a second tap must not race the first.
+      save.disabled = true;
       try {
         const everywhere = loc.value === 'all';
         // #81 explicit grants: the new person may work on this location's tills (changeable under "Kassad").
@@ -139,7 +142,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
         st.shownPin = { name: created.display_name, pin: created.pin };
         announce(`Töötaja ${created.display_name} lisatud`);
         await render(body);
-      } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+      } catch (e) { save.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
     });
     wrap.append(field('Nimi', name), field('Roll', role), field('Asukoht', loc), save, msg);
     return wrap;
