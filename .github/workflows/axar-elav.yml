@@ -37,4 +37,5 @@ jobs:
       - name: Demo (think once, then replay with zero model calls)
         working-directory: products/axar-elav
         shell: bash
-        run: python -m axar_elav --home "$RUNNER_TEMP/elav" demo | tee /dev/stderr | grep -q "mudelikutseid: 0, töövoog: jah"
+        run: |
+          python -m axar_elav --home "$RUNNER_TEMP/elav" demo | tee /dev/stderr | grep -q "mudelikutseid: 0, töövoog: jah"
