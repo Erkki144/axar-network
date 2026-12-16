@@ -57,7 +57,9 @@ plain error and starts over.
 
 - `tests/test_card_refunds.py`: approve, replay, two-part full refund, over-refund, declined,
   offline, lost answer then same-key retry (provider refunds once), approved-but-unbooked then
-  retry, cash sale refuses `simulate`, open drawer and manager required, other tenant 404,
+  retry, a double tap while the terminal works (told to wait, terminal asked once), cash sale
+  refuses `simulate`, open drawer and manager required, other tenant 404, reconciliation R4 on
+  tampered amounts and unbooked approvals,
   8 parallel refunds, flow mapping, recorded provider idempotency and cap.
 - `tests/test_card_refunds_auth.py`: real auth, step-up approval across a retry and a decline.
 - `tests_e2e/test_card_refund_ui.py`: the till in the browser, hand-worked figures.

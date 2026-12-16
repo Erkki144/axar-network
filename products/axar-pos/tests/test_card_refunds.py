@@ -311,3 +311,24 @@ def test_reconciliation_catches_a_card_refund_that_does_not_match_the_terminal(a
         s.commit()
     reasons = [p["reason"] for p in r4(a)["problems"]]
     assert any("does not know about" in r for r in reasons)
+
+
+def test_double_tap_while_the_terminal_works_is_told_to_wait_and_the_terminal_is_asked_once(a, app, monkeypatch):
+    a.open_drawer(0)
+    sale_id, pid = card_sale(a)
+    real, calls, inner = RecordedSandboxTerminal.refund, [], []
+
+    def second_tap_meanwhile(self, req):
+        calls.append(req.refund_id)
+        if len(calls) == 1:
+            inner.append(refund(a, sale_id, [(1, 1)], key="card-refund-tap"))
+        return real(self, req)
+
+    monkeypatch.setattr(RecordedSandboxTerminal, "refund", second_tap_meanwhile)
+    first = refund(a, sale_id, [(1, 1)], key="card-refund-tap")
+    assert first.status_code == 201, first.text
+    assert inner[0].status_code == 409 and inner[0].json()["error"] == "card_refund_in_progress"
+    assert len(calls) == 1 and provider_refunds(app, pid) == [("approved", 250)]
+    after = refund(a, sale_id, [(1, 1)], key="card-refund-tap")          # once done: a plain replay
+    assert after.status_code == 200 and after.json()["id"] == first.json()["id"]
+    recon_ok(a)
