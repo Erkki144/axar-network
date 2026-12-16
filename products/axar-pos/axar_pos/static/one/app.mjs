@@ -121,7 +121,7 @@ const S = {
   orderBusy: false, orderQueue: Promise.resolve(), orderGen: 0, orderMsg: { text: '', cls: '' },
   bill: null, // table bill payment dialog (C3)
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
-  tickets: [], kitchens: [], kdsKitchen: null, ticketsError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
+  tickets: [], kitchens: [], kdsKitchen: null, ticketsError: '', kdsActionError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
   walkin: {},                 // registerId -> {productId: qty}; this tab's copy in SS_BASKET
   walkinPrice: {},            // registerId -> {productId: typed cents}, open-price products only
   walkinNote: {},             // registerId -> {productId: kitchen note} ("ilma sibulata")
@@ -1082,7 +1082,7 @@ function renderTotals() {
   if (!S.storageOk) state.textContent = 'Seadme salvestus ei tööta – makseid ei saa turvaliselt teha (topelttehingu oht).';
   else if (!S.locksOk) state.textContent = 'Brauser ei toeta akende lukustust – makseid ei saa turvaliselt teha.';
   else if (S.recovery) state.textContent = 'Pooleli tehing ootab lõpetamist.';
-  else if (!S.drawer) state.textContent = 'Kassa on suletud – ava kassa, et müüa.';
+  else if (!S.drawer) state.textContent = can('drawer') ? 'Kassa on suletud – ava kassa, et müüa.' : 'Kassa on suletud – kassa avab kassapidaja või juht.';
   else if (S.quoteError) state.textContent = `Hinda ei saanud serverist: ${S.quoteError}`;
   else if (lines.length && !ready) state.textContent = 'Arvutan serveris…';
   else if (ready) state.textContent = 'Summad arvutas server.';
@@ -1121,7 +1121,7 @@ function renderDrawerStatus() {
   const reg = register();
   $('register-name').textContent = reg ? reg.name : 'Kassa puudub';
   $('location-name').textContent = reg ? reg.location.name : 'AXAR ONE';
-  if (!reg) return;
+  if (!reg || !can('drawer')) return;     // a cook does not open or close the till
   // Owner 07.12: drawer actions live in the top row and open as a dialog; the
   // order panel on the right is only for the order.
   if (!S.drawer) {
@@ -1190,8 +1190,20 @@ function renderRegisterSelect() {
   $('register-name').textContent = reg ? reg.name : 'Kassa määramata';
 }
 
+// #60 UX-4b: a person sees only the views they can work in (a cook has no sale, table or
+// drawer rights, so the kitchen screen is the start). UI hint only; the server enforces.
+const MODE_PERMS = { express: ['sale'], tables: ['orders'], kitchen: ['kitchen.read'], pickup: ['kitchen.read'],
+  manager: ['drawer', 'sales.read'] };
+const modeAllowed = (m) => (MODE_PERMS[m] || []).some(can);
+const firstAllowedMode = () => (!can('sale') && can('kitchen.update') ? 'kitchen' : VIEW_MODES.find(modeAllowed) || 'express');
+
+function renderNavPermissions() {
+  document.querySelectorAll('.nav-item[data-mode]').forEach((b) => { b.hidden = !modeAllowed(b.dataset.mode); });
+}
+
 function activateMode(next) {
   if (!VIEW_MODES.includes(next)) return;
+  if (!modeAllowed(next)) next = firstAllowedMode();
   S.mode = next; S.category = 'Kõik'; S.markSoldOut = false;
   saveView();
   document.querySelectorAll('.nav-item').forEach((b) => {
@@ -1524,16 +1536,67 @@ function renderKitchenPicker() {
   }
 }
 
+// AION review #171: a list the server answered before a ticket action finished must not put
+// the old status back. Each ticket action stamps the ticket; a list started before that stamp
+// (or while the action is still in flight) keeps the screen's newer copy of that ticket.
+// Lists that come back out of order are dropped (only the newest started one is applied).
+const KDS = { pending: new Set(), touched: new Map(), clock: 0, loadSeq: 0, applied: 0 };
+
 async function loadTickets() {
   const q = S.kdsKitchen ? `?kitchen_id=${S.kdsKitchen}` : '';
-  try { S.tickets = (await api(`/api/v1/kitchen/tickets${q}`)).data; S.ticketsError = ''; } catch (e) { S.ticketsError = e.message; }
+  const seq = ++KDS.loadSeq; const startedAt = KDS.clock;
+  try {
+    const fresh = (await api(`/api/v1/kitchen/tickets${q}`)).data;
+    if (seq < KDS.applied) return;                     // a newer list is already on screen
+    KDS.applied = seq;
+    const mine = new Map(S.tickets.map((x) => [x.id, x]));
+    const newer = (id) => mine.has(id) && (KDS.pending.has(id) || (KDS.touched.get(id) ?? -1) > startedAt);
+    S.tickets = fresh.map((x) => (newer(x.id) ? mine.get(x.id) : x));
+    S.ticketsError = '';
+  } catch (e) { if (seq >= KDS.applied) S.ticketsError = e.message; }
   if (S.mode === 'kitchen') renderTicketGrid();
+}
+
+// #60 UX-4b: a failed tap on a ticket says WHICH ticket and WHAT did not happen; the same
+// button is the retry, and the message goes away once an action succeeds.
+const KDS_FAILED = { ready: 'ei märgitud valmis', start: 'ei läinud töösse', recall: 'ei tulnud tagasi', served: 'ei märgitud välja antuks' };
+const KDS_DONE = { ready: 'valmis', start: 'töös', recall: 'on tagasi ekraanil', served: 'välja antud' };
+
+const kdsBody = () => (S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {});
+const KDS_SEND = { // each endpoint is idempotent; paths stay literal (tests/test_quote_and_ui_assets.py)
+  ready: (tk) => api(`/api/v1/kitchen/tickets/${tk.id}/ready`, { method: 'POST', ...kdsBody() }),
+  start: (tk) => api(`/api/v1/kitchen/tickets/${tk.id}/start`, { method: 'POST', ...kdsBody() }),
+  recall: (tk) => api(`/api/v1/kitchen/tickets/${tk.id}/recall`, { method: 'POST', ...kdsBody() }),
+  served: (tk) => api(`/api/v1/kitchen/tickets/${tk.id}/served`, { method: 'POST' }),
+};
+
+// AION review #171: the lock belongs to the TICKET, not to the tapped DOM button – a poll or
+// live refresh during the request re-draws the cards, and the new buttons stay locked until
+// the server answers. Other tickets stay usable; after an error the same button is the retry.
+async function ticketAction(tk, action, btn) {
+  if (KDS.pending.has(tk.id)) return;
+  KDS.pending.add(tk.id);
+  btn.disabled = true;
+  renderTicketGrid();
+  try {
+    const { data } = await KDS_SEND[action](tk);
+    S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
+    S.kdsActionError = '';
+    announce(`${tk.express && action === 'served' ? 'Tellimus' : 'Pilet'} #${tk.ticket_no} ${KDS_DONE[action]}`);
+  } catch (e) {
+    S.kdsActionError = `Pilet #${tk.ticket_no} ${KDS_FAILED[action]}: ${e.message} Proovi uuesti.`;
+  } finally {
+    KDS.pending.delete(tk.id);
+    KDS.touched.set(tk.id, ++KDS.clock);
+  }
+  renderTicketGrid();
 }
 
 function renderTicketGrid() {
   const grid = $('kds-grid');
   if (!grid) return;
   grid.replaceChildren();
+  if (S.kdsActionError) grid.append(stateBox('error', S.kdsActionError));
   if (S.ticketsError) grid.append(stateBox('error', `Pileteid ei saanud serverist laadida: ${S.ticketsError}`));
   // Open tickets oldest first (cook in order), then the most recent ready ones.
   const st = S.kdsKitchen ? 'all' : S.kdsStation || 'all';   // a chosen kitchen already filters on the server
@@ -1548,6 +1611,8 @@ function renderTicketGrid() {
     const started = tk.status === 'in_progress';
     const card = el('article', `ticket${done ? ' done' : ''}${started ? ' started' : ''}${tk.express ? ' counter' : ''}${tk.void ? ' void' : ''}`); card.dataset.ticket = String(tk.ticket_no);
     card.dataset.status = tk.status;
+    const busy = KDS.pending.has(tk.id);
+    if (busy) card.setAttribute('aria-busy', 'true');
     const mins = Math.max(0, Math.floor((Date.now() - Date.parse(tk.created_at)) / 60000));
     // Ticket timer colours like a kitchen display; the office sets the minutes (default 8 / 15).
     const { warn_min: warnMin = 8, late_min: lateMin = 15 } = S.kdsTimers || {};
@@ -1576,31 +1641,13 @@ function renderTicketGrid() {
       b.hidden = true;
       card.append(el('small', 'muted', 'Valmis märgib köök.'));
     }
-    b.addEventListener('click', async () => {
-      b.disabled = true;
-      try {
-        const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/ready`, { method: 'POST', // idempotent
-          ...(S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {}) });
-        S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
-        announce(`Pilet #${tk.ticket_no} valmis`);
-      } catch (e) { S.ticketsError = e.message; }
-      renderTicketGrid();
-    });
+    b.addEventListener('click', () => ticketAction(tk, 'ready', b));
     card.append(head, list);
     // Owner 08.12 ("töös"): the cook takes the ticket; the waiter and the pickup screen see it.
     if (tk.status === 'new' && !tk.void && can('kitchen.update')) {
       const go = el('button', 'secondary-btn ticket-start', 'Alusta'); go.type = 'button';
       go.setAttribute('aria-label', `Alusta: pilet #${tk.ticket_no}`);
-      go.addEventListener('click', async () => {
-        go.disabled = true;
-        try {
-          const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/start`, { method: 'POST', // idempotent
-            ...(S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {}) });
-          S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
-          announce(`Pilet #${tk.ticket_no} töös`);
-        } catch (e) { S.ticketsError = e.message; }
-        renderTicketGrid();
-      });
+      go.addEventListener('click', () => ticketAction(tk, 'start', go));
       card.append(go);
     }
     card.append(b);
@@ -1609,32 +1656,16 @@ function renderTicketGrid() {
     if (done && !served && tk.express && can('kitchen.update')) {
       const give = el('button', 'primary-btn ticket-served', 'Välja antud'); give.type = 'button';
       give.setAttribute('aria-label', `Välja antud: tellimus #${tk.ticket_no}`);
-      give.addEventListener('click', async () => {
-        give.disabled = true;
-        try {
-          const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/served`, { method: 'POST' }); // idempotent
-          S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
-          announce(`Tellimus #${tk.ticket_no} välja antud`);
-        } catch (e) { S.ticketsError = e.message; }
-        renderTicketGrid();
-      });
+      give.addEventListener('click', () => ticketAction(tk, 'served', give));
       card.append(give);
     }
     if (done && !served && can('kitchen.update')) {
       const back = el('button', 'secondary-btn ticket-recall', 'Kutsu tagasi'); back.type = 'button';
       back.setAttribute('aria-label', `Kutsu tagasi: pilet #${tk.ticket_no}`);
-      back.addEventListener('click', async () => {
-        back.disabled = true;
-        try {
-          const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/recall`, { method: 'POST', // idempotent
-            ...(S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {}) });
-          S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
-          announce(`Pilet #${tk.ticket_no} on tagasi ekraanil`);
-        } catch (e) { S.ticketsError = e.message; }
-        renderTicketGrid();
-      });
+      back.addEventListener('click', () => ticketAction(tk, 'recall', back));
       card.append(back);
     }
+    if (busy) card.querySelectorAll('button').forEach((x) => { x.disabled = true; });
     grid.append(card);
   }
 }
@@ -3359,7 +3390,8 @@ async function loadWorkspace() {
   S.locksOk = Boolean(globalThis.navigator?.locks && typeof navigator.locks.request === 'function');
   await refreshDrawer();
   const view = savedView();
-  activateMode(view?.mode || S.mode || 'express');
+  renderNavPermissions();
+  activateMode(view?.mode || (modeAllowed(S.mode) ? S.mode : firstAllowedMode()));
   if (view?.tableId) await restoreTable(view.tableId);
   if (restored) { scheduleQuote(); announce(`Ostukorv taastati (${restored} toodet).`); }
   checkPendingJournal(); // crash/reload recovery before any new sale

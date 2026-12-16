@@ -381,3 +381,5 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .stat p{color:#5a6e6a;font-size:11px}
 .kds-filter button,.ticket-ready{min-height:48px}
 .ticket-head small{color:#5a6e6a;font-size:11px}
+/* UX-4b (#60): a kitchen error spans the whole row instead of taking a ticket's place in the grid. */
+.kds-grid>.pay-state{grid-column:1/-1;margin:0}
