@@ -105,6 +105,7 @@
    "retseptuur",
    "kassa"
   ],
+  "test_kitchen_workflow_ui.py": ["kook", "oigused", "kassa"],
   "test_kitchen_routes_ui.py": [
    "kook",
    "kontor"
