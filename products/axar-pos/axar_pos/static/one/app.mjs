@@ -1936,13 +1936,20 @@ async function closeDrawerDialog() {
       // Second explicit step prevents an accidental close.
       c.replaceChildren(title, el('p', null, `Loetud ${formatEuro(counted)} · oodatud ${formatEuro(d.expected_cents)} · vahe ${formatEuro(preview)}`));
       const confirm = el('button', 'primary-btn', 'Kinnita sulgemine'); confirm.type = 'button'; confirm.id = 'confirm-close';
+      // Miscounted? One tap back to the count, the typed value kept (UX gate 3a: was close + menu + reopen).
+      const back = el('button', 'secondary-btn', '← Paranda loetud summat'); back.type = 'button'; back.id = 'close-back';
+      back.addEventListener('click', () => {
+        msg.textContent = '';
+        c.replaceChildren(title, info, row, msg, next);
+        input.focus(); input.select();
+      });
       const err = el('div', 'dialog-error'); err.setAttribute('role', 'alert');
       // Known up front (same rule as the server): a cashier closing with a variance needs a manager's PIN.
       // Ask for it now instead of after a refused attempt; the server still decides.
       const isManager = AUTH.mode === 'demo' || (AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
       const ap = { needed: preview !== 0 && !isManager, approverId: '', approverPin: '', approvalId: null };
       confirm.addEventListener('click', async () => {
-        confirm.disabled = true;
+        confirm.disabled = true; back.disabled = true;   // no way back while the close is in flight
         try {
           const headers = {};
           if (ap.needed) {
@@ -1971,14 +1978,14 @@ async function closeDrawerDialog() {
             if (e instanceof ApiError && e.code === 'approval_invalid') ap.approvalId = null;
             err.textContent = e.message;
           }
-          confirm.disabled = false;
+          confirm.disabled = false; back.disabled = false;
         }
       });
       if (ap.needed) {
         c.append(approvalFields(ap, () => {}));
         err.textContent = 'Kassas on vahe – sulgemise kinnitab juht oma PIN-iga.';
       }
-      c.append(err, confirm);
+      c.append(err, confirm, back);
     });
     c.append(title, info, row, msg, next);
   });
@@ -2930,7 +2937,9 @@ async function showRefundResult(data) {
   const done = el('button', 'primary-btn', 'Valmis'); done.type = 'button';
   done.addEventListener('click', () => { S.refund = null; closeModal(); if (S.mode === 'manager') renderManager(); });
   c.append(title, amount, receipt, done);
-  refreshDrawer();
+  // The shift view behind the dialog shows the same figures as the top bar at once,
+  // also when the dialog is closed with × or Esc instead of "Valmis" (UX gate 3a).
+  refreshDrawer().then(() => { if (S.mode === 'manager') renderManager(); });
   try { receipt.textContent = (await api(`/api/v1/refunds/${data.id}/receipt.txt`)).data; } catch (e) { receipt.textContent = `Tagastus on salvestatud; tšeki laadimine ebaõnnestus (${e.message}).`; }
 }
 

@@ -35,7 +35,7 @@ Kitsendused:
 1. **Kassa müük (see dokument)** → UX-1 PR: kinnise kõrgusega kest. Menüü ja ostukorv kerivad eraldi, makseplokk on alati nähtaval. Regressioonitest: Playwright kontrollib 1024×768, 1280×800, 1366×768 ja 1920×1080 suuruses, et `#pay-button`/`#card-button` on nähtaval ja `scrollY == 0` pärast 1, 5 ja 12 toodet. Lisaks pildid enne ja pärast samal SHA-l.
 2. UX-2: puutealad ≥ 48 px ja kontrasti värvitokenid (ühes kohas `styles.css`-is). Test: `measure.json` lävendid.
 3. Töövood koos vajutuste arvu, aja, eksimiskohtade ja taastumisega:
-   - PIN → kassa automaatne tuvastus → müük → kombineeritud makse → tagastus → vahetuse sulgemine;
+   - PIN → kassa automaatne tuvastus → müük → kombineeritud makse → tagastus → vahetuse sulgemine; → **UX-4a tehtud:** [ux4-shift/README.md](ux4-shift/README.md)
    - köök (KDS);
    - ladu: arve, tootmine, laod;
    - kontori seadistus ja aruanded.

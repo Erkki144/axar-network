@@ -1,0 +1,93 @@
+{
+ "viewport": "1024x768",
+ "steps": {
+  "wrong_pin": {
+   "taps": 5,
+   "keys": 0,
+   "ms": 263
+  },
+  "login": {
+   "taps": 5,
+   "keys": 0,
+   "ms": 234
+  },
+  "open_drawer": {
+   "taps": 2,
+   "keys": 0,
+   "ms": 166
+  },
+  "sale_3_items": {
+   "taps": 3,
+   "keys": 0,
+   "ms": 337
+  },
+  "pay_cash_then_card": {
+   "taps": 3,
+   "keys": 1,
+   "ms": 563
+  },
+  "next_customer": {
+   "taps": 1,
+   "keys": 0,
+   "ms": 24
+  },
+  "cash_sale_1_item": {
+   "taps": 4,
+   "keys": 0,
+   "ms": 387
+  },
+  "refund_one_line": {
+   "taps": 4,
+   "keys": 13,
+   "ms": 288
+  },
+  "close_mistyped_count": {
+   "taps": 3,
+   "keys": 5,
+   "ms": 132
+  },
+  "close_correct_count": {
+   "taps": 5,
+   "keys": 5,
+   "ms": 275
+  }
+ },
+ "budget": {
+  "login": [
+   5,
+   0
+  ],
+  "open_drawer": [
+   2,
+   0
+  ],
+  "sale_3_items": [
+   3,
+   0
+  ],
+  "pay_cash_then_card": [
+   3,
+   1
+  ],
+  "next_customer": [
+   1,
+   0
+  ],
+  "cash_sale_1_item": [
+   4,
+   0
+  ],
+  "refund_one_line": [
+   4,
+   13
+  ],
+  "close_mistyped_count": [
+   3,
+   5
+  ],
+  "close_correct_count": [
+   3,
+   5
+  ]
+ }
+}
