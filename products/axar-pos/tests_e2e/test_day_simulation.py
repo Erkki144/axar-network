@@ -7,8 +7,8 @@ is that run, kept as a test so every change is simulated again:
 cashier PIN login -> open the drawer -> express cash sale -> express card
 sale -> table order paid
 by card -> the sales list shows how each sale was paid and offers a receipt
-copy -> a card sale is NOT offered as a cash refund (said before any manager
-PIN is typed) -> cash refund approved by the manager's PIN -> the cashier
+copy -> a card sale is offered only as a refund to the card, never as cash
+(#48 slice 2) -> cash refund approved by the manager's PIN -> the cashier
 closes the shift with a variance and is asked for the manager's PIN at once
 -> OFFICE: the shift is closed and red, the log names people and tills.
 
@@ -61,8 +61,9 @@ def test_a_whole_day_runs_without_a_single_failed_request(till, auth_server):
     expect(p.locator("#report")).to_contain_text("Sularaha kassas (oodatud)")
     expect(p.locator("#report .pay-state.error")).to_have_count(0)
     card_row = p.locator("#sales-list tr", has_text="Kaart").first
-    expect(card_row).to_contain_text("Tagastus kassast pole võimalik")
-    expect(card_row.locator("button", has_text="Tagasta")).to_have_count(0)
+    # #48 slice 2: a card sale is refunded to the card (never as cash from the drawer).
+    expect(card_row.locator("button", has_text="Tagasta kaardile")).to_have_count(1)
+    expect(card_row.locator("button", has_text="Tagasta…")).to_have_count(0)
     card_row.locator("button.sale-receipt").click()                   # receipt copy for the customer
     expect(p.locator("#receipt-copy")).to_contain_text("KOKKU")
     p.locator("#modal-content button", has_text="Sulge").click()

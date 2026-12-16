@@ -942,6 +942,50 @@ def _refund_replay_or_conflict(existing: Refund, req_hash: str) -> tuple[Refund,
     return existing, True
 
 
+def refund_plan(s: Session, tenant_id: str, sale: Sale, lines: list[RefundLineRequest]) -> list[tuple]:
+    """Validate a refund request and price it, WITHOUT changing anything.
+    Returns ``(sale_line, request, refunded_before, gross, vat)`` per line, in
+    line order. Cash and card refunds use the same plan; a card refund asks the
+    terminal for exactly its total before anything is written."""
+    seen = set()
+    for ln in lines:
+        if ln.line_no in seen:
+            raise InvalidRefund(f"line {ln.line_no} listed twice")
+        seen.add(ln.line_no)
+    by_no = {ln.line_no: ln for ln in sale.lines}
+    allocations = refund_state(s, tenant_id, sale.id)
+    plan = []
+    for req in sorted(lines, key=lambda x: x.line_no):
+        sl = by_no.get(req.line_no)
+        if sl is None:
+            raise InvalidRefund(f"sale has no line {req.line_no}")
+        alloc = allocations.get(sl.id)
+        if alloc is None:
+            raise LedgerMismatch(f"no refund allocation for sale line {sl.id}")
+        _check_disposition(s, tenant_id, sl, req)
+        seen_qty = alloc.refunded_quantity
+        remaining = alloc.original_quantity - seen_qty
+        if req.quantity > remaining:
+            raise OverRefund(
+                f"line {req.line_no}: requested {req.quantity}, refundable {remaining}"
+            )
+        # Cumulative pro-rata allocation from the immutable original line:
+        # VAT refunded after k of n units = half_up(line_vat * k / n). Each
+        # refund takes (target after) − (already refunded). Monotonic, exact at
+        # 100 %, and never front- or back-loads VAT onto one refund.
+        # Gross the same way as VAT: a discounted line refunds what was really paid
+        # (without a discount this is exactly unit × qty, as before).
+        gross = allocate_half_up(sl.gross_cents, seen_qty + req.quantity, sl.quantity) - alloc.refunded_gross_cents
+        vat = allocate_half_up(sl.vat_cents, seen_qty + req.quantity,
+                               sl.quantity) - alloc.refunded_vat_cents
+        if not 0 <= vat <= gross:
+            raise LedgerMismatch(
+                f"line {req.line_no}: refund VAT {vat} outside [0, {gross}]"
+            )
+        plan.append((sl, req, seen_qty, gross, vat))
+    return plan
+
+
 def create_cash_refund(s: Session, **kw) -> tuple[Refund, bool]:
     """All-or-nothing wrapper: any domain error rolls back every counter
     already moved in this transaction (e.g. line 1 claimed, line 2 invalid)."""
@@ -969,6 +1013,7 @@ def _create_cash_refund(
     actor_device_id: str | None = None,
     actor_session_id: str | None = None,
     before_commit=None,
+    method: str = "cash",
 ) -> tuple[Refund, bool]:
     """Simulated cash refund against an existing sale. Returns ``(refund, replayed)``.
 
@@ -978,6 +1023,10 @@ def _create_cash_refund(
     - the last unit of a line refunds exactly the remaining VAT, so a fully
       refunded line nets to zero VAT with no rounding drift;
     - cash is paid out of an *open* drawer that holds enough expected cash.
+
+    ``method="card"`` is used ONLY by ``card_refunds`` after the terminal
+    approved the refund: same lines, VAT and counters, but no cash leaves the
+    drawer (the refund is still booked on this register's open drawer session).
     """
     if role not in REFUND_ROLES:
         raise Forbidden("refunds require the manager or owner role")
@@ -988,8 +1037,11 @@ def _create_cash_refund(
         return _refund_replay_or_conflict(existing, req_hash)
 
     sale = get_sale(s, tenant_id, sale_id)  # 404 across tenants
-    if sale.payment_method != "cash":
-        raise InvalidRefund("only cash sales can be refunded in cash; card/transfer refunds are a later slice")
+    if method not in ("cash", "card"):
+        raise InvalidRefund("refund method must be cash or card")
+    if sale.payment_method != method:
+        raise InvalidRefund("only cash sales can be refunded in cash and card sales to the card; "
+                            "mixed and transfer refunds are a later slice")
     # Serialize refunds of ONE sale: on PostgreSQL concurrent refunds would
     # otherwise lose the compare-and-swap below (false "over_refund") or
     # deadlock on line rows taken in different orders. Everything read after
@@ -1007,44 +1059,9 @@ def _create_cash_refund(
     if drawer is None:
         raise NoOpenDrawer("open this register's cash drawer before refunding")
 
-    seen = set()
-    for ln in lines:
-        if ln.line_no in seen:
-            raise InvalidRefund(f"line {ln.line_no} listed twice")
-        seen.add(ln.line_no)
-    by_no = {ln.line_no: ln for ln in sale.lines}
-    allocations = refund_state(s, tenant_id, sale_id)
-
     refund_id = str(uuid.uuid4())
     refund_lines: list[RefundLine] = []
-    for i, req in enumerate(sorted(lines, key=lambda x: x.line_no), start=1):
-        sl = by_no.get(req.line_no)
-        if sl is None:
-            raise InvalidRefund(f"sale has no line {req.line_no}")
-        alloc = allocations.get(sl.id)
-        if alloc is None:
-            raise LedgerMismatch(f"no refund allocation for sale line {sl.id}")
-        _check_disposition(s, tenant_id, sl, req)
-        seen_qty = alloc.refunded_quantity
-        remaining = alloc.original_quantity - seen_qty
-        if req.quantity > remaining:
-            raise OverRefund(
-                f"line {req.line_no}: requested {req.quantity}, refundable {remaining}"
-            )
-        # Cumulative pro-rata allocation from the immutable original line:
-        # VAT refunded after k of n units = half_up(line_vat * k / n). Each
-        # refund takes (target after) − (already refunded). Monotonic, exact at
-        # 100 %, and never front- or back-loads VAT onto one refund.
-        # Gross the same way as VAT: a discounted line refunds what was really paid
-        # (without a discount this is exactly unit × qty, as before).
-        gross = allocate_half_up(sl.gross_cents, seen_qty + req.quantity, sl.quantity) - alloc.refunded_gross_cents
-        vat = allocate_half_up(sl.vat_cents, seen_qty + req.quantity,
-                               sl.quantity) - alloc.refunded_vat_cents
-        if not 0 <= vat <= gross:
-            raise LedgerMismatch(
-                f"line {req.line_no}: refund VAT {vat} outside [0, {gross}]"
-            )
-
+    for i, (sl, req, seen_qty, gross, vat) in enumerate(refund_plan(s, tenant_id, sale, lines), start=1):
         # Compare-and-swap on the counter: fails if anyone refunded this line
         # since we read it (stale read / concurrent refund). Never over-refunds.
         res = s.execute(
@@ -1097,7 +1114,8 @@ def _create_cash_refund(
     if state is None:
         raise LedgerMismatch(f"no refund state for sale {sale.id}")
     gross_before, cash_before = state.refunded_gross_cents, state.refunded_cash_cents
-    cash_after = round_cash(gross_before + total, settings.cash_rounding_step_cents)
+    cash_after = (round_cash(gross_before + total, settings.cash_rounding_step_cents) if method == "cash"
+                  else cash_before)          # card: the exact amount goes back to the card, no cash
     cash_paid = cash_after - cash_before
     if cash_paid < 0:
         raise LedgerMismatch("negative cumulative cash refund")
@@ -1117,6 +1135,10 @@ def _create_cash_refund(
         raise OverRefund("sale was refunded concurrently; reload and retry")
 
     # Pay out of the drawer only if it is still open and holds enough cash.
+    # A card refund moves no cash: it only needs the drawer session still open.
+    paid_in_cash = (dict(cash_refunds_cents=DrawerSession.cash_refunds_cents + cash_paid,
+                         refund_count=DrawerSession.refund_count + 1) if method == "cash"
+                    else dict(status=DrawerSession.status))
     res = s.execute(
         update(DrawerSession)
         .where(
@@ -1125,10 +1147,7 @@ def _create_cash_refund(
             DrawerSession.status == "open",
             _expected_cash_expr() >= cash_paid,
         )
-        .values(
-            cash_refunds_cents=DrawerSession.cash_refunds_cents + cash_paid,
-            refund_count=DrawerSession.refund_count + 1,
-        )
+        .values(**paid_in_cash)
         .execution_options(synchronize_session=False)
     )
     if res.rowcount != 1:
@@ -1157,11 +1176,11 @@ def _create_cash_refund(
         correlation_id=str(uuid.uuid4()),
         created_at=now,
         business_date=business_date_for(now, settings),
-        payment_method="cash",
+        payment_method=method,
         total_cents=total,
         vat_cents=vat_total,
         net_cents=total - vat_total,
-        cash_rounding_cents=cash_paid - total,
+        cash_rounding_cents=cash_paid - total if method == "cash" else 0,
         cash_paid_cents=cash_paid,
     )
     s.add(refund)
@@ -1402,7 +1421,10 @@ def render_refund_receipt_text(refund: Refund, tenant_name: str, settings: Setti
     out.extend(_vat_rows(refund.lines, row))
     if refund.cash_rounding_cents:
         out.append(row("Ümardus", refund.cash_rounding_cents))
-    out.append(row("Sularahas välja", refund.cash_paid_cents))
+    if refund.payment_method == "card":      # #48: money back to the card, never cash
+        out.append(row("Kaardile tagasi", refund.total_cents))
+    else:
+        out.append(row("Sularahas välja", refund.cash_paid_cents))
     out.append("-" * width)
     out.append(f"ID {refund.id}")
     return "\n".join(out)
