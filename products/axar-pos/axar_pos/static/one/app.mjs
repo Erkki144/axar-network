@@ -3133,13 +3133,47 @@ function showEnroll(note = '') {
   });
 }
 
+// UX gate 17.12 (4c): the PIN screen could not reach the server (e.g. the till was locked during a
+// connection drop). It used to show only the reason, with no button and no retry, so the till stayed
+// dead until the page was reloaded. Now it keeps the reason, offers a retry and retries on its own.
+const PIN_RETRY_MS = 5000;
+const PIN_RETRY = { timer: null, busy: false, note: '' };
+
+function stopPinRetry() { clearTimeout(PIN_RETRY.timer); PIN_RETRY.timer = null; }
+
+function showPinLoadError(e, note) {
+  stopPinRetry();
+  PIN_RETRY.note = note;
+  showAuth((c) => {
+    const h = el('h2', null, 'Sisselogimine'); h.id = 'auth-title';
+    const box = stateBox('error', `Serveriga ei saanud ühendust: ${e.message} Kassa proovib ise uuesti iga ${PIN_RETRY_MS / 1000} s järel.`);
+    box.id = 'pin-load-error';
+    const retry = el('button', 'primary-btn', 'Proovi uuesti'); retry.type = 'button'; retry.id = 'pin-retry';
+    retry.addEventListener('click', retryPinLogin);
+    c.append(h, box, retry);
+  });
+  PIN_RETRY.timer = setTimeout(retryPinLogin, PIN_RETRY_MS);
+}
+
+/** One attempt at a time: the button, the timer and the `online` event must not start two. */
+async function retryPinLogin() {
+  if (PIN_RETRY.busy || !$('pin-retry')) return;
+  stopPinRetry();
+  PIN_RETRY.busy = true;
+  const btn = $('pin-retry'); btn.disabled = true; btn.textContent = 'Ühendun…';
+  try { await showPinLogin(PIN_RETRY.note); } finally { PIN_RETRY.busy = false; }
+}
+
+window.addEventListener('online', () => { if ($('pin-retry')) retryPinLogin(); });
+
 async function showPinLogin(note = '') {
+  stopPinRetry();
   try {
     AUTH.deviceInfo = (await api('/api/v1/auth/device')).data;
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) { // revoked or unknown device
       AUTH.device = null; writeStore(localStorage, LS_DEVICE, null); showEnroll('Seade pole registreeritud või registreering tühistati.');
-    } else showAuth((c) => c.append(stateBox('error', `Serveriga ei saanud ühendust: ${e.message}`)));
+    } else showPinLoadError(e, note);
     return;
   }
   const info = AUTH.deviceInfo;
@@ -3188,7 +3222,9 @@ async function showPinLogin(note = '') {
       } catch (e) {
         pin.value = ''; ok.disabled = false; busy = false;
         msg.textContent = e instanceof ApiError && e.status === 429 ? 'Liiga palju valesid PIN-e. Oota veidi ja proovi uuesti.'
-          : e instanceof ApiError && e.status === 401 ? 'Vale PIN.' : e.message;
+          : e instanceof ApiError && e.status === 401 ? 'Vale PIN.'
+          : e instanceof NetworkError ? `${e.message} PIN-i ei kontrollitud – sisesta see uuesti, kui ühendus on tagasi.` : e.message;
+        pin.focus();
       }
     };
     ok.addEventListener('click', submit);
