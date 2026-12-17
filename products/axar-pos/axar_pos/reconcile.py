@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 from collections.abc import Container
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import events, inventory, services
@@ -658,9 +658,12 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
     refunds = list(s.scalars(select(Refund).where(Refund.tenant_id == tenant_id, Refund.original_sale_id == sale_id)
                              .order_by(Refund.refund_no)))
     order = s.scalar(select(Order).where(Order.tenant_id == tenant_id, Order.sale_id == sale_id))
-    tickets = list(s.scalars(select(KitchenTicket).where(KitchenTicket.tenant_id == tenant_id,
-                                                         KitchenTicket.order_id == order.id)
-                             .order_by(KitchenTicket.ticket_no))) if order else []
+    # a table bill's tickets hang on the order, a counter sale's ticket on the sale itself
+    tickets = list(s.scalars(select(KitchenTicket).where(
+        KitchenTicket.tenant_id == tenant_id,
+        or_(KitchenTicket.sale_id == sale_id, KitchenTicket.order_id == order.id) if order
+        else KitchenTicket.sale_id == sale_id)
+        .order_by(KitchenTicket.ticket_no)))
     pays = list(s.scalars(select(Payment).where(Payment.tenant_id == tenant_id, Payment.order_id == order.id)
                           .order_by(Payment.created_at))) if order else []
     invoices = list(s.scalars(select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id,

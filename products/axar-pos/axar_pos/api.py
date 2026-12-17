@@ -2616,9 +2616,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                            "net_cents": ln.net_cents, "vat_rate_bp": ln.vat_rate_bp,
                            "vat_recoverable": ln.vat_recoverable} for ln in d.lines]}
 
+    def changed_by(s: Session, who: auth.Principal, event: str, detail: dict, now: datetime | None = None) -> None:
+        """Who did it, in the SAME transaction as the change (AION 17.12): call before the commit."""
+        auth.audit(s, now or settings.clock(), event, "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                   device_id=who.device_id, session_id=who.session_id, detail=json.dumps(detail))
+
     @app.post("/api/v1/inventory/items", status_code=201)
     def inv_item(body: ItemIn, who: Stockkeeper, s: Db):
         it = inventory.create_item(s, who.tenant_id, sku=body.sku, name=body.name, kind=body.kind, uom=body.uom)
+        changed_by(s, who, "stock.item_created", {"item": it.id, "sku": it.sku, "kind": it.kind, "uom": it.uom})
+        s.commit()
         return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom}
 
     @app.post("/api/v1/inventory/warehouses", status_code=201)
@@ -2667,6 +2674,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/inventory/suppliers", status_code=201)
     def inv_supplier(body: SupplierIn, who: Stockkeeper, s: Db):
         sp = inventory.create_supplier(s, who.tenant_id, code=body.code, name=body.name)
+        changed_by(s, who, "stock.supplier_created", {"supplier": sp.id, "code": sp.code})
+        s.commit()
         return {"id": sp.id, "code": sp.code, "name": sp.name}
 
     @app.post("/api/v1/inventory/documents", status_code=201)
@@ -2700,6 +2709,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         r = inventory.set_recipe(s, who.tenant_id, product_id=body.product_id, output_item_id=body.output_item_id,
                                  lines=[(x.item_id, x.qty_micro) for x in body.lines], yield_micro=body.yield_micro,
                                  valid_from=body.valid_from, now=settings.clock())
+        changed_by(s, who, "stock.recipe_saved", {"recipe": r.id, "version": r.version, "product": r.product_id,
+                                                  "output_item": r.output_item_id, "lines": len(r.lines)})
+        s.commit()
         return {"id": r.id, "version": r.version, "valid_from": r.valid_from.isoformat()}
 
     @app.post("/api/v1/inventory/sell-item")
@@ -2728,14 +2740,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         out, created = inventory.transfer(
             s, who.tenant_id, from_warehouse_id=body.from_warehouse_id, to_warehouse_id=body.to_warehouse_id,
             lines=[inventory.TransferLine(x.item_id, x.qty_micro) for x in body.lines], key=idempotency_key,
-            now=settings.clock())
-        if created:
-            auth.audit(s, settings.clock(), "stock.transferred", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
-                       device_id=who.device_id, session_id=who.session_id,
-                       detail=json.dumps({"transfer": out["id"], "from": out["from_warehouse_id"],
-                                          "to": out["to_warehouse_id"], "value_cents": out["value_cents"]}))
-            s.commit()
-        else:
+            now=settings.clock(), before_commit=lambda value: changed_by(s, who, "stock.transferred", {
+                "transfer": idempotency_key, "from": body.from_warehouse_id, "to": body.to_warehouse_id,
+                "value_cents": value}))
+        if not created:
             response.status_code = 200
         return out
 
@@ -2758,15 +2766,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         b, created = inventory.produce(
             s, who.tenant_id, output_item_id=body.output_item_id, warehouse_id=body.warehouse_id,
             batches=body.batches, idempotency_key=idempotency_key, actor=who.staff_id, now=now,
-            bdate=services.business_date_for(now, settings))
+            bdate=services.business_date_for(now, settings),
+            before_commit=lambda b: changed_by(s, who, "stock.produced", {
+                "batch": b.id, "item": b.output_item_id, "warehouse": b.warehouse_id, "batches": body.batches,
+                "cost_cents": b.cost_cents}, now))
         out = inventory.batch_out(s, b)
-        if created:
-            auth.audit(s, now, "stock.produced", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
-                       device_id=who.device_id, session_id=who.session_id,
-                       detail=json.dumps({"batch": b.id, "item": b.output_item_id, "warehouse": b.warehouse_id,
-                                          "batches": out["batches"], "cost_cents": b.cost_cents}))
-            s.commit()
-        else:
+        if not created:
             response.status_code = 200      # the same key again: nothing was produced twice
         return out
 
@@ -2936,6 +2941,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def price_list_new(body: PriceListIn, who: CatalogWriter, s: Db):
         tenant_wide(who)
         pl = catalog.create_price_list(s, who.tenant_id, name=body.name)
+        changed_by(s, who, "pricing.list_created", {"price_list": pl.id, "name": pl.name})
         s.commit()
         return {"id": pl.id, "name": pl.name, "active": pl.active, "outlets": []}
 

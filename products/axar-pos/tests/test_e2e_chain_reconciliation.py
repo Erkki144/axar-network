@@ -167,7 +167,8 @@ def test_trace_follows_a_table_sale_through_every_register(day):
 
     ex = day["m"].get(f"/api/v1/admin/trace/sales/{day['express']['id']}").json()
     assert [r["total_cents"] for r in ex["refunds"]] == [SUPP_GROSS]
-    assert {e["type"] for e in ex["events"]} == {"pos.sale.completed", "pos.refund.completed"}
+    # its kitchen ticket hangs on the sale, not on an order: the trace missed it before 17.12
+    assert {e["type"] for e in ex["events"]} == {"pos.sale.completed", "pos.refund.completed", "kitchen.ticket.created"}
 
 
 def test_reconciliation_and_trace_are_tenant_scoped(day, b):
@@ -200,6 +201,7 @@ def tamper(app, sql, **params):
      "R8.books_export"),
     ("DELETE FROM stock_movements WHERE ref_id = :table AND item_id = :bun", "R9.stock_consumption"),
     ("UPDATE stock_balances SET qty_micro = qty_micro + 1 WHERE item_id = :bun", "R10.stock_ledger"),
+    ("DELETE FROM stock_balances WHERE item_id = :bun", "R10.stock_ledger"),
     ("UPDATE order_lines SET sent_quantity = 1 WHERE order_id = :order", "R11.orders_kitchen"),
     ("UPDATE customer_invoices SET status = 'issued'", "R12.receivables"),
 ])
