@@ -75,8 +75,7 @@ def test_a_handler_that_fails_after_writing_is_an_attempt_and_its_retry_counts_o
         _effect(s, ev)
         raise RuntimeError("died after the effect")
 
-    r0 = _run(rec, app, settings, fails)
-    assert r0.failed
+    assert _run(rec, app, settings, fails).failed
     assert _left(app) == (0, 0)
     got = rec.summary()[KEY]
     assert (got["calls"], dict(got["tables"]), got["rolled_back"]["items"]) == (0, {}, 1)
@@ -86,7 +85,9 @@ def test_a_handler_that_fails_after_writing_is_an_attempt_and_its_retry_counts_o
     assert _left(app)[0] == 1
     got = rec.summary()[KEY]
     assert (got["calls"], got["tables"]["items"], got["rolled_back"]["items"]) == (1, 1, 1)
-    assert got["tables"]["event_inbox"] == 1                              # written outside the handler, same commit
+    # written before and after the handler, in the same transaction
+    assert {t: got["tables"][t] for t in ("event_inbox", "outbox_events", "event_consumers")} == {
+        "event_inbox": 1, "outbox_events": 1, "event_consumers": 1}
 
 
 def test_a_lost_lease_rolls_the_effect_back_and_the_map_says_so(a, app, settings, rec):

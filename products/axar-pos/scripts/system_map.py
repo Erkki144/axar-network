@@ -70,17 +70,19 @@ class Recorder:
         def _sql(conn, cursor, statement, params, context, many):
             m = _WRITE.match(statement)
             call = self.current.get() or conn.info.get("system_map_call")
-            if not m or call is None:
+            if not m:
                 return
             op = m[1].split()[0].upper()
             if (op == "INSERT" or cursor.rowcount != 0) and (op, m[2]) not in _NOISE:
-                conn.info["system_map_call"] = call
-                pending(conn).append((call, op, m[2]))
+                if call is not None:
+                    conn.info["system_map_call"] = call
+                pending(conn).append((call, op, m[2]))      # None: nobody's yet, see ``consumer``
 
         def settle(conn, where: str, start: int = 0) -> None:
             rows = pending(conn)
             for call, op, table in rows[start:]:
-                getattr(call, where).add((op, table))
+                if call is not None:
+                    getattr(call, where).add((op, table))
             del rows[start:]
 
         @event.listens_for(engine, "commit")
@@ -117,7 +119,10 @@ class Recorder:
         @functools.wraps(fn)
         def run(s, ev):
             call, token = self.start(f"CONSUMER {name} < {ev.type}")
-            s.connection().info["system_map_call"] = call       # the commit comes after fn has returned
+            info = s.connection().info
+            info["system_map_call"] = call                     # the commit comes after fn has returned
+            # "event seen" was written just before the handler, in the same transaction
+            info["system_map"] = [(c or call, op, table) for c, op, table in info.get("system_map", [])]
             try:
                 return fn(s, ev)
             finally:
