@@ -413,3 +413,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .guide-check.setting input:checked+.guide-check-box{background:#205f56}
 .guide-check.setting input:checked+.guide-check-box::after{color:#fff}
 .guide-check.setting input:focus-visible+.guide-check-box{outline-color:#3685c6}
+/* #48: find a receipt by its printed number (any day) */
+.receipt-lookup{margin:4px 0 14px}
+.receipt-lookup-form label{display:block;font-size:13px;font-weight:700;color:#38524b;margin-bottom:6px}
+.receipt-lookup-row{display:flex;gap:8px;align-items:stretch}
+.receipt-lookup-row input{flex:1;min-width:0;min-height:48px;border-radius:12px;border:1px solid #b8d7ca;padding:0 14px;font-size:16px;background:#fff;color:#14332c}
+.receipt-lookup-row .secondary-btn{width:auto;margin:0;min-height:48px;padding:0 20px}
+#receipt-found .sales-table{margin-top:6px}

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -871,6 +872,26 @@ def list_sales(s: Session, tenant_id: str, business_date: date | None = None) ->
     q = select(Sale).where(Sale.tenant_id == tenant_id)
     if business_date is not None:
         q = q.where(Sale.business_date == business_date)
+    return list(s.scalars(q.order_by(Sale.receipt_no)))
+
+
+_RECEIPT_NO = re.compile(r"#?(\d{1,9})")
+
+
+def find_sales_by_receipt(s: Session, tenant_id: str, text: str) -> list[Sale]:
+    """#48: find a sale by the number printed on its receipt, on any business day.
+
+    "123" / "#123" is the tenant-wide receipt number; anything else is a till's own label
+    (e.g. "K1-000123", case-insensitive). Unknown or malformed text finds nothing."""
+    text = (text or "").strip()
+    m = _RECEIPT_NO.fullmatch(text)
+    q = select(Sale).where(Sale.tenant_id == tenant_id)
+    if m:
+        q = q.where(Sale.receipt_no == int(m.group(1)))
+    elif 0 < len(text) <= 24:
+        q = q.where(func.upper(Sale.receipt_label) == text.upper())
+    else:
+        return []
     return list(s.scalars(q.order_by(Sale.receipt_no)))
 
 

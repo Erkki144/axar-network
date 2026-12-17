@@ -1791,7 +1791,7 @@ async function renderManager() {
   close.addEventListener('click', closeDrawerDialog);
   actions.append(close, guideSetting());
   const salesBox = el('section'); salesBox.id = 'sales-list';
-  root.append(stats, actions, salesBox);
+  root.append(stats, actions, receiptLookup(), salesBox);
   stats.append(el('p', 'muted-p', 'Laadin aruannet…'));
   // The tenant-wide report needs a manager/owner; the sales list (for
   // refunds) is loaded independently so a cashier can still request refunds.
@@ -1831,43 +1831,84 @@ async function renderManager() {
     if (S.mode !== 'manager') return;
     salesBox.replaceChildren(el('div', 'section-label', 'Tänased müügid'));
     if (!sales.length) { salesBox.append(el('p', 'muted-p', 'Täna pole veel müüke.')); return; }
-    const table = el('table', 'sales-table');
-    const thead = el('thead'); const hr = el('tr');
-    for (const [h, cls] of [['Tšekk', ''], ['Aeg', ''], ['Kassa', ''], ['Makse', ''], ['Summa', 'num'], ['', '']]) hr.append(el('th', cls, h));
-    thead.append(hr);
-    const tbody = el('tbody');
-    for (const sale of [...sales].reverse()) {
-      const tr = el('tr'); tr.dataset.sale = sale.id;
-      const time = new Intl.DateTimeFormat('et-EE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' }).format(new Date(sale.created_at));
-      const reg = S.registers.find((r) => r.id === sale.register_id);
-      const td = el('td'); const acts = el('div', 'sale-actions'); td.append(acts);
-      const again = el('button', 'sale-receipt', 'Tšekk'); again.type = 'button';
-      again.setAttribute('aria-label', `Näita tšekki ${sale.receipt_no}`);
-      again.addEventListener('click', () => openReceiptCopy(sale));
-      acts.append(again);
-      if (sale.payment_method === 'cash' || sale.payment_method === 'card' || sale.payment_method === 'transfer') {
-        // #48: a card sale goes back to the card through the terminal, never as cash from the drawer;
-        // a transfer sale is refunded by crediting its (unpaid) invoice — no money moves.
-        const card = sale.payment_method === 'card';
-        const transfer = sale.payment_method === 'transfer';
-        const label = card ? 'Tagasta kaardile' : transfer ? 'Krediteeri arve' : 'Tagasta';
-        const b = el('button', null, `${label}…`); b.type = 'button';
-        b.setAttribute('aria-label', `${label} tšekk ${sale.receipt_no}`);
-        b.addEventListener('click', () => openRefundDialog(sale.id));
-        acts.append(b);
-      } else {
-        // Said BEFORE a manager types a PIN: mixed / transfer refunds are a later slice.
-        acts.append(el('small', 'muted refund-later', 'Tagastus pole veel võimalik (segamakse)'));
-      }
-      tr.append(el('td', null, `#${sale.receipt_no}`), el('td', null, time), el('td', null, reg ? reg.name : String(sale.register_id)),
-        el('td', null, METHOD_ET[sale.payment_method] || sale.payment_method), el('td', 'num', formatEuro(sale.total_cents)), td);
-      tbody.append(tr);
-    }
-    table.append(thead, tbody);
-    salesBox.append(table);
+    salesBox.append(salesTable(sales));
   } catch (e) {
     salesBox.replaceChildren(el('div', 'pay-state error', `Müüke ei saanud laadida: ${e.message}`));
   }
+}
+
+// #48: a customer may bring a receipt back on a later day. The list below shows today only, so the
+// receipt is found by the number printed on it (tenant-wide "123" or the till's own "K1-000123").
+function receiptLookup() {
+  const box = el('section', 'receipt-lookup'); box.id = 'receipt-lookup';
+  const form = el('form', 'receipt-lookup-form');
+  const label = el('label', null, 'Leia tšekk numbri järgi (ka varasem päev)'); label.htmlFor = 'receipt-find';
+  const input = el('input'); input.id = 'receipt-find'; input.type = 'search'; input.autocomplete = 'off';
+  input.placeholder = 'nt 123 või K1-000123'; input.maxLength = 24; input.enterKeyHint = 'search';
+  const go = el('button', 'secondary-btn', 'Otsi'); go.type = 'submit'; go.id = 'receipt-find-go';
+  const row = el('div', 'receipt-lookup-row'); row.append(input, go);
+  const out = el('div'); out.id = 'receipt-found'; out.setAttribute('role', 'status'); out.setAttribute('aria-live', 'polite');
+  form.append(label, row);
+  box.append(form, out);
+  let seq = 0;
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const q = input.value.trim().replace(/^#/, '');
+    if (!q) { out.replaceChildren(el('p', 'muted-p', 'Sisesta tšeki number.')); input.focus(); return; }
+    const mine = ++seq;
+    go.disabled = true; out.replaceChildren(el('p', 'muted-p', 'Otsin…'));
+    try {
+      const { data: found } = await api(`/api/v1/sales?receipt=${encodeURIComponent(q)}`);
+      if (mine !== seq) return;
+      out.replaceChildren(found.length ? salesTable(found, { withDate: true })
+        : el('p', 'pay-state error', `Tšekki „${q}“ ei leitud. Kontrolli numbrit tšekil.`));
+    } catch (e) {
+      if (mine === seq) out.replaceChildren(el('p', 'pay-state error', `Otsing ebaõnnestus: ${e.message}`));
+    } finally { if (mine === seq) go.disabled = false; }
+  });
+  return box;
+}
+
+function salesTable(sales, { withDate = false } = {}) {
+  const table = el('table', 'sales-table');
+  const thead = el('thead'); const hr = el('tr');
+  for (const [h, cls] of [['Tšekk', ''], [withDate ? 'Kuupäev' : 'Aeg', ''], ['Kassa', ''], ['Makse', ''], ['Summa', 'num'], ['', '']]) hr.append(el('th', cls, h));
+  thead.append(hr);
+  const tbody = el('tbody');
+  const fmt = new Intl.DateTimeFormat('et-EE', withDate
+    ? { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' }
+    : { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' });
+  for (const sale of [...sales].reverse()) {
+    const tr = el('tr'); tr.dataset.sale = sale.id;
+    const time = fmt.format(new Date(sale.created_at));
+    const reg = S.registers.find((r) => r.id === sale.register_id);
+    const td = el('td'); const acts = el('div', 'sale-actions'); td.append(acts);
+    const again = el('button', 'sale-receipt', 'Tšekk'); again.type = 'button';
+    again.setAttribute('aria-label', `Näita tšekki ${sale.receipt_no}`);
+    again.addEventListener('click', () => openReceiptCopy(sale));
+    acts.append(again);
+    if (sale.payment_method === 'cash' || sale.payment_method === 'card' || sale.payment_method === 'transfer') {
+      // #48: a card sale goes back to the card through the terminal, never as cash from the drawer;
+      // a transfer sale is refunded by crediting its (unpaid) invoice — no money moves.
+      const card = sale.payment_method === 'card';
+      const transfer = sale.payment_method === 'transfer';
+      const label = card ? 'Tagasta kaardile' : transfer ? 'Krediteeri arve' : 'Tagasta';
+      const b = el('button', null, `${label}…`); b.type = 'button';
+      b.setAttribute('aria-label', `${label} tšekk ${sale.receipt_no}`);
+      b.addEventListener('click', () => openRefundDialog(sale.id));
+      acts.append(b);
+    } else {
+      // Said BEFORE a manager types a PIN: mixed refunds are a later slice.
+      acts.append(el('small', 'muted refund-later', 'Tagastus pole veel võimalik (segamakse)'));
+    }
+    const no = sale.receipt_label && sale.receipt_label !== String(sale.receipt_no)
+      ? `#${sale.receipt_no} (${sale.receipt_label})` : `#${sale.receipt_no}`;
+    tr.append(el('td', null, no), el('td', null, time), el('td', null, reg ? reg.name : String(sale.register_id)),
+      el('td', null, METHOD_ET[sale.payment_method] || sale.payment_method), el('td', 'num', formatEuro(sale.total_cents)), td);
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  return table;
 }
 
 // ----------------------------------------------------------------------- modal

@@ -1183,8 +1183,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/api/v1/sales")
-    def sales(who: SalesReader, s: Db, business_date: date | None = None):
-        return [_sale_out(x) for x in services.list_sales(s, who.tenant_id, business_date)
+    def sales(who: SalesReader, s: Db, business_date: date | None = None,
+              receipt: Annotated[str | None, Query(max_length=32)] = None):
+        # #48: ?receipt= finds a receipt on any day (a customer returns it later).
+        found = (services.find_sales_by_receipt(s, who.tenant_id, receipt) if receipt is not None
+                 else services.list_sales(s, who.tenant_id, business_date))
+        return [_sale_out(x) for x in found
                 if who.location_id is None or x.register.location_id == who.location_id]
 
     def visible_sale(s: Session, who: auth.Principal, sale_id: str):

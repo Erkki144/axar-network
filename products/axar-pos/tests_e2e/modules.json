@@ -39,6 +39,7 @@
   ],
   "test_pay_tap_ui.py": ["kassa"],
   "test_invoice_credit_ui.py": ["kassa", "finantsid"],
+  "test_receipt_lookup_ui.py": ["kassa"],
   "test_till_guide_ui.py": ["kassa"],
   "test_cashier_ui.py": [
    "kassa"
