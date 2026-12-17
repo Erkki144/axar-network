@@ -3319,7 +3319,7 @@ function startOfflineBanner() {
 // UX gate 17.12 (L2): the server could not be reached while the till loads. One screen keeps the
 // reason and a retry; the till also retries on its own, so it comes back after an outage untouched.
 const BOOT_RETRY_MS = 5000;
-const BOOT = { ready: false, retry: null, timer: null, busy: false };
+const BOOT = { ready: false, retry: null, timer: null, busy: false, wantMode: null };
 
 function showLoadError(e, fn) {
   clearTimeout(BOOT.timer);
@@ -3408,16 +3408,23 @@ async function loadWorkspace() {
   await refreshDrawer();
   const view = savedView();
   BOOT.ready = true;
-  activateMode(view?.mode || S.mode || 'express');
-  if (view?.tableId) await restoreTable(view.tableId);
+  const want = BOOT.wantMode; BOOT.wantMode = null;      // a view tapped while loading wins over the saved one
+  activateMode(want || view?.mode || S.mode || 'express');
+  if (view?.tableId && (!want || want === view.mode)) await restoreTable(view.tableId);
   if (restored) { scheduleQuote(); announce(`Ostukorv taastati (${restored} toodet).`); }
   checkPendingJournal(); // crash/reload recovery before any new sale
   startLive();
 }
 
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
-  // L2: before the till has loaded, a view would be empty and say "no products" - keep the reason and the retry.
-  if (!BOOT.ready) { announce('Kassa ei ole veel serverist laaditud. Ootan ühendust.'); $('boot-retry')?.focus(); return; }
+  if (!BOOT.ready) {
+    // Still loading (e.g. right after the PIN): the tap is kept and opens that view once the till has loaded.
+    BOOT.wantMode = b.dataset.mode;
+    document.querySelectorAll('.nav-item').forEach((x) => x.classList.toggle('active', x === b));
+    // L2: the load failed - a view would be empty and say "no products"; keep the reason and the retry.
+    if (BOOT.retry) { announce('Kassa ei ole veel serverist laaditud. Ootan ühendust.'); $('boot-retry')?.focus(); }
+    return;
+  }
   activateMode(b.dataset.mode);
 }));
 // Tables: one-shot cash stays the quick path; a partially paid bill (or a
