@@ -33,6 +33,7 @@ export function formatQty(micro, uom) {
 /** cents per base unit scaled by 1e6 -> "5,00 €/kg". */
 const unitCost = (scaled, uom) => `${formatEuro(Math.round(scaled / 1e6))}/${UOM_ET[uom] || uom}`;
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(new Date());
+const sameName = (a, b) => a.trim().toLocaleLowerCase('et') === b.trim().toLocaleLowerCase('et');
 const slug = (s) => s.normalize('NFKD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toUpperCase().slice(0, 24) || 'ITEM';
 
 export function createInventory({ api, el, stateBox, announce, ApiError }) {
@@ -48,7 +49,9 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   const item = (id) => st.items.find((x) => x.id === id);
   const whName = (id) => st.warehouses.find((w) => w.id === id)?.name || `ladu ${id}`;
   const errText = (e) => (e instanceof ApiError && e.code === 'duplicate_document' ? 'Selle tarnija sama numbriga arve on juba olemas.'
-    : e instanceof ApiError && e.code === 'already_posted' ? 'See arve on juba kinnitatud.' : e.message);
+    : e instanceof ApiError && e.code === 'already_posted' ? 'See arve on juba kinnitatud.'
+    : e instanceof ApiError && e.code === 'conflict' && /supplier with this code/.test(e.message)
+      ? 'Sarnase nimega tarnija on juba olemas – vali see loendist.' : e.message);
 
   function option(value, text, selected) { const o = el('option', null, text); o.value = String(value); if (selected) o.selected = true; return o; }
   function field(label, input) { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; }
@@ -195,28 +198,46 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     supSel.addEventListener('change', () => { newSup.parentElement.hidden = supSel.value !== 'new'; });
     form.append(title, grid, el('div', 'section-label', 'Read'), lines, addLine, msg, save, cancel);
     lines.append(lineRow());
+    // UX-4c (#60): everything typed is checked BEFORE anything is created on the server, a second
+    // tap while saving does nothing, and a supplier or goods item created on the way stays selected
+    // in the form, so correcting a mistake and saving again never creates it twice.
+    let saving = false;
     form.addEventListener('submit', async (ev) => {
-      ev.preventDefault(); msg.textContent = '';
+      ev.preventDefault();
+      if (saving) return;
+      msg.textContent = '';
+      const rows = [...lines.querySelectorAll('.inv-line')];
+      let fc;
       try {
-        let supplierId = Number(supSel.value);
         if (supSel.value === 'new') {
-          if (!newSup.value.trim()) throw new Error('Sisesta tarnija nimi.');
-          const { data } = await api('/api/v1/inventory/suppliers', { method: 'POST', body: { code: slug(newSup.value), name: newSup.value.trim() } });
-          supplierId = data.id;
-        }
-        if (!supplierId) throw new Error('Vali tarnija.');
+          const name = newSup.value.trim();
+          if (!name) throw new Error('Sisesta tarnija nimi.');
+          const same = st.suppliers.find((x) => sameName(x.name, name));
+          if (same) throw new Error(`Tarnija „${same.name}“ on juba olemas – vali see loendist.`);
+        } else if (!Number(supSel.value)) throw new Error('Vali tarnija.');
         if (!no.value.trim()) throw new Error('Sisesta arve number.');
-        const fc = freight.value.trim() ? parseEuroInput(freight.value) : 0;
+        fc = freight.value.trim() ? parseEuroInput(freight.value) : 0;
         if (fc === null) throw new Error('Transpordi summa on vigane.');
-        const body2 = { supplier_id: supplierId, doc_type: 'invoice', doc_no: no.value.trim(), doc_date: dt.value,
+        if (!rows.length) throw new Error('Lisa vähemalt üks rida.');
+        const fresh = rows.map((r) => r.check()).filter(Boolean);
+        const twice = fresh.find((k, i) => fresh.indexOf(k) !== i);
+        if (twice) throw new Error('Sama uus kaup on kahel real – jäta üks rida.');
+      } catch (e) { msg.textContent = e.message; return; }
+      saving = true; save.disabled = true;
+      try {
+        if (supSel.value === 'new') {
+          const { data } = await api('/api/v1/inventory/suppliers', { method: 'POST', body: { code: slug(newSup.value), name: newSup.value.trim() } });
+          st.suppliers.push(data);
+          supSel.append(option(data.id, data.name)); supSel.value = String(data.id);
+          newSup.parentElement.hidden = true;
+        }
+        const body2 = { supplier_id: Number(supSel.value), doc_type: 'invoice', doc_no: no.value.trim(), doc_date: dt.value,
           warehouse_id: Number(whSel.value), freight_cents: fc, lines: [] };
-        for (const row of lines.querySelectorAll('.inv-line')) body2.lines.push(await row.read());
-        if (!body2.lines.length) throw new Error('Lisa vähemalt üks rida.');
-        save.disabled = true;
+        for (const row of rows) body2.lines.push(await row.read());
         await api('/api/v1/inventory/documents', { method: 'POST', body: body2 });
         announce('Arve salvestatud mustandina');
         renderInvoices(body);
-      } catch (e) { save.disabled = false; msg.textContent = errText(e); }
+      } catch (e) { saving = false; save.disabled = false; msg.textContent = errText(e); }
     });
     body.append(form);
     supSel.focus();
@@ -237,21 +258,31 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const del = el('button', 'qty-btn', '×'); del.type = 'button'; del.setAttribute('aria-label', 'Eemalda rida');
     del.addEventListener('click', () => row.remove());
     row.append(itSel, newName, newUom, qty, net, vat, nr, del);
-    row.read = async () => {
-      let itemId = Number(itSel.value);
+    /** Checks the row without touching the server; returns the key of a NEW item (or null). */
+    row.check = () => {
       if (itSel.value === 'new') {
-        if (!newName.value.trim()) throw new Error('Sisesta uue kauba nimi.');
+        const n = newName.value.trim();
+        if (!n) throw new Error('Sisesta uue kauba nimi.');
+        const same = st.items.find((x) => sameName(x.name, n) && x.uom === newUom.value);
+        if (same) throw new Error(`Kaup „${same.name} (${UOM_ET[same.uom]})“ on juba olemas – vali see loendist.`);
+      } else if (!Number(itSel.value)) throw new Error('Vali igale reale kaup.');
+      if (parseQty(qty.value) === null) throw new Error('Kogus on vigane (nt 10 või 0,5).');
+      if (parseEuroInput(net.value) === null) throw new Error('Rea netosumma on vigane (nt 50,00).');
+      return itSel.value === 'new' ? `${newName.value.trim().toLocaleLowerCase('et')}|${newUom.value}` : null;
+    };
+    /** Creates a new item (once: it then stays selected) and returns the line for the server. */
+    row.read = async () => {
+      row.check();
+      if (itSel.value === 'new') {
         const { data } = await api('/api/v1/inventory/items', { method: 'POST', body: {
           sku: `${slug(newName.value)}-${Date.now().toString(36).slice(-4).toUpperCase()}`, name: newName.value.trim(),
           kind: 'ingredient', uom: newUom.value } });
-        st.items.push(data); itemId = data.id;
+        st.items.push(data);
         itSel.append(option(data.id, `${data.name} (${UOM_ET[data.uom]})`)); itSel.value = String(data.id);
         newName.hidden = newUom.hidden = true;
       }
-      if (!itemId) throw new Error('Vali igale reale kaup.');
-      const q = parseQty(qty.value); if (q === null) throw new Error('Kogus on vigane (nt 10 või 0,5).');
-      const c = parseEuroInput(net.value); if (c === null) throw new Error('Rea netosumma on vigane (nt 50,00).');
-      return { item_id: itemId, qty_micro: q, net_cents: c, vat_rate_bp: Number(vat.value), vat_recoverable: !nrc.checked };
+      return { item_id: Number(itSel.value), qty_micro: parseQty(qty.value), net_cents: parseEuroInput(net.value),
+        vat_rate_bp: Number(vat.value), vat_recoverable: !nrc.checked };
     };
     return row;
   }
