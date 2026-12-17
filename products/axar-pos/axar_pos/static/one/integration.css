@@ -401,3 +401,15 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .guide-panel.docked .guide-text{margin:0;flex:1;font-size:14px;line-height:1.35}
 @media(prefers-reduced-motion:reduce){.guide-arrow{animation:none}.guide-ring{transition:none}}
 @media(max-width:640px){.guide-panel{left:16px;bottom:86px}.guide-panel.top{top:80px}.guide-panel.docked{top:4px}.guide-button{padding:0;font-size:18px}.guide-label{display:none}}
+/* Guide on/off per device: the whole row is the 48 px target; the real checkbox covers it, invisible. */
+.guide-check{position:relative;display:flex;align-items:center;gap:12px;min-height:48px;margin:4px 0 8px;cursor:pointer;font-size:14px;font-weight:700}
+.guide-check input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.guide-check-box{flex:none;width:26px;height:26px;border-radius:7px;border:2px solid #bdf1dc;display:grid;place-items:center}
+.guide-check input:checked+.guide-check-box::after{content:'✓';font-weight:900;color:#0e2f2a}
+.guide-check input:checked+.guide-check-box{background:#bdf1dc}
+.guide-check input:focus-visible+.guide-check-box{outline:3px solid #f2b705;outline-offset:2px}
+.guide-check.setting{margin:0;padding:0 14px;border:1px solid #b8d7ca;border-radius:13px;background:#f3faf5;color:#205f56}
+.guide-check.setting .guide-check-box{border-color:#205f56}
+.guide-check.setting input:checked+.guide-check-box{background:#205f56}
+.guide-check.setting input:checked+.guide-check-box::after{color:#fff}
+.guide-check.setting input:focus-visible+.guide-check-box{outline-color:#3685c6}

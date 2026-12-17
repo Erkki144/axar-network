@@ -116,9 +116,44 @@ function renderMenu() {
   const avail = TASKS.filter((t) => t.available());
   for (const t of avail) list.append(button(t.title, `guide-task-${t.id}`, () => startTask(t.id)));
   if (!avail.length) list.append(el('p', 'guide-text', 'Selles vaates juhendeid pole.'));
+  const hide = checkRow('guide-hide', 'Ära näita juhendi nuppu selles seadmes', false, (on) => {
+    if (!on) return;
+    setGuideHidden(true);
+    closeGuide();
+  });
   p.replaceChildren(el('h2', 'guide-title', 'Mida soovid teha?'),
-    el('p', 'guide-text', 'Juhend näitab noolega, mida vajutada. Ise ta midagi ei vajuta.'), list,
+    el('p', 'guide-text', 'Juhend näitab noolega, mida vajutada. Ise ta midagi ei vajuta.'), list, hide,
     button('Sulge juhend', 'guide-close', closeGuide, 'guide-btn ghost'));
+}
+
+// Per device (owner 17.12): the cashier can hide the "? Juhend" button on this till; it comes back
+// from the Vahetus view. Kept in this browser only — no server call, nothing about money.
+const LS_HIDDEN = 'axar.guide.hidden';
+
+export function guideHidden() {
+  try { return localStorage.getItem(LS_HIDDEN) === '1'; } catch { return false; }
+}
+
+export function setGuideHidden(hidden) {
+  try { if (hidden) localStorage.setItem(LS_HIDDEN, '1'); else localStorage.removeItem(LS_HIDDEN); } catch { /* the button still follows this session */ }
+  const b = $('#guide-button');
+  if (b) b.hidden = hidden;
+  const say = $('#announcer');
+  if (say) say.textContent = hidden ? 'Juhendi nupp on peidetud. Tagasi saab vaatest Vahetus.' : 'Juhendi nupp on päises.';
+}
+
+function checkRow(id, text, checked, onChange, cls = 'guide-check') {
+  const label = el('label', cls); label.htmlFor = id;
+  const box = el('input'); box.type = 'checkbox'; box.id = id; box.checked = checked;
+  box.addEventListener('change', () => onChange(box.checked));
+  label.append(box, el('span', 'guide-check-box', null), el('span', 'guide-check-text', text));
+  return label;
+}
+
+/** The Vahetus view's switch that brings the button back (or hides it) on this device. */
+export function guideSetting() {
+  return checkRow('guide-show', 'Näita juhendi nuppu („? Juhend“) selles seadmes', !guideHidden(),
+    (on) => setGuideHidden(!on), 'guide-check setting');
 }
 
 function hideMarks() { G.ring.hidden = true; G.arrow.hidden = true; }
@@ -189,6 +224,7 @@ export function initGuide() {
   b.setAttribute('aria-expanded', 'false');
   b.setAttribute('aria-controls', 'guide-panel');
   b.addEventListener('click', () => (G ? closeGuide() : openGuide()));
+  b.hidden = guideHidden();
   // Capture phase: decide before the till's own Escape handler closes a dialog.
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && G && !modalOpen()) closeGuide(); }, true);
 }

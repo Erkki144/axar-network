@@ -12,7 +12,7 @@
 //   overwriting; paying a bill closes it in the same server transaction.
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
-import { initGuide } from './guide.mjs';
+import { guideSetting, initGuide } from './guide.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
 // token (this enrolled till) and the staff session token from the PIN login.
@@ -1788,7 +1788,7 @@ async function renderManager() {
   const close = el('button', 'secondary-btn', 'Sulge vahetus ja loe raha'); close.type = 'button'; close.id = 'close-drawer';
   close.disabled = !S.drawer;
   close.addEventListener('click', closeDrawerDialog);
-  actions.append(close);
+  actions.append(close, guideSetting());
   const salesBox = el('section'); salesBox.id = 'sales-list';
   root.append(stats, actions, salesBox);
   stats.append(el('p', 'muted-p', 'Laadin aruannet…'));

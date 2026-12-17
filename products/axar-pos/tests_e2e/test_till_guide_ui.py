@@ -172,3 +172,39 @@ def test_panel_never_covers_the_pay_button(browser, server, w, h):
       const b = document.getElementById('guide-panel').getBoundingClientRect();
       return a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom; }""", timeout=3000)
     ctx.close()
+
+
+def test_guide_button_can_be_hidden_on_this_device_and_brought_back(tablet, server):
+    """Owner 17.12: a tick in the guide hides "? Juhend" on this till only; Vahetus brings it back.
+
+    expected: hidden after the tick and after a reload; 0 write requests (nothing goes to the server);
+    a second browser (another till) still shows the button; the Vahetus tick shows it again, also after a reload.
+    """
+    writes: list[str] = []
+    tablet.on("request", lambda r: writes.append(f"{r.method} {r.url}") if r.method in WRITES else None)
+    tablet.click("#guide-button")
+    tablet.click("#guide-hide")                                       # the panel closes at once
+    expect(tablet.locator("#guide-button")).to_be_hidden()
+    expect(tablet.locator("#guide-panel")).to_have_count(0)
+    expect(tablet.locator("#announcer")).to_contain_text("Vahetus")
+
+    tablet.reload(); tablet.wait_for_selector("#product-grid .product")
+    expect(tablet.locator("#guide-button")).to_be_hidden()
+
+    other = tablet.context.browser.new_context(viewport={"width": 1024, "height": 768}).new_page()
+    other.goto(f"{server.base}/one/"); other.wait_for_selector("#product-grid .product")
+    expect(other.locator("#guide-button")).to_be_visible()          # per device, not per company
+    other.context.close()
+
+    tablet.click('[data-mode="manager"]')
+    show = tablet.locator("#guide-show")
+    expect(show).not_to_be_checked()
+    tablet.check("#guide-show")
+    expect(tablet.locator("#guide-button")).to_be_visible()
+    tablet.reload()                                                   # the till reopens in Vahetus
+    expect(tablet.locator("#guide-show")).to_be_visible()
+    expect(tablet.locator("#guide-button")).to_be_visible()
+    expect(tablet.locator("#guide-show")).to_be_checked()
+    tablet.uncheck("#guide-show")                                     # and hidden again from Vahetus
+    expect(tablet.locator("#guide-button")).to_be_hidden()
+    assert writes == []
