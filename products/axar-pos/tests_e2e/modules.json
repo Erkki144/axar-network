@@ -38,6 +38,7 @@
    "kook"
   ],
   "test_pay_tap_ui.py": ["kassa"],
+  "test_pin_screen_recovery_ui.py": ["oigused", "offline"],
   "test_cashier_ui.py": [
    "kassa"
   ],
