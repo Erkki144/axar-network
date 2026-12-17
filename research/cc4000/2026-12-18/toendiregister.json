@@ -1,0 +1,72 @@
+{
+  "schema": "cc4000-elupuu-evidence-v1",
+  "snapshot": "01",
+  "date": "2026-12-18",
+  "coverage": {
+    "backups_staged": 3,
+    "backups_restored": 1,
+    "catalogued_backups": 1,
+    "definitions_available_locally": 466,
+    "dynamic_cc4000_workflows_tested": 0
+  },
+  "evidence_levels": {
+    "schema": "SQL süsteemikataloogi fakt",
+    "static": "Teksti või kataloogi staatiline viide; runtime mõju kontrollimata",
+    "heuristic": "Nimepõhine klassifitseerimine",
+    "tested": "Korratava sünteetilise katse tõend"
+  },
+  "findings": [
+    {
+      "id": "E01",
+      "status": "verified",
+      "scope": "physical_only",
+      "evidence": "Local checksum comparison, RESTORE VERIFYONLY, restore, DBCC CHECKDB PHYSICAL_ONLY; no confidential artifacts exported",
+      "axar_requirement": "Separate backup created, readable, restored and checked states."
+    },
+    {
+      "id": "E02",
+      "status": "schema",
+      "evidence": "sys.triggers and sys.trigger_events; 255 active triggers, 137 parent tables",
+      "axar_requirement": "Explicitly test side effects and exactly-once behavior on retry."
+    },
+    {
+      "id": "E03",
+      "status": "static",
+      "evidence": "sys.sql_expression_dependencies; 1349 catalog rows, 108 unresolved target identifiers",
+      "axar_requirement": "Mark unresolved dependencies, don't auto-promote them to rules."
+    }
+  ],
+  "business_rules_verified_dynamically": [],
+  "test_requirements": [
+    {
+      "id": "T01",
+      "status": "proposed",
+      "title": "A 27 EUR mixed tender reconnect never double-charges and keeps cash/card evidence separate",
+      "issue": 44
+    },
+    {
+      "id": "T02",
+      "status": "proposed",
+      "title": "A stock-ledger replay retains the sale-time approved warehouse, recipe and unit cost",
+      "issue": 69
+    },
+    {
+      "id": "T03",
+      "status": "proposed",
+      "title": "A correction preserves the original and records explicit cash, stock and order effects",
+      "issue": 48
+    }
+  ],
+  "unknowns": [
+    "Exact trigger write order and rollback behavior",
+    "All business formulas and state transitions",
+    "Database differences across remaining backups",
+    "Licensed application behavior and physical hardware"
+  ],
+  "local_only": [
+    "original object names and IDs",
+    "module definitions",
+    "customer and transaction rows",
+    "backups"
+  ]
+}
