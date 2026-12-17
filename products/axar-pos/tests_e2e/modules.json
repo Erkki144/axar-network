@@ -17,9 +17,14 @@
    "kassa",
    "finantsid"
   ],
+  "test_till_layout_ui.py": ["kassa"],
+  "test_till_contrast_ui.py": ["kassa"],
+  "test_views_contrast_ui.py": ["kassa", "kontor"],
   "test_cash_drawer_ui.py": [
    "finantsid"
   ],
+  "test_production_ui.py": ["ladu", "retseptuur"],
+  "test_warehouses_ui.py": ["ladu", "retseptuur", "kassa"],
   "test_supplier_return_ui.py": [
    "ladu",
    "kontor"
@@ -32,6 +37,8 @@
    "kassa",
    "kook"
   ],
+  "test_pay_tap_ui.py": ["kassa"],
+  "test_till_guide_ui.py": ["kassa"],
   "test_cashier_ui.py": [
    "kassa"
   ],
@@ -54,6 +61,8 @@
    "kassa",
    "kook"
   ],
+  "test_card_refund_ui.py": ["kassa", "finantsid"],
+  "test_full_day_ui.py": ["kassa", "finantsid"],
   "test_day_closing_ui.py": [
    "finantsid"
   ],

@@ -960,6 +960,61 @@ class MockTerminalTxn(Base):
     created_at: Mapped[datetime]
 
 
+class MockTerminalRefund(Base):
+    """SIMULATED provider-side refund record (#48 slice 2). Keyed by OUR card
+    refund attempt id, so the same refund sent twice refunds once."""
+
+    __tablename__ = "mock_terminal_refunds"
+
+    refund_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    payment_id: Mapped[str] = mapped_column(String(36), index=True)   # the original card attempt
+    amount_cents: Mapped[int] = mapped_column(BigInteger)
+    result: Mapped[str] = mapped_column(String(10))          # approved | declined
+    created_at: Mapped[datetime]
+
+
+CARD_REFUND_OPEN = ("sending", "unknown", "approved")       # money may be (or is) on its way back
+
+
+class CardRefundAttempt(Base):
+    """One request to send money back to the card (#48 slice 2).
+
+    Written and committed BEFORE the terminal is asked (its id is the provider's
+    idempotency key), so the terminal never works while the database is held and
+    a lost answer can be asked again without refunding twice. ``refund_id`` is set
+    in the same transaction that writes the ``Refund``; until then an approved
+    attempt is "approved but not recorded" and blocks other card refunds of the
+    sale (one open attempt per sale, enforced by the database)."""
+
+    __tablename__ = "card_refund_attempts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    sale_id: Mapped[str] = mapped_column(ForeignKey("sales.id"), index=True)
+    payment_id: Mapped[str] = mapped_column(ForeignKey("payments.id"))
+    register_id: Mapped[int] = mapped_column(ForeignKey("registers.id"))
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    amount_cents: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(10))          # sending | unknown | approved | declined | done
+    refund_id: Mapped[str | None] = mapped_column(ForeignKey("refunds.id"), nullable=True)
+    cashier_id: Mapped[str] = mapped_column(String(64))
+    approved_by: Mapped[str] = mapped_column(String(64))
+    approver_role: Mapped[str] = mapped_column(String(32))
+    provider_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    detail: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_card_refund_idempotency"),
+        Index("uq_one_open_card_refund_per_sale", "sale_id", unique=True,
+              sqlite_where=text("status IN ('sending', 'unknown', 'approved')"),
+              postgresql_where=text("status IN ('sending', 'unknown', 'approved')")),
+    )
+
+
 # ------------------------------------------------------------ inventory (#14)
 # Quantities are integers in MICRO base units (1 kg = 1_000_000) — exact, no
 # floats. Values are integer euro cents (net, recoverable VAT excluded).

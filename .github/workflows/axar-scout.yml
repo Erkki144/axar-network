@@ -63,7 +63,7 @@ jobs:
         shell: bash
         run: |
           pip install -r requirements.txt pytest==9.2.0
-          if [ "$RUNNER_OS" = "Linux" ]; then python -m playwright install --with-deps chromium; else python -m playwright install chromium; fi
+          if [ "$RUNNER_OS" = "Linux" ]; then sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources; python -m playwright install --with-deps chromium; else python -m playwright install chromium; fi
       - name: SCOUT tests
         working-directory: products/axar-scout
         run: python -m pytest -rA
@@ -98,6 +98,7 @@ jobs:
         working-directory: products/axar-scout
         run: |
           pip install -r requirements-dev.txt
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           python -m playwright install --with-deps chromium
       - name: Self-scan AXAR ONE and compare
         working-directory: products/axar-scout

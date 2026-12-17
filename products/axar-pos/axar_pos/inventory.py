@@ -115,6 +115,23 @@ def create_warehouse(s: Session, tenant_id: str, *, location_id: int, code: str,
     return w
 
 
+def update_warehouse(s: Session, tenant_id: str, warehouse_id: int, *, name: str | None,
+                     make_default: bool) -> tuple[Warehouse, dict]:
+    """Rename a warehouse and/or make it the one its place's sales take stock from (the others
+    of that place stop being it). A place always keeps exactly one such warehouse, so "not
+    the default any more" is said by making another one the default. Returns (warehouse, was)."""
+    w = _warehouse(s, tenant_id, warehouse_id)
+    was = {"name": w.name, "is_default": w.is_default}
+    if name is not None:
+        w.name = name
+    if make_default and not w.is_default:
+        s.execute(update(Warehouse).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == w.location_id,
+                                          Warehouse.id != w.id).values(is_default=False))
+        w.is_default = True
+    s.flush()
+    return w, was
+
+
 def create_supplier(s: Session, tenant_id: str, *, code: str, name: str) -> Supplier:
     sp = Supplier(tenant_id=tenant_id, code=code, name=name)
     s.add(sp)
@@ -595,18 +612,30 @@ def recipe_cost(s: Session, tenant_id: str, recipe: Recipe, warehouse_id: int) -
 # ----------------------------------------------------------- production
 
 
+def _same_batch(s: Session, b: ProductionBatch, output_item_id: int, warehouse_id: int, batches: int) -> bool:
+    r = s.get(Recipe, b.recipe_id)
+    return (b.output_item_id, b.warehouse_id, b.output_qty_micro) == (output_item_id, warehouse_id,
+                                                                      r.yield_micro * batches)
+
+
 def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: int, batches: int,
-            idempotency_key: str, actor: str, now: datetime) -> ProductionBatch:
+            idempotency_key: str, actor: str, now: datetime,
+            bdate: date | None = None) -> tuple[ProductionBatch, bool]:
     """Consume ingredients and book the output at exactly their cost, in one
-    transaction. Idempotent per key."""
+    transaction. Idempotent per key: the same key and body answer with the first batch
+    (``created`` False); the same key with another body is refused (409), never booked."""
+    bdate = bdate or now.date()
     existing = s.scalar(select(ProductionBatch).where(ProductionBatch.tenant_id == tenant_id,
                                                       ProductionBatch.idempotency_key == idempotency_key))
     if existing is not None:
-        return existing
+        if not _same_batch(s, existing, output_item_id, warehouse_id, batches):
+            raise Conflict("this Idempotency-Key was used for another production batch")
+        return existing, False
     if batches <= 0:
         raise InvalidInventory("batches must be positive")
     _warehouse(s, tenant_id, warehouse_id)
-    recipe = recipe_for(s, tenant_id, output_item_id=output_item_id, on=now.date())
+    _item(s, tenant_id, output_item_id)
+    recipe = recipe_for(s, tenant_id, output_item_id=output_item_id, on=bdate)
     if recipe is None:
         raise InvalidInventory("no batch recipe for this item")
     batch_id = str(uuid.uuid4())
@@ -615,11 +644,11 @@ def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: in
     cost = 0
     for i, ln in enumerate(recipe.lines, start=1):
         cost += _consume(s, bals[(ln.item_id, warehouse_id)], ln.qty_micro * batches, kind="production_consumption",
-                         ref_type="production", ref_id=batch_id, ref_line=i, bdate=now.date(), now=now,
+                         ref_type="production", ref_id=batch_id, ref_line=i, bdate=bdate, now=now,
                          to_cogs=False)
     out_qty = recipe.yield_micro * batches
     _move(s, bals[(output_item_id, warehouse_id)], kind="production_output", qty=out_qty, value=cost,
-          ref_type="production", ref_id=batch_id, ref_line=0, bdate=now.date(), now=now)
+          ref_type="production", ref_id=batch_id, ref_line=0, bdate=bdate, now=now)
     b = ProductionBatch(id=batch_id, tenant_id=tenant_id, recipe_id=recipe.id, warehouse_id=warehouse_id,
                         output_item_id=output_item_id, output_qty_micro=out_qty, cost_cents=cost,
                         idempotency_key=idempotency_key, created_by=actor, created_at=now)
@@ -633,8 +662,28 @@ def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: in
                                                        ProductionBatch.idempotency_key == idempotency_key))
         if again is None:
             raise
-        return again
-    return b
+        if not _same_batch(s, again, output_item_id, warehouse_id, batches):
+            raise Conflict("this Idempotency-Key was used for another production batch") from None
+        return again, False
+    return b, True
+
+
+def batch_out(s: Session, b: ProductionBatch) -> dict:
+    it, r = s.get(Item, b.output_item_id), s.get(Recipe, b.recipe_id)
+    short = s.scalar(select(func.count()).select_from(StockMovement).where(
+        StockMovement.tenant_id == b.tenant_id, StockMovement.ref_type == "production",
+        StockMovement.ref_id == b.id, StockMovement.negative_stock.is_(True))) or 0
+    return {"id": b.id, "output_item_id": b.output_item_id, "name": it.name, "uom": it.uom,
+            "warehouse_id": b.warehouse_id, "batches": b.output_qty_micro // r.yield_micro,
+            "recipe_version": r.version, "output_qty_micro": b.output_qty_micro, "cost_cents": b.cost_cents,
+            "unit_cost_cents": muldiv(b.cost_cents, QTY_SCALE, b.output_qty_micro),
+            "short_ingredients": short, "created_by": b.created_by, "created_at": b.created_at.isoformat()}
+
+
+def list_production(s: Session, tenant_id: str, limit: int = 50) -> list[dict]:
+    rows = s.scalars(select(ProductionBatch).where(ProductionBatch.tenant_id == tenant_id)
+                     .order_by(ProductionBatch.created_at.desc(), ProductionBatch.id).limit(limit))
+    return [batch_out(s, b) for b in rows]
 
 
 # ------------------------------------------------- sale consumption (consumer)

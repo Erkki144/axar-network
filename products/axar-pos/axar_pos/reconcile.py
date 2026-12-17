@@ -39,10 +39,12 @@ from .models import (
     DrawerCashMovement,
     DrawerSession,
     EventConsumer,
+    CardRefundAttempt,
     ExportQueue,
     InboxEntry,
     KitchenTicket,
     KitchenTicketLine,
+    MockTerminalRefund,
     Order,
     OutboxEvent,
     Payment,
@@ -204,7 +206,44 @@ def _refunds(s: Session, tenant_id: str) -> _Finding:
         if (st.refunded_gross_cents, st.refunded_cash_cents) != (g, cash) or g > totals.get(st.sale_id, 0):
             f.fail(sale_id=st.sale_id, sale_total=totals.get(st.sale_id), counter=[st.refunded_gross_cents,
                    st.refunded_cash_cents], ledger=[g, cash])
+    _card_refunds(s, tenant_id, f)
     return f
+
+
+def _card_refunds(s: Session, tenant_id: str, f: _Finding) -> None:
+    """#48 slice 2: every card refund booked = one finished terminal attempt of
+    the same amount; money the (simulated) provider sent back is booked. An
+    approval the POS has not booked is a fault; a lost answer is pending until
+    the same request is retried."""
+    attempts = list(s.scalars(select(CardRefundAttempt).where(CardRefundAttempt.tenant_id == tenant_id)))
+    by_refund = defaultdict(list)
+    for att in attempts:
+        f.checked += 1
+        if att.status == "done":
+            by_refund[att.refund_id].append(att)
+        elif att.status == "approved":
+            f.fail(card_refund_attempt=att.id, sale_id=att.sale_id, amount_cents=att.amount_cents,
+                   reason="card refunded by the terminal but not booked; retry the refund with the same key")
+        elif att.status in ("sending", "unknown"):
+            f.wait(card_refund_attempt=att.id, sale_id=att.sale_id, amount_cents=att.amount_cents,
+                   reason="terminal answer not known yet; retry the refund with the same key")
+    for rf in s.scalars(select(Refund).where(Refund.tenant_id == tenant_id, Refund.payment_method == "card")):
+        f.checked += 1
+        done = by_refund.pop(rf.id, [])
+        if len(done) != 1 or done[0].amount_cents != rf.total_cents or rf.cash_paid_cents != 0:
+            f.fail(refund_id=rf.id, total_cents=rf.total_cents, cash_paid_cents=rf.cash_paid_cents,
+                   attempts=[(a.id, a.amount_cents) for a in done], reason="card refund without one matching "
+                   "terminal refund")
+    for refund_id, atts in by_refund.items():
+        f.fail(refund_id=refund_id, attempts=[a.id for a in atts], reason="finished card refund attempt "
+               "without a card refund")
+    status = {a.id: a.status for a in attempts}
+    for pr in s.scalars(select(MockTerminalRefund).where(MockTerminalRefund.tenant_id == tenant_id,
+                                                         MockTerminalRefund.result == "approved")):
+        f.checked += 1
+        if status.get(pr.refund_id) not in ("done", "approved", "sending", "unknown"):
+            f.fail(provider_refund=pr.refund_id, amount_cents=pr.amount_cents,
+                   reason="the terminal refunded money the till does not know about")
 
 
 def _numbering(s: Session, tenant_id: str) -> _Finding:

@@ -1,0 +1,115 @@
+## tables: 1 low, 0 small
+  L 2.65 11 8 small < table-card state-free rgb(145, 163, 158) on rgb(255,255,255) | Vaba
+## table bill: 2 low, 0 small
+  L 2.65 11 7 small < table-card state-free rgb(145, 163, 158) on rgb(255,255,255) | Vaba
+  L 3.41 11 1 small < table-card state-open selected occupied rgb(164, 123, 62) on rgb(247,241,232) | Arve avatud · 1 tk · 0 min
+## kitchen: 1 low, 3 small
+  L 3.39 13 1 p.muted-p < kds-grid rgb(117, 141, 134) on rgb(248,250,249) | Köögipileteid pole.
+  S ['Kõik', 73, 44]
+  S ['Köök', 78, 44]
+  S ['Baar', 74, 44]
+## pickup: 1 low, 0 small
+  L 1.94 61.44 1 li.pickup-empty < pickup-numbers rgb(176, 189, 184) on rgb(255,255,255) | —
+## manager: 3 low, 0 small
+  L 2.3 10 4 p < stat rgb(160, 174, 170) on rgb(255,255,255) | 0 tšekki
+  L 2.95 11 4 small < stat rgb(130, 156, 146) on rgb(255,255,255) | Müük
+  L 3.39 13 1 p.muted-p < SECTION rgb(117, 141, 134) on rgb(248,250,249) | Täna pole veel müüke.
+## office recon: 4 low, 1 small
+  L 1.44 37 1 span.brand-glyph < brand rgb(149, 231, 204) on rgb(255,255,255) | ◈
+  L 2.36 7 1 span < brand-name rgb(144, 174, 180) on rgb(255,255,255) | ONE
+  L 3.17 13 1 p.muted-p < DIV rgb(117, 141, 134) on rgb(238,243,241) | Vajuta „Kontrolli“.
+  L 4.29 12 1 span < inv-field rgb(95, 119, 114) on rgb(238,243,241) | Müük
+  S ['trace-sale-id', 420, 44]
+## office shifts: 3 low, 3 small
+  L 1.44 37 1 span.brand-glyph < brand rgb(149, 231, 204) on rgb(255,255,255) | ◈
+  L 2.36 7 1 span < brand-name rgb(144, 174, 180) on rgb(255,255,255) | ONE
+  L 4.29 12 1 span < inv-field rgb(95, 119, 114) on rgb(238,243,241) | Päev
+  S ['Eelmine päev', 48, 44]
+  S ['shift-day', 220, 44]
+  S ['Järgmine päev', 48, 44]
+## office receivables: 3 low, 1 small
+  L 1.44 37 1 span.brand-glyph < brand rgb(149, 231, 204) on rgb(255,255,255) | ◈
+  L 2.36 7 1 span < brand-name rgb(144, 174, 180) on rgb(255,255,255) | ONE
+  L 4.29 12 2 span < inv-field rgb(95, 119, 114) on rgb(238,243,241) | Väljavõte
+  S ['bank-statement-file', 420, 44]
+## office losses: 3 low, 6 small
+  L 1.44 37 1 span.brand-glyph < brand rgb(149, 231, 204) on rgb(255,255,255) | ◈
+  L 2.36 7 1 span < brand-name rgb(144, 174, 180) on rgb(255,255,255) | ONE
+  L 4.29 12 2 span < inv-field rgb(95, 119, 114) on rgb(238,243,241) | Alates
+  S ['losses-from', 220, 44]
+  S ['losses-to', 220, 44]
+  S ['Täna', 62, 44]
+  S ['Eile', 53, 44]
+  S ['7 päeva', 80, 44]
+  S ['See kuu', 81, 44]
+## office catalog: 3 low, 24 small
+  L 1.44 37 1 span.brand-glyph < brand rgb(149, 231, 204) on rgb(255,255,255) | ◈
+  L 2.36 7 1 span < brand-name rgb(144, 174, 180) on rgb(255,255,255) | ONE
+  L 4.29 12 10 span < inv-field rgb(95, 119, 114) on rgb(238,243,241) | Otsing
+  S ['cat-search', 420, 44]
+  S ['CAPPU · Cappuccino', 984, 44]
+  S ['SAIAKE · Kaneelisaiake', 984, 44]
+  S ['KOHV · Kohv', 984, 44]
+  S ['LATTE · Latte', 984, 44]
+  S ['VESI · Mineraalvesi 0,5 l', 984, 44]
+  S ['SUPP · Päevasupp', 984, 44]
+  S ['RAAMAT · Raamat', 984, 44]
+  S ['TEE · Tee', 984, 44]
+  S ['VABA24 · Vaba summa (KM 24%)', 984, 44]
+  S ['CROISSANT · Võicroissant', 984, 44]
+  S ['VOILEIB · Võileib', 984, 44]
+  S ['MAHL · Õunamahl', 984, 44]
+  S ['new-sku', 420, 44]
+  S ['new-name', 420, 44]
+  S ['new-price', 420, 44]
+  S ['new-open-price', 13, 13]
+  S ['— rühmata —', 420, 44]
+  S ['TavamäärVähendatud määr0 %', 420, 44]
+  S ['KöökBaarEi kuhugi (valmis tood', 420, 44]
+  S ['group-name', 420, 44]
+  S ['— ülemine tase —', 420, 44]
+  S ['Kesklinna kohvik: hinnakiri', 118, 44]
+  S ['list-name', 420, 44]
+## office staff: 3 low, 3 small
+  L 1.44 37 1 span.brand-glyph < brand rgb(149, 231, 204) on rgb(255,255,255) | ◈
+  L 2.36 7 1 span < brand-name rgb(144, 174, 180) on rgb(255,255,255) | ONE
+  L 4.29 12 3 span < inv-field rgb(95, 119, 114) on rgb(238,243,241) | Nimi
+  S ['staff-new-name', 420, 44]
+  S ['kassapidajateenindajaköökjuht', 420, 44]
+  S ['Kesklinna kohvikKõik asukohad', 420, 44]
+## office places: 3 low, 4 small
+  L 1.44 37 1 span.brand-glyph < brand rgb(149, 231, 204) on rgb(255,255,255) | ◈
+  L 2.36 7 1 span < brand-name rgb(144, 174, 180) on rgb(255,255,255) | ONE
+  L 4.29 12 4 span < inv-field rgb(95, 119, 114) on rgb(238,243,241) | Kood
+  S ['', 420, 44]
+  S ['', 420, 44]
+  S ['', 420, 44]
+  S ['', 420, 44]
+## office devices: 3 low, 2 small
+  L 1.44 37 1 span.brand-glyph < brand rgb(149, 231, 204) on rgb(255,255,255) | ◈
+  L 2.36 7 1 span < brand-name rgb(144, 174, 180) on rgb(255,255,255) | ONE
+  L 4.29 12 2 span < inv-field rgb(95, 119, 114) on rgb(238,243,241) | Seadme nimi
+  S ['device-new-name', 420, 44]
+  S ['Kesklinna kohvik · Kassa 1Kesk', 420, 44]
+## office tables: 3 low, 0 small
+  L 1.44 37 1 span.brand-glyph < brand rgb(149, 231, 204) on rgb(255,255,255) | ◈
+  L 2.18 12 12 button.floor-cell.empty < floor-grid rgb(159, 177, 171) on rgb(250,252,251) | +
+  L 2.36 7 1 span < brand-name rgb(144, 174, 180) on rgb(255,255,255) | ONE
+## office kitchens: 3 low, 4 small
+  L 1.44 37 1 span.brand-glyph < brand rgb(149, 231, 204) on rgb(255,255,255) | ◈
+  L 2.36 7 1 span < brand-name rgb(144, 174, 180) on rgb(255,255,255) | ONE
+  L 4.29 12 4 span < inv-field rgb(95, 119, 114) on rgb(238,243,241) | Nimi
+  S ['', 420, 44]
+  S ['', 420, 44]
+  S ['', 420, 44]
+  S ['', 420, 44]
+## office settings: 3 low, 3 small
+  L 1.44 37 1 span.brand-glyph < brand rgb(149, 231, 204) on rgb(255,255,255) | ◈
+  L 2.36 7 1 span < brand-name rgb(144, 174, 180) on rgb(255,255,255) | ONE
+  L 4.29 12 3 span < inv-field rgb(95, 119, 114) on rgb(238,243,241) | Piirang (tundi)
+  S ['offline-limit', 420, 44]
+  S ['open-price-max', 420, 44]
+  S ['discount-free-pct', 420, 44]
+## office quarantine: 2 low, 0 small
+  L 1.44 37 1 span.brand-glyph < brand rgb(149, 231, 204) on rgb(255,255,255) | ◈
+  L 2.36 7 1 span < brand-name rgb(144, 174, 180) on rgb(255,255,255) | ONE

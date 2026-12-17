@@ -102,6 +102,11 @@ def test_ui_has_no_client_side_money_authority():
         # inventory screens (#14): master data, invoice draft/post, recipes
         "'/api/v1/inventory/suppliers'", "'/api/v1/inventory/items'", "'/api/v1/inventory/documents'",
         "`/api/v1/inventory/documents/${d.id}/post`", "`/api/v1/inventory/documents/${d.id}/returns`",  # G8: stock back to supplier, keyed by return no
+        "'/api/v1/inventory/production'",  # G8: batch production (keyed; own place's warehouse; audited)
+        # G8 Tootmine: a new finished good, its batch recipe and the batch recipe's live cost
+        "'/api/v1/inventory/items'", "'/api/v1/inventory/recipes'", "'/api/v1/inventory/recipes/preview'",
+        # G8 Laod: add a warehouse; rename it / make it the one the place's sales take stock from (audited)
+        "'/api/v1/inventory/warehouses'", "`/api/v1/inventory/warehouses/${w.id}`",
         "'/api/v1/inventory/recipes/preview'",
         "'/api/v1/inventory/recipes'",
         "'/api/v1/inventory/sell-item'",  # G8: which stock item an offer takes (no money moves)

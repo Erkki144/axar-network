@@ -12,6 +12,7 @@
 //   overwriting; paying a bill closes it in the same server transaction.
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
+import { guideSetting, initGuide } from './guide.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
 // token (this enrolled till) and the staff session token from the PIN login.
@@ -1011,6 +1012,7 @@ function renderBasket() {
     const waits = tableMode && isHeld(p.id) && quantity > sent ? ` · ootab käiku ${lineOf(p.id).course}` : '';
     body.append(el('div', 'cart-detail', `${detail}${tableMode && sent ? ` · köögis ${sent}` : ''}${waits}${p.sold_out ? ' · OTSAS' : ''}`), ctr);
     if (acts.childElementCount) body.append(acts);
+    body.classList.toggle('one-action', acts.childElementCount === 1);   // UX-1c: one action shares the quantity row
     // Line gross from the server quote when available (price × qty is display only).
     const ql = S.quote && S.quoteSig === cartSig(lines) ? S.quote.lines.find((l) => l.product_id === p.id && l.quantity === quantity) : null;
     row.append(el('span', 'cart-icon', icon), body, el('strong', 'cart-price', ql ? formatEuro(ql.gross_cents) : '…'));
@@ -1090,8 +1092,15 @@ function renderTotals() {
   const pay = $('pay-button');
   const resuming = (S.payment?.state === 'unconfirmed' && S.payment.sig === cartSig(lines))
     || (S.mode === 'tables' && S.bill?.state === 'unconfirmed' && S.bill.orderId === S.order?.id);
+  // A background refresh (this device's quote, or a bill update another device caused) is
+  // "settling", not blocked: the button stays live and a tap waits for it (withKitchenFirst).
+  // Disabling it for those ~0.1-1 s silently swallowed taps (#60 UX gate; CI cross-device test).
+  const settling = Boolean(S.drawer && lines.length && !S.quoteError && (S.mode !== 'tables' || S.order)
+    && (!ready || (S.mode === 'tables' && S.orderBusy)));
   const orderReady = S.mode !== 'tables' || (S.order && !S.orderBusy);
-  pay.disabled = !S.storageOk || !S.locksOk || Boolean(S.recovery) || (!(S.drawer && ready && lines.length && orderReady) && !resuming);
+  pay.disabled = !S.storageOk || !S.locksOk || Boolean(S.recovery)
+    || (!(S.drawer && ready && lines.length && orderReady) && !settling && !resuming);
+  pay.setAttribute('aria-busy', String(settling && !resuming));
   const partly = S.mode === 'tables' && S.order?.status === 'partially_paid';
   pay.firstChild.textContent = resuming ? 'Lõpeta pooleli makse ' : partly ? 'Maksa ülejäänu ' : 'Sularaha ';
   const tills = S.mode === 'tables' || S.mode === 'express';
@@ -1779,7 +1788,7 @@ async function renderManager() {
   const close = el('button', 'secondary-btn', 'Sulge vahetus ja loe raha'); close.type = 'button'; close.id = 'close-drawer';
   close.disabled = !S.drawer;
   close.addEventListener('click', closeDrawerDialog);
-  actions.append(close);
+  actions.append(close, guideSetting());
   const salesBox = el('section'); salesBox.id = 'sales-list';
   root.append(stats, actions, salesBox);
   stats.append(el('p', 'muted-p', 'Laadin aruannet…'));
@@ -1835,13 +1844,16 @@ async function renderManager() {
       again.setAttribute('aria-label', `Näita tšekki ${sale.receipt_no}`);
       again.addEventListener('click', () => openReceiptCopy(sale));
       acts.append(again);
-      if (sale.payment_method === 'cash') {
-        const b = el('button', null, 'Tagasta…'); b.type = 'button'; b.setAttribute('aria-label', `Tagasta tšekk ${sale.receipt_no}`);
+      if (sale.payment_method === 'cash' || sale.payment_method === 'card') {
+        // #48: a card sale goes back to the card through the terminal, never as cash from the drawer.
+        const card = sale.payment_method === 'card';
+        const b = el('button', null, card ? 'Tagasta kaardile…' : 'Tagasta…'); b.type = 'button';
+        b.setAttribute('aria-label', `${card ? 'Tagasta kaardile' : 'Tagasta'} tšekk ${sale.receipt_no}`);
         b.addEventListener('click', () => openRefundDialog(sale.id));
         acts.append(b);
       } else {
-        // Said BEFORE a manager types a PIN: card / transfer money goes back through the terminal or bank (later slice).
-        acts.append(el('small', 'muted refund-later', 'Tagastus kassast pole võimalik (kaart/ülekanne)'));
+        // Said BEFORE a manager types a PIN: mixed / transfer refunds are a later slice.
+        acts.append(el('small', 'muted refund-later', 'Tagastus pole veel võimalik (segamakse/ülekanne)'));
       }
       tr.append(el('td', null, `#${sale.receipt_no}`), el('td', null, time), el('td', null, reg ? reg.name : String(sale.register_id)),
         el('td', null, METHOD_ET[sale.payment_method] || sale.payment_method), el('td', 'num', formatEuro(sale.total_cents)), td);
@@ -2222,7 +2234,29 @@ const roundCash5 = (c) => Math.floor((2 * c + 5) / 10) * 5; // == server round_c
  * bill is paid (a paid order can no longer be sent). If the send fails the
  * payment does not open – the cashier sees why and retries.
  */
+/** Resolves true once no bill refresh is running and the quote matches the cart (max ~6 s). */
+async function settled() {
+  for (let i = 0; i < 60 && S.mode === 'tables' && S.orderBusy; i++) await new Promise((r) => setTimeout(r, 100));
+  if (S.mode === 'tables' && S.orderBusy) return false;
+  return freshQuote();
+}
+
 async function withKitchenFirst(open) {
+  if (S.payOpening) return;                    // a second tap while the first one waits
+  S.payOpening = true;
+  try {
+    const resuming = S.payment?.state === 'unconfirmed' || S.bill?.state === 'unconfirmed';
+    if (!resuming && $('pay-button').getAttribute('aria-busy') === 'true') {
+      announce('Arvutan serveris – makse avaneb kohe.');
+      if (!(await settled())) { renderTotals(); announce('Summasid ei saanud serverist – proovi uuesti.'); return; }
+      renderTotals();
+      if ($('pay-button').disabled) return;    // the refresh showed a real block (drawer, error…)
+    }
+    return await kitchenThenOpen(open);
+  } finally { S.payOpening = false; }
+}
+
+async function kitchenThenOpen(open) {
   const waiting = () => unsentStationLines(cartLines()).length || nextHeldCourse(cartLines());
   if (S.mode === 'tables' && S.order?.status === 'open' && waiting()) {
     const held = nextHeldCourse(cartLines());
@@ -2233,7 +2267,7 @@ async function withKitchenFirst(open) {
   // A kitchen send (here or from another device, seen via the live stream) bumps
   // the order version, so the quote must match it before payment opens.
   if (S.mode === 'tables' && S.order?.status === 'open' && !(await freshQuote())) return;
-  return open();
+  open();   // not awaited: a dialog stays open for as long as the cashier needs it
 }
 
 /** Resolves true once the server quote matches the current cart (max ~5 s). */
@@ -2793,9 +2827,14 @@ function renderRefund(c) {
   const r = S.refund;
   c.replaceChildren();
   const title = el('h2', null, `Tagastus · tšekk #${r.sale.receipt_no}`); title.id = 'dialog-title';
-  c.append(title, el('p', 'muted', AUTH.mode === 'server'
-    ? 'Simuleeritud sularaha tagastus. Tagastuse kinnitab teine juht oma PIN-iga.'
-    : 'Simuleeritud sularaha tagastus. Juhi roll on DEMO (päis), mitte päris autentimine.'));
+  const kind = r.sale.payment_method === 'card'
+    ? 'Raha läheb tagasi samale kaardile (simuleeritud terminal); kassast sularaha ei anta.'
+    : 'Simuleeritud sularaha tagastus.';
+  const how = el('p', 'muted', `${kind} ${AUTH.mode === 'server'
+    ? 'Tagastuse kinnitab teine juht oma PIN-iga.'
+    : 'Juhi roll on DEMO (päis), mitte päris autentimine.'}`);
+  how.id = 'refund-how';
+  c.append(title, how);
   const locked = r.state === 'sending' || r.state === 'unconfirmed';
   for (const ln of r.sale.lines) {
     const remaining = ln.quantity - (ln.refunded_quantity || 0);
@@ -2895,7 +2934,8 @@ async function submitRefund() {
 async function showRefundResult(data) {
   const c = $('modal-content'); c.replaceChildren();
   const title = el('h2', null, 'Tagastus kinnitatud'); title.id = 'dialog-title';
-  const amount = el('div', 'amount', `Välja ${formatEuro(data.cash_paid_cents)}`); amount.id = 'refund-paid';
+  const amount = el('div', 'amount', data.payment_method === 'card'
+    ? `Kaardile tagasi ${formatEuro(data.total_cents)}` : `Välja ${formatEuro(data.cash_paid_cents)}`); amount.id = 'refund-paid';
   const receipt = el('pre', 'receipt', 'Laadin tagastuse tšekki…'); receipt.id = 'refund-receipt';
   const done = el('button', 'primary-btn', 'Valmis'); done.type = 'button';
   done.addEventListener('click', () => { S.refund = null; closeModal(); if (S.mode === 'manager') renderManager(); });
@@ -3379,4 +3419,5 @@ window.addEventListener('storage', (e) => {
 window.addEventListener('offline', () => setOnline(false));
 window.addEventListener('online', () => { setOnline(true); refreshDrawer(); });
 $('local-clock').textContent = new Intl.DateTimeFormat('et-EE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' }).format(new Date());
+initGuide();
 boot();

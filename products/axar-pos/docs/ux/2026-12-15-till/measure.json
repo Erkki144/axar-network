@@ -1,0 +1,1448 @@
+{
+ "1024x768": {
+  "empty": {
+   "controls": 28,
+   "small_targets": [
+    {
+     "el": "Ava kassa",
+     "w": 95,
+     "h": 44
+    },
+    {
+     "el": "Otsi toodet",
+     "w": 255,
+     "h": 46
+    },
+    {
+     "el": "Märgi otsas",
+     "w": 104,
+     "h": 46
+    }
+   ],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "Kassa 1",
+     "ratio": 3.11,
+     "size": "11px"
+    },
+    {
+     "el": "Vali toode ühe puudutusega",
+     "ratio": 2.58,
+     "size": "11px"
+    },
+    {
+     "el": "⌕",
+     "ratio": 2.69,
+     "size": "16px"
+    },
+    {
+     "el": "Kohv",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Toit",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Joogid",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Muud",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "3,30 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,95 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,50 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "3,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "1,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "5,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "15,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,00 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "Vaba summa",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "4,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,71 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "⊘ Kõik andmed tulevad AXAR POS serverist. Simuleer",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "⊘",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "AKTIIVNE TELLIMUS",
+     "ratio": 3.39,
+     "size": "10px"
+    },
+    {
+     "el": "◇",
+     "ratio": 1.29,
+     "size": "50px"
+    },
+    {
+     "el": "Alusta tellimust",
+     "ratio": 3.47,
+     "size": "16px"
+    },
+    {
+     "el": "Puuduta toodet, et see ostukorvi lisada.",
+     "ratio": 2.15,
+     "size": "13.3333px"
+    },
+    {
+     "el": "Kaubad kokku",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sisaldab KM",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "0,00 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sularaha ümardus",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "0,00 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Simuleeritud maksed (sularaha, DEMO-kaardi termina",
+     "ratio": 2.27,
+     "size": "10px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 966,
+   "viewport_h": 768
+  },
+  "basket": {
+   "controls": 34,
+   "small_targets": [
+    {
+     "el": "Ava kassa",
+     "w": 95,
+     "h": 44
+    },
+    {
+     "el": "Otsi toodet",
+     "w": 255,
+     "h": 46
+    },
+    {
+     "el": "Märgi otsas",
+     "w": 104,
+     "h": 46
+    }
+   ],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "Kassa 1",
+     "ratio": 3.11,
+     "size": "11px"
+    },
+    {
+     "el": "Vali toode ühe puudutusega",
+     "ratio": 2.58,
+     "size": "11px"
+    },
+    {
+     "el": "⌕",
+     "ratio": 2.69,
+     "size": "16px"
+    },
+    {
+     "el": "Kohv",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Toit",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Joogid",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Muud",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "3,30 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,95 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,50 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "3,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "1,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "5,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "15,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,00 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "Vaba summa",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "4,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,71 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "⊘ Kõik andmed tulevad AXAR POS serverist. Simuleer",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "⊘",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "AKTIIVNE TELLIMUS",
+     "ratio": 3.39,
+     "size": "10px"
+    },
+    {
+     "el": "2,50 € / tk",
+     "ratio": 2.9,
+     "size": "10px"
+    },
+    {
+     "el": "5,90 € / tk",
+     "ratio": 2.9,
+     "size": "10px"
+    },
+    {
+     "el": "Kaubad kokku",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sisaldab KM",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "1,62 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sularaha ümardus",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "0,00 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Simuleeritud maksed (sularaha, DEMO-kaardi termina",
+     "ratio": 2.27,
+     "size": "10px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 966,
+   "viewport_h": 768
+  }
+ },
+ "1280x800": {
+  "empty": {
+   "controls": 28,
+   "small_targets": [
+    {
+     "el": "Ava kassa",
+     "w": 95,
+     "h": 44
+    },
+    {
+     "el": "Otsi toodet",
+     "w": 255,
+     "h": 46
+    },
+    {
+     "el": "Märgi otsas",
+     "w": 104,
+     "h": 46
+    }
+   ],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "Kassa 1",
+     "ratio": 3.11,
+     "size": "11px"
+    },
+    {
+     "el": "Vali toode ühe puudutusega",
+     "ratio": 2.58,
+     "size": "11px"
+    },
+    {
+     "el": "⌕",
+     "ratio": 2.69,
+     "size": "16px"
+    },
+    {
+     "el": "Kohv",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Toit",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Joogid",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Muud",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "3,30 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,95 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,50 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "3,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "1,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "5,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "15,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,00 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "Vaba summa",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "4,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,71 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "⊘ Kõik andmed tulevad AXAR POS serverist. Simuleer",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "⊘",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "AKTIIVNE TELLIMUS",
+     "ratio": 3.39,
+     "size": "10px"
+    },
+    {
+     "el": "◇",
+     "ratio": 1.29,
+     "size": "50px"
+    },
+    {
+     "el": "Alusta tellimust",
+     "ratio": 3.47,
+     "size": "16px"
+    },
+    {
+     "el": "Puuduta toodet, et see ostukorvi lisada.",
+     "ratio": 2.15,
+     "size": "13.3333px"
+    },
+    {
+     "el": "Kaubad kokku",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sisaldab KM",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "0,00 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sularaha ümardus",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "0,00 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Simuleeritud maksed (sularaha, DEMO-kaardi termina",
+     "ratio": 2.27,
+     "size": "10px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 966,
+   "viewport_h": 800
+  },
+  "basket": {
+   "controls": 34,
+   "small_targets": [
+    {
+     "el": "Ava kassa",
+     "w": 95,
+     "h": 44
+    },
+    {
+     "el": "Otsi toodet",
+     "w": 255,
+     "h": 46
+    },
+    {
+     "el": "Märgi otsas",
+     "w": 104,
+     "h": 46
+    }
+   ],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "Kassa 1",
+     "ratio": 3.11,
+     "size": "11px"
+    },
+    {
+     "el": "Vali toode ühe puudutusega",
+     "ratio": 2.58,
+     "size": "11px"
+    },
+    {
+     "el": "⌕",
+     "ratio": 2.69,
+     "size": "16px"
+    },
+    {
+     "el": "Kohv",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Toit",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Joogid",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Muud",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "3,30 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,95 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,50 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "3,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "1,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "5,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "15,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,00 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "Vaba summa",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "4,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,71 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "⊘ Kõik andmed tulevad AXAR POS serverist. Simuleer",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "⊘",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "AKTIIVNE TELLIMUS",
+     "ratio": 3.39,
+     "size": "10px"
+    },
+    {
+     "el": "2,50 € / tk",
+     "ratio": 2.9,
+     "size": "10px"
+    },
+    {
+     "el": "5,90 € / tk",
+     "ratio": 2.9,
+     "size": "10px"
+    },
+    {
+     "el": "Kaubad kokku",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sisaldab KM",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "1,62 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sularaha ümardus",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "0,00 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Simuleeritud maksed (sularaha, DEMO-kaardi termina",
+     "ratio": 2.27,
+     "size": "10px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 966,
+   "viewport_h": 800
+  }
+ },
+ "1920x1080": {
+  "empty": {
+   "controls": 28,
+   "small_targets": [
+    {
+     "el": "Ava kassa",
+     "w": 95,
+     "h": 44
+    },
+    {
+     "el": "Otsi toodet",
+     "w": 255,
+     "h": 46
+    },
+    {
+     "el": "Märgi otsas",
+     "w": 104,
+     "h": 46
+    }
+   ],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "Kassa 1",
+     "ratio": 3.11,
+     "size": "11px"
+    },
+    {
+     "el": "15. dets, 16:48",
+     "ratio": 3.04,
+     "size": "11px"
+    },
+    {
+     "el": "Vali toode ühe puudutusega",
+     "ratio": 2.58,
+     "size": "11px"
+    },
+    {
+     "el": "⌕",
+     "ratio": 2.69,
+     "size": "16px"
+    },
+    {
+     "el": "Kohv",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Toit",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Joogid",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Muud",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "3,30 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,95 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,50 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "3,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "1,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "5,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "15,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,00 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "Vaba summa",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "4,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,71 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "⊘ Kõik andmed tulevad AXAR POS serverist. Simuleer",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "⊘",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "AKTIIVNE TELLIMUS",
+     "ratio": 3.39,
+     "size": "10px"
+    },
+    {
+     "el": "◇",
+     "ratio": 1.29,
+     "size": "50px"
+    },
+    {
+     "el": "Alusta tellimust",
+     "ratio": 3.47,
+     "size": "16px"
+    },
+    {
+     "el": "Puuduta toodet, et see ostukorvi lisada.",
+     "ratio": 2.15,
+     "size": "13.3333px"
+    },
+    {
+     "el": "Kaubad kokku",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sisaldab KM",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "0,00 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sularaha ümardus",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "0,00 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Simuleeritud maksed (sularaha, DEMO-kaardi termina",
+     "ratio": 2.27,
+     "size": "10px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 1081,
+   "viewport_h": 1080
+  },
+  "basket": {
+   "controls": 34,
+   "small_targets": [
+    {
+     "el": "Ava kassa",
+     "w": 95,
+     "h": 44
+    },
+    {
+     "el": "Otsi toodet",
+     "w": 255,
+     "h": 46
+    },
+    {
+     "el": "Märgi otsas",
+     "w": 104,
+     "h": 46
+    }
+   ],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "Kassa 1",
+     "ratio": 3.11,
+     "size": "11px"
+    },
+    {
+     "el": "15. dets, 16:48",
+     "ratio": 3.04,
+     "size": "11px"
+    },
+    {
+     "el": "Vali toode ühe puudutusega",
+     "ratio": 2.58,
+     "size": "11px"
+    },
+    {
+     "el": "⌕",
+     "ratio": 2.69,
+     "size": "16px"
+    },
+    {
+     "el": "Kohv",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Toit",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Joogid",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Muud",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "3,30 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,95 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,50 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "3,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "1,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "5,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "15,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,00 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "Vaba summa",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "4,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,71 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "⊘ Kõik andmed tulevad AXAR POS serverist. Simuleer",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "⊘",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "AKTIIVNE TELLIMUS",
+     "ratio": 3.39,
+     "size": "10px"
+    },
+    {
+     "el": "2,50 € / tk",
+     "ratio": 2.9,
+     "size": "10px"
+    },
+    {
+     "el": "5,90 € / tk",
+     "ratio": 2.9,
+     "size": "10px"
+    },
+    {
+     "el": "Kaubad kokku",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sisaldab KM",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "1,62 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sularaha ümardus",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "0,00 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Simuleeritud maksed (sularaha, DEMO-kaardi termina",
+     "ratio": 2.27,
+     "size": "10px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 1081,
+   "viewport_h": 1080
+  }
+ },
+ "mobile-390x844": {
+  "empty": {
+   "controls": 28,
+   "small_targets": [
+    {
+     "el": "Ava kassa",
+     "w": 91,
+     "h": 44
+    },
+    {
+     "el": "Otsi toodet",
+     "w": 311,
+     "h": 46
+    },
+    {
+     "el": "Märgi otsas",
+     "w": 104,
+     "h": 46
+    }
+   ],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "Kassa 1",
+     "ratio": 3.11,
+     "size": "11px"
+    },
+    {
+     "el": "Vali toode ühe puudutusega",
+     "ratio": 2.58,
+     "size": "11px"
+    },
+    {
+     "el": "⌕",
+     "ratio": 2.69,
+     "size": "16px"
+    },
+    {
+     "el": "Kohv",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Toit",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Joogid",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Muud",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "3,30 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,95 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,50 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "3,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "1,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "5,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "15,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,00 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "Vaba summa",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "4,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,71 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "⊘ Kõik andmed tulevad AXAR POS serverist. Simuleer",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "⊘",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "AKTIIVNE TELLIMUS",
+     "ratio": 3.39,
+     "size": "10px"
+    },
+    {
+     "el": "◇",
+     "ratio": 1.29,
+     "size": "50px"
+    },
+    {
+     "el": "Alusta tellimust",
+     "ratio": 3.47,
+     "size": "16px"
+    },
+    {
+     "el": "Puuduta toodet, et see ostukorvi lisada.",
+     "ratio": 2.15,
+     "size": "13.3333px"
+    },
+    {
+     "el": "Kaubad kokku",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sisaldab KM",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "0,00 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sularaha ümardus",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "0,00 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Simuleeritud maksed (sularaha, DEMO-kaardi termina",
+     "ratio": 2.27,
+     "size": "10px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 2176,
+   "viewport_h": 844
+  },
+  "basket": {
+   "controls": 36,
+   "small_targets": [
+    {
+     "el": "Ava kassa",
+     "w": 91,
+     "h": 44
+    },
+    {
+     "el": "Otsi toodet",
+     "w": 311,
+     "h": 46
+    },
+    {
+     "el": "Märgi otsas",
+     "w": 104,
+     "h": 46
+    }
+   ],
+   "unnamed_buttons": 0,
+   "low_contrast": [
+    {
+     "el": "Kassa 1",
+     "ratio": 3.11,
+     "size": "11px"
+    },
+    {
+     "el": "Vali toode ühe puudutusega",
+     "ratio": 2.58,
+     "size": "11px"
+    },
+    {
+     "el": "⌕",
+     "ratio": 2.69,
+     "size": "16px"
+    },
+    {
+     "el": "Kohv",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Toit",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Joogid",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "Muud",
+     "ratio": 3.76,
+     "size": "12px"
+    },
+    {
+     "el": "3,30 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,95 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,50 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "3,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "1,80 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "5,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "15,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,00 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "Vaba summa",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,90 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "4,99 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "2,71 €",
+     "ratio": 3.4,
+     "size": "12px"
+    },
+    {
+     "el": "⊘ Kõik andmed tulevad AXAR POS serverist. Simuleer",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "⊘",
+     "ratio": 2.47,
+     "size": "10px"
+    },
+    {
+     "el": "AKTIIVNE TELLIMUS",
+     "ratio": 3.39,
+     "size": "10px"
+    },
+    {
+     "el": "2,50 € / tk",
+     "ratio": 2.9,
+     "size": "10px"
+    },
+    {
+     "el": "5,90 € / tk",
+     "ratio": 2.9,
+     "size": "10px"
+    },
+    {
+     "el": "Kaubad kokku",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sisaldab KM",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "1,62 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Sularaha ümardus",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "0,00 €",
+     "ratio": 3.59,
+     "size": "12px"
+    },
+    {
+     "el": "Simuleeritud maksed (sularaha, DEMO-kaardi termina",
+     "ratio": 2.27,
+     "size": "10px"
+    }
+   ],
+   "horizontal_scroll": false,
+   "page_height": 2276,
+   "viewport_h": 844
+  }
+ }
+}

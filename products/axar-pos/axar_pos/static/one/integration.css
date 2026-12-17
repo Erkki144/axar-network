@@ -325,3 +325,91 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .table-card.state-ready small { color: #1f6b4c; font-weight: 800; }
 .table-card.state-paying { background: #eef0fb; border-color: #a9b2e2; }
 .table-card.state-paying small { color: #3d4a94; }
+/* UX-1b (#60 UX gate): on a short till screen (<=900px high, e.g. 1024x768, 1366x768, 1280x800) the
+   heading and the payment block are tighter so the basket shows more lines. Touch targets stay >= 48px. */
+@media (min-width:981px) and (max-height:900px){
+  .checkout-heading{padding:14px 20px 10px}
+  .checkout-heading .eyebrow{margin-bottom:4px}
+  .checkout-heading h2{font-size:21px}
+  .basket-items{padding:6px 20px}
+  .cart-row{padding:8px 0}
+  .cart-detail{margin:3px 0 4px}
+  .cart-actions{margin-top:4px}
+  .basket-footer{padding:12px 20px 12px}
+  .summary-line{margin:0 0 4px}
+  .rounding{padding-bottom:8px}
+  .total-line{margin:8px 0 4px}
+  .total-line strong{font-size:28px}
+  .quote-state{margin:0 0 6px}
+  .kitchen-hint{padding:5px 8px;margin:0 0 8px;line-height:1.35}
+  .basket-footer .secondary-btn{margin-top:8px}
+  .payment-warning{margin:6px 0 0}
+}
+/* UX-1c (#60 UX gate): a line with a single action (e.g. "✎ Märkus" in quick sale) puts that button on the
+   quantity row instead of a row of its own, so a 1024-1366 px wide till shows more basket lines. Only when
+   the line is wide enough for both (container query); else the button wraps under, as before. */
+.cart-body.one-action{container-type:inline-size}
+@container (min-width:214px){
+  .one-action>.cart-name{grid-row:1;grid-column:1/-1}
+  .one-action>.cart-note{grid-row:2}
+  .one-action>.cart-discount{grid-row:3}
+  .one-action>.cart-detail{grid-row:4;grid-column:1/-1}
+  .one-action>.cart-actions{grid-row:5;grid-column:1;margin-top:2px;align-self:center}
+  .one-action>.cart-controls{grid-row:5;grid-column:2;margin-top:2px;justify-content:flex-end}
+  .one-action .note-btn{padding:0 10px}
+}
+/* UX-2 (#60 UX gate): WCAG 2.2 AA on the till sale view. Muted texts were 2.15-4.11:1 (10-13 px) on
+   white / #f8faf9; now >= 4.5:1 (#5a6e6a = 5.4:1 on white, 5.2:1 on #f8faf9; icons >= 3:1).
+   Hues stay; sold-out / error reds keep their own, more specific rules. Every tap target >= 48 px. */
+.empty-basket strong{color:#4f6a62}
+.empty-basket small,.payment-warning,.safe-note,.section-caption,.search-wrap span,.cart-detail,
+.dialog .muted,.register-fixed-label small,.summary-line,.quote-state,.date{color:#5a6e6a}
+.eyebrow{color:#4f6a62}
+.product-price{color:#566a66}
+.category-btn{color:#4d6260}
+.payment-warning,.safe-note,.cart-detail{font-size:11px}
+.drawer-chip{min-height:48px}
+.sold-out-toggle{min-height:48px}
+.search-wrap{height:auto;min-height:50px}.search-wrap input{min-height:48px}
+/* UX-3 (#60 UX gate): the other till views (tables, kitchen, pickup, shift) to WCAG 2.2 AA and 48 px.
+   Table states 2.65/3.41:1, shift stats 2.3/2.95:1, empty-state lines 3.4:1 were below 4.5:1. */
+.table-card small{color:#5a6e6a}
+.table-card.occupied small{color:#7d5a24}
+.muted-p{color:#55696a}
+.pickup-numbers .pickup-empty{color:#7f918b}
+.stat small{color:#4f6a62}
+.stat p{color:#5a6e6a;font-size:11px}
+.kds-filter button,.ticket-ready{min-height:48px}
+.ticket-head small{color:#5a6e6a;font-size:11px}
+/* Till guide (#32): points at the next control, never presses it. */
+.guide-button{border:1px solid #b8d7ca;background:#f3faf5;color:#1d5a50;border-radius:12px;min-width:48px;min-height:48px;padding:0 12px;font-size:13px;font-weight:800;white-space:nowrap}
+.guide-panel{position:fixed;z-index:30;left:112px;bottom:20px;width:min(360px,calc(100vw - 32px));background:#112c37;color:#fff;border-radius:18px;padding:18px 18px 14px;box-shadow:0 18px 50px #0b1f2766}
+.guide-panel.top{bottom:auto;top:96px}
+.guide-title{margin:0 0 8px;font-size:15px;font-weight:800;color:#bdf1dc}
+.guide-text{margin:0 0 12px;font-size:15px;line-height:1.5;color:#fff}
+.guide-step:focus{outline:none}
+.guide-tasks{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.guide-row{display:flex;gap:8px;flex-wrap:wrap}
+.guide-btn{min-height:48px;min-width:48px;padding:0 14px;border-radius:12px;border:0;background:#bdf1dc;color:#0e2f2a;font-weight:800;font-size:14px}
+.guide-btn.ghost{background:transparent;color:#fff;border:1px solid #6f8f99}
+.guide-ring{position:fixed;z-index:31;pointer-events:none;border:4px solid #f2b705;border-radius:16px;box-shadow:0 0 0 4px #fff,0 0 18px 6px #f2b70599;transition:all .15s ease}
+.guide-arrow{position:fixed;z-index:31;pointer-events:none;width:32px;text-align:center;font-size:30px;line-height:36px;color:#f2b705;text-shadow:0 1px 3px #0008;animation:guide-bob 1s ease-in-out infinite}
+.guide-ring[hidden],.guide-arrow[hidden]{display:none}
+@keyframes guide-bob{50%{transform:translateY(6px)}}
+.guide-panel.docked{top:8px;bottom:auto;left:50%;transform:translateX(-50%);width:min(620px,calc(100vw - 32px));padding:8px 10px 8px 16px;display:flex;align-items:center;gap:12px}
+.guide-panel.docked .guide-title,.guide-panel.docked #guide-menu{display:none}
+.guide-panel.docked .guide-text{margin:0;flex:1;font-size:14px;line-height:1.35}
+@media(prefers-reduced-motion:reduce){.guide-arrow{animation:none}.guide-ring{transition:none}}
+@media(max-width:640px){.guide-panel{left:16px;bottom:86px}.guide-panel.top{top:80px}.guide-panel.docked{top:4px}.guide-button{padding:0;font-size:18px}.guide-label{display:none}}
+/* Guide on/off per device: the whole row is the 48 px target; the real checkbox covers it, invisible. */
+.guide-check{position:relative;display:flex;align-items:center;gap:12px;min-height:48px;margin:4px 0 8px;cursor:pointer;font-size:14px;font-weight:700}
+.guide-check input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.guide-check-box{flex:none;width:26px;height:26px;border-radius:7px;border:2px solid #bdf1dc;display:grid;place-items:center}
+.guide-check input:checked+.guide-check-box::after{content:'✓';font-weight:900;color:#0e2f2a}
+.guide-check input:checked+.guide-check-box{background:#bdf1dc}
+.guide-check input:focus-visible+.guide-check-box{outline:3px solid #f2b705;outline-offset:2px}
+.guide-check.setting{margin:0;padding:0 14px;border:1px solid #b8d7ca;border-radius:13px;background:#f3faf5;color:#205f56}
+.guide-check.setting .guide-check-box{border-color:#205f56}
+.guide-check.setting input:checked+.guide-check-box{background:#205f56}
+.guide-check.setting input:checked+.guide-check-box::after{color:#fff}
+.guide-check.setting input:focus-visible+.guide-check-box{outline-color:#3685c6}
