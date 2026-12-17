@@ -1217,7 +1217,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = settings.clock()
         lines = [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in body.lines]
         role, approved_by, before_commit = who.role, None, None
-        card = services.get_sale(s, who.tenant_id, sale_id).payment_method == "card"
+        sale_method = services.get_sale(s, who.tenant_id, sale_id).payment_method
+        card = sale_method == "card"
         if body.simulate is not None and not card:
             raise services.InvalidRefund("simulate applies to card refunds only")
         if not who.demo:
@@ -1233,6 +1234,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 def before_commit(sess, _refund, approval_id=a.id):
                     auth.consume_approval(sess, approval_id, now)
         create = services.create_cash_refund
+        if sale_method == "transfer":      # #48: credit note on the sale's unpaid invoice, no money moves
+            create = functools.partial(services.create_cash_refund, method="transfer")
         if card:
             create = functools.partial(card_refunds.create_card_refund, simulate=body.simulate or "approved")
         refund, replayed = create(
@@ -1511,8 +1514,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def invoice_out(i) -> dict:
         return {"id": i.id, "invoice_no": i.invoice_no, "reference_no": i.reference_no, "order_id": i.order_id,
                 "sale_id": i.sale_id, "customer_name": i.customer_name, "customer_code": i.customer_code,
-                "amount_cents": i.amount_cents, "paid_cents": i.paid_cents,
-                "outstanding_cents": i.amount_cents - i.paid_cents, "status": i.status,
+                "amount_cents": i.amount_cents, "paid_cents": i.paid_cents, "credited_cents": i.credited_cents,
+                "outstanding_cents": payments.invoice_open(i), "status": i.status,
                 "due_date": i.due_date.isoformat(), "created_at": i.created_at.isoformat()}
 
     @app.get("/api/v1/orders/{order_id}/bill")

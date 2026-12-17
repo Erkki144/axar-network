@@ -914,7 +914,9 @@ class CustomerInvoice(Base):
     customer_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     amount_cents: Mapped[int] = mapped_column(BigInteger)
     paid_cents: Mapped[int] = mapped_column(BigInteger, default=0)
-    status: Mapped[str] = mapped_column(String(16))          # issued | partially_paid | paid
+    # #48: part credited by refunds of the sale (credit note, no money moves). amount_cents never changes.
+    credited_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    status: Mapped[str] = mapped_column(String(16))          # issued | partially_paid | paid | credited
     due_date: Mapped[date] = mapped_column(Date)
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime]

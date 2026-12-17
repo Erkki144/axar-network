@@ -601,15 +601,28 @@ def _order_total(s: Session, tenant_id: str, o: Order) -> int:
 
 
 def _receivables(s: Session, tenant_id: str) -> _Finding:
-    """R12: a transfer receivable never collects more than it is for, and its
-    status follows what was collected."""
-    f = _Finding("R12.receivables", "Arve laekumine ≤ arve summa; staatus vastab")
+    """R12: a transfer receivable never collects more than it is for (laekunud + krediteeritud ≤ summa),
+    its status follows the money, and what was credited equals the transfer refunds (credit notes, #48)
+    of its sale."""
+    from .payments import invoice_status
+
+    f = _Finding("R12.receivables", "Arve laekumine + kreedit ≤ arve summa; staatus vastab; kreedit = tagastused")
+    credited = dict(s.execute(select(Refund.original_sale_id, func.sum(Refund.total_cents))
+                              .where(Refund.tenant_id == tenant_id, Refund.payment_method == "transfer")
+                              .group_by(Refund.original_sale_id)).all())
     for inv in s.scalars(select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id)):
         f.checked += 1
-        want = "paid" if inv.paid_cents == inv.amount_cents else ("partially_paid" if inv.paid_cents else "issued")
-        if inv.paid_cents > inv.amount_cents or inv.status != want:
+        want = invoice_status(inv)
+        if (inv.paid_cents < 0 or inv.credited_cents < 0 or inv.paid_cents + inv.credited_cents > inv.amount_cents
+                or inv.status != want):
             f.fail(invoice_no=inv.invoice_no, amount_cents=inv.amount_cents, paid_cents=inv.paid_cents,
-                   status=inv.status, expected_status=want)
+                   credited_cents=inv.credited_cents, status=inv.status, expected_status=want)
+        refunded = int(credited.pop(inv.sale_id, 0) or 0) if inv.sale_id else 0
+        if refunded != inv.credited_cents:
+            f.fail(invoice_no=inv.invoice_no, credited_cents=inv.credited_cents, transfer_refunds_cents=refunded,
+                   reason="credited amount differs from the transfer refunds of its sale")
+    for sale_id, cents in credited.items():
+        f.fail(sale_id=sale_id, transfer_refunds_cents=int(cents), reason="transfer refund without an invoice")
     return f
 
 

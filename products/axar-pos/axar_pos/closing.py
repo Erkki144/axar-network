@@ -25,9 +25,10 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import services
+from . import payments, services
 from .config import Settings
-from .models import DayClosure, DrawerCashMovement, DrawerSession, Location, Payment, Refund, Register, Sale
+from .models import (CustomerInvoice, DayClosure, DrawerCashMovement, DrawerSession, Location, Payment, Refund,
+                     Register, Sale)
 
 METHODS = ("cash", "card", "transfer")
 
@@ -60,6 +61,10 @@ def tender_split(s: Session, tenant_id: str, sales: list[Sale]) -> dict[str, dic
         for p in s.scalars(select(Payment).where(Payment.tenant_id == tenant_id, Payment.sale_id.in_(ids),
                                                  Payment.status.in_(("captured", "pending")))):
             tenders.setdefault(p.sale_id, []).append(p)
+    inv_ids = [p.invoice_id for ps in tenders.values() for p in ps if p.invoice_id]
+    invs = ({i.id: i for i in s.scalars(select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id,
+                                                                     CustomerInvoice.id.in_(inv_ids)))}
+            if inv_ids else {})
     amount, count = _empty_methods(), _empty_methods()
     pending_transfer = 0
     for sale in sales:
@@ -69,7 +74,9 @@ def tender_split(s: Session, tenant_id: str, sales: list[Sale]) -> dict[str, dic
             for p in ps:
                 amount[p.method] += p.amount_cents + (p.rounding_cents if p.method == "cash" else 0)
                 if p.method == "transfer" and p.status == "pending":
-                    pending_transfer += p.amount_cents
+                    # #48: what is still owed — a credited part will never arrive
+                    pending_transfer += payments.invoice_open(invs[p.invoice_id]) if p.invoice_id in invs \
+                        else p.amount_cents
                 seen.add(p.method)
             for m in seen:
                 count[m] += 1

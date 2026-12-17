@@ -103,6 +103,12 @@ class InsufficientDrawerCash(Conflict):
     code = "insufficient_drawer_cash"
 
 
+class InvoiceAlreadyPaid(Conflict):
+    """#48: a transfer sale is refunded by crediting its invoice; what the customer already
+    paid cannot be credited (money back to the customer's bank account is a later slice)."""
+    code = "invoice_already_paid"
+
+
 ROLES = ("cashier", "manager", "owner")
 REFUND_ROLES = ("manager", "owner")
 
@@ -986,6 +992,27 @@ def refund_plan(s: Session, tenant_id: str, sale: Sale, lines: list[RefundLineRe
     return plan
 
 
+def _credit_invoice(s: Session, tenant_id: str, sale: Sale, cents: int) -> None:
+    """Credit ``cents`` of the transfer sale's invoice (row-locked; a concurrent bank import of the
+    same invoice waits). Only what is still open can be credited: a paid part is money the customer
+    must get back, which is not done here."""
+    from . import payments
+    from .models import CustomerInvoice
+
+    invs = list(s.scalars(select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id,
+                                                        CustomerInvoice.sale_id == sale.id)
+                          .with_for_update().execution_options(populate_existing=True)))
+    if len(invs) != 1:
+        raise LedgerMismatch(f"transfer sale {sale.id} has {len(invs)} invoices")
+    inv = invs[0]
+    if cents > payments.invoice_open(inv):
+        raise InvoiceAlreadyPaid(
+            f"invoice {inv.invoice_no}: {payments.invoice_open(inv)} cents still open, refund needs {cents}; "
+            "a paid invoice is refunded to the customer's bank account (later slice)")
+    inv.credited_cents += cents
+    inv.status = payments.invoice_status(inv)
+
+
 def create_cash_refund(s: Session, **kw) -> tuple[Refund, bool]:
     """All-or-nothing wrapper: any domain error rolls back every counter
     already moved in this transaction (e.g. line 1 claimed, line 2 invalid)."""
@@ -1037,11 +1064,11 @@ def _create_cash_refund(
         return _refund_replay_or_conflict(existing, req_hash)
 
     sale = get_sale(s, tenant_id, sale_id)  # 404 across tenants
-    if method not in ("cash", "card"):
-        raise InvalidRefund("refund method must be cash or card")
+    if method not in ("cash", "card", "transfer"):
+        raise InvalidRefund("refund method must be cash, card or transfer")
     if sale.payment_method != method:
-        raise InvalidRefund("only cash sales can be refunded in cash and card sales to the card; "
-                            "mixed and transfer refunds are a later slice")
+        raise InvalidRefund("only cash sales can be refunded in cash, card sales to the card and transfer "
+                            "sales by crediting their invoice; mixed refunds are a later slice")
     # Serialize refunds of ONE sale: on PostgreSQL concurrent refunds would
     # otherwise lose the compare-and-swap below (false "over_refund") or
     # deadlock on line rows taken in different orders. Everything read after
@@ -1115,7 +1142,9 @@ def _create_cash_refund(
         raise LedgerMismatch(f"no refund state for sale {sale.id}")
     gross_before, cash_before = state.refunded_gross_cents, state.refunded_cash_cents
     cash_after = (round_cash(gross_before + total, settings.cash_rounding_step_cents) if method == "cash"
-                  else cash_before)          # card: the exact amount goes back to the card, no cash
+                  else cash_before)          # card / transfer: no cash leaves the drawer
+    if method == "transfer":                 # #48: a credit note on the sale's unpaid invoice
+        _credit_invoice(s, tenant_id, sale, total)
     cash_paid = cash_after - cash_before
     if cash_paid < 0:
         raise LedgerMismatch("negative cumulative cash refund")
@@ -1423,6 +1452,8 @@ def render_refund_receipt_text(refund: Refund, tenant_name: str, settings: Setti
         out.append(row("Ümardus", refund.cash_rounding_cents))
     if refund.payment_method == "card":      # #48: money back to the card, never cash
         out.append(row("Kaardile tagasi", refund.total_cents))
+    elif refund.payment_method == "transfer":   # #48: credit note, the invoice is reduced, no money moves
+        out.append(row("Arvelt maha (kreedit)", refund.total_cents))
     else:
         out.append(row("Sularahas välja", refund.cash_paid_cents))
     out.append("-" * width)

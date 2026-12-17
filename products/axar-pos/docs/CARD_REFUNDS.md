@@ -8,8 +8,8 @@ processing, no real money. A real provider adapter plugs in behind the same cont
 
 Before: a card sale could not be refunded at all (`services.py`: "only cash sales can be
 refunded"). Now a sale paid **only by card** (one captured card payment) is refunded to that
-card. Mixed (cash + card), transfer and several-card-payment sales stay refused with a clear
-`422 invalid_refund` (a later slice).
+card. Mixed (cash + card) and several-card-payment sales stay refused with a clear
+`422 invalid_refund` (a later slice); transfer sales are credited on their invoice (`INVOICE_CREDIT.md`).
 
 ## Flow (`axar_pos/card_refunds.py`)
 

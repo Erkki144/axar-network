@@ -103,9 +103,10 @@ async function api(path, { method = 'GET', body, headers = {}, noLock = false } 
 // offline_limit_exceeded / clock_moved_back (423): the till's offline guard runs
 // AFTER the key lookup, so a same-key retry of a recorded sale would replay it;
 // a 423 therefore proves "nothing recorded with this key".
+// invoice_already_paid (409, #48): the refund looks its key up first; the invoice check comes after.
 const DEFINITIVE_CODES = new Set(['no_open_drawer', 'insufficient_tender', 'insufficient_drawer_cash',
   'over_refund', 'invalid_refund', 'not_found', 'order_changed', 'approval_invalid',
-  'offline_limit_exceeded', 'clock_moved_back', 'sold_out']);
+  'offline_limit_exceeded', 'clock_moved_back', 'sold_out', 'invoice_already_paid']);
 const isDefinitive = (e) => e instanceof ApiError && (e.status === 422 || (DEFINITIVE_CODES.has(e.code) && [403, 404, 409, 422, 423].includes(e.status)));
 const isUncertain = (e) => !isDefinitive(e);
 
@@ -1843,16 +1844,19 @@ async function renderManager() {
       again.setAttribute('aria-label', `Näita tšekki ${sale.receipt_no}`);
       again.addEventListener('click', () => openReceiptCopy(sale));
       acts.append(again);
-      if (sale.payment_method === 'cash' || sale.payment_method === 'card') {
-        // #48: a card sale goes back to the card through the terminal, never as cash from the drawer.
+      if (sale.payment_method === 'cash' || sale.payment_method === 'card' || sale.payment_method === 'transfer') {
+        // #48: a card sale goes back to the card through the terminal, never as cash from the drawer;
+        // a transfer sale is refunded by crediting its (unpaid) invoice — no money moves.
         const card = sale.payment_method === 'card';
-        const b = el('button', null, card ? 'Tagasta kaardile…' : 'Tagasta…'); b.type = 'button';
-        b.setAttribute('aria-label', `${card ? 'Tagasta kaardile' : 'Tagasta'} tšekk ${sale.receipt_no}`);
+        const transfer = sale.payment_method === 'transfer';
+        const label = card ? 'Tagasta kaardile' : transfer ? 'Krediteeri arve' : 'Tagasta';
+        const b = el('button', null, `${label}…`); b.type = 'button';
+        b.setAttribute('aria-label', `${label} tšekk ${sale.receipt_no}`);
         b.addEventListener('click', () => openRefundDialog(sale.id));
         acts.append(b);
       } else {
         // Said BEFORE a manager types a PIN: mixed / transfer refunds are a later slice.
-        acts.append(el('small', 'muted refund-later', 'Tagastus pole veel võimalik (segamakse/ülekanne)'));
+        acts.append(el('small', 'muted refund-later', 'Tagastus pole veel võimalik (segamakse)'));
       }
       tr.append(el('td', null, `#${sale.receipt_no}`), el('td', null, time), el('td', null, reg ? reg.name : String(sale.register_id)),
         el('td', null, METHOD_ET[sale.payment_method] || sale.payment_method), el('td', 'num', formatEuro(sale.total_cents)), td);
@@ -2828,7 +2832,9 @@ function renderRefund(c) {
   const title = el('h2', null, `Tagastus · tšekk #${r.sale.receipt_no}`); title.id = 'dialog-title';
   const kind = r.sale.payment_method === 'card'
     ? 'Raha läheb tagasi samale kaardile (simuleeritud terminal); kassast sularaha ei anta.'
-    : 'Simuleeritud sularaha tagastus.';
+    : r.sale.payment_method === 'transfer'
+      ? 'Kreeditarve: raha ei liigu, kliendi arve summa väheneb. Juba makstud arvet nii krediteerida ei saa.'
+      : 'Simuleeritud sularaha tagastus.';
   const how = el('p', 'muted', `${kind} ${AUTH.mode === 'server'
     ? 'Tagastuse kinnitab teine juht oma PIN-iga.'
     : 'Juhi roll on DEMO (päis), mitte päris autentimine.'}`);
@@ -2926,7 +2932,12 @@ async function submitRefund() {
     await showRefundResult(out.data);
     return;
   } else if (isUncertain(out.err)) { r.state = 'unconfirmed'; r.error = out.err.message; } // journal stays
-  else { r.state = 'error'; r.error = out.err.message; r.key = null; r.bodySig = null; r.approvalId = null; }
+  else {
+    r.state = 'error'; r.key = null; r.bodySig = null; r.approvalId = null;
+    r.error = out.err instanceof ApiError && out.err.code === 'invoice_already_paid'
+      ? 'Arve on juba (osaliselt) tasutud – makstud osa krediteerida ei saa. Raha tagasimakse kliendi pangakontole on hilisem samm.'
+      : out.err.message;
+  }
   renderRefund($('modal-content'));
 }
 
@@ -2934,7 +2945,9 @@ async function showRefundResult(data) {
   const c = $('modal-content'); c.replaceChildren();
   const title = el('h2', null, 'Tagastus kinnitatud'); title.id = 'dialog-title';
   const amount = el('div', 'amount', data.payment_method === 'card'
-    ? `Kaardile tagasi ${formatEuro(data.total_cents)}` : `Välja ${formatEuro(data.cash_paid_cents)}`); amount.id = 'refund-paid';
+    ? `Kaardile tagasi ${formatEuro(data.total_cents)}`
+    : data.payment_method === 'transfer' ? `Arvelt maha ${formatEuro(data.total_cents)}`
+      : `Välja ${formatEuro(data.cash_paid_cents)}`); amount.id = 'refund-paid';
   const receipt = el('pre', 'receipt', 'Laadin tagastuse tšekki…'); receipt.id = 'refund-receipt';
   const done = el('button', 'primary-btn', 'Valmis'); done.type = 'button';
   done.addEventListener('click', () => { S.refund = null; closeModal(); if (S.mode === 'manager') renderManager(); });
