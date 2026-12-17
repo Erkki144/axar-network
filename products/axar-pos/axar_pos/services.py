@@ -1034,6 +1034,74 @@ def _credit_invoice(s: Session, tenant_id: str, sale: Sale, cents: int) -> None:
     inv.status = payments.invoice_status(inv)
 
 
+# #48 owner rule: the cashier requests, a manager approves above a configurable limit.
+FREE_REFUND_ROLE = "cashier_limit"      # approver_role of a refund made within the limit
+FREE_REFUND_METHODS = ("cash", "transfer")   # a card refund always needs a manager
+
+
+FREE_REFUND_WINDOW = timedelta(hours=24)
+
+
+def refund_free_limits(s: Session, tenant_id: str) -> tuple[int, int]:
+    """(per sale, per staff member in any rolling 24 h). Manager-less refunds need both > 0."""
+    from .models import PosSettings
+
+    row = s.get(PosSettings, tenant_id)
+    if row is None:
+        return 0, 0
+    return row.refund_free_cents or 0, row.refund_free_staff_cents_24h or 0
+
+
+def refund_free_cents(s: Session, tenant_id: str) -> int:
+    """The per-sale limit if manager-less refunds are on at all (both limits set), else 0."""
+    per_sale, per_staff = refund_free_limits(s, tenant_id)
+    return per_sale if per_sale > 0 and per_staff > 0 else 0
+
+
+def free_refunded_cents(s: Session, tenant_id: str, sale_id: str) -> int:
+    """What was already refunded on this sale without a manager (committed rows)."""
+    return s.scalar(select(func.coalesce(func.sum(Refund.total_cents), 0)).where(
+        Refund.tenant_id == tenant_id, Refund.original_sale_id == sale_id,
+        Refund.approver_role == FREE_REFUND_ROLE)) or 0
+
+
+def free_refunded_by_staff(s: Session, tenant_id: str, staff_id: str, now: datetime) -> int:
+    """What this staff member refunded without a manager in the last 24 h (any sale, till, shift)."""
+    return s.scalar(select(func.coalesce(func.sum(Refund.total_cents), 0)).where(
+        Refund.tenant_id == tenant_id, Refund.approved_by == staff_id,
+        Refund.approver_role == FREE_REFUND_ROLE, Refund.created_at > now - FREE_REFUND_WINDOW)) or 0
+
+
+def free_refund_left(s: Session, tenant_id: str, sale_id: str, staff_id: str | None, now: datetime) -> int:
+    """What this person may still refund alone on this sale right now (for the till's PIN prompt)."""
+    per_sale, per_staff = refund_free_limits(s, tenant_id)
+    if per_sale <= 0 or per_staff <= 0 or not staff_id:
+        return 0
+    return max(0, min(per_sale - free_refunded_cents(s, tenant_id, sale_id),
+                      per_staff - free_refunded_by_staff(s, tenant_id, staff_id, now)))
+
+
+def check_free_refund(s: Session, refund: Refund) -> None:
+    """Inside the refund's transaction, both limits hold with this refund included:
+    - per sale: two refunds of one sale cannot commit concurrently (the per-sale refund
+      state is a compare-and-swap);
+    - per staff member in any rolling 24 h: the staff row is locked (FOR UPDATE), so two
+      tills of the same person are serialised here and the second one sees the first.
+    A new shift does not reset either sum."""
+    from .models import Staff
+
+    per_sale, per_staff = refund_free_limits(s, refund.tenant_id)
+    if refund.payment_method not in FREE_REFUND_METHODS or per_sale <= 0 or per_staff <= 0:
+        raise ApprovalRequired("this refund needs a manager's approval")
+    s.execute(select(Staff.id).where(Staff.id == refund.approved_by, Staff.tenant_id == refund.tenant_id)
+              .with_for_update())
+    s.flush()
+    if free_refunded_cents(s, refund.tenant_id, refund.original_sale_id) > per_sale:    # includes this one
+        raise ApprovalRequired(f"refunds above {per_sale} cents per sale need a manager's approval")
+    if free_refunded_by_staff(s, refund.tenant_id, refund.approved_by, refund.created_at) > per_staff:
+        raise ApprovalRequired(f"more than {per_staff} cents in 24 h without a manager needs an approval")
+
+
 def create_cash_refund(s: Session, **kw) -> tuple[Refund, bool]:
     """All-or-nothing wrapper: any domain error rolls back every counter
     already moved in this transaction (e.g. line 1 claimed, line 2 invalid)."""
@@ -1076,7 +1144,7 @@ def _create_cash_refund(
     approved the refund: same lines, VAT and counters, but no cash leaves the
     drawer (the refund is still booked on this register's open drawer session).
     """
-    if role not in REFUND_ROLES:
+    if role not in REFUND_ROLES and not (role == FREE_REFUND_ROLE and method in FREE_REFUND_METHODS):
         raise Forbidden("refunds require the manager or owner role")
 
     req_hash = _refund_request_hash(sale_id, register_id, lines, reason)
@@ -1458,7 +1526,8 @@ def render_refund_receipt_text(refund: Refund, tenant_name: str, settings: Setti
         f"Algne tšekk nr {refund.original_sale.receipt_no}",
         f"{refund.register.location.name} · {refund.register.name}"[:width],
         f"Aeg {local:%d.%m.%Y %H:%M}",
-        f"Kinnitas {refund.approved_by} ({refund.approver_role})"[:width],
+        ("Kinnitus: kassapiir, ilma juhita" if refund.approver_role == FREE_REFUND_ROLE
+         else f"Kinnitas {refund.approved_by} ({refund.approver_role})")[:width],
         f"Põhjus: {refund.reason}"[:width],
         "-" * width,
     ]

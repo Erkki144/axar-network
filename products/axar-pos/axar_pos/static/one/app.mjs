@@ -105,9 +105,11 @@ async function api(path, { method = 'GET', body, headers = {}, noLock = false } 
 // AFTER the key lookup, so a same-key retry of a recorded sale would replay it;
 // a 423 therefore proves "nothing recorded with this key".
 // invoice_already_paid (409, #48): the refund looks its key up first; the invoice check comes after.
+// approval_required (403, #48 refund limit): same — the key is looked up first and the limit is
+// checked inside the refund's transaction, which is rolled back.
 const DEFINITIVE_CODES = new Set(['no_open_drawer', 'insufficient_tender', 'insufficient_drawer_cash',
   'over_refund', 'invalid_refund', 'not_found', 'order_changed', 'approval_invalid',
-  'offline_limit_exceeded', 'clock_moved_back', 'sold_out', 'invoice_already_paid']);
+  'offline_limit_exceeded', 'clock_moved_back', 'sold_out', 'invoice_already_paid', 'approval_required']);
 const isDefinitive = (e) => e instanceof ApiError && (e.status === 422 || (DEFINITIVE_CODES.has(e.code) && [403, 404, 409, 422, 423].includes(e.status)));
 const isUncertain = (e) => !isDefinitive(e);
 
@@ -2856,7 +2858,7 @@ async function openRefundDialog(saleId) {
   let sale;
   try { ({ data: sale } = await api(`/api/v1/sales/${saleId}`)); } catch (e) { announce(e.message); return; }
   S.refund = { saleId, sale, qty: {}, disp: {}, reason: '', key: null, bodySig: null, state: 'input', error: '', result: null,
-    approverId: '', approverPin: '', approvalId: null };
+    approverId: '', approverPin: '', approvalId: null, forceManager: false };
   openModal(renderRefund);
 }
 
@@ -2868,6 +2870,15 @@ const DISPOSITION_OPTIONS = {
 };
 const stockModeOf = (ln) => S.products.find((p) => p.id === ln.product_id)?.stock_mode || 'none';
 
+// #48: what the chosen units are worth (an estimate for the PIN prompt only — the server prices
+// the refund and checks the POS limit itself; a 1-cent rounding difference is caught there).
+function refundPreviewCents(r) {
+  return r.sale.lines.reduce((sum, ln) => sum + Math.round(ln.gross_cents * (r.qty[ln.line_no] || 0) / ln.quantity), 0);
+}
+// A manager's PIN is asked only above the cashier's limit (cash / transfer sales); card refunds always.
+const refundNeedsManager = (r) => AUTH.mode === 'server'
+  && (r.forceManager || refundPreviewCents(r) > (r.sale.refund_free_left_cents || 0));
+
 function renderRefund(c) {
   const r = S.refund;
   c.replaceChildren();
@@ -2877,9 +2888,11 @@ function renderRefund(c) {
     : r.sale.payment_method === 'transfer'
       ? 'Kreeditarve: raha ei liigu, kliendi arve summa väheneb. Juba makstud arvet nii krediteerida ei saa.'
       : 'Simuleeritud sularaha tagastus.';
-  const how = el('p', 'muted', `${kind} ${AUTH.mode === 'server'
-    ? 'Tagastuse kinnitab teine juht oma PIN-iga.'
-    : 'Juhi roll on DEMO (päis), mitte päris autentimine.'}`);
+  const free = r.sale.refund_free_left_cents || 0;
+  const how = el('p', 'muted', `${kind} ${AUTH.mode !== 'server'
+    ? 'Juhi roll on DEMO (päis), mitte päris autentimine.'
+    : free > 0 ? `Selle tšeki pealt saad ise tagastada kuni ${formatEuro(free)}; suurema summa kinnitab juht oma PIN-iga.`
+      : 'Tagastuse kinnitab teine juht oma PIN-iga.'}`);
   how.id = 'refund-how';
   c.append(title, how);
   const locked = r.state === 'sending' || r.state === 'unconfirmed';
@@ -2892,8 +2905,8 @@ function renderRefund(c) {
     const minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.disabled = locked || n <= 0; minus.setAttribute('aria-label', `Vähenda tagastust: ${ln.name}`);
     const plus = el('button', 'qty-btn', '+'); plus.type = 'button'; plus.disabled = locked || n >= remaining; plus.setAttribute('aria-label', `Tagasta veel: ${ln.name}`);
     plus.dataset.line = String(ln.line_no);
-    minus.addEventListener('click', () => { r.qty[ln.line_no] = n - 1; renderRefund(c); });
-    plus.addEventListener('click', () => { r.qty[ln.line_no] = n + 1; renderRefund(c); });
+    minus.addEventListener('click', () => { r.qty[ln.line_no] = n - 1; r.approvalId = null; renderRefund(c); });
+    plus.addEventListener('click', () => { r.qty[ln.line_no] = n + 1; r.approvalId = null; renderRefund(c); });
     ctr.append(minus, el('span', 'qty-count', String(n)), plus);
     row.append(info, ctr);
     c.append(row);
@@ -2916,7 +2929,7 @@ function renderRefund(c) {
   reason.addEventListener('input', () => { r.reason = reason.value; ok.disabled = !valid(); });
   fr.append(label, reason);
   c.append(fr);
-  if (AUTH.mode === 'server' && !locked) c.append(approvalFields(r, () => { ok.disabled = !valid(); }));
+  if (refundNeedsManager(r) && !locked) c.append(approvalFields(r, () => { ok.disabled = !valid(); }));
   if (r.state === 'sending') c.append(stateBox('busy', 'Saadan tagastust serverisse…'));
   if (r.state === 'unconfirmed') c.append(stateBox('unconfirmed', `Tagastuse olek on teadmata (${r.error}). Ära maksa raha uuesti välja – vajuta „Proovi uuesti“.`));
   if (r.state === 'error') c.append(stateBox('error', `Tagastust ei salvestatud: ${r.error}`));
@@ -2925,7 +2938,7 @@ function renderRefund(c) {
     || Boolean(r.disp[ln.line_no]));
   const valid = () => r.state === 'unconfirmed' || (Object.values(r.qty).some((q) => q > 0) && r.reason.trim().length >= 3
     && chosen()
-    && (AUTH.mode !== 'server' || Boolean(r.approvalId) || approverReady(r)));
+    && (!refundNeedsManager(r) || Boolean(r.approvalId) || approverReady(r)));
   ok.disabled = r.state === 'sending' || !valid();
   ok.addEventListener('click', submitRefund);
   c.append(ok);
@@ -2948,7 +2961,8 @@ async function submitRefund() {
   r.state = 'sending'; r.error = '';
   renderRefund($('modal-content'));
   let headers = DEMO_MANAGER;
-  if (AUTH.mode === 'server') {
+  if (AUTH.mode === 'server' && !refundNeedsManager(r)) headers = {};   // within the cashier's limit
+  else if (AUTH.mode === 'server') {
     // Step-up: a DIFFERENT manager approves exactly this refund with their PIN.
     if (!r.approvalId) {
       try {
@@ -2976,9 +2990,15 @@ async function submitRefund() {
   } else if (isUncertain(out.err)) { r.state = 'unconfirmed'; r.error = out.err.message; } // journal stays
   else {
     r.state = 'error'; r.key = null; r.bodySig = null; r.approvalId = null;
-    r.error = out.err instanceof ApiError && out.err.code === 'invoice_already_paid'
+    let code = out.err instanceof ApiError ? out.err.code : '';
+    // Over the limit, or the limit was lowered/removed meanwhile (sent without a PIN → the server
+    // asks for an approval): ask for the manager's PIN now, in the same dialog.
+    if (code === 'approval_invalid' && !headers['X-Approval-Id']) code = 'approval_required';
+    if (code === 'approval_required') r.forceManager = true;
+    r.error = code === 'invoice_already_paid'
       ? 'Arve on juba (osaliselt) tasutud – makstud osa krediteerida ei saa. Raha tagasimakse kliendi pangakontole on hilisem samm.'
-      : out.err.message;
+      : code === 'approval_required' ? 'summa ületab kassapidaja piiri – juht kinnitab tagastuse oma PIN-iga (väljad allpool).'
+        : out.err.message;
   }
   renderRefund($('modal-content'));
 }

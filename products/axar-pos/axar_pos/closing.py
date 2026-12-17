@@ -118,6 +118,9 @@ def _figures(s: Session, tenant_id: str, sales: list[Sale], refunds: list[Refund
         "transfer_pending_cents": split["transfer_pending_cents"],
         "refund_count": len(refunds), "refund_cents": refunded, "refund_by_method": refund_by,
         "refunded_paid_cents": sum(refund_by.values()),
+        # #48: refunds the cashier made alone within the POS limit (no manager PIN)
+        "refund_free_count": sum(1 for x in refunds if x.approver_role == "cashier_limit"),
+        "refund_free_cents": sum(x.total_cents for x in refunds if x.approver_role == "cashier_limit"),
         "net_cents": gross - refunded,
         "vat_breakdown": _vat(sales, refunds),
         "first_receipt": labels[0] if labels else None, "last_receipt": labels[-1] if labels else None,

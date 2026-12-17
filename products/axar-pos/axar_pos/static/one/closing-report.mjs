@@ -39,6 +39,8 @@ export function reportView(r, meta) {
     { key: 'count', cells: ['Müüke', String(r.sale_count)] },
     { key: 'gross', cells: ['Müük kokku (KM-ga)', formatEuro(r.gross_cents)] },
     { key: 'refunds', cells: [`Tagastused (${r.refund_count})`, formatEuro(-r.refund_cents)] },
+    // #48: refunds a cashier made alone within the POS limit — shown so the manager sees them
+    ...(r.refund_free_count ? [{ key: 'refunds-free', cells: [`sh ilma juhita, kassapiiris (${r.refund_free_count})`, formatEuro(-r.refund_free_cents)] }] : []),
     { key: 'net', cells: ['Neto käive', formatEuro(r.net_cents)] },
     { key: 'vat', cells: ['sh käibemaks', formatEuro(r.vat_cents)] },
   ];

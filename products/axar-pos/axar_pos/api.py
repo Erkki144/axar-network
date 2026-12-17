@@ -248,6 +248,10 @@ class PosSettingsIn(Strict):
     open_price_max_cents: Annotated[int, Field(strict=True, ge=100, le=10_000_000)] | None = None
     # highest line discount (%) a waiter gives alone; above it a different manager approves (0 = always)
     discount_free_pct: Annotated[int, Field(strict=True, ge=0, le=100)] | None = None
+    # #48: refund per sale a cashier makes alone (cash/transfer); 0 = always a manager
+    refund_free_cents: Annotated[int, Field(strict=True, ge=0, le=100_000)] | None = None
+    # ... and per staff member in any rolling 24 h (a new shift does not reset it); 0 = always a manager
+    refund_free_staff_cents_24h: Annotated[int, Field(strict=True, ge=0, le=1_000_000)] | None = None
 
 
 class DismissIn(Strict):
@@ -1204,6 +1208,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for ln_out, ln in zip(out["lines"], sale.lines):
             alloc = state.get(ln.id)
             ln_out["refunded_quantity"] = alloc.refunded_quantity if alloc else 0
+        # #48: the till asks for a manager's PIN only when needed; the server decides anyway.
+        out["refund_free_left_cents"] = (
+            services.free_refund_left(s, who.tenant_id, sale.id, who.staff_id, settings.clock())
+            if sale.payment_method in services.FREE_REFUND_METHODS and not who.demo else 0)
         return out
 
     @app.post("/api/v1/sales/{sale_id}/refunds")
@@ -1230,6 +1238,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         or card_refunds.attempt_by_key(s, who.tenant_id, idempotency_key))
             if existing is not None:   # replay / retry: the approval was consumed by the original
                 role, approved_by = existing.approver_role, existing.approved_by
+            elif (x_approval_id is None and sale_method in services.FREE_REFUND_METHODS
+                  and who.staff_id and services.refund_free_cents(s, who.tenant_id) > 0):
+                # #48: within the POS limit the cashier refunds alone; the sum per sale is
+                # checked in the refund's own transaction (above it: 403 approval_required).
+                role, approved_by = services.FREE_REFUND_ROLE, who.staff_id or who.cashier_id
+
+                def before_commit(sess, refund):
+                    services.check_free_refund(sess, refund)
             else:
                 req_hash = services._refund_request_hash(sale_id, body.register_id, lines, body.reason)
                 a = auth.peek_approval(s, who, x_approval_id, "refund", req_hash, now)
@@ -2522,7 +2538,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"offline_limit_hours": offline.offline_limit_hours(s, who.tenant_id),
                 "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS,
                 "open_price_max_cents": availability.open_price_limit(s, who.tenant_id),
-                "discount_free_pct": orders.discount_free_pct(s, who.tenant_id)}
+                "discount_free_pct": orders.discount_free_pct(s, who.tenant_id),
+                **dict(zip(("refund_free_cents", "refund_free_staff_cents_24h"),
+                           services.refund_free_limits(s, who.tenant_id)))}
 
     @app.put("/api/v1/admin/pos-settings")
     def pos_settings_put(body: PosSettingsIn, who: Who, s: Db):
@@ -2530,10 +2548,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         hours = offline.set_offline_limit(s, tenant_id=who.tenant_id, hours=body.offline_limit_hours,
                                           actor=who.staff_id or who.cashier_id, now=settings.clock(),
                                           open_price_max_cents=body.open_price_max_cents,
-                                          discount_free_pct=body.discount_free_pct)
+                                          discount_free_pct=body.discount_free_pct,
+                                          refund_free_cents=body.refund_free_cents,
+                                          refund_free_staff_cents_24h=body.refund_free_staff_cents_24h)
         return {"offline_limit_hours": hours, "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS,
                 "open_price_max_cents": availability.open_price_limit(s, who.tenant_id),
-                "discount_free_pct": orders.discount_free_pct(s, who.tenant_id)}
+                "discount_free_pct": orders.discount_free_pct(s, who.tenant_id),
+                **dict(zip(("refund_free_cents", "refund_free_staff_cents_24h"),
+                           services.refund_free_limits(s, who.tenant_id)))}
 
     def inbox_out(r) -> dict:
         return {"id": r.id, "device_id": r.device_id, "seq": r.seq, "entry_id": r.entry_id,

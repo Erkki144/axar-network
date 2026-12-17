@@ -1477,6 +1477,12 @@ class PosSettings(Base):
     open_price_max_cents: Mapped[int] = mapped_column(BigInteger, default=20000, server_default="20000")
     # Highest line discount (%) a waiter/cashier gives alone; above it a different manager approves.
     discount_free_pct: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
+    # #48: a cashier refunds cash/transfer sales alone up to this sum per original sale
+    # (cumulative); above it a manager approves. 0 = every refund needs a manager.
+    refund_free_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    # ... and one staff member at most this much without a manager in any rolling 24 h
+    # (a new shift does not reset it). Both above 0 = manager-less refunds are possible.
+    refund_free_staff_cents_24h: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     updated_at: Mapped[datetime]
     updated_by: Mapped[str] = mapped_column(String(64))
 
