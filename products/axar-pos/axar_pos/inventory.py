@@ -669,9 +669,23 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
                      lines: list[tuple[str, int]], now: datetime) -> int:
     """Called by the ``stock.consume`` consumer inside its transaction.
     ``lines`` = [(sku, quantity)]. Returns the COGS posted (cents)."""
+    from .models import Sale
+
     reg = s.scalar(select(Register).where(Register.id == register_id, Register.tenant_id == tenant_id))
-    wh = s.scalar(select(Warehouse).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == reg.location_id,
-                                          Warehouse.is_default.is_(True))) if reg else None
+    sale = s.scalar(select(Sale).where(Sale.id == sale_id, Sale.tenant_id == tenant_id))
+    if sale is not None and sale.stock_warehouse_id is not None:
+        # #69: the sale fixed its source when it was made; a later „Müük võtab siit“ change
+        # (or a retry after one) does not decide again. It must still be this company's
+        # warehouse at the register's place, otherwise stop instead of moving the wrong stock.
+        wh = s.scalar(select(Warehouse).where(Warehouse.id == sale.stock_warehouse_id,
+                                              Warehouse.tenant_id == tenant_id))
+        if wh is None or reg is None or wh.location_id != reg.location_id:
+            raise InvalidInventory(f"sale {sale_id}: its warehouse {sale.stock_warehouse_id} "
+                                   f"is not at the place of register {register_id}")
+    else:  # sales made before 0033, or when the place had no sales warehouse yet
+        wh = s.scalar(select(Warehouse).where(Warehouse.tenant_id == tenant_id,
+                                              Warehouse.location_id == reg.location_id,
+                                              Warehouse.is_default.is_(True))) if reg else None
     plan: list[tuple[int, int, int]] = []  # (line_no, item_id, qty_micro)
     for line_no, (sku, qty) in enumerate(lines, start=1):
         p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == sku))

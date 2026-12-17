@@ -528,10 +528,11 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
 
     # Same numbering + journal as every other sale (O1a): per-register series,
     # hash-chained journal entry in this transaction.
-    register_receipt_no, receipt_label = journal.next_register_receipt(
-        s, tenant_id, services.get_register(s, tenant_id, register_id))
+    till = services.get_register(s, tenant_id, register_id)
+    register_receipt_no, receipt_label = journal.next_register_receipt(s, tenant_id, till)
     sale = Sale(id=sale_id, tenant_id=tenant_id, receipt_no=receipt_no, register_id=register_id,
                 register_receipt_no=register_receipt_no, receipt_label=receipt_label,
+                stock_warehouse_id=services.sales_warehouse_id(s, tenant_id, till.location_id),  # #69
                 drawer_session_id=drawer.id, cashier_id=actor, idempotency_key=f"bill:{order.id}",
                 request_hash=_hash({"bill": order.id}), correlation_id=str(uuid.uuid4()), created_at=now,
                 business_date=bdate, payment_method=tenders[0] if len(tenders) == 1 else "mixed",
