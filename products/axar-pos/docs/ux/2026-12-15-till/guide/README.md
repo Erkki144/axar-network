@@ -19,6 +19,7 @@ Reeglid:
   juhendi ja fookus läheb tagasi nupule „? Juhend“.
 - **Paneel ei kata kunagi nuppu, millele juhend osutab.** Dialoogi ajal kinnitub paneel kitsa ribana
   dialoogi kohale.
+- Telefonis (≤ 640 px) on päises ainult „?“ (48×48 px, nimi „Juhend…“ ekraanilugejale), sest „? Juhend“ ei mahtunud CI-s „Ava kassa“ kõrvale (paremserv 400 > 390 px, `test_ergonomics`).
 - Kõik juhendi nupud on vähemalt 48×48 px ja tekst vastab WCAG AA kontrastinõudele. `prefers-reduced-motion`
   korral nool ei liigu.
 
