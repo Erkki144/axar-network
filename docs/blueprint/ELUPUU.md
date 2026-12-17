@@ -13,8 +13,9 @@ kaustas [`docs/discovery/`](../discovery/README.md).
 | **D** | CC4000 tootja avalikust juhendist (45 lehte), ümber sõnastatud |
 | **O** | Oletus; vajab kinnitust |
 
-**CC4000 failid on läbi vaatamata.** Omaniku arvuti pole selle keskkonnaga ühendatud. Ekraanipildilt on teada ainult
-kausta nimed ja failide loend. Seega on kõik CC4000 väited tasemel D, tabeleid ja välju ei ole teada. Üheski tabelis
+**CC4000 failid on selle dokumendi koostajal läbi vaatamata.** Omaniku arvuti pole selle keskkonnaga ühendatud. Ekraanipildilt
+on teada ainult kausta nimed ja failide loend. AXAR PRIME teatas 17.12 (#60) omaniku loal tehtud lugemisuuringust: kohalik
+kontoriabi kinnitab tegevuste kataloogi ja varukoopia päis viitab SQL Serverile. Seda pole siin üle kontrollitud. Seega on kõik CC4000 väited tasemel D, tabeleid ja välju ei ole teada. Üheski tabelis
 ei tohi neid esitada failidest tuvastatuna enne punkti 8 täitmist.
 
 ## 1. Mõõdetud kaart
@@ -28,7 +29,11 @@ cd products/axar-pos
 PYTHONPATH=scripts:. python -m pytest -p system_map --system-map ../../docs/blueprint/elupuu.json tests
 ```
 
-Piirid: `share` on osakaal testikutsetest, mitte tootmise statistika. `calls: 0` tähendab, et ükski test toimingut
+`writes` sisaldab ainult kandeid, mille tehing **kinnitati** (commit). Mis käivitati, aga võeti tagasi (töötleja viga, kadunud
+järjekorraõigus, tagasi võetud vahepunkt), on eraldi väljal `rolled_back`. `share` on nende kutsete osa, mis tabelit mis tahes
+viisil puudutasid. Mõõtja enda testid: `products/axar-pos/tests/test_system_map.py`.
+
+Piirid: kaart katab seda, mida testid teevad, mitte kõike võimalikku; osakaal ei ole tootmise statistika. `calls: 0` tähendab, et ükski test toimingut
 edukalt ei teinud. Õigus loetakse koodist; lisapiirangud (oma koht, teine isik, ainult omanik) on käsitleja sees.
 ATLAS (#79) saab kasutada sama faili allikana; kahte kaarti eraldi hooldada ei ole vaja.
 
@@ -102,7 +107,7 @@ Prioriteet: **1** takistab pilooti või võib anda vale raha- või laoseisu · *
 |---|---|---|---|---|---|---|---|---|
 | E1 | Inventuur | hetkeseis, varasem seis või müügi ajal | puudub (K) | laoseis triivib, viga ei paranda keegi | lugemine telefonis, pime loendus, müük loeb edasi, vahe kinnitab teine inimene | müük loenduse ajal ei muuda vahet; sulgemine kaks korda = üks liikumine | P1-7 | 1 |
 | E2 | Mahakandmine | eraldi dokument | ainult tagastus ja köögi tühistus (K) | katkine kaup jääb lattu | põhjus ja kogus, foto valikuline, üle piiri kinnitus | kulu = kogus × keskmine; kordus ei kanna kaks korda | P1-7 | 1 |
-| E3 | Millisest laost müük kulub | müügipunkt + toode või rühm | alati koha vaikeladu (K) | baari lao seis vale | reegel kohale ja rühmale, algusajaga; eelvaade enne salvestamist | baarijook baarilaost, roog köögilaost, vana müük ei muutu | P1-7b | 1 |
+| E3 | Millisest laost müük kulub | müügipunkt + toode või rühm | alati koha vaikeladu **töötlemise hetkel** (K) | baari lao seis vale; kui vaikeladu vahetatakse enne võrguta müügi saabumist, kulub kaup valest laost (tõendamata, #69) | reegel kohale ja rühmale, algusajaga; eelvaade enne salvestamist | baarijook baarilaost, roog köögilaost, vana müük ei muutu; laovahetus enne sünkroonimist jätab müügihetke lao | P1-7b | 1 |
 | E4 | Koht ilma vaikelaota | vaikeladu kohustuslik | müük peatab laojärjekorra (K) | kõigi kohtade ladu jääb seisma | keela olukord: iga koht saab lao, viimast ei saa ära võtta | müük sellises kohas ei peata teist kohta | P1-10 | 1 |
 | E5 | Raamatupidamine | liidesed olemas | järjekord ilma saatjata (T: R8) | päev jääb programmi sisse | fail raamatupidajale kinnitusega, hiljem liides | kordussaatmine ei tekita kahte kannet | P1-3 | 1 |
 | E6 | Varukoopia | asukoht ja intervall seadetes | käsurealt, ainult PostgreSQL (K) | ühe arvuti kassa andmed kaovad | automaatne koopia, kontrollitud taastamine, hoiatus kui koopia on vana | taastatud fail läbib kõik kontrollid | P0-4, P2-1 | 1 |
