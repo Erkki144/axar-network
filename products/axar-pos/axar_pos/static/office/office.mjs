@@ -41,8 +41,21 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     if (e instanceof ApiError && e.status === 403) return 'Selleks on vaja omanikku või kõigi asukohtade juhti.';
     return e.message;
   };
+  // UX gate step 4 (#60): every office button whose action talks to the server is locked
+  // until the answer arrives. On a slow server a second tap used to send a second POST
+  // (three taps = three identical product groups, or a false "already exists" error after
+  // the first tap had succeeded). The lock is released on success and on error, so a lost
+  // answer can be retried; the server's own rules (unique codes, four eyes) still decide.
   function button(text, cls, id, onClick) {
-    const b = el('button', cls, text); b.type = 'button'; if (id) b.id = id; b.addEventListener('click', onClick); return b;
+    const b = el('button', cls, text); b.type = 'button'; if (id) b.id = id;
+    b.addEventListener('click', (ev) => {
+      if (b.getAttribute('aria-busy') === 'true') return;
+      const out = onClick(ev);
+      if (!out || typeof out.then !== 'function') return;
+      b.setAttribute('aria-busy', 'true'); b.disabled = true;
+      Promise.resolve(out).catch(() => {}).finally(() => { b.removeAttribute('aria-busy'); b.disabled = false; });
+    });
+    return b;
   }
   function field(label, input) { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; }
   const catalogUi = createCatalogOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,

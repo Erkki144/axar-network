@@ -129,6 +129,10 @@
    "kontor",
    "oigused"
   ],
+  "test_office_double_submit_ui.py": [
+   "kontor",
+   "kook"
+  ],
   "test_office_losses_ui.py": [
    "kontor",
    "ladu",
