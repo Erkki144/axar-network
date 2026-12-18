@@ -680,6 +680,15 @@ class SupplierDocIn(Strict):
     lines: Annotated[list[DocLineIn], Field(min_length=1, max_length=500)]
     freight_cents: Cents = 0
     matches_document_id: Annotated[str | None, Field(max_length=36)] = None
+    review: bool = False   # PRODUCT CORE S2: received line by line, posted only when every line is checked
+
+
+class LineCheckIn(Strict):
+    status: Literal["ok", "short", "damaged", "extra"]
+    received_qty_micro: Annotated[int, Field(strict=True, ge=0, le=10**15)] | None = None
+    received_pack_count: Annotated[int, Field(strict=True, ge=0, le=1_000_000)] | None = None
+    received_net_cents: Cents | None = None
+    note: Annotated[str, Field(max_length=200)] | None = None
 
 
 class ReturnIn(Strict):
@@ -2710,15 +2719,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     Stockkeeper = Annotated[auth.Principal, Depends(need("inventory"))]
 
-    def doc_out(d) -> dict:
-        return {"id": d.id, "supplier_id": d.supplier_id, "doc_type": d.doc_type, "doc_no": d.doc_no,
-                "doc_date": d.doc_date.isoformat(), "warehouse_id": d.warehouse_id, "status": d.status,
-                "freight_cents": d.freight_cents, "matches_document_id": d.matches_document_id,
-                "lines": [{"line_no": ln.line_no, "item_id": ln.item_id, "qty_micro": ln.qty_micro,
-                           "net_cents": ln.net_cents, "vat_rate_bp": ln.vat_rate_bp,
-                           "vat_recoverable": ln.vat_recoverable, "pack_id": ln.pack_id,
-                           "pack_count": ln.pack_count, "supplier_name": ln.supplier_name,
-                           "supplier_code": ln.supplier_code} for ln in d.lines]}
+    def check_out(c) -> dict | None:
+        return None if c is None else {
+            "status": c.status, "received_qty_micro": c.received_qty_micro, "received_net_cents": c.received_net_cents,
+            "note": c.note, "checked_by": c.checked_by, "checked_at": c.checked_at.isoformat()}
+
+    def doc_out(d, checks: dict | None = None) -> dict:
+        """``checks``: line_no -> newest receiving check (S2). A review document lists, per line,
+        the paper figures, the check and the difference (what to claim from the supplier)."""
+        checks = checks or {}
+        lines = []
+        for ln in d.lines:
+            c = checks.get(ln.line_no)
+            out = {"line_no": ln.line_no, "item_id": ln.item_id, "qty_micro": ln.qty_micro,
+                   "net_cents": ln.net_cents, "vat_rate_bp": ln.vat_rate_bp,
+                   "vat_recoverable": ln.vat_recoverable, "pack_id": ln.pack_id,
+                   "pack_count": ln.pack_count, "supplier_name": ln.supplier_name,
+                   "supplier_code": ln.supplier_code}
+            if d.review:
+                out["check"] = check_out(c)
+                out["difference"] = None if c is None or c.status == "ok" else {
+                    "qty_micro": c.received_qty_micro - ln.qty_micro, "net_cents": c.received_net_cents - ln.net_cents}
+            lines.append(out)
+        res = {"id": d.id, "supplier_id": d.supplier_id, "doc_type": d.doc_type, "doc_no": d.doc_no,
+               "doc_date": d.doc_date.isoformat(), "warehouse_id": d.warehouse_id, "status": d.status,
+               "freight_cents": d.freight_cents, "matches_document_id": d.matches_document_id,
+               "review": d.review, "lines": lines}
+        if d.review:
+            res["checked"] = sum(1 for ln in d.lines if ln.line_no in checks)
+        return res
+
+    def doc_with_checks(s: Session, d) -> dict:
+        return doc_out(d, inventory.latest_checks(s, d.tenant_id, [d.id]).get(d.id) if d.review else None)
 
     def changed_by(s: Session, who: auth.Principal, event: str, detail: dict, now: datetime | None = None) -> None:
         """Who did it, in the SAME transaction as the change (AION 17.12): call before the commit."""
@@ -2825,8 +2857,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                      supplier_code=x.supplier_code, remember_name=x.remember_name)
                    for x in body.lines],
             actor=who.staff_id, now=settings.clock(), matches_document_id=body.matches_document_id,
-            on_learned=lambda change: changed_by(s, who, "stock.supplier_name_learned", change))
-        return doc_out(d)
+            on_learned=lambda change: changed_by(s, who, "stock.supplier_name_learned", change), review=body.review)
+        return doc_out(d, {})
+
+    @app.post("/api/v1/inventory/documents/{document_id}/lines/{line_no}/check")
+    def inv_line_check(document_id: str, line_no: int, body: LineCheckIn, who: Stockkeeper, s: Db):
+        """S2: what actually arrived for one line (OK / short / damaged / extra). Append-only."""
+        c, was = inventory.check_line(
+            s, who.tenant_id, document_id, line_no, status=body.status, received_qty_micro=body.received_qty_micro,
+            received_pack_count=body.received_pack_count, received_net_cents=body.received_net_cents,
+            note=body.note, actor=who.staff_id, now=settings.clock())
+        changed_by(s, who, "stock.line_checked", {"document": document_id, "line": line_no, "now": {
+            k: v for k, v in check_out(c).items() if k not in ("checked_by", "checked_at")},
+            "was": None if was is None else {"status": was.status, "received_qty_micro": was.received_qty_micro,
+                                             "received_net_cents": was.received_net_cents}})
+        s.commit()
+        return check_out(c)
 
     @app.post("/api/v1/inventory/receiving/match")
     def inv_receiving_match(body: MatchIn, who: Stockkeeper, s: Db):
@@ -2842,8 +2888,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/inventory/documents/{document_id}/post")
     def inv_post(document_id: str, who: Stockkeeper, s: Db):
-        return doc_out(inventory.post_document(s, who.tenant_id, document_id, actor=who.staff_id,
-                                               now=settings.clock()))
+        return doc_with_checks(s, inventory.post_document(s, who.tenant_id, document_id, actor=who.staff_id,
+                                                          now=settings.clock()))
 
     @app.post("/api/v1/inventory/documents/{document_id}/returns", status_code=201)
     def inv_return(document_id: str, body: ReturnIn, who: Stockkeeper, s: Db, response: Response):
@@ -3067,8 +3113,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/documents")
     def inv_docs(who: Stockkeeper, s: Db, status: Literal["draft", "posted"] | None = None):
         back = inventory.supplier_returns(s, who.tenant_id)
-        return [{**doc_out(d), **inventory.document_total(d), "returns": back.get(d.id, [])}
-                for d in inventory.list_documents(s, who.tenant_id, status)]
+        docs = inventory.list_documents(s, who.tenant_id, status)
+        checks = inventory.latest_checks(s, who.tenant_id, [d.id for d in docs if d.review])
+        return [{**doc_out(d, checks.get(d.id)), **inventory.document_total(d), "returns": back.get(d.id, [])}
+                for d in docs]
 
     @app.get("/api/v1/inventory/documents/{document_id}")
     def inv_doc_get(document_id: str, who: Stockkeeper, s: Db):
@@ -3076,7 +3124,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                                               inventory.SupplierDocument.tenant_id == who.tenant_id))
         if d is None:
             raise services.NotFound("document not found")
-        return {**doc_out(d), **inventory.document_total(d)}
+        return {**doc_with_checks(s, d), **inventory.document_total(d)}
 
     @app.get("/api/v1/inventory/recipes")
     def inv_recipe_get(who: Stockkeeper, s: Db, product_id: int | None = None, output_item_id: int | None = None):

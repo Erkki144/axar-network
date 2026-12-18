@@ -43,6 +43,7 @@ from .models import (
     Location,
     Product,
     ProductionBatch,
+    ReceivingCheck,
     Recipe,
     RecipeLine,
     Register,
@@ -374,7 +375,7 @@ def _resolve_line_qty(s: Session, tenant_id: str, supplier_id: int, ln: DocLine)
 def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: str, doc_no: str, doc_date: date,
                     warehouse_id: int, lines: list[DocLine], freight_cents: int, actor: str, now: datetime,
                     matches_document_id: str | None = None,
-                    on_learned: Callable[[dict], None] | None = None) -> SupplierDocument:
+                    on_learned: Callable[[dict], None] | None = None, review: bool = False) -> SupplierDocument:
     """``on_learned`` is called for every supplier name a person confirmed on this document (new or
     re-pointed), BEFORE the single commit, so the caller's audit row joins the same transaction."""
     from . import receiving
@@ -398,6 +399,8 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         if ln.remember_name and not receiving.name_key(ln.supplier_name):
             raise InvalidInventory("to remember a supplier name, the line needs that name")
         qtys.append(qty)
+    if review and matches_document_id is not None:
+        raise InvalidInventory("an invoice for a received delivery note only adjusts prices; check the delivery note")
     if matches_document_id is not None:
         base = s.scalar(select(SupplierDocument).where(SupplierDocument.id == matches_document_id,
                                                        SupplierDocument.tenant_id == tenant_id))
@@ -409,7 +412,7 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     doc = SupplierDocument(id=str(uuid.uuid4()), tenant_id=tenant_id, supplier_id=supplier_id, doc_type=doc_type,
                            doc_no=doc_no.strip(), doc_date=doc_date, warehouse_id=warehouse_id, status="draft",
                            freight_cents=freight_cents, created_by=actor, created_at=now,
-                           matches_document_id=matches_document_id)
+                           matches_document_id=matches_document_id, review=review)
     doc.lines = [SupplierDocumentLine(tenant_id=tenant_id, line_no=i, item_id=ln.item_id, qty_micro=qty,
                                       net_cents=ln.net_cents, vat_rate_bp=ln.vat_rate_bp,
                                       vat_recoverable=ln.vat_recoverable, pack_id=ln.pack_id,
@@ -441,20 +444,124 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     return doc
 
 
-def _line_costs(doc: SupplierDocument) -> list[int]:
-    """Stock cost per line: net (+ non-recoverable VAT) + freight allocated by
-    net value with the largest-remainder method (sums exactly)."""
-    base = []
+@dataclass
+class Received:
+    """A document line as it counts for stock: the paper line, or - on a document received line by
+    line (``review``) - its newest check."""
+    line_no: int
+    item_id: int
+    qty_micro: int
+    net_cents: int
+    vat_rate_bp: int
+    vat_recoverable: bool
+
+
+CHECK_STATUSES = ("ok", "short", "damaged", "extra")
+
+
+def latest_checks(s: Session, tenant_id: str, document_ids) -> dict[str, dict[int, ReceivingCheck]]:
+    out: dict[str, dict[int, ReceivingCheck]] = {}
+    ids = list(document_ids)
+    if not ids:
+        return out
+    for c in s.scalars(select(ReceivingCheck).where(ReceivingCheck.tenant_id == tenant_id,
+                                                    ReceivingCheck.document_id.in_(ids))
+                       .order_by(ReceivingCheck.id)):
+        out.setdefault(c.document_id, {})[c.line_no] = c       # the newest wins
+    return out
+
+
+def received_lines(s: Session, doc: SupplierDocument) -> list[Received]:
+    checks = latest_checks(s, doc.tenant_id, [doc.id]).get(doc.id, {}) if doc.review else {}
+    out = []
     for ln in doc.lines:
+        c = checks.get(ln.line_no)
+        qty, net = (c.received_qty_micro, c.received_net_cents) if c is not None else (ln.qty_micro, ln.net_cents)
+        out.append(Received(ln.line_no, ln.item_id, qty, net, ln.vat_rate_bp, ln.vat_recoverable))
+    return out
+
+
+def check_line(s: Session, tenant_id: str, document_id: str, line_no: int, *, status: str,
+               received_qty_micro: int | None, received_pack_count: int | None, received_net_cents: int | None,
+               note: str | None, actor: str, now: datetime) -> tuple[ReceivingCheck, ReceivingCheck | None]:
+    """Record what actually arrived for one line of a draft document received line by line.
+
+    - ok: exactly the paper line (quantity and value are taken from it; nothing else may be sent);
+    - short / damaged: less than the paper (0 allowed), damaged needs a note;
+    - extra: more than the paper.
+    Without an explicit value the received value is the paper value at the paper unit price,
+    ``half_up(net x received / paper qty)`` - one deterministic rule, shown back to the person.
+    Returns (new check, previous check or None)."""
+    doc = s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id,
+                                                  SupplierDocument.tenant_id == tenant_id))
+    if doc is None:
+        raise NotFound("document not found")
+    if not doc.review:
+        raise InvalidInventory("this document is not received line by line")
+    if doc.status != "draft":
+        raise InvalidInventory("a posted document cannot be checked again")
+    ln = next((x for x in doc.lines if x.line_no == line_no), None)
+    if ln is None:
+        raise NotFound("line not found")
+    if status not in CHECK_STATUSES:
+        raise InvalidInventory("unknown check status")
+    note = (note or "").strip() or None
+    if note is not None and len(note) > 200:
+        raise InvalidInventory("a note is at most 200 characters")
+    if received_pack_count is not None:
+        if received_qty_micro is not None:
+            raise InvalidInventory("give the received quantity or the received packs, not both")
+        if ln.pack_id is None:
+            raise InvalidInventory("this line was not bought in packs")
+        if received_pack_count < 0:
+            raise InvalidInventory("a pack count cannot be negative")
+        size = s.scalar(select(ItemPack.qty_micro).where(ItemPack.id == ln.pack_id))
+        received_qty_micro = size * received_pack_count
+    if status == "ok":
+        if received_qty_micro not in (None, ln.qty_micro) or received_net_cents not in (None, ln.net_cents):
+            raise InvalidInventory("an OK line is exactly the paper line; use short, damaged or extra")
+        qty, net = ln.qty_micro, ln.net_cents
+    else:
+        if received_qty_micro is None:
+            raise InvalidInventory("say how much actually arrived")
+        qty = received_qty_micro
+        if qty < 0 or qty > MAX_LINE_QTY_MICRO:
+            raise InvalidInventory("invalid received quantity")
+        if status in ("short", "damaged") and qty >= ln.qty_micro:
+            raise InvalidInventory("short or damaged means less than the paper says")
+        if status == "extra" and qty <= ln.qty_micro:
+            raise InvalidInventory("extra means more than the paper says")
+        if status == "damaged" and note is None:
+            raise InvalidInventory("write what is damaged")
+        net = muldiv(ln.net_cents, qty, ln.qty_micro) if received_net_cents is None else received_net_cents
+        if net < 0:
+            raise InvalidInventory("a value cannot be negative")
+        if qty == 0 and net != 0:
+            raise InvalidInventory("nothing arrived, so nothing can be booked to stock")
+    was = latest_checks(s, tenant_id, [document_id]).get(document_id, {}).get(line_no)
+    c = ReceivingCheck(tenant_id=tenant_id, document_id=document_id, line_no=line_no, status=status,
+                       received_qty_micro=qty, received_net_cents=net, note=note, checked_by=actor, checked_at=now)
+    s.add(c)
+    s.flush()  # the caller commits, together with its audit row
+    return c, was
+
+
+def _line_costs(doc: SupplierDocument, lines=None) -> list[int]:
+    """Stock cost per line: net (+ non-recoverable VAT) + freight allocated by
+    net value with the largest-remainder method (sums exactly). ``lines`` = what counts for
+    stock (``received_lines``); default the paper lines."""
+    lines = doc.lines if lines is None else lines
+    base = []
+    for ln in lines:
         cost = ln.net_cents
         if not ln.vat_recoverable:
             cost += muldiv(ln.net_cents, ln.vat_rate_bp, 10000)
         base.append(cost)
-    total = sum(ln.net_cents for ln in doc.lines)
+    total = sum(ln.net_cents for ln in lines)
     if not doc.freight_cents or total == 0:
         return base
-    shares = [doc.freight_cents * ln.net_cents // total for ln in doc.lines]
-    rema = sorted(range(len(shares)), key=lambda i: -(doc.freight_cents * doc.lines[i].net_cents % total))
+    shares = [doc.freight_cents * ln.net_cents // total for ln in lines]
+    rema = sorted(range(len(shares)), key=lambda i: -(doc.freight_cents * lines[i].net_cents % total))
     for i in rema[: doc.freight_cents - sum(shares)]:
         shares[i] += 1
     return [b + f for b, f in zip(base, shares)]
@@ -473,13 +580,24 @@ def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, n
         s.rollback()
         raise AlreadyPosted("this document is already posted")
     bdate = doc.doc_date
-    costs = _line_costs(doc)
+    lines = received_lines(s, doc)
+    if doc.review:
+        checked = latest_checks(s, tenant_id, [doc.id]).get(doc.id, {})
+        if len(checked) != len(doc.lines):
+            s.rollback()
+            raise InvalidInventory(f"check every line first ({len(checked)} of {len(doc.lines)} checked)")
+        if doc.freight_cents and not any(ln.net_cents for ln in lines):
+            s.rollback()
+            raise InvalidInventory("freight cannot be booked when nothing arrived")
+    costs = _line_costs(doc, lines)
     # Invoice-based flow (owner decision): an invoice WITHOUT a delivery note is
     # the receipt itself. A delivery note is optional; when an invoice matches
     # a posted delivery note, only the price difference is posted.
     if doc.doc_type == "delivery_note" or doc.matches_document_id is None:
-        bals = _lock_balances(s, tenant_id, [(ln.item_id, doc.warehouse_id) for ln in doc.lines])
-        for ln, cost in zip(doc.lines, costs):
+        bals = _lock_balances(s, tenant_id, [(ln.item_id, doc.warehouse_id) for ln in lines])
+        for ln, cost in zip(lines, costs):
+            if ln.qty_micro == 0:  # checked: nothing of this line arrived
+                continue
             _move(s, bals[(ln.item_id, doc.warehouse_id)], kind="receipt", qty=ln.qty_micro, value=cost,
                   ref_type="supplier_document", ref_id=doc.id, ref_line=ln.line_no, bdate=bdate, now=now)
     else:
@@ -499,7 +617,8 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
     if note.status != "posted":
         raise InvalidInventory("post the delivery note first")
     received = {}
-    for ln, cost in zip(note.lines, _line_costs(note)):
+    note_lines = received_lines(s, note)
+    for ln, cost in zip(note_lines, _line_costs(note, note_lines)):
         q, c = received.get(ln.item_id, (0, 0))
         received[ln.item_id] = (q + ln.qty_micro, c + cost)
     invoiced = {}
@@ -554,7 +673,7 @@ def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id:
 
     if (r := same()) is not None:
         return replay(r)
-    received = sum(ln.qty_micro for ln in doc.lines if ln.item_id == item_id)
+    received = sum(ln.qty_micro for ln in received_lines(s, doc) if ln.item_id == item_id)
     returned = s.scalar(select(func.coalesce(func.sum(-StockMovement.qty_micro), 0)).where(
         StockMovement.tenant_id == tenant_id, StockMovement.kind == "supplier_return",
         StockMovement.ref_type == "supplier_document", StockMovement.ref_id == document_id,

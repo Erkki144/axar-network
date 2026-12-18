@@ -34,8 +34,8 @@ Tahud (mitte puu): tooteliik/sort, töötlemisvorm, säilitus, allergeenid – k
 | Viil | Sisu | Staatus |
 |---|---|---|
 | P1 | pakendid, ribakood, tarnija kood, pakendirida → põhiühik | programmeeritud, testitud (#196) |
-| **S1** | tarnija nimetus/kood dokumendireal, deterministlik sobitamine (teada / konflikt / soovitus / tundmatu), õppimine ainult kinnitusega | **programmeeritud, testitud (see haru)** |
-| S2 | vastuvõtu ülevaateaken: originaal kõrval, linnuke, puuduv/üleliigne/kahjustatud, mustand | kavandatud |
+| S1 | tarnija nimetus/kood dokumendireal, deterministlik sobitamine (teada / konflikt / soovitus / tundmatu), õppimine ainult kinnitusega | programmeeritud, testitud (#197) |
+| **S2** | vastuvõtu kontroll rida-realt: OK / puudu / kahjustatud / üle, lattu läheb saabunu, pretensioon | **programmeeritud, testitud (see haru)**; originaal kõrval → koos OCR-iga |
 | S3 | ostuhinna ajalugu tarnija + pakendi kaupa, hinnamuutuse mõju retseptidele | kavandatud |
 | S4 | toorainegrupid + retseptipõhine asendatavus | kavandatud, vajab **[OTSUS]** grupeerimise reeglid |
 | S5 | allergeenid/säilitus kaubakaardil (ühtne tootekaart) | kavandatud, toiduohutus → **[OTSUS]** |
@@ -49,6 +49,17 @@ Tahud (mitte puu): tooteliik/sort, töötlemisvorm, säilitus, allergeenid – k
 3. **Soovitus**: sarnasus (järjekorrast sõltumatu) kaupade, pakendite ja kõigi kinnitatud nimetuste vastu; ≥ 0,55; kuni 3. Kogused võrreldakse täpsete murdarvudega (500 g = 0,5 kg; 33 cl = 0,33 l). Erinev kogus/protsent → `relation = differs`, skoor −0,15, selgitus näha.
 4. **Õppimine**: ainult dokumendi salvestamisel real, kus inimene märkis “jäta meelde”; samas tehingus auditikirje `stock.supplier_name_learned` (ka mis oli enne). Ühe nime eri tähendused samal dokumendil → keeld. Ümbersuunamine ei muuda vanu dokumente.
 5. Andmebaas: unikaalne (tarnija, võti); tühi võti keelatud; PG RLS; rakenduse roll võib muuta ainult kaupa/pakendit, mitte võtit, tarnijat ega kinnitajat; kustutada ei saa.
+
+## 4b. Viil S2 – vastuvõtu kontroll (deterministlik)
+
+1. Arve või saateleht salvestatakse märkega **„Kontrolli kaup enne lattu võtmist"** (`review`). Ilma märketa töötab kõik nagu varem.
+2. Iga rida saab kontrolli: **OK** (täpselt paber), **puudu** / **kahjustatud** (vähem kui paberil, 0 lubatud; kahjustus vajab märkust), **üle** (rohkem). Pakendireal antakse saabunud pakkide arv.
+3. Väärtus ilma eraldi summata = paberi ühikuhind × saabunud kogus (`half_up`); 0 saabunud ⇒ 0 €.
+4. Kontrollid on **ainult lisatavad** (andmebaasis rakenduse rollil ainult SELECT/INSERT); meelemuutus = uus rida, kehtib uusim, mõlemad auditis (`stock.line_checked`, ka mis oli enne).
+5. Kinnitamine on lubatud alles siis, kui **iga rida on kontrollitud**; lattu läheb saabunu (0-rida ei tekita liikumist), transport jaotub saabunu järgi; kui midagi ei saabunud, transporti ei broneerita.
+6. Paberi read jäävad muutmata. Vahe (saabunu − paber) on rea `difference` ja kontori arvete loendis **pretensiooni** rida.
+7. Tagastus tarnijale on piiratud saabunuga; hilisem arve saatelehele arvutab hinnavahe saabunu pealt; arve, mis viitab saatelehele, ei saa ise kontrollitav olla (kontrollitakse saatelehte).
+8. Mutatsioonid `tools/mutate_checks.py`: 19/19 tapetud.
 
 ## 5. Mõõtmised (sünteetilised andmed, `tools/bench_receiving.py`, SQLite, 1 protsess)
 
