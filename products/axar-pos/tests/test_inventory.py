@@ -398,3 +398,38 @@ def test_open_price_variances_are_tenant_scoped_and_append_only(a, b, inv, app):
         v.amount_cents = 0
         with pytest.raises(AppendOnlyViolation):
             s.flush()
+
+
+def test_late_invoice_after_the_goods_were_sold_to_zero_is_cogs_not_the_next_deliverys_value(a, inv):
+    """AION review 18.12 (#198): delivery A 10 kg / 10 €, all 10 kg sold, then an independent delivery B
+    10 kg / 10 €, then A's invoice says 20 €. A's units were gone before B arrived, so A's +10 € is COGS;
+    B's 10 kg keep their own 10 €. Independent oracle: stock 10 kg / 10 €, COGS 10 + 10 = 20 €, no variance."""
+    note = deliver(inv, doc_no="SL-A", qty=10 * KG, net=1000)
+    recipe(inv)
+    a.open_drawer()
+    a.sell([("SUPP", 50)], 50 * GROSS_10_NET)                               # 50 x 0.2 kg = 10 kg
+    run_worker(inv)
+    deliver(inv, doc_no="SL-B", qty=10 * KG, net=1000)
+    deliver(inv, doc_no="ARVE-A", qty=10 * KG, net=2000, doc_type="invoice", matches=note)
+    st = stock_of(inv, inv["potato"])
+    assert (st["qty_micro"], st["value_cents"]) == (10 * KG, 1000)
+    r = recon(inv)
+    assert (r["stock_value_cents"], r["cogs_cents"], r["price_variance_open_cents"]) == (1000, 2000, 0)
+    assert inv["m"].get("/api/v1/inventory/price-variances").json() == []
+
+
+def test_cheaper_late_invoice_after_a_partial_sale_and_a_top_up(a, inv):
+    """AION review 18.12: negative difference, partial sale, later top-up. A 10 kg / 10 €, 4 kg sold, B 10 kg /
+    10 € arrives, A's invoice says 5 €. Oracle: of A's -5 €, 6/10 (-3 €) stays on the 6 kg of A on hand and
+    4/10 (-2 €) is COGS. Stock 16 kg / 6 + 10 - 3 = 13 €, COGS 4 - 2 = 2 €; difference conserved."""
+    note = deliver(inv, doc_no="SL-A", qty=10 * KG, net=1000)
+    recipe(inv)
+    a.open_drawer()
+    a.sell([("SUPP", 20)], 20 * GROSS_10_NET)                               # 4 kg
+    run_worker(inv)
+    deliver(inv, doc_no="SL-B", qty=10 * KG, net=1000)
+    deliver(inv, doc_no="ARVE-A", qty=10 * KG, net=500, doc_type="invoice", matches=note)
+    st = stock_of(inv, inv["potato"])
+    assert (st["qty_micro"], st["value_cents"]) == (16 * KG, 1300)
+    r = recon(inv)
+    assert (r["stock_value_cents"], r["cogs_cents"], r["price_variance_open_cents"]) == (1300, 200, 0)

@@ -54,8 +54,8 @@ def doc(k, no, qty, net, doc_type="delivery_note", matches=None):
     return r.json()["id"]
 
 
-def move(k, qty=MOVED):
-    r = k["adm"].post("/api/v1/inventory/transfers", {"from_warehouse_id": k["w1"], "to_warehouse_id": k["w2"],
+def move(k, qty=MOVED, src="w1", dst="w2"):
+    r = k["adm"].post("/api/v1/inventory/transfers", {"from_warehouse_id": k[src], "to_warehouse_id": k[dst],
                                                       "lines": [{"item_id": k["pot"], "qty_micro": qty}]},
                       {"Idempotency-Key": str(uuid.uuid4())})
     assert r.status_code == 201, r.text
@@ -173,3 +173,33 @@ def test_open_variances_are_office_only_with_real_identities(k, shop):
     doc(k, "ARVE-1", RECEIVED, 2 * NOTE_NET, "invoice", note)
     assert [v["doc_no"] for v in k["adm"].get("/api/v1/inventory/price-variances").json()] == ["ARVE-1"]
     assert shop["till"].get("/api/v1/inventory/price-variances").status_code == 403
+
+
+def test_goods_moved_away_and_partly_back_carry_the_difference_per_warehouse(k):
+    """PRIME 18.12 (#198 @ d7275d6): 10 kg / 10 € into W1, all 10 kg to W2, 4 kg back to W1, invoice 20 €, no sale.
+    Oracle per warehouse: W1 4 kg / 8 €, W2 6 kg / 12 €. The old code put 4 € on W1 directly (its current 4 kg)
+    and another 2.40 € via the return leg: W1 10.40 €, W2 9.60 € - the 20 € total and 0 COGS hid it."""
+    note = doc(k, "SL-1", RECEIVED, NOTE_NET)
+    move(k, RECEIVED)
+    move(k, 4 * KG, "w2", "w1")
+    assert bal(k, "pot", "w1") == (4 * KG, 400) and bal(k, "pot", "w2") == (6 * KG, 600)
+    inv = doc(k, "ARVE-1", RECEIVED, 2 * NOTE_NET, "invoice", note)
+    assert bal(k, "pot", "w1") == (4 * KG, 800)
+    assert bal(k, "pot", "w2") == (6 * KG, 1200)
+    to_stock, to_cogs, open_var, r = effects(k, inv)
+    assert (to_stock, to_cogs, open_var) == (1000, 0, 0)
+    assert (r["stock_value_cents"], r["cogs_cents"], r["price_variance_open_cents"]) == (2000, 0, 0)
+
+
+def test_a_replacement_delivery_next_to_moved_goods_keeps_its_own_value(k):
+    """PRIME 18.12: the invoiced 10 kg all went to W2, then another delivery of 4 kg / 4 € arrived at W1.
+    The 4 kg at W1 are not the invoiced goods: W1 stays 4 kg / 4 €, W2 gets the whole +10 € (10 kg / 20 €)."""
+    note = doc(k, "SL-1", RECEIVED, NOTE_NET)
+    move(k, RECEIVED)
+    doc(k, "SL-2", 4 * KG, 400)
+    inv = doc(k, "ARVE-1", RECEIVED, 2 * NOTE_NET, "invoice", note)
+    assert bal(k, "pot", "w1") == (4 * KG, 400)
+    assert bal(k, "pot", "w2") == (RECEIVED, 2000)
+    to_stock, to_cogs, open_var, r = effects(k, inv)
+    assert (to_stock, to_cogs, open_var) == (1000, 0, 0)
+    assert r["stock_value_cents"] == 2400

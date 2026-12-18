@@ -422,40 +422,53 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
     """Place ``amount`` (the price difference of ``qty_in`` units that entered (item, wh) through the
     movements ``in_ids``) where those units are now. Appends (kind, origin, item, wh, cents, reason).
 
-    - on hand: the share min(on hand, qty_in)/qty_in stays in this stock (ADR-0011);
-    - the rest follows the outflows after the goods arrived. It is followed only when that is
-      certain: the units were the only stock of the item here (nothing before, nothing added
-      since) so every outflow is theirs, or all outflows went one way. Sales -> COGS, a transfer ->
-      the same rule at the other warehouse, a production batch -> the same rule on its output;
-    - anything else (mixed stock with several destinations, supplier return, unexplained quantity,
-      too deep) is an open variance with the reason."""
+    The movements of (item, wh) from the first inflow on are replayed in order, keeping apart the
+    units of this inflow ("ours") and any other stock ("others"):
+
+    - an outflow while there is no other stock is certainly ours; while none of ours is left it is
+      certainly not ours (review 18.12: A sold to zero before B arrived -> A's difference is COGS,
+      not B's stock value; goods moved away and partly back are counted where they are now, per
+      warehouse, not by the current balance);
+    - an outflow from mixed stock takes the other stock first (ours stays on hand as long as the
+      quantity allows), but is marked uncertain;
+    - the share of ours still on hand stays in this stock (ADR-0011). The rest follows the outflows
+      that took ours: sales -> COGS, a transfer -> the same rule at the other warehouse, a
+      production batch -> the same rule on its output. When an uncertain (mixed) outflow took part,
+      it is followed only if all of ours left one way;
+    - anything else (mixed stock going several ways, supplier return, unexplained quantity, too
+      deep) is an open variance with the reason - never a guess, never COGS by default."""
     if amount == 0:
         return
     if not in_ids or qty_in <= 0:
         out.append(("variance", origin, item_id, wh_id, amount, "no_inflow"))
         return
-    bal = bal_of(item_id, wh_id)
-    still = min(max(bal.qty_micro, 0), qty_in)
-    to_stock = amount if still == qty_in else muldiv(amount, still, qty_in)
-    if to_stock:
-        out.append(("stock", origin, item_id, wh_id, to_stock, ""))
-    rest = amount - to_stock
-    if rest == 0:
-        return
-    if depth >= _TRACE_DEPTH:
-        out.append(("variance", origin, item_id, wh_id, rest, "too_deep"))
-        return
     first = min(in_ids)
+    inflows = set(in_ids)
     here = (StockMovement.tenant_id == tenant_id, StockMovement.item_id == item_id,
             StockMovement.warehouse_id == wh_id)
-    before = s.scalar(select(func.coalesce(func.sum(StockMovement.qty_micro), 0)).where(
-        *here, StockMovement.id < first)) or 0
-    later = list(s.scalars(select(StockMovement).where(*here, StockMovement.id > first,
-                                                      StockMovement.id.not_in(in_ids)).order_by(StockMovement.id)))
-    added = any(m.qty_micro > 0 for m in later)
+    others = int(s.scalar(select(func.coalesce(func.sum(StockMovement.qty_micro), 0)).where(
+        *here, StockMovement.id < first)) or 0)       # PostgreSQL SUM is NUMERIC -> Decimal
+    ours = 0
+    mixed = False
     dest: dict[tuple, int] = {}
-    for m in later:
-        if m.qty_micro >= 0:
+    for m in s.scalars(select(StockMovement).where(*here, StockMovement.id >= first).order_by(StockMovement.id)):
+        q = m.qty_micro
+        if q == 0:
+            continue
+        if m.id in inflows:
+            ours += q
+            continue
+        if q > 0:
+            others += q
+            continue
+        take = -q
+        if others > 0 and ours > 0:
+            mixed = True
+        from_others = min(take, max(others, 0))
+        from_ours = min(take - from_others, ours)
+        others -= take - from_ours                 # beyond ours it is other (or negative) stock
+        ours -= from_ours
+        if from_ours == 0:
             continue
         if m.kind == "sale_consumption":
             key = ("cogs",)
@@ -465,17 +478,23 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
             key = ("production", m.ref_id)
         else:
             key = ("other", m.kind)
-        dest[key] = dest.get(key, 0) + -m.qty_micro
-    consumed = qty_in - still
-    clean = before == 0 and not added and sum(dest.values()) == consumed
-    if not dest:
+        dest[key] = dest.get(key, 0) + from_ours
+    still = min(max(ours, 0), qty_in)
+    to_stock = amount if still == qty_in else muldiv(amount, still, qty_in)
+    if to_stock:
+        out.append(("stock", origin, item_id, wh_id, to_stock, ""))
+    rest = amount - to_stock
+    if rest == 0:
+        return
+    if depth >= _TRACE_DEPTH:
+        out.append(("variance", origin, item_id, wh_id, rest, "too_deep"))
+        return
+    if not dest or sum(dest.values()) != qty_in - still:
         out.append(("variance", origin, item_id, wh_id, rest, "unexplained"))
         return
-    if clean:
+    if not mixed or len(dest) == 1:
         keys = sorted(dest)
         shares = dict(zip(keys, _split(rest, [dest[k] for k in keys])))
-    elif len(dest) == 1:
-        shares = {next(iter(dest)): rest}
     else:
         out.append(("variance", origin, item_id, wh_id, rest, "mixed_stock"))
         return
