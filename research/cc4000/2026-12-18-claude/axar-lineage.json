@@ -1,0 +1,8737 @@
+{
+ "format": "axar-lineage/1",
+ "system_map_commit": "7590d6e59a93aaaf74ccb4b363dadf950edc83e3",
+ "coverage": {
+  "routes_declared": 160,
+  "write_routes_declared": 81,
+  "write_routes_measured_by_tests": 81,
+  "routes_with_ui_call_site": 66,
+  "routes_measured_by_tests": 81,
+  "ui_call_sites": 85,
+  "ui_call_sites_with_button_label": 45,
+  "ui_call_sites_without_route": 0,
+  "tables": 66,
+  "tables_written_by_measured_actions": 63,
+  "columns": 681,
+  "columns_written_in_unit_suite": 648,
+  "columns_generated_ids": 33,
+  "columns_never_written_in_unit_suite": 0,
+  "tables_hard_deleted_by_app_code": 4,
+  "event_types_with_consumers": 2
+ },
+ "nodes": [
+  {
+   "route": "GET /",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/auth-events",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/day-closures",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/day-closures/preview",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/day-closures/{closure_id}",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/devices",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/drawers",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/drawers/{drawer_id}",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/event-health",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/kitchens",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/locations",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/losses",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/pos-settings",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/reconciliation",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/registers",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/registers/{register_id}/journal/verify",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/registers/{register_id}/receipt-series",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/staff",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/tables",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/admin/trace/sales/{sale_id}",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/ai/proposals",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/ai/proposals/{proposal_id}",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/auth/config",
+   "ui": [
+    {
+     "file": "office/app.mjs",
+     "line": 158,
+     "function": "startLive",
+     "buttons": []
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 3312,
+     "function": "boot",
+     "buttons": [
+      "Proovi uuesti"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/auth/device",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 3139,
+     "function": "showPinLogin",
+     "buttons": [
+      "Logi sisse"
+     ]
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 3325,
+     "function": "boot",
+     "buttons": [
+      "Proovi uuesti"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/auth/me",
+   "ui": [
+    {
+     "file": "office/app.mjs",
+     "line": 90,
+     "function": "signedIn",
+     "buttons": []
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 3243,
+     "function": "afterLogin",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/catalog/groups",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/catalog/products",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/catalog/products/{product_id}",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/catalog/products/{product_id}/impact",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/drawer/{drawer_id}",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/drawer/{drawer_id}/movements",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/drawer/{drawer_id}/x-report",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1172,
+     "function": "openXReport",
+     "buttons": [
+      "Prindi",
+      "Tagasi"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/events/stream",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/documents",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 92,
+     "function": "renderInvoices",
+     "buttons": [
+      "Kinnita ja võta lattu",
+      "Loobu",
+      "Tagasta tarnijale",
+      "Uus ostuarve"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/documents/{document_id}",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/items",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 44,
+     "function": "loadMasters",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/items/{item_id}/card",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 297,
+     "function": "renderCard",
+     "buttons": [
+      "Laokaart",
+      "← Laoseis"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/locations",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 432,
+     "function": "renderWarehouses",
+     "buttons": [
+      "Loobu",
+      "Muuda nime"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/margin",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/offers",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 45,
+     "function": "loadMasters",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/production",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 644,
+     "function": "renderBatches",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/recipes",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 390,
+     "function": "renderRecipes",
+     "buttons": []
+    },
+    {
+     "file": "office/inventory.mjs",
+     "line": 564,
+     "function": "renderBatchRecipe",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/reconciliation",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/stock",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 269,
+     "function": "renderStock",
+     "buttons": [
+      "Laokaart",
+      "← Laoseis"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/suppliers",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 44,
+     "function": "loadMasters",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/transfers",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 324,
+     "function": "renderTransfers",
+     "buttons": [
+      "Liiguta"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/inventory/warehouses",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 45,
+     "function": "loadMasters",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/kitchen/kitchens",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1501,
+     "function": "loadKitchens",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/kitchen/pickup",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1762,
+     "function": "loadPickup",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/kitchen/tickets",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1530,
+     "function": "loadTickets",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/kitchen/timers",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1495,
+     "function": "loadTimers",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/operations/{idempotency_key}",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 2958,
+     "function": "showRecovery",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/orders/{order_id}",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 634,
+     "function": "submitTableMove",
+     "buttons": []
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 1366,
+     "function": "reloadOrder",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/orders/{order_id}/bill",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 2330,
+     "function": "loadBill",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/pricing/lists",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/pricing/outlets",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/pricing/prices/pending",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/pricing/prices/{version_id}/preview",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/products",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 3255,
+     "function": "loadProducts",
+     "buttons": []
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 3338,
+     "function": "loadWorkspace",
+     "buttons": [
+      "Proovi uuesti"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/receivables/bank-transactions",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/receivables/invoices",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/refunds/{refund_id}",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/refunds/{refund_id}/receipt.txt",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 2944,
+     "function": "showRefundResult",
+     "buttons": [
+      "Valmis"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/registers",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 3338,
+     "function": "loadWorkspace",
+     "buttons": [
+      "Proovi uuesti"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/registers/{register_id}/drawer",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1994,
+     "function": "refreshDrawer",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/reports/daily",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1810,
+     "function": "renderManager",
+     "buttons": [
+      "Sulge vahetus ja loe raha",
+      "Tšekk"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/sales",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1829,
+     "function": "renderManager",
+     "buttons": [
+      "Sulge vahetus ja loe raha",
+      "Tšekk"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/sales/{sale_id}",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 2608,
+     "function": "billPaid",
+     "buttons": []
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 2812,
+     "function": "openRefundDialog",
+     "buttons": [
+      "${n} €"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/sales/{sale_id}/receipt.txt",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 2749,
+     "function": "showReceipt",
+     "buttons": [
+      "Järgmine klient"
+     ]
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 2765,
+     "function": "openReceiptCopy",
+     "buttons": [
+      "Saada uuesti kööki",
+      "Sulge"
+     ]
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/sales/{sale_id}/refunds",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/setup",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/sync/quarantine",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/sync/status",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /api/v1/tables",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1358,
+     "function": "loadTables",
+     "buttons": []
+    }
+   ],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /classic",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /health",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /office",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /pos/",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "GET /setup",
+   "ui": [],
+   "measured": false,
+   "calls": 0,
+   "realm": null,
+   "permission": null,
+   "roles": [],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/admin/day-closures",
+   "ui": [],
+   "measured": true,
+   "calls": 6,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "day_closures": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "created_at",
+      "created_by",
+      "location_id",
+      "report_hash",
+      "report_json",
+      "tenant_id",
+      "z_no"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/admin/devices/{device_id}/revoke",
+   "ui": [],
+   "measured": true,
+   "calls": 1,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/admin/enrollment-codes",
+   "ui": [],
+   "measured": true,
+   "calls": 146,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "enrollment_codes": {
+     "op": "+",
+     "cols": [
+      "code_hash",
+      "created_at",
+      "created_by",
+      "device_id",
+      "device_name",
+      "expires_at",
+      "id",
+      "location_id",
+      "register_id",
+      "tenant_id",
+      "used_at"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/admin/kitchens",
+   "ui": [],
+   "measured": true,
+   "calls": 23,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "kitchens": {
+     "op": "+",
+     "cols": [
+      "active",
+      "created_at",
+      "location_id",
+      "name",
+      "printer_name",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/admin/locations",
+   "ui": [],
+   "measured": true,
+   "calls": 18,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "locations": {
+     "op": "+",
+     "cols": [
+      "code",
+      "kds_late_min",
+      "kds_warn_min",
+      "name",
+      "price_list_id",
+      "tenant_id"
+     ]
+    },
+    "warehouses": {
+     "op": "+",
+     "cols": [
+      "code",
+      "is_default",
+      "location_id",
+      "name",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/admin/registers",
+   "ui": [],
+   "measured": true,
+   "calls": 5,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "registers": {
+     "op": "+",
+     "cols": [
+      "active",
+      "code",
+      "location_id",
+      "name",
+      "receipt_floor",
+      "receipt_prefix",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/admin/staff",
+   "ui": [],
+   "measured": true,
+   "calls": 376,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "staff": {
+     "op": "+",
+     "cols": [
+      "active",
+      "created_at",
+      "display_name",
+      "failed_login_attempts",
+      "failed_pin_attempts",
+      "id",
+      "login",
+      "login_locked_until",
+      "password_hash",
+      "pin_hash",
+      "pin_index",
+      "pin_locked_until",
+      "tenant_id",
+      "totp_last_step",
+      "totp_secret_enc"
+     ]
+    },
+    "staff_register_grants": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "created_by",
+      "register_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "staff_roles": {
+     "op": "+",
+     "cols": [
+      "location_id",
+      "role",
+      "staff_id",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/admin/staff/{staff_id}/deactivate",
+   "ui": [],
+   "measured": true,
+   "calls": 3,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "staff": {
+     "op": "~",
+     "cols": [
+      "active",
+      "created_at",
+      "display_name",
+      "failed_login_attempts",
+      "failed_pin_attempts",
+      "id",
+      "login",
+      "login_locked_until",
+      "password_hash",
+      "pin_hash",
+      "pin_index",
+      "pin_locked_until",
+      "tenant_id",
+      "totp_last_step",
+      "totp_secret_enc"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/admin/staff/{staff_id}/pin/generate",
+   "ui": [],
+   "measured": true,
+   "calls": 2,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "staff": {
+     "op": "~",
+     "cols": [
+      "active",
+      "created_at",
+      "display_name",
+      "failed_login_attempts",
+      "failed_pin_attempts",
+      "id",
+      "login",
+      "login_locked_until",
+      "password_hash",
+      "pin_hash",
+      "pin_index",
+      "pin_locked_until",
+      "tenant_id",
+      "totp_last_step",
+      "totp_secret_enc"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/admin/tables",
+   "ui": [],
+   "measured": true,
+   "calls": 6,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "dining_tables": {
+     "op": "+",
+     "cols": [
+      "active",
+      "code",
+      "kind",
+      "location_id",
+      "map_col",
+      "map_row",
+      "name",
+      "register_id",
+      "seats",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/ai/proposals/{proposal_id}/approve",
+   "ui": [],
+   "measured": true,
+   "calls": 2,
+   "realm": "office",
+   "permission": "ai.review",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "ai_proposals": {
+     "op": "~",
+     "cols": [
+      "agent",
+      "created_at",
+      "decided_at",
+      "decided_by",
+      "decision_note",
+      "expires_at",
+      "id",
+      "idempotency_key",
+      "intent",
+      "observed_hash",
+      "payload",
+      "payload_hash",
+      "rationale",
+      "result_ref",
+      "source_ref",
+      "status",
+      "tenant_id"
+     ]
+    },
+    "price_versions": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "created_by",
+      "decided_at",
+      "decided_by",
+      "decision_note",
+      "id",
+      "price_cents",
+      "price_list_id",
+      "product_id",
+      "reason",
+      "status",
+      "tenant_id",
+      "valid_from"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/ai/proposals/{proposal_id}/reject",
+   "ui": [],
+   "measured": true,
+   "calls": 1,
+   "realm": "office",
+   "permission": "ai.review",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "ai_proposals": {
+     "op": "~",
+     "cols": [
+      "agent",
+      "created_at",
+      "decided_at",
+      "decided_by",
+      "decision_note",
+      "expires_at",
+      "id",
+      "idempotency_key",
+      "intent",
+      "observed_hash",
+      "payload",
+      "payload_hash",
+      "rationale",
+      "result_ref",
+      "source_ref",
+      "status",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/auth/approvals",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 505,
+     "function": "submitDiscount",
+     "buttons": [
+      "Eemalda soodustus",
+      "Logi sisse"
+     ]
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 737,
+     "function": "submitVoid",
+     "buttons": []
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 1954,
+     "function": "closeDrawerDialog",
+     "buttons": [
+      "Edasi",
+      "Kinnita sulgemine",
+      "Valmis"
+     ]
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 2081,
+     "function": "submitCashMovement",
+     "buttons": []
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 2908,
+     "function": "submitRefund",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 11,
+   "realm": "pos",
+   "permission": null,
+   "roles": null,
+   "writes": {
+    "approvals": {
+     "op": "+",
+     "cols": [
+      "action",
+      "approver_id",
+      "approver_role",
+      "created_at",
+      "device_id",
+      "expires_at",
+      "id",
+      "request_hash",
+      "requested_by",
+      "session_id",
+      "tenant_id",
+      "used_at"
+     ]
+    },
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "staff": {
+     "op": "~",
+     "cols": [
+      "active",
+      "created_at",
+      "display_name",
+      "failed_login_attempts",
+      "failed_pin_attempts",
+      "id",
+      "login",
+      "login_locked_until",
+      "password_hash",
+      "pin_hash",
+      "pin_index",
+      "pin_locked_until",
+      "tenant_id",
+      "totp_last_step",
+      "totp_secret_enc"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/auth/devices/enroll",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 3128,
+     "function": "showEnroll",
+     "buttons": [
+      "Registreeri seade"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 145,
+   "realm": "auth",
+   "permission": null,
+   "roles": null,
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "devices": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "enrolled_by",
+      "failed_pin_attempts",
+      "id",
+      "last_seen_at",
+      "location_id",
+      "name",
+      "pin_locked_until",
+      "register_id",
+      "revoked_at",
+      "tenant_id",
+      "token_hash"
+     ]
+    },
+    "enrollment_codes": {
+     "op": "~",
+     "cols": [
+      "code_hash",
+      "created_at",
+      "created_by",
+      "device_id",
+      "device_name",
+      "expires_at",
+      "id",
+      "location_id",
+      "register_id",
+      "tenant_id",
+      "used_at"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/auth/login",
+   "ui": [
+    {
+     "file": "office/app.mjs",
+     "line": 78,
+     "function": "field",
+     "buttons": [
+      "Logi sisse"
+     ]
+    },
+    {
+     "file": "office/office.mjs",
+     "line": 111,
+     "function": "renderLogin",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 154,
+   "realm": "auth",
+   "permission": null,
+   "roles": null,
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "auth_sessions": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "device_id",
+      "expires_at",
+      "id",
+      "kind",
+      "last_seen_at",
+      "mfa",
+      "revoked_at",
+      "staff_id",
+      "tenant_id",
+      "token_hash"
+     ]
+    },
+    "staff": {
+     "op": "~",
+     "cols": [
+      "active",
+      "created_at",
+      "display_name",
+      "failed_login_attempts",
+      "failed_pin_attempts",
+      "id",
+      "login",
+      "login_locked_until",
+      "password_hash",
+      "pin_hash",
+      "pin_index",
+      "pin_locked_until",
+      "tenant_id",
+      "totp_last_step",
+      "totp_secret_enc"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/auth/logout",
+   "ui": [
+    {
+     "file": "office/app.mjs",
+     "line": 114,
+     "function": "logout",
+     "buttons": []
+    },
+    {
+     "file": "office/office.mjs",
+     "line": 483,
+     "function": "forget",
+     "buttons": []
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 3223,
+     "function": "lockTill",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 2,
+   "realm": "auth",
+   "permission": null,
+   "roles": null,
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/auth/pin-login",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 3185,
+     "function": "submit",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 158,
+   "realm": "auth",
+   "permission": null,
+   "roles": null,
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "auth_sessions": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "device_id",
+      "expires_at",
+      "id",
+      "kind",
+      "last_seen_at",
+      "mfa",
+      "revoked_at",
+      "staff_id",
+      "tenant_id",
+      "token_hash"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/catalog/groups",
+   "ui": [],
+   "measured": true,
+   "calls": 11,
+   "realm": "office",
+   "permission": "catalog.write",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "product_groups": {
+     "op": "+",
+     "cols": [
+      "active",
+      "name",
+      "parent_id",
+      "sort",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [
+    "catalog.group.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/catalog/products",
+   "ui": [],
+   "measured": true,
+   "calls": 18,
+   "realm": "office",
+   "permission": "catalog.write",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "price_versions": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "created_by",
+      "decided_at",
+      "decided_by",
+      "decision_note",
+      "id",
+      "price_cents",
+      "price_list_id",
+      "product_id",
+      "reason",
+      "status",
+      "tenant_id",
+      "valid_from"
+     ]
+    },
+    "product_barcodes": {
+     "op": "+",
+     "cols": [
+      "code",
+      "product_id",
+      "tenant_id"
+     ]
+    },
+    "products": {
+     "op": "+",
+     "cols": [
+      "active",
+      "category",
+      "description",
+      "group_id",
+      "hidden_at_till",
+      "kind",
+      "name",
+      "prep_station",
+      "price_cents",
+      "short_name",
+      "sku",
+      "stock_item_id",
+      "stock_mode",
+      "tax_category",
+      "tenant_id",
+      "variant_label",
+      "variant_of_id",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "catalog.product.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/catalog/products/{product_id}/variants",
+   "ui": [],
+   "measured": true,
+   "calls": 12,
+   "realm": "office",
+   "permission": "catalog.write",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "price_versions": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "created_by",
+      "decided_at",
+      "decided_by",
+      "decision_note",
+      "id",
+      "price_cents",
+      "price_list_id",
+      "product_id",
+      "reason",
+      "status",
+      "tenant_id",
+      "valid_from"
+     ]
+    },
+    "products": {
+     "op": "+~",
+     "cols": [
+      "active",
+      "category",
+      "description",
+      "group_id",
+      "hidden_at_till",
+      "kind",
+      "name",
+      "prep_station",
+      "price_cents",
+      "short_name",
+      "sku",
+      "stock_item_id",
+      "stock_mode",
+      "tax_category",
+      "tenant_id",
+      "variant_label",
+      "variant_of_id",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "catalog.product.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/drawer/open",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1908,
+     "function": "openDrawerDialog",
+     "buttons": [
+      "Ava kassa"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 502,
+   "realm": "pos",
+   "permission": "drawer",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "drawer_sessions": {
+     "op": "+",
+     "cols": [
+      "cash_in_cents",
+      "cash_out_cents",
+      "cash_refunds_cents",
+      "cash_sales_cents",
+      "closed_at",
+      "closed_by",
+      "counted_cents",
+      "expected_cents",
+      "note",
+      "opened_at",
+      "opened_by",
+      "opening_float_cents",
+      "refund_count",
+      "register_id",
+      "sale_count",
+      "status",
+      "tenant_id",
+      "variance_cents"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "drawer.opened"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/drawer/{drawer_id}/close",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1961,
+     "function": "closeDrawerDialog",
+     "buttons": [
+      "Edasi",
+      "Kinnita sulgemine",
+      "Valmis"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 63,
+   "realm": "pos",
+   "permission": "drawer",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "approvals": {
+     "op": "~",
+     "cols": [
+      "action",
+      "approver_id",
+      "approver_role",
+      "created_at",
+      "device_id",
+      "expires_at",
+      "id",
+      "request_hash",
+      "requested_by",
+      "session_id",
+      "tenant_id",
+      "used_at"
+     ]
+    },
+    "drawer_sessions": {
+     "op": "~",
+     "cols": [
+      "cash_in_cents",
+      "cash_out_cents",
+      "cash_refunds_cents",
+      "cash_sales_cents",
+      "closed_at",
+      "closed_by",
+      "counted_cents",
+      "expected_cents",
+      "note",
+      "opened_at",
+      "opened_by",
+      "opening_float_cents",
+      "refund_count",
+      "register_id",
+      "sale_count",
+      "status",
+      "tenant_id",
+      "variance_cents"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "drawer.closed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/drawer/{drawer_id}/movements",
+   "ui": [],
+   "measured": true,
+   "calls": 21,
+   "realm": "pos",
+   "permission": "drawer",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "approvals": {
+     "op": "~",
+     "cols": [
+      "action",
+      "approver_id",
+      "approver_role",
+      "created_at",
+      "device_id",
+      "expires_at",
+      "id",
+      "request_hash",
+      "requested_by",
+      "session_id",
+      "tenant_id",
+      "used_at"
+     ]
+    },
+    "drawer_cash_movements": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "amount_cents",
+      "approval_id",
+      "created_at",
+      "direction",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "reason_code",
+      "reason_text",
+      "register_id",
+      "request_hash",
+      "sequence_no",
+      "tenant_id"
+     ]
+    },
+    "drawer_sessions": {
+     "op": "~",
+     "cols": [
+      "cash_in_cents",
+      "cash_out_cents",
+      "cash_refunds_cents",
+      "cash_sales_cents",
+      "closed_at",
+      "closed_by",
+      "counted_cents",
+      "expected_cents",
+      "note",
+      "opened_at",
+      "opened_by",
+      "opening_float_cents",
+      "refund_count",
+      "register_id",
+      "sale_count",
+      "status",
+      "tenant_id",
+      "variance_cents"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "drawer.cash.moved"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/inventory/documents",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 216,
+     "function": "renderInvoiceForm",
+     "buttons": [
+      "+ koostisosa",
+      "+ rida",
+      "Salvesta mustandina",
+      "Tühista"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 91,
+   "realm": "office",
+   "permission": "inventory",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "supplier_document_lines": {
+     "op": "+",
+     "cols": [
+      "document_id",
+      "item_id",
+      "line_no",
+      "net_cents",
+      "qty_micro",
+      "tenant_id",
+      "vat_rate_bp",
+      "vat_recoverable"
+     ]
+    },
+    "supplier_documents": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "created_by",
+      "doc_date",
+      "doc_no",
+      "doc_type",
+      "freight_cents",
+      "id",
+      "matches_document_id",
+      "posted_at",
+      "posted_by",
+      "status",
+      "supplier_id",
+      "tenant_id",
+      "warehouse_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/inventory/documents/{document_id}/post",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 105,
+     "function": "renderInvoices",
+     "buttons": [
+      "Kinnita ja võta lattu",
+      "Loobu",
+      "Tagasta tarnijale",
+      "Uus ostuarve"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 91,
+   "realm": "office",
+   "permission": "inventory",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "stock_balances": {
+     "op": "+~",
+     "cols": [
+      "item_id",
+      "last_unit_cost_micro",
+      "qty_micro",
+      "tenant_id",
+      "value_cents",
+      "warehouse_id"
+     ]
+    },
+    "stock_movements": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "cogs_cents",
+      "created_at",
+      "item_id",
+      "kind",
+      "negative_stock",
+      "qty_micro",
+      "ref_id",
+      "ref_line",
+      "ref_type",
+      "tenant_id",
+      "value_cents",
+      "warehouse_id"
+     ]
+    },
+    "supplier_documents": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "created_by",
+      "doc_date",
+      "doc_no",
+      "doc_type",
+      "freight_cents",
+      "id",
+      "matches_document_id",
+      "posted_at",
+      "posted_by",
+      "status",
+      "supplier_id",
+      "tenant_id",
+      "warehouse_id"
+     ]
+    }
+   },
+   "events": [
+    "stock.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/inventory/documents/{document_id}/returns",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 153,
+     "function": "returnRow",
+     "buttons": [
+      "Kinnita tagastus"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 5,
+   "realm": "office",
+   "permission": "inventory",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "stock_balances": {
+     "op": "+~",
+     "cols": [
+      "item_id",
+      "last_unit_cost_micro",
+      "qty_micro",
+      "tenant_id",
+      "value_cents",
+      "warehouse_id"
+     ]
+    },
+    "stock_movements": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "cogs_cents",
+      "created_at",
+      "item_id",
+      "kind",
+      "negative_stock",
+      "qty_micro",
+      "ref_id",
+      "ref_line",
+      "ref_type",
+      "tenant_id",
+      "value_cents",
+      "warehouse_id"
+     ]
+    },
+    "supplier_returns": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "created_at",
+      "document_id",
+      "item_id",
+      "qty_micro",
+      "ref_line",
+      "return_no",
+      "returned_by",
+      "tenant_id",
+      "value_cents"
+     ]
+    }
+   },
+   "events": [
+    "stock.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/inventory/items",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 244,
+     "function": "lineRow",
+     "buttons": [
+      "×"
+     ]
+    },
+    {
+     "file": "office/inventory.mjs",
+     "line": 553,
+     "function": "newOutputForm",
+     "buttons": [
+      "Lisa valmistoode"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 165,
+   "realm": "office",
+   "permission": "inventory",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "items": {
+     "op": "+",
+     "cols": [
+      "active",
+      "kind",
+      "name",
+      "sku",
+      "tenant_id",
+      "uom"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/inventory/production",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 622,
+     "function": "produceForm",
+     "buttons": [
+      "Toota"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 16,
+   "realm": "office",
+   "permission": "inventory",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "production_batches": {
+     "op": "+",
+     "cols": [
+      "cost_cents",
+      "created_at",
+      "created_by",
+      "id",
+      "idempotency_key",
+      "output_item_id",
+      "output_qty_micro",
+      "recipe_id",
+      "tenant_id",
+      "warehouse_id"
+     ]
+    },
+    "stock_balances": {
+     "op": "+~",
+     "cols": [
+      "item_id",
+      "last_unit_cost_micro",
+      "qty_micro",
+      "tenant_id",
+      "value_cents",
+      "warehouse_id"
+     ]
+    },
+    "stock_movements": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "cogs_cents",
+      "created_at",
+      "item_id",
+      "kind",
+      "negative_stock",
+      "qty_micro",
+      "ref_id",
+      "ref_line",
+      "ref_type",
+      "tenant_id",
+      "value_cents",
+      "warehouse_id"
+     ]
+    }
+   },
+   "events": [
+    "stock.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/inventory/recipes",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 419,
+     "function": "preview",
+     "buttons": [
+      "+ koostisosa",
+      "Salvesta retsept",
+      "Salvesta uus versioon"
+     ]
+    },
+    {
+     "file": "office/inventory.mjs",
+     "line": 601,
+     "function": "preview",
+     "buttons": [
+      "+ koostisosa",
+      "Salvesta retsept",
+      "Salvesta uus versioon"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 70,
+   "realm": "office",
+   "permission": "inventory",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "products": {
+     "op": "~",
+     "cols": [
+      "active",
+      "category",
+      "description",
+      "group_id",
+      "hidden_at_till",
+      "kind",
+      "name",
+      "prep_station",
+      "price_cents",
+      "short_name",
+      "sku",
+      "stock_item_id",
+      "stock_mode",
+      "tax_category",
+      "tenant_id",
+      "variant_label",
+      "variant_of_id",
+      "version"
+     ]
+    },
+    "recipe_lines": {
+     "op": "+",
+     "cols": [
+      "item_id",
+      "qty_micro",
+      "recipe_id",
+      "tenant_id"
+     ]
+    },
+    "recipes": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "output_item_id",
+      "product_id",
+      "tenant_id",
+      "valid_from",
+      "version",
+      "yield_micro"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/inventory/recipes/preview",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 401,
+     "function": "preview",
+     "buttons": [
+      "+ koostisosa",
+      "Salvesta retsept",
+      "Salvesta uus versioon"
+     ]
+    },
+    {
+     "file": "office/inventory.mjs",
+     "line": 579,
+     "function": "preview",
+     "buttons": [
+      "+ koostisosa",
+      "Salvesta retsept",
+      "Salvesta uus versioon"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 1,
+   "realm": "office",
+   "permission": "inventory",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/inventory/sell-item",
+   "ui": [],
+   "measured": true,
+   "calls": 48,
+   "realm": "office",
+   "permission": "inventory",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "items": {
+     "op": "~",
+     "cols": [
+      "active",
+      "kind",
+      "name",
+      "sku",
+      "tenant_id",
+      "uom"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "products": {
+     "op": "~",
+     "cols": [
+      "active",
+      "category",
+      "description",
+      "group_id",
+      "hidden_at_till",
+      "kind",
+      "name",
+      "prep_station",
+      "price_cents",
+      "short_name",
+      "sku",
+      "stock_item_id",
+      "stock_mode",
+      "tax_category",
+      "tenant_id",
+      "variant_label",
+      "variant_of_id",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "catalog.product.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/inventory/suppliers",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 204,
+     "function": "renderInvoiceForm",
+     "buttons": [
+      "+ koostisosa",
+      "+ rida",
+      "Salvesta mustandina",
+      "Tühista"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 82,
+   "realm": "office",
+   "permission": "inventory",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "suppliers": {
+     "op": "+",
+     "cols": [
+      "code",
+      "name",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/inventory/transfers",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 344,
+     "function": "renderTransfers",
+     "buttons": [
+      "Liiguta"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 6,
+   "realm": "office",
+   "permission": "inventory",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "stock_balances": {
+     "op": "+~",
+     "cols": [
+      "item_id",
+      "last_unit_cost_micro",
+      "qty_micro",
+      "tenant_id",
+      "value_cents",
+      "warehouse_id"
+     ]
+    },
+    "stock_movements": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "cogs_cents",
+      "created_at",
+      "item_id",
+      "kind",
+      "negative_stock",
+      "qty_micro",
+      "ref_id",
+      "ref_line",
+      "ref_type",
+      "tenant_id",
+      "value_cents",
+      "warehouse_id"
+     ]
+    }
+   },
+   "events": [
+    "stock.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/inventory/warehouses",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 488,
+     "function": "put",
+     "buttons": [
+      "Lisa ladu",
+      "Loobu",
+      "Muuda nime",
+      "Müük võtab siit",
+      "Salvesta"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 93,
+   "realm": "office",
+   "permission": "inventory",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "warehouses": {
+     "op": "+",
+     "cols": [
+      "code",
+      "is_default",
+      "location_id",
+      "name",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/kitchen/tickets/{ticket_id}/ready",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1583,
+     "function": "isDone",
+     "buttons": [
+      "Alusta",
+      "Kutsu tagasi",
+      "Välja antud"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 87,
+   "realm": "pos",
+   "permission": "kitchen.update",
+   "roles": [
+    "kitchen",
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "kitchen_ticket_lines": {
+     "op": "~",
+     "cols": [
+      "course",
+      "kitchen_id",
+      "name",
+      "note",
+      "product_id",
+      "quantity",
+      "ready_at",
+      "started_at",
+      "station",
+      "tenant_id",
+      "ticket_id"
+     ]
+    },
+    "kitchen_tickets": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "id",
+      "idempotency_key",
+      "kind",
+      "location_id",
+      "order_id",
+      "ready_at",
+      "sale_id",
+      "status",
+      "table_name",
+      "tenant_id",
+      "ticket_no"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "kitchen.ticket.ready"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/kitchen/tickets/{ticket_id}/recall",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1630,
+     "function": "isDone",
+     "buttons": [
+      "Alusta",
+      "Kutsu tagasi",
+      "Välja antud"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 10,
+   "realm": "pos",
+   "permission": "kitchen.update",
+   "roles": [
+    "kitchen",
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "kitchen_ticket_lines": {
+     "op": "~",
+     "cols": [
+      "course",
+      "kitchen_id",
+      "name",
+      "note",
+      "product_id",
+      "quantity",
+      "ready_at",
+      "started_at",
+      "station",
+      "tenant_id",
+      "ticket_id"
+     ]
+    },
+    "kitchen_tickets": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "id",
+      "idempotency_key",
+      "kind",
+      "location_id",
+      "order_id",
+      "ready_at",
+      "sale_id",
+      "status",
+      "table_name",
+      "tenant_id",
+      "ticket_no"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "kitchen.ticket.recalled"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/kitchen/tickets/{ticket_id}/served",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1616,
+     "function": "isDone",
+     "buttons": [
+      "Alusta",
+      "Kutsu tagasi",
+      "Välja antud"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 10,
+   "realm": "pos",
+   "permission": "kitchen.update",
+   "roles": [
+    "kitchen",
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "kitchen_tickets": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "id",
+      "idempotency_key",
+      "kind",
+      "location_id",
+      "order_id",
+      "ready_at",
+      "sale_id",
+      "status",
+      "table_name",
+      "tenant_id",
+      "ticket_no"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "kitchen.ticket.served"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/kitchen/tickets/{ticket_id}/start",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1598,
+     "function": "isDone",
+     "buttons": [
+      "Alusta",
+      "Kutsu tagasi",
+      "Välja antud"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 12,
+   "realm": "pos",
+   "permission": "kitchen.update",
+   "roles": [
+    "kitchen",
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "kitchen_ticket_lines": {
+     "op": "~",
+     "cols": [
+      "course",
+      "kitchen_id",
+      "name",
+      "note",
+      "product_id",
+      "quantity",
+      "ready_at",
+      "started_at",
+      "station",
+      "tenant_id",
+      "ticket_id"
+     ]
+    },
+    "kitchen_tickets": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "id",
+      "idempotency_key",
+      "kind",
+      "location_id",
+      "order_id",
+      "ready_at",
+      "sale_id",
+      "status",
+      "table_name",
+      "tenant_id",
+      "ticket_no"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "kitchen.ticket.started"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/orders/{order_id}/kitchen",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 2788,
+     "function": "sendToKitchen",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 85,
+   "realm": "pos",
+   "permission": "orders",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "kitchen_ticket_lines": {
+     "op": "+",
+     "cols": [
+      "course",
+      "kitchen_id",
+      "name",
+      "note",
+      "product_id",
+      "quantity",
+      "ready_at",
+      "started_at",
+      "station",
+      "tenant_id",
+      "ticket_id"
+     ]
+    },
+    "kitchen_tickets": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "id",
+      "idempotency_key",
+      "kind",
+      "location_id",
+      "order_id",
+      "ready_at",
+      "sale_id",
+      "status",
+      "table_name",
+      "tenant_id",
+      "ticket_no"
+     ]
+    },
+    "order_lines": {
+     "op": "~",
+     "cols": [
+      "course",
+      "discount_approved_by",
+      "discount_by",
+      "discount_pct",
+      "discount_reason",
+      "discount_text",
+      "note",
+      "order_id",
+      "product_id",
+      "quantity",
+      "sent_quantity",
+      "tenant_id",
+      "unit_price_cents"
+     ]
+    },
+    "orders": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "kitchen.ticket.created",
+    "order.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/orders/{order_id}/merge",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 635,
+     "function": "submitTableMove",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 4,
+   "realm": "pos",
+   "permission": "orders",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "order_lines": {
+     "op": "~-",
+     "cols": [
+      "course",
+      "discount_approved_by",
+      "discount_by",
+      "discount_pct",
+      "discount_reason",
+      "discount_text",
+      "note",
+      "order_id",
+      "product_id",
+      "quantity",
+      "sent_quantity",
+      "tenant_id",
+      "unit_price_cents"
+     ]
+    },
+    "orders": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "order.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/orders/{order_id}/move",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 632,
+     "function": "submitTableMove",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 3,
+   "realm": "pos",
+   "permission": "orders",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "orders": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "order.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/orders/{order_id}/pay-cash",
+   "ui": [],
+   "measured": true,
+   "calls": 10,
+   "realm": "pos",
+   "permission": "sale",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "device_journal": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "entity_id",
+      "entry_type",
+      "hash",
+      "id",
+      "prev_hash",
+      "seq",
+      "stream_id",
+      "summary_hash",
+      "tenant_id"
+     ]
+    },
+    "drawer_sessions": {
+     "op": "~",
+     "cols": [
+      "cash_in_cents",
+      "cash_out_cents",
+      "cash_refunds_cents",
+      "cash_sales_cents",
+      "closed_at",
+      "closed_by",
+      "counted_cents",
+      "expected_cents",
+      "note",
+      "opened_at",
+      "opened_by",
+      "opening_float_cents",
+      "refund_count",
+      "register_id",
+      "sale_count",
+      "status",
+      "tenant_id",
+      "variance_cents"
+     ]
+    },
+    "orders": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "refund_allocations": {
+     "op": "+",
+     "cols": [
+      "original_quantity",
+      "refunded_gross_cents",
+      "refunded_quantity",
+      "refunded_vat_cents",
+      "sale_id",
+      "sale_line_id",
+      "tenant_id"
+     ]
+    },
+    "sale_lines": {
+     "op": "+",
+     "cols": [
+      "discount_cents",
+      "discount_pct",
+      "discount_reason",
+      "gross_cents",
+      "line_no",
+      "name",
+      "net_cents",
+      "note",
+      "product_id",
+      "quantity",
+      "sale_id",
+      "sku",
+      "tax_category",
+      "tenant_id",
+      "unit_price_cents",
+      "vat_cents",
+      "vat_rate_bp"
+     ]
+    },
+    "sale_refund_state": {
+     "op": "+",
+     "cols": [
+      "refunded_cash_cents",
+      "refunded_gross_cents",
+      "sale_id",
+      "tenant_id"
+     ]
+    },
+    "sales": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "cash_due_cents",
+      "cash_rounding_cents",
+      "cashier_id",
+      "change_cents",
+      "correlation_id",
+      "created_at",
+      "device_id",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "net_cents",
+      "payment_method",
+      "receipt_label",
+      "receipt_no",
+      "register_id",
+      "register_receipt_no",
+      "request_hash",
+      "session_id",
+      "tenant_id",
+      "tendered_cents",
+      "total_cents",
+      "vat_cents"
+     ]
+    }
+   },
+   "events": [
+    "order.closed",
+    "pos.sale.completed"
+   ],
+   "downstream": [
+    {
+     "consumer": "books.export",
+     "calls": 456,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "export_queue"
+     ],
+     "events": []
+    },
+    {
+     "consumer": "stock.consume",
+     "calls": 101,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "outbox_events",
+      "stock_balances",
+      "stock_movements"
+     ],
+     "events": [
+      "stock.changed"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "POST /api/v1/orders/{order_id}/payments",
+   "ui": [],
+   "measured": true,
+   "calls": 195,
+   "realm": "pos",
+   "permission": "sale",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "customer_invoices": {
+     "op": "+~",
+     "cols": [
+      "amount_cents",
+      "created_at",
+      "created_by",
+      "customer_code",
+      "customer_name",
+      "due_date",
+      "id",
+      "invoice_no",
+      "order_id",
+      "paid_cents",
+      "reference_no",
+      "sale_id",
+      "status",
+      "tenant_id"
+     ]
+    },
+    "device_journal": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "entity_id",
+      "entry_type",
+      "hash",
+      "id",
+      "prev_hash",
+      "seq",
+      "stream_id",
+      "summary_hash",
+      "tenant_id"
+     ]
+    },
+    "drawer_sessions": {
+     "op": "~",
+     "cols": [
+      "cash_in_cents",
+      "cash_out_cents",
+      "cash_refunds_cents",
+      "cash_sales_cents",
+      "closed_at",
+      "closed_by",
+      "counted_cents",
+      "expected_cents",
+      "note",
+      "opened_at",
+      "opened_by",
+      "opening_float_cents",
+      "refund_count",
+      "register_id",
+      "sale_count",
+      "status",
+      "tenant_id",
+      "variance_cents"
+     ]
+    },
+    "kitchen_ticket_lines": {
+     "op": "+",
+     "cols": [
+      "course",
+      "kitchen_id",
+      "name",
+      "note",
+      "product_id",
+      "quantity",
+      "ready_at",
+      "started_at",
+      "station",
+      "tenant_id",
+      "ticket_id"
+     ]
+    },
+    "kitchen_tickets": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "id",
+      "idempotency_key",
+      "kind",
+      "location_id",
+      "order_id",
+      "ready_at",
+      "sale_id",
+      "status",
+      "table_name",
+      "tenant_id",
+      "ticket_no"
+     ]
+    },
+    "mock_terminal_txns": {
+     "op": "+",
+     "cols": [
+      "amount_cents",
+      "created_at",
+      "payment_id",
+      "result",
+      "tenant_id"
+     ]
+    },
+    "orders": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "payments": {
+     "op": "+~",
+     "cols": [
+      "amount_cents",
+      "change_cents",
+      "created_at",
+      "created_by",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "invoice_id",
+      "method",
+      "order_id",
+      "provider_ref",
+      "register_id",
+      "request_hash",
+      "rounding_cents",
+      "sale_id",
+      "status",
+      "tenant_id",
+      "tendered_cents",
+      "updated_at"
+     ]
+    },
+    "refund_allocations": {
+     "op": "+",
+     "cols": [
+      "original_quantity",
+      "refunded_gross_cents",
+      "refunded_quantity",
+      "refunded_vat_cents",
+      "sale_id",
+      "sale_line_id",
+      "tenant_id"
+     ]
+    },
+    "sale_lines": {
+     "op": "+",
+     "cols": [
+      "discount_cents",
+      "discount_pct",
+      "discount_reason",
+      "gross_cents",
+      "line_no",
+      "name",
+      "net_cents",
+      "note",
+      "product_id",
+      "quantity",
+      "sale_id",
+      "sku",
+      "tax_category",
+      "tenant_id",
+      "unit_price_cents",
+      "vat_cents",
+      "vat_rate_bp"
+     ]
+    },
+    "sale_refund_state": {
+     "op": "+",
+     "cols": [
+      "refunded_cash_cents",
+      "refunded_gross_cents",
+      "sale_id",
+      "tenant_id"
+     ]
+    },
+    "sales": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "cash_due_cents",
+      "cash_rounding_cents",
+      "cashier_id",
+      "change_cents",
+      "correlation_id",
+      "created_at",
+      "device_id",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "net_cents",
+      "payment_method",
+      "receipt_label",
+      "receipt_no",
+      "register_id",
+      "register_receipt_no",
+      "request_hash",
+      "session_id",
+      "tenant_id",
+      "tendered_cents",
+      "total_cents",
+      "vat_cents"
+     ]
+    },
+    "sync_outbox": {
+     "op": "+",
+     "cols": [
+      "acked_at",
+      "attempts",
+      "created_at",
+      "device_id",
+      "entry_id",
+      "entry_type",
+      "last_error",
+      "next_attempt_at",
+      "payload",
+      "payload_hash",
+      "seq",
+      "server_result",
+      "status",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [
+    "kitchen.ticket.created",
+    "order.changed",
+    "order.closed",
+    "pos.sale.completed"
+   ],
+   "downstream": [
+    {
+     "consumer": "books.export",
+     "calls": 456,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "export_queue"
+     ],
+     "events": []
+    },
+    {
+     "consumer": "stock.consume",
+     "calls": 101,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "outbox_events",
+      "stock_balances",
+      "stock_movements"
+     ],
+     "events": [
+      "stock.changed"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "POST /api/v1/orders/{order_id}/settle",
+   "ui": [],
+   "measured": true,
+   "calls": 2,
+   "realm": "pos",
+   "permission": "sale",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "device_journal": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "entity_id",
+      "entry_type",
+      "hash",
+      "id",
+      "prev_hash",
+      "seq",
+      "stream_id",
+      "summary_hash",
+      "tenant_id"
+     ]
+    },
+    "orders": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "payments": {
+     "op": "~",
+     "cols": [
+      "amount_cents",
+      "change_cents",
+      "created_at",
+      "created_by",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "invoice_id",
+      "method",
+      "order_id",
+      "provider_ref",
+      "register_id",
+      "request_hash",
+      "rounding_cents",
+      "sale_id",
+      "status",
+      "tenant_id",
+      "tendered_cents",
+      "updated_at"
+     ]
+    },
+    "refund_allocations": {
+     "op": "+",
+     "cols": [
+      "original_quantity",
+      "refunded_gross_cents",
+      "refunded_quantity",
+      "refunded_vat_cents",
+      "sale_id",
+      "sale_line_id",
+      "tenant_id"
+     ]
+    },
+    "sale_lines": {
+     "op": "+",
+     "cols": [
+      "discount_cents",
+      "discount_pct",
+      "discount_reason",
+      "gross_cents",
+      "line_no",
+      "name",
+      "net_cents",
+      "note",
+      "product_id",
+      "quantity",
+      "sale_id",
+      "sku",
+      "tax_category",
+      "tenant_id",
+      "unit_price_cents",
+      "vat_cents",
+      "vat_rate_bp"
+     ]
+    },
+    "sale_refund_state": {
+     "op": "+",
+     "cols": [
+      "refunded_cash_cents",
+      "refunded_gross_cents",
+      "sale_id",
+      "tenant_id"
+     ]
+    },
+    "sales": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "cash_due_cents",
+      "cash_rounding_cents",
+      "cashier_id",
+      "change_cents",
+      "correlation_id",
+      "created_at",
+      "device_id",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "net_cents",
+      "payment_method",
+      "receipt_label",
+      "receipt_no",
+      "register_id",
+      "register_receipt_no",
+      "request_hash",
+      "session_id",
+      "tenant_id",
+      "tendered_cents",
+      "total_cents",
+      "vat_cents"
+     ]
+    }
+   },
+   "events": [
+    "order.closed",
+    "pos.sale.completed"
+   ],
+   "downstream": [
+    {
+     "consumer": "books.export",
+     "calls": 456,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "export_queue"
+     ],
+     "events": []
+    },
+    {
+     "consumer": "stock.consume",
+     "calls": 101,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "outbox_events",
+      "stock_balances",
+      "stock_movements"
+     ],
+     "events": [
+      "stock.changed"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "POST /api/v1/orders/{order_id}/split",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 630,
+     "function": "submitTableMove",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 5,
+   "realm": "pos",
+   "permission": "orders",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "order_line_moves": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "from_order_id",
+      "moved_by",
+      "product_id",
+      "quantity",
+      "sent_quantity",
+      "tenant_id",
+      "to_order_id"
+     ]
+    },
+    "order_lines": {
+     "op": "+~-",
+     "cols": [
+      "course",
+      "discount_approved_by",
+      "discount_by",
+      "discount_pct",
+      "discount_reason",
+      "discount_text",
+      "note",
+      "order_id",
+      "product_id",
+      "quantity",
+      "sent_quantity",
+      "tenant_id",
+      "unit_price_cents"
+     ]
+    },
+    "orders": {
+     "op": "+~",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "order.changed",
+    "order.opened"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/orders/{order_id}/void",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 749,
+     "function": "submitVoid",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 16,
+   "realm": "pos",
+   "permission": "orders",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "approvals": {
+     "op": "~",
+     "cols": [
+      "action",
+      "approver_id",
+      "approver_role",
+      "created_at",
+      "device_id",
+      "expires_at",
+      "id",
+      "request_hash",
+      "requested_by",
+      "session_id",
+      "tenant_id",
+      "used_at"
+     ]
+    },
+    "kitchen_ticket_lines": {
+     "op": "+",
+     "cols": [
+      "course",
+      "kitchen_id",
+      "name",
+      "note",
+      "product_id",
+      "quantity",
+      "ready_at",
+      "started_at",
+      "station",
+      "tenant_id",
+      "ticket_id"
+     ]
+    },
+    "kitchen_tickets": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "id",
+      "idempotency_key",
+      "kind",
+      "location_id",
+      "order_id",
+      "ready_at",
+      "sale_id",
+      "status",
+      "table_name",
+      "tenant_id",
+      "ticket_no"
+     ]
+    },
+    "order_lines": {
+     "op": "~-",
+     "cols": [
+      "course",
+      "discount_approved_by",
+      "discount_by",
+      "discount_pct",
+      "discount_reason",
+      "discount_text",
+      "note",
+      "order_id",
+      "product_id",
+      "quantity",
+      "sent_quantity",
+      "tenant_id",
+      "unit_price_cents"
+     ]
+    },
+    "order_voids": {
+     "op": "+",
+     "cols": [
+      "approval_id",
+      "approved_by",
+      "created_at",
+      "id",
+      "name",
+      "order_id",
+      "product_id",
+      "quantity",
+      "reason_code",
+      "reason_text",
+      "tenant_id",
+      "ticket_id",
+      "voided_by"
+     ]
+    },
+    "orders": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "kitchen.ticket.created",
+    "order.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/payments/{payment_id}/reconcile",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 2634,
+     "function": "reconcileCard",
+     "buttons": [
+      "Küsi terminalist"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 8,
+   "realm": "pos",
+   "permission": "sale",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "device_journal": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "entity_id",
+      "entry_type",
+      "hash",
+      "id",
+      "prev_hash",
+      "seq",
+      "stream_id",
+      "summary_hash",
+      "tenant_id"
+     ]
+    },
+    "mock_terminal_txns": {
+     "op": "+",
+     "cols": [
+      "amount_cents",
+      "created_at",
+      "payment_id",
+      "result",
+      "tenant_id"
+     ]
+    },
+    "orders": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "payments": {
+     "op": "~",
+     "cols": [
+      "amount_cents",
+      "change_cents",
+      "created_at",
+      "created_by",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "invoice_id",
+      "method",
+      "order_id",
+      "provider_ref",
+      "register_id",
+      "request_hash",
+      "rounding_cents",
+      "sale_id",
+      "status",
+      "tenant_id",
+      "tendered_cents",
+      "updated_at"
+     ]
+    },
+    "refund_allocations": {
+     "op": "+",
+     "cols": [
+      "original_quantity",
+      "refunded_gross_cents",
+      "refunded_quantity",
+      "refunded_vat_cents",
+      "sale_id",
+      "sale_line_id",
+      "tenant_id"
+     ]
+    },
+    "sale_lines": {
+     "op": "+",
+     "cols": [
+      "discount_cents",
+      "discount_pct",
+      "discount_reason",
+      "gross_cents",
+      "line_no",
+      "name",
+      "net_cents",
+      "note",
+      "product_id",
+      "quantity",
+      "sale_id",
+      "sku",
+      "tax_category",
+      "tenant_id",
+      "unit_price_cents",
+      "vat_cents",
+      "vat_rate_bp"
+     ]
+    },
+    "sale_refund_state": {
+     "op": "+",
+     "cols": [
+      "refunded_cash_cents",
+      "refunded_gross_cents",
+      "sale_id",
+      "tenant_id"
+     ]
+    },
+    "sales": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "cash_due_cents",
+      "cash_rounding_cents",
+      "cashier_id",
+      "change_cents",
+      "correlation_id",
+      "created_at",
+      "device_id",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "net_cents",
+      "payment_method",
+      "receipt_label",
+      "receipt_no",
+      "register_id",
+      "register_receipt_no",
+      "request_hash",
+      "session_id",
+      "tenant_id",
+      "tendered_cents",
+      "total_cents",
+      "vat_cents"
+     ]
+    }
+   },
+   "events": [
+    "order.changed",
+    "order.closed",
+    "pos.sale.completed"
+   ],
+   "downstream": [
+    {
+     "consumer": "books.export",
+     "calls": 456,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "export_queue"
+     ],
+     "events": []
+    },
+    {
+     "consumer": "stock.consume",
+     "calls": 101,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "outbox_events",
+      "stock_balances",
+      "stock_movements"
+     ],
+     "events": [
+      "stock.changed"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "POST /api/v1/pricing/lists",
+   "ui": [],
+   "measured": true,
+   "calls": 10,
+   "realm": "office",
+   "permission": "catalog.write",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "price_lists": {
+     "op": "+",
+     "cols": [
+      "active",
+      "name",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/pricing/prices",
+   "ui": [],
+   "measured": true,
+   "calls": 18,
+   "realm": "office",
+   "permission": "catalog.write",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "price_versions": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "created_by",
+      "decided_at",
+      "decided_by",
+      "decision_note",
+      "id",
+      "price_cents",
+      "price_list_id",
+      "product_id",
+      "reason",
+      "status",
+      "tenant_id",
+      "valid_from"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/pricing/prices/{version_id}/approve",
+   "ui": [],
+   "measured": true,
+   "calls": 39,
+   "realm": "office",
+   "permission": "pricing.approve",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "price_versions": {
+     "op": "+~",
+     "cols": [
+      "created_at",
+      "created_by",
+      "decided_at",
+      "decided_by",
+      "decision_note",
+      "id",
+      "price_cents",
+      "price_list_id",
+      "product_id",
+      "reason",
+      "status",
+      "tenant_id",
+      "valid_from"
+     ]
+    }
+   },
+   "events": [
+    "pricing.price.published"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/pricing/prices/{version_id}/reject",
+   "ui": [],
+   "measured": true,
+   "calls": 1,
+   "realm": "office",
+   "permission": "pricing.approve",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "price_versions": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "created_by",
+      "decided_at",
+      "decided_by",
+      "decision_note",
+      "id",
+      "price_cents",
+      "price_list_id",
+      "product_id",
+      "reason",
+      "status",
+      "tenant_id",
+      "valid_from"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/pricing/prices/{version_id}/withdraw",
+   "ui": [],
+   "measured": true,
+   "calls": 1,
+   "realm": "office",
+   "permission": "catalog.write",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "price_versions": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "created_by",
+      "decided_at",
+      "decided_by",
+      "decision_note",
+      "id",
+      "price_cents",
+      "price_list_id",
+      "product_id",
+      "reason",
+      "status",
+      "tenant_id",
+      "valid_from"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/receivables/bank-import",
+   "ui": [],
+   "measured": true,
+   "calls": 44,
+   "realm": "office",
+   "permission": "receivables",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "bank_transactions": {
+     "op": "+",
+     "cols": [
+      "allocated_cents",
+      "amount_cents",
+      "bank_tx_id",
+      "booked_date",
+      "created_at",
+      "invoice_id",
+      "payer",
+      "reference",
+      "status",
+      "tenant_id"
+     ]
+    },
+    "customer_invoices": {
+     "op": "~",
+     "cols": [
+      "amount_cents",
+      "created_at",
+      "created_by",
+      "customer_code",
+      "customer_name",
+      "due_date",
+      "id",
+      "invoice_no",
+      "order_id",
+      "paid_cents",
+      "reference_no",
+      "sale_id",
+      "status",
+      "tenant_id"
+     ]
+    },
+    "orders": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "payments": {
+     "op": "~",
+     "cols": [
+      "amount_cents",
+      "change_cents",
+      "created_at",
+      "created_by",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "invoice_id",
+      "method",
+      "order_id",
+      "provider_ref",
+      "register_id",
+      "request_hash",
+      "rounding_cents",
+      "sale_id",
+      "status",
+      "tenant_id",
+      "tendered_cents",
+      "updated_at"
+     ]
+    }
+   },
+   "events": [
+    "order.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/registers/{register_id}/express-order",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 2313,
+     "function": "openExpressBill",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 10,
+   "realm": "pos",
+   "permission": "sale",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "dining_tables": {
+     "op": "+",
+     "cols": [
+      "active",
+      "code",
+      "kind",
+      "location_id",
+      "map_col",
+      "map_row",
+      "name",
+      "register_id",
+      "seats",
+      "tenant_id"
+     ]
+    },
+    "orders": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "order.opened"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/sales/cash",
+   "ui": [],
+   "measured": true,
+   "calls": 1030,
+   "realm": "pos",
+   "permission": "sale",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "device_journal": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "entity_id",
+      "entry_type",
+      "hash",
+      "id",
+      "prev_hash",
+      "seq",
+      "stream_id",
+      "summary_hash",
+      "tenant_id"
+     ]
+    },
+    "drawer_sessions": {
+     "op": "~",
+     "cols": [
+      "cash_in_cents",
+      "cash_out_cents",
+      "cash_refunds_cents",
+      "cash_sales_cents",
+      "closed_at",
+      "closed_by",
+      "counted_cents",
+      "expected_cents",
+      "note",
+      "opened_at",
+      "opened_by",
+      "opening_float_cents",
+      "refund_count",
+      "register_id",
+      "sale_count",
+      "status",
+      "tenant_id",
+      "variance_cents"
+     ]
+    },
+    "edge_sync_state": {
+     "op": "~",
+     "cols": [
+      "device_id",
+      "last_contact_at",
+      "max_seen_at",
+      "offline_limit_hours",
+      "tenant_id"
+     ]
+    },
+    "kitchen_ticket_lines": {
+     "op": "+",
+     "cols": [
+      "course",
+      "kitchen_id",
+      "name",
+      "note",
+      "product_id",
+      "quantity",
+      "ready_at",
+      "started_at",
+      "station",
+      "tenant_id",
+      "ticket_id"
+     ]
+    },
+    "kitchen_tickets": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "id",
+      "idempotency_key",
+      "kind",
+      "location_id",
+      "order_id",
+      "ready_at",
+      "sale_id",
+      "status",
+      "table_name",
+      "tenant_id",
+      "ticket_no"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "refund_allocations": {
+     "op": "+",
+     "cols": [
+      "original_quantity",
+      "refunded_gross_cents",
+      "refunded_quantity",
+      "refunded_vat_cents",
+      "sale_id",
+      "sale_line_id",
+      "tenant_id"
+     ]
+    },
+    "sale_lines": {
+     "op": "+",
+     "cols": [
+      "discount_cents",
+      "discount_pct",
+      "discount_reason",
+      "gross_cents",
+      "line_no",
+      "name",
+      "net_cents",
+      "note",
+      "product_id",
+      "quantity",
+      "sale_id",
+      "sku",
+      "tax_category",
+      "tenant_id",
+      "unit_price_cents",
+      "vat_cents",
+      "vat_rate_bp"
+     ]
+    },
+    "sale_refund_state": {
+     "op": "+",
+     "cols": [
+      "refunded_cash_cents",
+      "refunded_gross_cents",
+      "sale_id",
+      "tenant_id"
+     ]
+    },
+    "sales": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "cash_due_cents",
+      "cash_rounding_cents",
+      "cashier_id",
+      "change_cents",
+      "correlation_id",
+      "created_at",
+      "device_id",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "net_cents",
+      "payment_method",
+      "receipt_label",
+      "receipt_no",
+      "register_id",
+      "register_receipt_no",
+      "request_hash",
+      "session_id",
+      "tenant_id",
+      "tendered_cents",
+      "total_cents",
+      "vat_cents"
+     ]
+    },
+    "sync_outbox": {
+     "op": "+",
+     "cols": [
+      "acked_at",
+      "attempts",
+      "created_at",
+      "device_id",
+      "entry_id",
+      "entry_type",
+      "last_error",
+      "next_attempt_at",
+      "payload",
+      "payload_hash",
+      "seq",
+      "server_result",
+      "status",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [
+    "kitchen.ticket.created",
+    "pos.sale.completed"
+   ],
+   "downstream": [
+    {
+     "consumer": "books.export",
+     "calls": 456,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "export_queue"
+     ],
+     "events": []
+    },
+    {
+     "consumer": "stock.consume",
+     "calls": 101,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "outbox_events",
+      "stock_balances",
+      "stock_movements"
+     ],
+     "events": [
+      "stock.changed"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "POST /api/v1/sales/quote",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 860,
+     "function": "scheduleQuote",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 8,
+   "realm": "pos",
+   "permission": "catalog.read",
+   "roles": [
+    "cashier",
+    "kitchen",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/sales/{sale_id}/kitchen",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 2718,
+     "function": "sendSaleToKitchen",
+     "buttons": [
+      "Saada uuesti kööki"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 20,
+   "realm": "pos",
+   "permission": "sale",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {},
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/sales/{sale_id}/refunds",
+   "ui": [],
+   "measured": true,
+   "calls": 504,
+   "realm": "pos",
+   "permission": "refund.request",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "approvals": {
+     "op": "~",
+     "cols": [
+      "action",
+      "approver_id",
+      "approver_role",
+      "created_at",
+      "device_id",
+      "expires_at",
+      "id",
+      "request_hash",
+      "requested_by",
+      "session_id",
+      "tenant_id",
+      "used_at"
+     ]
+    },
+    "card_refund_attempts": {
+     "op": "+~",
+     "cols": [
+      "amount_cents",
+      "approved_by",
+      "approver_role",
+      "cashier_id",
+      "created_at",
+      "detail",
+      "id",
+      "idempotency_key",
+      "payment_id",
+      "provider_ref",
+      "refund_id",
+      "register_id",
+      "request_hash",
+      "sale_id",
+      "status",
+      "tenant_id",
+      "updated_at"
+     ]
+    },
+    "device_journal": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "entity_id",
+      "entry_type",
+      "hash",
+      "id",
+      "prev_hash",
+      "seq",
+      "stream_id",
+      "summary_hash",
+      "tenant_id"
+     ]
+    },
+    "drawer_sessions": {
+     "op": "~",
+     "cols": [
+      "cash_in_cents",
+      "cash_out_cents",
+      "cash_refunds_cents",
+      "cash_sales_cents",
+      "closed_at",
+      "closed_by",
+      "counted_cents",
+      "expected_cents",
+      "note",
+      "opened_at",
+      "opened_by",
+      "opening_float_cents",
+      "refund_count",
+      "register_id",
+      "sale_count",
+      "status",
+      "tenant_id",
+      "variance_cents"
+     ]
+    },
+    "mock_terminal_refunds": {
+     "op": "+",
+     "cols": [
+      "amount_cents",
+      "created_at",
+      "payment_id",
+      "refund_id",
+      "result",
+      "tenant_id"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "refund_allocations": {
+     "op": "~",
+     "cols": [
+      "original_quantity",
+      "refunded_gross_cents",
+      "refunded_quantity",
+      "refunded_vat_cents",
+      "sale_id",
+      "sale_line_id",
+      "tenant_id"
+     ]
+    },
+    "refund_lines": {
+     "op": "+",
+     "cols": [
+      "disposition",
+      "gross_cents",
+      "line_no",
+      "name",
+      "net_cents",
+      "quantity",
+      "refund_id",
+      "sale_line_id",
+      "sku",
+      "tenant_id",
+      "unit_price_cents",
+      "vat_cents",
+      "vat_rate_bp",
+      "waste_reason"
+     ]
+    },
+    "refunds": {
+     "op": "+",
+     "cols": [
+      "approved_by",
+      "approver_role",
+      "business_date",
+      "cash_paid_cents",
+      "cash_rounding_cents",
+      "cashier_id",
+      "correlation_id",
+      "created_at",
+      "device_id",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "net_cents",
+      "original_sale_id",
+      "payment_method",
+      "reason",
+      "refund_no",
+      "register_id",
+      "request_hash",
+      "session_id",
+      "tenant_id",
+      "total_cents",
+      "vat_cents"
+     ]
+    },
+    "sale_refund_state": {
+     "op": "~",
+     "cols": [
+      "refunded_cash_cents",
+      "refunded_gross_cents",
+      "sale_id",
+      "tenant_id"
+     ]
+    },
+    "sync_outbox": {
+     "op": "+",
+     "cols": [
+      "acked_at",
+      "attempts",
+      "created_at",
+      "device_id",
+      "entry_id",
+      "entry_type",
+      "last_error",
+      "next_attempt_at",
+      "payload",
+      "payload_hash",
+      "seq",
+      "server_result",
+      "status",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [
+    "pos.refund.completed"
+   ],
+   "downstream": [
+    {
+     "consumer": "books.export",
+     "calls": 94,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "export_queue"
+     ],
+     "events": []
+    },
+    {
+     "consumer": "stock.consume",
+     "calls": 6,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "outbox_events",
+      "stock_balances",
+      "stock_movements"
+     ],
+     "events": [
+      "stock.changed"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "POST /api/v1/setup",
+   "ui": [],
+   "measured": true,
+   "calls": 3,
+   "realm": "auth",
+   "permission": null,
+   "roles": null,
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "locations": {
+     "op": "+",
+     "cols": [
+      "code",
+      "kds_late_min",
+      "kds_warn_min",
+      "name",
+      "price_list_id",
+      "tenant_id"
+     ]
+    },
+    "registers": {
+     "op": "+",
+     "cols": [
+      "active",
+      "code",
+      "location_id",
+      "name",
+      "receipt_floor",
+      "receipt_prefix",
+      "tenant_id"
+     ]
+    },
+    "staff": {
+     "op": "+",
+     "cols": [
+      "active",
+      "created_at",
+      "display_name",
+      "failed_login_attempts",
+      "failed_pin_attempts",
+      "id",
+      "login",
+      "login_locked_until",
+      "password_hash",
+      "pin_hash",
+      "pin_index",
+      "pin_locked_until",
+      "tenant_id",
+      "totp_last_step",
+      "totp_secret_enc"
+     ]
+    },
+    "staff_roles": {
+     "op": "+",
+     "cols": [
+      "location_id",
+      "role",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "tenants": {
+     "op": "+",
+     "cols": [
+      "id",
+      "name"
+     ]
+    },
+    "warehouses": {
+     "op": "+",
+     "cols": [
+      "code",
+      "is_default",
+      "location_id",
+      "name",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/sync/push",
+   "ui": [],
+   "measured": true,
+   "calls": 96,
+   "realm": "pos",
+   "permission": "sale",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "device_cursors": {
+     "op": "+~",
+     "cols": [
+      "device_id",
+      "last_hash",
+      "last_seq",
+      "tenant_id",
+      "updated_at"
+     ]
+    },
+    "device_inbox": {
+     "op": "+",
+     "cols": [
+      "device_id",
+      "entry_hash",
+      "entry_id",
+      "entry_type",
+      "payload",
+      "payload_hash",
+      "reason",
+      "received_at",
+      "resolution_note",
+      "resolved_at",
+      "resolved_by",
+      "sale_id",
+      "seq",
+      "status",
+      "tenant_id"
+     ]
+    },
+    "device_journal": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "entity_id",
+      "entry_type",
+      "hash",
+      "id",
+      "prev_hash",
+      "seq",
+      "stream_id",
+      "summary_hash",
+      "tenant_id"
+     ]
+    },
+    "drawer_sessions": {
+     "op": "~",
+     "cols": [
+      "cash_in_cents",
+      "cash_out_cents",
+      "cash_refunds_cents",
+      "cash_sales_cents",
+      "closed_at",
+      "closed_by",
+      "counted_cents",
+      "expected_cents",
+      "note",
+      "opened_at",
+      "opened_by",
+      "opening_float_cents",
+      "refund_count",
+      "register_id",
+      "sale_count",
+      "status",
+      "tenant_id",
+      "variance_cents"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "refund_allocations": {
+     "op": "+~",
+     "cols": [
+      "original_quantity",
+      "refunded_gross_cents",
+      "refunded_quantity",
+      "refunded_vat_cents",
+      "sale_id",
+      "sale_line_id",
+      "tenant_id"
+     ]
+    },
+    "refund_lines": {
+     "op": "+",
+     "cols": [
+      "disposition",
+      "gross_cents",
+      "line_no",
+      "name",
+      "net_cents",
+      "quantity",
+      "refund_id",
+      "sale_line_id",
+      "sku",
+      "tenant_id",
+      "unit_price_cents",
+      "vat_cents",
+      "vat_rate_bp",
+      "waste_reason"
+     ]
+    },
+    "refunds": {
+     "op": "+",
+     "cols": [
+      "approved_by",
+      "approver_role",
+      "business_date",
+      "cash_paid_cents",
+      "cash_rounding_cents",
+      "cashier_id",
+      "correlation_id",
+      "created_at",
+      "device_id",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "net_cents",
+      "original_sale_id",
+      "payment_method",
+      "reason",
+      "refund_no",
+      "register_id",
+      "request_hash",
+      "session_id",
+      "tenant_id",
+      "total_cents",
+      "vat_cents"
+     ]
+    },
+    "sale_lines": {
+     "op": "+",
+     "cols": [
+      "discount_cents",
+      "discount_pct",
+      "discount_reason",
+      "gross_cents",
+      "line_no",
+      "name",
+      "net_cents",
+      "note",
+      "product_id",
+      "quantity",
+      "sale_id",
+      "sku",
+      "tax_category",
+      "tenant_id",
+      "unit_price_cents",
+      "vat_cents",
+      "vat_rate_bp"
+     ]
+    },
+    "sale_refund_state": {
+     "op": "+~",
+     "cols": [
+      "refunded_cash_cents",
+      "refunded_gross_cents",
+      "sale_id",
+      "tenant_id"
+     ]
+    },
+    "sales": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "cash_due_cents",
+      "cash_rounding_cents",
+      "cashier_id",
+      "change_cents",
+      "correlation_id",
+      "created_at",
+      "device_id",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "net_cents",
+      "payment_method",
+      "receipt_label",
+      "receipt_no",
+      "register_id",
+      "register_receipt_no",
+      "request_hash",
+      "session_id",
+      "tenant_id",
+      "tendered_cents",
+      "total_cents",
+      "vat_cents"
+     ]
+    }
+   },
+   "events": [
+    "pos.refund.completed",
+    "pos.sale.completed"
+   ],
+   "downstream": [
+    {
+     "consumer": "books.export",
+     "calls": 94,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "export_queue"
+     ],
+     "events": []
+    },
+    {
+     "consumer": "stock.consume",
+     "calls": 6,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "outbox_events",
+      "stock_balances",
+      "stock_movements"
+     ],
+     "events": [
+      "stock.changed"
+     ]
+    },
+    {
+     "consumer": "books.export",
+     "calls": 456,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "export_queue"
+     ],
+     "events": []
+    },
+    {
+     "consumer": "stock.consume",
+     "calls": 101,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "outbox_events",
+      "stock_balances",
+      "stock_movements"
+     ],
+     "events": [
+      "stock.changed"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "POST /api/v1/sync/quarantine/{row_id}/dismiss",
+   "ui": [],
+   "measured": true,
+   "calls": 1,
+   "realm": "office",
+   "permission": "reports",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "device_inbox": {
+     "op": "~",
+     "cols": [
+      "device_id",
+      "entry_hash",
+      "entry_id",
+      "entry_type",
+      "payload",
+      "payload_hash",
+      "reason",
+      "received_at",
+      "resolution_note",
+      "resolved_at",
+      "resolved_by",
+      "sale_id",
+      "seq",
+      "status",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "POST /api/v1/sync/quarantine/{row_id}/retry",
+   "ui": [],
+   "measured": true,
+   "calls": 7,
+   "realm": "office",
+   "permission": "reports",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "device_inbox": {
+     "op": "~",
+     "cols": [
+      "device_id",
+      "entry_hash",
+      "entry_id",
+      "entry_type",
+      "payload",
+      "payload_hash",
+      "reason",
+      "received_at",
+      "resolution_note",
+      "resolved_at",
+      "resolved_by",
+      "sale_id",
+      "seq",
+      "status",
+      "tenant_id"
+     ]
+    },
+    "device_journal": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "entity_id",
+      "entry_type",
+      "hash",
+      "id",
+      "prev_hash",
+      "seq",
+      "stream_id",
+      "summary_hash",
+      "tenant_id"
+     ]
+    },
+    "drawer_sessions": {
+     "op": "~",
+     "cols": [
+      "cash_in_cents",
+      "cash_out_cents",
+      "cash_refunds_cents",
+      "cash_sales_cents",
+      "closed_at",
+      "closed_by",
+      "counted_cents",
+      "expected_cents",
+      "note",
+      "opened_at",
+      "opened_by",
+      "opening_float_cents",
+      "refund_count",
+      "register_id",
+      "sale_count",
+      "status",
+      "tenant_id",
+      "variance_cents"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "refund_allocations": {
+     "op": "+~",
+     "cols": [
+      "original_quantity",
+      "refunded_gross_cents",
+      "refunded_quantity",
+      "refunded_vat_cents",
+      "sale_id",
+      "sale_line_id",
+      "tenant_id"
+     ]
+    },
+    "refund_lines": {
+     "op": "+",
+     "cols": [
+      "disposition",
+      "gross_cents",
+      "line_no",
+      "name",
+      "net_cents",
+      "quantity",
+      "refund_id",
+      "sale_line_id",
+      "sku",
+      "tenant_id",
+      "unit_price_cents",
+      "vat_cents",
+      "vat_rate_bp",
+      "waste_reason"
+     ]
+    },
+    "refunds": {
+     "op": "+",
+     "cols": [
+      "approved_by",
+      "approver_role",
+      "business_date",
+      "cash_paid_cents",
+      "cash_rounding_cents",
+      "cashier_id",
+      "correlation_id",
+      "created_at",
+      "device_id",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "net_cents",
+      "original_sale_id",
+      "payment_method",
+      "reason",
+      "refund_no",
+      "register_id",
+      "request_hash",
+      "session_id",
+      "tenant_id",
+      "total_cents",
+      "vat_cents"
+     ]
+    },
+    "sale_lines": {
+     "op": "+",
+     "cols": [
+      "discount_cents",
+      "discount_pct",
+      "discount_reason",
+      "gross_cents",
+      "line_no",
+      "name",
+      "net_cents",
+      "note",
+      "product_id",
+      "quantity",
+      "sale_id",
+      "sku",
+      "tax_category",
+      "tenant_id",
+      "unit_price_cents",
+      "vat_cents",
+      "vat_rate_bp"
+     ]
+    },
+    "sale_refund_state": {
+     "op": "+~",
+     "cols": [
+      "refunded_cash_cents",
+      "refunded_gross_cents",
+      "sale_id",
+      "tenant_id"
+     ]
+    },
+    "sales": {
+     "op": "+",
+     "cols": [
+      "business_date",
+      "cash_due_cents",
+      "cash_rounding_cents",
+      "cashier_id",
+      "change_cents",
+      "correlation_id",
+      "created_at",
+      "device_id",
+      "drawer_session_id",
+      "id",
+      "idempotency_key",
+      "net_cents",
+      "payment_method",
+      "receipt_label",
+      "receipt_no",
+      "register_id",
+      "register_receipt_no",
+      "request_hash",
+      "session_id",
+      "tenant_id",
+      "tendered_cents",
+      "total_cents",
+      "vat_cents"
+     ]
+    }
+   },
+   "events": [
+    "pos.refund.completed",
+    "pos.sale.completed"
+   ],
+   "downstream": [
+    {
+     "consumer": "books.export",
+     "calls": 94,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "export_queue"
+     ],
+     "events": []
+    },
+    {
+     "consumer": "stock.consume",
+     "calls": 6,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "outbox_events",
+      "stock_balances",
+      "stock_movements"
+     ],
+     "events": [
+      "stock.changed"
+     ]
+    },
+    {
+     "consumer": "books.export",
+     "calls": 456,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "export_queue"
+     ],
+     "events": []
+    },
+    {
+     "consumer": "stock.consume",
+     "calls": 101,
+     "writes": [
+      "event_consumers",
+      "event_inbox",
+      "outbox_events",
+      "stock_balances",
+      "stock_movements"
+     ],
+     "events": [
+      "stock.changed"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "POST /api/v1/tables/{table_id}/order",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1409,
+     "function": "selectTable",
+     "buttons": [
+      "${n} €"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 231,
+   "realm": "pos",
+   "permission": "orders",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "orders": {
+     "op": "+",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "order.opened"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/admin/kitchen-routes",
+   "ui": [],
+   "measured": true,
+   "calls": 14,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "kitchen_routes": {
+     "op": "+-",
+     "cols": [
+      "kitchen_id",
+      "location_id",
+      "register_id",
+      "station",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/admin/kitchen-timers",
+   "ui": [],
+   "measured": true,
+   "calls": 2,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "locations": {
+     "op": "~",
+     "cols": [
+      "code",
+      "kds_late_min",
+      "kds_warn_min",
+      "name",
+      "price_list_id",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/admin/kitchens/{kitchen_id}",
+   "ui": [],
+   "measured": true,
+   "calls": 1,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "kitchens": {
+     "op": "~",
+     "cols": [
+      "active",
+      "created_at",
+      "location_id",
+      "name",
+      "printer_name",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/admin/locations/{location_id}",
+   "ui": [],
+   "measured": true,
+   "calls": 2,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "locations": {
+     "op": "~",
+     "cols": [
+      "code",
+      "kds_late_min",
+      "kds_warn_min",
+      "name",
+      "price_list_id",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/admin/pos-settings",
+   "ui": [],
+   "measured": true,
+   "calls": 4,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "pos_settings": {
+     "op": "+",
+     "cols": [
+      "discount_free_pct",
+      "offline_limit_hours",
+      "open_price_max_cents",
+      "tenant_id",
+      "updated_at",
+      "updated_by"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/admin/registers/{register_id}",
+   "ui": [],
+   "measured": true,
+   "calls": 4,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "registers": {
+     "op": "~",
+     "cols": [
+      "active",
+      "code",
+      "location_id",
+      "name",
+      "receipt_floor",
+      "receipt_prefix",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/admin/registers/{register_id}/receipt-series",
+   "ui": [],
+   "measured": true,
+   "calls": 3,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "registers": {
+     "op": "~",
+     "cols": [
+      "active",
+      "code",
+      "location_id",
+      "name",
+      "receipt_floor",
+      "receipt_prefix",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/admin/staff/{staff_id}/credentials",
+   "ui": [],
+   "measured": true,
+   "calls": 25,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "staff": {
+     "op": "~",
+     "cols": [
+      "active",
+      "created_at",
+      "display_name",
+      "failed_login_attempts",
+      "failed_pin_attempts",
+      "id",
+      "login",
+      "login_locked_until",
+      "password_hash",
+      "pin_hash",
+      "pin_index",
+      "pin_locked_until",
+      "tenant_id",
+      "totp_last_step",
+      "totp_secret_enc"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/admin/staff/{staff_id}/pin",
+   "ui": [],
+   "measured": true,
+   "calls": 2,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "staff": {
+     "op": "~",
+     "cols": [
+      "active",
+      "created_at",
+      "display_name",
+      "failed_login_attempts",
+      "failed_pin_attempts",
+      "id",
+      "login",
+      "login_locked_until",
+      "password_hash",
+      "pin_hash",
+      "pin_index",
+      "pin_locked_until",
+      "tenant_id",
+      "totp_last_step",
+      "totp_secret_enc"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/admin/staff/{staff_id}/registers",
+   "ui": [],
+   "measured": true,
+   "calls": 381,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "staff_register_grants": {
+     "op": "+-",
+     "cols": [
+      "created_at",
+      "created_by",
+      "register_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/admin/tables/{table_id}",
+   "ui": [],
+   "measured": true,
+   "calls": 8,
+   "realm": "office",
+   "permission": "admin",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "dining_tables": {
+     "op": "~",
+     "cols": [
+      "active",
+      "code",
+      "kind",
+      "location_id",
+      "map_col",
+      "map_row",
+      "name",
+      "register_id",
+      "seats",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/catalog/groups/{group_id}",
+   "ui": [],
+   "measured": true,
+   "calls": 1,
+   "realm": "office",
+   "permission": "catalog.write",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "product_groups": {
+     "op": "~",
+     "cols": [
+      "active",
+      "name",
+      "parent_id",
+      "sort",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [
+    "catalog.group.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/catalog/products/{product_id}",
+   "ui": [],
+   "measured": true,
+   "calls": 3,
+   "realm": "office",
+   "permission": "catalog.write",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    },
+    "products": {
+     "op": "~",
+     "cols": [
+      "active",
+      "category",
+      "description",
+      "group_id",
+      "hidden_at_till",
+      "kind",
+      "name",
+      "prep_station",
+      "price_cents",
+      "short_name",
+      "sku",
+      "stock_item_id",
+      "stock_mode",
+      "tax_category",
+      "tenant_id",
+      "variant_label",
+      "variant_of_id",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "catalog.product.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/inventory/warehouses/{warehouse_id}",
+   "ui": [
+    {
+     "file": "office/inventory.mjs",
+     "line": 447,
+     "function": "put",
+     "buttons": [
+      "Lisa ladu",
+      "Loobu",
+      "Muuda nime",
+      "Müük võtab siit",
+      "Salvesta"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 4,
+   "realm": "office",
+   "permission": "inventory",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "warehouses": {
+     "op": "~",
+     "cols": [
+      "code",
+      "is_default",
+      "location_id",
+      "name",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/orders/{order_id}/lines",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 1442,
+     "function": "mutateOrder",
+     "buttons": []
+    },
+    {
+     "file": "one/app.mjs",
+     "line": 2316,
+     "function": "openExpressBill",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 232,
+   "realm": "pos",
+   "permission": "orders",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "order_lines": {
+     "op": "+~-",
+     "cols": [
+      "course",
+      "discount_approved_by",
+      "discount_by",
+      "discount_pct",
+      "discount_reason",
+      "discount_text",
+      "note",
+      "order_id",
+      "product_id",
+      "quantity",
+      "sent_quantity",
+      "tenant_id",
+      "unit_price_cents"
+     ]
+    },
+    "orders": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "order.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/orders/{order_id}/lines/{product_id}/discount",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 517,
+     "function": "submitDiscount",
+     "buttons": [
+      "Eemalda soodustus",
+      "Logi sisse"
+     ]
+    }
+   ],
+   "measured": true,
+   "calls": 17,
+   "realm": "pos",
+   "permission": "orders",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "approvals": {
+     "op": "~",
+     "cols": [
+      "action",
+      "approver_id",
+      "approver_role",
+      "created_at",
+      "device_id",
+      "expires_at",
+      "id",
+      "request_hash",
+      "requested_by",
+      "session_id",
+      "tenant_id",
+      "used_at"
+     ]
+    },
+    "order_lines": {
+     "op": "~",
+     "cols": [
+      "course",
+      "discount_approved_by",
+      "discount_by",
+      "discount_pct",
+      "discount_reason",
+      "discount_text",
+      "note",
+      "order_id",
+      "product_id",
+      "quantity",
+      "sent_quantity",
+      "tenant_id",
+      "unit_price_cents"
+     ]
+    },
+    "orders": {
+     "op": "~",
+     "cols": [
+      "created_at",
+      "fired_course",
+      "id",
+      "location_id",
+      "merged_into",
+      "opened_by",
+      "sale_id",
+      "status",
+      "table_id",
+      "tenant_id",
+      "updated_at",
+      "version"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "order.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/pricing/outlets/{location_id}",
+   "ui": [],
+   "measured": true,
+   "calls": 9,
+   "realm": "office",
+   "permission": "pricing.approve",
+   "roles": [
+    "manager",
+    "owner"
+   ],
+   "writes": {
+    "locations": {
+     "op": "~",
+     "cols": [
+      "code",
+      "kds_late_min",
+      "kds_warn_min",
+      "name",
+      "price_list_id",
+      "tenant_id"
+     ]
+    },
+    "outbox_events": {
+     "op": "+",
+     "cols": [
+      "actor",
+      "aggregate_id",
+      "aggregate_type",
+      "aggregate_version",
+      "causation_id",
+      "correlation_id",
+      "id",
+      "location_id",
+      "occurred_at",
+      "payload",
+      "payload_hash",
+      "recorded_seq",
+      "source",
+      "tenant_id",
+      "type",
+      "version"
+     ]
+    }
+   },
+   "events": [
+    "pricing.outlet.changed"
+   ],
+   "downstream": []
+  },
+  {
+   "route": "PUT /api/v1/registers/{register_id}/sold-out",
+   "ui": [
+    {
+     "file": "one/app.mjs",
+     "line": 840,
+     "function": "toggleSoldOut",
+     "buttons": []
+    }
+   ],
+   "measured": true,
+   "calls": 4,
+   "realm": "pos",
+   "permission": "orders",
+   "roles": [
+    "cashier",
+    "manager",
+    "owner",
+    "waiter"
+   ],
+   "writes": {
+    "auth_events": {
+     "op": "+",
+     "cols": [
+      "at",
+      "detail",
+      "device_id",
+      "event",
+      "ip",
+      "outcome",
+      "session_id",
+      "staff_id",
+      "tenant_id"
+     ]
+    },
+    "product_availability": {
+     "op": "+-",
+     "cols": [
+      "location_id",
+      "product_id",
+      "sold_out_at",
+      "sold_out_by",
+      "tenant_id"
+     ]
+    }
+   },
+   "events": [],
+   "downstream": []
+  }
+ ],
+ "consumers": {
+  "pos.refund.completed": [
+   {
+    "consumer": "books.export",
+    "calls": 94,
+    "writes": [
+     "event_consumers",
+     "event_inbox",
+     "export_queue"
+    ],
+    "events": []
+   },
+   {
+    "consumer": "stock.consume",
+    "calls": 6,
+    "writes": [
+     "event_consumers",
+     "event_inbox",
+     "outbox_events",
+     "stock_balances",
+     "stock_movements"
+    ],
+    "events": [
+     "stock.changed"
+    ]
+   }
+  ],
+  "pos.sale.completed": [
+   {
+    "consumer": "books.export",
+    "calls": 456,
+    "writes": [
+     "event_consumers",
+     "event_inbox",
+     "export_queue"
+    ],
+    "events": []
+   },
+   {
+    "consumer": "stock.consume",
+    "calls": 101,
+    "writes": [
+     "event_consumers",
+     "event_inbox",
+     "outbox_events",
+     "stock_balances",
+     "stock_movements"
+    ],
+    "events": [
+     "stock.changed"
+    ]
+   }
+  ]
+ },
+ "ui_calls_without_route": [],
+ "app_hard_deletes": [
+  "kitchen_routes",
+  "order_lines",
+  "product_availability",
+  "staff_register_grants"
+ ],
+ "unmeasured_write_routes": [],
+ "columns_never_written": {},
+ "catalog": {
+  "tax_rates": [
+   "id",
+   "category",
+   "rate_bp",
+   "valid_from",
+   "valid_to"
+  ],
+  "tenants": [
+   "id",
+   "name"
+  ],
+  "ai_proposals": [
+   "id",
+   "tenant_id",
+   "intent",
+   "payload",
+   "payload_hash",
+   "observed_hash",
+   "agent",
+   "idempotency_key",
+   "rationale",
+   "source_ref",
+   "status",
+   "created_at",
+   "expires_at",
+   "decided_by",
+   "decided_at",
+   "decision_note",
+   "result_ref"
+  ],
+  "auth_events": [
+   "id",
+   "tenant_id",
+   "at",
+   "event",
+   "outcome",
+   "staff_id",
+   "device_id",
+   "session_id",
+   "ip",
+   "detail"
+  ],
+  "bank_transactions": [
+   "id",
+   "tenant_id",
+   "bank_tx_id",
+   "booked_date",
+   "amount_cents",
+   "reference",
+   "payer",
+   "invoice_id",
+   "allocated_cents",
+   "status",
+   "created_at"
+  ],
+  "device_cursors": [
+   "tenant_id",
+   "device_id",
+   "last_seq",
+   "last_hash",
+   "updated_at"
+  ],
+  "device_inbox": [
+   "id",
+   "tenant_id",
+   "device_id",
+   "seq",
+   "entry_id",
+   "entry_type",
+   "entry_hash",
+   "payload",
+   "payload_hash",
+   "status",
+   "reason",
+   "sale_id",
+   "received_at",
+   "resolved_by",
+   "resolved_at",
+   "resolution_note"
+  ],
+  "device_journal": [
+   "id",
+   "tenant_id",
+   "stream_id",
+   "seq",
+   "entry_type",
+   "entity_id",
+   "summary_hash",
+   "prev_hash",
+   "hash",
+   "created_at"
+  ],
+  "edge_sync_state": [
+   "tenant_id",
+   "device_id",
+   "last_contact_at",
+   "max_seen_at",
+   "offline_limit_hours"
+  ],
+  "event_consumers": [
+   "name",
+   "tenant_id",
+   "cursor",
+   "lease_owner",
+   "lease_until",
+   "fencing_token",
+   "failing_seq",
+   "attempts",
+   "next_attempt_at",
+   "last_error",
+   "blocked_at",
+   "updated_at"
+  ],
+  "event_dead_letters": [
+   "id",
+   "consumer",
+   "tenant_id",
+   "event_id",
+   "recorded_seq",
+   "attempts",
+   "error",
+   "created_at",
+   "resolved_at",
+   "resolution"
+  ],
+  "event_inbox": [
+   "consumer",
+   "event_id",
+   "tenant_id",
+   "recorded_seq",
+   "processed_at"
+  ],
+  "export_queue": [
+   "id",
+   "tenant_id",
+   "destination",
+   "event_id",
+   "event_type",
+   "event_version",
+   "recorded_seq",
+   "payload",
+   "payload_hash",
+   "status",
+   "receipt_id",
+   "created_at"
+  ],
+  "items": [
+   "id",
+   "tenant_id",
+   "sku",
+   "name",
+   "kind",
+   "uom",
+   "active"
+  ],
+  "mock_terminal_refunds": [
+   "refund_id",
+   "tenant_id",
+   "payment_id",
+   "amount_cents",
+   "result",
+   "created_at"
+  ],
+  "mock_terminal_txns": [
+   "payment_id",
+   "tenant_id",
+   "amount_cents",
+   "result",
+   "created_at"
+  ],
+  "outbox_events": [
+   "id",
+   "tenant_id",
+   "type",
+   "version",
+   "source",
+   "occurred_at",
+   "correlation_id",
+   "payload",
+   "payload_hash",
+   "recorded_seq",
+   "aggregate_type",
+   "aggregate_id",
+   "aggregate_version",
+   "causation_id",
+   "actor",
+   "location_id"
+  ],
+  "pos_settings": [
+   "tenant_id",
+   "offline_limit_hours",
+   "open_price_max_cents",
+   "discount_free_pct",
+   "updated_at",
+   "updated_by"
+  ],
+  "price_lists": [
+   "id",
+   "tenant_id",
+   "name",
+   "active"
+  ],
+  "product_groups": [
+   "id",
+   "tenant_id",
+   "parent_id",
+   "name",
+   "sort",
+   "active"
+  ],
+  "staff": [
+   "id",
+   "tenant_id",
+   "display_name",
+   "active",
+   "pin_hash",
+   "pin_index",
+   "failed_pin_attempts",
+   "pin_locked_until",
+   "login",
+   "password_hash",
+   "totp_secret_enc",
+   "totp_last_step",
+   "failed_login_attempts",
+   "login_locked_until",
+   "created_at"
+  ],
+  "suppliers": [
+   "id",
+   "tenant_id",
+   "code",
+   "name"
+  ],
+  "sync_outbox": [
+   "entry_id",
+   "tenant_id",
+   "device_id",
+   "seq",
+   "entry_type",
+   "payload",
+   "payload_hash",
+   "status",
+   "attempts",
+   "next_attempt_at",
+   "last_error",
+   "server_result",
+   "created_at",
+   "acked_at"
+  ],
+  "tenant_counters": [
+   "tenant_id",
+   "name",
+   "value"
+  ],
+  "approvals": [
+   "id",
+   "tenant_id",
+   "action",
+   "request_hash",
+   "approver_id",
+   "approver_role",
+   "requested_by",
+   "session_id",
+   "device_id",
+   "created_at",
+   "expires_at",
+   "used_at"
+  ],
+  "locations": [
+   "id",
+   "tenant_id",
+   "code",
+   "name",
+   "price_list_id",
+   "kds_warn_min",
+   "kds_late_min"
+  ],
+  "products": [
+   "id",
+   "tenant_id",
+   "sku",
+   "name",
+   "price_cents",
+   "tax_category",
+   "category",
+   "active",
+   "stock_mode",
+   "stock_item_id",
+   "group_id",
+   "short_name",
+   "kind",
+   "hidden_at_till",
+   "description",
+   "version",
+   "prep_station",
+   "variant_of_id",
+   "variant_label"
+  ],
+  "day_closures": [
+   "id",
+   "tenant_id",
+   "location_id",
+   "business_date",
+   "z_no",
+   "created_by",
+   "created_at",
+   "report_json",
+   "report_hash"
+  ],
+  "kitchens": [
+   "id",
+   "tenant_id",
+   "location_id",
+   "name",
+   "printer_name",
+   "active",
+   "created_at"
+  ],
+  "price_versions": [
+   "id",
+   "tenant_id",
+   "product_id",
+   "price_list_id",
+   "price_cents",
+   "valid_from",
+   "status",
+   "reason",
+   "created_by",
+   "created_at",
+   "decided_by",
+   "decided_at",
+   "decision_note"
+  ],
+  "product_availability": [
+   "id",
+   "tenant_id",
+   "location_id",
+   "product_id",
+   "sold_out_at",
+   "sold_out_by"
+  ],
+  "product_barcodes": [
+   "id",
+   "tenant_id",
+   "product_id",
+   "code"
+  ],
+  "recipes": [
+   "id",
+   "tenant_id",
+   "product_id",
+   "output_item_id",
+   "version",
+   "valid_from",
+   "yield_micro",
+   "created_at"
+  ],
+  "registers": [
+   "id",
+   "tenant_id",
+   "location_id",
+   "code",
+   "name",
+   "active",
+   "receipt_prefix",
+   "receipt_floor"
+  ],
+  "staff_roles": [
+   "id",
+   "staff_id",
+   "tenant_id",
+   "role",
+   "location_id"
+  ],
+  "warehouses": [
+   "id",
+   "tenant_id",
+   "location_id",
+   "code",
+   "name",
+   "is_default"
+  ],
+  "devices": [
+   "id",
+   "tenant_id",
+   "location_id",
+   "register_id",
+   "name",
+   "token_hash",
+   "enrolled_by",
+   "created_at",
+   "last_seen_at",
+   "revoked_at",
+   "failed_pin_attempts",
+   "pin_locked_until"
+  ],
+  "dining_tables": [
+   "id",
+   "tenant_id",
+   "location_id",
+   "code",
+   "name",
+   "active",
+   "kind",
+   "register_id",
+   "seats",
+   "map_row",
+   "map_col"
+  ],
+  "drawer_sessions": [
+   "id",
+   "tenant_id",
+   "register_id",
+   "status",
+   "opened_by",
+   "opened_at",
+   "opening_float_cents",
+   "cash_sales_cents",
+   "sale_count",
+   "cash_refunds_cents",
+   "cash_in_cents",
+   "cash_out_cents",
+   "refund_count",
+   "closed_by",
+   "closed_at",
+   "expected_cents",
+   "counted_cents",
+   "variance_cents",
+   "note"
+  ],
+  "enrollment_codes": [
+   "id",
+   "tenant_id",
+   "code_hash",
+   "location_id",
+   "register_id",
+   "device_name",
+   "created_by",
+   "created_at",
+   "expires_at",
+   "used_at",
+   "device_id"
+  ],
+  "kitchen_routes": [
+   "id",
+   "tenant_id",
+   "location_id",
+   "register_id",
+   "station",
+   "kitchen_id"
+  ],
+  "production_batches": [
+   "id",
+   "tenant_id",
+   "recipe_id",
+   "warehouse_id",
+   "output_item_id",
+   "output_qty_micro",
+   "cost_cents",
+   "idempotency_key",
+   "created_by",
+   "created_at"
+  ],
+  "recipe_lines": [
+   "id",
+   "recipe_id",
+   "tenant_id",
+   "item_id",
+   "qty_micro"
+  ],
+  "staff_register_grants": [
+   "id",
+   "tenant_id",
+   "staff_id",
+   "register_id",
+   "created_by",
+   "created_at"
+  ],
+  "stock_balances": [
+   "tenant_id",
+   "item_id",
+   "warehouse_id",
+   "qty_micro",
+   "value_cents",
+   "last_unit_cost_micro"
+  ],
+  "stock_movements": [
+   "id",
+   "tenant_id",
+   "item_id",
+   "warehouse_id",
+   "kind",
+   "qty_micro",
+   "value_cents",
+   "cogs_cents",
+   "ref_type",
+   "ref_id",
+   "ref_line",
+   "negative_stock",
+   "business_date",
+   "created_at"
+  ],
+  "supplier_documents": [
+   "id",
+   "tenant_id",
+   "supplier_id",
+   "doc_type",
+   "doc_no",
+   "doc_date",
+   "warehouse_id",
+   "matches_document_id",
+   "status",
+   "freight_cents",
+   "created_by",
+   "created_at",
+   "posted_by",
+   "posted_at"
+  ],
+  "auth_sessions": [
+   "id",
+   "tenant_id",
+   "token_hash",
+   "staff_id",
+   "device_id",
+   "kind",
+   "mfa",
+   "created_at",
+   "last_seen_at",
+   "expires_at",
+   "revoked_at"
+  ],
+  "drawer_cash_movements": [
+   "id",
+   "tenant_id",
+   "register_id",
+   "drawer_session_id",
+   "sequence_no",
+   "direction",
+   "amount_cents",
+   "reason_code",
+   "reason_text",
+   "actor",
+   "approval_id",
+   "idempotency_key",
+   "request_hash",
+   "created_at"
+  ],
+  "sales": [
+   "id",
+   "tenant_id",
+   "receipt_no",
+   "register_id",
+   "drawer_session_id",
+   "cashier_id",
+   "device_id",
+   "session_id",
+   "idempotency_key",
+   "request_hash",
+   "correlation_id",
+   "created_at",
+   "business_date",
+   "payment_method",
+   "net_cents",
+   "vat_cents",
+   "total_cents",
+   "cash_rounding_cents",
+   "cash_due_cents",
+   "tendered_cents",
+   "change_cents",
+   "register_receipt_no",
+   "receipt_label"
+  ],
+  "supplier_document_lines": [
+   "id",
+   "document_id",
+   "tenant_id",
+   "line_no",
+   "item_id",
+   "qty_micro",
+   "net_cents",
+   "vat_rate_bp",
+   "vat_recoverable"
+  ],
+  "supplier_returns": [
+   "id",
+   "tenant_id",
+   "document_id",
+   "return_no",
+   "item_id",
+   "qty_micro",
+   "value_cents",
+   "ref_line",
+   "business_date",
+   "returned_by",
+   "created_at"
+  ],
+  "orders": [
+   "id",
+   "tenant_id",
+   "location_id",
+   "table_id",
+   "status",
+   "version",
+   "opened_by",
+   "created_at",
+   "updated_at",
+   "sale_id",
+   "merged_into",
+   "fired_course"
+  ],
+  "refunds": [
+   "id",
+   "tenant_id",
+   "refund_no",
+   "original_sale_id",
+   "register_id",
+   "drawer_session_id",
+   "cashier_id",
+   "approved_by",
+   "approver_role",
+   "device_id",
+   "session_id",
+   "reason",
+   "idempotency_key",
+   "request_hash",
+   "correlation_id",
+   "created_at",
+   "business_date",
+   "payment_method",
+   "total_cents",
+   "vat_cents",
+   "net_cents",
+   "cash_rounding_cents",
+   "cash_paid_cents"
+  ],
+  "sale_lines": [
+   "id",
+   "sale_id",
+   "tenant_id",
+   "line_no",
+   "product_id",
+   "sku",
+   "name",
+   "unit_price_cents",
+   "quantity",
+   "note",
+   "discount_pct",
+   "discount_reason",
+   "discount_cents",
+   "gross_cents",
+   "tax_category",
+   "vat_rate_bp",
+   "vat_cents",
+   "net_cents"
+  ],
+  "sale_refund_state": [
+   "sale_id",
+   "tenant_id",
+   "refunded_gross_cents",
+   "refunded_cash_cents"
+  ],
+  "customer_invoices": [
+   "id",
+   "tenant_id",
+   "invoice_no",
+   "reference_no",
+   "order_id",
+   "sale_id",
+   "customer_name",
+   "customer_code",
+   "amount_cents",
+   "paid_cents",
+   "status",
+   "due_date",
+   "created_by",
+   "created_at"
+  ],
+  "kitchen_tickets": [
+   "id",
+   "tenant_id",
+   "location_id",
+   "order_id",
+   "sale_id",
+   "kind",
+   "ticket_no",
+   "table_name",
+   "status",
+   "idempotency_key",
+   "created_at",
+   "ready_at"
+  ],
+  "order_line_moves": [
+   "id",
+   "tenant_id",
+   "from_order_id",
+   "to_order_id",
+   "product_id",
+   "quantity",
+   "sent_quantity",
+   "moved_by",
+   "created_at"
+  ],
+  "order_lines": [
+   "id",
+   "order_id",
+   "tenant_id",
+   "product_id",
+   "quantity",
+   "sent_quantity",
+   "unit_price_cents",
+   "note",
+   "discount_pct",
+   "discount_reason",
+   "discount_text",
+   "discount_by",
+   "discount_approved_by",
+   "course"
+  ],
+  "payments": [
+   "id",
+   "tenant_id",
+   "order_id",
+   "sale_id",
+   "invoice_id",
+   "method",
+   "status",
+   "amount_cents",
+   "rounding_cents",
+   "tendered_cents",
+   "change_cents",
+   "register_id",
+   "drawer_session_id",
+   "provider_ref",
+   "idempotency_key",
+   "request_hash",
+   "created_by",
+   "created_at",
+   "updated_at"
+  ],
+  "refund_allocations": [
+   "sale_line_id",
+   "tenant_id",
+   "sale_id",
+   "original_quantity",
+   "refunded_quantity",
+   "refunded_gross_cents",
+   "refunded_vat_cents"
+  ],
+  "refund_lines": [
+   "id",
+   "refund_id",
+   "tenant_id",
+   "line_no",
+   "sale_line_id",
+   "sku",
+   "name",
+   "unit_price_cents",
+   "quantity",
+   "gross_cents",
+   "vat_rate_bp",
+   "vat_cents",
+   "net_cents",
+   "disposition",
+   "waste_reason"
+  ],
+  "card_refund_attempts": [
+   "id",
+   "tenant_id",
+   "sale_id",
+   "payment_id",
+   "register_id",
+   "idempotency_key",
+   "request_hash",
+   "amount_cents",
+   "status",
+   "refund_id",
+   "cashier_id",
+   "approved_by",
+   "approver_role",
+   "provider_ref",
+   "detail",
+   "created_at",
+   "updated_at"
+  ],
+  "kitchen_ticket_lines": [
+   "id",
+   "ticket_id",
+   "tenant_id",
+   "product_id",
+   "name",
+   "quantity",
+   "station",
+   "note",
+   "kitchen_id",
+   "ready_at",
+   "started_at",
+   "course"
+  ],
+  "order_voids": [
+   "id",
+   "tenant_id",
+   "order_id",
+   "ticket_id",
+   "product_id",
+   "name",
+   "quantity",
+   "reason_code",
+   "reason_text",
+   "voided_by",
+   "approved_by",
+   "approval_id",
+   "created_at"
+  ]
+ }
+}
