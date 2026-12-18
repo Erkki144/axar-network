@@ -432,3 +432,57 @@ def test_reconciliation_catches_a_document_that_disagrees_with_its_movements(st)
     inv = st["m"].get("/api/v1/inventory/reconciliation").json()
     assert not inv["ok"]
     assert {m.get("write_off") or m.get("stock_count") for m in inv["mismatches"]} == {w["id"], c["id"]}
+
+
+# --------------------------------------------- valuation rule and service-layer guards (18.12)
+
+
+def test_a_gain_after_two_purchase_prices_is_valued_at_the_moving_average_not_the_last_price(st):
+    """24 bottles at 100 + 12 bottles at 200 -> average 4800 / 36 = 133.33 cents; one bottle too
+    many found is worth 133, not 200 (the last price) - ADR-0011 weighted average."""
+    deliver(st, doc_no="SL-2", qty=KG, net=500, extra_lines=[
+        {"item_id": st["bottle"], "qty_micro": 12 * KG, "net_cents": 12 * 200, "vat_rate_bp": 2400}])
+    assert stock(st, st["bottle"]) == (36 * KG, 4800)
+    c = new_count(st).json()["id"]
+    view = enter(st, c, [(st["bottle"], 37 * KG, False)])
+    assert view.status_code == 200 and view.json()["summary"]["gain_cents"] == 133     # preview = posting
+    r = post(st, c)
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"]["gain_cents"] == 133
+    assert stock(st, st["bottle"]) == (37 * KG, 4933)
+    recon_ok(st)
+
+
+def test_a_gain_on_an_empty_shelf_uses_the_last_known_average(st):
+    """All bottles written off (balance 0, value 0); the count still finds 2: they come back at
+    the last known average 100 each, not at value / quantity of an empty balance."""
+    assert write_off(st, [{"item_id": st["bottle"], "qty_micro": 24 * KG}]).status_code == 201
+    assert stock(st, st["bottle"]) == (0, 0)
+    c = new_count(st).json()["id"]
+    view = enter(st, c, [(st["bottle"], 2 * KG, False)])
+    assert view.status_code == 200 and view.json()["summary"]["gain_cents"] == 2 * BOTTLE_NET
+    r = post(st, c)
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"]["gain_cents"] == 2 * BOTTLE_NET
+    assert stock(st, st["bottle"]) == (2 * KG, 2 * BOTTLE_NET)
+    recon_ok(st)
+
+
+def test_the_service_layer_refuses_what_the_api_schema_also_refuses(st):
+    """Money/stock rules live in the domain, not only in the HTTP schema: a caller that skips the
+    API (worker, import, CLI) gets the same refusal."""
+    from datetime import date, datetime, timezone
+
+    from axar_pos import inventory
+
+    now = datetime(2026, 3, 10, 12, 0, tzinfo=timezone.utc)
+    with st["app"].state.session_factory() as s:
+        with pytest.raises(inventory.InvalidInventory, match="reason must be one of"):
+            inventory.write_off(s, "t-a", warehouse_id=st["wh"], reason="stolen", note=None,
+                                lines=[inventory.WriteOffLine(item_id=st["potato"], qty_micro=KG)],
+                                key=str(uuid.uuid4()), actor="test", now=now, bdate=date(2026, 3, 10))
+    c = new_count(st).json()["id"]
+    with st["app"].state.session_factory() as s:
+        with pytest.raises(inventory.InvalidInventory, match="cannot be negative"):
+            inventory.set_count_lines(s, "t-a", c, [(st["potato"], -KG, False)])
+    assert stock(st, st["potato"]) == (10 * KG, POT_NET) and moves(st, "write_off") == 0

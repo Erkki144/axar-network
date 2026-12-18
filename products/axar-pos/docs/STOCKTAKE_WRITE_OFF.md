@@ -47,7 +47,11 @@ Kinnitamisel tehakse järgmist:
    kannab müügi aega, mitte töötlemise aega.
 5. Vahe kantakse **praegusele** saldole. Pärast loendushetke tehtud müügid jäävad alles.
    Näide: arvel 10 kg, loetud 10 kg, pärast loendust müüdi 0,2 kg → kinnitamise järel 9,8 kg.
-6. Ülejääk (`count_gain`) hinnatakse kauba viimase ostuhinnaga. Puudujääk (`count_loss`) läheb
+6. Ülejääk (`count_gain`) hinnatakse kauba **kaalutud keskmise omahinnaga** selles laos
+   (`last_unit_cost_micro`: keskmine pärast viimast liikumist, mille järel saldo oli positiivne).
+   Kui ladu on tühi või miinuses, kasutatakse viimast teadaolevat keskmist. See on kooskõlas
+   ADR-0011-ga. **Parandus 18.12:** varasem tekst „viimane ostuhind“ oli vale. Kood ei ole kunagi
+   viimast ostuhinda eraldi hoidnud, seda kinnitavad nüüd testid. Puudujääk (`count_loss`) läheb
    välja keskmise omahinnaga ja on kulu, mitte COGS. Liikumised kannavad `created_at = as_of`.
 7. Rida jätab alles arvestusliku koguse, vahe ja väärtuse. Dokument jätab alles kogu ülejäägi ja
    puudujäägi, kinnitaja ja aja. Auditisündmus on `stock.count.posted`.
