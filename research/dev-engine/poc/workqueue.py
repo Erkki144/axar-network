@@ -8,7 +8,16 @@ agents must never decide themselves:
 - fencing token: a worker whose lease was taken over cannot complete or write results any more;
 - one writer per git branch (a branch lease is part of the claim, so two agents never push to one branch);
 - stop switch: one row stops every new claim at once;
-- budget: paid model calls are refused unless the owner set a cap > 0 (default 0).
+- budget: paid model calls are refused unless the owner set a cap > 0 (default 0); every reservation
+  has an identity, so a retried reservation is not charged twice;
+- publication: the database fence does NOT fence an external push. A worker only records a durable
+  publication INTENT (expected remote SHA -> new SHA, deterministic op id); a separate publisher
+  with the only write token pushes with compare-and-swap and reconciles a lost answer by reading
+  the remote, never by blind retry.
+
+Review fixes after AION 18.12 (#60 comment 7824923054): an expired lease is dead even before a
+takeover; claims and the stop switch are serialized on the control row (no same-branch race, no
+claim slipping past a committed stop); spend amounts are positive and spent can never go negative.
 
 Agents (Claude Code, Codex, OpenHands, Aider ...) are interchangeable workers on top of this.
 """
@@ -24,8 +33,21 @@ CREATE TABLE IF NOT EXISTS engine_control (
     id int PRIMARY KEY CHECK (id = 1),
     stopped boolean NOT NULL DEFAULT false,
     paid_budget_cents bigint NOT NULL DEFAULT 0 CHECK (paid_budget_cents >= 0),
-    paid_spent_cents bigint NOT NULL DEFAULT 0,
+    paid_spent_cents bigint NOT NULL DEFAULT 0 CHECK (paid_spent_cents >= 0),
     CHECK (paid_spent_cents <= paid_budget_cents)
+);
+CREATE TABLE IF NOT EXISTS engine_spend (
+    reservation_id text PRIMARY KEY,
+    cents bigint NOT NULL CHECK (cents > 0)
+);
+CREATE TABLE IF NOT EXISTS engine_publications (
+    op_id text PRIMARY KEY,                 -- job:fence:new_sha, the same on every retry
+    job_id bigint NOT NULL,
+    fence bigint NOT NULL,
+    branch text NOT NULL,
+    expected_sha text NOT NULL,             -- remote head the push is based on (CAS)
+    new_sha text NOT NULL,
+    state text NOT NULL DEFAULT 'intent' CHECK (state IN ('intent', 'published', 'conflict'))
 );
 INSERT INTO engine_control (id) VALUES (1) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS engine_jobs (
@@ -56,6 +78,10 @@ class BudgetExceeded(Exception):
     pass
 
 
+class Conflict(Exception):
+    pass
+
+
 @dataclass
 class Claim:
     job_id: int
@@ -80,15 +106,18 @@ def enqueue(conn, task_key: str, branch: str) -> int:
 def claim(conn, worker: str, lease: timedelta, max_attempts: int = 3) -> Claim | None:
     """Take the oldest available job: queued, or running with an expired lease (holder crashed)."""
     with conn.transaction():
-        if conn.execute("SELECT stopped FROM engine_control WHERE id=1").fetchone()[0]:
+        # FOR UPDATE on the one control row serializes claims with each other and with set_stop:
+        # two claims for the same branch cannot both pass the NOT EXISTS check, and a claim either
+        # commits before a stop or sees it.
+        if conn.execute("SELECT stopped FROM engine_control WHERE id=1 FOR UPDATE").fetchone()[0]:
             raise Stopped("stop switch is on")
         # expired leases are failed over first; attempts bound a poison job
         conn.execute("UPDATE engine_jobs SET state='failed', holder=NULL WHERE state='running' "
-                     "AND lease_until < now() AND attempts >= %s", (max_attempts,))
+                     "AND lease_until < clock_timestamp() AND attempts >= %s", (max_attempts,))
         row = conn.execute(
             """
             SELECT id FROM engine_jobs j
-             WHERE (state = 'queued' OR (state = 'running' AND lease_until < now()))
+             WHERE (state = 'queued' OR (state = 'running' AND lease_until < clock_timestamp()))
                AND NOT EXISTS (SELECT 1 FROM engine_jobs o WHERE o.branch = j.branch AND o.state = 'running'
                                AND o.id <> j.id)   -- an expired holder on the branch is failed over first
              ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
@@ -96,7 +125,7 @@ def claim(conn, worker: str, lease: timedelta, max_attempts: int = 3) -> Claim |
         if row is None:
             return None
         r = conn.execute(
-            "UPDATE engine_jobs SET state='running', holder=%s, lease_until=now()+%s, fence=fence+1, "
+            "UPDATE engine_jobs SET state='running', holder=%s, lease_until=clock_timestamp()+%s, fence=fence+1, "
             "attempts=attempts+1 WHERE id=%s RETURNING id, task_key, branch, fence",
             (worker, lease, row[0])).fetchone()
         return Claim(*r)
@@ -104,7 +133,8 @@ def claim(conn, worker: str, lease: timedelta, max_attempts: int = 3) -> Claim |
 
 def heartbeat(conn, c: Claim, lease: timedelta) -> None:
     with conn.transaction():
-        n = conn.execute("UPDATE engine_jobs SET lease_until=now()+%s WHERE id=%s AND fence=%s AND state='running'",
+        n = conn.execute("UPDATE engine_jobs SET lease_until=clock_timestamp()+%s WHERE id=%s AND fence=%s AND state='running' "
+                         "AND lease_until > clock_timestamp()",
                          (lease, c.job_id, c.fence)).rowcount
         if n != 1:
             raise LostLease(f"job {c.job_id}: fence {c.fence} is stale")
@@ -114,20 +144,65 @@ def complete(conn, c: Claim, result: str) -> None:
     """Only the current fence holder can finish; a stale worker's late result is refused."""
     with conn.transaction():
         n = conn.execute("UPDATE engine_jobs SET state='done', result=%s, holder=NULL WHERE id=%s AND fence=%s "
-                         "AND state='running'", (result, c.job_id, c.fence)).rowcount
+                         "AND state='running' AND lease_until > clock_timestamp()", (result, c.job_id, c.fence)).rowcount
         if n != 1:
             raise LostLease(f"job {c.job_id}: fence {c.fence} is stale")
 
 
-def spend(conn, cents: int) -> None:
-    """Reserve paid-model spend before the call. Default budget 0 refuses every paid call."""
+def spend(conn, cents: int, reservation_id: str) -> None:
+    """Reserve paid-model spend before the call. Default budget 0 refuses every paid call.
+    The same reservation_id again is a retry: charged once; with another amount it is refused."""
+    if not isinstance(cents, int) or isinstance(cents, bool) or cents <= 0:
+        raise ValueError("cents must be a positive integer")
     with conn.transaction():
+        conn.execute("SELECT 1 FROM engine_control WHERE id=1 FOR UPDATE")
+        prev = conn.execute("SELECT cents FROM engine_spend WHERE reservation_id=%s", (reservation_id,)).fetchone()
+        if prev:
+            if prev[0] != cents:
+                raise Conflict(f"reservation {reservation_id} was {prev[0]} cents, not {cents}")
+            return
         n = conn.execute("UPDATE engine_control SET paid_spent_cents = paid_spent_cents + %s "
                          "WHERE id=1 AND paid_spent_cents + %s <= paid_budget_cents", (cents, cents)).rowcount
         if n != 1:
             raise BudgetExceeded(f"{cents} cents is over the owner's budget")
+        conn.execute("INSERT INTO engine_spend (reservation_id, cents) VALUES (%s, %s)", (reservation_id, cents))
 
 
 def set_stop(conn, stopped: bool) -> None:
     with conn.transaction():
         conn.execute("UPDATE engine_control SET stopped=%s WHERE id=1", (stopped,))
+
+
+def intend_publish(conn, c: Claim, expected_sha: str, new_sha: str) -> str:
+    """Worker side: durable intent, only while the lease is live and the engine is not stopped.
+    Returns the op id the publisher pushes under. The worker never holds a write token."""
+    op = f"{c.job_id}:{c.fence}:{new_sha}"
+    with conn.transaction():
+        if conn.execute("SELECT stopped FROM engine_control WHERE id=1 FOR SHARE").fetchone()[0]:
+            raise Stopped("stop switch is on: nothing new is published")
+        ok = conn.execute("SELECT 1 FROM engine_jobs WHERE id=%s AND fence=%s AND state='running' "
+                          "AND lease_until > clock_timestamp() FOR SHARE", (c.job_id, c.fence)).fetchone()
+        if not ok:
+            raise LostLease(f"job {c.job_id}: fence {c.fence} is stale")
+        conn.execute("INSERT INTO engine_publications (op_id, job_id, fence, branch, expected_sha, new_sha) "
+                     "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (op_id) DO NOTHING",
+                     (op, c.job_id, c.fence, c.branch, expected_sha, new_sha))
+    return op
+
+
+def reconcile(conn, op_id: str, remote_sha: str) -> str:
+    """Publisher side, after a push answer OR after a lost answer: decide from the remote head.
+    remote == new      -> published (the push landed even if the answer was lost)
+    remote == expected -> still 'intent': safe to push again with the same CAS
+    anything else      -> conflict: someone else moved the branch; never force over it."""
+    with conn.transaction():
+        row = conn.execute("SELECT expected_sha, new_sha, state FROM engine_publications WHERE op_id=%s FOR UPDATE",
+                           (op_id,)).fetchone()
+        if row is None:
+            raise KeyError(op_id)
+        expected, new, state = row
+        if state != "intent":
+            return state
+        nxt = "published" if remote_sha == new else "intent" if remote_sha == expected else "conflict"
+        conn.execute("UPDATE engine_publications SET state=%s WHERE op_id=%s", (nxt, op_id))
+        return nxt

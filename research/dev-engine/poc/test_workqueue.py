@@ -109,20 +109,138 @@ def test_stop_switch_blocks_new_claims_and_lets_running_finish(db):
 def test_paid_budget_defaults_to_zero(db):
     c = db()
     with pytest.raises(wq.BudgetExceeded):
-        wq.spend(c, 1)
+        wq.spend(c, 1, "r0")
     c.execute("UPDATE engine_control SET paid_budget_cents=100 WHERE id=1")   # owner's decision
 
-    def spend(_):
+    def spend(i):
         try:
-            wq.spend(db(), 30)
+            wq.spend(db(), 30, f"r{i}")
             return 1
         except wq.BudgetExceeded:
             return 0
     ts, ok = [], []
     for i in range(8):
-        t = threading.Thread(target=lambda: ok.append(spend(0)))
+        t = threading.Thread(target=lambda i=i: ok.append(spend(i)))
         ts.append(t)
         t.start()
     [t.join() for t in ts]
     assert sum(ok) == 3
     assert c.execute("SELECT paid_spent_cents FROM engine_control").fetchone()[0] == 90
+
+
+# ---- regressions for AION's review 18.12 (#60 comment 7824923054) ----
+
+def test_expired_lease_is_dead_even_without_takeover(db):
+    c = db()
+    wq.enqueue(c, "t", "claude/e")
+    cl = wq.claim(c, "slow", timedelta(milliseconds=150))
+    time.sleep(0.3)                                      # nobody took over, but the lease is over
+    with pytest.raises(wq.LostLease):
+        wq.heartbeat(c, cl, LEASE)
+    with pytest.raises(wq.LostLease):
+        wq.complete(c, cl, "too late")
+    assert c.execute("SELECT state FROM engine_jobs").fetchone()[0] == "running"   # claimable again
+    assert wq.claim(db(), "next", LEASE).fence == cl.fence + 1
+
+
+def test_simultaneous_claims_on_one_branch_give_one_holder_and_no_error(db):
+    c = db()
+    for i in range(6):
+        wq.enqueue(c, f"same{i}", "claude/one-branch")
+    got, errors, barrier = [], [], threading.Barrier(8)
+
+    def worker(n):
+        conn = db()
+        barrier.wait()
+        try:
+            r = wq.claim(conn, f"w{n}", LEASE)
+            if r:
+                got.append(r.job_id)
+        except Exception as e:  # a UniqueViolation here was the bug
+            errors.append(repr(e))
+
+    ts = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert errors == [] and len(got) == 1
+
+
+def test_spend_needs_a_positive_amount_and_a_reservation_identity(db):
+    c = db()
+    c.execute("UPDATE engine_control SET paid_budget_cents=100 WHERE id=1")
+    for bad in (0, -100, 1.5, True):
+        with pytest.raises(ValueError):
+            wq.spend(c, bad, "x")
+    assert c.execute("SELECT paid_spent_cents FROM engine_control").fetchone()[0] == 0
+    with pytest.raises(psycopg.errors.CheckViolation):
+        c.execute("UPDATE engine_control SET paid_spent_cents=-1 WHERE id=1")
+    wq.spend(c, 40, "call-1")
+    wq.spend(c, 40, "call-1")                            # retry of the same reservation: charged once
+    assert c.execute("SELECT paid_spent_cents FROM engine_control").fetchone()[0] == 40
+    with pytest.raises(wq.Conflict):
+        wq.spend(c, 41, "call-1")
+
+
+def test_a_committed_stop_wins_over_a_claim_waiting_behind_it(db):
+    c = db()
+    wq.enqueue(c, "a", "b1")
+    stopper = db()
+    out = []
+    with stopper.transaction():
+        stopper.execute("UPDATE engine_control SET stopped=true WHERE id=1")
+        t = threading.Thread(target=lambda: out.append(_try_claim(db())))
+        t.start()
+        time.sleep(0.3)                                  # the claim is now waiting on the control row
+        assert out == []
+    t.join()
+    assert out == ["stopped"]
+    assert c.execute("SELECT state FROM engine_jobs").fetchone()[0] == "queued"
+
+
+def _try_claim(conn):
+    try:
+        return "claimed" if wq.claim(conn, "w", LEASE) else "none"
+    except wq.Stopped:
+        return "stopped"
+
+
+def test_publication_is_an_intent_with_cas_and_reconcile(db):
+    c = db()
+    wq.enqueue(c, "t", "claude/pub")
+    cl = wq.claim(c, "w", LEASE)
+    op = wq.intend_publish(c, cl, "aaa", "bbb")
+    assert wq.intend_publish(c, cl, "aaa", "bbb") == op            # retry: same op, one row
+    assert c.execute("SELECT count(*) FROM engine_publications").fetchone()[0] == 1
+    assert wq.reconcile(c, op, "aaa") == "intent"                    # push did not land: retry is safe
+    assert wq.reconcile(c, op, "bbb") == "published"                 # landed, answer lost: no second push
+    assert wq.reconcile(c, op, "zzz") == "published"                 # final
+    op2 = wq.intend_publish(c, cl, "bbb", "ccc")
+    assert wq.reconcile(c, op2, "someone-else") == "conflict"        # never force over a foreign head
+    wq.set_stop(c, True)
+    with pytest.raises(wq.Stopped):
+        wq.intend_publish(c, cl, "ccc", "ddd")
+    wq.set_stop(c, False)
+    zombie = wq.Claim(cl.job_id, cl.task_key, cl.branch, cl.fence - 1)
+    with pytest.raises(wq.LostLease):
+        wq.intend_publish(c, zombie, "ccc", "ddd")
+
+
+def test_branch_writer_index_holds_even_if_the_claim_code_is_bypassed(db):
+    """Second layer: the claim is serialized, but the database itself refuses two running jobs on
+    one branch (a buggy or foreign worker writing SQL directly)."""
+    c = db()
+    wq.enqueue(c, "a", "claude/idx")
+    wq.enqueue(c, "b", "claude/idx")
+    wq.claim(c, "w", LEASE)
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        c.execute("UPDATE engine_jobs SET state='running' WHERE task_key='b'")
+
+
+def test_publication_intent_is_refused_after_the_lease_expired(db):
+    c = db()
+    wq.enqueue(c, "t", "claude/late")
+    cl = wq.claim(c, "w", timedelta(milliseconds=150))
+    time.sleep(0.3)
+    with pytest.raises(wq.LostLease):
+        wq.intend_publish(c, cl, "aaa", "bbb")
+    assert c.execute("SELECT count(*) FROM engine_publications").fetchone()[0] == 0
