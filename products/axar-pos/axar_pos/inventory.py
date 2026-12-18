@@ -832,7 +832,19 @@ def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datet
         if out is None or out.qty_micro >= 0:
             continue
         qty = rl.quantity * QTY_SCALE
-        cost = muldiv(out.cogs_cents, qty, -out.qty_micro)          # the unit cost it left with
+        # Cumulative, not per refund (PRIME 18.12, #60): rounding each partial refund on its own
+        # lets 3 x 1 unit of a 1000-cent line come back as 999 (or 1001 -> 1002). The value is
+        # the rounded right for everything restocked so far from this sale line, minus what
+        # earlier restocks already put back. Only quantities actually restocked count.
+        prev_q, prev_v = s.execute(
+            select(func.coalesce(func.sum(StockMovement.qty_micro), 0),
+                   func.coalesce(func.sum(StockMovement.value_cents), 0))
+            .join(RefundLine, (RefundLine.tenant_id == StockMovement.tenant_id)
+                  & (RefundLine.refund_id == StockMovement.ref_id) & (RefundLine.line_no == StockMovement.ref_line))
+            .where(StockMovement.tenant_id == tenant_id, StockMovement.kind == "refund_restock",
+                   StockMovement.ref_type == "refund", StockMovement.item_id == out.item_id,
+                   RefundLine.sale_line_id == sl.id)).one()
+        cost = muldiv(out.cogs_cents, int(prev_q) + qty, -out.qty_micro) - int(prev_v)
         bal = _lock_balances(s, tenant_id, [(out.item_id, out.warehouse_id)])[(out.item_id, out.warehouse_id)]
         _move(s, bal, kind="refund_restock", qty=qty, value=cost, cogs=-cost, ref_type="refund", ref_id=refund_id,
               ref_line=rl.line_no, bdate=refund.business_date, now=now)
