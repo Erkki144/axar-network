@@ -1,0 +1,49 @@
+diff --git a/products/axar-pos/axar_pos/inventory.py b/products/axar-pos/axar_pos/inventory.py
+index 77a4e06..45d2ca8 100644
+--- a/products/axar-pos/axar_pos/inventory.py
++++ b/products/axar-pos/axar_pos/inventory.py
+@@ -625,7 +625,7 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
+     for ln, cost in zip(inv.lines, costs):
+         q, c = invoiced.get(ln.item_id, (0, 0))
+         invoiced[ln.item_id] = (q + ln.qty_micro, c + cost)
+-    if {k: v[0] for k, v in invoiced.items()} != {k: v[0] for k, v in received.items()}:
++    if {k: v[0] for k, v in invoiced.items()} != {k: v[0] for k, v in received.items() if v[0] > 0}:
+         raise InvalidInventory("invoice quantities differ from the delivery note (credit note flow not built yet)")
+     bals = _lock_balances(s, tenant_id, [(i, inv.warehouse_id) for i in invoiced])
+     for item_id in sorted(invoiced):
+diff --git a/products/axar-pos/tests/test_prime_zero_receipt.py b/products/axar-pos/tests/test_prime_zero_receipt.py
+new file mode 100644
+index 0000000..ddbde7d
+--- /dev/null
++++ b/products/axar-pos/tests/test_prime_zero_receipt.py
+@@ -0,0 +1,30 @@
++import pytest
++from test_receiving_checks import rc, note, check, post, stock, KG, L
++from test_inventory import inv
++
++@pytest.mark.parametrize("charge_missing", [True, False])
++def test_linked_invoice_with_missing_milk(rc, charge_missing):
++    d = note(rc, freight=0)
++    assert check(rc,d,1,status="short",received_pack_count=3).status_code == 200
++    assert check(rc,d,2,status="short",received_qty_micro=0).status_code == 200
++    r=post(rc,d)
++    assert r.status_code == 200, r.text
++    claim={"qty_micro":-10*L,"net_cents":-1000}
++    assert r.json()["lines"][1]["difference"] == claim
++    lines=[{"item_id":rc["potato"],"qty_micro":75*KG,"net_cents":15750,"vat_rate_bp":2400}]
++    if charge_missing:
++        lines.append({"item_id":rc["milk"],"qty_micro":L,"net_cents":100,"vat_rate_bp":2400})
++    m=rc["m"]
++    r=m.post("/api/v1/inventory/documents",{"supplier_id":rc["sup"],"doc_type":"invoice","doc_no":"ARVE-PRIME-199",
++        "doc_date":"2026-03-11","warehouse_id":rc["wh"],"matches_document_id":d,"lines":lines})
++    assert r.status_code == 201,r.text
++    invoice=r.json()["id"]
++    result=post(rc,invoice)
++    assert result.status_code == (422 if charge_missing else 200), result.text
++    assert stock(rc,rc["potato"]) == (75*KG,15000 if charge_missing else 15750)
++    assert stock(rc,rc["milk"]) == (0,0)
++    assert m.get(f"/api/v1/inventory/documents/{d}").json()["lines"][1]["difference"] == claim
++    if not charge_missing:
++        assert post(rc,invoice).status_code == 409
++        assert stock(rc,rc["potato"]) == (75*KG,15750)
++
