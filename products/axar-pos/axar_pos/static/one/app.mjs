@@ -849,27 +849,37 @@ async function toggleSoldOut(p) {
   paintProduct(p);
 }
 
-function scheduleQuote() {
+// UX gate 17.12 (L1): a quote lost to the network or a server error is asked again on its own,
+// so the cashier does not have to change the basket to get Pay back after the connection returns.
+const QUOTE_RETRY_MS = 3000;
+const transient = (e) => e instanceof NetworkError || (e instanceof ApiError && e.status >= 500);
+
+/** keep: a retry of a failed quote - the error stays on screen until the server answers. */
+function scheduleQuote({ keep = false } = {}) {
   clearTimeout(S.quoteTimer);
   const lines = cartLines();
   const sig = cartSig(lines);
   if (!lines.length) { S.quote = null; S.quoteSig = sig; S.quoteError = ''; renderTotals(); return; }
   if (S.quote && S.quoteSig === sig) { renderTotals(); return; }
-  S.quote = null; S.quoteError = '';
+  S.quote = null; if (!keep) S.quoteError = '';
   renderTotals();
   const seq = ++S.quoteSeq;
   S.quoteTimer = setTimeout(async () => {
     try {
       const { data } = await api('/api/v1/sales/quote', { method: 'POST', body: { lines: requestLines(lines), register_id: S.registerId } });
       if (seq !== S.quoteSeq) return;
-      S.quote = data; S.quoteSig = sig;
+      S.quote = data; S.quoteSig = sig; S.quoteError = '';
     } catch (e) {
       if (seq !== S.quoteSeq) return;
       S.quoteError = e.message;
+      // Any basket change clears this timer and asks at once (scheduleQuote above).
+      if (transient(e)) S.quoteTimer = setTimeout(retryQuote, QUOTE_RETRY_MS);
     }
     renderBasket(); // line amounts + totals from the server quote
   }, 120);
 }
+
+function retryQuote() { if (S.quoteError && cartLines().length) scheduleQuote({ keep: true }); }
 
 // ------------------------------------------------------------------- rendering
 
@@ -3386,13 +3396,43 @@ function startOfflineBanner() {
   OFFLINE.timer = setInterval(refreshOfflineBanner, 60_000);
 }
 
+// UX gate 17.12 (L2): the server could not be reached while the till loads. One screen keeps the
+// reason and a retry; the till also retries on its own, so it comes back after an outage untouched.
+const BOOT_RETRY_MS = 5000;
+const BOOT = { ready: false, retry: null, timer: null, busy: false, wantMode: null };
+
+function showLoadError(e, fn) {
+  clearTimeout(BOOT.timer);
+  BOOT.retry = fn;
+  $('register-name').textContent = 'Serveriga ühendus puudub';
+  const retry = el('button', 'primary-btn', 'Proovi uuesti'); retry.type = 'button'; retry.id = 'boot-retry';
+  retry.addEventListener('click', () => runLoad(fn));
+  $('view-root').replaceChildren(
+    stateBox('error', `Serveriga ei saanud ühendust: ${e.message} Kassa proovib ise uuesti iga ${BOOT_RETRY_MS / 1000} s järel.`), retry);
+  BOOT.timer = setTimeout(() => runLoad(fn), BOOT_RETRY_MS);
+}
+
+function loadOk() { clearTimeout(BOOT.timer); BOOT.retry = null; }
+
+/** One load attempt at a time (a tap and the timer must not start two). */
+async function runLoad(fn) {
+  if (BOOT.busy) return;
+  clearTimeout(BOOT.timer);
+  BOOT.busy = true;
+  const btn = $('boot-retry');
+  if (btn) { btn.disabled = true; btn.textContent = 'Ühendun…'; }
+  try { await fn(); } finally {
+    BOOT.busy = false;
+    const b = $('boot-retry');
+    if (b) { b.disabled = false; b.textContent = 'Proovi uuesti'; }
+  }
+}
+
 async function boot() {
   try {
     AUTH.mode = (await api('/api/v1/auth/config')).data.mode;
   } catch (e) {
-    $('view-root').replaceChildren(stateBox('error', `Serveriga ei saanud ühendust: ${e.message}`));
-    const retry = el('button', 'primary-btn', 'Proovi uuesti'); retry.type = 'button'; retry.addEventListener('click', boot);
-    $('view-root').append(retry);
+    showLoadError(e, boot);
     return;
   }
   if (AUTH.mode === 'demo') { renderIdentity(); await loadWorkspace(); return; }
@@ -3412,16 +3452,15 @@ async function boot() {
 async function loadWorkspace() {
   startOfflineBanner();
   const root = $('view-root');
-  root.replaceChildren(el('p', 'muted-p', 'Laadin tooteid ja kassasid serverist…'));
+  if (!BOOT.retry) root.replaceChildren(el('p', 'muted-p', 'Laadin tooteid ja kassasid serverist…'));
   try {
     const [{ data: products }, { data: registers }] = await Promise.all([api('/api/v1/products'), api('/api/v1/registers')]);
     S.products = products; S.registers = registers;
   } catch (e) {
-    root.replaceChildren(stateBox('error', `Serveriga ei saanud ühendust: ${e.message}`));
-    const retry = el('button', 'primary-btn', 'Proovi uuesti'); retry.type = 'button'; retry.addEventListener('click', loadWorkspace);
-    root.append(retry);
+    showLoadError(e, loadWorkspace);
     return;
   }
+  loadOk();
   if (!S.registers.length) { root.replaceChildren(stateBox('error', 'Sellel ettevõttel pole ühtegi kassat.')); return; }
   let saved = null;
   try { saved = Number(localStorage.getItem(LS_REGISTER)); } catch { /* ignore */ }
@@ -3448,14 +3487,26 @@ async function loadWorkspace() {
   S.locksOk = Boolean(globalThis.navigator?.locks && typeof navigator.locks.request === 'function');
   await refreshDrawer();
   const view = savedView();
-  activateMode(view?.mode || S.mode || 'express');
-  if (view?.tableId) await restoreTable(view.tableId);
+  BOOT.ready = true;
+  const want = BOOT.wantMode; BOOT.wantMode = null;      // a view tapped while loading wins over the saved one
+  activateMode(want || view?.mode || S.mode || 'express');
+  if (view?.tableId && (!want || want === view.mode)) await restoreTable(view.tableId);
   if (restored) { scheduleQuote(); announce(`Ostukorv taastati (${restored} toodet).`); }
   checkPendingJournal(); // crash/reload recovery before any new sale
   startLive();
 }
 
-document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => activateMode(b.dataset.mode)));
+document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+  if (!BOOT.ready) {
+    // Still loading (e.g. right after the PIN): the tap is kept and opens that view once the till has loaded.
+    BOOT.wantMode = b.dataset.mode;
+    document.querySelectorAll('.nav-item').forEach((x) => x.classList.toggle('active', x === b));
+    // L2: the load failed - a view would be empty and say "no products"; keep the reason and the retry.
+    if (BOOT.retry) { announce('Kassa ei ole veel serverist laaditud. Ootan ühendust.'); $('boot-retry')?.focus(); }
+    return;
+  }
+  activateMode(b.dataset.mode);
+}));
 // Tables: one-shot cash stays the quick path; a partially paid bill (or a
 // pending tender) always continues in the split-payment dialog.
 const startPayment = () => withKitchenFirst(() => (S.mode === 'tables' && (S.order?.status === 'partially_paid' || S.bill?.state === 'unconfirmed')
@@ -3496,7 +3547,11 @@ window.addEventListener('storage', (e) => {
   checkPendingJournal();
 });
 window.addEventListener('offline', () => setOnline(false));
-window.addEventListener('online', () => { setOnline(true); refreshDrawer(); });
+window.addEventListener('online', () => {
+  setOnline(true);
+  if (!BOOT.ready) { if (BOOT.retry) runLoad(BOOT.retry); return; }
+  refreshDrawer(); retryQuote();
+});
 $('local-clock').textContent = new Intl.DateTimeFormat('et-EE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' }).format(new Date());
 initGuide();
 boot();
