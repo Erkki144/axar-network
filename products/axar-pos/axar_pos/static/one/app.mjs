@@ -1889,9 +1889,10 @@ function salesTable(sales, { withDate = false } = {}) {
     again.setAttribute('aria-label', `Näita tšekki ${sale.receipt_no}`);
     again.addEventListener('click', () => openReceiptCopy(sale));
     acts.append(again);
-    if (sale.payment_method === 'cash' || sale.payment_method === 'card' || sale.payment_method === 'transfer') {
+    if (['cash', 'card', 'mixed', 'transfer'].includes(sale.payment_method)) {
       // #48: a card sale goes back to the card through the terminal, never as cash from the drawer;
-      // a transfer sale is refunded by crediting its (unpaid) invoice — no money moves.
+      // a mixed sale goes back to its card first, the rest in cash; a transfer sale is refunded by
+      // crediting its (unpaid) invoice — no money moves.
       const card = sale.payment_method === 'card';
       const transfer = sale.payment_method === 'transfer';
       const label = card ? 'Tagasta kaardile' : transfer ? 'Krediteeri arve' : 'Tagasta';
@@ -1900,8 +1901,8 @@ function salesTable(sales, { withDate = false } = {}) {
       b.addEventListener('click', () => openRefundDialog(sale.id));
       acts.append(b);
     } else {
-      // Said BEFORE a manager types a PIN: mixed refunds are a later slice.
-      acts.append(el('small', 'muted refund-later', 'Tagastus pole veel võimalik (segamakse)'));
+      // Said BEFORE a manager types a PIN: an unknown payment method is never refunded blindly.
+      acts.append(el('small', 'muted refund-later', 'Tagastus pole selle makseviisi puhul võimalik'));
     }
     const no = sale.receipt_label && sale.receipt_label !== String(sale.receipt_no)
       ? `#${sale.receipt_no} (${sale.receipt_label})` : `#${sale.receipt_no}`;
@@ -2887,7 +2888,9 @@ function renderRefund(c) {
     ? 'Raha läheb tagasi samale kaardile (simuleeritud terminal); kassast sularaha ei anta.'
     : r.sale.payment_method === 'transfer'
       ? 'Kreeditarve: raha ei liigu, kliendi arve summa väheneb. Juba makstud arvet nii krediteerida ei saa.'
-      : 'Simuleeritud sularaha tagastus.';
+      : r.sale.payment_method === 'mixed'
+        ? 'Segamakse: raha läheb esmalt samale kaardile (kuni kaardiga makstud summani), ülejäänu antakse sularahas.'
+        : 'Simuleeritud sularaha tagastus.';
   const free = r.sale.refund_free_left_cents || 0;
   const how = el('p', 'muted', `${kind} ${AUTH.mode !== 'server'
     ? 'Juhi roll on DEMO (päis), mitte päris autentimine.'
@@ -3007,8 +3010,10 @@ async function showRefundResult(data) {
   const c = $('modal-content'); c.replaceChildren();
   const title = el('h2', null, 'Tagastus kinnitatud'); title.id = 'dialog-title';
   const amount = el('div', 'amount', data.payment_method === 'card'
-    ? `Kaardile tagasi ${formatEuro(data.total_cents)}`
+    ? `Kaardile tagasi ${formatEuro(data.card_refund_cents)}`
     : data.payment_method === 'transfer' ? `Arvelt maha ${formatEuro(data.total_cents)}`
+    : data.payment_method === 'mixed'
+      ? `Kaardile tagasi ${formatEuro(data.card_refund_cents)} · Välja ${formatEuro(data.cash_paid_cents)}`
       : `Välja ${formatEuro(data.cash_paid_cents)}`); amount.id = 'refund-paid';
   const receipt = el('pre', 'receipt', 'Laadin tagastuse tšekki…'); receipt.id = 'refund-receipt';
   const done = el('button', 'primary-btn', 'Valmis'); done.type = 'button';

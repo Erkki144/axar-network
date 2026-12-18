@@ -719,6 +719,7 @@ def _refund_out(r: Refund) -> dict:
         "net_cents": r.net_cents,
         "cash_rounding_cents": r.cash_rounding_cents,
         "cash_paid_cents": r.cash_paid_cents,
+        "card_refund_cents": r.card_refund_cents,
         "lines": [
             {"line_no": ln.line_no, "sale_line_id": ln.sale_line_id, "sku": ln.sku,
              "name": ln.name, "unit_price_cents": ln.unit_price_cents,
@@ -1231,9 +1232,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lines = [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in body.lines]
         role, approved_by, before_commit = who.role, None, None
         sale_method = services.get_sale(s, who.tenant_id, sale_id).payment_method
-        card = sale_method == "card"
+        card = sale_method in ("card", "mixed")
         if body.simulate is not None and not card:
-            raise services.InvalidRefund("simulate applies to card refunds only")
+            raise services.InvalidRefund("simulate applies to card and mixed refunds only")
         if not who.demo:
             existing = (services._find_refund_by_key(s, who.tenant_id, idempotency_key)
                         or card_refunds.attempt_by_key(s, who.tenant_id, idempotency_key))

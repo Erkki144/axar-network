@@ -1,7 +1,7 @@
 """refund_free_limit: a cashier refunds alone up to a set amount per sale (#48)
 
 Revision ID: 0034
-Revises: 0031
+Revises: 0033
 Create Date: 2026-12-18
 
 Owner rule (#48): cashiers request refunds, a manager approves above a configurable
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0034"
-down_revision = "0031"
+down_revision = "0033"
 branch_labels = None
 depends_on = None
 

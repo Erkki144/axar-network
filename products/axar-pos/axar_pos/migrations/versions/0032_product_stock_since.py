@@ -1,7 +1,7 @@
 """products.stock_since: when a menu offer started to consume stock (button audit G8, 15.12)
 
 Revision ID: 0032
-Revises: 0030
+Revises: 0031
 Create Date: 2026-12-15
 
 0031 is used by two other open pull requests (#179, #183); whichever of the three merges later
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0032"
-down_revision = "0030"
+down_revision = "0031"
 branch_labels = None
 depends_on = None
 

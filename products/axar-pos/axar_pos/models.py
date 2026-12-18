@@ -498,6 +498,9 @@ class Refund(Base):
     net_cents: Mapped[int] = mapped_column(BigInteger)
     cash_rounding_cents: Mapped[int] = mapped_column(BigInteger)
     cash_paid_cents: Mapped[int] = mapped_column(BigInteger)
+    # #48: the part sent back to the card through the terminal (card: = total;
+    # mixed: card first, the rest is cash_paid; cash: 0).
+    card_refund_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
 
     lines: Mapped[list["RefundLine"]] = relationship(
         back_populates="refund", order_by="RefundLine.line_no", lazy="selectin"

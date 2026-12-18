@@ -1,4 +1,4 @@
-# Card refunds through the terminal adapter (#48 slice 2)
+# Card and mixed refunds through the terminal adapter (#48 slices 2-3)
 
 SIMULATED provider only (`terminals/recorded.py`, the recorded sandbox). No real card
 processing, no real money. A real provider adapter plugs in behind the same contract
@@ -10,6 +10,22 @@ Before: a card sale could not be refunded at all (`services.py`: "only cash sale
 refunded"). Now a sale paid **only by card** (one captured card payment) is refunded to that
 card. Mixed (cash + card) and several-card-payment sales stay refused with a clear
 `422 invalid_refund` (a later slice); transfer sales are credited on their invoice (`INVOICE_CREDIT.md`).
+
+## Mixed sales (cash + card), slice 3
+
+A mixed sale is refunded **card first**, up to what is still unrefunded on the card; the rest
+is paid in cash from this register's drawer in the same refund (`payment_method="mixed"`,
+`card_refund_cents` + `cash_paid_cents`). The cash part uses the cumulative per-sale cash
+rounding on cash gross only, so after a full refund Σ cash paid = the sale's cash due and
+Σ card refunded = the card payment. Once the card part is used up, the terminal is not asked.
+The drawer must hold the cash part before the terminal is asked (`409
+insufficient_drawer_cash`, nothing sent to the card). Cash + bank transfer sales stay refused.
+
+Why card first: money goes back to the traceable instrument and the drawer keeps its cash.
+This is a policy the owner can change (e.g. let the cashier choose).
+
+Migration 0031 adds `refunds.card_refund_cents` (existing card refunds: = total). The X/Z
+report counts each refund's card part under card and its cash part under cash.
 
 ## Flow (`axar_pos/card_refunds.py`)
 
@@ -62,4 +78,7 @@ plain error and starts over.
   tampered amounts and unbooked approvals,
   8 parallel refunds, flow mapping, recorded provider idempotency and cap.
 - `tests/test_card_refunds_auth.py`: real auth, step-up approval across a retry and a decline.
-- `tests_e2e/test_card_refund_ui.py`: the till in the browser, hand-worked figures.
+- `tests/test_mixed_refunds.py`: card first then cash, cumulative cash rounding, lost answer,
+  decline, not enough drawer cash (refused before the terminal), cash + transfer refused.
+- `tests_e2e/test_card_refund_ui.py`, `tests_e2e/test_mixed_refund_ui.py`: the till in the
+  browser, hand-worked figures.

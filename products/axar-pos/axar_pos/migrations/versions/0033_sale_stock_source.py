@@ -1,7 +1,7 @@
 """sale_stock_source: the sales warehouse is fixed on the sale (#69 part 1)
 
 Revision ID: 0033
-Revises: 0030
+Revises: 0032
 Create Date: 2026-12-17
 
 Stock is consumed by the outbox worker after the sale commits. Until now the
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0033"
-down_revision = "0030"
+down_revision = "0032"
 branch_labels = None
 depends_on = None
 

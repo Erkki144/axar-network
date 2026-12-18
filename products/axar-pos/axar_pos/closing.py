@@ -103,9 +103,11 @@ def _vat(sales: list[Sale], refunds: list[Refund]) -> list[dict]:
 def _figures(s: Session, tenant_id: str, sales: list[Sale], refunds: list[Refund]) -> dict:
     split = tender_split(s, tenant_id, sales)
     refund_by = _empty_methods()
-    for rf in refunds:
-        refund_by[rf.payment_method if rf.payment_method in METHODS else "cash"] += (
-            rf.cash_paid_cents if rf.payment_method == "cash" else rf.total_cents)
+    for rf in refunds:          # #48: a mixed refund counts its card part and its cash part
+        refund_by["cash"] += rf.cash_paid_cents
+        refund_by["card"] += rf.card_refund_cents
+        if rf.payment_method == "transfer":
+            refund_by["transfer"] += rf.total_cents
     labels = sorted(x.receipt_label or str(x.receipt_no) for x in sales)
     gross = sum(x.total_cents for x in sales)
     refunded = sum(x.total_cents for x in refunds)
