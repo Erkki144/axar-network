@@ -332,9 +332,55 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     newUom.addEventListener('change', () => refreshUnits());
     unit.addEventListener('change', () => { showUnit(); if (unit.value === 'new-pack') packName.focus(); });
     for (const x of [qty, packSize]) x.addEventListener('input', showUnit);
-    row.append(itSel, newName, newKind, newUom, unit, packName, packSize, qty, hint, net, vat, nr, del);
+    // PRODUCT CORE S1: the supplier's own wording. A known code/name fills the line; a similar
+    // name is only offered (a click is the person's choice); nothing is learned unless ticked.
+    const supName = el('input', 'inv-sup-name'); supName.placeholder = 'Tarnija nimetus arvel';
+    supName.setAttribute('aria-label', 'Tarnija nimetus arvel'); supName.maxLength = 200;
+    const rem = el('label', 'inv-remember'); const remc = el('input'); remc.type = 'checkbox';
+    rem.append(remc, el('span', null, 'Jäta meelde'));
+    const sugg = el('div', 'inv-suggest'); sugg.setAttribute('aria-live', 'polite');
+    let matchGen = 0;
+    async function choose(itemId, packId) {
+      itSel.value = String(itemId); newName.hidden = newUom.hidden = newKind.hidden = true;
+      await refreshUnits(packId ?? undefined); unit.value = packId ? String(packId) : 'base'; showUnit();
+    }
+    async function matchName() {
+      const supplierId = Number(document.getElementById('inv-supplier')?.value);
+      const name = supName.value.trim();
+      sugg.replaceChildren();
+      if (!supplierId || !name) return;
+      const gen = ++matchGen;
+      const { data } = await api('/api/v1/inventory/receiving/match', { method: 'POST',
+        body: { supplier_id: supplierId, lines: [{ name }] } });
+      if (gen !== matchGen) return;                // the person typed on: an older answer is stale
+      const r = data[0];
+      if (r.status === 'matched') {
+        await choose(r.item_id, r.pack_id);
+        sugg.append(el('span', 'inv-known', '✓ tuntud nimetus'));
+      } else if (r.status === 'conflict') {
+        sugg.append(el('span', 'inv-conflict', 'Vastuolu: tarnija kood ja nimetus näitavad eri kaupu – vali ise.'));
+      } else if (r.status === 'suggested') {
+        sugg.append(el('span', 'muted', 'Kas see on:'));
+        for (const c of r.candidates) {
+          const b = el('button', 'inv-cand', c.label); b.type = 'button';
+          if (c.relation === 'differs') {
+            b.classList.add('inv-differs');
+            b.textContent = `${c.label} ⚠ ${c.differs.map((d) => `${d.line} ≠ ${d.ours}`).join(', ')}`;
+          }
+          b.addEventListener('click', async () => {
+            await choose(c.item_id, c.pack_id); remc.checked = true; sugg.replaceChildren(
+              el('span', 'inv-known', 'Valitud – jäetakse meelde, kui linnuke jääb'));
+          });
+          sugg.append(b);
+        }
+      } else {
+        sugg.append(el('span', 'muted', 'Tundmatu – vali kaup või loo uus.'));
+      }
+    }
+    supName.addEventListener('change', () => { matchName().catch((e) => { sugg.textContent = errText(e); }); });
+    row.append(supName, itSel, newName, newKind, newUom, unit, packName, packSize, qty, hint, net, vat, nr, rem, del, sugg);
     row.packId = () => packNow()?.id;
-    row.isEmpty = () => !itSel.value && !qty.value.trim() && !net.value.trim();
+    row.isEmpty = () => !itSel.value && !qty.value.trim() && !net.value.trim() && !supName.value.trim();
     row.usePack = async (pk) => {                  // from a scan: item and pack chosen, one pack
       itSel.value = String(pk.item_id); newName.hidden = newUom.hidden = newKind.hidden = true;
       await refreshUnits(pk.id); unit.value = String(pk.id); qty.value = '1'; showUnit();
@@ -353,6 +399,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       if (!itemId) throw new Error('Vali igale reale kaup.');
       const c = parseEuroInput(net.value); if (c === null) throw new Error('Rea netosumma on vigane (nt 50,00).');
       const out = { item_id: itemId, net_cents: c, vat_rate_bp: Number(vat.value), vat_recoverable: !nrc.checked };
+      if (supName.value.trim()) Object.assign(out, { supplier_name: supName.value.trim(), remember_name: remc.checked });
+      else if (remc.checked) throw new Error('Meelde jätmiseks kirjuta tarnija nimetus arvelt.');
       if (unit.value === 'base') {
         const q = parseQty(qty.value); if (q === null) throw new Error('Kogus on vigane (nt 10 või 0,5).');
         return { ...out, qty_micro: q };
