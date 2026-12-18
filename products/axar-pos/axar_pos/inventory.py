@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session
 from .models import (
     QTY_SCALE,
     Item,
+    ItemPack,
     Location,
     Product,
     ProductionBatch,
@@ -242,11 +243,127 @@ def _stock_changed(s: Session, tenant_id: str, warehouse_id: int, item_ids, ref_
 
 @dataclass
 class DocLine:
+    """One document line. With ``pack_id`` + ``pack_count`` the server derives ``qty_micro``
+    (pack size x count); a ``qty_micro`` sent alongside must agree with it, never override it."""
     item_id: int
-    qty_micro: int
+    qty_micro: int | None
     net_cents: int
     vat_rate_bp: int
     vat_recoverable: bool = True
+    pack_id: int | None = None
+    pack_count: int | None = None
+
+
+# --- packs (P1, #60 product chain) -------------------------------------------------------------
+
+MAX_LINE_QTY_MICRO = 10**15  # the API's MicroQty ceiling; a derived quantity obeys it too
+
+def _pack_out(p: ItemPack) -> dict:
+    return {"id": p.id, "item_id": p.item_id, "name": p.name, "qty_micro": p.qty_micro, "barcode": p.barcode,
+            "supplier_id": p.supplier_id, "supplier_sku": p.supplier_sku, "active": p.active}
+
+
+def create_pack(s: Session, tenant_id: str, *, item_id: int, name: str, qty_micro: int, barcode: str | None = None,
+                supplier_id: int | None = None, supplier_sku: str | None = None, actor: str,
+                now: datetime) -> ItemPack:
+    """A way an item is bought: "kast 6 x 1 l" = 6 000 000 micro-litres. The size is fixed once
+    created, so lines that used the pack stay true; a new size is a new pack."""
+    _item(s, tenant_id, item_id)
+    name = (name or "").strip()
+    barcode = (barcode or "").strip() or None
+    supplier_sku = (supplier_sku or "").strip() or None
+    if not name or len(name) > 60:
+        raise InvalidInventory("a pack needs a name (max 60 characters)")
+    if qty_micro <= 0:
+        raise InvalidInventory("a pack must hold a positive quantity")
+    if barcode is not None and not (barcode.isdigit() and barcode.isascii() and len(barcode) <= 32):
+        raise InvalidInventory("a barcode must be digits only (max 32)")
+    if supplier_sku is not None and (supplier_id is None or len(supplier_sku) > 64):
+        raise InvalidInventory("a supplier code needs its supplier (max 64 characters)")
+    if supplier_id is not None and s.scalar(select(Supplier.id).where(Supplier.id == supplier_id,
+                                                                      Supplier.tenant_id == tenant_id)) is None:
+        raise NotFound("supplier not found")
+    if barcode is not None and s.scalar(select(ItemPack.id).where(ItemPack.tenant_id == tenant_id,
+                                                                  ItemPack.barcode == barcode)) is not None:
+        raise Conflict("this barcode is already used by another pack")
+    if supplier_sku is not None and s.scalar(select(ItemPack.id).where(
+            ItemPack.tenant_id == tenant_id, ItemPack.supplier_id == supplier_id,
+            ItemPack.supplier_sku == supplier_sku)) is not None:
+        raise Conflict("this supplier code is already used by another pack")
+    p = ItemPack(tenant_id=tenant_id, item_id=item_id, name=name, qty_micro=qty_micro, barcode=barcode,
+                 supplier_id=supplier_id, supplier_sku=supplier_sku, active=True, created_by=actor, created_at=now)
+    s.add(p)
+    try:
+        s.flush()  # the caller commits, together with its audit row
+    except IntegrityError:  # a concurrent create took the same code between the check and the insert
+        s.rollback()
+        raise Conflict("this barcode or supplier code is already used by another pack") from None
+    return p
+
+
+def list_packs(s: Session, tenant_id: str, item_id: int, *, include_inactive: bool = False) -> list[dict]:
+    _item(s, tenant_id, item_id)
+    q = select(ItemPack).where(ItemPack.tenant_id == tenant_id, ItemPack.item_id == item_id)
+    if not include_inactive:
+        q = q.where(ItemPack.active.is_(True))
+    return [_pack_out(p) for p in s.scalars(q.order_by(ItemPack.id))]
+
+
+def update_pack(s: Session, tenant_id: str, pack_id: int, *, name: str | None = None,
+                active: bool | None = None) -> ItemPack:
+    """Only the label and the active flag change; size, codes and item are history."""
+    p = s.scalar(select(ItemPack).where(ItemPack.id == pack_id, ItemPack.tenant_id == tenant_id))
+    if p is None:
+        raise NotFound("pack not found")
+    if name is not None:
+        name = name.strip()
+        if not name or len(name) > 60:
+            raise InvalidInventory("a pack needs a name (max 60 characters)")
+        p.name = name
+    if active is not None:
+        p.active = active
+    s.flush()  # the caller commits, together with its audit row
+    return p
+
+
+def find_pack(s: Session, tenant_id: str, *, barcode: str | None = None, supplier_id: int | None = None,
+              supplier_sku: str | None = None) -> dict:
+    """Scan or supplier code -> the active pack and its item (for receiving)."""
+    q = select(ItemPack).where(ItemPack.tenant_id == tenant_id, ItemPack.active.is_(True))
+    if barcode:
+        q = q.where(ItemPack.barcode == barcode.strip())
+    elif supplier_id is not None and supplier_sku:
+        q = q.where(ItemPack.supplier_id == supplier_id, ItemPack.supplier_sku == supplier_sku.strip())
+    else:
+        raise InvalidInventory("give a barcode, or a supplier and its code")
+    p = s.scalar(q)
+    if p is None:
+        raise NotFound("no active pack with this code")
+    return _pack_out(p)
+
+
+def _resolve_line_qty(s: Session, tenant_id: str, supplier_id: int, ln: DocLine) -> int:
+    if ln.pack_id is None and ln.pack_count is None:
+        if ln.qty_micro is None:
+            raise InvalidInventory("a line needs a quantity or a pack and a pack count")
+        return ln.qty_micro
+    if ln.pack_id is None or ln.pack_count is None or ln.pack_count <= 0:
+        raise InvalidInventory("a pack line needs both the pack and a positive pack count")
+    p = s.scalar(select(ItemPack).where(ItemPack.id == ln.pack_id, ItemPack.tenant_id == tenant_id))
+    if p is None:
+        raise NotFound("pack not found")
+    if p.item_id != ln.item_id:
+        raise InvalidInventory("this pack belongs to another item")
+    if not p.active:
+        raise InvalidInventory("this pack is no longer in use")
+    if p.supplier_id is not None and p.supplier_id != supplier_id:
+        raise InvalidInventory("this pack belongs to another supplier")
+    qty = p.qty_micro * ln.pack_count
+    if qty > MAX_LINE_QTY_MICRO:
+        raise InvalidInventory("the pack count is too large")
+    if ln.qty_micro is not None and ln.qty_micro != qty:
+        raise InvalidInventory("the quantity does not match the pack size times the pack count")
+    return qty
 
 
 def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: str, doc_no: str, doc_date: date,
@@ -259,10 +376,13 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     _warehouse(s, tenant_id, warehouse_id)
     if not lines or freight_cents < 0:
         raise InvalidInventory("a document needs lines; freight cannot be negative")
+    qtys = []
     for ln in lines:
         _item(s, tenant_id, ln.item_id)
-        if ln.qty_micro <= 0 or ln.net_cents < 0 or not 0 <= ln.vat_rate_bp <= 10000:
+        qty = _resolve_line_qty(s, tenant_id, supplier_id, ln)
+        if qty <= 0 or ln.net_cents < 0 or not 0 <= ln.vat_rate_bp <= 10000:
             raise InvalidInventory("invalid line quantity, amount or VAT rate")
+        qtys.append(qty)
     if matches_document_id is not None:
         base = s.scalar(select(SupplierDocument).where(SupplierDocument.id == matches_document_id,
                                                        SupplierDocument.tenant_id == tenant_id))
@@ -275,10 +395,11 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
                            doc_no=doc_no.strip(), doc_date=doc_date, warehouse_id=warehouse_id, status="draft",
                            freight_cents=freight_cents, created_by=actor, created_at=now,
                            matches_document_id=matches_document_id)
-    doc.lines = [SupplierDocumentLine(tenant_id=tenant_id, line_no=i, item_id=ln.item_id, qty_micro=ln.qty_micro,
+    doc.lines = [SupplierDocumentLine(tenant_id=tenant_id, line_no=i, item_id=ln.item_id, qty_micro=qty,
                                       net_cents=ln.net_cents, vat_rate_bp=ln.vat_rate_bp,
-                                      vat_recoverable=ln.vat_recoverable)
-                 for i, ln in enumerate(lines, start=1)]
+                                      vat_recoverable=ln.vat_recoverable, pack_id=ln.pack_id,
+                                      pack_count=ln.pack_count)
+                 for i, (ln, qty) in enumerate(zip(lines, qtys), start=1)]
     s.add(doc)
     try:
         s.commit()

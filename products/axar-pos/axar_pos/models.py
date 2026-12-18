@@ -1119,6 +1119,37 @@ class SupplierDocumentLine(Base):
     net_cents: Mapped[int] = mapped_column(BigInteger)      # line total net of discounts
     vat_rate_bp: Mapped[int] = mapped_column(Integer)
     vat_recoverable: Mapped[bool] = mapped_column(default=True)
+    # P1 (#60 product chain): the line as the supplier wrote it; qty_micro = pack_count x pack size
+    pack_id: Mapped[int | None] = mapped_column(ForeignKey("item_packs.id", name="fk_doc_line_pack"), nullable=True)
+    pack_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    __table_args__ = (CheckConstraint("(pack_id IS NULL AND pack_count IS NULL) OR (pack_id IS NOT NULL AND pack_count IS NOT NULL AND pack_count > 0)",
+                                      name="ck_doc_line_pack_pair"),)
+
+
+class ItemPack(Base):
+    """One way a stock item is bought (P1, #60 product chain): a named pack of ``qty_micro`` base
+    units, optionally with its barcode and the supplier's own code. The size never changes once
+    created (a different size is a new pack), so a document line that used it stays true."""
+
+    __tablename__ = "item_packs"
+    __table_args__ = (
+        CheckConstraint("qty_micro > 0", name="ck_item_pack_qty_positive"),
+        CheckConstraint("supplier_sku IS NULL OR supplier_id IS NOT NULL", name="ck_item_pack_sku_needs_supplier"),
+        UniqueConstraint("tenant_id", "barcode", name="uq_item_pack_barcode"),
+        UniqueConstraint("tenant_id", "supplier_id", "supplier_sku", name="uq_item_pack_supplier_sku"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    qty_micro: Mapped[int] = mapped_column(BigInteger)
+    barcode: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
+    supplier_sku: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class SupplierReturn(Base):
