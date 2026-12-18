@@ -1,0 +1,10 @@
+[project]
+name = "axar-elav"
+version = "0.1.0"
+description = "AXAR ELAV: a persistent, model-agnostic AI being that works through capabilities, not pixels"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

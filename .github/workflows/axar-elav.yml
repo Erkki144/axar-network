@@ -1,0 +1,43 @@
+name: axar-elav
+
+# AXAR ELAV core (#177): standard library only, no model is called, on Ubuntu AND Windows.
+on:
+  pull_request:
+    paths:
+      - "products/axar-elav/**"
+      - ".github/workflows/axar-elav.yml"
+  push:
+    branches: [main]
+    paths:
+      - "products/axar-elav/**"
+      - ".github/workflows/axar-elav.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  elav-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        working-directory: products/axar-elav
+        run: pip install -r requirements-dev.txt
+      - name: Tests
+        working-directory: products/axar-elav
+        run: python -m pytest -rA
+      - name: Demo (think once, then replay with zero model calls)
+        working-directory: products/axar-elav
+        shell: bash
+        run: |
+          out=$(python -m axar_elav --home "$RUNNER_TEMP/elav" demo)
+          echo "$out"
+          grep -q "mudelikutseid: 0, töövoog: jah" <<< "$out"

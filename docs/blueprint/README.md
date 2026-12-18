@@ -35,6 +35,7 @@ GitHub on kanoniline; Notion võib olla ainult lugemiseks peegel.
 | AXAR POS (kassa + kontor) | `products/axar-pos/` | [README](../../products/axar-pos/README.md), viilud `docs/SLICE_*.md` |
 | AXAR BUILD (arenduse juhtpaneel, järjekord, mudelivärav) | `products/axar-build/` | [README](../../products/axar-build/README.md) |
 | AXAR SCOUT (rakenduste analüüs, töövoogude mõõtmine, võrdlus AXAR ONE-ga; AXAR ONE iseskaneerimine) | `products/axar-scout/` | [README](../../products/axar-scout/README.md), [AGENTS](../../products/axar-scout/AGENTS.md) |
+| AXAR ELAV (püsiv AI-olend arvutis: võimekuste kaart, südametunnistus, mälu, kompileeritud töövood; mudelist sõltumatu; #177) | `products/axar-elav/` | [README](../../products/axar-elav/README.md), [AGENTS](../../products/axar-elav/AGENTS.md) |
 | Playwright MCP (brauser Claude'ile, Codexile, Geminile; Windows, Ubuntu, pilv) | `tools/playwright/`, `.mcp.json`, `.gemini/settings.json`, `.codex/config.toml` | [README](../../tools/playwright/README.md) |
 | Agentide relee (Gemini/Claude/AION GitHubis) | `tools/agents/`, `.github/workflows/gemini.yml`, `claude.yml` | [COLLABORATION.md](../agents/COLLABORATION.md) |
 | Veebileht (Next.js) | repo juur (`src/`, `package.json`) | juur-`AGENTS.md` (Next.js hoiatus) |
@@ -46,7 +47,7 @@ GitHub on kanoniline; Notion võib olla ainult lugemiseks peegel.
 | `main` kaitse ja nõutud kontrollid | [`ops/BRANCH_PROTECTION.md`](../../products/axar-one/ops/BRANCH_PROTECTION.md) |
 | Privaatseks muutmise mõju | [`ops/REPO_VISIBILITY_PRIVATE.md`](../../products/axar-one/ops/REPO_VISIBILITY_PRIVATE.md) |
 | Varundus, migratsioonid, võtmete roteerimine | `products/axar-pos/docs/OPERATIONS_BACKUP.md`, `MIGRATIONS.md`, `runbooks/` |
-| CI | `.github/workflows/` (axar-pos, axar-build, axar-scout, security, gemini, claude, agents) |
+| CI | `.github/workflows/` (axar-pos, axar-build, axar-scout, axar-elav, security, gemini, claude, agents) |
 | Veebi keskkonnad (arendus / test = Preview / tootmine) ja tootmisjuurutus ainult omaniku kinnitusega | [`docs/deploy/README.md`](../deploy/README.md); `deploy-production.yml`; poliitika `tools/deploy/` (CI `security / deploy-policy`) |
 | AXAR ONE brauseritestid moodulite kaupa (kassa, kontor, ladu, retseptuur, finantsid, töötajad, õigused, köök, offline) | [`tests_e2e/modules.json`](../../products/axar-pos/tests_e2e/modules.json); `pytest tests_e2e --axar-module=<moodul>`; `python tests_e2e/module_report.py` |
 
