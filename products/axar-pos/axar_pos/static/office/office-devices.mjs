@@ -53,16 +53,19 @@ export function createDevicesOffice({ call, el, stateBox, announce, button, fiel
     }
     const msg = el('div'); msg.setAttribute('role', 'status');
     const save = button('Loo sidumiskood', 'primary-btn', 'device-new-save', async () => {
+      if (save.disabled) return;
       const r = regOf(Number(reg.value));
       if (!name.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta seadme nimi.')); return; }
       if (!r) { msg.replaceChildren(stateBox('error', 'Vali kassa.')); return; }
+      // UX-4d (#60): a double tap created two live codes, one of them never shown.
+      save.disabled = true;
       try {
         const { data } = await call('/api/v1/admin/enrollment-codes', { method: 'POST', body: {
           location_id: r.location.id, register_id: r.id, device_name: name.value.trim() } });
         st.code = { ...data, name: name.value.trim() };
         announce('Sidumiskood loodud');
         await render(body);
-      } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+      } catch (e) { save.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
     });
     wrap.append(field('Seadme nimi', name), field('Kassa', reg), save, msg);
     return wrap;

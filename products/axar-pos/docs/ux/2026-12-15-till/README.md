@@ -38,7 +38,7 @@ Kitsendused:
    - PIN → kassa automaatne tuvastus → müük → kombineeritud makse → tagastus → vahetuse sulgemine;
    - köök (KDS);
    - ladu: arve, tootmine, laod;
-   - kontori seadistus ja aruanded.
+   - kontori seadistus ja aruanded: [ux4-office](ux4-office/README.md) (UX-4d).
 4. Olekud: laadimine, ühenduseta, viga, topeltvajutus, modaalide kattumine, klaviatuur ja fookus.
 5. Inimproov: üks päris kassapidaja, 10 müüki. Seda ei asenda ükski automaattest.
 
