@@ -339,24 +339,31 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const rem = el('label', 'inv-remember'); const remc = el('input'); remc.type = 'checkbox';
     rem.append(remc, el('span', null, 'Jäta meelde'));
     const sugg = el('div', 'inv-suggest'); sugg.setAttribute('aria-live', 'polite');
-    let matchGen = 0;
-    async function choose(itemId, packId) {
+    // AION #197: every answer belongs to one context (row, supplier, wording). Any change to that
+    // context makes older answers stale and withdraws the "remember" consent given for it.
+    let matchGen = 0; let pending = null;
+    function invalidate() { matchGen += 1; remc.checked = false; sugg.replaceChildren(); }
+    async function choose(itemId, packId, gen) {
+      await packsOf(itemId);                       // load first, so the line is set in one step
+      if (gen !== matchGen || !row.isConnected) return false;
       itSel.value = String(itemId); newName.hidden = newUom.hidden = newKind.hidden = true;
-      await refreshUnits(packId ?? undefined); unit.value = packId ? String(packId) : 'base'; showUnit();
+      await refreshUnits(packId ?? undefined);
+      if (gen !== matchGen) return false;
+      unit.value = packId ? String(packId) : 'base'; showUnit();
+      return true;
     }
     async function matchName() {
+      const gen = ++matchGen;                      // before any early return: blanks cancel too
       const supplierId = Number(document.getElementById('inv-supplier')?.value);
       const name = supName.value.trim();
       sugg.replaceChildren();
       if (!supplierId || !name) return;
-      const gen = ++matchGen;
       const { data } = await api('/api/v1/inventory/receiving/match', { method: 'POST',
         body: { supplier_id: supplierId, lines: [{ name }] } });
-      if (gen !== matchGen) return;                // the person typed on: an older answer is stale
+      if (gen !== matchGen || !row.isConnected) return;   // the context changed: the answer is stale
       const r = data[0];
       if (r.status === 'matched') {
-        await choose(r.item_id, r.pack_id);
-        sugg.append(el('span', 'inv-known', '✓ tuntud nimetus'));
+        if (await choose(r.item_id, r.pack_id, gen)) sugg.append(el('span', 'inv-known', '✓ tuntud nimetus'));
       } else if (r.status === 'conflict') {
         sugg.append(el('span', 'inv-conflict', 'Vastuolu: tarnija kood ja nimetus näitavad eri kaupu – vali ise.'));
       } else if (r.status === 'suggested') {
@@ -368,8 +375,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
             b.textContent = `${c.label} ⚠ ${c.differs.map((d) => `${d.line} ≠ ${d.ours}`).join(', ')}`;
           }
           b.addEventListener('click', async () => {
-            await choose(c.item_id, c.pack_id); remc.checked = true; sugg.replaceChildren(
-              el('span', 'inv-known', 'Valitud – jäetakse meelde, kui linnuke jääb'));
+            const g = matchGen;                    // a choice is not consent to learn: the person ticks it
+            if (!(await choose(c.item_id, c.pack_id, g))) return;
+            remc.checked = false; sugg.replaceChildren(
+              el('span', 'inv-known', 'Valitud. Märgi „Jäta meelde“, kui see nimetus on alati see kaup.'));
           });
           sugg.append(b);
         }
@@ -377,7 +386,17 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         sugg.append(el('span', 'muted', 'Tundmatu – vali kaup või loo uus.'));
       }
     }
-    supName.addEventListener('change', () => { matchName().catch((e) => { sugg.textContent = errText(e); }); });
+    supName.addEventListener('input', invalidate);
+    supName.addEventListener('change', () => {
+      pending = matchName().catch((e) => { sugg.textContent = errText(e); });
+    });
+    itSel.addEventListener('change', invalidate);
+    unit.addEventListener('change', invalidate);
+    const onSupplier = (e) => {
+      if (!row.isConnected) { document.removeEventListener('change', onSupplier); return; }
+      if (e.target?.id === 'inv-supplier') invalidate();
+    };
+    document.addEventListener('change', onSupplier);
     row.append(supName, itSel, newName, newKind, newUom, unit, packName, packSize, qty, hint, net, vat, nr, rem, del, sugg);
     row.packId = () => packNow()?.id;
     row.isEmpty = () => !itSel.value && !qty.value.trim() && !net.value.trim() && !supName.value.trim();
@@ -386,6 +405,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       await refreshUnits(pk.id); unit.value = String(pk.id); qty.value = '1'; showUnit();
     };
     row.read = async () => {
+      if (pending) await pending;                  // a save waits for the answer it may depend on
       let itemId = Number(itSel.value);
       if (itSel.value === 'new') {
         if (!newName.value.trim()) throw new Error('Sisesta uue kauba nimi.');

@@ -6,6 +6,8 @@
    itself (item AND pack) and says it is a known name. No suggestion is clicked.
 3) A typo ("kartlu pestud") is only SUGGESTED: nothing is filled until the receiver clicks it.
 4) Milk 3,5% typed where only 2,5% exists: the suggestion carries a visible warning.
+5) AION #197: a slow answer that arrives after the wording or the supplier changed must not
+   touch the line, and any change withdraws the "remember" tick.
 """
 
 from __future__ import annotations
@@ -47,7 +49,8 @@ def test_supplier_wording_is_learned_only_when_confirmed(page):
     line.locator(".inv-cand", has_text="Kott 25 kg").click()
     expect(line.locator(".inv-item")).to_have_value(str(potato))
     expect(line.locator(".inv-unit")).to_have_value(str(bag))
-    expect(line.locator(".inv-remember input")).to_be_checked()          # a click = the person's choice, visible
+    expect(line.locator(".inv-remember input")).not_to_be_checked()      # a choice is not consent to learn (AION #197)
+    line.locator(".inv-remember input").check()                          # the person ticks it, on purpose
     line.locator(".inv-qty").fill("2")
     line.locator(".inv-net").fill("80,00")
     save_and_post(p, "N-1")
@@ -82,3 +85,95 @@ def test_supplier_wording_is_learned_only_when_confirmed(page):
     line.locator(".inv-sup-name").press("Tab")
     expect(line.locator(".inv-differs")).to_contain_text("3.5% ≠ 2.5%")
     expect(line.locator(".inv-item")).to_have_value("")
+
+
+def _held_match(p):
+    """Hold every match answer until the test releases it, as on a slow network."""
+    held = []
+    p.route("**/api/v1/inventory/receiving/match", lambda route: held.append(route))
+    def release():
+        for route in held:
+            route.fulfill(response=route.fetch())   # the real (now stale) answer arrives
+        held.clear()
+    return held, release
+
+
+def test_stale_match_answer_does_not_change_the_line(page):
+    p = page
+    seed(p.srv)
+    h = {**HEADERS, "X-Role": "manager"}
+    httpx.post(f"{p.srv.base}/api/v1/inventory/suppliers", headers=h, json={"code": "MUU", "name": "Muu OÜ"})
+    open_inventory(p)
+    # teach the name once over the API path the UI uses (a confirmed, known name)
+    new_invoice(p, "S-1")
+    p.select_option("#inv-supplier", label="Talu OÜ")
+    line = p.locator(".inv-line").first
+    line.locator(".inv-sup-name").fill("KARTUL PESTUD 25KG")
+    line.locator(".inv-sup-name").press("Tab")
+    line.locator(".inv-cand", has_text="Kott 25 kg").click()
+    line.locator(".inv-remember input").check()
+    line.locator(".inv-qty").fill("1")
+    line.locator(".inv-net").fill("40,00")
+    save_and_post(p, "S-1")
+
+    for change in ("clear_name", "other_supplier"):
+        held, release = _held_match(p)
+        new_invoice(p, f"S-{change}")
+        p.select_option("#inv-supplier", label="Talu OÜ")
+        line = p.locator(".inv-line").first
+        line.locator(".inv-sup-name").fill("Kartul pestud 25 kg")       # known: the answer WOULD fill the line
+        line.locator(".inv-sup-name").press("Tab")
+        line.locator(".inv-remember input").check()
+        if change == "clear_name":
+            line.locator(".inv-sup-name").fill("")
+            line.locator(".inv-sup-name").press("Tab")
+        else:
+            p.select_option("#inv-supplier", label="Muu OÜ")
+        expect(line.locator(".inv-remember input")).not_to_be_checked()  # consent withdrawn with the context
+        for _ in range(40):
+            if held: break
+            p.wait_for_timeout(100)
+        assert held, "the match request was not sent"
+        release()                                                        # the old answer arrives now
+        p.wait_for_timeout(800)
+        expect(line.locator(".inv-item")).to_have_value("")              # ... and changes nothing
+        expect(line.locator(".inv-suggest")).not_to_contain_text("tuntud")
+        p.unroute("**/api/v1/inventory/receiving/match")
+
+
+def test_changing_unit_or_item_withdraws_remember_and_save_waits_for_match(page):
+    p = page
+    potato, bag = seed(p.srv)
+    open_inventory(p)
+    new_invoice(p, "W-1")
+    p.select_option("#inv-supplier", label="Talu OÜ")
+    line = p.locator(".inv-line").first
+    line.locator(".inv-sup-name").fill("KARTUL PESTUD 25KG")
+    line.locator(".inv-sup-name").press("Tab")
+    line.locator(".inv-cand", has_text="Kott 25 kg").click()
+    expect(line.locator(".inv-unit")).to_have_value(str(bag))
+    line.locator(".inv-remember input").check()
+    line.locator(".inv-unit").select_option("base")                      # another unit: consent withdrawn
+    expect(line.locator(".inv-remember input")).not_to_be_checked()
+    line.locator(".inv-remember input").check()
+    line.locator(".inv-item").select_option(str(potato))                 # item re-chosen: withdrawn again
+    expect(line.locator(".inv-remember input")).not_to_be_checked()
+
+    # a save while a match is still on its way waits for it
+    posts = []
+    p.on("request", lambda r: posts.append(r.url) if r.method == "POST" and r.url.endswith("/inventory/documents") else None)
+    held, release = _held_match(p)
+    line.locator(".inv-qty").fill("10")
+    line.locator(".inv-net").fill("8,00")
+    line.locator(".inv-sup-name").fill("Kartul pestud")
+    p.click("#inv-save")                                                 # blur -> match sent, then save
+    for _ in range(40):
+        if held: break
+        p.wait_for_timeout(100)
+    assert held, "the match request was not sent"
+    p.wait_for_timeout(500)
+    assert posts == [], "the document was saved before the match answer arrived"
+    release()
+    expect(p.locator("tr[data-doc='W-1']")).to_contain_text("Mustand")
+    assert len(posts) == 1
+    p.unroute("**/api/v1/inventory/receiving/match")
