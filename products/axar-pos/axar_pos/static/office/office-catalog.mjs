@@ -276,10 +276,12 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
           sku: sku.value.trim(), name: name.value.trim(), base_price_cents: cents,
           group_id: group.value ? Number(group.value) : null, tax_category: tax.value, prep_station: station.value,
           ...(open.checked ? { kind: 'open_price' } : {}) } });
-        msg.replaceChildren(stateBox('ok', open.checked
+        const done = open.checked
           ? `Toode ${data.product.sku} lisati vaba summaga: kassas saab seda kohe müüa, summa sisestab kassapidaja.`
-          : `Toode ${data.product.sku} lisati. Hind ${formatEuro(cents)} ootab teise inimese kinnitust; enne seda kassas seda ei müüda.`));
+          : `Toode ${data.product.sku} lisati. Hind ${formatEuro(cents)} ootab teise inimese kinnitust; enne seda kassas seda ei müüda.`;
         st.product = data.product.id; announce('Toode lisati'); await render(body);
+        // render() rebuilds the form: the answer goes into the new one, or it was never seen.
+        (document.querySelector('#new-msg') || msg).replaceChildren(stateBox('ok', done));
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
     box.append(el('div', 'section-label', 'Uus toode'), field('Tootenumber', sku), field('Nimi', name),
