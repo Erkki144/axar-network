@@ -2545,6 +2545,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.put("/api/v1/admin/pos-settings")
     def pos_settings_put(body: PosSettingsIn, who: Who, s: Db):
         auth.require_admin(who)   # no location given: owner or tenant-wide manager only (applies everywhere)
+        # #48: who may refund without a manager is the owner's decision; a manager may save the
+        # other settings but not change these two (unchanged values are fine: the form sends all)
+        cur = dict(zip(("refund_free_cents", "refund_free_staff_cents_24h"),
+                       services.refund_free_limits(s, who.tenant_id)))
+        if not who.demo and "owner" not in who.roles and any(
+                getattr(body, k) is not None and getattr(body, k) != v for k, v in cur.items()):
+            raise auth.Forbidden("only the owner changes the refund limits")
         hours = offline.set_offline_limit(s, tenant_id=who.tenant_id, hours=body.offline_limit_hours,
                                           actor=who.staff_id or who.cashier_id, now=settings.clock(),
                                           open_price_max_cents=body.open_price_max_cents,

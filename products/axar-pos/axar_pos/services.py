@@ -1042,11 +1042,19 @@ FREE_REFUND_METHODS = ("cash", "transfer")   # a card refund always needs a mana
 FREE_REFUND_WINDOW = timedelta(hours=24)
 
 
-def refund_free_limits(s: Session, tenant_id: str) -> tuple[int, int]:
-    """(per sale, per staff member in any rolling 24 h). Manager-less refunds need both > 0."""
+def refund_free_limits(s: Session, tenant_id: str, *, locked: bool = False) -> tuple[int, int]:
+    """(per sale, per staff member in any rolling 24 h). Manager-less refunds need both > 0.
+
+    locked=True (inside a refund): read the committed row afresh (not the session's cached
+    object) and hold it FOR SHARE, so an owner lowering the limit either commits first and is
+    seen here, or waits until this refund has committed."""
     from .models import PosSettings
 
-    row = s.get(PosSettings, tenant_id)
+    if locked:
+        row = s.scalar(select(PosSettings).where(PosSettings.tenant_id == tenant_id)
+                       .with_for_update(read=True).execution_options(populate_existing=True))
+    else:
+        row = s.get(PosSettings, tenant_id)
     if row is None:
         return 0, 0
     return row.refund_free_cents or 0, row.refund_free_staff_cents_24h or 0
@@ -1090,11 +1098,14 @@ def check_free_refund(s: Session, refund: Refund) -> None:
     A new shift does not reset either sum."""
     from .models import Staff
 
-    per_sale, per_staff = refund_free_limits(s, refund.tenant_id)
+    # lock order: settings (FOR SHARE) -> staff row (FOR UPDATE); nothing else takes them reversed
+    per_sale, per_staff = refund_free_limits(s, refund.tenant_id, locked=True)
     if refund.payment_method not in FREE_REFUND_METHODS or per_sale <= 0 or per_staff <= 0:
         raise ApprovalRequired("this refund needs a manager's approval")
-    s.execute(select(Staff.id).where(Staff.id == refund.approved_by, Staff.tenant_id == refund.tenant_id)
-              .with_for_update())
+    staff = s.execute(select(Staff.id).where(Staff.id == refund.approved_by, Staff.tenant_id == refund.tenant_id)
+                      .with_for_update()).first()
+    if staff is None:   # fail closed: no person to hold the budget against
+        raise ApprovalRequired("this refund needs a manager's approval")
     s.flush()
     if free_refunded_cents(s, refund.tenant_id, refund.original_sale_id) > per_sale:    # includes this one
         raise ApprovalRequired(f"refunds above {per_sale} cents per sale need a manager's approval")

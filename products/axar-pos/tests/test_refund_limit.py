@@ -23,7 +23,12 @@ from sqlalchemy import select
 
 from axar_pos.models import AuthEvent, Refund, RefundAllocation
 from test_auth import Client, open_drawer, settings, shop, world  # noqa: F401  (fixtures)
-from test_auth import approve, refund, refund_body
+from test_auth import MGR_PW, approve, refund, refund_body
+
+import pytest
+from axar_pos import services
+from axar_pos.models import PosSettings
+from axar_pos.services import ApprovalRequired
 
 
 def set_limit(shop, cents, staff_24h=100_000, hours=72):
@@ -222,3 +227,64 @@ def test_two_tills_of_one_person_cannot_pass_the_staff_budget_together(shop, wor
     assert codes.count(201) == 1, codes
     with shop["w"].app.state.session_factory() as s:
         assert sum(r.total_cents for r in s.scalars(select(Refund))) == 250
+
+
+# ------------------------------------------- AION review of a73d2a9 (#188)
+
+
+def test_a_tenant_wide_manager_cannot_change_the_refund_limits_but_can_save_the_rest(shop, world):
+    boss = world.staff(shop["adm"], "Liis", [("manager", None)], "6618")
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{boss}/credentials",
+                             {"login": "liis", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="liis", password=MGR_PW, secret=secret)
+    set_limit(shop, 500, staff_24h=1000)
+    for change in ({"refund_free_cents": 600}, {"refund_free_staff_cents_24h": 0}):
+        r = mgr.put("/api/v1/admin/pos-settings", {"offline_limit_hours": 72, "refund_free_cents": 500,
+                                                   "refund_free_staff_cents_24h": 1000, **change})
+        assert r.status_code == 403, r.text
+    ok = mgr.put("/api/v1/admin/pos-settings", {"offline_limit_hours": 48, "refund_free_cents": 500,
+                                                "refund_free_staff_cents_24h": 1000})   # the form sends all
+    assert ok.status_code == 200 and ok.json()["offline_limit_hours"] == 48, ok.text
+    got = shop["adm"].get("/api/v1/admin/pos-settings").json()
+    assert (got["refund_free_cents"], got["refund_free_staff_cents_24h"]) == (500, 1000)
+
+
+def test_a_limit_lowered_during_the_refund_is_seen_by_the_final_check(shop, monkeypatch):
+    """The route read the old limit (cached in the session) before the owner set 0; the final
+    check inside the transaction must read the committed value: 403 and nothing moves."""
+    factory = shop["w"].app.state.session_factory
+    with factory() as s0:
+        if s0.get_bind().dialect.name != "postgresql":
+            pytest.skip("needs concurrent writers (PostgreSQL); SQLite holds one write lock")
+    sale = sold3(shop)
+    set_limit(shop, 500, staff_24h=1000)
+    orig = services.check_free_refund
+
+    def owner_sets_zero_first(sess, rf):
+        held = sess.get(PosSettings, rf.tenant_id)   # read earlier in this tx and still referenced
+        assert (held.refund_free_cents, held.refund_free_staff_cents_24h) == (500, 1000)
+        with factory() as other:
+            row = other.get(PosSettings, rf.tenant_id)
+            row.refund_free_cents = 0
+            other.commit()
+        assert held.refund_free_cents == 500                # the session's copy is stale now
+        return orig(sess, rf)
+
+    monkeypatch.setattr(services, "check_free_refund", owner_sets_zero_first)
+    r = refund(shop, sale["id"], refund_body(shop, sale))
+    assert r.status_code == 403 and r.json()["error"] == "approval_required", r.text
+    assert drawer(shop)["cash_refunds_cents"] == 0
+    with factory() as s:
+        assert s.scalar(select(Refund).where(Refund.original_sale_id == sale["id"])) is None
+
+
+def test_no_staff_row_fails_closed(shop):
+    sale = sold3(shop)
+    set_limit(shop, 500, staff_24h=1000)
+    with shop["w"].app.state.session_factory() as s:
+        ghost = Refund(tenant_id=s.scalars(select(PosSettings)).one().tenant_id,
+                       original_sale_id=sale["id"], payment_method="cash", approved_by="no-such-person",
+                       approver_role=services.FREE_REFUND_ROLE, total_cents=1, created_at=shop["w"].clock())
+        with pytest.raises(ApprovalRequired):
+            services.check_free_refund(s, ghost)
+        s.rollback()
