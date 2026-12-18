@@ -151,6 +151,9 @@ class Product(Base):
     # none | recipe (ingredients, made to order) | item (finished/resale stock).
     stock_mode: Mapped[str] = mapped_column(String(8), default="none", server_default="none")
     stock_item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"), nullable=True)
+    # When it last went from "none" to consuming stock (R9: earlier sales rightly moved nothing).
+    # NULL = not known (set before 15.12 or never).
+    stock_since: Mapped[datetime | None] = mapped_column(nullable=True)
     # P1-1a product card (docs/discovery/catalog.md §2). ``price_cents`` above is
     # the LEGACY price: used only while a product has no approved base version.
     group_id: Mapped[int | None] = mapped_column(ForeignKey("product_groups.id"), nullable=True)

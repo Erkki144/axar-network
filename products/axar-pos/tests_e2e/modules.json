@@ -149,6 +149,11 @@
    "kook",
    "finantsid"
   ],
+  "test_sell_stock_item_ui.py": [
+   "ladu",
+   "kontor",
+   "kassa"
+  ],
   "test_server_auth.py": [
    "tootajad",
    "oigused",

@@ -130,6 +130,15 @@ def stock_source(s: Session, tenant_id: str, p: Product) -> Product:
     return p
 
 
+def set_stock_mode(s: Session, tenant_id: str, p: Product, mode: str, item_id: int | None, now: datetime) -> None:
+    """The only way a saved offer changes what a sale of it consumes; keeps ``stock_since`` true
+    (a variant that so far followed its stocked base has been consuming since the base did)."""
+    if mode != "none":
+        before = stock_source(s, tenant_id, p)
+        p.stock_since = before.stock_since if before.stock_mode != "none" else now
+    p.stock_mode, p.stock_item_id = mode, item_id
+
+
 def business_date_for(moment: datetime, settings: Settings) -> date:
     local = moment.astimezone(ZoneInfo(settings.business_timezone))
     return (local - timedelta(hours=settings.business_day_cutoff_hour)).date()
