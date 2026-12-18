@@ -39,6 +39,9 @@
    "kook"
   ],
   "test_pay_tap_ui.py": ["kassa"],
+  "test_invoice_credit_ui.py": ["kassa", "finantsid"],
+  "test_receipt_lookup_ui.py": ["kassa"],
+  "test_refund_limit_ui.py": ["kassa", "oigused", "finantsid"],
   "test_till_guide_ui.py": ["kassa"],
   "test_cashier_ui.py": [
    "kassa"
@@ -63,6 +66,7 @@
    "kook"
   ],
   "test_card_refund_ui.py": ["kassa", "finantsid"],
+  "test_mixed_refund_ui.py": ["kassa", "finantsid"],
   "test_full_day_ui.py": ["kassa", "finantsid"],
   "test_day_closing_ui.py": [
    "finantsid"
@@ -146,6 +150,11 @@
    "kassa",
    "kook",
    "finantsid"
+  ],
+  "test_sell_stock_item_ui.py": [
+   "ladu",
+   "kontor",
+   "kassa"
   ],
   "test_server_auth.py": [
    "tootajad",

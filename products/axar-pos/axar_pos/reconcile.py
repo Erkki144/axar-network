@@ -22,8 +22,10 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter, defaultdict
+from collections.abc import Container
+from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import events, inventory, services
@@ -52,6 +54,7 @@ from .models import (
     RefundLine,
     Register,
     Sale,
+    SaleConsumptionPlan,
     SaleLine,
     SaleRefundState,
     StockMovement,
@@ -225,11 +228,13 @@ def _card_refunds(s: Session, tenant_id: str, f: _Finding) -> None:
         elif att.status in ("sending", "unknown"):
             f.wait(card_refund_attempt=att.id, sale_id=att.sale_id, amount_cents=att.amount_cents,
                    reason="terminal answer not known yet; retry the refund with the same key")
-    for rf in s.scalars(select(Refund).where(Refund.tenant_id == tenant_id, Refund.payment_method == "card")):
+    for rf in s.scalars(select(Refund).where(Refund.tenant_id == tenant_id, Refund.card_refund_cents > 0)):
         f.checked += 1
         done = by_refund.pop(rf.id, [])
-        if len(done) != 1 or done[0].amount_cents != rf.total_cents or rf.cash_paid_cents != 0:
+        if len(done) != 1 or done[0].amount_cents != rf.card_refund_cents \
+                or (rf.payment_method == "card" and (rf.cash_paid_cents != 0 or rf.card_refund_cents != rf.total_cents)):
             f.fail(refund_id=rf.id, total_cents=rf.total_cents, cash_paid_cents=rf.cash_paid_cents,
+                   card_refund_cents=rf.card_refund_cents,
                    attempts=[(a.id, a.amount_cents) for a in done], reason="card refund without one matching "
                    "terminal refund")
     for refund_id, atts in by_refund.items():
@@ -372,22 +377,46 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
     its stocked lines (recipe ingredients or the stocked item), and no sale
     consumption points to a sale that does not exist."""
     f = _Finding("R9.stock_consumption", "Iga müügi laoliikumised on olemas (retsept / laokaup)")
-    applied = _applied(s, tenant_id, "stock.consume")
+    applied = dict(s.execute(select(InboxEntry.event_id, InboxEntry.processed_at).where(
+        InboxEntry.tenant_id == tenant_id, InboxEntry.consumer == "stock.consume")).all())
     events_by_sale = {ev.aggregate_id: ev for ev in s.scalars(select(OutboxEvent).where(
         OutboxEvent.tenant_id == tenant_id, OutboxEvent.type == "pos.sale.completed"))}
     moved = defaultdict(set)   # sale_id -> {line_no}
-    for ref_id, ref_line in s.execute(select(StockMovement.ref_id, StockMovement.ref_line).where(
+    exact = defaultdict(set)   # sale_id -> {(ref_line, item_id, qty_micro taken out)}
+    for ref_id, ref_line, item_id, qty in s.execute(select(
+            StockMovement.ref_id, StockMovement.ref_line, StockMovement.item_id, StockMovement.qty_micro).where(
             StockMovement.tenant_id == tenant_id, StockMovement.kind == "sale_consumption")):
         moved[ref_id].add(int(ref_line) // 100)
-    stocked = {p.sku: services.stock_source(s, tenant_id, p).stock_mode     # variants follow their base
-               for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
+        exact[ref_id].add((int(ref_line), int(item_id), -int(qty)))
+    planned = set(s.scalars(select(Sale.id).where(Sale.tenant_id == tenant_id, Sale.consumption_planned.is_(True))))
+    plans = defaultdict(set)   # #69 part 2: what each planned sale fixed when it was made
+    for sid, ref_line, item_id, qty in s.execute(select(
+            SaleConsumptionPlan.sale_id, SaleConsumptionPlan.ref_line, SaleConsumptionPlan.item_id,
+            SaleConsumptionPlan.qty_micro).where(SaleConsumptionPlan.tenant_id == tenant_id)):
+        plans[sid].add((int(ref_line), int(item_id), int(qty)))
+    source = {p.sku: services.stock_source(s, tenant_id, p)     # variants follow their base
+              for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
+
+    def due(sku: str, at: datetime) -> bool:
+        """Was this offer stocked when the sale was applied? Unknown since when = judged as it is now."""
+        p = source.get(sku)
+        return p is not None and p.stock_mode != "none" and (p.stock_since is None or at >= p.stock_since)
+
     for sale_id, ev in events_by_sale.items():
         f.checked += 1
         if ev.id not in applied:
             f.wait(sale_id=sale_id, reason="stock not consumed yet")
             continue
+        if sale_id in planned:
+            # the sale fixed its consumption: movements must be exactly the plan, nothing judged by
+            # today's settings (no "became stocked later" doubt)
+            if exact.get(sale_id, set()) != plans.get(sale_id, set()):
+                f.fail(sale_id=sale_id, reason="stock movements differ from the sale's consumption plan",
+                       missing=sorted(plans.get(sale_id, set()) - exact.get(sale_id, set())),
+                       unexpected=sorted(exact.get(sale_id, set()) - plans.get(sale_id, set())))
+            continue
         lines = json.loads(ev.payload)["lines"]
-        want = {n for n, ln in enumerate(lines, start=1) if stocked.get(ln["sku"], "none") != "none"}
+        want = {n for n, ln in enumerate(lines, start=1) if due(ln["sku"], applied[ev.id])}
         missing = sorted(want - moved.get(sale_id, set()))
         if not missing:
             continue
@@ -407,7 +436,7 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
     return f
 
 
-def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: set[str]) -> None:
+def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: Container[str]) -> None:
     """R9 part 2 (#48): every refund line marked "restock" whose refund event
     was applied put the goods back exactly once, only lines marked restock
     did, and no sale line got back more than it gave out."""
@@ -601,15 +630,28 @@ def _order_total(s: Session, tenant_id: str, o: Order) -> int:
 
 
 def _receivables(s: Session, tenant_id: str) -> _Finding:
-    """R12: a transfer receivable never collects more than it is for, and its
-    status follows what was collected."""
-    f = _Finding("R12.receivables", "Arve laekumine ≤ arve summa; staatus vastab")
+    """R12: a transfer receivable never collects more than it is for (laekunud + krediteeritud ≤ summa),
+    its status follows the money, and what was credited equals the transfer refunds (credit notes, #48)
+    of its sale."""
+    from .payments import invoice_status
+
+    f = _Finding("R12.receivables", "Arve laekumine + kreedit ≤ arve summa; staatus vastab; kreedit = tagastused")
+    credited = dict(s.execute(select(Refund.original_sale_id, func.sum(Refund.total_cents))
+                              .where(Refund.tenant_id == tenant_id, Refund.payment_method == "transfer")
+                              .group_by(Refund.original_sale_id)).all())
     for inv in s.scalars(select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id)):
         f.checked += 1
-        want = "paid" if inv.paid_cents == inv.amount_cents else ("partially_paid" if inv.paid_cents else "issued")
-        if inv.paid_cents > inv.amount_cents or inv.status != want:
+        want = invoice_status(inv)
+        if (inv.paid_cents < 0 or inv.credited_cents < 0 or inv.paid_cents + inv.credited_cents > inv.amount_cents
+                or inv.status != want):
             f.fail(invoice_no=inv.invoice_no, amount_cents=inv.amount_cents, paid_cents=inv.paid_cents,
-                   status=inv.status, expected_status=want)
+                   credited_cents=inv.credited_cents, status=inv.status, expected_status=want)
+        refunded = int(credited.pop(inv.sale_id, 0) or 0) if inv.sale_id else 0
+        if refunded != inv.credited_cents:
+            f.fail(invoice_no=inv.invoice_no, credited_cents=inv.credited_cents, transfer_refunds_cents=refunded,
+                   reason="credited amount differs from the transfer refunds of its sale")
+    for sale_id, cents in credited.items():
+        f.fail(sale_id=sale_id, transfer_refunds_cents=int(cents), reason="transfer refund without an invoice")
     return f
 
 
@@ -649,9 +691,12 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
     refunds = list(s.scalars(select(Refund).where(Refund.tenant_id == tenant_id, Refund.original_sale_id == sale_id)
                              .order_by(Refund.refund_no)))
     order = s.scalar(select(Order).where(Order.tenant_id == tenant_id, Order.sale_id == sale_id))
-    tickets = list(s.scalars(select(KitchenTicket).where(KitchenTicket.tenant_id == tenant_id,
-                                                         KitchenTicket.order_id == order.id)
-                             .order_by(KitchenTicket.ticket_no))) if order else []
+    # a table bill's tickets hang on the order, a counter sale's ticket on the sale itself
+    tickets = list(s.scalars(select(KitchenTicket).where(
+        KitchenTicket.tenant_id == tenant_id,
+        or_(KitchenTicket.sale_id == sale_id, KitchenTicket.order_id == order.id) if order
+        else KitchenTicket.sale_id == sale_id)
+        .order_by(KitchenTicket.ticket_no)))
     pays = list(s.scalars(select(Payment).where(Payment.tenant_id == tenant_id, Payment.order_id == order.id)
                           .order_by(Payment.created_at))) if order else []
     invoices = list(s.scalars(select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id,

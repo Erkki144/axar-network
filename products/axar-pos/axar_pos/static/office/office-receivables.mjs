@@ -9,7 +9,7 @@
 // SANDBOX: there is no bank connection, the statement is imported by hand.
 import { formatEuro } from '../one/format.mjs';
 
-const INVOICE_ET = { issued: 'Tasumata', partially_paid: 'Osaliselt tasutud', paid: 'Tasutud' };
+const INVOICE_ET = { issued: 'Tasumata', partially_paid: 'Osaliselt tasutud', paid: 'Tasutud', credited: 'Krediteeritud' };
 const LINE_ET = { matched: 'Tasus arve', partial: 'Osamakse', overpaid: 'Ülemakse – vaata üle',
   unmatched: 'Ei leidnud arvet – vaata üle', duplicate: 'Juba imporditud' };
 const MAX_LINES = 1000;
@@ -93,12 +93,13 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
     const list = el('ul', 'recon-list'); list.id = 'invoice-list';
     for (const i of shown) {
       const late = i.outstanding_cents > 0 && i.due_date < today();
-      const li = el('li', `recon-row ${i.status === 'paid' ? 'ok' : late ? 'fail' : 'warning'}`); li.dataset.invoice = i.invoice_no;
+      const li = el('li', `recon-row ${i.status === 'paid' || i.status === 'credited' ? 'ok' : late ? 'fail' : 'warning'}`); li.dataset.invoice = i.invoice_no;
       const top = el('div', 'recon-top');
       top.append(el('strong', null, `${i.invoice_no} · ${i.customer_name}`),
         el('small', null, `viitenumber ${i.reference_no} · tähtaeg ${day(i.due_date)}${late ? ' – möödas' : ''} · ${INVOICE_ET[i.status] || i.status}`));
       const dl = el('dl', 'shift-figures');
-      for (const [k, label, v] of [['amount', 'Summa', i.amount_cents], ['paid', 'Laekunud', i.paid_cents], ['due', 'Võlgu', i.outstanding_cents]]) {
+      for (const [k, label, v] of [['amount', 'Summa', i.amount_cents], ['paid', 'Laekunud', i.paid_cents],
+        ...(i.credited_cents ? [['credited', 'Krediteeritud', i.credited_cents]] : []), ['due', 'Võlgu', i.outstanding_cents]]) {
         const w = el('div', 'fig'); w.dataset.fig = k; w.append(el('dt', null, label), el('dd', null, formatEuro(v))); dl.append(w);
       }
       li.append(top, dl);

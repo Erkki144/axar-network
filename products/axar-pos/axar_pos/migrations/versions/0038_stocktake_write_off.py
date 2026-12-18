@@ -1,7 +1,7 @@
 """stocktake_write_off: stock write-off and stocktake (inventuur) (#60 S1 / gap G1)
 
-Revision ID: 0035
-Revises: 0030
+Revision ID: 0038
+Revises: 0037
 Create Date: 2026-12-18
 
 Stock could only leave the warehouse by sale, production, transfer or supplier return:
@@ -17,8 +17,8 @@ spoiled, broken or eaten goods and the difference found by counting had no docum
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0035"
-down_revision = "0030"
+revision = "0038"
+down_revision = "0037"
 branch_labels = None
 depends_on = None
 

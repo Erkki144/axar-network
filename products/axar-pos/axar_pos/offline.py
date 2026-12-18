@@ -49,14 +49,16 @@ def offline_limit_hours(s: Session, tenant_id: str) -> int:
 
 
 def set_offline_limit(s: Session, *, tenant_id: str, hours: int, actor: str, now: datetime,
-                      open_price_max_cents: int | None = None, discount_free_pct: int | None = None) -> int:
+                      open_price_max_cents: int | None = None, discount_free_pct: int | None = None,
+                      refund_free_cents: int | None = None, refund_free_staff_cents_24h: int | None = None) -> int:
     if not isinstance(hours, int) or not 1 <= hours <= MAX_OFFLINE_HOURS:
         raise DomainError(f"offline limit must be a whole number of hours from 1 to {MAX_OFFLINE_HOURS}")
     row = s.get(PosSettings, tenant_id)
     before = row.offline_limit_hours if row else DEFAULT_OFFLINE_HOURS
     if row is None:
         row = PosSettings(tenant_id=tenant_id, offline_limit_hours=hours, updated_at=now, updated_by=actor,
-                          open_price_max_cents=20000, discount_free_pct=10)
+                          open_price_max_cents=20000, discount_free_pct=10, refund_free_cents=0,
+                          refund_free_staff_cents_24h=0)
         s.add(row)
     else:
         row.offline_limit_hours, row.updated_at, row.updated_by = hours, now, actor
@@ -67,6 +69,13 @@ def set_offline_limit(s: Session, *, tenant_id: str, hours: int, actor: str, now
     if discount_free_pct is not None and discount_free_pct != row.discount_free_pct:
         change["discount_free_pct"] = {"before": row.discount_free_pct, "after": discount_free_pct}
         row.discount_free_pct = discount_free_pct
+    if refund_free_cents is not None and refund_free_cents != row.refund_free_cents:
+        change["refund_free_cents"] = {"before": row.refund_free_cents, "after": refund_free_cents}
+        row.refund_free_cents = refund_free_cents
+    if refund_free_staff_cents_24h is not None and refund_free_staff_cents_24h != row.refund_free_staff_cents_24h:
+        change["refund_free_staff_cents_24h"] = {"before": row.refund_free_staff_cents_24h,
+                                                 "after": refund_free_staff_cents_24h}
+        row.refund_free_staff_cents_24h = refund_free_staff_cents_24h
     auth.audit(s, now, "pos_settings.changed", "ok", tenant_id=tenant_id, staff_id=actor,
                detail=json.dumps(change))
     s.commit()

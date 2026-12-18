@@ -11,6 +11,7 @@ from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -152,6 +153,9 @@ class Product(Base):
     # none | recipe (ingredients, made to order) | item (finished/resale stock).
     stock_mode: Mapped[str] = mapped_column(String(8), default="none", server_default="none")
     stock_item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"), nullable=True)
+    # When it last went from "none" to consuming stock (R9: earlier sales rightly moved nothing).
+    # NULL = not known (set before 15.12 or never).
+    stock_since: Mapped[datetime | None] = mapped_column(nullable=True)
     # P1-1a product card (docs/discovery/catalog.md §2). ``price_cents`` above is
     # the LEGACY price: used only while a product has no approved base version.
     group_id: Mapped[int | None] = mapped_column(ForeignKey("product_groups.id"), nullable=True)
@@ -387,6 +391,15 @@ class Sale(Base):
     # Per-register series (gap-free per register); NULL on sales made before 0005.
     register_receipt_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     receipt_label: Mapped[str | None] = mapped_column(String(24), nullable=True)  # e.g. K1-000123
+    # #69: the warehouse the place sold from AT THE MOMENT OF SALE („Müük võtab siit“). Stock is
+    # consumed later by the outbox worker; changing the default in between must not move this
+    # sale's stock elsewhere. NULL on sales before 0033 or when the place had no sales warehouse.
+    stock_warehouse_id: Mapped[int | None] = mapped_column(ForeignKey("warehouses.id"), nullable=True)
+    # #69 part 2 (V03): True when the sale fixed WHAT it consumes (sale_consumption_plans) in its own
+    # transaction; the stock consumer then applies exactly that plan and resolves nothing again.
+    # False on older sales and when the plan could not be resolved at sale time (no recipe yet …):
+    # then the consumer resolves as before and blocks visibly until the setup is fixed.
+    consumption_planned: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
     lines: Mapped[list["SaleLine"]] = relationship(
         back_populates="sale", order_by="SaleLine.line_no", lazy="selectin"
@@ -492,6 +505,9 @@ class Refund(Base):
     net_cents: Mapped[int] = mapped_column(BigInteger)
     cash_rounding_cents: Mapped[int] = mapped_column(BigInteger)
     cash_paid_cents: Mapped[int] = mapped_column(BigInteger)
+    # #48: the part sent back to the card through the terminal (card: = total;
+    # mixed: card first, the rest is cash_paid; cash: 0).
+    card_refund_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
 
     lines: Mapped[list["RefundLine"]] = relationship(
         back_populates="refund", order_by="RefundLine.line_no", lazy="selectin"
@@ -915,7 +931,9 @@ class CustomerInvoice(Base):
     customer_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     amount_cents: Mapped[int] = mapped_column(BigInteger)
     paid_cents: Mapped[int] = mapped_column(BigInteger, default=0)
-    status: Mapped[str] = mapped_column(String(16))          # issued | partially_paid | paid
+    # #48: part credited by refunds of the sale (credit note, no money moves). amount_cents never changes.
+    credited_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    status: Mapped[str] = mapped_column(String(16))          # issued | partially_paid | paid | credited
     due_date: Mapped[date] = mapped_column(Date)
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime]
@@ -1164,6 +1182,30 @@ class StockMovement(Base):
 
     __table_args__ = (UniqueConstraint("tenant_id", "kind", "ref_type", "ref_id", "ref_line", "item_id",
                                        name="uq_stock_movement_ref"),)
+
+
+class SaleConsumptionPlan(Base):
+    """#69 part 2 (V03): what ONE sale takes from stock, fixed when the sale is made.
+
+    One row per stock movement the sale will cause: the item, the quantity, the warehouse and,
+    for a recipe offer, the recipe id and version that were valid at the sale. A later recipe,
+    stock mode, variant or warehouse change does not change an already made sale. Append-only."""
+
+    __tablename__ = "sale_consumption_plans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    sale_id: Mapped[str] = mapped_column(ForeignKey("sales.id"), index=True)
+    ref_line: Mapped[int] = mapped_column(Integer)          # sale line_no * 100 (+ recipe line)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    qty_micro: Mapped[int] = mapped_column(BigInteger)       # > 0, taken out
+    recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id"), nullable=True)
+    recipe_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime]
+
+    __table_args__ = (UniqueConstraint("tenant_id", "sale_id", "ref_line", "item_id", name="uq_sale_consumption_plan"),
+                      CheckConstraint("qty_micro > 0", name="ck_sale_consumption_plan_qty"))
 
 
 class Recipe(Base):
@@ -1539,6 +1581,12 @@ class PosSettings(Base):
     open_price_max_cents: Mapped[int] = mapped_column(BigInteger, default=20000, server_default="20000")
     # Highest line discount (%) a waiter/cashier gives alone; above it a different manager approves.
     discount_free_pct: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
+    # #48: a cashier refunds cash/transfer sales alone up to this sum per original sale
+    # (cumulative); above it a manager approves. 0 = every refund needs a manager.
+    refund_free_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    # ... and one staff member at most this much without a manager in any rolling 24 h
+    # (a new shift does not reset it). Both above 0 = manager-less refunds are possible.
+    refund_free_staff_cents_24h: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     updated_at: Mapped[datetime]
     updated_by: Mapped[str] = mapped_column(String(64))
 
@@ -1584,7 +1632,7 @@ class DayClosure(Base):
 
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
-               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove)
+               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, SaleConsumptionPlan)
 
 
 class AppendOnlyViolation(RuntimeError):
