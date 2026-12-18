@@ -94,3 +94,46 @@ def test_a_large_register_draws_a_part_and_the_server_searches_the_rest(page):
     expect(p.locator(".grp-items tbody tr")).to_have_count(1)
     expect(p.locator("tr[data-item='T517']")).to_be_visible()
     expect(p.locator("#item-cap")).to_have_text("")
+
+
+def _hold_first(p, pattern):
+    """Hold only the first answer for `pattern` until released (a slow network); later ones pass."""
+    held, seen = [], []
+    def handle(route):
+        seen.append(1)
+        if len(seen) == 1:
+            held.append(route)
+        else:
+            route.continue_()
+    p.route(pattern, handle)
+    def release():
+        for route in held:
+            route.fulfill(response=route.fetch())
+        held.clear()
+    return held, release
+
+
+def _until(p, cond, what):
+    for _ in range(50):
+        if cond():
+            return
+        p.wait_for_timeout(100)
+    raise AssertionError(f"{what} did not happen")
+
+
+def test_a_slow_earlier_tab_does_not_blank_the_register(page):
+    """Found by CI: the earlier tab's late answer drew the register into a page no longer shown and
+    the visible one stayed at "Laadin…" for good."""
+    p = page
+    open_inventory(p)
+    held_sup, release_sup = _hold_first(p, "**/api/v1/inventory/suppliers")
+    held_grp, release_grp = _hold_first(p, "**/api/v1/inventory/item-groups")
+    p.locator('[data-tab="invoices"]').click()                 # A: waits for its master data
+    _until(p, lambda: held_sup, "the first master-data request")
+    p.locator('[data-tab="items"]').click()                    # B: the one now on screen
+    _until(p, lambda: held_grp, "the register request")
+    release_sup()                                              # A's late answer arrives first
+    p.wait_for_timeout(500)
+    release_grp()                                              # then B's
+    expect(p.locator("#grp-tree")).to_contain_text("Kõik kaubad")
+    expect(p.locator("#inv-body")).not_to_contain_text("Laadin")

@@ -77,6 +77,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     root.append(tabs, body);
     body.append(el('p', 'muted-p', 'Laadin…'));
     try { await loadMasters(); } catch (e) { body.replaceChildren(stateBox('error', `Laoandmeid ei saanud laadida: ${e.message}`)); return; }
+    if (!body.isConnected) return;                 // a newer tab took the screen while this one loaded
     if (st.tab === 'warehouses') { await renderWarehouses(body); return; }
     if (st.tab === 'items') { await renderItems(body); return; }       // the register needs no warehouse
     if (!st.warehouses.length) {
@@ -112,7 +113,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         : `/api/v1/inventory/items?group_id=${sel}`) + query)]);
     // a large catalogue (100k items) is not drawn whole: the first ROW_CAP, then the server searches
     const ROW_CAP = 500; const rows = found.slice(0, ROW_CAP); const capped = found.length > ROW_CAP;
-    if (gen !== itemsGen) return;
+    if (gen !== itemsGen || !body.isConnected) return;
     const byId = new Map(groups.map((g) => [g.id, g]));
     const path = (id) => (id == null ? 'rühmata' : byId.get(id)?.path || '?');
     const depth = (g) => { let d = 0; let x = g; while (x?.parent_id != null) { d += 1; x = byId.get(x.parent_id); } return d; };
