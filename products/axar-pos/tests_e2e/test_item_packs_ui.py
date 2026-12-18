@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import time
+
 from playwright.sync_api import expect
 
 from test_inventory_ui import open_inventory, page  # noqa: F401  (fixture)
@@ -84,16 +86,21 @@ def test_buy_in_packs_scan_and_retire(page):
     p.fill("#inv-scan", "0000")
     p.press("#inv-scan", "Enter")
     expect(p.locator("#inv-scan-msg")).to_contain_text("ei leitud")
-    p.fill("#inv-scan", "4740000000031")
-    p.press("#inv-scan", "Enter")
-    expect(p.locator("#inv-scan-msg")).to_contain_text("Kartul: Võrk 10 kg")
+    # a real scanner is faster than the server: three codes arrive while lookups are slow (CI found a
+    # lost code here: the field was cleared after the answer, wiping the next code already typed)
+    def slow(route):
+        time.sleep(0.4)
+        route.continue_()
+    p.route("**/api/v1/inventory/packs/lookup*", slow)
+    for code in ("4740000000031", "4740000000031", "VORK-10"):   # the supplier's code needs the supplier
+        p.locator("#inv-scan").press_sequentially(code)          # the first scan sets: order matters
+        p.keyboard.press("Enter")
+    expect(p.locator("#inv-scan")).to_have_value("")
+    expect(p.locator("#inv-scan-msg")).to_contain_text("Kartul: Võrk 10 kg", timeout=10_000)
     expect(p.locator("#inv-supplier option:checked")).to_have_text("Talu OÜ")   # the pack knew its supplier
     line = p.locator(".inv-line").first
-    expect(line.locator(".inv-qty")).to_have_value("1")
-    p.fill("#inv-scan", "4740000000031")
-    p.press("#inv-scan", "Enter")
-    p.fill("#inv-scan", "VORK-10")                                          # the supplier's code, typed
-    p.press("#inv-scan", "Enter")
+    expect(line.locator(".inv-qty")).to_have_value("3", timeout=10_000)
+    p.unroute("**/api/v1/inventory/packs/lookup*")
     expect(p.locator(".inv-line")).to_have_count(1)                         # same pack: one line, three nets
     expect(line.locator(".inv-qty")).to_have_value("3")
     expect(line.locator(".inv-qty-hint")).to_have_text("= 30 kg")

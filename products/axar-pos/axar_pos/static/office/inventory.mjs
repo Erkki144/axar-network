@@ -199,14 +199,15 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const scan = el('input'); scan.id = 'inv-scan'; scan.autocomplete = 'off';
     scan.placeholder = 'Skanni pakendi ribakood või sisesta tarnija kood + Enter';
     const scanMsg = el('div', 'muted'); scanMsg.id = 'inv-scan-msg'; scanMsg.setAttribute('aria-live', 'polite');
-    scan.addEventListener('keydown', async (ev) => {
-      if (ev.key !== 'Enter') return;
-      ev.preventDefault();
-      const code = scan.value.trim(); if (!code) return;
+    // A scanner fires codes faster than a lookup answers: take each code off the field at once (the
+    // next one may already be arriving) and handle the codes one after another, in order, so none is
+    // lost and the same pack never gets two lines.
+    let scanQueue = Promise.resolve();
+    async function handleScan(code) {
       const sup = Number(supSel.value);
       const q = /^\d+$/.test(code) ? `barcode=${encodeURIComponent(code)}`
         : sup ? `supplier_id=${sup}&supplier_sku=${encodeURIComponent(code)}` : null;
-      if (!q) { scanMsg.textContent = 'Tarnija koodi otsimiseks vali enne tarnija.'; return; }
+      if (!q) { scanMsg.textContent = `${code}: tarnija koodi otsimiseks vali enne tarnija.`; return; }
       try {
         const { data: pk } = await api(`/api/v1/inventory/packs/lookup?${q}`);
         if (pk.supplier_id && !supSel.value) supSel.value = String(pk.supplier_id);   // the pack knows its supplier
@@ -220,10 +221,17 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
           await target.usePack(pk);
         }
         scanMsg.textContent = `${item(pk.item_id)?.name || 'Kaup'}: ${pk.name}`;
-        scan.value = '';
       } catch (e) {
-        scanMsg.textContent = e instanceof ApiError && e.status === 404 ? 'Seda koodi ei leitud. Vali kaup ja pakend reale käsitsi.' : errText(e);
+        scanMsg.textContent = e instanceof ApiError && e.status === 404
+          ? `${code}: seda koodi ei leitud. Vali kaup ja pakend reale käsitsi.` : errText(e);
       }
+    }
+    scan.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      const code = scan.value.trim(); scan.value = '';
+      if (!code) return;
+      scanQueue = scanQueue.then(() => handleScan(code));
     });
     const addLine = el('button', 'secondary-btn', '+ rida'); addLine.type = 'button'; addLine.id = 'inv-add-line';
     addLine.addEventListener('click', () => lines.append(lineRow()));
