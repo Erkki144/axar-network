@@ -65,3 +65,66 @@ def test_open_variance_of_a_late_invoice_is_shown_not_booked_as_cogs(page):  # n
     expect(v).to_contain_text("Kartul")
     expect(v).to_contain_text("2,00 €")
     expect(v).to_contain_text("tagastati tarnijale")
+
+
+def test_a_bottle_back_from_a_mixed_sale_is_shown_as_an_open_variance(page):  # noqa: F811
+    """AION 20:29 (#198): 2 older + 10 new bottles; the till sells 4 (a mix), one comes back into stock
+    with a refund; the invoice says 20,00 € instead of 10,00 €. Hand-computed: 8 new bottles are surely
+    on hand (+8,00 €), 2,00 € cannot be placed - open, named, not COGS."""
+    import time
+    import uuid
+
+    p, srv = page, page.srv
+    mgr = {**HEADERS, "X-Role": "manager"}
+
+    def call(path, body):
+        r = httpx.post(f"{srv.base}{path}", json=body, headers={**mgr, "Idempotency-Key": str(uuid.uuid4())},
+                       timeout=10)
+        assert r.status_code in (200, 201), r.text
+        return r.json()
+
+    wh = next(w for w in srv.api("/api/v1/inventory/warehouses") if w["is_default"])["id"]
+    reg = next(r for r in srv.api("/api/v1/registers") if r["code"] == "KASSA1")["id"]
+    prod = srv.api("/api/v1/products")[0]
+    item = call("/api/v1/inventory/items", {"sku": "PUDEL", "name": "Pudel", "kind": "resale", "uom": "pcs"})["id"]
+    call("/api/v1/inventory/sell-item", {"product_id": prod["id"], "item_id": item})
+    sup = call("/api/v1/inventory/suppliers", {"code": "JOOK", "name": "Joogid OÜ"})["id"]
+
+    def doc(no, qty, net, doc_type="delivery_note", matches=None):
+        d = call("/api/v1/inventory/documents", {
+            "supplier_id": sup, "doc_type": doc_type, "doc_no": no, "doc_date": "2026-03-10", "warehouse_id": wh,
+            "freight_cents": 0, "matches_document_id": matches,
+            "lines": [{"item_id": item, "qty_micro": qty * KG, "net_cents": net, "vat_rate_bp": 2400}]})
+        call(f"/api/v1/inventory/documents/{d['id']}/post", {})
+        return d["id"]
+
+    def settled(pred):
+        for _ in range(100):                                   # the in-process worker applies stock events
+            s = next((x for x in srv.api("/api/v1/inventory/stock") if x["item_id"] == item), None)
+            if s and pred(s):
+                return s
+            time.sleep(0.1)
+        raise AssertionError(s)
+
+    doc("SL-0", 2, 200)
+    note = doc("SL-1", 10, 1000)
+    httpx.post(f"{srv.base}/api/v1/drawer/open", json={"register_id": reg, "opening_float_cents": 0},
+               headers=mgr, timeout=10)
+    sale = call("/api/v1/sales/cash", {"register_id": reg, "lines": [{"product_id": prod["id"], "quantity": 4}],
+                                       "tendered_cents": prod["price_cents"] * 4})
+    settled(lambda s: s["qty_micro"] == 8 * KG)
+    call(f"/api/v1/sales/{sale['id']}/refunds", {"register_id": reg, "reason": "klient tagastas",
+                                                 "lines": [{"line_no": 1, "quantity": 1, "disposition": "restock"}]})
+    settled(lambda s: s["qty_micro"] == 9 * KG)
+    doc("ARVE-1", 10, 2000, "invoice", note)
+    recon = srv.api("/api/v1/inventory/reconciliation")
+    assert (recon["ok"], recon["price_variance_open_cents"]) == (True, 200), recon
+
+    open_inventory(p)
+    p.locator('[data-tab="stock"]').click()
+    v = p.locator("#inv-variances tbody tr")
+    expect(v).to_have_count(1)
+    expect(v).to_contain_text("ARVE-1")
+    expect(v).to_contain_text("Pudel")
+    expect(v).to_contain_text("2,00 €")
+    expect(v).to_contain_text("pole teada, kumb partii")

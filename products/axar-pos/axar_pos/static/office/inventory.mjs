@@ -305,6 +305,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     too_deep: 'Liikumiste ahel on liiga pikk',
     production_output: 'Tootmise väljund pole üheselt määratud',
     no_inflow: 'Laosse saabumist ei leitud',
+    mixed_refund: 'Segatud varust müüdud kaup tuli tagastusega lattu tagasi – pole teada, kumb partii',
   };
   function varianceBox(rows) {
     const box = el('section', 'inv-variances'); box.id = 'inv-variances';

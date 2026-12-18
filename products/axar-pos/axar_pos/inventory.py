@@ -417,6 +417,17 @@ def _split(amount: int, weights: list[int]) -> list[int]:
     return [sign * b for b in base]
 
 
+def _restocked_sale_line(s: Session, tenant_id: str, m: StockMovement) -> tuple | None:
+    """The (sale, ref_line) of the sale movement a ``refund_restock`` movement puts back (#48)."""
+    from .models import RefundLine, SaleLine
+
+    row = s.execute(select(SaleLine.sale_id, SaleLine.line_no).join(
+        RefundLine, RefundLine.sale_line_id == SaleLine.id).where(
+        RefundLine.tenant_id == tenant_id, RefundLine.refund_id == m.ref_id,
+        RefundLine.line_no == m.ref_line)).first()
+    return (row[0], row[1] * 100) if row else None
+
+
 def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_id: int, in_ids: list[int],
                       qty_in: int, amount: int, bal_of, out: list[tuple], depth: int) -> None:
     """Place ``amount`` (the price difference of ``qty_in`` units that entered (item, wh) through the
@@ -450,7 +461,9 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
         *here, StockMovement.id < first)) or 0)       # PostgreSQL SUM is NUMERIC -> Decimal
     ours = 0
     mixed = False
+    unsure_back = False
     dest: dict[tuple, int] = {}
+    sold: dict[tuple, list[int]] = {}      # (sale, ref_line) -> [ours taken, others taken, ours back, others back]
     for m in s.scalars(select(StockMovement).where(*here, StockMovement.id >= first).order_by(StockMovement.id)):
         q = m.qty_micro
         if q == 0:
@@ -459,7 +472,25 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
             ours += q
             continue
         if q > 0:
-            others += q
+            rec = sold.get(_restocked_sale_line(s, tenant_id, m)) if m.kind == "refund_restock" else None
+            if rec is None:              # not from a sale of ours (or before this inflow): other stock
+                others += q
+                continue
+            # AION 20:29 (#198): a refund puts the sale's own units back. Which ones is certain only
+            # when that sale took ours alone or others alone; from a mixed sale only the lower bound
+            # of ours is counted back, and the rest of the difference stays open ("mixed_refund").
+            if rec[0] and rec[1]:
+                unsure_back = True
+            back_others = min(q, rec[1] - rec[3])
+            back_ours = min(q - back_others, rec[0] - rec[2])
+            rec[2] += back_ours
+            rec[3] += q - back_ours
+            ours += back_ours
+            others += q - back_ours
+            if back_ours:
+                dest[("cogs",)] -= back_ours
+                if not dest[("cogs",)]:
+                    del dest[("cogs",)]
             continue
         take = -q
         if others > 0 and ours > 0:
@@ -468,10 +499,15 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
         from_ours = min(take - from_others, ours)
         others -= take - from_ours                 # beyond ours it is other (or negative) stock
         ours -= from_ours
-        if from_ours == 0:
-            continue
         if m.kind == "sale_consumption":
+            rec = sold.setdefault((m.ref_id, m.ref_line), [0, 0, 0, 0])
+            rec[0] += from_ours
+            rec[1] += take - from_ours
+            if from_ours == 0:
+                continue
             key = ("cogs",)
+        elif from_ours == 0:
+            continue
         elif m.kind == "transfer_out":
             key = ("transfer", m.ref_id)
         elif m.kind == "production_consumption":
@@ -485,6 +521,9 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
         out.append(("stock", origin, item_id, wh_id, to_stock, ""))
     rest = amount - to_stock
     if rest == 0:
+        return
+    if unsure_back:
+        out.append(("variance", origin, item_id, wh_id, rest, "mixed_refund"))
         return
     if depth >= _TRACE_DEPTH:
         out.append(("variance", origin, item_id, wh_id, rest, "too_deep"))
