@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from axar_pos import worker
-from axar_pos.models import AppendOnlyViolation, Product, StockMovement
+from axar_pos.models import AppendOnlyViolation, Product, StockMovement, SupplierDocument
 
 KG = 1_000_000          # micro units per kg / per piece
 GROSS_10_NET = 1240     # €10.00 net + 24 % VAT
@@ -100,6 +100,40 @@ def test_late_invoice_price_difference_split_between_stock_and_cogs(a, inv):
     assert recon(inv)["cogs_cents"] == 2200                                     # +€2 on the 4 kg consumed
     kinds = [x["kind"] for x in inv["m"].get(f"/api/v1/inventory/items/{inv['potato']}/card").json()]
     assert kinds == ["receipt", "sale_consumption", "invoice_adjustment", "cogs_adjustment"]  # history kept
+
+
+@pytest.mark.parametrize("legacy_draft", [False, True])
+def test_linked_invoice_cannot_revalue_a_different_warehouse(a, inv, legacy_draft):
+    loc = next(r for r in a.get("/api/v1/registers").json() if r["code"] == "R1")["location"]["id"]
+    other = inv["m"].post("/api/v1/inventory/warehouses",
+                          {"location_id": loc, "code": "W2", "name": "Teine ladu", "is_default": False})
+    assert other.status_code == 201, other.text
+    wh2 = other.json()["id"]
+    note = deliver(inv)
+    deliver({**inv, "wh": wh2}, doc_no="SL-2", net=8000)
+    payload = {"supplier_id": inv["sup"], "doc_type": "invoice", "doc_no": "INV-CROSS-WH",
+               "doc_date": "2026-03-10", "warehouse_id": inv["wh"] if legacy_draft else wh2,
+               "matches_document_id": note,
+               "lines": [{"item_id": inv["potato"], "qty_micro": 10 * KG, "net_cents": 5500,
+                          "vat_rate_bp": 2400}]}
+    before = inv["m"].get("/api/v1/inventory/stock").json()
+    response = inv["m"].post("/api/v1/inventory/documents", payload)
+    if legacy_draft:
+        assert response.status_code == 201, response.text
+        doc_id = response.json()["id"]
+        # Represent a pre-fix draft that already exists with the wrong warehouse.
+        with inv["app"].state.session_factory() as s:
+            draft = s.get(SupplierDocument, doc_id)
+            draft.warehouse_id = wh2
+            s.commit()
+        response = inv["m"].post(f"/api/v1/inventory/documents/{doc_id}/post")
+        assert response.status_code == 422, response.text
+        assert inv["m"].get(f"/api/v1/inventory/documents/{doc_id}").json()["status"] == "draft"
+    else:
+        assert response.status_code == 422, response.text
+    assert "same warehouse" in response.json()["message"]
+    assert inv["m"].get("/api/v1/inventory/stock").json() == before
+    assert recon(inv)["cogs_cents"] == 0
 
 
 def test_duplicate_document_and_double_post_are_refused(inv):
