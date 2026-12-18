@@ -763,7 +763,8 @@ def post_count(s: Session, tenant_id: str, count_id: str, *, actor: str, now: da
                bdate_for) -> tuple[StockCount, bool]:
     """Book the counted differences. For each counted item: adjustment = counted - book at
     ``as_of``, applied to the CURRENT balance (movements after ``as_of`` stay). Gains are valued
-    at the item's average cost, losses leave at average cost (expense, not COGS). Movements carry
+    at the item's LAST PURCHASE cost (``last_unit_cost_micro``), losses leave at moving-average
+    cost (expense, not COGS) - the gain rule is a business decision listed in STOCKTAKE_WRITE_OFF.md. Movements carry
     ``created_at = as_of``. Uncounted items change nothing. Returns (count, posted now)."""
     c = _count(s, tenant_id, count_id, lock=True)
     if c.status == "posted":
