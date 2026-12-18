@@ -45,6 +45,7 @@ from .models import (
     Recipe,
     RecipeLine,
     Register,
+    SaleConsumptionPlan,
     StockBalance,
     StockMovement,
     Supplier,
@@ -719,23 +720,25 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
         wh = s.scalar(select(Warehouse).where(Warehouse.tenant_id == tenant_id,
                                               Warehouse.location_id == reg.location_id,
                                               Warehouse.is_default.is_(True))) if reg else None
-    plan: list[tuple[int, int, int]] = []  # (line_no, item_id, qty_micro)
-    for line_no, (sku, qty) in enumerate(lines, start=1):
-        p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == sku))
-        if p is not None:
-            p = stock_source(s, tenant_id, p)      # a variant without its own recipe follows its base
-        if p is None or p.stock_mode == "none":
-            continue
-        if wh is None:
-            raise InvalidInventory(f"no default warehouse for the location of register {register_id}")
-        if p.stock_mode == "item":
-            plan.append((line_no * 100, p.stock_item_id, qty * QTY_SCALE))
-        else:
-            r = recipe_for(s, tenant_id, product_id=p.id, on=business_date)
-            if r is None:
-                raise InvalidInventory(f"no recipe valid on {business_date} for {sku}")
-            for j, rl in enumerate(r.lines, start=1):
-                plan.append((line_no * 100 + j, rl.item_id, rl.qty_micro * qty))
+    if sale is not None and sale.consumption_planned:
+        # #69 part 2 (V03): the sale fixed item, quantity, recipe version and warehouse in its own
+        # transaction. Apply exactly that; a later recipe, stock-mode or variant change does not count.
+        rows = s.scalars(select(SaleConsumptionPlan).where(SaleConsumptionPlan.tenant_id == tenant_id,
+                                                           SaleConsumptionPlan.sale_id == sale_id)
+                         .order_by(SaleConsumptionPlan.ref_line, SaleConsumptionPlan.item_id)).all()
+        if not rows:
+            return 0
+        whs = {r.warehouse_id for r in rows}
+        wh = s.scalar(select(Warehouse).where(Warehouse.id == rows[0].warehouse_id, Warehouse.tenant_id == tenant_id))
+        if (len(whs) != 1 or wh is None or wh.id != sale.stock_warehouse_id or reg is None
+                or wh.location_id != reg.location_id):
+            # the plan must agree with the sale's own warehouse and the register's place
+            raise InvalidInventory(f"sale {sale_id}: its consumption plan does not match its warehouse "
+                                   f"{sale.stock_warehouse_id} at the place of register {register_id}")
+        plan = [(r.ref_line, r.item_id, r.qty_micro) for r in rows]
+    else:
+        plan = [(ref, item, q) for ref, item, q, _r in _resolve_consumption(
+            s, tenant_id, lines=lines, business_date=business_date, wh=wh, register_id=register_id)]
     if not plan:
         return 0
     bals = _lock_balances(s, tenant_id, [(item_id, wh.id) for _, item_id, _ in plan])
@@ -746,6 +749,60 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
     _stock_changed(s, tenant_id, wh.id, [i for _, i, _ in plan], "sale", sale_id, now)
     return total
 
+
+def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, int]], business_date: date,
+                         wh, register_id: int) -> list[tuple[int, int, int, "Recipe | None"]]:
+    """What the sale lines take from stock: [(ref_line, item_id, qty_micro, recipe or None)].
+    ref_line = line_no * 100 (+ recipe line j). Raises InvalidInventory when it cannot be decided."""
+    plan: list[tuple[int, int, int, Recipe | None]] = []
+    for line_no, (sku, qty) in enumerate(lines, start=1):
+        p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == sku))
+        if p is not None:
+            p = stock_source(s, tenant_id, p)      # a variant without its own recipe follows its base
+        if p is None or p.stock_mode == "none":
+            continue
+        if wh is None:
+            raise InvalidInventory(f"no default warehouse for the location of register {register_id}")
+        if p.stock_mode == "item":
+            plan.append((line_no * 100, p.stock_item_id, qty * QTY_SCALE, None))
+        else:
+            r = recipe_for(s, tenant_id, product_id=p.id, on=business_date)
+            if r is None:
+                raise InvalidInventory(f"no recipe valid on {business_date} for {sku}")
+            for j, rl in enumerate(r.lines, start=1):
+                plan.append((line_no * 100 + j, rl.item_id, rl.qty_micro * qty, r))
+    return plan
+
+
+def resolve_consumption_plan(s: Session, tenant_id: str, *, warehouse_id: int | None, business_date: date,
+                             register_id: int, lines: list[tuple[str, int]]) -> list[tuple] | None:
+    """#69 part 2 (V03), step 1 - READS ONLY, called by the sale BEFORE it takes the drawer and
+    receipt-counter locks (#60 11.12: nothing is read inside that window).
+
+    Resolves what the sale will take from stock with the setup valid now (stock mode, variant
+    source, recipe version) from the sale's warehouse: [(ref_line, item_id, qty_micro, recipe_id,
+    recipe_version)]. None when it cannot be decided now (no recipe valid yet, no sales warehouse):
+    the sale is NOT blocked, it stays unplanned and the consumer resolves as before."""
+    try:
+        plan = _resolve_consumption(s, tenant_id, lines=lines, business_date=business_date,
+                                    wh=warehouse_id, register_id=register_id)
+    except InvalidInventory:
+        return None
+    return [(ref, item, q, r.id if r else None, r.version if r else None) for ref, item, q, r in plan]
+
+
+def store_consumption_plan(s: Session, tenant_id: str, sale, plan: list[tuple] | None, now: datetime) -> bool:
+    """Step 2 - WRITES ONLY, inside the sale transaction before the sale is flushed: the plan rows
+    (append-only) and ``sale.consumption_planned``. The stock consumer later applies exactly these."""
+    if plan is None:
+        return False
+    # ref_line is unique per row (line_no*100 + recipe line), so every row is one future movement.
+    s.add_all(SaleConsumptionPlan(tenant_id=tenant_id, sale_id=sale.id, ref_line=ref, item_id=item,
+                                  warehouse_id=sale.stock_warehouse_id, qty_micro=q, recipe_id=rid,
+                                  recipe_version=rver, created_at=now)
+              for ref, item, q, rid, rver in plan if q > 0)
+    sale.consumption_planned = True
+    return True
 
 def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datetime) -> int:
     """#48: refund lines with disposition "restock" (sealed resale goods only,

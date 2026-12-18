@@ -54,6 +54,7 @@ from .models import (
     RefundLine,
     Register,
     Sale,
+    SaleConsumptionPlan,
     SaleLine,
     SaleRefundState,
     StockMovement,
@@ -381,9 +382,18 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
     events_by_sale = {ev.aggregate_id: ev for ev in s.scalars(select(OutboxEvent).where(
         OutboxEvent.tenant_id == tenant_id, OutboxEvent.type == "pos.sale.completed"))}
     moved = defaultdict(set)   # sale_id -> {line_no}
-    for ref_id, ref_line in s.execute(select(StockMovement.ref_id, StockMovement.ref_line).where(
+    exact = defaultdict(set)   # sale_id -> {(ref_line, item_id, qty_micro taken out)}
+    for ref_id, ref_line, item_id, qty in s.execute(select(
+            StockMovement.ref_id, StockMovement.ref_line, StockMovement.item_id, StockMovement.qty_micro).where(
             StockMovement.tenant_id == tenant_id, StockMovement.kind == "sale_consumption")):
         moved[ref_id].add(int(ref_line) // 100)
+        exact[ref_id].add((int(ref_line), int(item_id), -int(qty)))
+    planned = set(s.scalars(select(Sale.id).where(Sale.tenant_id == tenant_id, Sale.consumption_planned.is_(True))))
+    plans = defaultdict(set)   # #69 part 2: what each planned sale fixed when it was made
+    for sid, ref_line, item_id, qty in s.execute(select(
+            SaleConsumptionPlan.sale_id, SaleConsumptionPlan.ref_line, SaleConsumptionPlan.item_id,
+            SaleConsumptionPlan.qty_micro).where(SaleConsumptionPlan.tenant_id == tenant_id)):
+        plans[sid].add((int(ref_line), int(item_id), int(qty)))
     source = {p.sku: services.stock_source(s, tenant_id, p)     # variants follow their base
               for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
 
@@ -396,6 +406,14 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
         f.checked += 1
         if ev.id not in applied:
             f.wait(sale_id=sale_id, reason="stock not consumed yet")
+            continue
+        if sale_id in planned:
+            # the sale fixed its consumption: movements must be exactly the plan, nothing judged by
+            # today's settings (no "became stocked later" doubt)
+            if exact.get(sale_id, set()) != plans.get(sale_id, set()):
+                f.fail(sale_id=sale_id, reason="stock movements differ from the sale's consumption plan",
+                       missing=sorted(plans.get(sale_id, set()) - exact.get(sale_id, set())),
+                       unexpected=sorted(exact.get(sale_id, set()) - plans.get(sale_id, set())))
             continue
         lines = json.loads(ev.payload)["lines"]
         want = {n for n, ln in enumerate(lines, start=1) if due(ln["sku"], applied[ev.id])}

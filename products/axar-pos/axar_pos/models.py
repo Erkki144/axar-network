@@ -11,6 +11,7 @@ from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -393,6 +394,11 @@ class Sale(Base):
     # consumed later by the outbox worker; changing the default in between must not move this
     # sale's stock elsewhere. NULL on sales before 0033 or when the place had no sales warehouse.
     stock_warehouse_id: Mapped[int | None] = mapped_column(ForeignKey("warehouses.id"), nullable=True)
+    # #69 part 2 (V03): True when the sale fixed WHAT it consumes (sale_consumption_plans) in its own
+    # transaction; the stock consumer then applies exactly that plan and resolves nothing again.
+    # False on older sales and when the plan could not be resolved at sale time (no recipe yet …):
+    # then the consumer resolves as before and blocks visibly until the setup is fixed.
+    consumption_planned: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
     lines: Mapped[list["SaleLine"]] = relationship(
         back_populates="sale", order_by="SaleLine.line_no", lazy="selectin"
@@ -1176,6 +1182,30 @@ class StockMovement(Base):
                                        name="uq_stock_movement_ref"),)
 
 
+class SaleConsumptionPlan(Base):
+    """#69 part 2 (V03): what ONE sale takes from stock, fixed when the sale is made.
+
+    One row per stock movement the sale will cause: the item, the quantity, the warehouse and,
+    for a recipe offer, the recipe id and version that were valid at the sale. A later recipe,
+    stock mode, variant or warehouse change does not change an already made sale. Append-only."""
+
+    __tablename__ = "sale_consumption_plans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    sale_id: Mapped[str] = mapped_column(ForeignKey("sales.id"), index=True)
+    ref_line: Mapped[int] = mapped_column(Integer)          # sale line_no * 100 (+ recipe line)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    qty_micro: Mapped[int] = mapped_column(BigInteger)       # > 0, taken out
+    recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id"), nullable=True)
+    recipe_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime]
+
+    __table_args__ = (UniqueConstraint("tenant_id", "sale_id", "ref_line", "item_id", name="uq_sale_consumption_plan"),
+                      CheckConstraint("qty_micro > 0", name="ck_sale_consumption_plan_qty"))
+
+
 class Recipe(Base):
     """Versioned recipe of a menu offer; ingredients per ONE portion."""
 
@@ -1538,7 +1568,7 @@ class DayClosure(Base):
 
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
-               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove)
+               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, SaleConsumptionPlan)
 
 
 class AppendOnlyViolation(RuntimeError):
