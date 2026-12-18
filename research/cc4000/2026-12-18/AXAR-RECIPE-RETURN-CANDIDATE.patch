@@ -1,0 +1,226 @@
+diff --git a/products/axar-pos/axar_pos/inventory.py b/products/axar-pos/axar_pos/inventory.py
+index 34e490f..4746f56 100644
+--- a/products/axar-pos/axar_pos/inventory.py
++++ b/products/axar-pos/axar_pos/inventory.py
+@@ -741,6 +741,7 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
+             s, tenant_id, lines=lines, business_date=business_date, wh=wh, register_id=register_id)]
+     if not plan:
+         return 0
++    plan.sort(key=lambda row: (sale_line_for_stock_ref(row[0]), 100 if row[0] < 0 else row[0] % 100))
+     bals = _lock_balances(s, tenant_id, [(item_id, wh.id) for _, item_id, _ in plan])
+     total = 0
+     for ref_line, item_id, q in plan:
+@@ -750,10 +751,15 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
+     return total
+ 
+ 
++def sale_line_for_stock_ref(ref: int) -> int:
++    # Negative references are reserved for the 100th ingredient on fresh sales.
++    return -ref if ref < 0 else ref // 100
++
++
+ def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, int]], business_date: date,
+                          wh, register_id: int) -> list[tuple[int, int, int, "Recipe | None"]]:
+     """What the sale lines take from stock: [(ref_line, item_id, qty_micro, recipe or None)].
+-    ref_line = line_no * 100 (+ recipe line j). Raises InvalidInventory when it cannot be decided."""
++    Ordinals 1–99 use line_no * 100 + j; ordinal 100 uses -line_no. Raises InvalidInventory when it cannot be decided."""
+     plan: list[tuple[int, int, int, Recipe | None]] = []
+     for line_no, (sku, qty) in enumerate(lines, start=1):
+         p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == sku))
+@@ -770,7 +776,7 @@ def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, i
+             if r is None:
+                 raise InvalidInventory(f"no recipe valid on {business_date} for {sku}")
+             for j, rl in enumerate(r.lines, start=1):
+-                plan.append((line_no * 100 + j, rl.item_id, rl.qty_micro * qty, r))
++                plan.append((-line_no if j == 100 else line_no * 100 + j, rl.item_id, rl.qty_micro * qty, r))
+     return plan
+ 
+ 
+@@ -796,7 +802,7 @@ def store_consumption_plan(s: Session, tenant_id: str, sale, plan: list[tuple] |
+     (append-only) and ``sale.consumption_planned``. The stock consumer later applies exactly these."""
+     if plan is None:
+         return False
+-    # ref_line is unique per row (line_no*100 + recipe line), so every row is one future movement.
++    # New references distinguish sale lines and all supported ingredient ordinals.
+     s.add_all(SaleConsumptionPlan(tenant_id=tenant_id, sale_id=sale.id, ref_line=ref, item_id=item,
+                                   warehouse_id=sale.stock_warehouse_id, qty_micro=q, recipe_id=rid,
+                                   recipe_version=rver, created_at=now)
+@@ -804,6 +810,38 @@ def store_consumption_plan(s: Session, tenant_id: str, sale, plan: list[tuple] |
+     sale.consumption_planned = True
+     return True
+ 
++def original_restock_movement(s: Session, tenant_id: str, sale_id: str, line_no: int) -> StockMovement | None:
++    from .models import Sale
++
++    ref = line_no * 100
++    sale = s.scalar(select(Sale).where(Sale.tenant_id == tenant_id, Sale.id == sale_id))
++    base = select(StockMovement).where(
++        StockMovement.tenant_id == tenant_id, StockMovement.kind == "sale_consumption",
++        StockMovement.ref_type == "sale", StockMovement.ref_id == sale_id)
++    candidate = base.where(StockMovement.ref_line == ref)
++    if sale is not None and sale.consumption_planned:
++        frozen = s.scalars(select(SaleConsumptionPlan).where(
++            SaleConsumptionPlan.tenant_id == tenant_id, SaleConsumptionPlan.sale_id == sale_id,
++            SaleConsumptionPlan.ref_line == ref, SaleConsumptionPlan.recipe_id.is_(None))).all()
++        if not frozen:
++            return None
++        if len(frozen) != 1:
++            raise InvalidInventory("multiple original stock plan entries; review before restocking")
++        candidate = candidate.where(StockMovement.item_id == frozen[0].item_id,
++                                    StockMovement.warehouse_id == frozen[0].warehouse_id)
++    matches = s.scalars(candidate).all()
++    if len(matches) > 1:
++        raise InvalidInventory("multiple original stock movements; review before restocking")
++    if matches and (sale is None or not sale.consumption_planned) and line_no > 1:
++        # Without a frozen plan even a lone legacy match might be ingredient
++        # 100 of the previous line. A new, negative boundary removes ambiguity.
++        neighbour_refs = set(s.scalars(base.with_only_columns(StockMovement.ref_line).where(
++            StockMovement.ref_line.in_([ref - 1, -(line_no - 1)]))))
++        if ref - 1 in neighbour_refs and -(line_no - 1) not in neighbour_refs:
++            raise InvalidInventory("ambiguous legacy stock movement; review before restocking")
++    return matches[0] if matches else None
++
++
+ def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datetime) -> int:
+     """#48: refund lines with disposition "restock" (sealed resale goods only,
+     enforced when the refund is made) go back into the warehouse they left,
+@@ -825,10 +863,7 @@ def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datet
+                             RefundLine.disposition == "restock").order_by(RefundLine.line_no)).all()
+     total, touched = 0, {}
+     for rl, sl in rows:
+-        out = s.scalar(select(StockMovement).where(
+-            StockMovement.tenant_id == tenant_id, StockMovement.kind == "sale_consumption",
+-            StockMovement.ref_type == "sale", StockMovement.ref_id == sl.sale_id,
+-            StockMovement.ref_line == sl.line_no * 100))
++        out = original_restock_movement(s, tenant_id, sl.sale_id, sl.line_no)
+         if out is None or out.qty_micro >= 0:
+             continue
+         qty = rl.quantity * QTY_SCALE
+diff --git a/products/axar-pos/axar_pos/reconcile.py b/products/axar-pos/axar_pos/reconcile.py
+index 3890483..14a6213 100644
+--- a/products/axar-pos/axar_pos/reconcile.py
++++ b/products/axar-pos/axar_pos/reconcile.py
+@@ -386,7 +386,7 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
+     for ref_id, ref_line, item_id, qty in s.execute(select(
+             StockMovement.ref_id, StockMovement.ref_line, StockMovement.item_id, StockMovement.qty_micro).where(
+             StockMovement.tenant_id == tenant_id, StockMovement.kind == "sale_consumption")):
+-        moved[ref_id].add(int(ref_line) // 100)
++        moved[ref_id].add(inventory.sale_line_for_stock_ref(int(ref_line)))
+         exact[ref_id].add((int(ref_line), int(item_id), -int(qty)))
+     planned = set(s.scalars(select(Sale.id).where(Sale.tenant_id == tenant_id, Sale.consumption_planned.is_(True))))
+     plans = defaultdict(set)   # #69 part 2: what each planned sale fixed when it was made
+@@ -450,7 +450,7 @@ def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: Container
+     for ref_id, ref_line, q in s.execute(select(StockMovement.ref_id, StockMovement.ref_line, StockMovement.qty_micro)
+                                          .where(StockMovement.tenant_id == tenant_id,
+                                                 StockMovement.kind == "sale_consumption")):
+-        given[(ref_id, int(ref_line) // 100)] += -int(q)
++        given[(ref_id, inventory.sale_line_for_stock_ref(int(ref_line)))] += -int(q)
+     restocked = defaultdict(int)  # (sale_id, line_no) -> qty_micro back
+     marked = set()
+     rows = s.execute(select(RefundLine, SaleLine).join(SaleLine, SaleLine.id == RefundLine.sale_line_id)
+diff --git a/products/axar-pos/axar_pos/services.py b/products/axar-pos/axar_pos/services.py
+index 61c3952..b01fa67 100644
+--- a/products/axar-pos/axar_pos/services.py
++++ b/products/axar-pos/axar_pos/services.py
+@@ -1043,6 +1043,12 @@ def refund_plan(s: Session, tenant_id: str, sale: Sale, lines: list[RefundLineRe
+         if alloc is None:
+             raise LedgerMismatch(f"no refund allocation for sale line {sl.id}")
+         _check_disposition(s, tenant_id, sl, req)
++        if req.disposition == "restock":
++            from . import inventory
++            try:
++                inventory.original_restock_movement(s, tenant_id, sale.id, sl.line_no)
++            except inventory.InvalidInventory as e:
++                raise InvalidRefund(str(e)) from e
+         seen_qty = alloc.refunded_quantity
+         remaining = alloc.original_quantity - seen_qty
+         if req.quantity > remaining:
+diff --git a/products/axar-pos/tests/test_prime_recipe_boundary.py b/products/axar-pos/tests/test_prime_recipe_boundary.py
+new file mode 100644
+index 0000000..484884e
+--- /dev/null
++++ b/products/axar-pos/tests/test_prime_recipe_boundary.py
+@@ -0,0 +1,83 @@
++"""AXAR sale-side lineage: adjacent direct item must not inherit a recipe component.
++
++Run on the application checkout: copy to products/axar-pos/tests; run pytest.
++Synthetic, no real payments. The 100-ingredient case is a regression test,
++not xfailed: it must fail on an affected SHA.
++"""
++import pytest
++from sqlalchemy import select
++
++from axar_pos import inventory
++from axar_pos.models import SaleConsumptionPlan, StockMovement
++from test_inventory import GROSS_10_NET, KG, deliver, inv, run_worker, stock_of  # noqa: F401
++
++
++@pytest.mark.parametrize(("recipe_size", "mode"), [(99, "new"), (100, "new"), (100, "legacy-planned"),
++                                                   (100, "legacy-unplanned"), (100, "same-item")])
++def test_restock_keeps_original_sale_item_and_cost_at_recipe_boundary(a, inv, recipe_size, mode, monkeypatch):
++    m = inv["m"]
++
++    def item(sku, kind, uom):
++        result = m.post("/api/v1/inventory/items", {"sku": sku, "name": sku, "kind": kind, "uom": uom})
++        assert result.status_code == 201, result.text
++        return result.json()["id"]
++
++    potato = inv["potato"]
++    sealed = item("SEALED", "finished", "pcs")
++    fillers = [item(f"COMP-{i:03}", "ingredient", "kg") for i in range(recipe_size - 1)]
++    deliver(inv, doc_no="BOUNDARY", qty=2 * KG, net=400, vat=0, extra_lines=[
++        {"item_id": i, "qty_micro": 2 * KG, "net_cents": 1400 if i == sealed else 2, "vat_rate_bp": 0}
++        for i in [sealed, *fillers]
++    ])
++    if mode.startswith("legacy-"):
++        resolve = inventory._resolve_consumption
++
++        def old_refs(*args, **kwargs):
++            return [((-ref + 1) * 100 if ref < 0 else ref, item_id, qty, recipe)
++                    for ref, item_id, qty, recipe in resolve(*args, **kwargs)]
++
++        monkeypatch.setattr(inventory, "_resolve_consumption", old_refs)
++        if mode == "legacy-unplanned":
++            monkeypatch.setattr(inventory, "resolve_consumption_plan", lambda *args, **kwargs: None)
++
++    last = sealed if mode == "same-item" else potato
++    created = m.post("/api/v1/inventory/recipes", {
++        "product_id": inv["supp"], "valid_from": "2026-01-01",
++        "lines": [{"item_id": i, "qty_micro": KG} for i in [*fillers, last]],
++    })
++    assert created.status_code == 201, created.text
++    bound = m.post("/api/v1/inventory/sell-item", {"product_id": inv["supp2"], "item_id": sealed})
++    assert bound.status_code == 200, bound.text
++    a.open_drawer()
++    sold = a.sell([("SUPP", 1), ("SUPP2", 1)], 2 * GROSS_10_NET)
++    assert sold.status_code == 201, sold.text
++    sid = sold.json()["id"]
++    run_worker(inv)
++    assert stock_of(inv, sealed)["qty_micro"] == (0 if mode == "same-item" else KG)
++
++    response = m.post(f"/api/v1/sales/{sid}/refunds", {
++        "register_id": a.register_id(), "reason": "unopened product returned",
++        "lines": [{"line_no": 2, "quantity": 1, "disposition": "restock"}],
++    }, headers={"Idempotency-Key": "prime-boundary-refund"})
++    if mode == "legacy-unplanned":
++        assert response.status_code == 422 and "stock movement" in response.text, response.text
++        run_worker(inv)
++        assert stock_of(inv, potato)["qty_micro"] == stock_of(inv, sealed)["qty_micro"] == KG
++        return
++    assert response.status_code == 201, response.text
++    run_worker(inv)
++    run_worker(inv)
++
++    with inv["app"].state.session_factory() as s:
++        plan = dict(s.execute(select(SaleConsumptionPlan.item_id, SaleConsumptionPlan.ref_line)
++                              .where(SaleConsumptionPlan.sale_id == sid)).all())
++        back = s.execute(select(StockMovement.item_id, StockMovement.qty_micro, StockMovement.value_cents,
++                                StockMovement.cogs_cents).where(StockMovement.kind == "refund_restock",
++                                StockMovement.ref_id == response.json()["id"])).all()
++    got = [(x["qty_micro"], x["value_cents"]) for x in [stock_of(inv, potato), stock_of(inv, sealed)]]
++    expected = [(2 * KG, 400), (KG, 700)] if mode == "same-item" else [(KG, 200), (2 * KG, 1400)]
++    assert (got, back) == (expected, [(sealed, KG, 700, -700)]), (
++        f"Recipe ingredient ref={plan[potato]}, sealed item ref={plan[sealed]}; actual: {got}, {back}"
++    )
++    if mode == "new":
++        assert plan[potato] != plan[sealed], "Adjacent sale lines must not share a movement identity"
