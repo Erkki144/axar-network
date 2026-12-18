@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -103,8 +104,15 @@ class InsufficientDrawerCash(Conflict):
     code = "insufficient_drawer_cash"
 
 
+class InvoiceAlreadyPaid(Conflict):
+    """#48: a transfer sale is refunded by crediting its invoice; what the customer already
+    paid cannot be credited (money back to the customer's bank account is a later slice)."""
+    code = "invoice_already_paid"
+
+
 ROLES = ("cashier", "manager", "owner")
 REFUND_ROLES = ("manager", "owner")
+CASH_REFUND_METHODS = ("cash", "mixed")   # refunds that pay cash out of the drawer (and count there)
 
 
 # --------------------------------------------------------------------------- time
@@ -121,6 +129,15 @@ def stock_source(s: Session, tenant_id: str, p: Product) -> Product:
         if base is not None:
             return base
     return p
+
+
+def set_stock_mode(s: Session, tenant_id: str, p: Product, mode: str, item_id: int | None, now: datetime) -> None:
+    """The only way a saved offer changes what a sale of it consumes; keeps ``stock_since`` true
+    (a variant that so far followed its stocked base has been consuming since the base did)."""
+    if mode != "none":
+        before = stock_source(s, tenant_id, p)
+        p.stock_since = before.stock_since if before.stock_mode != "none" else now
+    p.stock_mode, p.stock_item_id = mode, item_id
 
 
 def business_date_for(moment: datetime, settings: Settings) -> date:
@@ -287,7 +304,7 @@ def ledger_cash_refunds(s: Session, tenant_id: str, drawer_id: int) -> tuple[int
         select(func.coalesce(func.sum(Refund.cash_paid_cents), 0), func.count(Refund.id)).where(
             Refund.tenant_id == tenant_id,
             Refund.drawer_session_id == drawer_id,
-            Refund.payment_method == "cash",
+            Refund.payment_method.in_(CASH_REFUND_METHODS),
         )
     ).one()
     return int(total), int(n)
@@ -774,6 +791,7 @@ def create_cash_sale(
         change_cents=tendered_cents - cash_due,
         register_receipt_no=register_receipt_no,
         receipt_label=receipt_label,
+        stock_warehouse_id=sales_warehouse_id(s, tenant_id, register.location_id),
     )
     s.add(sale)
     s.add_all(sale_lines)
@@ -823,6 +841,14 @@ def create_cash_sale(
     return sale, False
 
 
+def sales_warehouse_id(s: Session, tenant_id: str, location_id: int) -> int | None:
+    """#69: the place's sales warehouse right now, fixed on the sale when it is made."""
+    from .models import Warehouse
+
+    return s.scalar(select(Warehouse.id).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == location_id,
+                                               Warehouse.is_default.is_(True)))
+
+
 def _sale_completed_event(s: Session, sale: Sale, lines: list[SaleLine], now: datetime,
                           location_id: int) -> OutboxEvent:
     payload = {
@@ -865,6 +891,26 @@ def list_sales(s: Session, tenant_id: str, business_date: date | None = None) ->
     q = select(Sale).where(Sale.tenant_id == tenant_id)
     if business_date is not None:
         q = q.where(Sale.business_date == business_date)
+    return list(s.scalars(q.order_by(Sale.receipt_no)))
+
+
+_RECEIPT_NO = re.compile(r"#?(\d{1,9})")
+
+
+def find_sales_by_receipt(s: Session, tenant_id: str, text: str) -> list[Sale]:
+    """#48: find a sale by the number printed on its receipt, on any business day.
+
+    "123" / "#123" is the tenant-wide receipt number; anything else is a till's own label
+    (e.g. "K1-000123", case-insensitive). Unknown or malformed text finds nothing."""
+    text = (text or "").strip()
+    m = _RECEIPT_NO.fullmatch(text)
+    q = select(Sale).where(Sale.tenant_id == tenant_id)
+    if m:
+        q = q.where(Sale.receipt_no == int(m.group(1)))
+    elif 0 < len(text) <= 24:
+        q = q.where(func.upper(Sale.receipt_label) == text.upper())
+    else:
+        return []
     return list(s.scalars(q.order_by(Sale.receipt_no)))
 
 
@@ -942,6 +988,30 @@ def _refund_replay_or_conflict(existing: Refund, req_hash: str) -> tuple[Refund,
     return existing, True
 
 
+REFUND_METHODS = ("cash", "card", "mixed", "transfer")
+
+
+def card_refunded_cents(s: Session, tenant_id: str, sale_id: str) -> int:
+    """Σ already sent back to the card for this sale (immutable refunds ledger)."""
+    return int(s.scalar(select(func.coalesce(func.sum(Refund.card_refund_cents), 0)).where(
+        Refund.tenant_id == tenant_id, Refund.original_sale_id == sale_id)) or 0)
+
+
+def refund_cash_due(s: Session, tenant_id: str, sale: Sale, cash_part: int, settings: Settings) -> int:
+    """Cash to pay out for ``cash_part`` of gross refunded in cash, with the
+    cumulative per-sale cash rounding: round(Σ cash gross after) − Σ cash paid.
+    Card parts never take part in the rounding."""
+    state = s.scalar(select(SaleRefundState).where(
+        SaleRefundState.sale_id == sale.id, SaleRefundState.tenant_id == tenant_id)
+        .execution_options(populate_existing=True))
+    if state is None:
+        raise LedgerMismatch(f"no refund state for sale {sale.id}")
+    cash_gross_before = state.refunded_gross_cents - card_refunded_cents(s, tenant_id, sale.id)
+    if cash_part == 0:
+        return 0
+    return round_cash(cash_gross_before + cash_part, settings.cash_rounding_step_cents) - state.refunded_cash_cents
+
+
 def refund_plan(s: Session, tenant_id: str, sale: Sale, lines: list[RefundLineRequest]) -> list[tuple]:
     """Validate a refund request and price it, WITHOUT changing anything.
     Returns ``(sale_line, request, refunded_before, gross, vat)`` per line, in
@@ -986,6 +1056,106 @@ def refund_plan(s: Session, tenant_id: str, sale: Sale, lines: list[RefundLineRe
     return plan
 
 
+def _credit_invoice(s: Session, tenant_id: str, sale: Sale, cents: int) -> None:
+    """Credit ``cents`` of the transfer sale's invoice (row-locked; a concurrent bank import of the
+    same invoice waits). Only what is still open can be credited: a paid part is money the customer
+    must get back, which is not done here."""
+    from . import payments
+    from .models import CustomerInvoice
+
+    invs = list(s.scalars(select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id,
+                                                        CustomerInvoice.sale_id == sale.id)
+                          .with_for_update().execution_options(populate_existing=True)))
+    if len(invs) != 1:
+        raise LedgerMismatch(f"transfer sale {sale.id} has {len(invs)} invoices")
+    inv = invs[0]
+    if cents > payments.invoice_open(inv):
+        raise InvoiceAlreadyPaid(
+            f"invoice {inv.invoice_no}: {payments.invoice_open(inv)} cents still open, refund needs {cents}; "
+            "a paid invoice is refunded to the customer's bank account (later slice)")
+    inv.credited_cents += cents
+    inv.status = payments.invoice_status(inv)
+
+
+# #48 owner rule: the cashier requests, a manager approves above a configurable limit.
+FREE_REFUND_ROLE = "cashier_limit"      # approver_role of a refund made within the limit
+FREE_REFUND_METHODS = ("cash", "transfer")   # a card refund always needs a manager
+
+
+FREE_REFUND_WINDOW = timedelta(hours=24)
+
+
+def refund_free_limits(s: Session, tenant_id: str, *, locked: bool = False) -> tuple[int, int]:
+    """(per sale, per staff member in any rolling 24 h). Manager-less refunds need both > 0.
+
+    locked=True (inside a refund): read the committed row afresh (not the session's cached
+    object) and hold it FOR SHARE, so an owner lowering the limit either commits first and is
+    seen here, or waits until this refund has committed."""
+    from .models import PosSettings
+
+    if locked:
+        row = s.scalar(select(PosSettings).where(PosSettings.tenant_id == tenant_id)
+                       .with_for_update(read=True).execution_options(populate_existing=True))
+    else:
+        row = s.get(PosSettings, tenant_id)
+    if row is None:
+        return 0, 0
+    return row.refund_free_cents or 0, row.refund_free_staff_cents_24h or 0
+
+
+def refund_free_cents(s: Session, tenant_id: str) -> int:
+    """The per-sale limit if manager-less refunds are on at all (both limits set), else 0."""
+    per_sale, per_staff = refund_free_limits(s, tenant_id)
+    return per_sale if per_sale > 0 and per_staff > 0 else 0
+
+
+def free_refunded_cents(s: Session, tenant_id: str, sale_id: str) -> int:
+    """What was already refunded on this sale without a manager (committed rows)."""
+    return s.scalar(select(func.coalesce(func.sum(Refund.total_cents), 0)).where(
+        Refund.tenant_id == tenant_id, Refund.original_sale_id == sale_id,
+        Refund.approver_role == FREE_REFUND_ROLE)) or 0
+
+
+def free_refunded_by_staff(s: Session, tenant_id: str, staff_id: str, now: datetime) -> int:
+    """What this staff member refunded without a manager in the last 24 h (any sale, till, shift)."""
+    return s.scalar(select(func.coalesce(func.sum(Refund.total_cents), 0)).where(
+        Refund.tenant_id == tenant_id, Refund.approved_by == staff_id,
+        Refund.approver_role == FREE_REFUND_ROLE, Refund.created_at > now - FREE_REFUND_WINDOW)) or 0
+
+
+def free_refund_left(s: Session, tenant_id: str, sale_id: str, staff_id: str | None, now: datetime) -> int:
+    """What this person may still refund alone on this sale right now (for the till's PIN prompt)."""
+    per_sale, per_staff = refund_free_limits(s, tenant_id)
+    if per_sale <= 0 or per_staff <= 0 or not staff_id:
+        return 0
+    return max(0, min(per_sale - free_refunded_cents(s, tenant_id, sale_id),
+                      per_staff - free_refunded_by_staff(s, tenant_id, staff_id, now)))
+
+
+def check_free_refund(s: Session, refund: Refund) -> None:
+    """Inside the refund's transaction, both limits hold with this refund included:
+    - per sale: two refunds of one sale cannot commit concurrently (the per-sale refund
+      state is a compare-and-swap);
+    - per staff member in any rolling 24 h: the staff row is locked (FOR UPDATE), so two
+      tills of the same person are serialised here and the second one sees the first.
+    A new shift does not reset either sum."""
+    from .models import Staff
+
+    # lock order: settings (FOR SHARE) -> staff row (FOR UPDATE); nothing else takes them reversed
+    per_sale, per_staff = refund_free_limits(s, refund.tenant_id, locked=True)
+    if refund.payment_method not in FREE_REFUND_METHODS or per_sale <= 0 or per_staff <= 0:
+        raise ApprovalRequired("this refund needs a manager's approval")
+    staff = s.execute(select(Staff.id).where(Staff.id == refund.approved_by, Staff.tenant_id == refund.tenant_id)
+                      .with_for_update()).first()
+    if staff is None:   # fail closed: no person to hold the budget against
+        raise ApprovalRequired("this refund needs a manager's approval")
+    s.flush()
+    if free_refunded_cents(s, refund.tenant_id, refund.original_sale_id) > per_sale:    # includes this one
+        raise ApprovalRequired(f"refunds above {per_sale} cents per sale need a manager's approval")
+    if free_refunded_by_staff(s, refund.tenant_id, refund.approved_by, refund.created_at) > per_staff:
+        raise ApprovalRequired(f"more than {per_staff} cents in 24 h without a manager needs an approval")
+
+
 def create_cash_refund(s: Session, **kw) -> tuple[Refund, bool]:
     """All-or-nothing wrapper: any domain error rolls back every counter
     already moved in this transaction (e.g. line 1 claimed, line 2 invalid)."""
@@ -1014,6 +1184,7 @@ def _create_cash_refund(
     actor_session_id: str | None = None,
     before_commit=None,
     method: str = "cash",
+    card_cents: int | None = None,
 ) -> tuple[Refund, bool]:
     """Simulated cash refund against an existing sale. Returns ``(refund, replayed)``.
 
@@ -1024,11 +1195,13 @@ def _create_cash_refund(
       refunded line nets to zero VAT with no rounding drift;
     - cash is paid out of an *open* drawer that holds enough expected cash.
 
-    ``method="card"`` is used ONLY by ``card_refunds`` after the terminal
-    approved the refund: same lines, VAT and counters, but no cash leaves the
-    drawer (the refund is still booked on this register's open drawer session).
+    ``method="card"`` / ``"mixed"`` are used ONLY by ``card_refunds`` after the
+    terminal approved the card part (``card_cents``): same lines, VAT and
+    counters. A card refund moves no cash (it is still booked on this register's
+    open drawer session); a mixed refund pays the rest (total − card_cents) in
+    cash from the drawer, with the cumulative cash rounding.
     """
-    if role not in REFUND_ROLES:
+    if role not in REFUND_ROLES and not (role == FREE_REFUND_ROLE and method in FREE_REFUND_METHODS):
         raise Forbidden("refunds require the manager or owner role")
 
     req_hash = _refund_request_hash(sale_id, register_id, lines, reason)
@@ -1037,11 +1210,11 @@ def _create_cash_refund(
         return _refund_replay_or_conflict(existing, req_hash)
 
     sale = get_sale(s, tenant_id, sale_id)  # 404 across tenants
-    if method not in ("cash", "card"):
-        raise InvalidRefund("refund method must be cash or card")
+    if method not in REFUND_METHODS:
+        raise InvalidRefund("refund method must be cash, card, mixed or transfer")
     if sale.payment_method != method:
-        raise InvalidRefund("only cash sales can be refunded in cash and card sales to the card; "
-                            "mixed and transfer refunds are a later slice")
+        raise InvalidRefund("only cash sales can be refunded in cash; card and mixed sales go back to the card "
+                            "first; transfer sales are refunded by crediting their invoice")
     # Serialize refunds of ONE sale: on PostgreSQL concurrent refunds would
     # otherwise lose the compare-and-swap below (false "over_refund") or
     # deadlock on line rows taken in different orders. Everything read after
@@ -1114,9 +1287,15 @@ def _create_cash_refund(
     if state is None:
         raise LedgerMismatch(f"no refund state for sale {sale.id}")
     gross_before, cash_before = state.refunded_gross_cents, state.refunded_cash_cents
-    cash_after = (round_cash(gross_before + total, settings.cash_rounding_step_cents) if method == "cash"
-                  else cash_before)          # card: the exact amount goes back to the card, no cash
-    cash_paid = cash_after - cash_before
+    if method == "transfer":                 # #48: a credit note on the sale's unpaid invoice, no money moves
+        _credit_invoice(s, tenant_id, sale, total)
+        card_part, cash_paid = 0, 0
+    else:
+        card_part = {"cash": 0, "card": total}.get(method, card_cents)
+        if card_part is None or not 0 <= card_part <= total:
+            raise LedgerMismatch(f"card part {card_part} outside [0, {total}]")
+        cash_paid = refund_cash_due(s, tenant_id, sale, total - card_part, settings)
+    cash_after = cash_before + cash_paid
     if cash_paid < 0:
         raise LedgerMismatch("negative cumulative cash refund")
     res = s.execute(
@@ -1137,7 +1316,7 @@ def _create_cash_refund(
     # Pay out of the drawer only if it is still open and holds enough cash.
     # A card refund moves no cash: it only needs the drawer session still open.
     paid_in_cash = (dict(cash_refunds_cents=DrawerSession.cash_refunds_cents + cash_paid,
-                         refund_count=DrawerSession.refund_count + 1) if method == "cash"
+                         refund_count=DrawerSession.refund_count + 1) if method in CASH_REFUND_METHODS
                     else dict(status=DrawerSession.status))
     res = s.execute(
         update(DrawerSession)
@@ -1180,7 +1359,8 @@ def _create_cash_refund(
         total_cents=total,
         vat_cents=vat_total,
         net_cents=total - vat_total,
-        cash_rounding_cents=cash_paid - total if method == "cash" else 0,
+        cash_rounding_cents=cash_paid - (total - card_part) if method in CASH_REFUND_METHODS else 0,
+        card_refund_cents=card_part,
         cash_paid_cents=cash_paid,
     )
     s.add(refund)
@@ -1303,7 +1483,7 @@ def daily_summary(s: Session, tenant_id: str, business_date: date) -> dict:
     cash_in = sum(x.cash_due_cents for x in sales if x.payment_method in ("cash", "mixed"))
     refund_total = sum(x.total_cents for x in refunds)
     refund_vat = sum(x.vat_cents for x in refunds)
-    cash_out = sum(x.cash_paid_cents for x in refunds if x.payment_method == "cash")
+    cash_out = sum(x.cash_paid_cents for x in refunds if x.payment_method in CASH_REFUND_METHODS)
     return {
         "refund_count": len(refunds),
         "refund_total_cents": refund_total,
@@ -1408,7 +1588,8 @@ def render_refund_receipt_text(refund: Refund, tenant_name: str, settings: Setti
         f"Algne tšekk nr {refund.original_sale.receipt_no}",
         f"{refund.register.location.name} · {refund.register.name}"[:width],
         f"Aeg {local:%d.%m.%Y %H:%M}",
-        f"Kinnitas {refund.approved_by} ({refund.approver_role})"[:width],
+        ("Kinnitus: kassapiir, ilma juhita" if refund.approver_role == FREE_REFUND_ROLE
+         else f"Kinnitas {refund.approved_by} ({refund.approver_role})")[:width],
         f"Põhjus: {refund.reason}"[:width],
         "-" * width,
     ]
@@ -1421,9 +1602,11 @@ def render_refund_receipt_text(refund: Refund, tenant_name: str, settings: Setti
     out.extend(_vat_rows(refund.lines, row))
     if refund.cash_rounding_cents:
         out.append(row("Ümardus", refund.cash_rounding_cents))
-    if refund.payment_method == "card":      # #48: money back to the card, never cash
-        out.append(row("Kaardile tagasi", refund.total_cents))
-    else:
+    if refund.card_refund_cents:             # #48: money back to the card first
+        out.append(row("Kaardile tagasi", refund.card_refund_cents))
+    if refund.payment_method == "transfer":  # #48: credit note, the invoice is reduced, no money moves
+        out.append(row("Arvelt maha (kreedit)", refund.total_cents))
+    elif refund.payment_method != "card":
         out.append(row("Sularahas välja", refund.cash_paid_cents))
     out.append("-" * width)
     out.append(f"ID {refund.id}")

@@ -358,7 +358,10 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     'device.revoke': 'Seade tühistatud', 'enroll_code.create': 'Sidumiskood loodud', 'staff.create': 'Töötaja lisatud',
     'staff.pin_set': 'PIN muudetud', 'staff.registers_set': 'Kassaõigused muudetud', 'staff.credentials_set': 'Kontori ligipääs antud',
     'staff.deactivate': 'Töötaja deaktiveeritud', 'pos_settings.changed': 'Kassa seaded muudetud',
-    'receipt_series.changed': 'Tšekiseeria muudetud', 'card.late_approval': 'Kaardimakse hiline kinnitus',
+    'stock.item_created': 'Laokaup lisatud', 'stock.supplier_created': 'Tarnija lisatud', 'stock.recipe_saved': 'Retsept salvestatud',
+    'stock.warehouse_created': 'Ladu lisatud', 'stock.warehouse_changed': 'Ladu muudetud', 'stock.transferred': 'Kaup liigutatud',
+    'stock.produced': 'Partii toodetud', 'pricing.list_created': 'Hinnakiri lisatud',
+    'stock.offer_linked': 'Toote laokaup muudetud', 'receipt_series.changed': 'Tšekiseeria muudetud', 'card.late_approval': 'Kaardimakse hiline kinnitus',
     'card.provider_mismatch': 'Kaardimakse lahknevus', 'sync.conflict': 'Võrguühenduseta kirje konflikt',
     'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
   };
@@ -405,6 +408,10 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     openMax.value = centsToInput(cur.open_price_max_cents);
     const discFree = el('input'); discFree.id = 'discount-free-pct'; discFree.type = 'number'; discFree.min = '0'; discFree.max = '100';
     discFree.value = String(cur.discount_free_pct ?? 10);
+    const refundFree = el('input'); refundFree.id = 'refund-free'; refundFree.inputMode = 'decimal';
+    refundFree.value = centsToInput(cur.refund_free_cents ?? 0);
+    const refundStaff = el('input'); refundStaff.id = 'refund-free-staff'; refundStaff.inputMode = 'decimal';
+    refundStaff.value = centsToInput(cur.refund_free_staff_cents_24h ?? 0);
     const msg = el('div'); msg.id = 'settings-msg'; msg.setAttribute('role', 'status');
     const save = button('Salvesta', 'primary-btn', 'settings-save', async () => {
       const v = Number(hours.value);
@@ -419,12 +426,22 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       if (!Number.isInteger(pct) || pct < 0 || pct > 100) {
         msg.replaceChildren(stateBox('error', 'Soodustuse piir: sisesta täisarv 0–100 (%).')); return;
       }
+      const refundCents = parseEuroInput(refundFree.value || '0');
+      if (refundCents === null || refundCents < 0 || refundCents > 100_000) {
+        msg.replaceChildren(stateBox('error', 'Tagastuse piir: sisesta summa 0,00–1000,00 €.')); return;
+      }
+      const staffCents = parseEuroInput(refundStaff.value || '0');
+      if (staffCents === null || staffCents < 0 || staffCents > 1_000_000) {
+        msg.replaceChildren(stateBox('error', 'Töötaja 24 h tagastuspiir: sisesta summa 0,00–10000,00 €.')); return;
+      }
       try {
-        const { data } = await call('/api/v1/admin/pos-settings', { method: 'PUT', body: { offline_limit_hours: v, open_price_max_cents: maxCents, discount_free_pct: pct } });
+        const { data } = await call('/api/v1/admin/pos-settings', { method: 'PUT', body: { offline_limit_hours: v, open_price_max_cents: maxCents, discount_free_pct: pct, refund_free_cents: refundCents, refund_free_staff_cents_24h: staffCents } });
         hours.value = String(data.offline_limit_hours);
         openMax.value = centsToInput(data.open_price_max_cents);
         discFree.value = String(data.discount_free_pct);
-        msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhita kuni ${data.discount_free_pct} %. Kassad saavad uue piirangu järgmisel ühendusel.`));
+        refundFree.value = centsToInput(data.refund_free_cents);
+        refundStaff.value = centsToInput(data.refund_free_staff_cents_24h);
+        msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhita kuni ${data.discount_free_pct} % · ${data.refund_free_cents > 0 && data.refund_free_staff_cents_24h > 0 ? `tagastus ilma juhita kuni ${formatEuro(data.refund_free_cents)} tšeki ja ${formatEuro(data.refund_free_staff_cents_24h)} töötaja kohta 24 h jooksul` : 'iga tagastus juhi kinnitusega'}. Kassad saavad uue piirangu järgmisel ühendusel.`));
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
     body.replaceChildren(el('div', 'section-label', 'Võrguühenduseta müük'),
@@ -435,7 +452,11 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       field('Ülempiir (€)', openMax),
       el('div', 'section-label', 'Soodustused'),
       el('p', 'muted', 'Suurim soodustus (%), mille ettekandja või kassapidaja annab ise. Suurema kinnitab teine juht oma PIN-iga. 0 = alati juhi kinnitusega.'),
-      field('Ilma juhita kuni (%)', discFree), save, msg);
+      field('Ilma juhita kuni (%)', discFree),
+      el('div', 'section-label', 'Tagastused'),
+      el('p', 'muted', 'Summa tšeki kohta, mille kassapidaja tagastab ise (sularaha ja arvega müük). Mitme tagastuse summa liidetakse. Lisaks on igal töötajal 24 tunni libisev piir kõigi tšekkide peale kokku – vahetuse vahetus ega uus sisselogimine seda ei nulli. Suurema summa kinnitab juht oma PIN-iga. Kaardimakse tagastus vajab alati juhti. Kui kumbki piir on 0, kinnitab iga tagastuse juht. X- ja Z-aruanne näitab ilma juhita tagastused eraldi.'),
+      field('Ilma juhita kuni (€ tšeki kohta)', refundFree),
+      field('Töötaja kohta kokku (€ 24 h jooksul)', refundStaff), save, msg);
   }
 
   // -------------------------------------------------------------- quarantine

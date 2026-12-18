@@ -248,6 +248,10 @@ class PosSettingsIn(Strict):
     open_price_max_cents: Annotated[int, Field(strict=True, ge=100, le=10_000_000)] | None = None
     # highest line discount (%) a waiter gives alone; above it a different manager approves (0 = always)
     discount_free_pct: Annotated[int, Field(strict=True, ge=0, le=100)] | None = None
+    # #48: refund per sale a cashier makes alone (cash/transfer); 0 = always a manager
+    refund_free_cents: Annotated[int, Field(strict=True, ge=0, le=100_000)] | None = None
+    # ... and per staff member in any rolling 24 h (a new shift does not reset it); 0 = always a manager
+    refund_free_staff_cents_24h: Annotated[int, Field(strict=True, ge=0, le=1_000_000)] | None = None
 
 
 class DismissIn(Strict):
@@ -634,7 +638,8 @@ class RecipeIn(Strict):
 
 class SellItemIn(Strict):
     product_id: Id
-    item_id: Id
+    item_id: Id | None            # None removes the link
+    as_resale: bool = False       # the item was entered as an ingredient: make it resale goods
 
 
 class ProduceIn(Strict):
@@ -714,6 +719,7 @@ def _refund_out(r: Refund) -> dict:
         "net_cents": r.net_cents,
         "cash_rounding_cents": r.cash_rounding_cents,
         "cash_paid_cents": r.cash_paid_cents,
+        "card_refund_cents": r.card_refund_cents,
         "lines": [
             {"line_no": ln.line_no, "sale_line_id": ln.sale_line_id, "sku": ln.sku,
              "name": ln.name, "unit_price_cents": ln.unit_price_cents,
@@ -1183,8 +1189,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/api/v1/sales")
-    def sales(who: SalesReader, s: Db, business_date: date | None = None):
-        return [_sale_out(x) for x in services.list_sales(s, who.tenant_id, business_date)
+    def sales(who: SalesReader, s: Db, business_date: date | None = None,
+              receipt: Annotated[str | None, Query(max_length=32)] = None):
+        # #48: ?receipt= finds a receipt on any day (a customer returns it later).
+        found = (services.find_sales_by_receipt(s, who.tenant_id, receipt) if receipt is not None
+                 else services.list_sales(s, who.tenant_id, business_date))
+        return [_sale_out(x) for x in found
                 if who.location_id is None or x.register.location_id == who.location_id]
 
     def visible_sale(s: Session, who: auth.Principal, sale_id: str):
@@ -1200,6 +1210,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for ln_out, ln in zip(out["lines"], sale.lines):
             alloc = state.get(ln.id)
             ln_out["refunded_quantity"] = alloc.refunded_quantity if alloc else 0
+        # #48: the till asks for a manager's PIN only when needed; the server decides anyway.
+        out["refund_free_left_cents"] = (
+            services.free_refund_left(s, who.tenant_id, sale.id, who.staff_id, settings.clock())
+            if sale.payment_method in services.FREE_REFUND_METHODS and not who.demo else 0)
         return out
 
     @app.post("/api/v1/sales/{sale_id}/refunds")
@@ -1217,14 +1231,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = settings.clock()
         lines = [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in body.lines]
         role, approved_by, before_commit = who.role, None, None
-        card = services.get_sale(s, who.tenant_id, sale_id).payment_method == "card"
+        sale_method = services.get_sale(s, who.tenant_id, sale_id).payment_method
+        card = sale_method in ("card", "mixed")
         if body.simulate is not None and not card:
-            raise services.InvalidRefund("simulate applies to card refunds only")
+            raise services.InvalidRefund("simulate applies to card and mixed refunds only")
         if not who.demo:
             existing = (services._find_refund_by_key(s, who.tenant_id, idempotency_key)
                         or card_refunds.attempt_by_key(s, who.tenant_id, idempotency_key))
             if existing is not None:   # replay / retry: the approval was consumed by the original
                 role, approved_by = existing.approver_role, existing.approved_by
+            elif (x_approval_id is None and sale_method in services.FREE_REFUND_METHODS
+                  and who.staff_id and services.refund_free_cents(s, who.tenant_id) > 0):
+                # #48: within the POS limit the cashier refunds alone; the sum per sale is
+                # checked in the refund's own transaction (above it: 403 approval_required).
+                role, approved_by = services.FREE_REFUND_ROLE, who.staff_id or who.cashier_id
+
+                def before_commit(sess, refund):
+                    services.check_free_refund(sess, refund)
             else:
                 req_hash = services._refund_request_hash(sale_id, body.register_id, lines, body.reason)
                 a = auth.peek_approval(s, who, x_approval_id, "refund", req_hash, now)
@@ -1233,6 +1256,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 def before_commit(sess, _refund, approval_id=a.id):
                     auth.consume_approval(sess, approval_id, now)
         create = services.create_cash_refund
+        if sale_method == "transfer":      # #48: credit note on the sale's unpaid invoice, no money moves
+            create = functools.partial(services.create_cash_refund, method="transfer")
         if card:
             create = functools.partial(card_refunds.create_card_refund, simulate=body.simulate or "approved")
         refund, replayed = create(
@@ -1511,8 +1536,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def invoice_out(i) -> dict:
         return {"id": i.id, "invoice_no": i.invoice_no, "reference_no": i.reference_no, "order_id": i.order_id,
                 "sale_id": i.sale_id, "customer_name": i.customer_name, "customer_code": i.customer_code,
-                "amount_cents": i.amount_cents, "paid_cents": i.paid_cents,
-                "outstanding_cents": i.amount_cents - i.paid_cents, "status": i.status,
+                "amount_cents": i.amount_cents, "paid_cents": i.paid_cents, "credited_cents": i.credited_cents,
+                "outstanding_cents": payments.invoice_open(i), "status": i.status,
                 "due_date": i.due_date.isoformat(), "created_at": i.created_at.isoformat()}
 
     @app.get("/api/v1/orders/{order_id}/bill")
@@ -2515,18 +2540,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"offline_limit_hours": offline.offline_limit_hours(s, who.tenant_id),
                 "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS,
                 "open_price_max_cents": availability.open_price_limit(s, who.tenant_id),
-                "discount_free_pct": orders.discount_free_pct(s, who.tenant_id)}
+                "discount_free_pct": orders.discount_free_pct(s, who.tenant_id),
+                **dict(zip(("refund_free_cents", "refund_free_staff_cents_24h"),
+                           services.refund_free_limits(s, who.tenant_id)))}
 
     @app.put("/api/v1/admin/pos-settings")
     def pos_settings_put(body: PosSettingsIn, who: Who, s: Db):
         auth.require_admin(who)   # no location given: owner or tenant-wide manager only (applies everywhere)
+        # #48: who may refund without a manager is the owner's decision; a manager may save the
+        # other settings but not change these two (unchanged values are fine: the form sends all)
+        cur = dict(zip(("refund_free_cents", "refund_free_staff_cents_24h"),
+                       services.refund_free_limits(s, who.tenant_id)))
+        if not who.demo and "owner" not in who.roles and any(
+                getattr(body, k) is not None and getattr(body, k) != v for k, v in cur.items()):
+            raise auth.Forbidden("only the owner changes the refund limits")
         hours = offline.set_offline_limit(s, tenant_id=who.tenant_id, hours=body.offline_limit_hours,
                                           actor=who.staff_id or who.cashier_id, now=settings.clock(),
                                           open_price_max_cents=body.open_price_max_cents,
-                                          discount_free_pct=body.discount_free_pct)
+                                          discount_free_pct=body.discount_free_pct,
+                                          refund_free_cents=body.refund_free_cents,
+                                          refund_free_staff_cents_24h=body.refund_free_staff_cents_24h)
         return {"offline_limit_hours": hours, "offline_limit_max_hours": offline.MAX_OFFLINE_HOURS,
                 "open_price_max_cents": availability.open_price_limit(s, who.tenant_id),
-                "discount_free_pct": orders.discount_free_pct(s, who.tenant_id)}
+                "discount_free_pct": orders.discount_free_pct(s, who.tenant_id),
+                **dict(zip(("refund_free_cents", "refund_free_staff_cents_24h"),
+                           services.refund_free_limits(s, who.tenant_id)))}
 
     def inbox_out(r) -> dict:
         return {"id": r.id, "device_id": r.device_id, "seq": r.seq, "entry_id": r.entry_id,
@@ -2615,9 +2653,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                            "net_cents": ln.net_cents, "vat_rate_bp": ln.vat_rate_bp,
                            "vat_recoverable": ln.vat_recoverable} for ln in d.lines]}
 
+    def changed_by(s: Session, who: auth.Principal, event: str, detail: dict, now: datetime | None = None) -> None:
+        """Who did it, in the SAME transaction as the change (AION 17.12): call before the commit."""
+        auth.audit(s, now or settings.clock(), event, "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                   device_id=who.device_id, session_id=who.session_id, detail=json.dumps(detail))
+
     @app.post("/api/v1/inventory/items", status_code=201)
     def inv_item(body: ItemIn, who: Stockkeeper, s: Db):
         it = inventory.create_item(s, who.tenant_id, sku=body.sku, name=body.name, kind=body.kind, uom=body.uom)
+        changed_by(s, who, "stock.item_created", {"item": it.id, "sku": it.sku, "kind": it.kind, "uom": it.uom})
+        s.commit()
         return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom}
 
     @app.post("/api/v1/inventory/warehouses", status_code=201)
@@ -2666,6 +2711,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/inventory/suppliers", status_code=201)
     def inv_supplier(body: SupplierIn, who: Stockkeeper, s: Db):
         sp = inventory.create_supplier(s, who.tenant_id, code=body.code, name=body.name)
+        changed_by(s, who, "stock.supplier_created", {"supplier": sp.id, "code": sp.code})
+        s.commit()
         return {"id": sp.id, "code": sp.code, "name": sp.name}
 
     @app.post("/api/v1/inventory/documents", status_code=201)
@@ -2699,11 +2746,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         r = inventory.set_recipe(s, who.tenant_id, product_id=body.product_id, output_item_id=body.output_item_id,
                                  lines=[(x.item_id, x.qty_micro) for x in body.lines], yield_micro=body.yield_micro,
                                  valid_from=body.valid_from, now=settings.clock())
+        changed_by(s, who, "stock.recipe_saved", {"recipe": r.id, "version": r.version, "product": r.product_id,
+                                                  "output_item": r.output_item_id, "lines": len(r.lines)})
+        s.commit()
         return {"id": r.id, "version": r.version, "valid_from": r.valid_from.isoformat()}
 
     @app.post("/api/v1/inventory/sell-item")
     def inv_sell_item(body: SellItemIn, who: Stockkeeper, s: Db):
-        p = inventory.sell_item(s, who.tenant_id, product_id=body.product_id, item_id=body.item_id)
+        tenant_wide(who)              # like the product card: the link affects every outlet
+        now = settings.clock()
+        p, change = inventory.sell_item(s, who.tenant_id, product_id=body.product_id, item_id=body.item_id, now=now,
+                                        as_resale=body.as_resale)
+        if change:
+            auth.audit(s, now, "stock.offer_linked", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                       device_id=who.device_id, session_id=who.session_id, detail=json.dumps(change))
+        s.commit()
         return {"product_id": p.id, "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id}
 
     @app.post("/api/v1/inventory/transfers", status_code=201)
@@ -2720,14 +2777,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         out, created = inventory.transfer(
             s, who.tenant_id, from_warehouse_id=body.from_warehouse_id, to_warehouse_id=body.to_warehouse_id,
             lines=[inventory.TransferLine(x.item_id, x.qty_micro) for x in body.lines], key=idempotency_key,
-            now=settings.clock())
-        if created:
-            auth.audit(s, settings.clock(), "stock.transferred", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
-                       device_id=who.device_id, session_id=who.session_id,
-                       detail=json.dumps({"transfer": out["id"], "from": out["from_warehouse_id"],
-                                          "to": out["to_warehouse_id"], "value_cents": out["value_cents"]}))
-            s.commit()
-        else:
+            now=settings.clock(), before_commit=lambda value: changed_by(s, who, "stock.transferred", {
+                "transfer": idempotency_key, "from": body.from_warehouse_id, "to": body.to_warehouse_id,
+                "value_cents": value}))
+        if not created:
             response.status_code = 200
         return out
 
@@ -2750,15 +2803,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         b, created = inventory.produce(
             s, who.tenant_id, output_item_id=body.output_item_id, warehouse_id=body.warehouse_id,
             batches=body.batches, idempotency_key=idempotency_key, actor=who.staff_id, now=now,
-            bdate=services.business_date_for(now, settings))
+            bdate=services.business_date_for(now, settings),
+            before_commit=lambda b: changed_by(s, who, "stock.produced", {
+                "batch": b.id, "item": b.output_item_id, "warehouse": b.warehouse_id, "batches": body.batches,
+                "cost_cents": b.cost_cents}, now))
         out = inventory.batch_out(s, b)
-        if created:
-            auth.audit(s, now, "stock.produced", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
-                       device_id=who.device_id, session_id=who.session_id,
-                       detail=json.dumps({"batch": b.id, "item": b.output_item_id, "warehouse": b.warehouse_id,
-                                          "batches": out["batches"], "cost_cents": b.cost_cents}))
-            s.commit()
-        else:
+        if not created:
             response.status_code = 200      # the same key again: nothing was produced twice
         return out
 
@@ -2928,6 +2978,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def price_list_new(body: PriceListIn, who: CatalogWriter, s: Db):
         tenant_wide(who)
         pl = catalog.create_price_list(s, who.tenant_id, name=body.name)
+        changed_by(s, who, "pricing.list_created", {"price_list": pl.id, "name": pl.name})
         s.commit()
         return {"id": pl.id, "name": pl.name, "active": pl.active, "outlets": []}
 

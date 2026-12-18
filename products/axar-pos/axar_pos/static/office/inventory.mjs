@@ -228,7 +228,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     itSel.append(option('', '– kaup –'), ...st.items.map((x) => option(x.id, `${x.name} (${UOM_ET[x.uom]})`)), option('new', '+ uus kaup…'));
     const newName = el('input', 'inv-new-item'); newName.placeholder = 'Uue kauba nimi'; newName.hidden = true;
     const newUom = el('select', 'inv-new-uom'); newUom.append(option('kg', 'kg'), option('l', 'l'), option('pcs', 'tk')); newUom.hidden = true;
-    itSel.addEventListener('change', () => { newName.hidden = newUom.hidden = itSel.value !== 'new'; });
+    const newKind = el('select', 'inv-new-kind'); newKind.setAttribute('aria-label', 'Kauba liik'); newKind.hidden = true;
+    newKind.append(option('ingredient', 'tooraine'), option('resale', 'müügikaup (nt pudel)'));
+    newKind.addEventListener('change', () => { if (newKind.value === 'resale') newUom.value = 'pcs'; });   // sold by the piece
+    itSel.addEventListener('change', () => { newName.hidden = newUom.hidden = newKind.hidden = itSel.value !== 'new'; });
     const qty = el('input', 'inv-qty'); qty.inputMode = 'decimal'; qty.placeholder = 'Kogus'; qty.setAttribute('aria-label', 'Kogus');
     const net = el('input', 'inv-net'); net.inputMode = 'decimal'; net.placeholder = 'Netosumma €'; net.setAttribute('aria-label', 'Rea netosumma');
     const vat = el('select', 'inv-vat'); vat.setAttribute('aria-label', 'Käibemaks');
@@ -236,17 +239,17 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const nr = el('label', 'inv-nonrec'); const nrc = el('input'); nrc.type = 'checkbox'; nr.append(nrc, el('span', null, 'KM ei ole tagasinõutav'));
     const del = el('button', 'qty-btn', '×'); del.type = 'button'; del.setAttribute('aria-label', 'Eemalda rida');
     del.addEventListener('click', () => row.remove());
-    row.append(itSel, newName, newUom, qty, net, vat, nr, del);
+    row.append(itSel, newName, newKind, newUom, qty, net, vat, nr, del);
     row.read = async () => {
       let itemId = Number(itSel.value);
       if (itSel.value === 'new') {
         if (!newName.value.trim()) throw new Error('Sisesta uue kauba nimi.');
         const { data } = await api('/api/v1/inventory/items', { method: 'POST', body: {
           sku: `${slug(newName.value)}-${Date.now().toString(36).slice(-4).toUpperCase()}`, name: newName.value.trim(),
-          kind: 'ingredient', uom: newUom.value } });
+          kind: newKind.value, uom: newUom.value } });
         st.items.push(data); itemId = data.id;
         itSel.append(option(data.id, `${data.name} (${UOM_ET[data.uom]})`)); itSel.value = String(data.id);
-        newName.hidden = newUom.hidden = true;
+        newName.hidden = newUom.hidden = newKind.hidden = true;
       }
       if (!itemId) throw new Error('Vali igale reale kaup.');
       const q = parseQty(qty.value); if (q === null) throw new Error('Kogus on vigane (nt 10 või 0,5).');
@@ -384,9 +387,9 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     }
     const editor = el('div', 'inv-editor'); editor.id = 'recipe-editor';
     wrap.append(list, editor); body.append(wrap);
-    if (!st.recipeOffer) { editor.append(el('p', 'muted-p', 'Vali vasakult menüütoode, et selle retsepti muuta.')); return; }
+    if (!st.recipeOffer) { editor.append(el('p', 'muted-p', 'Vali vasakult menüütoode, et muuta selle retsepti või siduda see laokaubaga.')); return; }
     const offer = st.offers.find((o) => o.id === st.recipeOffer);
-    if (offer.stock_mode === 'item') { editor.append(stateBox('unconfirmed', 'See toode müüb valmis laokaupa (nt partiitoodang); retsepti sellel pole.')); return; }
+    if (offer.stock_mode === 'item') { editor.append(el('div', 'section-label', `Laokaup: ${offer.name}`), stockLink(offer, body)); return; }
     const { data: current } = await api(`/api/v1/inventory/recipes?product_id=${offer.id}`);
     editor.append(el('div', 'section-label', `Retsept: ${offer.name}`),
       el('p', 'muted', current ? `Kehtiv versioon ${current.version} (alates ${current.valid_from}). Salvestamine loob uue versiooni; vanad müügid ei muutu.` : 'Retsepti veel pole. Koostisosad ühe portsjoni kohta.'));
@@ -420,8 +423,45 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         announce('Retsept salvestatud'); await loadMasters(); renderRecipes(body);
       } catch (e) { msg.textContent = e.message; save.disabled = false; }
     });
-    editor.append(rows, add, result, msg, save);
+    editor.append(rows, add, result, msg, save, el('div', 'section-label', 'Või müü valmis laokaupa'), stockLink(offer, body));
     preview();
+  }
+
+  /** G8: the offer sells a ready stock item (a bottle, a bun), one piece per sale. The server decides
+   * which items may be sold so; an item once entered as an ingredient is marked resale goods here. */
+  function stockLink(offer, body) {
+    const box = el('div', 'inv-form transfer-form'); box.id = 'stock-link';
+    const linked = offer.stock_mode === 'item' ? item(offer.stock_item_id) : null;
+    const msg = el('div'); msg.id = 'link-msg'; msg.setAttribute('role', 'status');
+    const pieces = st.items.filter((x) => x.uom === 'pcs' && x.kind !== 'packaging');
+    const sel = el('select'); sel.id = 'link-item';
+    sel.append(option('', '– vali laokaup –'));
+    for (const x of pieces) sel.append(option(x.id, x.kind === 'ingredient' ? `${x.name} (praegu tooraine, märgitakse müügikaubaks)` : x.name, x.id === linked?.id));
+    const go = el('button', linked ? 'secondary-btn' : 'primary-btn', linked ? 'Muuda laokaupa' : 'Seo laokaubaga'); go.type = 'button'; go.id = 'link-save';
+    const send = async (button, itemId) => {
+      button.disabled = true;
+      try {
+        await api('/api/v1/inventory/sell-item', { method: 'POST', body: { product_id: offer.id, item_id: itemId,
+          as_resale: itemId !== null && item(itemId)?.kind === 'ingredient' } });
+        announce(itemId === null ? 'Seos laokaubaga eemaldatud' : 'Toode seotud laokaubaga');
+        await loadMasters(); renderRecipes(body);
+      } catch (e) { button.disabled = false; msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seos kehtib kõigis müügikohtades: seda saab muuta omanik või kogu ettevõtte juht.' : e.message)); }
+    };
+    go.addEventListener('click', () => {
+      if (!sel.value) { msg.replaceChildren(stateBox('error', 'Vali laokaup.')); return; }
+      send(go, Number(sel.value));
+    });
+    box.append(el('p', 'muted', linked ? `Iga müük võtab laost 1 tk: ${linked.name}. Avamata kauba saab tagastusel lattu tagasi panna.`
+      : `Iga müük võtab laost 1 tk valitud kaupa.${offer.stock_mode === 'recipe' ? ' Retsept jääb alles, aga müük seda enam ei kasuta.' : ''}`));
+    if (!pieces.length) { box.append(el('p', 'muted-p', 'Tükikaupa laos veel pole. Lisa see ostuarvega (ühik tk).')); return box; }
+    box.append(field('Laokaup', sel), go);
+    if (linked) {
+      const off = el('button', 'secondary-btn', 'Eemalda seos'); off.type = 'button'; off.id = 'link-remove';
+      off.addEventListener('click', () => send(off, null));
+      box.append(off);
+    }
+    box.append(msg);
+    return box;
   }
 
   // ---------------------------------------------------------------- warehouses (G8)

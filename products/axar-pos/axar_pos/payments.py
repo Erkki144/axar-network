@@ -528,10 +528,11 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
 
     # Same numbering + journal as every other sale (O1a): per-register series,
     # hash-chained journal entry in this transaction.
-    register_receipt_no, receipt_label = journal.next_register_receipt(
-        s, tenant_id, services.get_register(s, tenant_id, register_id))
+    till = services.get_register(s, tenant_id, register_id)
+    register_receipt_no, receipt_label = journal.next_register_receipt(s, tenant_id, till)
     sale = Sale(id=sale_id, tenant_id=tenant_id, receipt_no=receipt_no, register_id=register_id,
                 register_receipt_no=register_receipt_no, receipt_label=receipt_label,
+                stock_warehouse_id=services.sales_warehouse_id(s, tenant_id, till.location_id),  # #69
                 drawer_session_id=drawer.id, cashier_id=actor, idempotency_key=f"bill:{order.id}",
                 request_hash=_hash({"bill": order.id}), correlation_id=str(uuid.uuid4()), created_at=now,
                 business_date=bdate, payment_method=tenders[0] if len(tenders) == 1 else "mixed",
@@ -616,10 +617,11 @@ def import_bank_lines(s: Session, *, tenant_id: str, lines: list[BankLine], sett
             inv = s.scalar(select(CustomerInvoice).where(CustomerInvoice.id == inv.id).with_for_update()
                            .execution_options(populate_existing=True))
         allocated, status = 0, "unmatched"
-        if inv is not None and inv.status != "paid":
-            allocated = min(ln.amount_cents, inv.amount_cents - inv.paid_cents)
+        if inv is not None and invoice_open(inv) > 0:
+            # #48: a credited part is not owed any more; money for it is a surplus for a person.
+            allocated = min(ln.amount_cents, invoice_open(inv))
             inv.paid_cents += allocated
-            inv.status = "paid" if inv.paid_cents == inv.amount_cents else "partially_paid"
+            inv.status = invoice_status(inv)
             status = "overpaid" if ln.amount_cents > allocated else ("matched" if inv.status == "paid" else "partial")
             if inv.status == "paid":
                 s.execute(update(Payment).where(Payment.invoice_id == inv.id, Payment.status == "pending")
@@ -642,6 +644,21 @@ def import_bank_lines(s: Session, *, tenant_id: str, lines: list[BankLine], sett
         out.append({"bank_tx_id": ln.bank_tx_id, "status": status, "allocated_cents": allocated,
                     "invoice_id": inv.id if inv else None})
     return out
+
+
+def invoice_open(inv: CustomerInvoice) -> int:
+    """What the customer still owes: amount − paid − credited (credit notes, #48)."""
+    return inv.amount_cents - inv.paid_cents - inv.credited_cents
+
+
+def invoice_status(inv: CustomerInvoice) -> str:
+    """Status follows the money: fully credited → credited; nothing left to pay → paid;
+    something paid → partially_paid; else issued (also after a part was credited)."""
+    if inv.credited_cents == inv.amount_cents:
+        return "credited"
+    if invoice_open(inv) == 0:
+        return "paid"
+    return "partially_paid" if inv.paid_cents else "issued"
 
 
 def invoices(s: Session, tenant_id: str) -> list[CustomerInvoice]:

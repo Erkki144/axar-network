@@ -24,7 +24,7 @@ VAT and revenue are recognized at the sale (receipt), not when the transfer arri
 
 ## Drawer (cash) ledger
 
-Only cash goes into the till. A captured cash tender adds `amount + rounding` to the drawer's running total and counts as one cash taking, at the register where it was taken (tenders of one bill may happen at different registers). `ledger_cash_sales` = direct cash sales (no payments) + captured cash payments; drawer close still refuses to close when the running total and the ledger disagree. The bill sale's `cash_due_cents` is the cash part only, so the daily report's cash column stays right. Sales paid with card/transfer (or mixed) **cannot be refunded in cash** (`422 invalid_refund`). Card-only sales are refunded to the card through the terminal adapter (#48 slice 2, `docs/CARD_REFUNDS.md`); mixed and transfer refunds are a later slice.
+Only cash goes into the till. A captured cash tender adds `amount + rounding` to the drawer's running total and counts as one cash taking, at the register where it was taken (tenders of one bill may happen at different registers). `ledger_cash_sales` = direct cash sales (no payments) + captured cash payments; drawer close still refuses to close when the running total and the ledger disagree. The bill sale's `cash_due_cents` is the cash part only, so the daily report's cash column stays right. Sales paid with card/transfer (or mixed) **cannot be refunded in cash** (`422 invalid_refund`). Card-only sales are refunded to the card through the terminal adapter (#48 slice 2); mixed cash + card sales card first, the rest in cash (#48 slice 3); see `docs/CARD_REFUNDS.md`. Transfer-only sales are refunded by crediting their unpaid invoice (`docs/INVOICE_CREDIT.md`).
 
 ## Bank matching (sandbox import)
 
@@ -70,4 +70,4 @@ Bank lines are append-only (ORM guard + PostgreSQL grants: no UPDATE/DELETE).
 
 ## Not in this slice
 
-Real card terminal / acquirer, real bank API (PSD2), card and transfer refunds, voiding a bill, tips, splitting by items or seats, dunning, invoice PDF / e-invoice, accounting postings for receivables (export carries the data; accountant decision on GRNI/receivables is still open).
+Real card terminal / acquirer, real bank API (PSD2), refunds of a PAID transfer invoice to the customer's bank account, voiding a bill, tips, splitting by items or seats, dunning, invoice PDF / e-invoice, accounting postings for receivables (export carries the data; accountant decision on GRNI/receivables is still open).

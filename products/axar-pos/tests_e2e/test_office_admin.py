@@ -132,6 +132,29 @@ def test_owner_sets_the_discount_limit_in_the_settings_screen(office):
     assert got["discount_free_pct"] == 0
 
 
+def test_owner_sets_both_refund_limits_in_the_settings_screen(office):
+    """Manager-less refunds need both limits; the screen says which rule is in force."""
+    p, srv = office, office.srv
+    open_office(p)
+    p.click("#office-tab-settings")
+    expect(p.locator("#refund-free")).to_have_value("0,00")
+    expect(p.locator("#refund-free-staff")).to_have_value("0,00")
+    p.fill("#refund-free", "5,00")
+    p.click("#settings-save")
+    expect(p.locator("#settings-msg")).to_contain_text("iga tagastus juhi kinnitusega")   # staff budget still 0
+    p.fill("#refund-free-staff", "20000")
+    p.click("#settings-save")
+    expect(p.locator("#settings-msg")).to_contain_text("0,00–10000,00")
+    p.fill("#refund-free-staff", "30,00")
+    p.click("#settings-save")
+    expect(p.locator("#settings-msg")).to_contain_text("kuni 5,00 € tšeki ja 30,00 € töötaja kohta 24 h jooksul")
+    got = httpx.get(f"{srv.base}/api/v1/admin/pos-settings", headers=MANAGER, timeout=5).json()
+    assert (got["refund_free_cents"], got["refund_free_staff_cents_24h"]) == (500, 3000)
+    open_office(p)
+    p.click("#office-tab-settings")
+    expect(p.locator("#refund-free-staff")).to_have_value("30,00")
+
+
 @pytest.fixture
 def till(tmp_path):
     """A real edge node: own SQLite, same demo catalog, AXAR_POS_EDGE_DEVICE_ID."""

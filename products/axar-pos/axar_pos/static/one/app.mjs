@@ -104,9 +104,12 @@ async function api(path, { method = 'GET', body, headers = {}, noLock = false } 
 // offline_limit_exceeded / clock_moved_back (423): the till's offline guard runs
 // AFTER the key lookup, so a same-key retry of a recorded sale would replay it;
 // a 423 therefore proves "nothing recorded with this key".
+// invoice_already_paid (409, #48): the refund looks its key up first; the invoice check comes after.
+// approval_required (403, #48 refund limit): same — the key is looked up first and the limit is
+// checked inside the refund's transaction, which is rolled back.
 const DEFINITIVE_CODES = new Set(['no_open_drawer', 'insufficient_tender', 'insufficient_drawer_cash',
   'over_refund', 'invalid_refund', 'not_found', 'order_changed', 'approval_invalid',
-  'offline_limit_exceeded', 'clock_moved_back', 'sold_out']);
+  'offline_limit_exceeded', 'clock_moved_back', 'sold_out', 'invoice_already_paid', 'approval_required']);
 const isDefinitive = (e) => e instanceof ApiError && (e.status === 422 || (DEFINITIVE_CODES.has(e.code) && [403, 404, 409, 422, 423].includes(e.status)));
 const isUncertain = (e) => !isDefinitive(e);
 
@@ -1790,7 +1793,7 @@ async function renderManager() {
   close.addEventListener('click', closeDrawerDialog);
   actions.append(close, guideSetting());
   const salesBox = el('section'); salesBox.id = 'sales-list';
-  root.append(stats, actions, salesBox);
+  root.append(stats, actions, receiptLookup(), salesBox);
   stats.append(el('p', 'muted-p', 'Laadin aruannet…'));
   // The tenant-wide report needs a manager/owner; the sales list (for
   // refunds) is loaded independently so a cashier can still request refunds.
@@ -1830,40 +1833,85 @@ async function renderManager() {
     if (S.mode !== 'manager') return;
     salesBox.replaceChildren(el('div', 'section-label', 'Tänased müügid'));
     if (!sales.length) { salesBox.append(el('p', 'muted-p', 'Täna pole veel müüke.')); return; }
-    const table = el('table', 'sales-table');
-    const thead = el('thead'); const hr = el('tr');
-    for (const [h, cls] of [['Tšekk', ''], ['Aeg', ''], ['Kassa', ''], ['Makse', ''], ['Summa', 'num'], ['', '']]) hr.append(el('th', cls, h));
-    thead.append(hr);
-    const tbody = el('tbody');
-    for (const sale of [...sales].reverse()) {
-      const tr = el('tr'); tr.dataset.sale = sale.id;
-      const time = new Intl.DateTimeFormat('et-EE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' }).format(new Date(sale.created_at));
-      const reg = S.registers.find((r) => r.id === sale.register_id);
-      const td = el('td'); const acts = el('div', 'sale-actions'); td.append(acts);
-      const again = el('button', 'sale-receipt', 'Tšekk'); again.type = 'button';
-      again.setAttribute('aria-label', `Näita tšekki ${sale.receipt_no}`);
-      again.addEventListener('click', () => openReceiptCopy(sale));
-      acts.append(again);
-      if (sale.payment_method === 'cash' || sale.payment_method === 'card') {
-        // #48: a card sale goes back to the card through the terminal, never as cash from the drawer.
-        const card = sale.payment_method === 'card';
-        const b = el('button', null, card ? 'Tagasta kaardile…' : 'Tagasta…'); b.type = 'button';
-        b.setAttribute('aria-label', `${card ? 'Tagasta kaardile' : 'Tagasta'} tšekk ${sale.receipt_no}`);
-        b.addEventListener('click', () => openRefundDialog(sale.id));
-        acts.append(b);
-      } else {
-        // Said BEFORE a manager types a PIN: mixed / transfer refunds are a later slice.
-        acts.append(el('small', 'muted refund-later', 'Tagastus pole veel võimalik (segamakse/ülekanne)'));
-      }
-      tr.append(el('td', null, `#${sale.receipt_no}`), el('td', null, time), el('td', null, reg ? reg.name : String(sale.register_id)),
-        el('td', null, METHOD_ET[sale.payment_method] || sale.payment_method), el('td', 'num', formatEuro(sale.total_cents)), td);
-      tbody.append(tr);
-    }
-    table.append(thead, tbody);
-    salesBox.append(table);
+    salesBox.append(salesTable(sales));
   } catch (e) {
     salesBox.replaceChildren(el('div', 'pay-state error', `Müüke ei saanud laadida: ${e.message}`));
   }
+}
+
+// #48: a customer may bring a receipt back on a later day. The list below shows today only, so the
+// receipt is found by the number printed on it (tenant-wide "123" or the till's own "K1-000123").
+function receiptLookup() {
+  const box = el('section', 'receipt-lookup'); box.id = 'receipt-lookup';
+  const form = el('form', 'receipt-lookup-form');
+  const label = el('label', null, 'Leia tšekk numbri järgi (ka varasem päev)'); label.htmlFor = 'receipt-find';
+  const input = el('input'); input.id = 'receipt-find'; input.type = 'search'; input.autocomplete = 'off';
+  input.placeholder = 'nt 123 või K1-000123'; input.maxLength = 24; input.enterKeyHint = 'search';
+  const go = el('button', 'secondary-btn', 'Otsi'); go.type = 'submit'; go.id = 'receipt-find-go';
+  const row = el('div', 'receipt-lookup-row'); row.append(input, go);
+  const out = el('div'); out.id = 'receipt-found'; out.setAttribute('role', 'status'); out.setAttribute('aria-live', 'polite');
+  form.append(label, row);
+  box.append(form, out);
+  let seq = 0;
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const q = input.value.trim().replace(/^#/, '');
+    if (!q) { out.replaceChildren(el('p', 'muted-p', 'Sisesta tšeki number.')); input.focus(); return; }
+    const mine = ++seq;
+    go.disabled = true; out.replaceChildren(el('p', 'muted-p', 'Otsin…'));
+    try {
+      const { data: found } = await api(`/api/v1/sales?receipt=${encodeURIComponent(q)}`);
+      if (mine !== seq) return;
+      out.replaceChildren(found.length ? salesTable(found, { withDate: true })
+        : el('p', 'pay-state error', `Tšekki „${q}“ ei leitud. Kontrolli numbrit tšekil.`));
+    } catch (e) {
+      if (mine === seq) out.replaceChildren(el('p', 'pay-state error', `Otsing ebaõnnestus: ${e.message}`));
+    } finally { if (mine === seq) go.disabled = false; }
+  });
+  return box;
+}
+
+function salesTable(sales, { withDate = false } = {}) {
+  const table = el('table', 'sales-table');
+  const thead = el('thead'); const hr = el('tr');
+  for (const [h, cls] of [['Tšekk', ''], [withDate ? 'Kuupäev' : 'Aeg', ''], ['Kassa', ''], ['Makse', ''], ['Summa', 'num'], ['', '']]) hr.append(el('th', cls, h));
+  thead.append(hr);
+  const tbody = el('tbody');
+  const fmt = new Intl.DateTimeFormat('et-EE', withDate
+    ? { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' }
+    : { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' });
+  for (const sale of [...sales].reverse()) {
+    const tr = el('tr'); tr.dataset.sale = sale.id;
+    const time = fmt.format(new Date(sale.created_at));
+    const reg = S.registers.find((r) => r.id === sale.register_id);
+    const td = el('td'); const acts = el('div', 'sale-actions'); td.append(acts);
+    const again = el('button', 'sale-receipt', 'Tšekk'); again.type = 'button';
+    again.setAttribute('aria-label', `Näita tšekki ${sale.receipt_no}`);
+    again.addEventListener('click', () => openReceiptCopy(sale));
+    acts.append(again);
+    if (['cash', 'card', 'mixed', 'transfer'].includes(sale.payment_method)) {
+      // #48: a card sale goes back to the card through the terminal, never as cash from the drawer;
+      // a mixed sale goes back to its card first, the rest in cash; a transfer sale is refunded by
+      // crediting its (unpaid) invoice — no money moves.
+      const card = sale.payment_method === 'card';
+      const transfer = sale.payment_method === 'transfer';
+      const label = card ? 'Tagasta kaardile' : transfer ? 'Krediteeri arve' : 'Tagasta';
+      const b = el('button', null, `${label}…`); b.type = 'button';
+      b.setAttribute('aria-label', `${label} tšekk ${sale.receipt_no}`);
+      b.addEventListener('click', () => openRefundDialog(sale.id));
+      acts.append(b);
+    } else {
+      // Said BEFORE a manager types a PIN: an unknown payment method is never refunded blindly.
+      acts.append(el('small', 'muted refund-later', 'Tagastus pole selle makseviisi puhul võimalik'));
+    }
+    const no = sale.receipt_label && sale.receipt_label !== String(sale.receipt_no)
+      ? `#${sale.receipt_no} (${sale.receipt_label})` : `#${sale.receipt_no}`;
+    tr.append(el('td', null, no), el('td', null, time), el('td', null, reg ? reg.name : String(sale.register_id)),
+      el('td', null, METHOD_ET[sale.payment_method] || sale.payment_method), el('td', 'num', formatEuro(sale.total_cents)), td);
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  return table;
 }
 
 // ----------------------------------------------------------------------- modal
@@ -2811,7 +2859,7 @@ async function openRefundDialog(saleId) {
   let sale;
   try { ({ data: sale } = await api(`/api/v1/sales/${saleId}`)); } catch (e) { announce(e.message); return; }
   S.refund = { saleId, sale, qty: {}, disp: {}, reason: '', key: null, bodySig: null, state: 'input', error: '', result: null,
-    approverId: '', approverPin: '', approvalId: null };
+    approverId: '', approverPin: '', approvalId: null, forceManager: false };
   openModal(renderRefund);
 }
 
@@ -2823,16 +2871,31 @@ const DISPOSITION_OPTIONS = {
 };
 const stockModeOf = (ln) => S.products.find((p) => p.id === ln.product_id)?.stock_mode || 'none';
 
+// #48: what the chosen units are worth (an estimate for the PIN prompt only — the server prices
+// the refund and checks the POS limit itself; a 1-cent rounding difference is caught there).
+function refundPreviewCents(r) {
+  return r.sale.lines.reduce((sum, ln) => sum + Math.round(ln.gross_cents * (r.qty[ln.line_no] || 0) / ln.quantity), 0);
+}
+// A manager's PIN is asked only above the cashier's limit (cash / transfer sales); card refunds always.
+const refundNeedsManager = (r) => AUTH.mode === 'server'
+  && (r.forceManager || refundPreviewCents(r) > (r.sale.refund_free_left_cents || 0));
+
 function renderRefund(c) {
   const r = S.refund;
   c.replaceChildren();
   const title = el('h2', null, `Tagastus · tšekk #${r.sale.receipt_no}`); title.id = 'dialog-title';
   const kind = r.sale.payment_method === 'card'
     ? 'Raha läheb tagasi samale kaardile (simuleeritud terminal); kassast sularaha ei anta.'
-    : 'Simuleeritud sularaha tagastus.';
-  const how = el('p', 'muted', `${kind} ${AUTH.mode === 'server'
-    ? 'Tagastuse kinnitab teine juht oma PIN-iga.'
-    : 'Juhi roll on DEMO (päis), mitte päris autentimine.'}`);
+    : r.sale.payment_method === 'transfer'
+      ? 'Kreeditarve: raha ei liigu, kliendi arve summa väheneb. Juba makstud arvet nii krediteerida ei saa.'
+      : r.sale.payment_method === 'mixed'
+        ? 'Segamakse: raha läheb esmalt samale kaardile (kuni kaardiga makstud summani), ülejäänu antakse sularahas.'
+        : 'Simuleeritud sularaha tagastus.';
+  const free = r.sale.refund_free_left_cents || 0;
+  const how = el('p', 'muted', `${kind} ${AUTH.mode !== 'server'
+    ? 'Juhi roll on DEMO (päis), mitte päris autentimine.'
+    : free > 0 ? `Selle tšeki pealt saad ise tagastada kuni ${formatEuro(free)}; suurema summa kinnitab juht oma PIN-iga.`
+      : 'Tagastuse kinnitab teine juht oma PIN-iga.'}`);
   how.id = 'refund-how';
   c.append(title, how);
   const locked = r.state === 'sending' || r.state === 'unconfirmed';
@@ -2845,8 +2908,8 @@ function renderRefund(c) {
     const minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.disabled = locked || n <= 0; minus.setAttribute('aria-label', `Vähenda tagastust: ${ln.name}`);
     const plus = el('button', 'qty-btn', '+'); plus.type = 'button'; plus.disabled = locked || n >= remaining; plus.setAttribute('aria-label', `Tagasta veel: ${ln.name}`);
     plus.dataset.line = String(ln.line_no);
-    minus.addEventListener('click', () => { r.qty[ln.line_no] = n - 1; renderRefund(c); });
-    plus.addEventListener('click', () => { r.qty[ln.line_no] = n + 1; renderRefund(c); });
+    minus.addEventListener('click', () => { r.qty[ln.line_no] = n - 1; r.approvalId = null; renderRefund(c); });
+    plus.addEventListener('click', () => { r.qty[ln.line_no] = n + 1; r.approvalId = null; renderRefund(c); });
     ctr.append(minus, el('span', 'qty-count', String(n)), plus);
     row.append(info, ctr);
     c.append(row);
@@ -2869,7 +2932,7 @@ function renderRefund(c) {
   reason.addEventListener('input', () => { r.reason = reason.value; ok.disabled = !valid(); });
   fr.append(label, reason);
   c.append(fr);
-  if (AUTH.mode === 'server' && !locked) c.append(approvalFields(r, () => { ok.disabled = !valid(); }));
+  if (refundNeedsManager(r) && !locked) c.append(approvalFields(r, () => { ok.disabled = !valid(); }));
   if (r.state === 'sending') c.append(stateBox('busy', 'Saadan tagastust serverisse…'));
   if (r.state === 'unconfirmed') c.append(stateBox('unconfirmed', `Tagastuse olek on teadmata (${r.error}). Ära maksa raha uuesti välja – vajuta „Proovi uuesti“.`));
   if (r.state === 'error') c.append(stateBox('error', `Tagastust ei salvestatud: ${r.error}`));
@@ -2878,7 +2941,7 @@ function renderRefund(c) {
     || Boolean(r.disp[ln.line_no]));
   const valid = () => r.state === 'unconfirmed' || (Object.values(r.qty).some((q) => q > 0) && r.reason.trim().length >= 3
     && chosen()
-    && (AUTH.mode !== 'server' || Boolean(r.approvalId) || approverReady(r)));
+    && (!refundNeedsManager(r) || Boolean(r.approvalId) || approverReady(r)));
   ok.disabled = r.state === 'sending' || !valid();
   ok.addEventListener('click', submitRefund);
   c.append(ok);
@@ -2901,7 +2964,8 @@ async function submitRefund() {
   r.state = 'sending'; r.error = '';
   renderRefund($('modal-content'));
   let headers = DEMO_MANAGER;
-  if (AUTH.mode === 'server') {
+  if (AUTH.mode === 'server' && !refundNeedsManager(r)) headers = {};   // within the cashier's limit
+  else if (AUTH.mode === 'server') {
     // Step-up: a DIFFERENT manager approves exactly this refund with their PIN.
     if (!r.approvalId) {
       try {
@@ -2927,7 +2991,18 @@ async function submitRefund() {
     await showRefundResult(out.data);
     return;
   } else if (isUncertain(out.err)) { r.state = 'unconfirmed'; r.error = out.err.message; } // journal stays
-  else { r.state = 'error'; r.error = out.err.message; r.key = null; r.bodySig = null; r.approvalId = null; }
+  else {
+    r.state = 'error'; r.key = null; r.bodySig = null; r.approvalId = null;
+    let code = out.err instanceof ApiError ? out.err.code : '';
+    // Over the limit, or the limit was lowered/removed meanwhile (sent without a PIN → the server
+    // asks for an approval): ask for the manager's PIN now, in the same dialog.
+    if (code === 'approval_invalid' && !headers['X-Approval-Id']) code = 'approval_required';
+    if (code === 'approval_required') r.forceManager = true;
+    r.error = code === 'invoice_already_paid'
+      ? 'Arve on juba (osaliselt) tasutud – makstud osa krediteerida ei saa. Raha tagasimakse kliendi pangakontole on hilisem samm.'
+      : code === 'approval_required' ? 'summa ületab kassapidaja piiri – juht kinnitab tagastuse oma PIN-iga (väljad allpool).'
+        : out.err.message;
+  }
   renderRefund($('modal-content'));
 }
 
@@ -2935,7 +3010,11 @@ async function showRefundResult(data) {
   const c = $('modal-content'); c.replaceChildren();
   const title = el('h2', null, 'Tagastus kinnitatud'); title.id = 'dialog-title';
   const amount = el('div', 'amount', data.payment_method === 'card'
-    ? `Kaardile tagasi ${formatEuro(data.total_cents)}` : `Välja ${formatEuro(data.cash_paid_cents)}`); amount.id = 'refund-paid';
+    ? `Kaardile tagasi ${formatEuro(data.card_refund_cents)}`
+    : data.payment_method === 'transfer' ? `Arvelt maha ${formatEuro(data.total_cents)}`
+    : data.payment_method === 'mixed'
+      ? `Kaardile tagasi ${formatEuro(data.card_refund_cents)} · Välja ${formatEuro(data.cash_paid_cents)}`
+      : `Välja ${formatEuro(data.cash_paid_cents)}`); amount.id = 'refund-paid';
   const receipt = el('pre', 'receipt', 'Laadin tagastuse tšekki…'); receipt.id = 'refund-receipt';
   const done = el('button', 'primary-btn', 'Valmis'); done.type = 'button';
   done.addEventListener('click', () => { S.refund = null; closeModal(); if (S.mode === 'manager') renderManager(); });
