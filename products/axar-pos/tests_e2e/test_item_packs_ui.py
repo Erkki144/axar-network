@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import time
 
+import httpx
 from playwright.sync_api import expect
 
+from conftest import HEADERS
 from test_inventory_ui import open_inventory, page  # noqa: F401  (fixture)
 
 
@@ -27,6 +29,19 @@ def save_and_post(p, no):
     expect(p.locator(f"tr[data-doc='{no}']")).to_contain_text("Mustand")
     p.locator(f"tr[data-doc='{no}'] .inv-post").click()
     expect(p.locator(f"tr[data-doc='{no}']")).to_contain_text("Kinnitatud")
+
+
+def other_delivery(srv):
+    """Another office user posts a delivery of 1 kg potatoes through the API (a live stock event)."""
+    h = {**HEADERS, "X-Role": "manager"}
+    item = next(x for x in httpx.get(f"{srv.base}/api/v1/inventory/items", headers=h).json() if x["name"] == "Kartul")
+    sup = next(x for x in httpx.get(f"{srv.base}/api/v1/inventory/suppliers", headers=h).json() if x["name"] == "Talu OÜ")
+    wh = next(w for w in httpx.get(f"{srv.base}/api/v1/inventory/warehouses", headers=h).json() if w["is_default"])
+    d = httpx.post(f"{srv.base}/api/v1/inventory/documents", headers=h, json={
+        "supplier_id": sup["id"], "doc_type": "invoice", "doc_no": "API-1", "doc_date": "2026-03-10",
+        "warehouse_id": wh["id"], "freight_cents": 0,
+        "lines": [{"item_id": item["id"], "qty_micro": 1_000_000, "net_cents": 80, "vat_rate_bp": 2400}]}).json()
+    assert httpx.post(f"{srv.base}/api/v1/inventory/documents/{d['id']}/post", headers=h).status_code == 200
 
 
 def test_buy_in_packs_scan_and_retire(page):
@@ -78,6 +93,14 @@ def test_buy_in_packs_scan_and_retire(page):
     p.fill("#pack-name", "Teine võrk")
     p.fill("#pack-size", "10")
     p.fill("#pack-barcode", "4740000000031")
+    # meanwhile someone else books stock: the card redraws live, the half-typed form must survive
+    # (CI found the form and its message wiped by a late live redraw)
+    moves = p.locator("table.inv-card tbody tr")
+    before = moves.count()
+    other_delivery(p.srv)
+    expect(moves).to_have_count(before + 1, timeout=10_000)
+    expect(p.locator("#pack-name")).to_have_value("Teine võrk")
+    expect(p.locator("#inv-packs")).to_have_attribute("open", "")
     p.click("#pack-add")
     expect(p.locator("#inv-packs .dialog-error")).to_contain_text("juba teisel pakendil")
 
@@ -107,8 +130,8 @@ def test_buy_in_packs_scan_and_retire(page):
     line.locator(".inv-net").fill("30,00")
     save_and_post(p, "A-2002")
     p.locator('[data-tab="stock"]').click()
-    expect(p.locator("tr[data-item^='KARTUL']")).to_contain_text("130 kg")
-    expect(p.locator("tr[data-item^='KARTUL']")).to_contain_text("230,00 €")
+    expect(p.locator("tr[data-item^='KARTUL']")).to_contain_text("131 kg")
+    expect(p.locator("tr[data-item^='KARTUL']")).to_contain_text("230,80 €")
 
     # 4) retire the bag: it is no longer offered on a line, the net still is
     p.locator("tr[data-item^='KARTUL'] button").click()

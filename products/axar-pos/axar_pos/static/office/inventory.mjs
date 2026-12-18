@@ -409,12 +409,16 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   async function renderCard(body) {
     const gen = ++stockGen;
     const r = st.card;
-    const { data: moves } = await api(`/api/v1/inventory/items/${r.item_id}/card`);
+    // A live redraw (a sale at the till) must not wipe the pack form someone is typing in: the panel
+    // of the same item is kept as it is (typed text, open state, messages); it is built only for a new item.
+    const kept = body.querySelector('#inv-packs');
+    const reuse = kept && kept.dataset.item === String(r.item_id);
+    const [{ data: moves }, packs] = await Promise.all([api(`/api/v1/inventory/items/${r.item_id}/card`),
+      reuse ? kept : packsPanel(r)]);
     if (gen !== stockGen) return;
     body.replaceChildren();
     const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.addEventListener('click', () => { st.card = null; renderStock(body); });
-    body.append(back, el('div', 'section-label', `Laokaart: ${r.name}`), await packsPanel(r));
-    if (gen !== stockGen) return;
+    body.append(back, el('div', 'section-label', `Laokaart: ${r.name}`), packs);
     const table = el('table', 'sales-table inv-card'); const th = el('thead'); const hr = el('tr');
     for (const h of ['Kuupäev', 'Liik', 'Ladu', 'Kogus', 'Väärtus', 'Omahinda (kulu)']) hr.append(el('th', null, h));
     th.append(hr); const tb = el('tbody');
@@ -432,7 +436,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   // a pack never changes once made (old invoice lines stay true), so only the name and "in use".
   async function packsPanel(r) {
     const { data: all } = await api(`/api/v1/inventory/items/${r.item_id}/packs?include_inactive=true`);
-    const box = el('details', 'inv-packs'); box.id = 'inv-packs';
+    const box = el('details', 'inv-packs'); box.id = 'inv-packs'; box.dataset.item = String(r.item_id);
     const live = all.filter((x) => x.active);
     box.append(el('summary', null, `Pakendid ja koodid (${live.length})`));
     const supName = (id) => st.suppliers.find((x) => x.id === id)?.name || '';
