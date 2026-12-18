@@ -69,7 +69,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20   # ~8 min usually (18.12); S1 run reached 85 % at the old 10-min cap with no failures (L10)
     defaults:
       run:
         working-directory: products/axar-pos
