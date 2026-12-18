@@ -19,6 +19,12 @@ Review fixes after AION 18.12 (#60 comment 7824923054): an expired lease is dead
 takeover; claims and the stop switch are serialized on the control row (no same-branch race, no
 claim slipping past a committed stop); spend amounts are positive and spent can never go negative.
 
+Second review (AION 18.12, #60 comment 7826206278): the intent takes the branch from the job row,
+never from the worker's claim object; a protected branch is never a job branch; the same op id
+with another payload is refused, not silently kept; the publisher re-checks stop, fence and
+branch when it DISPATCHES (not only when the intent was written) and holds a short publisher
+lease so two publishers never push one op at the same time.
+
 Agents (Claude Code, Codex, OpenHands, Aider ...) are interchangeable workers on top of this.
 """
 from __future__ import annotations
@@ -47,7 +53,9 @@ CREATE TABLE IF NOT EXISTS engine_publications (
     branch text NOT NULL,
     expected_sha text NOT NULL,             -- remote head the push is based on (CAS)
     new_sha text NOT NULL,
-    state text NOT NULL DEFAULT 'intent' CHECK (state IN ('intent', 'published', 'conflict'))
+    state text NOT NULL DEFAULT 'intent' CHECK (state IN ('intent', 'published', 'conflict', 'stale')),
+    publisher text,                         -- the one publisher dispatching it now (lease)
+    publish_until timestamptz
 );
 INSERT INTO engine_control (id) VALUES (1) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS engine_jobs (
@@ -82,6 +90,18 @@ class Conflict(Exception):
     pass
 
 
+class Rejected(Exception):
+    """A request the control plane refuses on principle (wrong branch, changed payload)."""
+
+
+PROTECTED_BRANCHES = frozenset({"main", "master", "production"})
+
+
+def branch_allowed(branch: str) -> bool:
+    """Agents publish only to their own work branches; the owner-approved workflow owns the rest."""
+    return bool(branch) and branch not in PROTECTED_BRANCHES and not branch.startswith(("release/", "refs/"))
+
+
 @dataclass
 class Claim:
     job_id: int
@@ -96,6 +116,8 @@ def setup(conn: psycopg.Connection) -> None:
 
 
 def enqueue(conn, task_key: str, branch: str) -> int:
+    if not branch_allowed(branch):
+        raise Rejected(f"branch {branch!r} is protected: agents never get a job on it")
     with conn.transaction():
         row = conn.execute(
             "INSERT INTO engine_jobs (task_key, branch) VALUES (%s, %s) ON CONFLICT (task_key) DO NOTHING RETURNING id",
@@ -175,19 +197,58 @@ def set_stop(conn, stopped: bool) -> None:
 
 def intend_publish(conn, c: Claim, expected_sha: str, new_sha: str) -> str:
     """Worker side: durable intent, only while the lease is live and the engine is not stopped.
-    Returns the op id the publisher pushes under. The worker never holds a write token."""
+    Returns the op id the publisher pushes under. The worker never holds a write token.
+    The branch comes from the job row; a claim object naming another branch is refused."""
     op = f"{c.job_id}:{c.fence}:{new_sha}"
     with conn.transaction():
         if conn.execute("SELECT stopped FROM engine_control WHERE id=1 FOR SHARE").fetchone()[0]:
             raise Stopped("stop switch is on: nothing new is published")
-        ok = conn.execute("SELECT 1 FROM engine_jobs WHERE id=%s AND fence=%s AND state='running' "
-                          "AND lease_until > clock_timestamp() FOR SHARE", (c.job_id, c.fence)).fetchone()
-        if not ok:
+        row = conn.execute("SELECT branch FROM engine_jobs WHERE id=%s AND fence=%s AND state='running' "
+                           "AND lease_until > clock_timestamp() FOR SHARE", (c.job_id, c.fence)).fetchone()
+        if not row:
             raise LostLease(f"job {c.job_id}: fence {c.fence} is stale")
+        branch = row[0]
+        if c.branch != branch or not branch_allowed(branch):
+            raise Rejected(f"job {c.job_id} owns branch {branch!r}, the claim names {c.branch!r}")
         conn.execute("INSERT INTO engine_publications (op_id, job_id, fence, branch, expected_sha, new_sha) "
                      "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (op_id) DO NOTHING",
-                     (op, c.job_id, c.fence, c.branch, expected_sha, new_sha))
+                     (op, c.job_id, c.fence, branch, expected_sha, new_sha))
+        have = conn.execute("SELECT job_id, fence, branch, expected_sha, new_sha FROM engine_publications "
+                            "WHERE op_id=%s", (op,)).fetchone()
+        if tuple(have) != (c.job_id, c.fence, branch, expected_sha, new_sha):
+            raise Rejected(f"op {op} is already recorded with expected head {have[3]}, not {expected_sha}")
     return op
+
+
+def dispatch(conn, op_id: str, publisher: str, lease: timedelta) -> tuple[str, str, str] | None:
+    """Publisher side, right before the push: re-check everything NOW, not as it was at intent time.
+    Returns (branch, expected_sha, new_sha) to push with compare-and-swap, or None when there is
+    nothing to push by this publisher (already final, or another publisher holds it). An intent
+    whose job was taken over (fence moved) becomes 'stale' and is never pushed; reconcile can still
+    find out whether an earlier push of it landed. Stop raises Stopped."""
+    with conn.transaction():
+        if conn.execute("SELECT stopped FROM engine_control WHERE id=1 FOR SHARE").fetchone()[0]:
+            raise Stopped("stop switch is on: nothing is pushed")
+        row = conn.execute("SELECT job_id, fence, branch, expected_sha, new_sha, state, publisher, "
+                           "publish_until > clock_timestamp() FROM engine_publications WHERE op_id=%s FOR UPDATE",
+                           (op_id,)).fetchone()
+        if row is None:
+            raise KeyError(op_id)
+        job_id, fence, branch, expected, new, state, holder, held = row
+        if state != "intent":
+            return None
+        if holder is not None and held and holder != publisher:
+            return None                    # another publisher is pushing it right now
+        current = conn.execute(
+            "SELECT 1 FROM engine_jobs WHERE id=%s AND fence=%s AND branch=%s AND "
+            "(state='done' OR (state='running' AND lease_until > clock_timestamp()))",
+            (job_id, fence, branch)).fetchone()
+        if not current or not branch_allowed(branch):
+            conn.execute("UPDATE engine_publications SET state='stale', publisher=NULL WHERE op_id=%s", (op_id,))
+            return None
+        conn.execute("UPDATE engine_publications SET publisher=%s, publish_until=clock_timestamp()+%s "
+                     "WHERE op_id=%s", (publisher, lease, op_id))
+        return branch, expected, new
 
 
 def reconcile(conn, op_id: str, remote_sha: str) -> str:
@@ -201,8 +262,10 @@ def reconcile(conn, op_id: str, remote_sha: str) -> str:
         if row is None:
             raise KeyError(op_id)
         expected, new, state = row
-        if state != "intent":
+        if state not in ("intent", "stale"):
             return state
+        if state == "stale" and remote_sha != new:
+            return state                   # never pushed again; only a landed earlier push counts
         nxt = "published" if remote_sha == new else "intent" if remote_sha == expected else "conflict"
         conn.execute("UPDATE engine_publications SET state=%s WHERE op_id=%s", (nxt, op_id))
         return nxt

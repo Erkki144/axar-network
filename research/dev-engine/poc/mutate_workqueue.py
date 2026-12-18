@@ -25,6 +25,14 @@ M = {
     "Q14 publish needs live lease": ("AND lease_until > clock_timestamp() FOR SHARE", "FOR SHARE"),
     "Q15 publish stop gate": ("raise Stopped(\"stop switch is on: nothing new is published\")", "pass"),
     "Q16 reconcile conflict": ("if remote_sha == expected else \"conflict\"", "if remote_sha == expected else \"published\""),
+    # AION second review 18.12
+    "Q17 intent trusts the claim's branch": ("if c.branch != branch or not branch_allowed(branch):", "if False:"),
+    "Q18 protected branch enqueue": ("    if not branch_allowed(branch):\n        raise Rejected(f\"branch", "    if False:\n        raise Rejected(f\"branch"),
+    "Q19 changed payload ignored": ("        if tuple(have) != (c.job_id", "        if False and tuple(have) != (c.job_id"),
+    "Q20 dispatch skips fence check": ("        if not current or not branch_allowed(branch):", "        if False:"),
+    "Q21 dispatch skips stop": ("raise Stopped(\"stop switch is on: nothing is pushed\")", "pass"),
+    "Q22 no publisher lease": ("        if holder is not None and held and holder != publisher:", "        if False:"),
+    "Q23 stale pushed again": ("        if state == \"stale\" and remote_sha != new:", "        if False:"),
 }
 res = {}
 try:

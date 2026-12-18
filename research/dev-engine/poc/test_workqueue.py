@@ -244,3 +244,110 @@ def test_publication_intent_is_refused_after_the_lease_expired(db):
     with pytest.raises(wq.LostLease):
         wq.intend_publish(c, cl, "aaa", "bbb")
     assert c.execute("SELECT count(*) FROM engine_publications").fetchone()[0] == 0
+
+
+# ---- AION second review 18.12 (#60 7826206278) ----
+
+def _pubs(c):
+    return c.execute("SELECT count(*) FROM engine_publications").fetchone()[0]
+
+
+def test_intent_takes_the_branch_from_the_job_not_from_the_claim(db):
+    c = db()
+    wq.enqueue(c, "t", "claude/a")
+    cl = wq.claim(c, "w", LEASE)
+    for forged in ("claude/b", "main"):
+        with pytest.raises(wq.Rejected):
+            wq.intend_publish(c, wq.Claim(cl.job_id, cl.task_key, forged, cl.fence), "aaa", "bbb")
+    assert _pubs(c) == 0
+    wq.intend_publish(c, cl, "aaa", "bbb")
+    assert c.execute("SELECT branch FROM engine_publications").fetchone()[0] == "claude/a"
+
+
+def test_protected_branches_never_get_a_job(db):
+    c = db()
+    for b in ("main", "master", "production", "release/1.0", ""):
+        with pytest.raises(wq.Rejected):
+            wq.enqueue(c, f"t-{b}", b)
+    assert c.execute("SELECT count(*) FROM engine_jobs").fetchone()[0] == 0
+
+
+def test_same_op_with_another_expected_head_is_refused_not_ignored(db):
+    c = db()
+    wq.enqueue(c, "t", "claude/op")
+    cl = wq.claim(c, "w", LEASE)
+    op = wq.intend_publish(c, cl, "aaa", "bbb")
+    with pytest.raises(wq.Rejected):
+        wq.intend_publish(c, cl, "xxx", "bbb")
+    assert c.execute("SELECT expected_sha FROM engine_publications WHERE op_id=%s", (op,)).fetchone()[0] == "aaa"
+
+
+def test_dispatch_rechecks_fence_after_a_takeover(db):
+    """Intent written, then the lease expires and another worker takes the job over before the
+    publisher runs: the old intent is never pushed (stale); a push of it that already landed is
+    still recognised by reconcile."""
+    c = db()
+    wq.enqueue(c, "t", "claude/take")
+    old = wq.claim(c, "w1", timedelta(milliseconds=150))
+    op = wq.intend_publish(c, old, "aaa", "bbb")
+    time.sleep(0.3)
+    new = wq.claim(c, "w2", LEASE)
+    assert new.fence == old.fence + 1
+    assert wq.dispatch(c, op, "p1", LEASE) is None
+    assert wq.reconcile(c, op, "aaa") == "stale"            # not pushed again
+    assert wq.reconcile(c, op, "bbb") == "published"        # an earlier push had landed
+
+
+def test_dispatch_refuses_after_stop(db):
+    c = db()
+    wq.enqueue(c, "t", "claude/stop")
+    cl = wq.claim(c, "w", LEASE)
+    op = wq.intend_publish(c, cl, "aaa", "bbb")
+    wq.set_stop(c, True)
+    with pytest.raises(wq.Stopped):
+        wq.dispatch(c, op, "p1", LEASE)
+    wq.set_stop(c, False)
+    assert wq.dispatch(c, op, "p1", LEASE) == ("claude/stop", "aaa", "bbb")
+
+
+def test_done_job_with_the_same_fence_can_still_be_published(db):
+    c = db()
+    wq.enqueue(c, "t", "claude/done")
+    cl = wq.claim(c, "w", LEASE)
+    op = wq.intend_publish(c, cl, "aaa", "bbb")
+    wq.complete(c, cl, "ok")
+    assert wq.dispatch(c, op, "p1", LEASE) == ("claude/done", "aaa", "bbb")
+
+
+def test_two_concurrent_publishers_never_dispatch_one_op_together(db):
+    c = db()
+    wq.enqueue(c, "t", "claude/two")
+    cl = wq.claim(c, "w", LEASE)
+    op = wq.intend_publish(c, cl, "aaa", "bbb")
+    got, barrier = {}, threading.Barrier(8)
+
+    def run(i):
+        conn = db()
+        barrier.wait()
+        got[i] = wq.dispatch(conn, op, f"p{i}", LEASE)
+
+    ts = [threading.Thread(target=run, args=(i,)) for i in range(8)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert sum(v is not None for v in got.values()) == 1
+    winner = next(i for i, v in got.items() if v is not None)
+    assert wq.dispatch(c, op, f"p{winner}", LEASE) is not None          # the holder may retry
+    assert wq.dispatch(c, op, "someone-else", LEASE) is None
+
+
+def test_publisher_lease_expires_so_a_crashed_publisher_does_not_block_forever(db):
+    c = db()
+    wq.enqueue(c, "t", "claude/crash")
+    cl = wq.claim(c, "w", LEASE)
+    op = wq.intend_publish(c, cl, "aaa", "bbb")
+    assert wq.dispatch(c, op, "p1", timedelta(milliseconds=150)) is not None
+    assert wq.dispatch(c, op, "p2", LEASE) is None
+    time.sleep(0.3)
+    assert wq.dispatch(c, op, "p2", LEASE) == ("claude/crash", "aaa", "bbb")
