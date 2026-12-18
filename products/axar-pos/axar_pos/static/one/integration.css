@@ -78,6 +78,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .inv-line{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px;border:1px solid #e3ebe7;border-radius:12px;background:#fff}
 .inv-line .inv-item{flex:2 1 180px}.inv-line .inv-qty,.inv-line .inv-net{flex:1 1 110px;min-width:0}
 .inv-line [hidden]{display:none}
+.inv-line .inv-unit{flex:1 1 140px;min-width:0}.inv-line .inv-new-pack{flex:2 1 160px;min-width:0}.inv-line .inv-new-pack-size{flex:1 1 120px;min-width:0}
+.inv-line .inv-qty-hint{flex:0 0 auto;font-weight:600;color:#0f5132}.inv-line .inv-qty-hint:empty{display:none}
 .inv-nonrec{display:flex;gap:6px;align-items:center;font-size:12px;color:#5f7772}
 .inv-lines{display:flex;flex-direction:column;gap:8px}
 .inv-form .primary-btn,.inv-form .secondary-btn,.inv-editor .primary-btn,.inv-editor .secondary-btn{width:auto;align-self:flex-start;padding:0 20px}
@@ -420,3 +422,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .receipt-lookup-row input{flex:1;min-width:0;min-height:48px;border-radius:12px;border:1px solid #b8d7ca;padding:0 14px;font-size:16px;background:#fff;color:#14332c}
 .receipt-lookup-row .secondary-btn{width:auto;margin:0;min-height:48px;padding:0 20px}
 #receipt-found .sales-table{margin-top:6px}
+.inv-packs{margin:8px 0 12px;padding:8px 12px;border:1px solid #e3ebe7;border-radius:12px;background:#fff}
+.inv-packs summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
+.inv-pack-list{list-style:none;padding:0;margin:8px 0;display:flex;flex-direction:column;gap:6px}
+.inv-pack-list li{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.inv-pack-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;align-items:end}
