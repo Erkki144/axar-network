@@ -177,3 +177,21 @@ def test_plan_warehouse_must_match_the_sale(a, inv):
         run_worker(inv)
         inv["settings"].clock.at += events.BACKOFF_MAX
     assert taken(inv, sale_id) == [] and potato(inv) == 10 * KG
+
+
+def test_open_bill_takes_the_recipe_valid_when_the_bill_is_paid(a, inv):
+    """Boundary pinned on purpose (AION 18.12: order vs kitchen vs payment). The bill is opened
+    with a 250 g recipe, the recipe becomes 400 g, then the bill is paid: the plan is made at
+    PAYMENT (the sale), so 400 g is taken. Whether stock should instead follow the moment the
+    order went to the kitchen is an open owner decision (#69); this test makes any change to the
+    boundary visible instead of silent."""
+    deliver(inv)
+    recipe(inv, G250)
+    a.open_drawer()
+    o = open_bill(a, [("SUPP", 1)])
+    recipe(inv, G400)
+    total = bill(a, o["id"])["total_cents"]
+    sale_id = pay(a, o["id"], "card", total, total, simulate="approved").json()["bill"]["sale_id"]
+    assert plan_of(inv, sale_id) == (True, [(101, inv["potato"], G400, 2)])
+    run_worker(inv)
+    assert taken(inv, sale_id) == [(101, -G400)]
