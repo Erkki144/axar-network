@@ -1,0 +1,434 @@
+"""#60 S1 (gap G1): stock write-off and stocktake (inventuur). SQLite and PostgreSQL (AXAR_TEST_PG).
+
+Numbers are computed here from the inputs: 10 kg potatoes delivered at € 50.00 net (€ 5.00 / kg,
+500 cents per kg) and 24 bottles at € 24.00 (100 cents each). "SUPP" takes 0.2 kg potatoes per
+portion (recipe); "COLA" takes one bottle (stocked item); "KOHV" takes nothing from stock.
+
+A write-off leaves at average cost and is an expense (not COGS). A count compares what was counted
+with the book quantity at the count moment ``as_of`` and books the difference on the CURRENT
+balance, so a sale after ``as_of`` is not lost; a sale before ``as_of`` whose stock effect is not
+booked yet blocks posting (409 pending_stock_events) until the worker has caught up.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import func, select
+
+from axar_pos import worker
+from axar_pos.models import AuthEvent, Product, StockMovement
+from test_inventory import KG, deliver, recipe
+
+POT_NET, BOTTLE_NET = 5_000, 100
+
+
+@pytest.fixture
+def st(a, app, settings, clock):
+    m = a.as_role("manager")
+    with app.state.session_factory() as s:
+        s.add_all([Product(tenant_id="t-a", sku="COLA", name="Cola 0,5 l", price_cents=250),
+                   Product(tenant_id="t-a", sku="SUPP", name="Kartulisupp", price_cents=1240)])
+        s.commit()
+    loc = next(r for r in a.get("/api/v1/registers").json() if r["code"] == "R1")["location"]["id"]
+    wh = m.post("/api/v1/inventory/warehouses", {"location_id": loc, "code": "W1", "name": "Ladu", "is_default": True})
+    pot = m.post("/api/v1/inventory/items", {"sku": "POTATO", "name": "Kartul", "kind": "ingredient", "uom": "kg"})
+    bot = m.post("/api/v1/inventory/items", {"sku": "BOTTLE", "name": "Cola pudel", "kind": "resale", "uom": "pcs"})
+    sup = m.post("/api/v1/inventory/suppliers", {"code": "FARM", "name": "Talu OÜ"})
+    inv = {"m": m, "wh": wh.json()["id"], "potato": pot.json()["id"], "sup": sup.json()["id"],
+           "supp": a.product_id("SUPP"), "settings": settings, "app": app}
+    deliver(inv, extra_lines=[{"item_id": bot.json()["id"], "qty_micro": 24 * KG, "net_cents": 24 * BOTTLE_NET,
+                               "vat_rate_bp": 2400}])
+    recipe(inv, per_portion=200_000)
+    assert m.post("/api/v1/inventory/sell-item", {"product_id": a.product_id("COLA"),
+                                                  "item_id": bot.json()["id"]}).status_code == 200
+    return {**inv, "a": a, "clock": clock, "bottle": bot.json()["id"], "cola": a.product_id("COLA"),
+            "kohv": a.product_id("KOHV")}
+
+
+def run(st):
+    worker.run_once(st["app"].state.request_factory, st["settings"], "t")
+
+
+def stock(st, item):
+    return next(((x["qty_micro"], x["value_cents"]) for x in st["m"].get("/api/v1/inventory/stock").json()
+                 if x["item_id"] == item and x["warehouse_id"] == st["wh"]), (0, 0))
+
+
+def cogs(st):
+    return st["m"].get("/api/v1/inventory/margin?business_date=2026-03-10").json()["cogs_cents"]
+
+
+def write_off(st, lines, reason="spoiled", note=None, key=None, who=None):
+    return (who or st["m"]).post("/api/v1/inventory/write-offs",
+                                 {"warehouse_id": st["wh"], "reason": reason, "note": note, "lines": lines},
+                                 {"Idempotency-Key": key or str(uuid.uuid4())})
+
+
+def new_count(st, as_of=None, who=None):
+    body = {"warehouse_id": st["wh"], "note": "kuu lõpp"}
+    if as_of is not None:
+        body["as_of"] = as_of.isoformat()
+    return (who or st["m"]).post("/api/v1/inventory/counts", body)
+
+
+def enter(st, cid, lines):
+    return st["m"].put(f"/api/v1/inventory/counts/{cid}/lines",
+                       {"lines": [{"item_id": i, "counted_qty_micro": q, "confirm_zero": z} for i, q, z in lines]})
+
+
+def post(st, cid, who=None):
+    return (who or st["m"]).post(f"/api/v1/inventory/counts/{cid}/post")
+
+
+def moves(st, kind):
+    with st["app"].state.session_factory() as s:
+        return s.scalar(select(func.count()).select_from(StockMovement).where(StockMovement.kind == kind))
+
+
+def audits(st, kind):
+    with st["app"].state.session_factory() as s:
+        return [json.loads(e.detail) for e in s.scalars(select(AuthEvent).where(AuthEvent.event == kind))]
+
+
+def recon_ok(st, r10_status="ok"):
+    inv = st["m"].get("/api/v1/inventory/reconciliation").json()
+    assert inv["ok"], inv
+    rep = st["m"].get("/api/v1/admin/reconciliation").json()
+    r10 = next(c for c in rep["checks"] if c["check"].startswith("R10"))
+    assert r10["status"] == r10_status, r10     # negative stock is allowed but listed as a warning
+    return inv
+
+
+def sell(st, lines):
+    st["a"].open_drawer(10_000) if st["a"].drawer() is None else None
+    r = st["a"].sell(lines, 20_000)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+# ------------------------------------------------------------------ write-off
+
+
+def test_write_off_validates_reason_note_lines_and_key(st):
+    pot = st["potato"]
+    assert write_off(st, [{"item_id": pot, "qty_micro": KG}], reason="stolen").status_code == 422
+    r = write_off(st, [{"item_id": pot, "qty_micro": KG}], reason="other")
+    assert r.status_code == 422 and "note" in r.text
+    assert write_off(st, [{"item_id": pot, "qty_micro": KG}], reason="other", note="   ").status_code == 422
+    assert write_off(st, [{"item_id": pot, "qty_micro": KG, "product_id": st["supp"]}]).status_code == 422
+    assert write_off(st, [{"item_id": pot}]).status_code == 422
+    assert write_off(st, [{"product_id": st["supp"]}]).status_code == 422
+    assert write_off(st, [{"item_id": pot, "qty_micro": 0}]).status_code == 422
+    assert write_off(st, []).status_code == 422
+    assert write_off(st, [{"item_id": 99_999, "qty_micro": KG}]).status_code == 404
+    assert write_off(st, [{"product_id": 99_999, "quantity": 1}]).status_code == 404
+    assert write_off(st, [{"product_id": st["kohv"], "quantity": 1}]).status_code == 422   # no stock behind it
+    no_key = st["m"].post("/api/v1/inventory/write-offs", {"warehouse_id": st["wh"], "reason": "spoiled",
+                                                           "lines": [{"item_id": pot, "qty_micro": KG}]})
+    assert no_key.status_code == 422
+    assert stock(st, pot) == (10 * KG, POT_NET) and moves(st, "write_off") == 0
+    ok = write_off(st, [{"item_id": pot, "qty_micro": KG}], reason="other", note="  rotid  ")
+    assert ok.status_code == 201, ok.text
+    assert (ok.json()["reason"], ok.json()["note"]) == ("other", "rotid")
+
+
+def test_write_off_leaves_at_average_cost_as_an_expense_not_cogs(st):
+    r = write_off(st, [{"item_id": st["potato"], "qty_micro": 2 * KG}])
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert out["value_cents"] == 2 * POT_NET // 10 == 1_000
+    assert [(x["item_id"], x["qty_micro"], x["value_cents"]) for x in out["lines"]] == [(st["potato"], 2 * KG, 1_000)]
+    assert stock(st, st["potato"]) == (8 * KG, 4_000)
+    assert cogs(st) == 0                                            # an expense, not cost of goods sold
+    assert moves(st, "write_off") == 1
+    assert audits(st, "stock.written_off") == [{"write_off": out["id"], "warehouse": st["wh"], "reason": "spoiled",
+                                                "lines": 1, "value_cents": 1_000}]
+    assert [w["id"] for w in st["m"].get("/api/v1/inventory/write-offs").json()] == [out["id"]]
+    recon_ok(st)
+
+
+def test_write_off_of_a_menu_offer_takes_its_recipe_or_its_item(st):
+    r = write_off(st, [{"product_id": st["supp"], "quantity": 3}, {"product_id": st["cola"], "quantity": 2}],
+                  reason="damaged")
+    assert r.status_code == 201, r.text
+    lines = [(x["item_id"], x["qty_micro"], x["value_cents"]) for x in r.json()["lines"]]
+    assert lines == [(st["potato"], 600_000, 300), (st["bottle"], 2 * KG, 2 * BOTTLE_NET)]
+    assert r.json()["value_cents"] == 500
+    assert stock(st, st["potato"]) == (9_400_000, 4_700) and stock(st, st["bottle"]) == (22 * KG, 2_200)
+    recon_ok(st)
+
+
+def test_write_off_replay_books_once_and_another_body_is_refused(st):
+    body = [{"item_id": st["potato"], "qty_micro": KG}]
+    first = write_off(st, body, key="wo-key-0001")
+    again = write_off(st, body, key="wo-key-0001")
+    assert (first.status_code, again.status_code) == (201, 200)
+    assert again.json() == first.json()
+    other = write_off(st, [{"item_id": st["potato"], "qty_micro": 2 * KG}], key="wo-key-0001")
+    assert other.status_code == 409, other.text
+    assert moves(st, "write_off") == 1 and stock(st, st["potato"]) == (9 * KG, 4_500)
+    assert len(audits(st, "stock.written_off")) == 1
+
+
+def test_parallel_write_offs_with_one_key_book_once(st):
+    from concurrent.futures import ThreadPoolExecutor
+
+    body = [{"item_id": st["potato"], "qty_micro": KG}]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        rs = [f.result() for f in [pool.submit(write_off, st, body, "spoiled", None, "wo-race-01") for _ in range(4)]]
+    assert sorted(r.status_code for r in rs) == [200, 200, 200, 201], [r.text for r in rs]
+    assert len({r.json()["id"] for r in rs}) == 1
+    assert moves(st, "write_off") == 1 and stock(st, st["potato"]) == (9 * KG, 4_500)
+    assert len(audits(st, "stock.written_off")) == 1
+    recon_ok(st)
+
+
+def test_write_off_more_than_on_hand_is_booked_and_flagged(st):
+    r = write_off(st, [{"item_id": st["potato"], "qty_micro": 12 * KG}])
+    assert r.status_code == 201 and r.json()["lines"][0]["negative_stock"] is True
+    assert stock(st, st["potato"]) == (-2 * KG, -1_000)          # 10 kg at € 50 + 2 kg at the last cost
+    inv = recon_ok(st, "warning")
+    assert inv["negative_stock"][0]["item_id"] == st["potato"]
+
+
+# ------------------------------------------------------------------ stocktake
+
+
+def test_count_values_gain_and_loss_at_average_cost(st):
+    c = new_count(st).json()
+    assert c["status"] == "draft" and c["blind"] is True
+    assert {x["item_id"] for x in c["lines"]} == {st["potato"], st["bottle"]}
+    assert all(x["counted_qty_micro"] is None and "book_qty_micro" not in x for x in c["lines"])
+    view = enter(st, c["id"], [(st["potato"], 11 * KG, False), (st["bottle"], 20 * KG, False)])
+    assert view.status_code == 200, view.text
+    preview = {x["item_id"]: (x["book_qty_micro"], x["adjustment_qty_micro"], x["adjustment_value_cents"])
+               for x in view.json()["lines"]}
+    assert preview == {st["potato"]: (10 * KG, KG, 500), st["bottle"]: (24 * KG, -4 * KG, -400)}
+    assert view.json()["summary"] == {"lines": 2, "counted": 2, "uncounted": 0, "gain_cents": 500,
+                                      "loss_cents": 400, "net_cents": 100}
+    p = post(st, c["id"])
+    assert p.status_code == 200, p.text
+    assert p.json()["status"] == "posted" and p.json()["summary"]["gain_cents"] == 500
+    assert {x["item_id"]: (x["book_qty_micro"], x["adjustment_qty_micro"], x["adjustment_value_cents"])
+            for x in p.json()["lines"]} == preview
+    assert stock(st, st["potato"]) == (11 * KG, 5_500) and stock(st, st["bottle"]) == (20 * KG, 2_000)
+    assert (moves(st, "count_gain"), moves(st, "count_loss")) == (1, 1)
+    assert cogs(st) == 0
+    assert audits(st, "stock.count.posted") == [{"count": c["id"], "warehouse": st["wh"], "as_of": c["as_of"],
+                                                 "counted": 2, "gain_cents": 500, "loss_cents": 400}]
+    listed = st["m"].get("/api/v1/inventory/counts").json()
+    assert [(x["id"], x["status"], x["gain_cents"], x["loss_cents"]) for x in listed] == [(c["id"], "posted", 500, 400)]
+    recon_ok(st)
+
+
+def test_blind_view_hides_book_quantities_and_differences(st):
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["potato"], 9 * KG, False)])
+    blind = st["m"].get(f"/api/v1/inventory/counts/{c['id']}?blind=true").json()
+    assert blind["blind"] is True and "gain_cents" not in blind["summary"]
+    assert all(set(x) == {"item_id", "sku", "name", "uom", "counted_qty_micro", "confirm_zero"}
+               for x in blind["lines"])
+    seen = st["m"].get(f"/api/v1/inventory/counts/{c['id']}").json()
+    assert next(x for x in seen["lines"] if x["item_id"] == st["potato"])["book_qty_micro"] == 10 * KG
+
+
+def test_uncounted_items_do_not_change(st):
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["potato"], 9 * KG, False)])
+    p = post(st, c["id"]).json()
+    assert p["summary"]["uncounted"] == 1
+    bottle = next(x for x in p["lines"] if x["item_id"] == st["bottle"])
+    assert bottle["counted_qty_micro"] is None and bottle["adjustment_qty_micro"] is None
+    assert stock(st, st["bottle"]) == (24 * KG, 2_400) and stock(st, st["potato"]) == (9 * KG, 4_500)
+
+
+def test_a_counted_zero_needs_confirmation(st):
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["bottle"], 0, False)])
+    r = post(st, c["id"])
+    assert r.status_code == 422 and str(st["bottle"]) in r.text
+    assert moves(st, "count_loss") == 0
+    assert st["m"].get(f"/api/v1/inventory/counts/{c['id']}").json()["status"] == "draft"
+    enter(st, c["id"], [(st["bottle"], 0, True)])
+    assert post(st, c["id"]).status_code == 200
+    assert stock(st, st["bottle"]) == (0, 0)
+    recon_ok(st)
+
+
+def test_a_sale_after_the_count_moment_is_not_lost(st):
+    """Counted 9.5 kg at 10:00. At 10:05 two soups (0.4 kg) are sold and consumed before posting.
+    Book at 10:00 was 10 kg -> loss 0.5 kg; the shelf now has 9.5 - 0.4 = 9.1 kg."""
+    c = new_count(st).json()
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("SUPP", 2)])
+    run(st)
+    assert stock(st, st["potato"])[0] == 9_600_000
+    enter(st, c["id"], [(st["potato"], 9_500_000, False)])
+    p = post(st, c["id"])
+    assert p.status_code == 200, p.text
+    line = next(x for x in p.json()["lines"] if x["item_id"] == st["potato"])
+    assert (line["book_qty_micro"], line["adjustment_qty_micro"], line["adjustment_value_cents"]) == (
+        10 * KG, -500_000, -250)
+    assert stock(st, st["potato"]) == (9_100_000, 4_550)
+    recon_ok(st)
+
+
+def test_an_unbooked_sale_before_the_count_moment_blocks_posting_until_the_worker_ran(st):
+    sell(st, [("SUPP", 2)])                                          # 10:00, not consumed yet
+    st["clock"].at += timedelta(minutes=5)
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["potato"], 9_600_000, False)])
+    blocked = post(st, c["id"])
+    assert blocked.status_code == 409 and blocked.json()["error"] == "pending_stock_events", blocked.text
+    assert moves(st, "count_loss") == 0 and moves(st, "count_gain") == 0
+    run(st)
+    p = post(st, c["id"])
+    assert p.status_code == 200, p.text
+    line = next(x for x in p.json()["lines"] if x["item_id"] == st["potato"])
+    assert (line["book_qty_micro"], line["adjustment_qty_micro"]) == (9_600_000, 0)
+    assert stock(st, st["potato"]) == (9_600_000, 4_800)
+    recon_ok(st)
+
+
+def test_a_sale_after_the_count_moment_does_not_block_posting(st):
+    c = new_count(st).json()
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("SUPP", 1)])                                          # after as_of, not consumed yet
+    enter(st, c["id"], [(st["potato"], 10 * KG, False)])
+    assert post(st, c["id"]).status_code == 200
+    run(st)
+    assert stock(st, st["potato"]) == (9_800_000, 4_900)
+    recon_ok(st)
+
+
+def test_the_adjustment_is_dated_at_the_count_moment_not_the_posting(st):
+    """Counted at 10:00, posted at 10:30: the loss belongs to 10:00, so a count at 10:15 already
+    starts from the corrected quantity."""
+    t0 = st["clock"].at
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["potato"], 9 * KG, False), (st["bottle"], 25 * KG, False)])
+    st["clock"].at = t0 + timedelta(minutes=30)
+    assert post(st, c["id"]).status_code == 200
+    with st["app"].state.session_factory() as s:
+        ats = s.scalars(select(StockMovement.created_at).where(StockMovement.kind.in_(("count_loss", "count_gain")))).all()
+    assert len(ats) == 2 and {a.replace(tzinfo=None) for a in ats} == {t0.replace(tzinfo=None)}
+    mid = new_count(st, as_of=t0 + timedelta(minutes=15)).json()
+    view = enter(st, mid["id"], [(st["potato"], 9 * KG, False)]).json()
+    line = next(x for x in view["lines"] if x["item_id"] == st["potato"])
+    assert (line["book_qty_micro"], line["adjustment_qty_micro"]) == (9 * KG, 0)
+
+
+def test_posting_twice_books_once(st):
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["potato"], 9 * KG, False)])
+    first, again = post(st, c["id"]), post(st, c["id"])
+    assert (first.status_code, again.status_code) == (200, 200)
+    assert moves(st, "count_loss") == 1 and len(audits(st, "stock.count.posted")) == 1
+    assert stock(st, st["potato"]) == (9 * KG, 4_500)
+    assert enter(st, c["id"], [(st["potato"], 8 * KG, False)]).status_code == 409   # posted: frozen
+    assert st["m"].post(f"/api/v1/inventory/counts/{c['id']}/cancel").status_code == 409
+
+
+def test_parallel_posts_of_one_count_book_once(st):
+    from concurrent.futures import ThreadPoolExecutor
+
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["potato"], 9 * KG, False)])
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        codes = sorted(f.result().status_code for f in [pool.submit(post, st, c["id"]) for _ in range(4)])
+    assert codes == [200, 200, 200, 200], codes
+    assert moves(st, "count_loss") == 1 and stock(st, st["potato"]) == (9 * KG, 4_500)
+    recon_ok(st)
+
+
+def test_parallel_posts_of_two_counts_of_one_warehouse_are_ordered(st, monkeypatch):
+    """Counts at 09:59 (9 kg) and 10:00 (8 kg). Whatever order the posts land in, the later count
+    wins: either both post in order, or the earlier one is refused (count_order). A pause after the
+    warehouse lock makes the two posts overlap, so only that lock keeps them apart."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from axar_pos import inventory
+
+    real = inventory._pending_stock_events
+    monkeypatch.setattr(inventory, "_pending_stock_events", lambda *a: (time.sleep(0.3), real(*a))[1])
+
+    early = new_count(st, as_of=st["clock"].at - timedelta(minutes=1)).json()
+    late = new_count(st).json()
+    enter(st, early["id"], [(st["potato"], 9 * KG, False)])
+    enter(st, late["id"], [(st["potato"], 8 * KG, False)])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        e, l = pool.submit(post, st, early["id"]), pool.submit(post, st, late["id"])
+        codes = (e.result().status_code, l.result().status_code)
+    assert codes in ((200, 200), (409, 200)), codes
+    assert stock(st, st["potato"]) == (8 * KG, 4_000)
+    recon_ok(st)
+
+
+def test_count_moment_must_be_after_the_last_posted_count_and_not_in_the_future(st):
+    now = st["clock"].at
+    assert new_count(st, as_of=now + timedelta(minutes=1)).status_code == 422
+    older = new_count(st, as_of=now - timedelta(hours=1)).json()
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["potato"], 9 * KG, False)])
+    enter(st, older["id"], [(st["potato"], 5 * KG, False)])
+    assert post(st, c["id"]).status_code == 200
+    again = new_count(st, as_of=now)
+    assert again.status_code == 409 and again.json()["error"] == "count_order"
+    assert new_count(st, as_of=now - timedelta(minutes=5)).status_code == 409
+    late = post(st, older["id"])                                     # drafted before, now behind the posted one
+    assert late.status_code == 409 and late.json()["error"] == "count_order"
+    assert stock(st, st["potato"]) == (9 * KG, 4_500)
+    st["clock"].at += timedelta(minutes=1)
+    assert new_count(st).status_code == 201
+
+
+def test_a_cancelled_count_cannot_be_changed_or_posted(st):
+    c = new_count(st).json()
+    assert st["m"].post(f"/api/v1/inventory/counts/{c['id']}/cancel").json()["status"] == "cancelled"
+    assert enter(st, c["id"], [(st["potato"], 9 * KG, False)]).status_code == 409
+    assert post(st, c["id"]).status_code == 409
+    assert stock(st, st["potato"]) == (10 * KG, POT_NET)
+
+
+def test_count_input_is_validated(st):
+    c = new_count(st).json()
+    assert enter(st, c["id"], [(st["potato"], -1, False)]).status_code == 422
+    assert enter(st, c["id"], [(st["potato"], KG, False), (st["potato"], KG, False)]).status_code == 422
+    assert enter(st, c["id"], [(99_999, KG, False)]).status_code == 404
+    assert st["m"].get("/api/v1/inventory/counts/nope").status_code == 404
+    assert st["m"].post("/api/v1/inventory/counts", {"warehouse_id": 99_999}).status_code == 404
+    enter(st, c["id"], [(st["potato"], KG, False)])
+    enter(st, c["id"], [(st["potato"], None, False)])               # cleared again: not counted
+    assert post(st, c["id"]).json()["summary"]["counted"] == 0
+    assert stock(st, st["potato"]) == (10 * KG, POT_NET)
+
+
+def test_another_company_does_not_see_the_counts(st, b):
+    c = new_count(st).json()
+    other = b.as_role("manager")
+    assert other.get(f"/api/v1/inventory/counts/{c['id']}").status_code == 404
+    assert other.post(f"/api/v1/inventory/counts/{c['id']}/post").status_code == 404
+    assert other.get("/api/v1/inventory/counts").json() == []
+    assert write_off(st, [{"item_id": st["potato"], "qty_micro": KG}], who=other).status_code == 404
+
+
+def test_reconciliation_catches_a_document_that_disagrees_with_its_movements(st):
+    from axar_pos.models import StockCount, StockWriteOff
+
+    w = write_off(st, [{"item_id": st["potato"], "qty_micro": KG}]).json()
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["potato"], 8 * KG, False)])
+    post(st, c["id"])
+    recon_ok(st)
+    with st["app"].state.session_factory() as s:
+        s.get(StockWriteOff, w["id"]).value_cents += 1
+        s.get(StockCount, c["id"]).loss_cents += 1
+        s.commit()
+    inv = st["m"].get("/api/v1/inventory/reconciliation").json()
+    assert not inv["ok"]
+    assert {m.get("write_off") or m.get("stock_count") for m in inv["mismatches"]} == {w["id"], c["id"]}

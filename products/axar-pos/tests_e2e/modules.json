@@ -4,7 +4,7 @@
  "modules": {
   "kassa": "Kassa: müük, maksed, tšekk, lauad, tühistus, allahindlus",
   "kontor": "Kontor: kataloog, hinnad, seaded, kooskõla, seadmed",
-  "ladu": "Ladu: sisseost, laoseis, liikumised, tagastuse ladu",
+  "ladu": "Ladu: sisseost, laoseis, liikumised, tagastuse ladu, mahakandmine, inventuur",
   "retseptuur": "Retseptuur: retseptid, omahind, kulu müügil",
   "finantsid": "Finantsid: sahtel, vahetus, X/Z aruanne, jagatud makse, ülekanne, kooskõla",
   "tootajad": "Töötajad: PIN, töötaja loomine ja deaktiveerimine",
@@ -24,6 +24,7 @@
    "finantsid"
   ],
   "test_production_ui.py": ["ladu", "retseptuur"],
+  "test_stocktake_ui.py": ["ladu"],
   "test_warehouses_ui.py": ["ladu", "retseptuur", "kassa"],
   "test_supplier_return_ui.py": [
    "ladu",
