@@ -1097,6 +1097,8 @@ class SupplierDocument(Base):
     matches_document_id: Mapped[str | None] = mapped_column(String(36), nullable=True)  # invoice -> delivery note
     status: Mapped[str] = mapped_column(String(16), default="draft")  # draft|posted
     freight_cents: Mapped[int] = mapped_column(BigInteger, default=0)
+    # PRODUCT CORE S2: received line by line; posting needs a check on every line
+    review: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime]
     posted_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -1153,6 +1155,29 @@ class ItemPack(Base):
     active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ReceivingCheck(Base):
+    """One receiving check of one document line (PRODUCT CORE S2). Append-only: the newest row of a
+    line counts, older rows are the history. The paper line is never changed."""
+
+    __tablename__ = "receiving_checks"
+    __table_args__ = (
+        CheckConstraint("status IN ('ok', 'short', 'damaged', 'extra')", name="ck_receiving_check_status"),
+        CheckConstraint("received_qty_micro >= 0 AND received_net_cents >= 0", name="ck_receiving_check_nonneg"),
+        CheckConstraint("received_qty_micro > 0 OR received_net_cents = 0", name="ck_receiving_check_nothing_free"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), index=True)
+    line_no: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(8))
+    received_qty_micro: Mapped[int] = mapped_column(BigInteger)
+    received_net_cents: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    checked_by: Mapped[str] = mapped_column(String(64))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class SupplierItemName(Base):
