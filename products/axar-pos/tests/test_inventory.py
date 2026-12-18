@@ -380,3 +380,21 @@ def test_sales_take_stock_from_the_warehouse_the_place_chose(a, inv):
             if x["item_id"] == inv["potato"]}
     assert rows == {inv["wh"]: 10 * KG, cold["id"]: 5 * KG - 2 * 200_000}
     recon(inv)
+
+
+def test_open_price_variances_are_tenant_scoped_and_append_only(a, b, inv, app):
+    """Owner gate 18.12: the open late-invoice variance list (Office > Laoseis) leaks nothing."""
+    note = deliver(inv, doc_no="SL-V", qty=10 * KG, net=1000)
+    r = inv["m"].post(f"/api/v1/inventory/documents/{note}/returns",
+                      {"item_id": inv["potato"], "qty_micro": 2 * KG, "return_no": "TAG-V"})
+    assert r.status_code == 201, r.text
+    deliver(inv, doc_no="ARVE-V", qty=10 * KG, net=2000, doc_type="invoice", matches=note)
+    rows = inv["m"].get("/api/v1/inventory/price-variances").json()
+    assert [(x["doc_no"], x["amount_cents"], x["reason"]) for x in rows] == [("ARVE-V", 200, "supplier_return")]
+    assert b.as_role("manager").get("/api/v1/inventory/price-variances").json() == []
+    from axar_pos.models import PriceVariance
+    with app.state.session_factory() as s:
+        v = s.scalar(select(PriceVariance))
+        v.amount_cents = 0
+        with pytest.raises(AppendOnlyViolation):
+            s.flush()

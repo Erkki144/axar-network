@@ -508,10 +508,13 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
 
 def price_variances(s: Session, tenant_id: str) -> list[dict]:
     """Open late-invoice differences that need a finance decision (never COGS by default)."""
-    rows = s.scalars(select(PriceVariance).where(PriceVariance.tenant_id == tenant_id).order_by(PriceVariance.id))
-    return [{"id": v.id, "document_id": v.document_id, "seq": v.seq, "item_id": v.item_id,
+    rows = s.execute(select(PriceVariance, SupplierDocument.doc_no)
+                     .join(SupplierDocument, SupplierDocument.id == PriceVariance.document_id)
+                     .where(PriceVariance.tenant_id == tenant_id, SupplierDocument.tenant_id == tenant_id)
+                     .order_by(PriceVariance.id))
+    return [{"id": v.id, "document_id": v.document_id, "doc_no": doc_no, "seq": v.seq, "item_id": v.item_id,
              "at_item_id": v.at_item_id, "warehouse_id": v.warehouse_id, "amount_cents": v.amount_cents,
-             "reason": v.reason, "business_date": v.business_date.isoformat()} for v in rows]
+             "reason": v.reason, "business_date": v.business_date.isoformat()} for v, doc_no in rows]
 
 
 def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id: int, qty_micro: int,

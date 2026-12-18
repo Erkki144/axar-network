@@ -162,3 +162,14 @@ def test_posting_the_invoice_again_writes_nothing_more(k):
     again = k["adm"].post(f"/api/v1/inventory/documents/{inv}/post")
     assert again.status_code == 409 and again.json()["error"] == "already_posted"
     assert effects(k, inv)[:3] == (1000, 0, 0)
+
+
+def test_open_variances_are_office_only_with_real_identities(k, shop):
+    """Real PIN till session (not the header demo identity): the variance list is not for the till."""
+    doc(k, "SL-0", 2 * KG, 200)
+    note = doc(k, "SL-1", RECEIVED, NOTE_NET)
+    move(k)
+    produce(k)
+    doc(k, "ARVE-1", RECEIVED, 2 * NOTE_NET, "invoice", note)
+    assert [v["doc_no"] for v in k["adm"].get("/api/v1/inventory/price-variances").json()] == ["ARVE-1"]
+    assert shop["till"].get("/api/v1/inventory/price-variances").status_code == 403
