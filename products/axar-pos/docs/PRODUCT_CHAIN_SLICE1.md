@@ -91,6 +91,12 @@ Iga samm on eraldi mustand-PR koos negatiivsete testide, mutatsioonide, PG ja SQ
    - Saatelehe rida võib olla pakendites. Põhiühikus kogus arvutatakse deterministlikult ja rida jätab alles pakendi ning pakendite arvu.
    - Kontoris käib „+ pakend“ otse saatelehe realt, ilma vaatest lahkumata.
    - Ajalugu ei muutu: vanad read jäävad põhiühikusse.
+   - **Olek 18.12: programmeeritud ja testitud, sõltumatult kontrollimata** (commit `2b172a2`, migratsioon 0039).
+     Testid: `tests/test_item_packs.py`, `tests/test_item_packs_auth.py` (päris sessioon), `tests_e2e/test_item_packs_ui.py`
+     (brauser: uus pakend reas, „= 100 kg“ enne salvestust, skanner, sama pakk uuesti = +1, kasutusest maha).
+     Mutatsioonid: `tools/mutate_item_packs.py`. Täiskomplektide tulemus ja CI lisatakse PR-i.
+   - Jääb veel lahti: pakendit saab laokaardilt hallata alles siis, kui kaubal on laoliikumine (kaardile pääseb
+     laoseisu kaudu); see laheneb ühtse tootekaardiga (samm 5). Tarnija hinnakirja (pakendi hind) P1 ei sisalda.
 2. **P2, kaudse retseptitsükli keeld ja „kus kasutatakse“.** Graafi kontroll salvestamisel ja vastupidine sõltuvus kauba kaardil.
 3. **P3, bruto, neto ja saagis.**
    - Retseptireal on bruto ja kadu %.
