@@ -47,7 +47,7 @@ from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Refund, Register,
-                     Sale, Tenant)
+                     Sale, StockCount, Tenant)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -588,6 +588,39 @@ class TransferIn(Strict):
     from_warehouse_id: Id
     to_warehouse_id: Id
     lines: Annotated[list[TransferLineIn], Field(min_length=1, max_length=50)]
+
+
+class WriteOffLineIn(Strict):
+    """An item and how much (micro base units), or a menu offer and how many portions."""
+    item_id: Annotated[int | None, Field(strict=True, ge=1)] = None
+    qty_micro: Annotated[int | None, Field(strict=True, ge=1, le=10**15)] = None
+    product_id: Annotated[int | None, Field(strict=True, ge=1)] = None
+    quantity: Annotated[int | None, Field(strict=True, ge=1, le=10_000)] = None
+
+
+class WriteOffIn(Strict):
+    """#60 S1: goods off the stock without a sale (spoiled, broken, staff meal ...)."""
+    warehouse_id: Id
+    reason: Literal["spoiled", "damaged", "expired", "staff", "sample", "other"]
+    note: Annotated[str, Field(max_length=300)] | None = None
+    lines: Annotated[list[WriteOffLineIn], Field(min_length=1, max_length=50)]
+
+
+class CountIn(Strict):
+    """#60 S1: a stocktake of one warehouse at the moment as_of (default now)."""
+    warehouse_id: Id
+    as_of: datetime | None = None
+    note: Annotated[str, Field(max_length=300)] | None = None
+
+
+class CountLineIn(Strict):
+    item_id: Id
+    counted_qty_micro: Annotated[int | None, Field(strict=True, ge=0, le=10**15)]
+    confirm_zero: bool = False
+
+
+class CountLinesIn(Strict):
+    lines: Annotated[list[CountLineIn], Field(min_length=1, max_length=1000)]
 
 
 class SupplierIn(Strict):
@@ -2810,6 +2843,94 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         out = inventory.batch_out(s, b)
         if not created:
             response.status_code = 200      # the same key again: nothing was produced twice
+        return out
+
+    def _own_warehouse(s, who, warehouse_id: int, why: str):
+        wh = s.scalar(select(inventory.Warehouse).where(inventory.Warehouse.id == warehouse_id,
+                                                        inventory.Warehouse.tenant_id == who.tenant_id))
+        if wh is None:
+            raise services.NotFound("warehouse not found")
+        vis = who.visible_locations()
+        if vis is not None and wh.location_id not in vis:
+            raise services.Forbidden(why)
+        return wh
+
+    def _own_count(s, who, count_id: str):
+        c = s.scalar(select(StockCount).where(StockCount.id == count_id, StockCount.tenant_id == who.tenant_id))
+        if c is None:
+            raise services.NotFound("stock count not found")
+        _own_warehouse(s, who, c.warehouse_id, "a count is made in your own location's warehouse")
+        return c
+
+    @app.post("/api/v1/inventory/write-offs", status_code=201)
+    def inv_write_off(body: WriteOffIn, who: Stockkeeper, s: Db, response: Response,
+                      idempotency_key: Annotated[str, Header(min_length=8, max_length=64)]):
+        """#60 S1: a place writes off goods from its own warehouse, at average cost (an expense)."""
+        _own_warehouse(s, who, body.warehouse_id, "goods are written off from your own location's warehouse")
+        now = settings.clock()
+        out, created = inventory.write_off(
+            s, who.tenant_id, warehouse_id=body.warehouse_id, reason=body.reason, note=body.note,
+            lines=[inventory.WriteOffLine(x.item_id, x.qty_micro, x.product_id, x.quantity) for x in body.lines],
+            key=idempotency_key, actor=who.staff_id, now=now, bdate=services.business_date_for(now, settings))
+        if created:
+            auth.audit(s, now, "stock.written_off", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                       device_id=who.device_id, session_id=who.session_id,
+                       detail=json.dumps({"write_off": out["id"], "warehouse": out["warehouse_id"],
+                                          "reason": out["reason"], "lines": len(out["lines"]),
+                                          "value_cents": out["value_cents"]}))
+            s.commit()
+        else:
+            response.status_code = 200      # the same key again: nothing was written off twice
+        return out
+
+    @app.get("/api/v1/inventory/write-offs")
+    def inv_write_offs(who: Stockkeeper, s: Db):
+        return inventory.list_write_offs(s, who.tenant_id, who.visible_locations())
+
+    @app.post("/api/v1/inventory/counts", status_code=201)
+    def inv_count_new(body: CountIn, who: Stockkeeper, s: Db):
+        _own_warehouse(s, who, body.warehouse_id, "a count is made in your own location's warehouse")
+        c = inventory.create_count(s, who.tenant_id, warehouse_id=body.warehouse_id, as_of=body.as_of,
+                                   note=body.note, actor=who.staff_id, now=settings.clock())
+        return inventory.count_out(s, c, blind=True)
+
+    @app.get("/api/v1/inventory/counts")
+    def inv_counts(who: Stockkeeper, s: Db):
+        return inventory.list_counts(s, who.tenant_id, who.visible_locations())
+
+    @app.get("/api/v1/inventory/counts/{count_id}")
+    def inv_count_get(count_id: str, who: Stockkeeper, s: Db, blind: bool = False):
+        return inventory.count_out(s, _own_count(s, who, count_id), blind=blind)
+
+    @app.put("/api/v1/inventory/counts/{count_id}/lines")
+    def inv_count_lines(count_id: str, body: CountLinesIn, who: Stockkeeper, s: Db, blind: bool = False):
+        _own_count(s, who, count_id)
+        c = inventory.set_count_lines(s, who.tenant_id, count_id,
+                                      [(x.item_id, x.counted_qty_micro, x.confirm_zero) for x in body.lines])
+        return inventory.count_out(s, c, blind=blind)
+
+    @app.post("/api/v1/inventory/counts/{count_id}/cancel")
+    def inv_count_cancel(count_id: str, who: Stockkeeper, s: Db):
+        _own_count(s, who, count_id)
+        return inventory.count_out(s, inventory.cancel_count(s, who.tenant_id, count_id), blind=True)
+
+    @app.post("/api/v1/inventory/counts/{count_id}/post")
+    def inv_count_post(count_id: str, who: Stockkeeper, s: Db, response: Response):
+        """Book the differences of a count (gains at average cost, losses at average cost)."""
+        _own_count(s, who, count_id)
+        now = settings.clock()
+        c, posted = inventory.post_count(s, who.tenant_id, count_id, actor=who.staff_id, now=now,
+                                         bdate_for=lambda t: services.business_date_for(t, settings))
+        out = inventory.count_out(s, c)
+        if posted:
+            auth.audit(s, now, "stock.count.posted", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                       device_id=who.device_id, session_id=who.session_id,
+                       detail=json.dumps({"count": c.id, "warehouse": c.warehouse_id, "as_of": c.as_of.isoformat(),
+                                          "counted": out["summary"]["counted"], "gain_cents": c.gain_cents,
+                                          "loss_cents": c.loss_cents}))
+            s.commit()
+        else:
+            response.status_code = 200      # posted already: nothing was booked twice
         return out
 
     @app.get("/api/v1/inventory/production")
