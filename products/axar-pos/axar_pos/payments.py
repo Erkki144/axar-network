@@ -523,6 +523,13 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     vat = sum(x.vat_cents for x in lines)
     tenders = sorted({p.method for p in st.payments if p.status in ("captured", "pending")})
     cash = [p for p in st.payments if p.method == "cash" and p.status == "captured"]
+    # #69: sales warehouse and (part 2) the consumption plan are read BEFORE the receipt counter
+    # lock; inside the window only rows are written (#60 11.12).
+    from .inventory import resolve_consumption_plan, store_consumption_plan
+
+    stock_wh = services.sales_warehouse_id(s, tenant_id, services.get_register(s, tenant_id, register_id).location_id)
+    consumption = resolve_consumption_plan(s, tenant_id, warehouse_id=stock_wh, business_date=bdate,
+                                           register_id=register_id, lines=[(ln.sku, ln.quantity) for ln in lines])
     receipt_no = services.next_number(s, tenant_id, "receipt", Sale, Sale.receipt_no)
     from . import journal
 
@@ -532,7 +539,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     register_receipt_no, receipt_label = journal.next_register_receipt(s, tenant_id, till)
     sale = Sale(id=sale_id, tenant_id=tenant_id, receipt_no=receipt_no, register_id=register_id,
                 register_receipt_no=register_receipt_no, receipt_label=receipt_label,
-                stock_warehouse_id=services.sales_warehouse_id(s, tenant_id, till.location_id),  # #69
+                stock_warehouse_id=stock_wh,  # #69
                 drawer_session_id=drawer.id, cashier_id=actor, idempotency_key=f"bill:{order.id}",
                 request_hash=_hash({"bill": order.id}), correlation_id=str(uuid.uuid4()), created_at=now,
                 business_date=bdate, payment_method=tenders[0] if len(tenders) == 1 else "mixed",
@@ -541,6 +548,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                 # ledger counts the cash payments themselves, not this sale.
                 cash_due_cents=sum(p.amount_cents + p.rounding_cents for p in cash), tendered_cents=sum(p.tendered_cents for p in cash),
                 change_cents=sum(p.change_cents for p in cash))
+    store_consumption_plan(s, tenant_id, sale, consumption, now)  # #69 part 2: writes only
     s.add(sale)
     s.add_all(lines)
     s.flush()

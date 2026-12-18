@@ -755,6 +755,15 @@ def create_cash_sale(
             f"tendered {format_eur(tendered_cents)} < due {format_eur(cash_due)}"
         )
 
+    # #69: the sales warehouse and (part 2) what the sale takes from stock are decided NOW, read
+    # before the drawer and receipt-counter locks; inside them only rows are written (#60 11.12).
+    from .inventory import resolve_consumption_plan, store_consumption_plan
+
+    stock_wh = sales_warehouse_id(s, tenant_id, register.location_id)
+    consumption = resolve_consumption_plan(s, tenant_id, warehouse_id=stock_wh, business_date=bdate,
+                                           register_id=register_id,
+                                           lines=[(ln.sku, ln.quantity) for ln in sale_lines])
+
     # The read above may be stale (another request may have closed the drawer
     # since). The conditional UPDATE is authoritative.
     if not _claim_drawer(s, tenant_id, drawer.id, cash_due):
@@ -791,8 +800,9 @@ def create_cash_sale(
         change_cents=tendered_cents - cash_due,
         register_receipt_no=register_receipt_no,
         receipt_label=receipt_label,
-        stock_warehouse_id=sales_warehouse_id(s, tenant_id, register.location_id),
+        stock_warehouse_id=stock_wh,
     )
+    store_consumption_plan(s, tenant_id, sale, consumption, now)  # #69 part 2: writes only
     s.add(sale)
     s.add_all(sale_lines)
     _sale_completed_event(s, sale, sale_lines, now, register.location_id)

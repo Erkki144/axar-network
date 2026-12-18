@@ -105,7 +105,8 @@ def test_sale_before_the_change_existed_still_uses_the_current_sales_warehouse(a
     a.open_drawer()
     sale_id = a.sell([("SUPP", 1)], GROSS_10_NET).json()["id"]
     with inv["app"].state.session_factory() as s:
-        s.execute(update(Sale).where(Sale.id == sale_id).values(stock_warehouse_id=None))  # synthetic legacy row
+        s.execute(update(Sale).where(Sale.id == sale_id).values(stock_warehouse_id=None, consumption_planned=False))
+        # synthetic legacy row: made before 0033 (and so before 0036 consumption plans)
         s.commit()
     make_default(inv, cold)
     run_worker(inv)
