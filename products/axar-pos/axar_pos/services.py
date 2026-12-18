@@ -790,6 +790,7 @@ def create_cash_sale(
         change_cents=tendered_cents - cash_due,
         register_receipt_no=register_receipt_no,
         receipt_label=receipt_label,
+        stock_warehouse_id=sales_warehouse_id(s, tenant_id, register.location_id),
     )
     s.add(sale)
     s.add_all(sale_lines)
@@ -837,6 +838,14 @@ def create_cash_sale(
         raise Conflict("concurrent sale conflict; retry with the same Idempotency-Key")
     s.refresh(sale)
     return sale, False
+
+
+def sales_warehouse_id(s: Session, tenant_id: str, location_id: int) -> int | None:
+    """#69: the place's sales warehouse right now, fixed on the sale when it is made."""
+    from .models import Warehouse
+
+    return s.scalar(select(Warehouse.id).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == location_id,
+                                               Warehouse.is_default.is_(True)))
 
 
 def _sale_completed_event(s: Session, sale: Sale, lines: list[SaleLine], now: datetime,

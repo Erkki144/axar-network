@@ -389,6 +389,10 @@ class Sale(Base):
     # Per-register series (gap-free per register); NULL on sales made before 0005.
     register_receipt_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     receipt_label: Mapped[str | None] = mapped_column(String(24), nullable=True)  # e.g. K1-000123
+    # #69: the warehouse the place sold from AT THE MOMENT OF SALE („Müük võtab siit“). Stock is
+    # consumed later by the outbox worker; changing the default in between must not move this
+    # sale's stock elsewhere. NULL on sales before 0033 or when the place had no sales warehouse.
+    stock_warehouse_id: Mapped[int | None] = mapped_column(ForeignKey("warehouses.id"), nullable=True)
 
     lines: Mapped[list["SaleLine"]] = relationship(
         back_populates="sale", order_by="SaleLine.line_no", lazy="selectin"
