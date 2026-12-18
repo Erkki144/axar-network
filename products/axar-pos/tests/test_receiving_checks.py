@@ -213,6 +213,32 @@ def test_the_invoice_follows_what_arrived(rc, billed, ok):
         assert stock(rc, rc["potato"]) == (75 * KG, 15_750)
 
 
+@pytest.mark.parametrize("milk_billed, ok", [(None, True), (10 * L, False), (1 * L, False)])
+def test_an_item_that_never_arrived_is_not_billed_and_its_claim_stays(rc, milk_billed, ok):
+    """PRIME 17:21: 75 kg potatoes arrived, no milk at all. An invoice for the potatoes alone posts
+    (quantities are not booked twice); any milk on the invoice is refused; the milk claim stays."""
+    d = note(rc, freight=0)
+    check(rc, d, 1, status="short", received_pack_count=3)
+    check(rc, d, 2, status="short", received_qty_micro=0)
+    assert post(rc, d).status_code == 200
+    lines = [{"item_id": rc["potato"], "qty_micro": 75 * KG, "net_cents": 15_000, "vat_rate_bp": 2400}]
+    if milk_billed:
+        lines.append({"item_id": rc["milk"], "qty_micro": milk_billed, "net_cents": 100, "vat_rate_bp": 2400})
+    inv_id = rc["m"].post("/api/v1/inventory/documents", {
+        "supplier_id": rc["sup"], "doc_type": "invoice", "doc_no": "A-0", "doc_date": "2026-03-11",
+        "warehouse_id": rc["wh"], "freight_cents": 0, "matches_document_id": d, "lines": lines}).json()["id"]
+    r = post(rc, inv_id)
+    if ok:
+        assert r.status_code == 200, r.text
+    else:
+        assert r.status_code == 422 and "differ from the delivery note" in r.json()["message"]
+    assert stock(rc, rc["potato"]) == (75 * KG, 15_000)        # booked once, same price: no adjustment
+    assert stock(rc, rc["milk"]) == (0, 0)
+    claim = rc["m"].get(f"/api/v1/inventory/documents/{d}").json()["lines"]
+    assert [x["difference"] for x in claim] == [{"qty_micro": -25 * KG, "net_cents": -5_000},
+                                               {"qty_micro": -10 * L, "net_cents": -1_000}]
+
+
 def test_an_invoice_for_a_delivery_note_cannot_itself_be_received_line_by_line(rc):
     d = note(rc, review=False, freight=0, doc_no="PLAIN")
     r = rc["m"].post("/api/v1/inventory/documents", {

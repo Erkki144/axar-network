@@ -34,6 +34,7 @@ MUTANTS = {
                                         "    received = sum(ln.qty_micro for ln in doc.lines if ln.item_id == item_id)"),
     "C17 invoice price diff on the paper note": (INV, "    note_lines = received_lines(s, note)", "    note_lines = [Received(x.line_no, x.item_id, x.qty_micro, x.net_cents, x.vat_rate_bp, x.vat_recoverable) for x in note.lines]"),
     "C18 review on a matching invoice": (INV, "    if review and matches_document_id is not None:", "    if False:"),
+    "C20 a never-arrived item must still be billed": (INV, "    received = {k: v for k, v in received.items() if v[0]}\n", ""),
     "C19 checks are not audited": (API, '        changed_by(s, who, "stock.line_checked",', '        (lambda *a: None)(s, who, "stock.line_checked",'),
 }
 

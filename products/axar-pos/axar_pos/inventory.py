@@ -625,6 +625,9 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
     for ln, cost in zip(inv.lines, costs):
         q, c = invoiced.get(ln.item_id, (0, 0))
         invoiced[ln.item_id] = (q + ln.qty_micro, c + cost)
+    # nothing of an item arrived (a checked zero line) is the same as the item not being on the note:
+    # the supplier bills only what came, and the zero line's claim stays on the note (PRIME 17:21)
+    received = {k: v for k, v in received.items() if v[0]}
     if {k: v[0] for k, v in invoiced.items()} != {k: v[0] for k, v in received.items()}:
         raise InvalidInventory("invoice quantities differ from the delivery note (credit note flow not built yet)")
     bals = _lock_balances(s, tenant_id, [(i, inv.warehouse_id) for i in invoiced])
