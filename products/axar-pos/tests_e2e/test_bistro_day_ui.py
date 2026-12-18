@@ -255,12 +255,21 @@ def _bistro_day(browser, tmp_path, db):
         mart.uncheck("#cnt-blind")
         expect(mart.locator(".inv-count-lines tr[data-item^='SUPIP'] .cnt-diff")).to_contain_text("0")
         waits = []
-        for _ in range(30):                     # posting waits until the soup sold during the count is booked
-            mart.click("#cnt-post")
-            time.sleep(0.5)
-            if mart.locator("#inv-body", has_text="Kinnitatud").count():
+        def slow_post(route):                   # replay the slow CI runner every time (L13)
+            time.sleep(1.2)
+            route.continue_()
+        mart.route("**/api/v1/inventory/counts/*/post", slow_post)
+        posted = mart.locator("#inv-body", has_text="Kinnitatud")
+        for _ in range(60):                     # posting waits until the soup sold during the count is booked
+            if posted.count():
                 break
-            waits.append(mart.locator("#cnt-view-msg").inner_text())
+            btn = mart.locator("#cnt-post")
+            # CI 18.12 (L13): a slow post finished AFTER the check below; the redrawn, posted count keeps the
+            # button disabled for good, and a blind click then waited 30 s for it. Click only an enabled button.
+            if btn.count() and btn.is_enabled():
+                btn.click()
+                waits.append(mart.locator("#cnt-view-msg").inner_text())
+            time.sleep(0.5)
         print("post attempts refused while sales were pending:", waits)
         expect(mart.locator("#inv-body")).to_contain_text("Kinnitatud")
         expect(mart.locator("#inv-body")).to_contain_text("puudujääk 0,80")
