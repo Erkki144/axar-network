@@ -1182,6 +1182,32 @@ class StockMovement(Base):
                                        name="uq_stock_movement_ref"),)
 
 
+class PriceVariance(Base):
+    """Late invoice price difference whose destination could not be proven (owner gate 18.12).
+
+    When a matched invoice changes the cost of goods that already left the receiving warehouse,
+    ``_post_invoice`` follows them (transfer, production, sale). The part it cannot follow with
+    certainty (mixed stock, several destinations, a supplier return, unexplained quantity) is NOT
+    named COGS and NOT added to stock: it is kept here as an open variance for a finance decision.
+    Append-only; ``seq`` is the posting order inside the invoice."""
+
+    __tablename__ = "price_variances"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), index=True)   # the invoice
+    seq: Mapped[int] = mapped_column(Integer)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))           # invoiced item
+    at_item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))        # where the trail stopped
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    amount_cents: Mapped[int] = mapped_column(BigInteger)                  # signed
+    reason: Mapped[str] = mapped_column(String(32))
+    business_date: Mapped[date] = mapped_column(Date)
+    created_at: Mapped[datetime]
+
+    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "seq", name="uq_price_variance_seq"),)
+
+
 class SaleConsumptionPlan(Base):
     """#69 part 2 (V03): what ONE sale takes from stock, fixed when the sale is made.
 

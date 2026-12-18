@@ -40,6 +40,7 @@ from .models import (
     QTY_SCALE,
     Item,
     Location,
+    PriceVariance,
     Product,
     ProductionBatch,
     Recipe,
@@ -327,7 +328,9 @@ def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, n
             _move(s, bals[(ln.item_id, doc.warehouse_id)], kind="receipt", qty=ln.qty_micro, value=cost,
                   ref_type="supplier_document", ref_id=doc.id, ref_line=ln.line_no, bdate=bdate, now=now)
     else:
-        _post_invoice(s, tenant_id, doc, costs, bdate, now)
+        for wh_id, item_ids in _post_invoice(s, tenant_id, doc, costs, bdate, now).items():
+            if wh_id != doc.warehouse_id:          # goods the invoice followed into another warehouse
+                _stock_changed(s, tenant_id, wh_id, item_ids, "supplier_document", doc.id, now)
     _stock_changed(s, tenant_id, doc.warehouse_id, [ln.item_id for ln in doc.lines], "supplier_document", doc.id, now)
     s.commit()
     return s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id)
@@ -335,10 +338,14 @@ def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, n
 
 
 def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list[int], bdate: date,
-                  now: datetime) -> None:
+                  now: datetime) -> dict[int, list[int]]:
     """An invoice for an already received delivery note: quantities are NOT
-    posted again. The cost difference per item is split by the share of the
-    received quantity still on hand (stock) vs already consumed (COGS)."""
+    posted again. The cost difference per item follows the received goods
+    (owner gate 18.12, ADR-0011): the share still on hand stays in that stock,
+    goods moved to another warehouse or into a semi-finished product carry their
+    share there, sold goods carry it to COGS. A share that cannot be followed
+    with certainty is kept as an open ``PriceVariance`` - never named COGS.
+    Past movements are never rewritten. Returns {warehouse: items} whose stock value changed."""
     note = s.scalar(select(SupplierDocument).where(SupplierDocument.id == inv.matches_document_id))
     if note.status != "posted":
         raise InvalidInventory("post the delivery note first")
@@ -352,22 +359,159 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
         invoiced[ln.item_id] = (q + ln.qty_micro, c + cost)
     if {k: v[0] for k, v in invoiced.items()} != {k: v[0] for k, v in received.items()}:
         raise InvalidInventory("invoice quantities differ from the delivery note (credit note flow not built yet)")
-    bals = _lock_balances(s, tenant_id, [(i, inv.warehouse_id) for i in invoiced])
-    for item_id in sorted(invoiced):
-        diff = invoiced[item_id][1] - received[item_id][1]
-        if diff == 0:
+
+    def plan(bal_of) -> list[tuple]:
+        out: list[tuple] = []
+        for item_id in sorted(invoiced):
+            diff = invoiced[item_id][1] - received[item_id][1]
+            if diff == 0:
+                continue
+            ins = list(s.scalars(select(StockMovement.id).where(
+                StockMovement.tenant_id == tenant_id, StockMovement.kind == "receipt",
+                StockMovement.ref_type == "supplier_document", StockMovement.ref_id == note.id,
+                StockMovement.item_id == item_id, StockMovement.warehouse_id == note.warehouse_id)))
+            _trace_difference(s, tenant_id, item_id, item_id, note.warehouse_id, ins, received[item_id][0], diff,
+                              bal_of, out, depth=0)
+        return out
+
+    # 1) find every balance the difference reaches, 2) lock them in one ordered call, 3) plan again
+    # under the locks; if the trail moved in between, the posting is refused (retry), never guessed.
+    first = plan(lambda i, w: s.get(StockBalance, (i, w)) or StockBalance(qty_micro=0, value_cents=0))
+    keys = sorted({(p[2], p[3]) for p in first if p[0] in ("stock", "cogs")})
+    bals = _lock_balances(s, tenant_id, keys) if keys else {}
+    postings = plan(lambda i, w: bals.get((i, w)) or StockBalance(qty_micro=0, value_cents=0))
+    if sorted({(p[2], p[3]) for p in postings if p[0] in ("stock", "cogs")}) != keys:
+        s.rollback()
+        raise Conflict("stock moved while the invoice was posted; retry")
+    seq = 0
+    for kind, origin, item_id, wh_id, cents, reason in postings:
+        if kind == "stock":
+            _move(s, bals[(item_id, wh_id)], kind="invoice_adjustment", qty=0, value=cents,
+                  ref_type="supplier_document", ref_id=inv.id, ref_line=seq, bdate=bdate, now=now)
+        elif kind == "cogs":
+            _move(s, bals[(item_id, wh_id)], kind="cogs_adjustment", qty=0, value=0, cogs=cents,
+                  ref_type="supplier_document", ref_id=inv.id, ref_line=seq, bdate=bdate, now=now)
+        else:
+            s.add(PriceVariance(tenant_id=tenant_id, document_id=inv.id, seq=seq, item_id=origin, at_item_id=item_id,
+                                warehouse_id=wh_id, amount_cents=cents, reason=reason, business_date=bdate,
+                                created_at=now))
+        seq += 1
+    touched: dict[int, set[int]] = {}
+    for p in postings:
+        if p[0] == "stock":
+            touched.setdefault(p[3], set()).add(p[2])
+    return {w: sorted(i) for w, i in touched.items()}
+
+
+_TRACE_DEPTH = 4
+
+
+def _split(amount: int, weights: list[int]) -> list[int]:
+    """``amount`` split by ``weights`` with the largest-remainder method (sums exactly, any sign)."""
+    total = sum(weights)
+    sign = -1 if amount < 0 else 1
+    base = [abs(amount) * w // total for w in weights]
+    order = sorted(range(len(weights)), key=lambda i: -(abs(amount) * weights[i] % total))
+    for i in order[: abs(amount) - sum(base)]:
+        base[i] += 1
+    return [sign * b for b in base]
+
+
+def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_id: int, in_ids: list[int],
+                      qty_in: int, amount: int, bal_of, out: list[tuple], depth: int) -> None:
+    """Place ``amount`` (the price difference of ``qty_in`` units that entered (item, wh) through the
+    movements ``in_ids``) where those units are now. Appends (kind, origin, item, wh, cents, reason).
+
+    - on hand: the share min(on hand, qty_in)/qty_in stays in this stock (ADR-0011);
+    - the rest follows the outflows after the goods arrived. It is followed only when that is
+      certain: the units were the only stock of the item here (nothing before, nothing added
+      since) so every outflow is theirs, or all outflows went one way. Sales -> COGS, a transfer ->
+      the same rule at the other warehouse, a production batch -> the same rule on its output;
+    - anything else (mixed stock with several destinations, supplier return, unexplained quantity,
+      too deep) is an open variance with the reason."""
+    if amount == 0:
+        return
+    if not in_ids or qty_in <= 0:
+        out.append(("variance", origin, item_id, wh_id, amount, "no_inflow"))
+        return
+    bal = bal_of(item_id, wh_id)
+    still = min(max(bal.qty_micro, 0), qty_in)
+    to_stock = amount if still == qty_in else muldiv(amount, still, qty_in)
+    if to_stock:
+        out.append(("stock", origin, item_id, wh_id, to_stock, ""))
+    rest = amount - to_stock
+    if rest == 0:
+        return
+    if depth >= _TRACE_DEPTH:
+        out.append(("variance", origin, item_id, wh_id, rest, "too_deep"))
+        return
+    first = min(in_ids)
+    here = (StockMovement.tenant_id == tenant_id, StockMovement.item_id == item_id,
+            StockMovement.warehouse_id == wh_id)
+    before = s.scalar(select(func.coalesce(func.sum(StockMovement.qty_micro), 0)).where(
+        *here, StockMovement.id < first)) or 0
+    later = list(s.scalars(select(StockMovement).where(*here, StockMovement.id > first,
+                                                      StockMovement.id.not_in(in_ids)).order_by(StockMovement.id)))
+    added = any(m.qty_micro > 0 for m in later)
+    dest: dict[tuple, int] = {}
+    for m in later:
+        if m.qty_micro >= 0:
             continue
-        bal = bals[(item_id, inv.warehouse_id)]
-        rq = received[item_id][0]
-        still = min(max(bal.qty_micro, 0), rq)
-        to_stock = muldiv(diff, still, rq) if still < rq else diff
-        to_cogs = diff - to_stock
-        if to_stock:
-            _move(s, bal, kind="invoice_adjustment", qty=0, value=to_stock, ref_type="supplier_document",
-                  ref_id=inv.id, ref_line=0, bdate=bdate, now=now)
-        if to_cogs:
-            _move(s, bal, kind="cogs_adjustment", qty=0, value=0, cogs=to_cogs, ref_type="supplier_document",
-                  ref_id=inv.id, ref_line=1, bdate=bdate, now=now)
+        if m.kind == "sale_consumption":
+            key = ("cogs",)
+        elif m.kind == "transfer_out":
+            key = ("transfer", m.ref_id)
+        elif m.kind == "production_consumption":
+            key = ("production", m.ref_id)
+        else:
+            key = ("other", m.kind)
+        dest[key] = dest.get(key, 0) + -m.qty_micro
+    consumed = qty_in - still
+    clean = before == 0 and not added and sum(dest.values()) == consumed
+    if not dest:
+        out.append(("variance", origin, item_id, wh_id, rest, "unexplained"))
+        return
+    if clean:
+        keys = sorted(dest)
+        shares = dict(zip(keys, _split(rest, [dest[k] for k in keys])))
+    elif len(dest) == 1:
+        shares = {next(iter(dest)): rest}
+    else:
+        out.append(("variance", origin, item_id, wh_id, rest, "mixed_stock"))
+        return
+    for key, cents in shares.items():
+        if cents == 0:
+            continue
+        if key[0] == "cogs":
+            out.append(("cogs", origin, item_id, wh_id, cents, ""))
+        elif key[0] == "transfer":
+            legs = list(s.scalars(select(StockMovement).where(
+                StockMovement.tenant_id == tenant_id, StockMovement.kind == "transfer_in",
+                StockMovement.ref_type == "transfer", StockMovement.ref_id == key[1],
+                StockMovement.item_id == item_id)))
+            to_wh = legs[0].warehouse_id if legs else wh_id
+            _trace_difference(s, tenant_id, origin, item_id, to_wh, [m.id for m in legs],
+                              sum(m.qty_micro for m in legs), cents, bal_of, out, depth + 1)
+        elif key[0] == "production":
+            made = list(s.scalars(select(StockMovement).where(
+                StockMovement.tenant_id == tenant_id, StockMovement.kind == "production_output",
+                StockMovement.ref_type == "production", StockMovement.ref_id == key[1])))
+            if len(made) != 1:
+                out.append(("variance", origin, item_id, wh_id, cents, "production_output"))
+                continue
+            m = made[0]
+            _trace_difference(s, tenant_id, origin, m.item_id, m.warehouse_id, [m.id], m.qty_micro, cents,
+                              bal_of, out, depth + 1)
+        else:
+            out.append(("variance", origin, item_id, wh_id, cents, key[1][:32]))
+
+
+def price_variances(s: Session, tenant_id: str) -> list[dict]:
+    """Open late-invoice differences that need a finance decision (never COGS by default)."""
+    rows = s.scalars(select(PriceVariance).where(PriceVariance.tenant_id == tenant_id).order_by(PriceVariance.id))
+    return [{"id": v.id, "document_id": v.document_id, "seq": v.seq, "item_id": v.item_id,
+             "at_item_id": v.at_item_id, "warehouse_id": v.warehouse_id, "amount_cents": v.amount_cents,
+             "reason": v.reason, "business_date": v.business_date.isoformat()} for v in rows]
 
 
 def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id: int, qty_micro: int,
@@ -895,8 +1039,11 @@ def reconcile(s: Session, tenant_id: str) -> dict:
             mismatches.append({"item_id": i, "warehouse_id": w, "balance": None, "movements": [int(q), int(v)]})
     value = s.scalar(select(func.coalesce(func.sum(StockBalance.value_cents), 0))
                      .where(StockBalance.tenant_id == tenant_id)) or 0
+    open_variance = s.scalar(select(func.coalesce(func.sum(PriceVariance.amount_cents), 0))
+                             .where(PriceVariance.tenant_id == tenant_id)) or 0
     return {"ok": not mismatches, "mismatches": mismatches, "negative_stock": negative,
-            "stock_value_cents": value, "cogs_cents": cogs(s, tenant_id)}
+            "stock_value_cents": value, "cogs_cents": cogs(s, tenant_id),
+            "price_variance_open_cents": int(open_variance)}
 
 
 # ------------------------------------------------------------- read models for the UI
