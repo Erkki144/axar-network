@@ -67,7 +67,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   async function render(container) {
     root = container; root.replaceChildren();
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    for (const [k, label] of [['invoices', 'Arved'], ['stock', 'Laoseis'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'], ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['warehouses', 'Laod']]) {
+    for (const [k, label] of [['invoices', 'Arved'], ['stock', 'Laoseis'], ['items', 'Kaubad'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'], ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['warehouses', 'Laod']]) {
       const b = el('button', `category-btn${st.tab === k ? ' active' : ''}`, label); b.type = 'button';
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k)); b.dataset.tab = k;
       b.addEventListener('click', () => { st.tab = k; st.card = null; st.count = null; render(root); });
@@ -78,6 +78,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     body.append(el('p', 'muted-p', 'Laadin…'));
     try { await loadMasters(); } catch (e) { body.replaceChildren(stateBox('error', `Laoandmeid ei saanud laadida: ${e.message}`)); return; }
     if (st.tab === 'warehouses') { await renderWarehouses(body); return; }
+    if (st.tab === 'items') { await renderItems(body); return; }       // the register needs no warehouse
     if (!st.warehouses.length) {
       body.replaceChildren(stateBox('error', 'Ladu puudub. Lisa kõigepealt ladu.'));
       const go = el('button', 'primary-btn', 'Lisa ladu'); go.type = 'button'; go.id = 'wh-first';
@@ -91,6 +92,159 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     else if (st.tab === 'counts') await (st.count ? renderCount(body) : renderCounts(body));
     else if (st.tab === 'production') await renderProduction(body);
     else await renderRecipes(body);
+  }
+
+  // ---------------------------------------------------------------- items (G1)
+
+  /** PRODUCT CORE G1: the stock item register. Group tree on the left, a searchable table on the
+   * right; a subgroup and a new item are made in the selected group; moving items shows exactly what
+   * changes first. Master data only: nothing here moves stock or changes a value. */
+  const ITEM_KIND_ET = { ingredient: 'tooraine', finished: 'valmistoode / pooltoode', resale: 'müügikaup', packaging: 'pakend' };
+  let itemsGen = 0;
+  async function renderItems(body, keep = {}) {
+    const sel = keep.sel ?? st.itemGroup ?? 'all';
+    st.itemGroup = sel;
+    const gen = ++itemsGen;                       // two quick clicks: only the last one draws
+    const query = keep.q ? `${sel === 'all' ? '?' : '&'}q=${encodeURIComponent(keep.q)}` : '';
+    const [{ data: groups }, { data: found }] = await Promise.all([
+      api('/api/v1/inventory/item-groups'),
+      api((sel === 'all' ? '/api/v1/inventory/items' : sel === 'none' ? '/api/v1/inventory/items?ungrouped=true'
+        : `/api/v1/inventory/items?group_id=${sel}`) + query)]);
+    // a large catalogue (100k items) is not drawn whole: the first ROW_CAP, then the server searches
+    const ROW_CAP = 500; const rows = found.slice(0, ROW_CAP); const capped = found.length > ROW_CAP;
+    if (gen !== itemsGen) return;
+    const byId = new Map(groups.map((g) => [g.id, g]));
+    const path = (id) => (id == null ? 'rühmata' : byId.get(id)?.path || '?');
+    const depth = (g) => { let d = 0; let x = g; while (x?.parent_id != null) { d += 1; x = byId.get(x.parent_id); } return d; };
+    body.replaceChildren();
+    const wrap = el('div', 'grp-wrap');
+    // left: the tree
+    const tree = el('nav', 'grp-tree'); tree.id = 'grp-tree'; tree.setAttribute('aria-label', 'Kaubarühmad');
+    const node = (key, label, cls) => {
+      const b = el('button', `grp-node${String(sel) === String(key) ? ' active' : ''}${cls ? ` ${cls}` : ''}`, label); b.type = 'button';
+      b.dataset.group = String(key); b.setAttribute('aria-current', String(String(sel) === String(key)));
+      b.addEventListener('click', () => renderItems(body, { sel: key }));
+      return b;
+    };
+    tree.append(node('all', 'Kõik kaubad'), node('none', 'Rühmata'));
+    for (const g of groups) {
+      const b = node(g.id, `${g.name} (${g.item_count})${g.active ? '' : ' – arhiivis'}`, g.active ? null : 'grp-archived');
+      b.style.paddingInlineStart = `${12 + depth(g) * 16}px`;
+      tree.append(b);
+    }
+    // right: actions for the selected group, search, the table, moving
+    const pane = el('section', 'grp-pane');
+    const g = typeof sel === 'number' ? byId.get(sel) : null;
+    const msg = el('div', 'grp-msg'); msg.id = 'grp-msg'; msg.setAttribute('role', 'status');
+    const fail = (e) => msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 409 ? e.message.replace('a group with this name already exists here', 'Sellise nimega rühm on siin juba olemas.')
+      .replace(/the group still has (\d+) active items; move them first/, 'Rühmas on veel $1 aktiivset kaupa – tõsta need enne ära.')
+      .replace('the group still has active subgroups; archive or move them first', 'Rühmas on veel aktiivseid alamrühmi.') : e.message));
+    pane.append(el('div', 'section-label', g ? g.path : sel === 'none' ? 'Rühmata kaubad' : 'Kõik kaubad'));
+    const tools = el('div', 'grp-tools');
+    const gName = el('input'); gName.id = 'grp-new-name'; gName.placeholder = g ? `Uus alamrühm: ${g.name} › …` : 'Uus rühm'; gName.maxLength = 100;
+    gName.setAttribute('aria-label', gName.placeholder);
+    const gAdd = el('button', 'secondary-btn', g ? '+ Alamrühm' : '+ Rühm'); gAdd.type = 'button'; gAdd.id = 'grp-add';
+    gAdd.addEventListener('click', async () => {
+      if (!gName.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta rühma nimi.')); return; }
+      try {
+        const { data } = await api('/api/v1/inventory/item-groups', { method: 'POST', body: { name: gName.value.trim(), parent_id: g ? g.id : null } });
+        announce(`Rühm ${data.name} loodud`); renderItems(body, { sel: data.id });
+      } catch (e) { fail(e); }
+    });
+    tools.append(gName, gAdd);
+    if (g) {
+      const ren = el('button', 'secondary-btn', 'Nimeta ümber'); ren.type = 'button'; ren.id = 'grp-rename';
+      ren.addEventListener('click', async () => {
+        if (!gName.value.trim()) { msg.replaceChildren(stateBox('error', 'Kirjuta uus nimi lahtrisse.')); return; }
+        try { await api(`/api/v1/inventory/item-groups/${g.id}`, { method: 'PUT', body: { name: gName.value.trim(), parent_id: g.parent_id, sort: g.sort, active: g.active } }); renderItems(body, { sel: g.id }); }
+        catch (e) { fail(e); }
+      });
+      const arc = el('button', 'secondary-btn', g.active ? 'Arhiveeri rühm' : 'Taasta rühm'); arc.type = 'button'; arc.id = 'grp-archive';
+      arc.addEventListener('click', async () => {
+        try { await api(`/api/v1/inventory/item-groups/${g.id}`, { method: 'PUT', body: { name: g.name, parent_id: g.parent_id, sort: g.sort, active: !g.active } }); renderItems(body, { sel: g.id }); }
+        catch (e) { fail(e); }
+      });
+      tools.append(ren, arc);
+    }
+    // new item straight into the selected group
+    const nf = el('form', 'grp-new-item'); nf.noValidate = true;
+    const nName = el('input'); nName.id = 'item-new-name'; nName.placeholder = g ? `Uus kaup rühma ${g.name}` : 'Uus kaup'; nName.setAttribute('aria-label', 'Uue kauba nimi');
+    const nKind = el('select'); nKind.id = 'item-new-kind'; nKind.setAttribute('aria-label', 'Kauba liik');
+    nKind.append(...Object.entries(ITEM_KIND_ET).map(([k, v]) => option(k, v)));
+    const nUom = el('select'); nUom.id = 'item-new-uom'; nUom.setAttribute('aria-label', 'Ühik'); nUom.append(option('kg', 'kg'), option('l', 'l'), option('pcs', 'tk'));
+    const nGo = el('button', 'primary-btn', 'Lisa kaup'); nGo.type = 'submit'; nGo.id = 'item-new-add';
+    nf.append(nName, nKind, nUom, nGo);
+    nf.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!nName.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta kauba nimi.')); return; }
+      if (g && !g.active) { msg.replaceChildren(stateBox('error', 'Arhiveeritud rühma ei saa kaupa lisada.')); return; }
+      try {
+        const { data } = await api('/api/v1/inventory/items', { method: 'POST', body: {
+          sku: `${slug(nName.value)}-${Date.now().toString(36).slice(-4).toUpperCase()}`, name: nName.value.trim(),
+          kind: nKind.value, uom: nUom.value, ...(g ? { group_id: g.id } : {}) } });
+        st.items.push(data); announce(`Kaup ${data.name} lisatud`); renderItems(body, { sel });
+      } catch (e) { fail(e); }
+    });
+    const q = el('input'); q.id = 'item-q'; q.type = 'search'; q.placeholder = 'Otsi nime või koodi järgi'; q.setAttribute('aria-label', 'Otsi kaupa');
+    q.value = keep.q || '';
+    const capNote = el('p', 'muted grp-cap'); capNote.id = 'item-cap';
+    capNote.textContent = capped ? `Näitan ${ROW_CAP} / ${found.length}. Kirjuta otsingusse ja vajuta Enter või vali kitsam rühm.` : '';
+    const table = el('table', 'sales-table grp-items'); const th = el('thead'); const hr = el('tr');
+    const all = el('input'); all.type = 'checkbox'; all.id = 'item-pick-all'; all.setAttribute('aria-label', 'Vali kõik nähtavad');
+    const allLabel = el('label', 'grp-pick'); allLabel.append(all);
+    const h0 = el('th'); h0.append(allLabel); hr.append(h0);
+    for (const h of ['Kaup', 'Kood', 'Liik', 'Ühik', 'Rühm']) hr.append(el('th', null, h));
+    th.append(hr); const tb = el('tbody');
+    for (const r of rows) {
+      const tr = el('tr'); tr.dataset.item = r.sku; tr.dataset.name = `${r.name} ${r.sku}`.toLocaleLowerCase('et');
+      const pick = el('input', 'item-pick'); pick.type = 'checkbox'; pick.value = String(r.id); pick.setAttribute('aria-label', `Vali ${r.name}`);
+      const lab = el('label', 'grp-pick'); lab.append(pick); const c0 = el('td'); c0.append(lab);
+      tr.append(c0, el('td', null, r.name), el('td', null, r.sku), el('td', null, ITEM_KIND_ET[r.kind] || r.kind), el('td', null, UOM_ET[r.uom]), el('td', 'grp-path', path(r.group_id)));
+      tb.append(tr);
+    }
+    if (!rows.length) { const tr = el('tr'); const c = el('td', 'muted', 'Selles rühmas kaupu pole.'); c.colSpan = 6; tr.append(c); tb.append(tr); }
+    table.append(th, tb);
+    q.addEventListener('keydown', (ev) => {      // Enter: ask the server (the whole catalogue, not only the drawn rows)
+      if (ev.key === 'Enter') { ev.preventDefault(); renderItems(body, { sel, q: q.value.trim() }); }
+    });
+    q.addEventListener('input', () => {
+      if (capped) return;                          // only part is drawn: filtering it would mislead
+      const s = q.value.trim().toLocaleLowerCase('et');
+      for (const tr of tb.querySelectorAll('tr[data-item]')) tr.hidden = s !== '' && !tr.dataset.name.includes(s);
+    });
+    all.addEventListener('change', () => { for (const x of tb.querySelectorAll('tr:not([hidden]) .item-pick')) x.checked = all.checked; });
+    // moving: preview first, then confirm (one plan = one request)
+    const mv = el('div', 'grp-move');
+    const to = el('select'); to.id = 'move-to'; to.setAttribute('aria-label', 'Tõsta rühma');
+    to.append(option('', '– vali sihtrühm –'), option('none', '– rühmata –'), ...groups.filter((x) => x.active).map((x) => option(x.id, x.path)));
+    const pv = el('button', 'secondary-btn', 'Tõsta valitud…'); pv.type = 'button'; pv.id = 'move-preview';
+    const plan = el('div', 'grp-plan'); plan.id = 'move-plan';
+    pv.addEventListener('click', async () => {
+      plan.replaceChildren(); msg.replaceChildren();
+      const ids = [...tb.querySelectorAll('.item-pick:checked')].map((x) => Number(x.value));
+      if (!ids.length) { msg.replaceChildren(stateBox('error', 'Vali enne kaubad.')); return; }
+      if (!to.value) { msg.replaceChildren(stateBox('error', 'Vali sihtrühm.')); return; }
+      const target = to.value === 'none' ? null : Number(to.value);
+      try {
+        const { data } = await api('/api/v1/inventory/items/regroup', { method: 'POST', body: { item_ids: ids, group_id: target, preview: true } });
+        if (!data.changes.length) { plan.append(el('p', 'muted', 'Valitud kaubad on juba selles rühmas.')); return; }
+        const ul = el('ul', 'grp-plan-list');
+        for (const c of data.changes) ul.append(el('li', null, `${c.name}: ${path(c.from)} → ${path(c.to)}`));
+        const ok = el('button', 'primary-btn', `Kinnita (${data.changes.length})`); ok.type = 'button'; ok.id = 'move-confirm';
+        ok.addEventListener('click', async () => {
+          ok.disabled = true;
+          try {
+            await api('/api/v1/inventory/items/regroup', { method: 'POST', body: { item_ids: data.changes.map((c) => c.item), group_id: target } });
+            announce(`${data.changes.length} kaupa tõstetud`); renderItems(body, { sel });
+          } catch (e) { ok.disabled = false; fail(e); }
+        });
+        plan.append(el('p', null, 'Muutub ainult rühm. Laoseis, väärtus ja kood jäävad samaks.'), ul, ok);
+      } catch (e) { fail(e); }
+    });
+    mv.append(to, pv);
+    pane.append(tools, nf, msg, q, capNote, table, mv, plan);
+    wrap.append(tree, pane);
+    body.append(wrap);
   }
 
   // ---------------------------------------------------------------- invoices
