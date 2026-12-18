@@ -241,19 +241,27 @@ def analyse(sql: str, catalog: Catalog, name: str = "", kind: str = "procedure")
     chunks: list[list[tuple[str, str]]] = []
     cur: list[tuple[str, str]] = []
     depth = 0
+    case_depth = 0  # CASE ... ELSE ... END is one expression: its ELSE / END start no statement
     for idx, tok in enumerate(toks):
         k, v = tok
         if k == "op" and v == "(":
             depth += 1
         elif k == "op" and v == ")":
             depth = max(0, depth - 1)
+        in_case = case_depth > 0
+        if k == "name" and v == "case":
+            case_depth += 1
+        elif k == "name" and v == "end" and case_depth:
+            case_depth -= 1
         nxt = toks[idx + 1] if idx + 1 < len(toks) else ("", "")
         prev = toks[idx - 1][1] if idx else ""
         starts = (k == "name" and depth == 0 and v in _STMT and not (v == "update" and nxt == ("op", "("))
+                  and not (in_case and v in ("else", "end"))
                   and prev not in ("for", "then", "union", "all", "except", "intersect")
-                  and not (v == "select" and cur and _cur_head(cur) in ("insert", "with") and _no_select_yet(cur))
-                  and not (v in ("update", "delete", "insert", "select") and cur and _cur_head(cur) in ("merge", "with"))
-                  and not (v == "set" and cur and _cur_head(cur) in ("update", "merge"))
+                  and not (v == "select" and cur and _eff_head(cur)[0] in ("insert", "with")
+                           and _no_select_yet(cur[_eff_head(cur)[1]:]))
+                  and not (v in ("update", "delete", "insert", "select") and cur and _eff_head(cur)[0] in ("merge", "with"))
+                  and not (v == "set" and cur and _eff_head(cur)[0] in ("update", "merge"))
                   and not (v == "with" and (prev == ")" or nxt == ("op", "("))))
         if starts and cur:
             chunks.append(cur)
@@ -338,8 +346,57 @@ def _table_ref(toks, i):
     return (table, alias, j)
 
 
+def _eff_head(cur) -> tuple[str, int]:
+    """Statement keyword of a chunk being built, looking past WITH cte AS (...)."""
+    i = _main_stmt(cur)
+    return (cur[i][1], i) if i else (_cur_head(cur), 0)
+
+
+def _main_stmt(ch) -> int:
+    """Index of the statement keyword: 0, or for WITH cte AS (...) the first top-level statement
+    keyword after the CTE definitions."""
+    if _cur_head(ch) != "with":
+        return 0
+    depth = 0
+    for i, (k, v) in enumerate(ch):
+        if k == "op" and v == "(":
+            depth += 1
+        elif k == "op" and v == ")":
+            depth -= 1
+        elif i and depth == 0 and k == "name" and v in ("select", "insert", "update", "delete", "merge"):
+            return i
+    return 0
+
+
+def _groups(ch) -> tuple[list[int], dict[int, int]]:
+    """Sub-query scopes: for each token the id of the innermost parenthesised SELECT around it
+    (0 = the statement itself), and each scope's parent. Unqualified columns resolve in their own
+    scope first, then outwards - as SQL does."""
+    gid, parent, stack, out, nxt_id = 0, {0: 0}, [], [], 1
+    for i, (k, v) in enumerate(ch):
+        if k == "op" and v == "(":
+            stack.append(gid)
+            if i + 1 < len(ch) and ch[i + 1] == ("name", "select"):
+                parent[nxt_id] = gid
+                gid, nxt_id = nxt_id, nxt_id + 1
+            out.append(gid)
+            continue
+        if k == "op" and v == ")":
+            out.append(gid)
+            gid = stack.pop() if stack else 0
+            continue
+        if k == "name" and v in ("union", "except", "intersect"):  # each branch is its own scope
+            parent[nxt_id] = parent[gid] if gid else 0
+            gid, nxt_id = nxt_id, nxt_id + 1
+        out.append(gid)
+    return out, parent
+
+
 def _chunk(ch, m: Module, cat: Catalog):
-    head = _cur_head(ch)
+    h0 = _main_stmt(ch)
+    head = ch[h0][1] if h0 else _cur_head(ch)
+    grp, gparent = _groups(ch)
+    declared: dict[int, list[str]] = defaultdict(list)   # scope -> tables named in its FROM / JOIN
     aliases: dict[str, str] = {}
     sources: list[str] = []
     target = None
@@ -356,6 +413,7 @@ def _chunk(ch, m: Module, cat: Catalog):
         return b
 
     # table sources: FROM/JOIN/USING/APPLY + target forms
+    output_at, out_into, out_lhs = None, [], set()
     i = 0
     while i < len(ch):
         k, v = ch[i]
@@ -373,11 +431,28 @@ def _chunk(ch, m: Module, cat: Catalog):
                     tvfs.append(_bare(t[2:]))
                 else:
                     sources.append(t)
+                    declared[grp[i]].append(t)
                     aliases[a or _bare(t)] = t
                     aliases[_bare(t)] = t
                     _hints(ch, j, m)
                 i = j
                 continue
+        if k == "name" and v == "into" and i + 1 < len(ch) and ch[i + 1][0] == "name" and output_at is not None \
+                and i > output_at:
+            t = ch[i + 1][1]
+            cols, j = [], i + 2
+            if j < len(ch) and ch[j] == ("op", "("):
+                j += 1
+                while j < len(ch) and ch[j] != ("op", ")"):
+                    if ch[j][0] == "name":
+                        cols.append(_bare(ch[j][1]))
+                        out_lhs.add(j)
+                    j += 1
+            out_into.append((t, cols))
+            i = j
+            continue
+        if k == "name" and v == "output" and output_at is None:
+            output_at = i
         if k == "name" and v == "into" and i + 1 < len(ch) and ch[i + 1][0] == "name":
             t = ch[i + 1][1]
             if head == "select":
@@ -392,19 +467,33 @@ def _chunk(ch, m: Module, cat: Catalog):
                     target_alias = r[1]
         i += 1
 
-    if head == "insert" and target is None and len(ch) > 1 and ch[1][0] == "name":
-        target = ch[1][1]
-    if head == "update" and len(ch) > 1 and ch[1][0] == "name":
-        target = ch[1][1]
-        _hints(ch, 2, m)
-    if head == "delete" and target is None and len(ch) > 1 and ch[1][0] == "name":
-        target = ch[1][1]
+    t1 = h0 + 1  # the token after the statement keyword
+    if t1 < len(ch) and ch[t1] == ("name", "top") and head in ("update", "delete", "insert"):
+        j = t1 + 1
+        if j < len(ch) and ch[j] == ("op", "("):
+            while j < len(ch) and ch[j] != ("op", ")"):
+                j += 1
+            j += 1
+        else:
+            j += 1
+        t1 = j
+        if head == "update":
+            _hints(ch, t1 + 1, m)
+    if head == "insert" and target is None and len(ch) > t1 and ch[t1][0] == "name":
+        target = ch[t1][1]
+        if target == "into" and len(ch) > t1 + 1:
+            target = ch[t1 + 1][1]
+    if head == "update" and len(ch) > t1 and ch[t1][0] == "name":
+        target = ch[t1][1]
+        _hints(ch, t1 + 1, m)
+    if head == "delete" and target is None and len(ch) > t1 and ch[t1][0] == "name":
+        target = ch[t1][1]
     if head == "merge" and target is None:
-        r = _table_ref(ch, 1)
+        r = _table_ref(ch, t1)
         if r:
             target, target_alias = r[0], r[1]
-    if head == "truncate" and len(ch) > 2:
-        target, op = ch[2][1], "delete"
+    if head == "truncate" and len(ch) > t1 + 1:
+        target, op = ch[t1 + 1][1], "delete"
     if target and target in aliases and head in ("update", "delete"):  # UPDATE a SET .. FROM t a
         target = aliases[target]
     for t in tvfs:
@@ -420,7 +509,7 @@ def _chunk(ch, m: Module, cat: Catalog):
         tgt = None
 
     # SET list (UPDATE and MERGE ... UPDATE SET)
-    lhs_idx = set()
+    lhs_idx = set(out_lhs)
     for i, (k, v) in enumerate(ch):
         if k == "name" and v == "set" and head in ("update", "merge"):
             j, depth = i + 1, 0
@@ -462,6 +551,12 @@ def _chunk(ch, m: Module, cat: Catalog):
                         lhs_idx.add(j)
                     j += 1
 
+    for t, cols in out_into:  # OUTPUT ... INTO t (cols): rows of the DML go into another table
+        b = resolve(t)
+        if b.startswith("#") or b.startswith("@"):
+            m.temp_tables.add(b) if b.startswith("#") else None
+        else:
+            m.write(b, "insert", cols, implicit_all=not cols)
     if tgt:
         if head == "insert" or (head == "select" and op == "insert"):
             m.write(tgt, "insert", ins_cols, implicit_all=not ins_cols)
@@ -493,6 +588,10 @@ def _chunk(ch, m: Module, cat: Catalog):
         if "." in v:
             q, c = v.rsplit(".", 1)
             q = q.split(".")[-1]
+            if q in _PSEUDO and not m.parent and tgt:   # OUTPUT inserted.x / deleted.x of the DML target
+                if c in cat.columns.get(tgt, ()) :
+                    m.reads[tgt].add(c)
+                continue
             if q in aliases:
                 t = resolve(aliases[q])
                 if not t.startswith("#") and (not cat.has(t) or c in cat.columns[t] or c == "*"):
@@ -502,7 +601,13 @@ def _chunk(ch, m: Module, cat: Catalog):
             continue
         if v in aliases or v in _LOCK_HINTS:
             continue
-        owners = [t for t in set(scope) if cat.has(t) and v in cat.columns[t]]
+        g, owners = grp[i], []
+        while True:  # innermost scope that has the column wins; then its parent
+            local = {resolve(t) for t in declared.get(g, [])} | ({tgt} if g == 0 and tgt and tgt in scope else set())
+            owners = [t for t in local if cat.has(t) and v in cat.columns[t]]
+            if owners or g == 0:
+                break
+            g = gparent[g]
         if len(owners) == 1:
             m.reads[owners[0]].add(v)
         elif len(owners) > 1:

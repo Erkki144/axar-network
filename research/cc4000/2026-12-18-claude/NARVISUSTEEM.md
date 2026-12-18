@@ -30,11 +30,27 @@ Mida AXARi numbrid ei tähenda: „kirjutatakse testides“ ei tähenda, et vä�
 
 | Tööriist | Mida teeb | Tõend |
 |---|---|---|
-| `tools/tsql_lineage.py` | Leiab iga T-SQL mooduli kohta, milliseid **välju** see loeb ja kirjutab. Tunneb ära INSERT/UPDATE/DELETE/MERGE/SELECT INTO/TRUNCATE ja aliased. Triggerite puhul leiab vanem-tabeli, sündmused ja `UPDATE(col)` tingimused (`inserted`/`deleted` → vanemtabel). Märgib tehingud, TRY/CATCH, RAISERROR/THROW, @@ERROR, XACT_ABORT, kursorid, lukuvihjed (NOLOCK!), @@IDENTITY ja dünaamilise SQL-i. Ehitab **sündmusepõhise** triggerikaskaadi: ahel jätkub ainult siis, kui kirjutatakse järgmise tabeli triggerit käivitava operatsiooniga ja valvatud veeruga. | 23 testi sünteetilisel T-SQL-il; 18/18 mutanti tapetud (`mutate_lineage.py`; ühe samaväärse mutandi põhjendus on failis); 400 juhusliku sisendiga fuzz ei kuku |
+| `tools/tsql_lineage.py` | Leiab iga T-SQL mooduli kohta, milliseid **välju** see loeb ja kirjutab. Tunneb ära INSERT/UPDATE/DELETE/MERGE/SELECT INTO/TRUNCATE ja aliased. Triggerite puhul leiab vanem-tabeli, sündmused ja `UPDATE(col)` tingimused (`inserted`/`deleted` → vanemtabel). Märgib tehingud, TRY/CATCH, RAISERROR/THROW, @@ERROR, XACT_ABORT, kursorid, lukuvihjed (NOLOCK!), @@IDENTITY ja dünaamilise SQL-i. Ehitab **sündmusepõhise** triggerikaskaadi: ahel jätkub ainult siis, kui kirjutatakse järgmise tabeli triggerit käivitava operatsiooniga ja valvatud veeruga. | 23 testi sünteetilisel T-SQL-il ja 5 veerutaseme kuldtesti (§3a); 25/25 mutanti tapetud (`mutate_lineage.py`; ühe samaväärse mutandi põhjendus on failis); 400 juhusliku sisendiga fuzz ei kuku |
 | `tools/export_for_lineage.ps1` | PRIME'i kohalik, ainult lugev eksport: moodulid, veerud ja `sys.sql_expression_dependencies` | jooksutamata: vajab kohalikku arvutit (§8) |
 | `--validate-deps` | Võrdleb analüsaatorit SQL Serveri enda sõltuvuskataloogiga (precision/recall tabeli tasemel). Nii on analüsaatori kvaliteet mõõdetud number. | test |
 | `--public` | Avaldatav väljund on ainult arvud ja anonüümsed indeksid. Nimesid ega SQL-teksti selles pole. | test kontrollib, et nimed ei leki |
 | `tools/axar_lineage.py` + `AXAR-ELUPUU-KIHID.html` | AXARi kihikaart: nupp → API (õigus, rollid) → tabel → väli ja API → sündmus → tarbija → tabel. Interaktiivne, mõlemas suunas. | 3 testi; andmed: #186 kaart `7590d6e` + selle öö veerumõõtmine |
+
+## 3a. Veerutaseme õigsus käsitsi märgendatud fikstuuridel (AION 18.12)
+
+Tabeli tasemel recall ei tõenda, et veerud on õiged. Seepärast on lisatud `tools/column_gold.py`: sünteetiline T-SQL, mille vastused on käsitsi kirja pandud T-SQL semantika järgi, mitte analüsaatori väljundist. `tools/evaluate_columns.py` arvutab kirjutamise ja lugemise täpsuse ning saagise eraldi. Dünaamiline SQL on eraldi „teadmata“ nimetajas ja seda ei hinnata.
+
+| Komplekt | Kirjutamine P / R | Lugemine P / R | Märkus |
+|---|---|---|---|
+| GOLD, esimene jooks (15 fikstuuri) | 1,0 / 0,957 | 0,977 / 0,955 | leidis 3 viga: `CASE … ELSE … END` lõhkus lause, CTE + UPDATE alias, alampäringu ulatus |
+| HELD_OUT, **esimene jooks enne parandusi** (6) | 1,0 / **0,70** | 1,0 / **0,82** | puudu jäid `OUTPUT … INTO`, `UNION`-i teine haru ja `UPDATE TOP (n)` |
+| Pärast parandusi: GOLD (16) ja HELD_OUT (6) | 1,0 / 1,0 | 1,0 / 1,0 | dünaamiline SQL on 1/1 märgitud; mitmeti mõistetav veerg on loendatud, mitte arvatud |
+
+Ausalt öeldes:
+- fikstuurid ja analüsaatori kirjutas sama agent;
+- esimese kontrolljooksu tulemus on failis (`HELD_OUT_FIRST_RUN`) ega muutu.
+
+Seega on 1,0 tulemus nendel fikstuuridel, mitte CC4000-l. AION ja PRIME võivad lisada oma fikstuure `GOLD`-loendisse ning hindaja hindab kõike, mis seal on. CC4000 veerutaseme väide nõuab endiselt K1–K2 jooksu (§8).
 
 ## 4. CC4000 struktuur: staatilised faktid ja nende piirid
 
@@ -67,6 +83,7 @@ Allikas on PRIME'i anonüümne graaf (`elupuu-data.json.gz`, sha256 `30a287ee…
 ## 7. Metoodika õppetunnid (et keegi ei kordaks)
 
 - **Vananenud .pyc valetab mutatsioonitestis.** Kui mutant kirjutatakse samal sekundil, laadib Python eelmise mutandi baitkoodi. Tööriistade mutatsiooniskriptid kasutavad nüüd `-B` ja `PYTHONDONTWRITEBYTECODE`. #188 tõend ei ole mõjutatud, sest iga mutandi testid kestavad seal üle 10 s ja baitkood kompileeritakse uuesti.
+- **Analüsaatori autori fikstuurid ei ole sõltumatud.** Esimene kontrolljooks (enne parandusi) andis kirjutamise saagiseks 0,70. Ainult enda fikstuuride järgi oleks tulemus olnud 1,0. Iga uue mustri jaoks tuleb kontrollfikstuurid kirjutada **enne** jooksu ja esimene tulemus säilitada.
 - **Testide sihilik rikkumine ei ole tootekäitumine.** Kooskõlatestid kustutavad meelega ridu `stock_movements` ja `export_queue` tabelist. Mõõtmine eristab nüüd päritolu: rakenduse kood või test.
 
 ## 8. Kohaliku ligipääsu järjekord (PRIME, omaniku arvuti)

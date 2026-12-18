@@ -22,6 +22,14 @@ M = {
  "L16 tran flag": ('if w == "begin" and nx in ("tran", "transaction", "distributed"):', 'if False:'),
  "L17 validate drops parent": ('mine.discard(m.parent)\n', '\n'),
  "L19 execute-as header": ('and toks[j - 1][1] != "execute")', ')'),
+ # column gold (AION 18.12): killed by test_column_gold.py
+ "L20 CASE ELSE splits": ('and not (in_case and v in ("else", "end"))', ''),
+ "L21 CTE head ignored": ('    h0 = _main_stmt(ch)\n', '    h0 = 0\n'),
+ "L22 no sub-query scopes": ('            if owners or g == 0:\n                break', '            if True:\n                break'),
+ "L23 union one scope": ('if k == "name" and v in ("union", "except", "intersect"):', 'if False:'),
+ "L24 UPDATE TOP target": ('if t1 < len(ch) and ch[t1] == ("name", "top")', 'if False and t1 < len(ch)'),
+ "L25 OUTPUT INTO dropped": ('            m.write(b, "insert", cols, implicit_all=not cols)\n', '            pass\n'),
+ "L26 OUTPUT pseudo read": ('if q in _PSEUDO and not m.parent and tgt:', 'if False:'),
  "L18 public leaks names": ('out = {"format": FORMAT, "evidence": "static-parsed", "coverage": coverage(modules, cat, mdl)}', 'out = {"format": FORMAT, "names": [m.name for m in modules], "coverage": coverage(modules, cat, mdl)}'),
 }
 res = {}
@@ -30,7 +38,7 @@ atexit.register(lambda: src.write_text(orig))  # never leave a mutant behind
 for k, (a, b) in M.items():
     assert orig.count(a) == 1, (k, orig.count(a))
     src.write_text(orig.replace(a, b))
-    r = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-o", "addopts=", str(d / "test_tsql_lineage.py")], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-o", "addopts=", str(d / "test_tsql_lineage.py"), str(d / "test_column_gold.py")], capture_output=True, text=True)
     res[k] = "KILLED" if r.returncode else "SURVIVED"
     print(k, res[k], flush=True)
 src.write_text(orig)
