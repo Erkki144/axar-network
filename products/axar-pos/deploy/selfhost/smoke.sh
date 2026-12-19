@@ -1,0 +1,70 @@
+#!/bin/sh
+# End-to-end check of the self-hosted stack, isolated from a real install:
+# own project name, own env file, own port, own backup folder; removed at the end.
+#   ./smoke.sh            (builds the image)      SMOKE_NO_BUILD=1 ./smoke.sh  (uses axar-pos:local)
+set -eu
+cd "$(dirname "$0")"
+P=axar-smoke-$$; WORK=$(mktemp -d); ENVF=$WORK/smoke.env; BK=$WORK/backups; PORT=${SMOKE_PORT:-18000}
+mkdir -p "$BK"
+rnd() { python3 -c 'import secrets;print(secrets.token_urlsafe(24))'; }
+KEY=$(python3 -c 'import base64,secrets;print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')
+OWNERPW=$(rnd); APPPW=$(rnd)
+cat > "$ENVF" <<ENV
+AXAR_OWNER_DB_PASSWORD=$OWNERPW
+AXAR_APP_DB_PASSWORD=$APPPW
+AXAR_POS_SECRET_KEY=$KEY
+AXAR_PORT=$PORT
+AXAR_BACKUP_UID=$(id -u)
+AXAR_BACKUP_DIR=$BK
+ENV
+export AXAR_COMPOSE_ARGS="-p $P --env-file $ENVF" AXAR_BACKUP_DIR="$BK"
+dc() { docker compose $AXAR_COMPOSE_ARGS "$@"; }
+pass=0; fail=0
+ok()  { pass=$((pass+1)); echo "PASS $1"; }
+bad() { fail=$((fail+1)); echo "FAIL $1"; }
+cleanup() { dc --profile tools down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$WORK"; }
+trap cleanup EXIT
+
+if [ -z "${SMOKE_NO_BUILD:-}" ]; then dc build app; fi
+dc up -d --no-build --wait --wait-timeout 120 db app
+
+# 1 health
+code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/health" || true)
+[ "$code" = 200 ] && ok "health 200" || bad "health returned $code"
+
+# 2 port bound to loopback only
+b=$(dc port app 8000); case "$b" in 127.0.0.1:*) ok "app port bound to $b";; *) bad "app port bound to $b";; esac
+
+# 3 request role is not superuser, cannot bypass RLS, does not own the tables
+r=$(dc exec -T -e PGPASSWORD="$APPPW" db psql -h 127.0.0.1 -U axar_app -d axar -tAc \
+  "select rolsuper::text||rolbypassrls::text||(select count(*) from pg_tables where schemaname='public' and tableowner=current_user) from pg_roles where rolname=current_user")
+[ "$r" = "falsefalse0" ] && ok "axar_app: no superuser, no BYPASSRLS, owns 0 tables" || bad "axar_app privileges: $r"
+
+# 4 migrations ran to the single head
+n=$(dc exec -T db psql -U axar_owner -d axar -tAc "select count(*) from alembic_version")
+[ "$n" = 1 ] && ok "alembic at one head ($(dc exec -T db psql -U axar_owner -d axar -tAc 'select version_num from alembic_version'))" || bad "alembic_version rows: $n"
+
+# 5 pilot profile refuses an unsafe configuration (owner connection == app connection)
+APPURL="postgresql+psycopg://axar_app:$APPPW@db:5432/axar"
+if dc run --rm --no-deps -e AXAR_POS_ADMIN_DATABASE_URL="$APPURL" app \
+     python -c "from axar_pos.api import create_app; create_app()" >"$WORK/neg.log" 2>&1; then
+  bad "pilot started with owner==app connection"
+else grep -q "refusing to start the pilot profile" "$WORK/neg.log" && ok "pilot refuses owner==app connection" || bad "unexpected failure: $(tail -1 "$WORK/neg.log")"; fi
+
+# 6 owner bootstrap (non-interactive), then data survives a full stop/start
+dc run --rm --no-deps -e AXAR_POS_BOOTSTRAP_PASSWORD="smoke-$(rnd)" -e AXAR_POS_BOOTSTRAP_PIN=4826 app \
+  python -m axar_pos.cli bootstrap --tenant smoke --tenant-name "Smoke OÜ" --owner-name Omanik --login omanik >/dev/null 2>&1 \
+  && ok "owner bootstrap" || bad "owner bootstrap"
+dc down >/dev/null 2>&1; dc up -d --no-build --wait --wait-timeout 120 db app
+s=$(dc exec -T db psql -U axar_owner -d axar -tAc "select count(*) from tenants where id='smoke'")
+[ "$s" = 1 ] && ok "data persists across down/up" || bad "tenant rows after restart: $s"
+
+# 7 backup + restore drill (scratch database, table-by-table compare)
+./backup.sh >"$WORK/bk.log" 2>&1 && ls "$BK"/*.dump.sha256 >/dev/null 2>&1 && ok "backup written with checksum" || bad "backup: $(tail -2 "$WORK/bk.log")"
+./backup.sh drill >"$WORK/drill.log" 2>&1 && grep -q "restore drill OK" "$WORK/drill.log" && ok "restore drill OK" || bad "drill: $(tail -3 "$WORK/drill.log")"
+
+# 8 no secret appears in any container log
+if dc logs --no-color 2>&1 | grep -qF -e "$KEY" -e "$OWNERPW" -e "$APPPW"; then bad "a secret appears in logs"; else ok "no secret in logs"; fi
+
+echo "smoke: $pass passed, $fail failed"
+[ "$fail" = 0 ]

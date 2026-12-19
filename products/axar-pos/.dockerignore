@@ -1,0 +1,11 @@
+**/__pycache__
+**/*.pyc
+.axar-local
+.pytest_cache
+.venv
+*.db
+tests
+tests_e2e
+docs
+deploy/selfhost/.env
+deploy/selfhost/backups

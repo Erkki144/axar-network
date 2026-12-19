@@ -1,0 +1,72 @@
+# AXAR POS self-hosted: PostgreSQL 16 + AXAR (one process, migrates on start).
+#   ./setup.sh            # once: writes .env with random secrets (chmod 600)
+#   docker compose up -d --build
+# The app listens on 127.0.0.1:8000 only. For access from other machines use
+# the "public" profile (Caddy, HTTPS) or a VPN; never publish port 8000 openly.
+name: axar
+services:
+  db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: axar
+      POSTGRES_USER: axar_owner
+      POSTGRES_PASSWORD: ${AXAR_OWNER_DB_PASSWORD:?run ./setup.sh first}
+      AXAR_APP_DB_PASSWORD: ${AXAR_APP_DB_PASSWORD:?run ./setup.sh first}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U axar_owner -d axar"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build:
+      context: ../..
+      dockerfile: deploy/selfhost/Dockerfile
+    image: axar-pos:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      AXAR_POS_PROFILE: pilot
+      AXAR_POS_DATABASE_URL: postgresql+psycopg://axar_app:${AXAR_APP_DB_PASSWORD}@db:5432/axar
+      AXAR_POS_ADMIN_DATABASE_URL: postgresql+psycopg://axar_owner:${AXAR_OWNER_DB_PASSWORD}@db:5432/axar
+      AXAR_POS_SECRET_KEY: ${AXAR_POS_SECRET_KEY:?run ./setup.sh first}
+      AXAR_POS_TIMEZONE: ${AXAR_POS_TIMEZONE:-Europe/Tallinn}
+      AXAR_POS_INPROCESS_WORKER: "1"
+    ports:
+      - "127.0.0.1:${AXAR_PORT:-8000}:8000"
+
+  # Backups and restore drills (./backup.sh). Runs as the host user that owns ./backups.
+  backup:
+    profiles: ["tools"]
+    image: axar-pos:local
+    depends_on:
+      db:
+        condition: service_healthy
+    user: "${AXAR_BACKUP_UID:-10001}"
+    environment:
+      AXAR_POS_ADMIN_DATABASE_URL: postgresql+psycopg://axar_owner:${AXAR_OWNER_DB_PASSWORD}@db:5432/${AXAR_BACKUP_DB:-axar}
+    volumes:
+      - ${AXAR_BACKUP_DIR:-./backups}:/backups
+    entrypoint: ["python", "-m", "axar_pos.backup"]
+
+  caddy:
+    profiles: ["public"]
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    environment:
+      AXAR_DOMAIN: ${AXAR_DOMAIN:-}
+    command: ["sh", "-c", "test -n \"$$AXAR_DOMAIN\" || { echo set AXAR_DOMAIN in .env; exit 1; }; exec caddy reverse-proxy --from \"$$AXAR_DOMAIN\" --to app:8000"]
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddydata:/data
+
+volumes:
+  pgdata:
+  caddydata:
