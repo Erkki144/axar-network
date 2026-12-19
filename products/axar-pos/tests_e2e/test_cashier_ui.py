@@ -78,7 +78,7 @@ def test_catalog_comes_from_api_and_sale_uses_server_amounts(phone, server):
     expect(phone.locator("#vat")).to_have_text("1,54 €")
     t0 = time.perf_counter()
     phone.click("#pay-button"); phone.click("#tender-input")
-    phone.locator(".quick-amounts button", has_text="10 €").click()
+    phone.locator(".quick-amounts button", has_text="10,00 €").click()
     phone.click("#confirm-payment"); clicks += 3  # pay, 10 €, confirm
     expect(phone.locator("#change-due")).to_have_text("Tagasi 2,05 €")
     latency_ms = round((time.perf_counter() - t0) * 1000)
