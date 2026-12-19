@@ -427,3 +427,13 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .inv-pack-list{list-style:none;padding:0;margin:8px 0;display:flex;flex-direction:column;gap:6px}
 .inv-pack-list li{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .inv-pack-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;align-items:end}
+
+/* PRODUCT CORE S1: supplier wording and suggestions on an invoice line */
+.inv-sup-name { min-width: 12rem; }
+.inv-remember { display: inline-flex; gap: .3rem; align-items: center; }
+.inv-suggest { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.inv-suggest:empty { display: none; }
+.inv-cand { min-height: 44px; padding: .4rem .7rem; border-radius: 8px; }
+.inv-differs { border: 2px solid #c77700; }
+.inv-known { color: #12733a; font-weight: 600; }
+.inv-conflict { color: #a3261b; font-weight: 600; }

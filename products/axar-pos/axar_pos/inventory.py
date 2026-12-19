@@ -252,6 +252,11 @@ class DocLine:
     vat_recoverable: bool = True
     pack_id: int | None = None
     pack_count: int | None = None
+    # PRODUCT CORE slice 1: the line as the supplier wrote it, and whether a person confirmed
+    # that this supplier name means this item/pack (learned for the next delivery)
+    supplier_name: str | None = None
+    supplier_code: str | None = None
+    remember_name: bool = False
 
 
 # --- packs (P1, #60 product chain) -------------------------------------------------------------
@@ -368,7 +373,11 @@ def _resolve_line_qty(s: Session, tenant_id: str, supplier_id: int, ln: DocLine)
 
 def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: str, doc_no: str, doc_date: date,
                     warehouse_id: int, lines: list[DocLine], freight_cents: int, actor: str, now: datetime,
-                    matches_document_id: str | None = None) -> SupplierDocument:
+                    matches_document_id: str | None = None,
+                    on_learned: Callable[[dict], None] | None = None) -> SupplierDocument:
+    """``on_learned`` is called for every supplier name a person confirmed on this document (new or
+    re-pointed), BEFORE the single commit, so the caller's audit row joins the same transaction."""
+    from . import receiving
     if doc_type not in ("delivery_note", "invoice"):
         raise InvalidInventory("doc_type must be delivery_note or invoice")
     if s.scalar(select(Supplier.id).where(Supplier.id == supplier_id, Supplier.tenant_id == tenant_id)) is None:
@@ -382,6 +391,12 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         qty = _resolve_line_qty(s, tenant_id, supplier_id, ln)
         if qty <= 0 or ln.net_cents < 0 or not 0 <= ln.vat_rate_bp <= 10000:
             raise InvalidInventory("invalid line quantity, amount or VAT rate")
+        if ln.supplier_name is not None and len(ln.supplier_name) > receiving.MAX_NAME:
+            raise InvalidInventory("a supplier line name is at most 200 characters")
+        if ln.supplier_code is not None and len(ln.supplier_code) > 64:
+            raise InvalidInventory("a supplier line code is at most 64 characters")
+        if ln.remember_name and not receiving.name_key(ln.supplier_name):
+            raise InvalidInventory("to remember a supplier name, the line needs that name")
         qtys.append(qty)
     if matches_document_id is not None:
         base = s.scalar(select(SupplierDocument).where(SupplierDocument.id == matches_document_id,
@@ -398,14 +413,31 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     doc.lines = [SupplierDocumentLine(tenant_id=tenant_id, line_no=i, item_id=ln.item_id, qty_micro=qty,
                                       net_cents=ln.net_cents, vat_rate_bp=ln.vat_rate_bp,
                                       vat_recoverable=ln.vat_recoverable, pack_id=ln.pack_id,
-                                      pack_count=ln.pack_count)
+                                      pack_count=ln.pack_count,
+                                      supplier_name=(ln.supplier_name or "").strip() or None,
+                                      supplier_code=(ln.supplier_code or "").strip() or None)
                  for i, (ln, qty) in enumerate(zip(lines, qtys), start=1)]
     s.add(doc)
     try:
-        s.commit()
+        s.flush()
     except IntegrityError:
         s.rollback()
         raise DuplicateDocument("this supplier document number is already registered") from None
+    # Two lines of one document may not teach the same name two different things.
+    taught: dict[str, tuple[int, int | None]] = {}
+    for ln in lines:
+        if ln.remember_name:
+            k = receiving.name_key(ln.supplier_name)
+            if taught.setdefault(k, (ln.item_id, ln.pack_id)) != (ln.item_id, ln.pack_id):
+                s.rollback()
+                raise InvalidInventory("two lines give the same supplier name different items or packs")
+    for ln in lines:
+        if ln.remember_name:
+            change = receiving.remember_name(s, tenant_id, supplier_id=supplier_id, name=ln.supplier_name,
+                                             item_id=ln.item_id, pack_id=ln.pack_id, actor=actor, now=now)
+            if change is not None and on_learned is not None:
+                on_learned(change)
+    s.commit()
     return doc
 
 

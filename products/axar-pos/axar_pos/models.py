@@ -1122,6 +1122,9 @@ class SupplierDocumentLine(Base):
     # P1 (#60 product chain): the line as the supplier wrote it; qty_micro = pack_count x pack size
     pack_id: Mapped[int | None] = mapped_column(ForeignKey("item_packs.id", name="fk_doc_line_pack"), nullable=True)
     pack_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # PRODUCT CORE slice 1: the line as the supplier wrote it (shown beside our item in review)
+    supplier_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    supplier_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     __table_args__ = (CheckConstraint("(pack_id IS NULL AND pack_count IS NULL) OR (pack_id IS NOT NULL AND pack_count IS NOT NULL AND pack_count > 0)",
                                       name="ck_doc_line_pack_pair"),)
 
@@ -1150,6 +1153,29 @@ class ItemPack(Base):
     active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SupplierItemName(Base):
+    """What one supplier calls one of our items (PRODUCT CORE slice 1). Stored ONLY when a person
+    confirms it; a suggestion never lands here. ``name_key`` is the normalised spelling."""
+
+    __tablename__ = "supplier_item_names"
+    __table_args__ = (
+        CheckConstraint("length(name_key) > 0", name="ck_supplier_name_key_nonempty"),
+        UniqueConstraint("tenant_id", "supplier_id", "name_key", name="uq_supplier_item_name"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"))
+    name_key: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(200))
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    pack_id: Mapped[int | None] = mapped_column(ForeignKey("item_packs.id"), nullable=True)
+    confirmed_by: Mapped[str] = mapped_column(String(64))
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    changed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class SupplierReturn(Base):
