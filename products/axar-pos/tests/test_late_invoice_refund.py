@@ -181,9 +181,6 @@ def test_a_bottle_sold_before_the_delivery_and_returned_after_it_is_not_ours(k):
     assert sale
 
 
-@pytest.mark.xfail(strict=True, reason="#198 open: a refund AFTER the late invoice restocks at the sale's "
-                   "original cost; the invoice's COGS share of that sale does not come back yet (needs a "
-                   "per-sale record of the adjustment)")
 def test_invoice_before_the_refund_brings_the_difference_back_with_the_bottles(k):
     note = doc(k, "SL-1", 10 * PCS, NOTE)
     sale = sell(k, 10)
@@ -192,3 +189,70 @@ def test_invoice_before_the_refund_brings_the_difference_back_with_the_bottles(k
     refund(k, sale, 10)
     assert stock(k) == (10, 2_000)
     assert effects(k, inv)[1] == 0
+
+
+# ---- #198 PRIME 19.12: invoice BEFORE the refund (the late share travels back with the goods) ----
+
+def late_back(k):
+    """Cents the refunds have brought back from COGS to stock (movement kind refund_late_cost)."""
+    with k["app"].state.session_factory() as s:
+        return int(s.scalar(select(func.coalesce(func.sum(StockMovement.value_cents), 0))
+                            .where(StockMovement.kind == "refund_late_cost")))
+
+
+def test_invoice_before_three_partial_refunds_the_last_cent_comes_back_too(k):
+    note = doc(k, "SL-1", 3 * PCS, 300)                              # 3 pcs / € 3.00
+    sale = sell(k, 3)
+    inv = doc(k, "ARVE-1", 3 * PCS, 401, "invoice", note)             # +€ 1.01: not divisible by 3
+    assert effects(k, inv) == ((0, 101, 0), 401)
+    refund(k, sale, 1)
+    assert stock(k) == (1, 134) and late_back(k) == 34                # round(101 * 1/3) = 34
+    refund(k, sale, 1)
+    assert stock(k) == (2, 267) and late_back(k) == 67                # cumulative (#195): round(101 * 2/3) = 67
+    refund(k, sale, 1)
+    assert stock(k) == (3, 401) and late_back(k) == 101               # the last bottle takes the rest
+    assert effects(k, inv)[1] == 0                                    # nothing left in COGS
+
+
+def test_a_cheaper_invoice_before_the_refund_takes_its_share_out_of_stock_again(k):
+    note = doc(k, "SL-1", 10 * PCS, NOTE)
+    sale = sell(k, 10)
+    inv = doc(k, "ARVE-1", 10 * PCS, 800, "invoice", note)            # € 8.00: -0.20 each
+    assert effects(k, inv) == ((0, -200, 0), 800)
+    refund(k, sale, 4)
+    assert stock(k) == (4, 320)                                       # 4 x 0.80
+    assert effects(k, inv)[1] == 480                                  # 6 x 0.80 still sold
+    refund(k, sale, 6)
+    assert stock(k) == (10, 800) and effects(k, inv)[1] == 0
+
+
+def test_invoice_before_refund_from_a_mixed_sale_gives_back_only_what_is_certainly_ours(k):
+    doc(k, "SL-0", 2 * PCS, 200)                                      # older bottles were there
+    note = doc(k, "SL-1", 10 * PCS, NOTE)
+    sale = sell(k, 4)                                                 # 2 old + 2 new (no other way)
+    inv = doc(k, "ARVE-1", 10 * PCS, INVOICE, "invoice", note)
+    assert effects(k, inv) == ((800, 200, 0), 600)                    # 8 on hand; 2 of ours sold
+    refund(k, sale, 1)                                                # an old or a new bottle?
+    assert late_back(k) == 0 and effects(k, inv)[1] == 500           # not provable: stays as booked
+    refund(k, sale, 3)                                                # now both new ones are surely back
+    assert late_back(k) == 200
+    assert stock(k) == (12, 2_200) and effects(k, inv)[1] == 0
+
+
+def test_the_late_share_comes_back_once_and_its_record_is_append_only(k):
+    from axar_pos.models import LateCostShare
+    from axar_pos.models import AppendOnlyViolation
+
+    note = doc(k, "SL-1", 10 * PCS, NOTE)
+    sale = sell(k, 10)
+    doc(k, "ARVE-1", 10 * PCS, INVOICE, "invoice", note)
+    refund(k, sale, 10)                                               # the consumer runs twice
+    run(k)
+    assert stock(k) == (10, 2_000) and late_back(k) == 1_000
+    with k["app"].state.session_factory() as s:
+        rows = s.scalars(select(LateCostShare).order_by(LateCostShare.id)).all()
+        assert [(r.refund_id != "", r.qty_micro // PCS, r.amount_cents) for r in rows] == \
+            [(False, 10, 1_000), (True, -10, -1_000)]
+        rows[0].amount_cents = 0
+        with pytest.raises(AppendOnlyViolation):
+            s.flush()
