@@ -69,7 +69,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20   # ~8 min usually (18.12); S1 run reached 85 % at the old 10-min cap with no failures (L10)
     defaults:
       run:
         working-directory: products/axar-pos
@@ -89,7 +89,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-24.04   # pinned: needs postgresql-client-16 (not packaged on 26.04)
-    timeout-minutes: 25   # the suite takes 10.5–13.5 min (12.2026); 15 cancelled a green run under load
+    timeout-minutes: 40   # 15–17 min usually (18.12); a slow runner reached 81 % at the old 25-min cap (L10)
     services:
       postgres:
         image: postgres:16

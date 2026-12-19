@@ -42,12 +42,12 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, availability, card_refunds, catalog, closing, events, losses, realms, inventory, offline, orders, payments, proposals, reconcile, services, sync
+from . import __version__, auth, availability, card_refunds, catalog, closing, events, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Refund, Register,
-                     Sale, Tenant)
+                     Sale, StockCount, Tenant)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -564,6 +564,20 @@ class ItemIn(Strict):
     name: Annotated[str, Field(min_length=1, max_length=200)]
     kind: Literal["ingredient", "finished", "resale", "packaging"]
     uom: Literal["kg", "l", "pcs"]
+    group_id: Id | None = None
+
+
+class ItemGroupIn(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=100)]
+    parent_id: Id | None = None
+    sort: Annotated[int, Field(strict=True, ge=0, le=1_000_000)] = 0
+    active: bool = True
+
+
+class ItemMoveIn(Strict):
+    item_ids: Annotated[list[Id], Field(min_length=1, max_length=1000)]
+    group_id: Id | None = None
+    preview: bool = False
 
 
 class WarehouseIn(Strict):
@@ -590,6 +604,39 @@ class TransferIn(Strict):
     lines: Annotated[list[TransferLineIn], Field(min_length=1, max_length=50)]
 
 
+class WriteOffLineIn(Strict):
+    """An item and how much (micro base units), or a menu offer and how many portions."""
+    item_id: Annotated[int | None, Field(strict=True, ge=1)] = None
+    qty_micro: Annotated[int | None, Field(strict=True, ge=1, le=10**15)] = None
+    product_id: Annotated[int | None, Field(strict=True, ge=1)] = None
+    quantity: Annotated[int | None, Field(strict=True, ge=1, le=10_000)] = None
+
+
+class WriteOffIn(Strict):
+    """#60 S1: goods off the stock without a sale (spoiled, broken, staff meal ...)."""
+    warehouse_id: Id
+    reason: Literal["spoiled", "damaged", "expired", "staff", "sample", "other"]
+    note: Annotated[str, Field(max_length=300)] | None = None
+    lines: Annotated[list[WriteOffLineIn], Field(min_length=1, max_length=50)]
+
+
+class CountIn(Strict):
+    """#60 S1: a stocktake of one warehouse at the moment as_of (default now)."""
+    warehouse_id: Id
+    as_of: datetime | None = None
+    note: Annotated[str, Field(max_length=300)] | None = None
+
+
+class CountLineIn(Strict):
+    item_id: Id
+    counted_qty_micro: Annotated[int | None, Field(strict=True, ge=0, le=10**15)]
+    confirm_zero: bool = False
+
+
+class CountLinesIn(Strict):
+    lines: Annotated[list[CountLineIn], Field(min_length=1, max_length=1000)]
+
+
 class SupplierIn(Strict):
     code: Annotated[str, Field(min_length=1, max_length=32)]
     name: Annotated[str, Field(min_length=1, max_length=200)]
@@ -599,11 +646,43 @@ MicroQty = Annotated[int, Field(strict=True, ge=1, le=10**15)]
 
 
 class DocLineIn(Strict):
+    """P1: either ``qty_micro``, or ``pack_id`` + ``pack_count`` (the server derives the quantity;
+    a quantity sent alongside must agree)."""
     item_id: Id
-    qty_micro: MicroQty
+    qty_micro: MicroQty | None = None
     net_cents: Cents
     vat_rate_bp: Annotated[int, Field(strict=True, ge=0, le=10000)]
     vat_recoverable: bool = True
+    pack_id: Id | None = None
+    pack_count: Annotated[int, Field(strict=True, ge=1, le=1_000_000)] | None = None
+    # PRODUCT CORE slice 1: the line as the supplier wrote it; remember_name = a person confirms it
+    supplier_name: Annotated[str, Field(max_length=200)] | None = None
+    supplier_code: Annotated[str, Field(max_length=64)] | None = None
+    remember_name: bool = False
+
+
+class MatchLineIn(Strict):
+    name: Annotated[str, Field(max_length=200)] | None = None
+    code: Annotated[str, Field(max_length=64)] | None = None
+    barcode: Annotated[str, Field(max_length=32)] | None = None
+
+
+class MatchIn(Strict):
+    supplier_id: Id
+    lines: Annotated[list[MatchLineIn], Field(min_length=1, max_length=2000)]
+
+
+class PackIn(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=60)]
+    qty_micro: MicroQty
+    barcode: Annotated[str, Field(max_length=32)] | None = None
+    supplier_id: Id | None = None
+    supplier_sku: Annotated[str, Field(max_length=64)] | None = None
+
+
+class PackUpdateIn(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=60)] | None = None
+    active: bool | None = None
 
 
 class SupplierDocIn(Strict):
@@ -615,6 +694,15 @@ class SupplierDocIn(Strict):
     lines: Annotated[list[DocLineIn], Field(min_length=1, max_length=500)]
     freight_cents: Cents = 0
     matches_document_id: Annotated[str | None, Field(max_length=36)] = None
+    review: bool = False   # PRODUCT CORE S2: received line by line, posted only when every line is checked
+
+
+class LineCheckIn(Strict):
+    status: Literal["ok", "short", "damaged", "extra"]
+    received_qty_micro: Annotated[int, Field(strict=True, ge=0, le=10**15)] | None = None
+    received_pack_count: Annotated[int, Field(strict=True, ge=0, le=1_000_000)] | None = None
+    received_net_cents: Cents | None = None
+    note: Annotated[str, Field(max_length=200)] | None = None
 
 
 class ReturnIn(Strict):
@@ -2645,13 +2733,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     Stockkeeper = Annotated[auth.Principal, Depends(need("inventory"))]
 
-    def doc_out(d) -> dict:
-        return {"id": d.id, "supplier_id": d.supplier_id, "doc_type": d.doc_type, "doc_no": d.doc_no,
-                "doc_date": d.doc_date.isoformat(), "warehouse_id": d.warehouse_id, "status": d.status,
-                "freight_cents": d.freight_cents, "matches_document_id": d.matches_document_id,
-                "lines": [{"line_no": ln.line_no, "item_id": ln.item_id, "qty_micro": ln.qty_micro,
-                           "net_cents": ln.net_cents, "vat_rate_bp": ln.vat_rate_bp,
-                           "vat_recoverable": ln.vat_recoverable} for ln in d.lines]}
+    def check_out(c) -> dict | None:
+        return None if c is None else {
+            "status": c.status, "received_qty_micro": c.received_qty_micro, "received_net_cents": c.received_net_cents,
+            "note": c.note, "checked_by": c.checked_by, "checked_at": c.checked_at.isoformat()}
+
+    def doc_out(d, checks: dict | None = None) -> dict:
+        """``checks``: line_no -> newest receiving check (S2). A review document lists, per line,
+        the paper figures, the check and the difference (what to claim from the supplier)."""
+        checks = checks or {}
+        lines = []
+        for ln in d.lines:
+            c = checks.get(ln.line_no)
+            out = {"line_no": ln.line_no, "item_id": ln.item_id, "qty_micro": ln.qty_micro,
+                   "net_cents": ln.net_cents, "vat_rate_bp": ln.vat_rate_bp,
+                   "vat_recoverable": ln.vat_recoverable, "pack_id": ln.pack_id,
+                   "pack_count": ln.pack_count, "supplier_name": ln.supplier_name,
+                   "supplier_code": ln.supplier_code}
+            if d.review:
+                out["check"] = check_out(c)
+                out["difference"] = None if c is None or c.status == "ok" else {
+                    "qty_micro": c.received_qty_micro - ln.qty_micro, "net_cents": c.received_net_cents - ln.net_cents}
+            lines.append(out)
+        res = {"id": d.id, "supplier_id": d.supplier_id, "doc_type": d.doc_type, "doc_no": d.doc_no,
+               "doc_date": d.doc_date.isoformat(), "warehouse_id": d.warehouse_id, "status": d.status,
+               "freight_cents": d.freight_cents, "matches_document_id": d.matches_document_id,
+               "review": d.review, "lines": lines}
+        if d.review:
+            res["checked"] = sum(1 for ln in d.lines if ln.line_no in checks)
+        return res
+
+    def doc_with_checks(s: Session, d) -> dict:
+        return doc_out(d, inventory.latest_checks(s, d.tenant_id, [d.id]).get(d.id) if d.review else None)
 
     def changed_by(s: Session, who: auth.Principal, event: str, detail: dict, now: datetime | None = None) -> None:
         """Who did it, in the SAME transaction as the change (AION 17.12): call before the commit."""
@@ -2660,10 +2773,77 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/inventory/items", status_code=201)
     def inv_item(body: ItemIn, who: Stockkeeper, s: Db):
-        it = inventory.create_item(s, who.tenant_id, sku=body.sku, name=body.name, kind=body.kind, uom=body.uom)
-        changed_by(s, who, "stock.item_created", {"item": it.id, "sku": it.sku, "kind": it.kind, "uom": it.uom})
+        it = inventory.create_item(s, who.tenant_id, sku=body.sku, name=body.name, kind=body.kind, uom=body.uom,
+                                   group_id=body.group_id)
+        changed_by(s, who, "stock.item_created", {"item": it.id, "sku": it.sku, "kind": it.kind, "uom": it.uom,
+                                                  "group": it.group_id})
         s.commit()
-        return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom}
+        return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom, "group_id": it.group_id}
+
+    # G1: the stock classification tree. Master data only: no stock movement, audited (was/now).
+    @app.get("/api/v1/inventory/item-groups")
+    def inv_item_groups(who: Stockkeeper, s: Db):
+        return item_groups.list_groups(s, who.tenant_id)
+
+    @app.post("/api/v1/inventory/item-groups", status_code=201)
+    def inv_item_group_new(body: ItemGroupIn, who: Stockkeeper, s: Db):
+        g, _ = item_groups.save_group(s, who.tenant_id, actor=who.staff_id, now=settings.clock(), **body.model_dump())
+        changed_by(s, who, "stock.item_group_saved", {"group": g.id, "was": None, "now": item_groups.group_out(g)})
+        s.commit()
+        return item_groups.group_out(g)
+
+    @app.put("/api/v1/inventory/item-groups/{group_id}")
+    def inv_item_group_save(group_id: int, body: ItemGroupIn, who: Stockkeeper, s: Db):
+        g, was = item_groups.save_group(s, who.tenant_id, group_id=group_id, actor=who.staff_id,
+                                        now=settings.clock(), **body.model_dump())
+        changed_by(s, who, "stock.item_group_saved", {"group": g.id, "was": was, "now": item_groups.group_out(g)})
+        s.commit()
+        return item_groups.group_out(g)
+
+    @app.post("/api/v1/inventory/items/regroup")
+    def inv_items_regroup(body: ItemMoveIn, who: Stockkeeper, s: Db):
+        """Move items to a group (or out of every group). ``preview`` shows the same list, writes nothing."""
+        changes = item_groups.move_items(s, who.tenant_id, body.item_ids, body.group_id, preview=body.preview)
+        if body.preview:
+            s.rollback()
+        elif changes:
+            changed_by(s, who, "stock.items_regrouped", {"to": body.group_id,
+                                                         "items": [{"item": c["item"], "was": c["from"]} for c in changes]})
+            s.commit()
+        return {"preview": body.preview, "changes": changes}
+
+    @app.post("/api/v1/inventory/items/{item_id}/packs", status_code=201)
+    def inv_pack_create(item_id: int, body: PackIn, who: Stockkeeper, s: Db):
+        p = inventory.create_pack(s, who.tenant_id, item_id=item_id, name=body.name, qty_micro=body.qty_micro,
+                                  barcode=body.barcode, supplier_id=body.supplier_id, supplier_sku=body.supplier_sku,
+                                  actor=who.staff_id, now=settings.clock())
+        out = inventory._pack_out(p)
+        changed_by(s, who, "stock.pack_created", out)
+        s.commit()
+        return out
+
+    @app.get("/api/v1/inventory/items/{item_id}/packs")
+    def inv_packs(item_id: int, who: Stockkeeper, s: Db, include_inactive: bool = False):
+        return inventory.list_packs(s, who.tenant_id, item_id, include_inactive=include_inactive)
+
+    @app.put("/api/v1/inventory/packs/{pack_id}")
+    def inv_pack_update(pack_id: int, body: PackUpdateIn, who: Stockkeeper, s: Db):
+        p = s.scalar(select(inventory.ItemPack).where(inventory.ItemPack.id == pack_id,
+                                                      inventory.ItemPack.tenant_id == who.tenant_id))
+        was = None if p is None else {"name": p.name, "active": p.active}
+        p = inventory.update_pack(s, who.tenant_id, pack_id, name=body.name, active=body.active)
+        now = {"name": p.name, "active": p.active}
+        if now != was:
+            changed_by(s, who, "stock.pack_changed", {"pack": p.id, "item": p.item_id, "was": was, "now": now})
+        s.commit()
+        return inventory._pack_out(p)
+
+    @app.get("/api/v1/inventory/packs/lookup")
+    def inv_pack_lookup(who: Stockkeeper, s: Db, barcode: str | None = None, supplier_id: int | None = None,
+                        supplier_sku: str | None = None):
+        """Scan a barcode or type the supplier's code: the pack and its item, ready for a line."""
+        return inventory.find_pack(s, who.tenant_id, barcode=barcode, supplier_id=supplier_id,
+                                   supplier_sku=supplier_sku)
 
     @app.post("/api/v1/inventory/warehouses", status_code=201)
     def inv_wh(body: WarehouseIn, who: Stockkeeper, s: Db):
@@ -2720,15 +2900,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         d = inventory.create_document(
             s, who.tenant_id, supplier_id=body.supplier_id, doc_type=body.doc_type, doc_no=body.doc_no,
             doc_date=body.doc_date, warehouse_id=body.warehouse_id, freight_cents=body.freight_cents,
-            lines=[inventory.DocLine(x.item_id, x.qty_micro, x.net_cents, x.vat_rate_bp, x.vat_recoverable)
+            lines=[inventory.DocLine(x.item_id, x.qty_micro, x.net_cents, x.vat_rate_bp, x.vat_recoverable,
+                                     pack_id=x.pack_id, pack_count=x.pack_count, supplier_name=x.supplier_name,
+                                     supplier_code=x.supplier_code, remember_name=x.remember_name)
                    for x in body.lines],
-            actor=who.staff_id, now=settings.clock(), matches_document_id=body.matches_document_id)
-        return doc_out(d)
+            actor=who.staff_id, now=settings.clock(), matches_document_id=body.matches_document_id,
+            on_learned=lambda change: changed_by(s, who, "stock.supplier_name_learned", change), review=body.review)
+        return doc_out(d, {})
+
+    @app.post("/api/v1/inventory/documents/{document_id}/lines/{line_no}/check")
+    def inv_line_check(document_id: str, line_no: int, body: LineCheckIn, who: Stockkeeper, s: Db):
+        """S2: what actually arrived for one line (OK / short / damaged / extra). Append-only."""
+        c, was = inventory.check_line(
+            s, who.tenant_id, document_id, line_no, status=body.status, received_qty_micro=body.received_qty_micro,
+            received_pack_count=body.received_pack_count, received_net_cents=body.received_net_cents,
+            note=body.note, actor=who.staff_id, now=settings.clock())
+        changed_by(s, who, "stock.line_checked", {"document": document_id, "line": line_no, "now": {
+            k: v for k, v in check_out(c).items() if k not in ("checked_by", "checked_at")},
+            "was": None if was is None else {"status": was.status, "received_qty_micro": was.received_qty_micro,
+                                             "received_net_cents": was.received_net_cents}})
+        s.commit()
+        return check_out(c)
+
+    @app.post("/api/v1/inventory/receiving/match")
+    def inv_receiving_match(body: MatchIn, who: Stockkeeper, s: Db):
+        """Read-only: what each supplier line most likely is. Known codes and confirmed names are
+        'matched'; similar names are only 'suggested' and never confirmed by the server."""
+        return receiving.match_lines(s, who.tenant_id, body.supplier_id,
+                                     [x.model_dump() for x in body.lines])
+
+    @app.get("/api/v1/inventory/suppliers/{supplier_id}/names")
+    def inv_supplier_names(supplier_id: int, who: Stockkeeper, s: Db):
+        """What this supplier's names were confirmed to mean (and by whom)."""
+        return receiving.list_names(s, who.tenant_id, supplier_id)
 
     @app.post("/api/v1/inventory/documents/{document_id}/post")
     def inv_post(document_id: str, who: Stockkeeper, s: Db):
-        return doc_out(inventory.post_document(s, who.tenant_id, document_id, actor=who.staff_id,
-                                               now=settings.clock()))
+        return doc_with_checks(s, inventory.post_document(s, who.tenant_id, document_id, actor=who.staff_id,
+                                                          now=settings.clock()))
 
     @app.post("/api/v1/inventory/documents/{document_id}/returns", status_code=201)
     def inv_return(document_id: str, body: ReturnIn, who: Stockkeeper, s: Db, response: Response):
@@ -2812,6 +3021,94 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.status_code = 200      # the same key again: nothing was produced twice
         return out
 
+    def _own_warehouse(s, who, warehouse_id: int, why: str):
+        wh = s.scalar(select(inventory.Warehouse).where(inventory.Warehouse.id == warehouse_id,
+                                                        inventory.Warehouse.tenant_id == who.tenant_id))
+        if wh is None:
+            raise services.NotFound("warehouse not found")
+        vis = who.visible_locations()
+        if vis is not None and wh.location_id not in vis:
+            raise services.Forbidden(why)
+        return wh
+
+    def _own_count(s, who, count_id: str):
+        c = s.scalar(select(StockCount).where(StockCount.id == count_id, StockCount.tenant_id == who.tenant_id))
+        if c is None:
+            raise services.NotFound("stock count not found")
+        _own_warehouse(s, who, c.warehouse_id, "a count is made in your own location's warehouse")
+        return c
+
+    @app.post("/api/v1/inventory/write-offs", status_code=201)
+    def inv_write_off(body: WriteOffIn, who: Stockkeeper, s: Db, response: Response,
+                      idempotency_key: Annotated[str, Header(min_length=8, max_length=64)]):
+        """#60 S1: a place writes off goods from its own warehouse, at average cost (an expense)."""
+        _own_warehouse(s, who, body.warehouse_id, "goods are written off from your own location's warehouse")
+        now = settings.clock()
+        out, created = inventory.write_off(
+            s, who.tenant_id, warehouse_id=body.warehouse_id, reason=body.reason, note=body.note,
+            lines=[inventory.WriteOffLine(x.item_id, x.qty_micro, x.product_id, x.quantity) for x in body.lines],
+            key=idempotency_key, actor=who.staff_id, now=now, bdate=services.business_date_for(now, settings))
+        if created:
+            auth.audit(s, now, "stock.written_off", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                       device_id=who.device_id, session_id=who.session_id,
+                       detail=json.dumps({"write_off": out["id"], "warehouse": out["warehouse_id"],
+                                          "reason": out["reason"], "lines": len(out["lines"]),
+                                          "value_cents": out["value_cents"]}))
+            s.commit()
+        else:
+            response.status_code = 200      # the same key again: nothing was written off twice
+        return out
+
+    @app.get("/api/v1/inventory/write-offs")
+    def inv_write_offs(who: Stockkeeper, s: Db):
+        return inventory.list_write_offs(s, who.tenant_id, who.visible_locations())
+
+    @app.post("/api/v1/inventory/counts", status_code=201)
+    def inv_count_new(body: CountIn, who: Stockkeeper, s: Db):
+        _own_warehouse(s, who, body.warehouse_id, "a count is made in your own location's warehouse")
+        c = inventory.create_count(s, who.tenant_id, warehouse_id=body.warehouse_id, as_of=body.as_of,
+                                   note=body.note, actor=who.staff_id, now=settings.clock())
+        return inventory.count_out(s, c, blind=True)
+
+    @app.get("/api/v1/inventory/counts")
+    def inv_counts(who: Stockkeeper, s: Db):
+        return inventory.list_counts(s, who.tenant_id, who.visible_locations())
+
+    @app.get("/api/v1/inventory/counts/{count_id}")
+    def inv_count_get(count_id: str, who: Stockkeeper, s: Db, blind: bool = False):
+        return inventory.count_out(s, _own_count(s, who, count_id), blind=blind)
+
+    @app.put("/api/v1/inventory/counts/{count_id}/lines")
+    def inv_count_lines(count_id: str, body: CountLinesIn, who: Stockkeeper, s: Db, blind: bool = False):
+        _own_count(s, who, count_id)
+        c = inventory.set_count_lines(s, who.tenant_id, count_id,
+                                      [(x.item_id, x.counted_qty_micro, x.confirm_zero) for x in body.lines])
+        return inventory.count_out(s, c, blind=blind)
+
+    @app.post("/api/v1/inventory/counts/{count_id}/cancel")
+    def inv_count_cancel(count_id: str, who: Stockkeeper, s: Db):
+        _own_count(s, who, count_id)
+        return inventory.count_out(s, inventory.cancel_count(s, who.tenant_id, count_id), blind=True)
+
+    @app.post("/api/v1/inventory/counts/{count_id}/post")
+    def inv_count_post(count_id: str, who: Stockkeeper, s: Db, response: Response):
+        """Book the differences of a count (gains at average cost, losses at average cost)."""
+        _own_count(s, who, count_id)
+        now = settings.clock()
+        c, posted = inventory.post_count(s, who.tenant_id, count_id, actor=who.staff_id, now=now,
+                                         bdate_for=lambda t: services.business_date_for(t, settings))
+        out = inventory.count_out(s, c)
+        if posted:
+            auth.audit(s, now, "stock.count.posted", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                       device_id=who.device_id, session_id=who.session_id,
+                       detail=json.dumps({"count": c.id, "warehouse": c.warehouse_id, "as_of": c.as_of.isoformat(),
+                                          "counted": out["summary"]["counted"], "gain_cents": c.gain_cents,
+                                          "loss_cents": c.loss_cents}))
+            s.commit()
+        else:
+            response.status_code = 200      # posted already: nothing was booked twice
+        return out
+
     @app.get("/api/v1/inventory/production")
     def inv_production(who: Stockkeeper, s: Db):
         return inventory.list_production(s, who.tenant_id)
@@ -2827,6 +3124,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/reconciliation")
     def inv_recon(who: Stockkeeper, s: Db):
         return inventory.reconcile(s, who.tenant_id)
+
+    @app.get("/api/v1/inventory/price-variances")
+    def inv_price_variances(who: Stockkeeper, s: Db):
+        return inventory.price_variances(s, who.tenant_id)
 
     @app.get("/api/v1/inventory/margin")
     def inv_margin(who: Stockkeeper, s: Db, business_date: date | None = None):
@@ -2845,10 +3146,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "lines": [{"item_id": ln.item_id, "qty_micro": ln.qty_micro} for ln in r.lines]}
 
     @app.get("/api/v1/inventory/items")
-    def inv_items(who: Stockkeeper, s: Db):
-        return [{"id": i.id, "sku": i.sku, "name": i.name, "kind": i.kind, "uom": i.uom}
-                for i in s.scalars(select(inventory.Item).where(inventory.Item.tenant_id == who.tenant_id)
-                                   .order_by(inventory.Item.name))]
+    def inv_items(who: Stockkeeper, s: Db, group_id: Annotated[int | None, Query()] = None,
+                  ungrouped: Annotated[bool, Query()] = False,
+                  q: Annotated[str | None, Query(max_length=100)] = None):
+        """G1: ``group_id`` lists that group and every subgroup below it; ``ungrouped`` the rest."""
+        stmt = select(inventory.Item).where(inventory.Item.tenant_id == who.tenant_id)
+        if group_id is not None:
+            stmt = stmt.where(inventory.Item.group_id.in_(item_groups.subtree(s, who.tenant_id, group_id)))
+        elif ungrouped:
+            stmt = stmt.where(inventory.Item.group_id.is_(None))
+        if q and q.strip():
+            like = f"%{q.strip().casefold()}%"
+            stmt = stmt.where(func.lower(inventory.Item.name).like(like) | func.lower(inventory.Item.sku).like(like))
+        return [{"id": i.id, "sku": i.sku, "name": i.name, "kind": i.kind, "uom": i.uom, "group_id": i.group_id}
+                for i in s.scalars(stmt.order_by(inventory.Item.name))]
 
     @app.get("/api/v1/inventory/suppliers")
     def inv_suppliers(who: Stockkeeper, s: Db):
@@ -2864,8 +3175,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/documents")
     def inv_docs(who: Stockkeeper, s: Db, status: Literal["draft", "posted"] | None = None):
         back = inventory.supplier_returns(s, who.tenant_id)
-        return [{**doc_out(d), **inventory.document_total(d), "returns": back.get(d.id, [])}
-                for d in inventory.list_documents(s, who.tenant_id, status)]
+        docs = inventory.list_documents(s, who.tenant_id, status)
+        checks = inventory.latest_checks(s, who.tenant_id, [d.id for d in docs if d.review])
+        return [{**doc_out(d, checks.get(d.id)), **inventory.document_total(d), "returns": back.get(d.id, [])}
+                for d in docs]
 
     @app.get("/api/v1/inventory/documents/{document_id}")
     def inv_doc_get(document_id: str, who: Stockkeeper, s: Db):
@@ -2873,7 +3186,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                                               inventory.SupplierDocument.tenant_id == who.tenant_id))
         if d is None:
             raise services.NotFound("document not found")
-        return {**doc_out(d), **inventory.document_total(d)}
+        return {**doc_with_checks(s, d), **inventory.document_total(d)}
 
     @app.get("/api/v1/inventory/recipes")
     def inv_recipe_get(who: Stockkeeper, s: Db, product_id: int | None = None, output_item_id: int | None = None):

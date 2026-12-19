@@ -118,6 +118,9 @@ TABLE_COVERAGE: dict[str, str] = {
     "drawer_cash_movements": "R1.drawer_cash",
     "day_closures": "R15.day_closures",
     "supplier_document_lines": "R10.stock_ledger", "supplier_returns": "R10.stock_ledger",
+    # #60 S1: document value = its own movements (inventory.reconcile)
+    "stock_write_offs": "R10.stock_ledger", "stock_counts": "R10.stock_ledger", "stock_count_lines": "R10.stock_ledger",
+    "price_variances": "R10.stock_ledger",
     # orders and kitchen
     "orders": "R11.orders_kitchen", "order_lines": "R11.orders_kitchen",
     "kitchen_tickets": "R11.orders_kitchen", "kitchen_ticket_lines": "R11.orders_kitchen",
@@ -134,6 +137,10 @@ NOT_A_LEDGER: dict[str, str] = {
     "kitchens": "reference data (owner 08.12); changes audited in auth_events",
     "kitchen_routes": "configuration (till -> kitchen); changes audited in auth_events",
     "product_availability": "sold-out marks; no money or stock", "warehouses": "reference data", "items": "reference data",
+    "item_packs": "reference data (P1): a pack only derives a document line's qty_micro; stock moves from that line",
+    "item_groups": "stock classification tree (PRODUCT CORE G1): master data, no money or stock; archived not deleted, audited",
+    "receiving_checks": "receiving review (PRODUCT CORE S2): what arrived per invoice line; append-only, audited; stock moves only when the invoice posts",
+    "supplier_item_names": "learned lookup (PRODUCT CORE S1): which item a supplier's wording means; no money or stock, audited",
     "suppliers": "reference data", "product_groups": "display tree; no money or stock",
     "product_barcodes": "lookup keys", "price_lists": "names only; prices live in price_versions (R14)",
     "staff": "identity; audited in auth_events", "staff_roles": "identity; audited in auth_events",

@@ -76,6 +76,7 @@ def test_till_tables_kitchen_pickup_and_shift_views(browser, srv, w, h):
     p.click('[data-mode="pickup"]')
     check(p, "pickup", seen)
     p.click('[data-mode="manager"]')
+    expect(p.locator("#sales-list tr[data-sale]").first).to_be_visible()   # L15: measure the loaded list
     check(p, "shift", seen)
     assert_clean(seen, (w, h))
     ctx.close()

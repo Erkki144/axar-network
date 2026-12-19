@@ -2,7 +2,8 @@
 
 Omaniku ülesanne 17.12.2026 (#60). See on BLUEPRINTi osa, **mitte uus backlog**: iga lünk viitab olemasolevale
 sammule failis [`DELIVERY_ROADMAP.md`](../DELIVERY_ROADMAP.md). CORE invariandid on failis [`CORE.md`](CORE.md), CC5 uuring
-kaustas [`docs/discovery/`](../discovery/README.md).
+kaustas [`docs/discovery/`](../discovery/README.md). Avastused, algpõhjused ja reeglid kogutakse faili
+[`LEARNINGS.md`](LEARNINGS.md) (teadmistebaas).
 
 ## Tõendi tase
 

@@ -39,15 +39,22 @@ from sqlalchemy.orm import Session
 from .models import (
     QTY_SCALE,
     Item,
+    ItemGroup,
+    ItemPack,
     Location,
+    PriceVariance,
     Product,
     ProductionBatch,
+    ReceivingCheck,
     Recipe,
     RecipeLine,
     Register,
     SaleConsumptionPlan,
     StockBalance,
+    StockCount,
+    StockCountLine,
     StockMovement,
+    StockWriteOff,
     Supplier,
     SupplierDocument,
     SupplierDocumentLine,
@@ -87,10 +94,17 @@ class AlreadyPosted(Conflict):
 # ------------------------------------------------------------- master data
 
 
-def create_item(s: Session, tenant_id: str, *, sku: str, name: str, kind: str, uom: str) -> Item:
+def create_item(s: Session, tenant_id: str, *, sku: str, name: str, kind: str, uom: str,
+                group_id: int | None = None) -> Item:
     if kind not in ITEM_KINDS or uom not in UOMS:
         raise InvalidInventory("unknown item kind or unit")
-    it = Item(tenant_id=tenant_id, sku=sku, name=name, kind=kind, uom=uom)
+    if group_id is not None:               # G1: a new item goes straight into the chosen (active) group
+        g = s.scalar(select(ItemGroup).where(ItemGroup.tenant_id == tenant_id, ItemGroup.id == group_id))
+        if g is None:
+            raise NotFound("item group not found")
+        if not g.active:
+            raise InvalidInventory("the group is archived")
+    it = Item(tenant_id=tenant_id, sku=sku, name=name, kind=kind, uom=uom, group_id=group_id)
     s.add(it)
     try:
         s.flush()          # the caller commits, together with its audit row
@@ -239,16 +253,141 @@ def _stock_changed(s: Session, tenant_id: str, warehouse_id: int, item_ids, ref_
 
 @dataclass
 class DocLine:
+    """One document line. With ``pack_id`` + ``pack_count`` the server derives ``qty_micro``
+    (pack size x count); a ``qty_micro`` sent alongside must agree with it, never override it."""
     item_id: int
-    qty_micro: int
+    qty_micro: int | None
     net_cents: int
     vat_rate_bp: int
     vat_recoverable: bool = True
+    pack_id: int | None = None
+    pack_count: int | None = None
+    # PRODUCT CORE slice 1: the line as the supplier wrote it, and whether a person confirmed
+    # that this supplier name means this item/pack (learned for the next delivery)
+    supplier_name: str | None = None
+    supplier_code: str | None = None
+    remember_name: bool = False
+
+
+# --- packs (P1, #60 product chain) -------------------------------------------------------------
+
+MAX_LINE_QTY_MICRO = 10**15  # the API's MicroQty ceiling; a derived quantity obeys it too
+
+def _pack_out(p: ItemPack) -> dict:
+    return {"id": p.id, "item_id": p.item_id, "name": p.name, "qty_micro": p.qty_micro, "barcode": p.barcode,
+            "supplier_id": p.supplier_id, "supplier_sku": p.supplier_sku, "active": p.active}
+
+
+def create_pack(s: Session, tenant_id: str, *, item_id: int, name: str, qty_micro: int, barcode: str | None = None,
+                supplier_id: int | None = None, supplier_sku: str | None = None, actor: str,
+                now: datetime) -> ItemPack:
+    """A way an item is bought: "kast 6 x 1 l" = 6 000 000 micro-litres. The size is fixed once
+    created, so lines that used the pack stay true; a new size is a new pack."""
+    _item(s, tenant_id, item_id)
+    name = (name or "").strip()
+    barcode = (barcode or "").strip() or None
+    supplier_sku = (supplier_sku or "").strip() or None
+    if not name or len(name) > 60:
+        raise InvalidInventory("a pack needs a name (max 60 characters)")
+    if qty_micro <= 0:
+        raise InvalidInventory("a pack must hold a positive quantity")
+    if barcode is not None and not (barcode.isdigit() and barcode.isascii() and len(barcode) <= 32):
+        raise InvalidInventory("a barcode must be digits only (max 32)")
+    if supplier_sku is not None and (supplier_id is None or len(supplier_sku) > 64):
+        raise InvalidInventory("a supplier code needs its supplier (max 64 characters)")
+    if supplier_id is not None and s.scalar(select(Supplier.id).where(Supplier.id == supplier_id,
+                                                                      Supplier.tenant_id == tenant_id)) is None:
+        raise NotFound("supplier not found")
+    if barcode is not None and s.scalar(select(ItemPack.id).where(ItemPack.tenant_id == tenant_id,
+                                                                  ItemPack.barcode == barcode)) is not None:
+        raise Conflict("this barcode is already used by another pack")
+    if supplier_sku is not None and s.scalar(select(ItemPack.id).where(
+            ItemPack.tenant_id == tenant_id, ItemPack.supplier_id == supplier_id,
+            ItemPack.supplier_sku == supplier_sku)) is not None:
+        raise Conflict("this supplier code is already used by another pack")
+    p = ItemPack(tenant_id=tenant_id, item_id=item_id, name=name, qty_micro=qty_micro, barcode=barcode,
+                 supplier_id=supplier_id, supplier_sku=supplier_sku, active=True, created_by=actor, created_at=now)
+    s.add(p)
+    try:
+        s.flush()  # the caller commits, together with its audit row
+    except IntegrityError:  # a concurrent create took the same code between the check and the insert
+        s.rollback()
+        raise Conflict("this barcode or supplier code is already used by another pack") from None
+    return p
+
+
+def list_packs(s: Session, tenant_id: str, item_id: int, *, include_inactive: bool = False) -> list[dict]:
+    _item(s, tenant_id, item_id)
+    q = select(ItemPack).where(ItemPack.tenant_id == tenant_id, ItemPack.item_id == item_id)
+    if not include_inactive:
+        q = q.where(ItemPack.active.is_(True))
+    return [_pack_out(p) for p in s.scalars(q.order_by(ItemPack.id))]
+
+
+def update_pack(s: Session, tenant_id: str, pack_id: int, *, name: str | None = None,
+                active: bool | None = None) -> ItemPack:
+    """Only the label and the active flag change; size, codes and item are history."""
+    p = s.scalar(select(ItemPack).where(ItemPack.id == pack_id, ItemPack.tenant_id == tenant_id))
+    if p is None:
+        raise NotFound("pack not found")
+    if name is not None:
+        name = name.strip()
+        if not name or len(name) > 60:
+            raise InvalidInventory("a pack needs a name (max 60 characters)")
+        p.name = name
+    if active is not None:
+        p.active = active
+    s.flush()  # the caller commits, together with its audit row
+    return p
+
+
+def find_pack(s: Session, tenant_id: str, *, barcode: str | None = None, supplier_id: int | None = None,
+              supplier_sku: str | None = None) -> dict:
+    """Scan or supplier code -> the active pack and its item (for receiving)."""
+    q = select(ItemPack).where(ItemPack.tenant_id == tenant_id, ItemPack.active.is_(True))
+    if barcode:
+        q = q.where(ItemPack.barcode == barcode.strip())
+    elif supplier_id is not None and supplier_sku:
+        q = q.where(ItemPack.supplier_id == supplier_id, ItemPack.supplier_sku == supplier_sku.strip())
+    else:
+        raise InvalidInventory("give a barcode, or a supplier and its code")
+    p = s.scalar(q)
+    if p is None:
+        raise NotFound("no active pack with this code")
+    return _pack_out(p)
+
+
+def _resolve_line_qty(s: Session, tenant_id: str, supplier_id: int, ln: DocLine) -> int:
+    if ln.pack_id is None and ln.pack_count is None:
+        if ln.qty_micro is None:
+            raise InvalidInventory("a line needs a quantity or a pack and a pack count")
+        return ln.qty_micro
+    if ln.pack_id is None or ln.pack_count is None or ln.pack_count <= 0:
+        raise InvalidInventory("a pack line needs both the pack and a positive pack count")
+    p = s.scalar(select(ItemPack).where(ItemPack.id == ln.pack_id, ItemPack.tenant_id == tenant_id))
+    if p is None:
+        raise NotFound("pack not found")
+    if p.item_id != ln.item_id:
+        raise InvalidInventory("this pack belongs to another item")
+    if not p.active:
+        raise InvalidInventory("this pack is no longer in use")
+    if p.supplier_id is not None and p.supplier_id != supplier_id:
+        raise InvalidInventory("this pack belongs to another supplier")
+    qty = p.qty_micro * ln.pack_count
+    if qty > MAX_LINE_QTY_MICRO:
+        raise InvalidInventory("the pack count is too large")
+    if ln.qty_micro is not None and ln.qty_micro != qty:
+        raise InvalidInventory("the quantity does not match the pack size times the pack count")
+    return qty
 
 
 def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: str, doc_no: str, doc_date: date,
                     warehouse_id: int, lines: list[DocLine], freight_cents: int, actor: str, now: datetime,
-                    matches_document_id: str | None = None) -> SupplierDocument:
+                    matches_document_id: str | None = None,
+                    on_learned: Callable[[dict], None] | None = None, review: bool = False) -> SupplierDocument:
+    """``on_learned`` is called for every supplier name a person confirmed on this document (new or
+    re-pointed), BEFORE the single commit, so the caller's audit row joins the same transaction."""
+    from . import receiving
     if doc_type not in ("delivery_note", "invoice"):
         raise InvalidInventory("doc_type must be delivery_note or invoice")
     if s.scalar(select(Supplier.id).where(Supplier.id == supplier_id, Supplier.tenant_id == tenant_id)) is None:
@@ -256,10 +395,21 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     _warehouse(s, tenant_id, warehouse_id)
     if not lines or freight_cents < 0:
         raise InvalidInventory("a document needs lines; freight cannot be negative")
+    qtys = []
     for ln in lines:
         _item(s, tenant_id, ln.item_id)
-        if ln.qty_micro <= 0 or ln.net_cents < 0 or not 0 <= ln.vat_rate_bp <= 10000:
+        qty = _resolve_line_qty(s, tenant_id, supplier_id, ln)
+        if qty <= 0 or ln.net_cents < 0 or not 0 <= ln.vat_rate_bp <= 10000:
             raise InvalidInventory("invalid line quantity, amount or VAT rate")
+        if ln.supplier_name is not None and len(ln.supplier_name) > receiving.MAX_NAME:
+            raise InvalidInventory("a supplier line name is at most 200 characters")
+        if ln.supplier_code is not None and len(ln.supplier_code) > 64:
+            raise InvalidInventory("a supplier line code is at most 64 characters")
+        if ln.remember_name and not receiving.name_key(ln.supplier_name):
+            raise InvalidInventory("to remember a supplier name, the line needs that name")
+        qtys.append(qty)
+    if review and matches_document_id is not None:
+        raise InvalidInventory("an invoice for a received delivery note only adjusts prices; check the delivery note")
     if matches_document_id is not None:
         base = s.scalar(select(SupplierDocument).where(SupplierDocument.id == matches_document_id,
                                                        SupplierDocument.tenant_id == tenant_id))
@@ -271,34 +421,156 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     doc = SupplierDocument(id=str(uuid.uuid4()), tenant_id=tenant_id, supplier_id=supplier_id, doc_type=doc_type,
                            doc_no=doc_no.strip(), doc_date=doc_date, warehouse_id=warehouse_id, status="draft",
                            freight_cents=freight_cents, created_by=actor, created_at=now,
-                           matches_document_id=matches_document_id)
-    doc.lines = [SupplierDocumentLine(tenant_id=tenant_id, line_no=i, item_id=ln.item_id, qty_micro=ln.qty_micro,
+                           matches_document_id=matches_document_id, review=review)
+    doc.lines = [SupplierDocumentLine(tenant_id=tenant_id, line_no=i, item_id=ln.item_id, qty_micro=qty,
                                       net_cents=ln.net_cents, vat_rate_bp=ln.vat_rate_bp,
-                                      vat_recoverable=ln.vat_recoverable)
-                 for i, ln in enumerate(lines, start=1)]
+                                      vat_recoverable=ln.vat_recoverable, pack_id=ln.pack_id,
+                                      pack_count=ln.pack_count,
+                                      supplier_name=(ln.supplier_name or "").strip() or None,
+                                      supplier_code=(ln.supplier_code or "").strip() or None)
+                 for i, (ln, qty) in enumerate(zip(lines, qtys), start=1)]
     s.add(doc)
     try:
-        s.commit()
+        s.flush()
     except IntegrityError:
         s.rollback()
         raise DuplicateDocument("this supplier document number is already registered") from None
+    # Two lines of one document may not teach the same name two different things.
+    taught: dict[str, tuple[int, int | None]] = {}
+    for ln in lines:
+        if ln.remember_name:
+            k = receiving.name_key(ln.supplier_name)
+            if taught.setdefault(k, (ln.item_id, ln.pack_id)) != (ln.item_id, ln.pack_id):
+                s.rollback()
+                raise InvalidInventory("two lines give the same supplier name different items or packs")
+    for ln in lines:
+        if ln.remember_name:
+            change = receiving.remember_name(s, tenant_id, supplier_id=supplier_id, name=ln.supplier_name,
+                                             item_id=ln.item_id, pack_id=ln.pack_id, actor=actor, now=now)
+            if change is not None and on_learned is not None:
+                on_learned(change)
+    s.commit()
     return doc
 
 
-def _line_costs(doc: SupplierDocument) -> list[int]:
-    """Stock cost per line: net (+ non-recoverable VAT) + freight allocated by
-    net value with the largest-remainder method (sums exactly)."""
-    base = []
+@dataclass
+class Received:
+    """A document line as it counts for stock: the paper line, or - on a document received line by
+    line (``review``) - its newest check."""
+    line_no: int
+    item_id: int
+    qty_micro: int
+    net_cents: int
+    vat_rate_bp: int
+    vat_recoverable: bool
+
+
+CHECK_STATUSES = ("ok", "short", "damaged", "extra")
+
+
+def latest_checks(s: Session, tenant_id: str, document_ids) -> dict[str, dict[int, ReceivingCheck]]:
+    out: dict[str, dict[int, ReceivingCheck]] = {}
+    ids = list(document_ids)
+    if not ids:
+        return out
+    for c in s.scalars(select(ReceivingCheck).where(ReceivingCheck.tenant_id == tenant_id,
+                                                    ReceivingCheck.document_id.in_(ids))
+                       .order_by(ReceivingCheck.id)):
+        out.setdefault(c.document_id, {})[c.line_no] = c       # the newest wins
+    return out
+
+
+def received_lines(s: Session, doc: SupplierDocument) -> list[Received]:
+    checks = latest_checks(s, doc.tenant_id, [doc.id]).get(doc.id, {}) if doc.review else {}
+    out = []
     for ln in doc.lines:
+        c = checks.get(ln.line_no)
+        qty, net = (c.received_qty_micro, c.received_net_cents) if c is not None else (ln.qty_micro, ln.net_cents)
+        out.append(Received(ln.line_no, ln.item_id, qty, net, ln.vat_rate_bp, ln.vat_recoverable))
+    return out
+
+
+def check_line(s: Session, tenant_id: str, document_id: str, line_no: int, *, status: str,
+               received_qty_micro: int | None, received_pack_count: int | None, received_net_cents: int | None,
+               note: str | None, actor: str, now: datetime) -> tuple[ReceivingCheck, ReceivingCheck | None]:
+    """Record what actually arrived for one line of a draft document received line by line.
+
+    - ok: exactly the paper line (quantity and value are taken from it; nothing else may be sent);
+    - short / damaged: less than the paper (0 allowed), damaged needs a note;
+    - extra: more than the paper.
+    Without an explicit value the received value is the paper value at the paper unit price,
+    ``half_up(net x received / paper qty)`` - one deterministic rule, shown back to the person.
+    Returns (new check, previous check or None)."""
+    doc = s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id,
+                                                  SupplierDocument.tenant_id == tenant_id))
+    if doc is None:
+        raise NotFound("document not found")
+    if not doc.review:
+        raise InvalidInventory("this document is not received line by line")
+    if doc.status != "draft":
+        raise InvalidInventory("a posted document cannot be checked again")
+    ln = next((x for x in doc.lines if x.line_no == line_no), None)
+    if ln is None:
+        raise NotFound("line not found")
+    if status not in CHECK_STATUSES:
+        raise InvalidInventory("unknown check status")
+    note = (note or "").strip() or None
+    if note is not None and len(note) > 200:
+        raise InvalidInventory("a note is at most 200 characters")
+    if received_pack_count is not None:
+        if received_qty_micro is not None:
+            raise InvalidInventory("give the received quantity or the received packs, not both")
+        if ln.pack_id is None:
+            raise InvalidInventory("this line was not bought in packs")
+        if received_pack_count < 0:
+            raise InvalidInventory("a pack count cannot be negative")
+        size = s.scalar(select(ItemPack.qty_micro).where(ItemPack.id == ln.pack_id))
+        received_qty_micro = size * received_pack_count
+    if status == "ok":
+        if received_qty_micro not in (None, ln.qty_micro) or received_net_cents not in (None, ln.net_cents):
+            raise InvalidInventory("an OK line is exactly the paper line; use short, damaged or extra")
+        qty, net = ln.qty_micro, ln.net_cents
+    else:
+        if received_qty_micro is None:
+            raise InvalidInventory("say how much actually arrived")
+        qty = received_qty_micro
+        if qty < 0 or qty > MAX_LINE_QTY_MICRO:
+            raise InvalidInventory("invalid received quantity")
+        if status in ("short", "damaged") and qty >= ln.qty_micro:
+            raise InvalidInventory("short or damaged means less than the paper says")
+        if status == "extra" and qty <= ln.qty_micro:
+            raise InvalidInventory("extra means more than the paper says")
+        if status == "damaged" and note is None:
+            raise InvalidInventory("write what is damaged")
+        net = muldiv(ln.net_cents, qty, ln.qty_micro) if received_net_cents is None else received_net_cents
+        if net < 0:
+            raise InvalidInventory("a value cannot be negative")
+        if qty == 0 and net != 0:
+            raise InvalidInventory("nothing arrived, so nothing can be booked to stock")
+    was = latest_checks(s, tenant_id, [document_id]).get(document_id, {}).get(line_no)
+    c = ReceivingCheck(tenant_id=tenant_id, document_id=document_id, line_no=line_no, status=status,
+                       received_qty_micro=qty, received_net_cents=net, note=note, checked_by=actor, checked_at=now)
+    s.add(c)
+    s.flush()  # the caller commits, together with its audit row
+    return c, was
+
+
+def _line_costs(doc: SupplierDocument, lines=None) -> list[int]:
+    """Stock cost per line: net (+ non-recoverable VAT) + freight allocated by
+    net value with the largest-remainder method (sums exactly). ``lines`` = what counts for
+    stock (``received_lines``); default the paper lines."""
+    lines = doc.lines if lines is None else lines
+    base = []
+    for ln in lines:
         cost = ln.net_cents
         if not ln.vat_recoverable:
             cost += muldiv(ln.net_cents, ln.vat_rate_bp, 10000)
         base.append(cost)
-    total = sum(ln.net_cents for ln in doc.lines)
+    total = sum(ln.net_cents for ln in lines)
     if not doc.freight_cents or total == 0:
         return base
-    shares = [doc.freight_cents * ln.net_cents // total for ln in doc.lines]
-    rema = sorted(range(len(shares)), key=lambda i: -(doc.freight_cents * doc.lines[i].net_cents % total))
+    shares = [doc.freight_cents * ln.net_cents // total for ln in lines]
+    rema = sorted(range(len(shares)), key=lambda i: -(doc.freight_cents * lines[i].net_cents % total))
     for i in rema[: doc.freight_cents - sum(shares)]:
         shares[i] += 1
     return [b + f for b, f in zip(base, shares)]
@@ -317,17 +589,30 @@ def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, n
         s.rollback()
         raise AlreadyPosted("this document is already posted")
     bdate = doc.doc_date
-    costs = _line_costs(doc)
+    lines = received_lines(s, doc)
+    if doc.review:
+        checked = latest_checks(s, tenant_id, [doc.id]).get(doc.id, {})
+        if len(checked) != len(doc.lines):
+            s.rollback()
+            raise InvalidInventory(f"check every line first ({len(checked)} of {len(doc.lines)} checked)")
+        if doc.freight_cents and not any(ln.net_cents for ln in lines):
+            s.rollback()
+            raise InvalidInventory("freight cannot be booked when nothing arrived")
+    costs = _line_costs(doc, lines)
     # Invoice-based flow (owner decision): an invoice WITHOUT a delivery note is
     # the receipt itself. A delivery note is optional; when an invoice matches
     # a posted delivery note, only the price difference is posted.
     if doc.doc_type == "delivery_note" or doc.matches_document_id is None:
-        bals = _lock_balances(s, tenant_id, [(ln.item_id, doc.warehouse_id) for ln in doc.lines])
-        for ln, cost in zip(doc.lines, costs):
+        bals = _lock_balances(s, tenant_id, [(ln.item_id, doc.warehouse_id) for ln in lines])
+        for ln, cost in zip(lines, costs):
+            if ln.qty_micro == 0:  # checked: nothing of this line arrived
+                continue
             _move(s, bals[(ln.item_id, doc.warehouse_id)], kind="receipt", qty=ln.qty_micro, value=cost,
                   ref_type="supplier_document", ref_id=doc.id, ref_line=ln.line_no, bdate=bdate, now=now)
     else:
-        _post_invoice(s, tenant_id, doc, costs, bdate, now)
+        for wh_id, item_ids in _post_invoice(s, tenant_id, doc, costs, bdate, now).items():
+            if wh_id != doc.warehouse_id:          # goods the invoice followed into another warehouse
+                _stock_changed(s, tenant_id, wh_id, item_ids, "supplier_document", doc.id, now)
     _stock_changed(s, tenant_id, doc.warehouse_id, [ln.item_id for ln in doc.lines], "supplier_document", doc.id, now)
     s.commit()
     return s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id)
@@ -335,39 +620,245 @@ def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, n
 
 
 def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list[int], bdate: date,
-                  now: datetime) -> None:
+                  now: datetime) -> dict[int, list[int]]:
     """An invoice for an already received delivery note: quantities are NOT
-    posted again. The cost difference per item is split by the share of the
-    received quantity still on hand (stock) vs already consumed (COGS)."""
+    posted again. The cost difference per item follows the received goods
+    (owner gate 18.12, ADR-0011): the share still on hand stays in that stock,
+    goods moved to another warehouse or into a semi-finished product carry their
+    share there, sold goods carry it to COGS. A share that cannot be followed
+    with certainty is kept as an open ``PriceVariance`` - never named COGS.
+    Past movements are never rewritten. Returns {warehouse: items} whose stock value changed."""
     note = s.scalar(select(SupplierDocument).where(SupplierDocument.id == inv.matches_document_id))
     if note.status != "posted":
         raise InvalidInventory("post the delivery note first")
     received = {}
-    for ln, cost in zip(note.lines, _line_costs(note)):
+    note_lines = received_lines(s, note)
+    for ln, cost in zip(note_lines, _line_costs(note, note_lines)):
         q, c = received.get(ln.item_id, (0, 0))
         received[ln.item_id] = (q + ln.qty_micro, c + cost)
     invoiced = {}
     for ln, cost in zip(inv.lines, costs):
         q, c = invoiced.get(ln.item_id, (0, 0))
         invoiced[ln.item_id] = (q + ln.qty_micro, c + cost)
+    # nothing of an item arrived (a checked zero line) is the same as the item not being on the note:
+    # the supplier bills only what came, and the zero line's claim stays on the note (PRIME 17:21)
+    received = {k: v for k, v in received.items() if v[0]}
     if {k: v[0] for k, v in invoiced.items()} != {k: v[0] for k, v in received.items()}:
         raise InvalidInventory("invoice quantities differ from the delivery note (credit note flow not built yet)")
-    bals = _lock_balances(s, tenant_id, [(i, inv.warehouse_id) for i in invoiced])
-    for item_id in sorted(invoiced):
-        diff = invoiced[item_id][1] - received[item_id][1]
-        if diff == 0:
+
+    def plan(bal_of) -> list[tuple]:
+        out: list[tuple] = []
+        for item_id in sorted(invoiced):
+            diff = invoiced[item_id][1] - received[item_id][1]
+            if diff == 0:
+                continue
+            ins = list(s.scalars(select(StockMovement.id).where(
+                StockMovement.tenant_id == tenant_id, StockMovement.kind == "receipt",
+                StockMovement.ref_type == "supplier_document", StockMovement.ref_id == note.id,
+                StockMovement.item_id == item_id, StockMovement.warehouse_id == note.warehouse_id)))
+            _trace_difference(s, tenant_id, item_id, item_id, note.warehouse_id, ins, received[item_id][0], diff,
+                              bal_of, out, depth=0)
+        return out
+
+    # 1) find every balance the difference reaches, 2) lock them in one ordered call, 3) plan again
+    # under the locks; if the trail moved in between, the posting is refused (retry), never guessed.
+    first = plan(lambda i, w: s.get(StockBalance, (i, w)) or StockBalance(qty_micro=0, value_cents=0))
+    keys = sorted({(p[2], p[3]) for p in first if p[0] in ("stock", "cogs")})
+    bals = _lock_balances(s, tenant_id, keys) if keys else {}
+    postings = plan(lambda i, w: bals.get((i, w)) or StockBalance(qty_micro=0, value_cents=0))
+    if sorted({(p[2], p[3]) for p in postings if p[0] in ("stock", "cogs")}) != keys:
+        s.rollback()
+        raise Conflict("stock moved while the invoice was posted; retry")
+    seq = 0
+    for kind, origin, item_id, wh_id, cents, reason in postings:
+        if kind == "stock":
+            _move(s, bals[(item_id, wh_id)], kind="invoice_adjustment", qty=0, value=cents,
+                  ref_type="supplier_document", ref_id=inv.id, ref_line=seq, bdate=bdate, now=now)
+        elif kind == "cogs":
+            _move(s, bals[(item_id, wh_id)], kind="cogs_adjustment", qty=0, value=0, cogs=cents,
+                  ref_type="supplier_document", ref_id=inv.id, ref_line=seq, bdate=bdate, now=now)
+        else:
+            s.add(PriceVariance(tenant_id=tenant_id, document_id=inv.id, seq=seq, item_id=origin, at_item_id=item_id,
+                                warehouse_id=wh_id, amount_cents=cents, reason=reason, business_date=bdate,
+                                created_at=now))
+        seq += 1
+    touched: dict[int, set[int]] = {}
+    for p in postings:
+        if p[0] == "stock":
+            touched.setdefault(p[3], set()).add(p[2])
+    return {w: sorted(i) for w, i in touched.items()}
+
+
+_TRACE_DEPTH = 4
+
+
+def _split(amount: int, weights: list[int]) -> list[int]:
+    """``amount`` split by ``weights`` with the largest-remainder method (sums exactly, any sign)."""
+    total = sum(weights)
+    sign = -1 if amount < 0 else 1
+    base = [abs(amount) * w // total for w in weights]
+    order = sorted(range(len(weights)), key=lambda i: -(abs(amount) * weights[i] % total))
+    for i in order[: abs(amount) - sum(base)]:
+        base[i] += 1
+    return [sign * b for b in base]
+
+
+def _restocked_sale_line(s: Session, tenant_id: str, m: StockMovement) -> tuple | None:
+    """The (sale, ref_line) of the sale movement a ``refund_restock`` movement puts back (#48)."""
+    from .models import RefundLine, SaleLine
+
+    row = s.execute(select(SaleLine.sale_id, SaleLine.line_no).join(
+        RefundLine, RefundLine.sale_line_id == SaleLine.id).where(
+        RefundLine.tenant_id == tenant_id, RefundLine.refund_id == m.ref_id,
+        RefundLine.line_no == m.ref_line)).first()
+    return (row[0], row[1] * 100) if row else None
+
+
+def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_id: int, in_ids: list[int],
+                      qty_in: int, amount: int, bal_of, out: list[tuple], depth: int) -> None:
+    """Place ``amount`` (the price difference of ``qty_in`` units that entered (item, wh) through the
+    movements ``in_ids``) where those units are now. Appends (kind, origin, item, wh, cents, reason).
+
+    The movements of (item, wh) from the first inflow on are replayed in order, keeping apart the
+    units of this inflow ("ours") and any other stock ("others"):
+
+    - an outflow while there is no other stock is certainly ours; while none of ours is left it is
+      certainly not ours (review 18.12: A sold to zero before B arrived -> A's difference is COGS,
+      not B's stock value; goods moved away and partly back are counted where they are now, per
+      warehouse, not by the current balance);
+    - an outflow from mixed stock takes the other stock first (ours stays on hand as long as the
+      quantity allows), but is marked uncertain;
+    - the share of ours still on hand stays in this stock (ADR-0011). The rest follows the outflows
+      that took ours: sales -> COGS, a transfer -> the same rule at the other warehouse, a
+      production batch -> the same rule on its output. When an uncertain (mixed) outflow took part,
+      it is followed only if all of ours left one way;
+    - anything else (mixed stock going several ways, supplier return, unexplained quantity, too
+      deep) is an open variance with the reason - never a guess, never COGS by default."""
+    if amount == 0:
+        return
+    if not in_ids or qty_in <= 0:
+        out.append(("variance", origin, item_id, wh_id, amount, "no_inflow"))
+        return
+    first = min(in_ids)
+    inflows = set(in_ids)
+    here = (StockMovement.tenant_id == tenant_id, StockMovement.item_id == item_id,
+            StockMovement.warehouse_id == wh_id)
+    others = int(s.scalar(select(func.coalesce(func.sum(StockMovement.qty_micro), 0)).where(
+        *here, StockMovement.id < first)) or 0)       # PostgreSQL SUM is NUMERIC -> Decimal
+    ours = 0
+    mixed = False
+    unsure_back = False
+    dest: dict[tuple, int] = {}
+    sold: dict[tuple, list[int]] = {}      # (sale, ref_line) -> [ours taken, others taken, ours back, others back]
+    for m in s.scalars(select(StockMovement).where(*here, StockMovement.id >= first).order_by(StockMovement.id)):
+        q = m.qty_micro
+        if q == 0:
             continue
-        bal = bals[(item_id, inv.warehouse_id)]
-        rq = received[item_id][0]
-        still = min(max(bal.qty_micro, 0), rq)
-        to_stock = muldiv(diff, still, rq) if still < rq else diff
-        to_cogs = diff - to_stock
-        if to_stock:
-            _move(s, bal, kind="invoice_adjustment", qty=0, value=to_stock, ref_type="supplier_document",
-                  ref_id=inv.id, ref_line=0, bdate=bdate, now=now)
-        if to_cogs:
-            _move(s, bal, kind="cogs_adjustment", qty=0, value=0, cogs=to_cogs, ref_type="supplier_document",
-                  ref_id=inv.id, ref_line=1, bdate=bdate, now=now)
+        if m.id in inflows:
+            ours += q
+            continue
+        if q > 0:
+            rec = sold.get(_restocked_sale_line(s, tenant_id, m)) if m.kind == "refund_restock" else None
+            if rec is None:              # not from a sale of ours (or before this inflow): other stock
+                others += q
+                continue
+            # AION 20:29 (#198): a refund puts the sale's own units back. Which ones is certain only
+            # when that sale took ours alone or others alone; from a mixed sale only the lower bound
+            # of ours is counted back, and the rest of the difference stays open ("mixed_refund").
+            if rec[0] and rec[1]:
+                unsure_back = True
+            back_others = min(q, rec[1] - rec[3])
+            back_ours = min(q - back_others, rec[0] - rec[2])
+            rec[2] += back_ours
+            rec[3] += q - back_ours
+            ours += back_ours
+            others += q - back_ours
+            if back_ours:
+                dest[("cogs",)] -= back_ours
+                if not dest[("cogs",)]:
+                    del dest[("cogs",)]
+            continue
+        take = -q
+        if others > 0 and ours > 0:
+            mixed = True
+        from_others = min(take, max(others, 0))
+        from_ours = min(take - from_others, ours)
+        others -= take - from_ours                 # beyond ours it is other (or negative) stock
+        ours -= from_ours
+        if m.kind == "sale_consumption":
+            rec = sold.setdefault((m.ref_id, m.ref_line), [0, 0, 0, 0])
+            rec[0] += from_ours
+            rec[1] += take - from_ours
+            if from_ours == 0:
+                continue
+            key = ("cogs",)
+        elif from_ours == 0:
+            continue
+        elif m.kind == "transfer_out":
+            key = ("transfer", m.ref_id)
+        elif m.kind == "production_consumption":
+            key = ("production", m.ref_id)
+        else:
+            key = ("other", m.kind)
+        dest[key] = dest.get(key, 0) + from_ours
+    still = min(max(ours, 0), qty_in)
+    to_stock = amount if still == qty_in else muldiv(amount, still, qty_in)
+    if to_stock:
+        out.append(("stock", origin, item_id, wh_id, to_stock, ""))
+    rest = amount - to_stock
+    if rest == 0:
+        return
+    if unsure_back:
+        out.append(("variance", origin, item_id, wh_id, rest, "mixed_refund"))
+        return
+    if depth >= _TRACE_DEPTH:
+        out.append(("variance", origin, item_id, wh_id, rest, "too_deep"))
+        return
+    if not dest or sum(dest.values()) != qty_in - still:
+        out.append(("variance", origin, item_id, wh_id, rest, "unexplained"))
+        return
+    if not mixed or len(dest) == 1:
+        keys = sorted(dest)
+        shares = dict(zip(keys, _split(rest, [dest[k] for k in keys])))
+    else:
+        out.append(("variance", origin, item_id, wh_id, rest, "mixed_stock"))
+        return
+    for key, cents in shares.items():
+        if cents == 0:
+            continue
+        if key[0] == "cogs":
+            out.append(("cogs", origin, item_id, wh_id, cents, ""))
+        elif key[0] == "transfer":
+            legs = list(s.scalars(select(StockMovement).where(
+                StockMovement.tenant_id == tenant_id, StockMovement.kind == "transfer_in",
+                StockMovement.ref_type == "transfer", StockMovement.ref_id == key[1],
+                StockMovement.item_id == item_id)))
+            to_wh = legs[0].warehouse_id if legs else wh_id
+            _trace_difference(s, tenant_id, origin, item_id, to_wh, [m.id for m in legs],
+                              sum(m.qty_micro for m in legs), cents, bal_of, out, depth + 1)
+        elif key[0] == "production":
+            made = list(s.scalars(select(StockMovement).where(
+                StockMovement.tenant_id == tenant_id, StockMovement.kind == "production_output",
+                StockMovement.ref_type == "production", StockMovement.ref_id == key[1])))
+            if len(made) != 1:
+                out.append(("variance", origin, item_id, wh_id, cents, "production_output"))
+                continue
+            m = made[0]
+            _trace_difference(s, tenant_id, origin, m.item_id, m.warehouse_id, [m.id], m.qty_micro, cents,
+                              bal_of, out, depth + 1)
+        else:
+            out.append(("variance", origin, item_id, wh_id, cents, key[1][:32]))
+
+
+def price_variances(s: Session, tenant_id: str) -> list[dict]:
+    """Open late-invoice differences that need a finance decision (never COGS by default)."""
+    rows = s.execute(select(PriceVariance, SupplierDocument.doc_no)
+                     .join(SupplierDocument, SupplierDocument.id == PriceVariance.document_id)
+                     .where(PriceVariance.tenant_id == tenant_id, SupplierDocument.tenant_id == tenant_id)
+                     .order_by(PriceVariance.id))
+    return [{"id": v.id, "document_id": v.document_id, "doc_no": doc_no, "seq": v.seq, "item_id": v.item_id,
+             "at_item_id": v.at_item_id, "warehouse_id": v.warehouse_id, "amount_cents": v.amount_cents,
+             "reason": v.reason, "business_date": v.business_date.isoformat()} for v, doc_no in rows]
 
 
 def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id: int, qty_micro: int,
@@ -398,7 +889,7 @@ def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id:
 
     if (r := same()) is not None:
         return replay(r)
-    received = sum(ln.qty_micro for ln in doc.lines if ln.item_id == item_id)
+    received = sum(ln.qty_micro for ln in received_lines(s, doc) if ln.item_id == item_id)
     returned = s.scalar(select(func.coalesce(func.sum(-StockMovement.qty_micro), 0)).where(
         StockMovement.tenant_id == tenant_id, StockMovement.kind == "supplier_return",
         StockMovement.ref_type == "supplier_document", StockMovement.ref_id == document_id,
@@ -525,6 +1016,366 @@ def list_transfers(s: Session, tenant_id: str, limit: int = 50) -> list[dict]:
         StockMovement.tenant_id == tenant_id, StockMovement.kind == "transfer_out")
         .group_by(StockMovement.ref_id).order_by(func.max(StockMovement.id).desc()).limit(limit)).all()
     return [_transfer_out(s, tenant_id, k) for k, _ in keys]
+
+
+# ------------------------------------------- write-offs and stocktake (#60 S1, gap G1)
+
+WRITE_OFF_REASONS = ("spoiled", "damaged", "expired", "staff", "sample", "other")
+SALE_STOCK_EVENTS = ("pos.sale.completed", "pos.refund.completed")
+
+
+class PendingStockEvents(Conflict):
+    code = "pending_stock_events"
+
+
+class CountOrder(Conflict):
+    code = "count_order"
+
+
+class CountNotDraft(Conflict):
+    code = "count_not_draft"
+
+
+@dataclass
+class WriteOffLine:
+    item_id: int | None = None
+    qty_micro: int | None = None
+    product_id: int | None = None
+    quantity: int | None = None
+
+
+def _write_off_out(s: Session, w: StockWriteOff) -> dict:
+    rows = s.execute(select(StockMovement, Item).join(Item, Item.id == StockMovement.item_id).where(
+        StockMovement.tenant_id == w.tenant_id, StockMovement.ref_type == "write_off",
+        StockMovement.ref_id == w.id).order_by(StockMovement.ref_line, StockMovement.item_id)).all()
+    return {"id": w.id, "warehouse_id": w.warehouse_id, "reason": w.reason, "note": w.note,
+            "value_cents": w.value_cents, "business_date": w.business_date.isoformat(),
+            "created_by": w.created_by, "created_at": w.created_at.isoformat(),
+            "lines": [{"line_no": m.ref_line, "item_id": m.item_id, "sku": it.sku, "name": it.name, "uom": it.uom,
+                       "qty_micro": -m.qty_micro, "value_cents": -m.value_cents,
+                       "negative_stock": m.negative_stock} for m, it in rows]}
+
+
+def _write_off_plan(s: Session, tenant_id: str, lines: list[WriteOffLine], on: date) -> list[tuple[int, int, int]]:
+    """[(ref_line, item_id, qty_micro)]: an item line as is; a menu offer as what one sale of it
+    takes from stock (its recipe valid ``on``, or its stocked item)."""
+    plan = []
+    for n, ln in enumerate(lines, start=1):
+        if (ln.item_id is None) == (ln.product_id is None):
+            raise InvalidInventory("each line is either an item with qty_micro or a menu offer with quantity")
+        if ln.item_id is not None:
+            if ln.qty_micro is None or ln.qty_micro <= 0 or ln.quantity is not None:
+                raise InvalidInventory("an item line needs a positive qty_micro")
+            _item(s, tenant_id, ln.item_id)
+            plan.append((n * 100, ln.item_id, ln.qty_micro))
+            continue
+        if ln.quantity is None or ln.quantity <= 0 or ln.qty_micro is not None:
+            raise InvalidInventory("a menu offer line needs a positive quantity")
+        p = s.scalar(select(Product).where(Product.id == ln.product_id, Product.tenant_id == tenant_id))
+        if p is None:
+            raise NotFound(f"product {ln.product_id} not found")
+        p = stock_source(s, tenant_id, p)
+        if p.stock_mode == "item" and p.stock_item_id is not None:
+            plan.append((n * 100, p.stock_item_id, ln.quantity * QTY_SCALE))
+        elif p.stock_mode == "recipe":
+            r = recipe_for(s, tenant_id, product_id=p.id, on=on)
+            if r is None:
+                raise InvalidInventory(f"no recipe valid on {on} for {p.sku}")
+            plan.extend((n * 100 + j, rl.item_id, rl.qty_micro * ln.quantity) for j, rl in enumerate(r.lines, 1))
+        else:
+            raise InvalidInventory(f"{p.sku} takes nothing from stock: write off its items instead")
+    return plan
+
+
+def write_off(s: Session, tenant_id: str, *, warehouse_id: int, reason: str, note: str | None,
+              lines: list[WriteOffLine], key: str, actor: str, now: datetime, bdate: date) -> tuple[dict, bool]:
+    """Take goods off the stock without a sale, at moving-average cost. The value is an expense
+    (``write_off`` movements, not COGS). Idempotent per key: the same key and body answer with the
+    first document (created False); the same key with another body is refused (409)."""
+    import hashlib
+    import json
+
+    from .services import IdempotencyConflict
+
+    note = (note or "").strip() or None
+    body = json.dumps({"w": warehouse_id, "r": reason, "n": note,
+                       "l": [[ln.item_id, ln.qty_micro, ln.product_id, ln.quantity] for ln in lines]},
+                      sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(body.encode()).hexdigest()
+
+    def replay() -> tuple[dict, bool] | None:
+        w = s.scalar(select(StockWriteOff).where(StockWriteOff.tenant_id == tenant_id,
+                                                 StockWriteOff.idempotency_key == key))
+        if w is None:
+            return None
+        if w.request_hash != digest:
+            raise IdempotencyConflict("this Idempotency-Key was used for another write-off")
+        return _write_off_out(s, w), False
+
+    done = replay()
+    if done is not None:
+        return done
+    if reason not in WRITE_OFF_REASONS:
+        raise InvalidInventory(f"reason must be one of {', '.join(WRITE_OFF_REASONS)}")
+    if reason == "other" and note is None:
+        raise InvalidInventory("say what happened: a note is required for reason 'other'")
+    if not lines:
+        raise InvalidInventory("a write-off needs at least one line")
+    _warehouse(s, tenant_id, warehouse_id)
+    plan = _write_off_plan(s, tenant_id, lines, bdate)
+    wid = str(uuid.uuid4())
+    bals = _lock_balances(s, tenant_id, [(item_id, warehouse_id) for _, item_id, _ in plan])
+    total = 0
+    for ref_line, item_id, q in plan:
+        total += _consume(s, bals[(item_id, warehouse_id)], q, kind="write_off", ref_type="write_off", ref_id=wid,
+                          ref_line=ref_line, bdate=bdate, now=now, to_cogs=False)
+    w = StockWriteOff(id=wid, tenant_id=tenant_id, warehouse_id=warehouse_id, reason=reason, note=note,
+                      value_cents=total, idempotency_key=key, request_hash=digest, business_date=bdate,
+                      created_by=actor, created_at=now)
+    # Everything that can flush the document row (the event's queries autoflush) is inside the try:
+    # when the same key won a race, the rollback also undoes this request's stock movements.
+    try:
+        s.add(w)
+        _stock_changed(s, tenant_id, warehouse_id, [i for _, i, _ in plan], "write_off", wid, now)
+        s.commit()
+    except IntegrityError:
+        s.rollback()
+        again = replay()
+        if again is None:
+            raise
+        return again
+    return _write_off_out(s, w), True
+
+
+def list_write_offs(s: Session, tenant_id: str, location_ids: set[int] | None = None, limit: int = 50) -> list[dict]:
+    q = select(StockWriteOff).where(StockWriteOff.tenant_id == tenant_id)
+    if location_ids is not None:
+        q = q.join(Warehouse, Warehouse.id == StockWriteOff.warehouse_id).where(Warehouse.location_id.in_(location_ids))
+    return [_write_off_out(s, w) for w in s.scalars(q.order_by(StockWriteOff.created_at.desc()).limit(limit))]
+
+
+def _last_posted_as_of(s: Session, tenant_id: str, warehouse_id: int, *, besides: str | None = None):
+    q = select(StockCount.as_of).where(StockCount.tenant_id == tenant_id, StockCount.warehouse_id == warehouse_id,
+                                       StockCount.status == "posted")
+    if besides is not None:
+        q = q.where(StockCount.id != besides)
+    return s.scalar(q.order_by(StockCount.as_of.desc()).limit(1))
+
+
+def _book_at(s: Session, tenant_id: str, warehouse_id: int, as_of: datetime,
+             item_ids: list[int] | None = None) -> dict[int, int]:
+    """Book quantity of each item in the warehouse at the moment ``as_of``: the sum of its
+    movements that happened by then (sales carry the sale time, so a sale after ``as_of``
+    is not in it even if it was consumed before the count is posted)."""
+    q = (select(StockMovement.item_id, func.sum(StockMovement.qty_micro))
+         .where(StockMovement.tenant_id == tenant_id, StockMovement.warehouse_id == warehouse_id,
+                StockMovement.created_at <= as_of).group_by(StockMovement.item_id))
+    if item_ids is not None:
+        q = q.where(StockMovement.item_id.in_(item_ids))
+    return {i: int(qty) for i, qty in s.execute(q)}
+
+
+def _count(s: Session, tenant_id: str, count_id: str, *, lock: bool = False) -> StockCount:
+    q = select(StockCount).where(StockCount.id == count_id, StockCount.tenant_id == tenant_id)
+    if lock:
+        q = q.with_for_update().execution_options(populate_existing=True)
+    c = s.scalar(q)
+    if c is None:
+        raise NotFound("stock count not found")
+    return c
+
+
+def create_count(s: Session, tenant_id: str, *, warehouse_id: int, as_of: datetime | None, note: str | None,
+                 actor: str, now: datetime) -> StockCount:
+    """A draft count of one warehouse at the moment ``as_of`` (default now): not in the future
+    and after the last posted count of that warehouse."""
+    _warehouse(s, tenant_id, warehouse_id)
+    as_of = as_of or now
+    if as_of.tzinfo is None:
+        raise InvalidInventory("as_of needs a time zone")
+    if as_of > now:
+        raise InvalidInventory("a count cannot be at a moment in the future")
+    last = _last_posted_as_of(s, tenant_id, warehouse_id)
+    if last is not None and as_of <= last:
+        raise CountOrder(f"a count of this warehouse at {last.isoformat()} is already posted: count after it")
+    c = StockCount(id=str(uuid.uuid4()), tenant_id=tenant_id, warehouse_id=warehouse_id, status="draft",
+                   as_of=as_of, note=(note or "").strip() or None, gain_cents=0, loss_cents=0, created_by=actor,
+                   created_at=now)
+    s.add(c)
+    s.commit()
+    return c
+
+
+def set_count_lines(s: Session, tenant_id: str, count_id: str, lines: list[tuple[int, int | None, bool]]) -> StockCount:
+    """Enter counted quantities [(item_id, counted_qty_micro or None, confirm_zero)] on a draft."""
+    c = _count(s, tenant_id, count_id, lock=True)
+    if c.status != "draft":
+        raise CountNotDraft(f"this count is {c.status}: it cannot be changed")
+    if len({i for i, _, _ in lines}) != len(lines):
+        raise InvalidInventory("each item once")
+    existing = {ln.item_id: ln for ln in s.scalars(select(StockCountLine).where(
+        StockCountLine.tenant_id == tenant_id, StockCountLine.count_id == c.id))}
+    for item_id, counted, zero in lines:
+        if counted is not None and counted < 0:
+            raise InvalidInventory("a counted quantity cannot be negative")
+        _item(s, tenant_id, item_id)
+        ln = existing.get(item_id)
+        if ln is None:
+            ln = StockCountLine(tenant_id=tenant_id, count_id=c.id, item_id=item_id)
+            s.add(ln)
+        ln.counted_qty_micro = counted
+        ln.confirm_zero = bool(zero)
+    s.commit()
+    return c
+
+
+def cancel_count(s: Session, tenant_id: str, count_id: str) -> StockCount:
+    c = _count(s, tenant_id, count_id, lock=True)
+    if c.status == "cancelled":
+        return c
+    if c.status != "draft":
+        raise CountNotDraft("a posted count cannot be cancelled")
+    c.status = "cancelled"
+    s.commit()
+    return c
+
+
+def _pending_stock_events(s: Session, tenant_id: str, wh: Warehouse, as_of: datetime) -> int:
+    """Sales/refunds that happened by ``as_of`` but whose stock effect is not booked yet."""
+    from sqlalchemy import or_
+
+    from .models import EventConsumer, OutboxEvent
+
+    cursor = s.scalar(select(EventConsumer.cursor).where(EventConsumer.tenant_id == tenant_id,
+                                                         EventConsumer.name == "stock.consume")) or 0
+    return s.scalar(select(func.count()).select_from(OutboxEvent).where(
+        OutboxEvent.tenant_id == tenant_id, OutboxEvent.type.in_(SALE_STOCK_EVENTS),
+        OutboxEvent.recorded_seq > cursor, OutboxEvent.occurred_at <= as_of,
+        or_(OutboxEvent.location_id.is_(None), OutboxEvent.location_id == wh.location_id))) or 0
+
+
+def post_count(s: Session, tenant_id: str, count_id: str, *, actor: str, now: datetime,
+               bdate_for) -> tuple[StockCount, bool]:
+    """Book the counted differences. For each counted item: adjustment = counted - book at
+    ``as_of``, applied to the CURRENT balance (movements after ``as_of`` stay). Gains are valued
+    at the warehouse's moving-average cost (``last_unit_cost_micro``: the average after the last
+    movement that left a positive balance, so an empty or negative stock uses the last known
+    average; ADR-0011). It is NOT a last purchase price - nothing stores one. Losses leave at
+    moving-average cost (expense, not COGS); see STOCKTAKE_WRITE_OFF.md. Movements carry
+    ``created_at = as_of``. Uncounted items change nothing. Returns (count, posted now)."""
+    c = _count(s, tenant_id, count_id, lock=True)
+    if c.status == "posted":
+        return c, False
+    if c.status != "draft":
+        raise CountNotDraft(f"this count is {c.status}")
+    wh = s.scalar(select(Warehouse).where(Warehouse.id == c.warehouse_id, Warehouse.tenant_id == tenant_id)
+                  .with_for_update().execution_options(populate_existing=True))
+    last = _last_posted_as_of(s, tenant_id, c.warehouse_id, besides=c.id)
+    if last is not None and c.as_of <= last:
+        s.rollback()
+        raise CountOrder(f"a count of this warehouse at {last.isoformat()} is already posted: count again after it")
+    pending = _pending_stock_events(s, tenant_id, wh, c.as_of)
+    if pending:
+        s.rollback()
+        raise PendingStockEvents(f"{pending} sale(s)/refund(s) up to the count moment are not in stock yet: "
+                                 "try again in a moment")
+    lines = [ln for ln in s.scalars(select(StockCountLine).where(
+        StockCountLine.tenant_id == tenant_id, StockCountLine.count_id == c.id).order_by(StockCountLine.item_id))
+        if ln.counted_qty_micro is not None]
+    zero = [ln.item_id for ln in lines if ln.counted_qty_micro == 0 and not ln.confirm_zero]
+    if zero:
+        s.rollback()
+        raise InvalidInventory(f"confirm that nothing is left of item(s) {', '.join(map(str, zero))}")
+    bdate = bdate_for(c.as_of)
+    book = _book_at(s, tenant_id, c.warehouse_id, c.as_of, [ln.item_id for ln in lines])
+    bals = _lock_balances(s, tenant_id, [(ln.item_id, c.warehouse_id) for ln in lines])
+    gain = loss = 0
+    for n, ln in enumerate(lines, start=1):
+        bal = bals[(ln.item_id, c.warehouse_id)]
+        b = book.get(ln.item_id, 0)
+        adj = ln.counted_qty_micro - b
+        value = 0
+        if adj > 0:
+            value = muldiv(bal.last_unit_cost_micro, adj, QTY_SCALE * QTY_SCALE)
+            _move(s, bal, kind="count_gain", qty=adj, value=value, ref_type="stock_count", ref_id=c.id, ref_line=n,
+                  bdate=bdate, now=c.as_of)
+            gain += value
+        elif adj < 0:
+            value = -_consume(s, bal, -adj, kind="count_loss", ref_type="stock_count", ref_id=c.id, ref_line=n,
+                              bdate=bdate, now=c.as_of, to_cogs=False)
+            loss -= value
+        ln.book_qty_micro, ln.adjustment_qty_micro, ln.adjustment_value_cents = b, adj, value
+    done = s.execute(update(StockCount).where(StockCount.id == c.id, StockCount.tenant_id == tenant_id,
+                                              StockCount.status == "draft")
+                     .values(status="posted", posted_by=actor, posted_at=now, gain_cents=gain, loss_cents=loss))
+    if done.rowcount != 1:
+        s.rollback()
+        return _count(s, tenant_id, count_id, lock=False), False
+    changed = [ln.item_id for ln in lines if ln.adjustment_qty_micro]
+    if changed:
+        _stock_changed(s, tenant_id, c.warehouse_id, changed, "stock_count", c.id, now)
+    s.commit()
+    return _count(s, tenant_id, count_id, lock=False), True
+
+
+def count_out(s: Session, c: StockCount, *, blind: bool = False) -> dict:
+    """A count with one line per item that has stock in the warehouse (or was entered).
+    ``blind`` hides the book quantities and differences, so the counter is not led by them."""
+    s.refresh(c)
+    stored = {ln.item_id: ln for ln in s.scalars(select(StockCountLine).where(
+        StockCountLine.tenant_id == c.tenant_id, StockCountLine.count_id == c.id))}
+    bals = {b.item_id: b for b in s.scalars(select(StockBalance).where(
+        StockBalance.tenant_id == c.tenant_id, StockBalance.warehouse_id == c.warehouse_id))}
+    ids = sorted(set(stored) | set(bals))
+    items = {it.id: it for it in s.scalars(select(Item).where(Item.tenant_id == c.tenant_id, Item.id.in_(ids)))} \
+        if ids else {}
+    book = _book_at(s, c.tenant_id, c.warehouse_id, c.as_of) if c.status == "draft" else {}
+    out_lines, gain, loss, counted = [], 0, 0, 0
+    for i in sorted(ids, key=lambda i: (items[i].name.lower(), i)):
+        ln, it, bal = stored.get(i), items[i], bals.get(i)
+        row = {"item_id": i, "sku": it.sku, "name": it.name, "uom": it.uom,
+               "counted_qty_micro": ln.counted_qty_micro if ln else None,
+               "confirm_zero": bool(ln.confirm_zero) if ln else False}
+        if row["counted_qty_micro"] is not None:
+            counted += 1
+        if not blind:
+            if c.status == "posted":
+                b, adj, val = (ln.book_qty_micro, ln.adjustment_qty_micro, ln.adjustment_value_cents) if ln \
+                    else (None, None, None)
+            else:
+                b, adj, val = book.get(i, 0), None, None
+                if row["counted_qty_micro"] is not None:
+                    adj = row["counted_qty_micro"] - b
+                    if adj > 0:
+                        val = muldiv(bal.last_unit_cost_micro if bal else 0, adj, QTY_SCALE * QTY_SCALE)
+                    elif adj < 0 and bal is not None:
+                        val = -(muldiv(bal.value_cents, -adj, bal.qty_micro) if bal.qty_micro >= -adj
+                                else _negative_cost(bal, -adj))
+                    else:
+                        val = 0
+            row.update({"book_qty_micro": b, "adjustment_qty_micro": adj, "adjustment_value_cents": val})
+            if val:
+                gain, loss = (gain + val, loss) if val > 0 else (gain, loss - val)
+        out_lines.append(row)
+    summary = {"lines": len(out_lines), "counted": counted, "uncounted": len(out_lines) - counted}
+    if not blind:
+        if c.status == "posted":
+            gain, loss = c.gain_cents, c.loss_cents
+        summary.update({"gain_cents": gain, "loss_cents": loss, "net_cents": gain - loss})
+    return {"id": c.id, "warehouse_id": c.warehouse_id, "status": c.status, "as_of": c.as_of.isoformat(),
+            "note": c.note, "created_by": c.created_by, "created_at": c.created_at.isoformat(),
+            "posted_by": c.posted_by, "posted_at": c.posted_at.isoformat() if c.posted_at else None,
+            "blind": blind, "summary": summary, "lines": out_lines}
+
+
+def list_counts(s: Session, tenant_id: str, location_ids: set[int] | None = None, limit: int = 50) -> list[dict]:
+    q = select(StockCount).where(StockCount.tenant_id == tenant_id)
+    if location_ids is not None:
+        q = q.join(Warehouse, Warehouse.id == StockCount.warehouse_id).where(Warehouse.location_id.in_(location_ids))
+    return [{"id": c.id, "warehouse_id": c.warehouse_id, "status": c.status, "as_of": c.as_of.isoformat(),
+             "note": c.note, "gain_cents": c.gain_cents, "loss_cents": c.loss_cents, "created_by": c.created_by,
+             "posted_by": c.posted_by, "posted_at": c.posted_at.isoformat() if c.posted_at else None}
+            for c in s.scalars(q.order_by(StockCount.as_of.desc(), StockCount.created_at.desc()).limit(limit))]
 
 
 # ------------------------------------------------------------- recipes
@@ -832,7 +1683,19 @@ def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datet
         if out is None or out.qty_micro >= 0:
             continue
         qty = rl.quantity * QTY_SCALE
-        cost = muldiv(out.cogs_cents, qty, -out.qty_micro)          # the unit cost it left with
+        # Cumulative, not per refund (PRIME 18.12, #60): rounding each partial refund on its own
+        # lets 3 x 1 unit of a 1000-cent line come back as 999 (or 1001 -> 1002). The value is
+        # the rounded right for everything restocked so far from this sale line, minus what
+        # earlier restocks already put back. Only quantities actually restocked count.
+        prev_q, prev_v = s.execute(
+            select(func.coalesce(func.sum(StockMovement.qty_micro), 0),
+                   func.coalesce(func.sum(StockMovement.value_cents), 0))
+            .join(RefundLine, (RefundLine.tenant_id == StockMovement.tenant_id)
+                  & (RefundLine.refund_id == StockMovement.ref_id) & (RefundLine.line_no == StockMovement.ref_line))
+            .where(StockMovement.tenant_id == tenant_id, StockMovement.kind == "refund_restock",
+                   StockMovement.ref_type == "refund", StockMovement.item_id == out.item_id,
+                   RefundLine.sale_line_id == sl.id)).one()
+        cost = muldiv(out.cogs_cents, int(prev_q) + qty, -out.qty_micro) - int(prev_v)
         bal = _lock_balances(s, tenant_id, [(out.item_id, out.warehouse_id)])[(out.item_id, out.warehouse_id)]
         _move(s, bal, kind="refund_restock", qty=qty, value=cost, cogs=-cost, ref_type="refund", ref_id=refund_id,
               ref_line=rl.line_no, bdate=refund.business_date, now=now)
@@ -893,10 +1756,28 @@ def reconcile(s: Session, tenant_id: str) -> dict:
     for (i, w), (q, v) in sorted(sums.items()):
         if (i, w) not in seen:
             mismatches.append({"item_id": i, "warehouse_id": w, "balance": None, "movements": [int(q), int(v)]})
+    # #60 S1: a write-off's value and a posted count's gain/loss equal their own movements.
+    moved = {(t, r): (int(v), int(n)) for t, r, v, n in s.execute(
+        select(StockMovement.ref_type, StockMovement.ref_id, func.sum(StockMovement.value_cents), func.count())
+        .where(StockMovement.tenant_id == tenant_id, StockMovement.ref_type.in_(("write_off", "stock_count")))
+        .group_by(StockMovement.ref_type, StockMovement.ref_id))}
+    for w in s.scalars(select(StockWriteOff).where(StockWriteOff.tenant_id == tenant_id)):
+        v, n = moved.get(("write_off", w.id), (0, 0))
+        if -v != w.value_cents or n == 0:
+            mismatches.append({"write_off": w.id, "value_cents": w.value_cents, "movements": [n, -v]})
+    for c in s.scalars(select(StockCount).where(StockCount.tenant_id == tenant_id)):
+        v, n = moved.get(("stock_count", c.id), (0, 0))
+        if c.status != "posted" and n:
+            mismatches.append({"stock_count": c.id, "status": c.status, "movements": n})
+        elif c.status == "posted" and v != c.gain_cents - c.loss_cents:
+            mismatches.append({"stock_count": c.id, "net_cents": c.gain_cents - c.loss_cents, "movements": [n, v]})
     value = s.scalar(select(func.coalesce(func.sum(StockBalance.value_cents), 0))
                      .where(StockBalance.tenant_id == tenant_id)) or 0
+    open_variance = s.scalar(select(func.coalesce(func.sum(PriceVariance.amount_cents), 0))
+                             .where(PriceVariance.tenant_id == tenant_id)) or 0
     return {"ok": not mismatches, "mismatches": mismatches, "negative_stock": negative,
-            "stock_value_cents": value, "cogs_cents": cogs(s, tenant_id)}
+            "stock_value_cents": value, "cogs_cents": cogs(s, tenant_id),
+            "price_variance_open_cents": int(open_variance)}
 
 
 # ------------------------------------------------------------- read models for the UI
