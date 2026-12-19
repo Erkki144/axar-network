@@ -123,6 +123,14 @@ AXAR ei kopeeri neid; iga rida ütleb, **mida AXAR teeb teisiti**.
 
 Iga lõik: oma PR, oma test, enne/pärast mõõt samal SHA-l. Ükski ei muuda raha- ega õigusreeglit.
 
+## 5a. Järeltegevus: arvete logi ja numbrid kontoris
+
+Omaniku järgmine ülesanne (19.12): arved, arve number ja arvete logi kontorist ligipääsetavaks.
+Tehtud eraldi PR-is: kontori vahekaart **Arved** + lugemisliides `GET /api/v1/admin/sales`
+(filtrid, otsing numbri järgi kõigist päevadest, detail koos kreeditarvete ja tšekikoopiaga,
+CSV, kassade seeriate haldus ja päeviku kontroll). Täpsem kirjeldus: `docs/INVOICE_LOG.md`.
+F2 („Täna" avavaade + rühmitatud navigatsioon) jääb endiselt omaniku otsuseks.
+
 ## 6. Mida see audit ei tõenda
 
 - **Päris kasutajaid ei testitud.** Ükski puudutuste arv ei ole inimese proov.
