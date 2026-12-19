@@ -42,7 +42,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, availability, card_refunds, catalog, closing, events, losses, realms, inventory, offline, orders, payments, proposals, receiving, reconcile, services, sync
+from . import __version__, auth, availability, card_refunds, catalog, closing, events, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -564,6 +564,20 @@ class ItemIn(Strict):
     name: Annotated[str, Field(min_length=1, max_length=200)]
     kind: Literal["ingredient", "finished", "resale", "packaging"]
     uom: Literal["kg", "l", "pcs"]
+    group_id: Id | None = None
+
+
+class ItemGroupIn(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=100)]
+    parent_id: Id | None = None
+    sort: Annotated[int, Field(strict=True, ge=0, le=1_000_000)] = 0
+    active: bool = True
+
+
+class ItemMoveIn(Strict):
+    item_ids: Annotated[list[Id], Field(min_length=1, max_length=1000)]
+    group_id: Id | None = None
+    preview: bool = False
 
 
 class WarehouseIn(Strict):
@@ -2759,10 +2773,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/inventory/items", status_code=201)
     def inv_item(body: ItemIn, who: Stockkeeper, s: Db):
-        it = inventory.create_item(s, who.tenant_id, sku=body.sku, name=body.name, kind=body.kind, uom=body.uom)
-        changed_by(s, who, "stock.item_created", {"item": it.id, "sku": it.sku, "kind": it.kind, "uom": it.uom})
+        it = inventory.create_item(s, who.tenant_id, sku=body.sku, name=body.name, kind=body.kind, uom=body.uom,
+                                   group_id=body.group_id)
+        changed_by(s, who, "stock.item_created", {"item": it.id, "sku": it.sku, "kind": it.kind, "uom": it.uom,
+                                                  "group": it.group_id})
         s.commit()
-        return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom}
+        return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom, "group_id": it.group_id}
+
+    # G1: the stock classification tree. Master data only: no stock movement, audited (was/now).
+    @app.get("/api/v1/inventory/item-groups")
+    def inv_item_groups(who: Stockkeeper, s: Db):
+        return item_groups.list_groups(s, who.tenant_id)
+
+    @app.post("/api/v1/inventory/item-groups", status_code=201)
+    def inv_item_group_new(body: ItemGroupIn, who: Stockkeeper, s: Db):
+        g, _ = item_groups.save_group(s, who.tenant_id, actor=who.staff_id, now=settings.clock(), **body.model_dump())
+        changed_by(s, who, "stock.item_group_saved", {"group": g.id, "was": None, "now": item_groups.group_out(g)})
+        s.commit()
+        return item_groups.group_out(g)
+
+    @app.put("/api/v1/inventory/item-groups/{group_id}")
+    def inv_item_group_save(group_id: int, body: ItemGroupIn, who: Stockkeeper, s: Db):
+        g, was = item_groups.save_group(s, who.tenant_id, group_id=group_id, actor=who.staff_id,
+                                        now=settings.clock(), **body.model_dump())
+        changed_by(s, who, "stock.item_group_saved", {"group": g.id, "was": was, "now": item_groups.group_out(g)})
+        s.commit()
+        return item_groups.group_out(g)
+
+    @app.post("/api/v1/inventory/items/regroup")
+    def inv_items_regroup(body: ItemMoveIn, who: Stockkeeper, s: Db):
+        """Move items to a group (or out of every group). ``preview`` shows the same list, writes nothing."""
+        changes = item_groups.move_items(s, who.tenant_id, body.item_ids, body.group_id, preview=body.preview)
+        if body.preview:
+            s.rollback()
+        elif changes:
+            changed_by(s, who, "stock.items_regrouped", {"to": body.group_id,
+                                                         "items": [{"item": c["item"], "was": c["from"]} for c in changes]})
+            s.commit()
+        return {"preview": body.preview, "changes": changes}
 
     @app.post("/api/v1/inventory/items/{item_id}/packs", status_code=201)
     def inv_pack_create(item_id: int, body: PackIn, who: Stockkeeper, s: Db):
@@ -3094,10 +3142,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "lines": [{"item_id": ln.item_id, "qty_micro": ln.qty_micro} for ln in r.lines]}
 
     @app.get("/api/v1/inventory/items")
-    def inv_items(who: Stockkeeper, s: Db):
-        return [{"id": i.id, "sku": i.sku, "name": i.name, "kind": i.kind, "uom": i.uom}
-                for i in s.scalars(select(inventory.Item).where(inventory.Item.tenant_id == who.tenant_id)
-                                   .order_by(inventory.Item.name))]
+    def inv_items(who: Stockkeeper, s: Db, group_id: Annotated[int | None, Query()] = None,
+                  ungrouped: Annotated[bool, Query()] = False,
+                  q: Annotated[str | None, Query(max_length=100)] = None):
+        """G1: ``group_id`` lists that group and every subgroup below it; ``ungrouped`` the rest."""
+        stmt = select(inventory.Item).where(inventory.Item.tenant_id == who.tenant_id)
+        if group_id is not None:
+            stmt = stmt.where(inventory.Item.group_id.in_(item_groups.subtree(s, who.tenant_id, group_id)))
+        elif ungrouped:
+            stmt = stmt.where(inventory.Item.group_id.is_(None))
+        if q and q.strip():
+            like = f"%{q.strip().casefold()}%"
+            stmt = stmt.where(func.lower(inventory.Item.name).like(like) | func.lower(inventory.Item.sku).like(like))
+        return [{"id": i.id, "sku": i.sku, "name": i.name, "kind": i.kind, "uom": i.uom, "group_id": i.group_id}
+                for i in s.scalars(stmt.order_by(inventory.Item.name))]
 
     @app.get("/api/v1/inventory/suppliers")
     def inv_suppliers(who: Stockkeeper, s: Db):
