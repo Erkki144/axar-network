@@ -1066,8 +1066,28 @@ class Item(Base):
     kind: Mapped[str] = mapped_column(String(16))  # ingredient|finished|resale|packaging
     uom: Mapped[str] = mapped_column(String(8))    # kg|l|pcs (base unit)
     active: Mapped[bool] = mapped_column(default=True)
+    # G1: where the item sits in the stock classification (NULL = not grouped); master data only
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("item_groups.id"), nullable=True, index=True)
 
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
+
+
+class ItemGroup(Base):
+    """G1: the stock classification tree ("Kuivained > Jahu"). Archived, never deleted."""
+
+    __tablename__ = "item_groups"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("item_groups.id"), nullable=True)
+    name: Mapped[str] = mapped_column(String(100))
+    sort: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    changed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    changed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    __table_args__ = (CheckConstraint("length(trim(name)) > 0", name="ck_item_group_name"),
+                      CheckConstraint("parent_id IS NULL OR parent_id <> id", name="ck_item_group_not_own_parent"))
 
 
 class Supplier(Base):

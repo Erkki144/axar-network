@@ -108,6 +108,9 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/inventory/packs/${x.id}`", "'/api/v1/inventory/receiving/match'",
         # PRODUCT CORE S2: what arrived per line (append-only, audited; the invoice posts only that)
         "`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`",
+        # PRODUCT CORE G1: stock item groups and moving items between them (master data, audited, no stock)
+        "'/api/v1/inventory/item-groups'", "`/api/v1/inventory/item-groups/${g.id}`", "`/api/v1/inventory/item-groups/${g.id}`",
+        "'/api/v1/inventory/items'", "'/api/v1/inventory/items/regroup'", "'/api/v1/inventory/items/regroup'",
         # G8 Tootmine: a new finished good, its batch recipe and the batch recipe's live cost
         "'/api/v1/inventory/items'", "'/api/v1/inventory/recipes'", "'/api/v1/inventory/recipes/preview'",
         # G8 Laod: add a warehouse; rename it / make it the one the place's sales take stock from (audited)

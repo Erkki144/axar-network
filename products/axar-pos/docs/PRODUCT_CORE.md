@@ -35,7 +35,9 @@ Tahud (mitte puu): tooteliik/sort, töötlemisvorm, säilitus, allergeenid – k
 |---|---|---|
 | P1 | pakendid, ribakood, tarnija kood, pakendirida → põhiühik | programmeeritud, testitud (#196) |
 | S1 | tarnija nimetus/kood dokumendireal, deterministlik sobitamine (teada / konflikt / soovitus / tundmatu), õppimine ainult kinnitusega | programmeeritud, testitud (#197) |
-| **S2** | vastuvõtu kontroll rida-realt: OK / puudu / kahjustatud / üle, lattu läheb saabunu, pretensioon | **programmeeritud, testitud (see haru)**; originaal kõrval → koos OCR-iga |
+| S2 | vastuvõtu kontroll rida-realt: OK / puudu / kahjustatud / üle, lattu läheb saabunu, pretensioon | programmeeritud, testitud (#199); originaal kõrval → koos OCR-iga |
+| **G1** | laokaupade rühmapuu (tooraine / pooltoode / müügikaup / pakend), kaubaregister „Kaubad“, hulgi ümberpaigutus eelvaatega | **programmeeritud, testitud (see haru)** |
+| G2 | müügi- ja aruandlusklassifikatsioon eraldi kassamenüüst (sama toode mitmes menüüs), rühma vaikeseaded kontrollitud pärilikkusega | kavandatud; vaikeseadete pärilikkus → **[OTSUS]** |
 | S3 | ostuhinna ajalugu tarnija + pakendi kaupa, hinnamuutuse mõju retseptidele | kavandatud |
 | S4 | toorainegrupid + retseptipõhine asendatavus | kavandatud, vajab **[OTSUS]** grupeerimise reeglid |
 | S5 | allergeenid/säilitus kaubakaardil (ühtne tootekaart) | kavandatud, toiduohutus → **[OTSUS]** |
@@ -60,6 +62,46 @@ Tahud (mitte puu): tooteliik/sort, töötlemisvorm, säilitus, allergeenid – k
 6. Paberi read jäävad muutmata. Vahe (saabunu − paber) on rea `difference` ja kontori arvete loendis **pretensiooni** rida.
 7. Tagastus tarnijale on piiratud saabunuga; hilisem arve saatelehele arvutab hinnavahe saabunu pealt; arve, mis viitab saatelehele, ei saa ise kontrollitav olla (kontrollitakse saatelehte).
 8. Mutatsioonid `tools/mutate_checks.py`: 19/19 tapetud.
+
+## 4c. Viil G1 – laokaupade rühmad (AION 18.12 20:21, ARCHITECT-kavand)
+
+**Olemasolev seis enne G1 (kontrollitud koodist):** müügitoodetel on rühmapuu `product_groups` (P1-1a: tsüklikeeld, aktiivsete toodetega rühma ei saa deaktiveerida) ja eraldi kassamenüü tekst `products.category`. Laokaupadel (`items`) rühma polnud, ainult `kind`.
+
+**Kavand: kolm eraldi telge, mida ei segata.**
+1. **Laoklassifikatsioon** (`item_groups`, G1): kust ladu, inventuur ja ost kaupa leiavad.
+2. **Müügi/aruandlusklassifikatsioon** (`product_groups`, olemas) ja **kassamenüü paigutus** (`category`, hiljem menüüd): G2.
+3. **Asendatavus** retseptis: eraldi reeglid, mitte rühma omadus (S4, **[OTSUS]**).
+
+**G1 reeglid (deterministlik):**
+- nimi 1–100 märki; sama vanema all ei tohi olla sama nimega rühma (tõstutundetu);
+- rühm ei saa olla iseenda ega oma alampuu all; puu sügavus on kuni 6 taset, ka koos tõstetava alampuuga;
+- rühma ei kustutata, vaid arhiveeritakse, ja ainult siis, kui seal pole aktiivseid kaupu ega alamrühmi;
+- arhiveeritud vanema alla ei saa luua ega taastada rühma, lisada kaupa ega kaupa tõsta;
+- kaup kuulub ühte rühma. Ümberpaigutus muudab ainult rühma: laokannet ei teki, väärtus ja SKU jäävad samaks (test võrdleb liikumiste arvu ja saldosid);
+- eelvaade tagastab täpselt sama muudatuste nimekirja ega kirjuta midagi (ka teenuse tasemel);
+- audit `stock.item_group_saved` (was/now) ja `stock.items_regrouped` (iga kauba eelmine rühm). Eelvaade auditikirjet ei tee;
+- PG: RLS, rakenduse rollil puudub DELETE ja tenant_id muutmise õigus.
+
+**Kasutus:** Ladu → Kaubad. Vasakul puu loendusega, paremal otsitav tabel. Alamrühm ja uus kaup luuakse valitud rühma. Hulgi ümberpaigutusel näeb enne kinnitust eelvaadet („Kartul: rühmata → Kuivained › Jahu“).
+
+**Mõõtmine** (`tools/bench_groups.py`, 100 000 kaupa, 410 rühma, SQLite, 1 protsess, 30 kordust):
+
+| Päring | p50 | p95 | p99 | read |
+|---|---|---|---|---|
+| puu koos loendustega | 34,1 ms | 36,7 ms | 38,9 ms | 410 |
+| ülemise taseme alampuu | 10,9 ms | 11,5 ms | 11,7 ms | 9 608 |
+| lehtrühm | 0,6 ms | 0,7 ms | 0,7 ms | 291 |
+| nimeotsing | 14,9 ms | 15,6 ms | 15,6 ms | 920 |
+| 500 kauba ümberpaigutuse eelvaade | 4,3 ms | 6,5 ms | 56,9 ms | 498 |
+
+Brauser joonistab korraga kuni 500 rida. Suurema loendi korral otsib server (Enter), et 100k kaupa ei läheks DOM-i.
+
+**Teadaolevad piirid:**
+- SQLite `lower()` ei muuda täpitähti väiketäheks (Õ/Ä/Ö/Ü), PG muudab. Tootmises on PG.
+- Hiirega lohistamist ja kiirklahve veel pole; rühma vaikeseadeid (asukoht, printer) ei ole (G2).
+- Klikkide ja aja võrdlus CC4000/CC5-ga pole tehtud. See vajab avalike juhendite teekondade kaardistust (PRIME/SCOUT maatriks), mitte oletust.
+
+Mutatsioonid `tools/mutate_groups.py`: 14/14 tapetud.
 
 ## 5. Mõõtmised (sünteetilised andmed, `tools/bench_receiving.py`, SQLite, 1 protsess)
 
