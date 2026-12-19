@@ -33,9 +33,11 @@ const AUDIT_JS = `(name) => {
 }`;
 const COUNT = "window.__clicks=0; if(!window.__hooked){window.__hooked=1; document.addEventListener('click', e => { if (e.isTrusted) window.__clicks++; }, true);}";
 
-const srv = spawn('npx', ['vite', 'preview', '--port', '4173', '--strictPort'], { stdio: 'ignore' });
+const srv = spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', '4173', '--strictPort'], { stdio: 'ignore' });
 const base = 'http://127.0.0.1:4173/';
-for (let i = 0; i < 50; i++) { try { await fetch(base); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
+let up = false;
+for (let i = 0; i < 150 && !up; i++) { try { up = (await fetch(base)).ok; } catch { await new Promise((r) => setTimeout(r, 200)); } }
+if (!up) { srv.kill(); throw new Error(`vite preview did not answer on ${base}`); }
 
 const browser = await pw.chromium.launch();
 const res = { scenarios: {}, audit: [] };
