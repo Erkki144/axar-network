@@ -14,6 +14,8 @@ AXAR_POS_SECRET_KEY=$(key)
 AXAR_POS_TIMEZONE=Europe/Tallinn
 AXAR_PORT=8000
 AXAR_BACKUP_UID=$(id -u)
+# On-site computer (recommended): names/IP the tills use, then: docker compose --profile lan up -d
+# AXAR_LAN_NAMES=axar.lan 192.168.1.10
 # AXAR_DOMAIN=kassa.example.ee   (only for: docker compose --profile public up -d)
 ENV
 mkdir -p backups

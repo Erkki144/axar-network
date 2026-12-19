@@ -4,7 +4,7 @@
 #   ./smoke.sh            (builds the image)      SMOKE_NO_BUILD=1 ./smoke.sh  (uses axar-pos:local)
 set -eu
 cd "$(dirname "$0")"
-P=axar-smoke-$$; WORK=$(mktemp -d); ENVF=$WORK/smoke.env; BK=$WORK/backups; PORT=${SMOKE_PORT:-18000}
+P=axar-smoke-$$; WORK=$(mktemp -d); ENVF=$WORK/smoke.env; BK=$WORK/backups; PORT=${SMOKE_PORT:-18000}; LPORT=${SMOKE_LAN_PORT:-18443}
 mkdir -p "$BK"
 rnd() { python3 -c 'import secrets;print(secrets.token_urlsafe(24))'; }
 KEY=$(python3 -c 'import base64,secrets;print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')
@@ -16,13 +16,15 @@ AXAR_POS_SECRET_KEY=$KEY
 AXAR_PORT=$PORT
 AXAR_BACKUP_UID=$(id -u)
 AXAR_BACKUP_DIR=$BK
+AXAR_LAN_NAMES=localhost 127.0.0.1
+AXAR_LAN_PORT=${SMOKE_LAN_PORT:-18443}
 ENV
 export AXAR_COMPOSE_ARGS="-p $P --env-file $ENVF" AXAR_BACKUP_DIR="$BK"
 dc() { docker compose $AXAR_COMPOSE_ARGS "$@"; }
 pass=0; fail=0
 ok()  { pass=$((pass+1)); echo "PASS $1"; }
 bad() { fail=$((fail+1)); echo "FAIL $1"; }
-cleanup() { dc --profile tools down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$WORK"; }
+cleanup() { dc --profile tools --profile lan down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$WORK"; }
 trap cleanup EXIT
 
 if [ -z "${SMOKE_NO_BUILD:-}" ]; then dc build app; fi
@@ -62,6 +64,21 @@ s=$(dc exec -T db psql -U axar_owner -d axar -tAc "select count(*) from tenants 
 # 7 backup + restore drill (scratch database, table-by-table compare)
 ./backup.sh >"$WORK/bk.log" 2>&1 && ls "$BK"/*.dump.sha256 >/dev/null 2>&1 && ok "backup written with checksum" || bad "backup: $(tail -2 "$WORK/bk.log")"
 ./backup.sh drill >"$WORK/drill.log" 2>&1 && grep -q "restore drill OK" "$WORK/drill.log" && ok "restore drill OK" || bad "drill: $(tail -3 "$WORK/drill.log")"
+
+# 9 on-site HTTPS (Caddy internal CA): trusted with the exported root, refused without it
+dc --profile lan up -d --no-build caddy-lan >/dev/null 2>&1
+code=000; i=0
+while [ $i -lt 30 ]; do
+  if AXAR_COMPOSE_ARGS="$AXAR_COMPOSE_ARGS" ./lan-cert.sh >/dev/null 2>&1 && [ -s axar-kohtvork-root.crt ]; then
+    code=$(curl -s -o /dev/null -w '%{http_code}' --cacert axar-kohtvork-root.crt "https://localhost:$LPORT/health" || true)
+    [ "$code" = 200 ] && break
+  fi
+  i=$((i+1)); sleep 2
+done
+[ "$code" = 200 ] && ok "LAN HTTPS /health 200 with the exported root certificate" || bad "LAN HTTPS returned $code"
+if curl -s -o /dev/null "https://localhost:$LPORT/health" 2>/dev/null; then bad "LAN HTTPS trusted without the root certificate"
+else ok "LAN HTTPS untrusted without the root certificate"; fi
+rm -f axar-kohtvork-root.crt
 
 # 8 no secret appears in any container log
 if dc logs --no-color 2>&1 | grep -qF -e "$KEY" -e "$OWNERPW" -e "$APPPW"; then bad "a secret appears in logs"; else ok "no secret in logs"; fi

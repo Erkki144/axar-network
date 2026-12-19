@@ -3,6 +3,7 @@
 AXAR töötab sinu enda serveris. Pilveteenust ega Base44-t ei ole vaja.
 
 Pakett sisaldab:
+- kohtvõrgu HTTPS-i kohapealsele arvutile;
 - PostgreSQL 16;
 - AXAR-i (kassa, kontor, köök);
 - varundust ja taastamise proovi.
@@ -27,6 +28,54 @@ docker compose run --rm app python -m axar_pos.cli bootstrap \
 ```
 - `bootstrap` küsib parooli ja näitab TOTP saladust ainult üks kord. Lisa see kohe autentimisrakendusse.
 - Kontor avaneb aadressil `http://127.0.0.1:8000/office/`, kassa aadressil `http://127.0.0.1:8000/one/`.
+
+## Kohapealne arvuti restoranis (omaniku valik 19.12)
+
+Server on väike arvuti restoranis. Kassad ja kontor ühenduvad sellega kohtvõrgus.
+Interneti katkemine müüki ei peata.
+
+**Riistvara.** Soovitus, mitte mõõtmistulemus:
+- minikompuuter;
+- SSD;
+- 8 GB mälu;
+- juhtmega võrguühendus ruuterisse;
+- UPS (katkematu toide). Elektrikatkestuse korral jõuab andmebaas siis korrektselt seiskuda.
+- Varunduseks väline USB-ketas.
+
+**Paigaldus:**
+1. Paigalda Linux (nt Ubuntu Server LTS), Docker ja Docker Compose.
+2. Käivita `sudo systemctl enable docker`, et AXAR tõuseks pärast voolukatkestust ise üles. Teenustel on `restart: unless-stopped`.
+3. Anna arvutile ruuteris püsiv IP-aadress (DHCP-reserveering), näiteks `192.168.1.10`.
+4. Käivita `./setup.sh`. Seejärel lisa `.env` faili rida `AXAR_LAN_NAMES=axar.lan 192.168.1.10`.
+5. Käivita `docker compose --profile lan up -d --build`.
+6. Käivita `./lan-cert.sh`. See loob faili `axar-kohtvork-root.crt` (avalik, mitte salajane).
+7. Paigalda see sertifikaat igasse kassasse ja kontoriarvutisse usaldusväärse juursertifikaadina:
+   - Android: Seaded → Turvalisus → Sertifikaadi installimine;
+   - iPad: profiil, seejärel Üldine → Teave → Sertifikaatide usaldus;
+   - Windows: `certmgr` → Usaldusväärsed juursertifitseerimisasutused.
+8. Kassa avaneb aadressil `https://192.168.1.10/one/`, kontor aadressil `https://192.168.1.10/office/`.
+
+**Miks HTTPS kohtvõrgus.** Kassa saadab sisselogimise ja seansi võtme igas päringus. Ilma HTTPS-ita saaks sama WiFi kasutaja need pealt kuulata.
+Kontroll: `smoke.sh` kontrollid 10 ja 11. HTTPS töötab paigaldatud juursertifikaadiga ja seda ei usaldata ilma selleta.
+
+**Kellaaeg.** Tšekid ja vahetuse sulgemine sõltuvad kellast. Hoia ajasünkroonimine sees (`timedatectl set-ntp true`).
+
+**Öine varundus USB-kettale ja teise kohta:**
+```sh
+# crontab -e
+15 3 * * * cd /opt/axar/products/axar-pos/deploy/selfhost && ./backup.sh && ./backup.sh drill && rsync -a backups/ /mnt/usb/axar/
+```
+- Vähemalt kord nädalas vii koopia ka restoranist välja (teine USB-ketas koju või krüpteeritud pilvekoopia).
+- Tulekahju või varguse korral ei aita sama ruumi ketas.
+
+**Kui arvuti läheb rikki:**
+1. Võta uus arvuti ja tee paigaldussammud 1–5.
+2. Kopeeri vana `.env`.
+3. Loo tühi andmebaas ja taasta viimane varukoopia: `docker compose run --rm backup restore --dump /backups/<fail>.dump`.
+4. Kontrolli taastet: `docker compose run --rm backup verify --dump /backups/<fail>.dump`.
+- Taastamist harjutab iga öö `drill`.
+
+**Kontrollimata:** päris riistvara, UPS-iga seiskamine, sertifikaadi paigaldus päris tahvlitele ja WiFi koormus.
 
 ## Ligipääs teistest seadmetest
 Vaikimisi kuulab AXAR ainult serveri enda aadressi `127.0.0.1`. Teised seadmed pääsevad ligi kahel viisil.
@@ -85,7 +134,9 @@ git pull && docker compose up -d --build   # uus versioon migreerib käivitusel
 | 7 | andmed püsivad üle `down`/`up` |
 | 8 | varundus kontrollsummaga |
 | 9 | taastamisproov proovibaasi, tabel-tabelilt võrdlus |
-| 10 | ükski saladus ei ilmu konteinerite logidesse |
+| 10 | kohtvõrgu HTTPS töötab eksporditud juursertifikaadiga |
+| 11 | kohtvõrgu HTTPS-i ei usaldata ilma juursertifikaadita |
+| 12 | ükski saladus ei ilmu konteinerite logidesse |
 
 Ettevõtte TLS-i kontrolliva puhverserveri taga anna pip-ile CA build-saladusena:
 `docker build --secret id=pip_ca,src=/tee/ca.crt ...`. Saladus ei jää image'isse.

@@ -67,6 +67,22 @@ services:
     volumes:
       - caddydata:/data
 
+  # On-site computer: HTTPS inside the restaurant network with Caddy's own
+  # certificate authority (no internet needed). Install the exported root
+  # certificate on each till device once (./lan-cert.sh).
+  caddy-lan:
+    profiles: ["lan"]
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    environment:
+      AXAR_LAN_NAMES: ${AXAR_LAN_NAMES:-}
+    command: ["sh", "-c", "test -n \"$$AXAR_LAN_NAMES\" || { echo set AXAR_LAN_NAMES in .env; exit 1; }; printf '{\\n  skip_install_trust\\n}\\n%s {\\n  tls internal\\n  reverse_proxy app:8000\\n}\\n' \"$$AXAR_LAN_NAMES\" > /etc/caddy/Caddyfile && exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"]
+    ports: ["${AXAR_LAN_PORT:-443}:443"]
+    volumes:
+      - caddylan:/data
+
 volumes:
   pgdata:
   caddydata:
+  caddylan:
