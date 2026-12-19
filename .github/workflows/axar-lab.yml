@@ -29,3 +29,29 @@ jobs:
           node-version: "22"
       - run: npm ci --no-audit --no-fund
       - run: npm test
+
+  till-lab-ux:
+    # Same JSX as the Base44 LAB app, built locally; taps budget + AXAR ergonomics audit.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: products/axar-lab/harness
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Playwright (global, not a harness dependency)
+        run: |
+          npm i -g --no-audit --no-fund playwright@1.49.1
+          npx -y playwright@1.49.1 install --with-deps chromium
+      - name: Measure taps and audit
+        run: NODE_PATH="$(npm root -g)" node measure.mjs measure-out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: till-lab-measure
+          path: products/axar-lab/harness/measure-out
