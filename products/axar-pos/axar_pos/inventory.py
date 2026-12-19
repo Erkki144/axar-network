@@ -39,7 +39,6 @@ from sqlalchemy.orm import Session
 from .models import (
     QTY_SCALE,
     Item,
-    ItemGroup,
     ItemPack,
     Location,
     Product,
@@ -98,11 +97,9 @@ def create_item(s: Session, tenant_id: str, *, sku: str, name: str, kind: str, u
     if kind not in ITEM_KINDS or uom not in UOMS:
         raise InvalidInventory("unknown item kind or unit")
     if group_id is not None:               # G1: a new item goes straight into the chosen (active) group
-        g = s.scalar(select(ItemGroup).where(ItemGroup.tenant_id == tenant_id, ItemGroup.id == group_id))
-        if g is None:
-            raise NotFound("item group not found")
-        if not g.active:
-            raise InvalidInventory("the group is archived")
+        from .item_groups import active_group_for_items      # (item_groups imports this module)
+
+        active_group_for_items(s, tenant_id, group_id)       # under the shared tree lock (PRIME 19.12)
     it = Item(tenant_id=tenant_id, sku=sku, name=name, kind=kind, uom=uom, group_id=group_id)
     s.add(it)
     try:

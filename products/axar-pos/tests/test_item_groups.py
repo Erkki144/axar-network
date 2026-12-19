@@ -197,3 +197,120 @@ def test_the_service_preview_itself_writes_nothing(g):
         changes = item_groups.move_items(s, "t-a", [g["wheat"]], g["dairy"], preview=True)
         assert changes and s.get(Item, g["wheat"]).group_id == g["flour"]
         s.rollback()
+
+
+# ---- PRIME 19.12 (#200): two office users at once must not break the tree rules (PostgreSQL) ----
+
+pg_only = pytest.mark.skipif(not os.environ.get("AXAR_TEST_PG"),
+                             reason="row locks and concurrent transactions are PostgreSQL behaviour")
+
+
+def _race(app, first, second):
+    """``first`` runs in transaction 1 and is flushed, not committed. ``second`` then runs in
+    transaction 2 (another thread, its own connection) and commits; transaction 1 commits 0.5 s later.
+    Returns (second had to wait for the first, the error the second got or None)."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from axar_pos.db import bind_tenant
+
+    def run_second():
+        with app.state.request_factory() as s2:
+            bind_tenant(s2, "t-a")
+            s2.execute(text("SET LOCAL lock_timeout = '15s'"))
+            try:
+                second(s2)
+                s2.commit()
+                return None
+            except Exception as e:                       # noqa: BLE001 - the error IS the result
+                s2.rollback()
+                return e
+
+    with app.state.request_factory() as s1:
+        bind_tenant(s1, "t-a")
+        first(s1)
+        s1.flush()
+        with ThreadPoolExecutor(1) as ex:
+            f = ex.submit(run_second)
+            time.sleep(0.5)
+            waited = not f.done()
+            s1.commit()
+            return waited, f.result(timeout=30)
+
+
+def _now():
+    from datetime import datetime, timezone
+    return datetime(2026, 3, 10, 10, 0, tzinfo=timezone.utc)
+
+
+def _archive(gid, name, parent=None):
+    from axar_pos import item_groups
+    return lambda s: item_groups.save_group(s, "t-a", group_id=gid, name=name, parent_id=parent, active=False,
+                                            actor="test", now=_now())
+
+
+def _reparent(gid, name, parent):
+    from axar_pos import item_groups
+    return lambda s: item_groups.save_group(s, "t-a", group_id=gid, name=name, parent_id=parent, actor="test",
+                                            now=_now())
+
+
+def _move(item, gid):
+    from axar_pos import item_groups
+    return lambda s: item_groups.move_items(s, "t-a", [item], gid, preview=False)
+
+
+def _no_active_item_in_an_archived_group(app):
+    with app.state.session_factory() as s:
+        bad = s.execute(select(Item.sku, ItemGroup.name).join(ItemGroup, ItemGroup.id == Item.group_id)
+                        .where(Item.active.is_(True), ItemGroup.active.is_(False))).all()
+    assert bad == []
+
+
+@pg_only
+def test_archive_first_then_a_concurrent_move_into_it_is_refused(g):
+    from axar_pos.inventory import InvalidInventory
+
+    waited, err = _race(g["app"], _archive(g["dairy"], "Piimatooted"), _move(g["wheat"], g["dairy"]))
+    assert waited and isinstance(err, InvalidInventory) and "archived" in str(err)
+    _no_active_item_in_an_archived_group(g["app"])
+
+
+@pg_only
+def test_move_first_then_a_concurrent_archive_of_the_target_is_refused(g):
+    from axar_pos.services import Conflict
+
+    waited, err = _race(g["app"], _move(g["wheat"], g["dairy"]), _archive(g["dairy"], "Piimatooted"))
+    assert waited and isinstance(err, Conflict) and "active items" in str(err)
+    _no_active_item_in_an_archived_group(g["app"])
+    assert names(g["m"], group_id=g["dairy"]) == ["Nisujahu"]
+
+
+@pg_only
+def test_a_new_item_cannot_land_in_a_group_archived_at_the_same_moment(g):
+    from axar_pos import inventory
+    from axar_pos.inventory import InvalidInventory
+
+    def create(s):
+        inventory.create_item(s, "t-a", sku="KOOR", name="Koor", kind="ingredient", uom="kg", group_id=g["dairy"])
+
+    waited, err = _race(g["app"], _archive(g["dairy"], "Piimatooted"), create)
+    assert waited and isinstance(err, InvalidInventory) and "archived" in str(err)
+    _no_active_item_in_an_archived_group(g["app"])
+
+
+@pg_only
+def test_two_opposite_reparents_at_once_never_make_a_cycle(g):
+    from axar_pos.inventory import InvalidInventory
+
+    waited, err = _race(g["app"], _reparent(g["dry"], "Kuivained", g["dairy"]),
+                        _reparent(g["dairy"], "Piimatooted", g["dry"]))
+    assert waited and isinstance(err, InvalidInventory) and "under itself" in str(err)
+    with g["app"].state.session_factory() as s:
+        parent = dict(s.execute(select(ItemGroup.id, ItemGroup.parent_id)).all())
+    for start in parent:                                   # walk up from every group: the root is reached
+        seen, x = set(), start
+        while x is not None:
+            assert x not in seen, f"cycle through group {x}"
+            seen.add(x)
+            x = parent[x]

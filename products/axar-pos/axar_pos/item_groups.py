@@ -7,14 +7,17 @@ Deterministic master-data rules, no AI:
   a group is re-activated only under an active parent;
 - an item sits in at most one group; moving items is master data only: no stock movement, no value,
   SKU unchanged; a preview returns exactly what a move would change and writes nothing;
-- the caller writes the audit row (was/now) and commits, like every other inventory service.
+- the caller writes the audit row (was/now) and commits, like every other inventory service;
+- concurrency (PRIME 19.12): a tree change (create, rename, re-parent, archive) holds the tenant's tree
+  lock exclusively, putting items into a group holds it shared - so an archive and a move into the
+  same group, or two opposite re-parents, run one after the other and the second sees the first.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from .inventory import InvalidInventory
 from .models import Item, ItemGroup
@@ -22,17 +25,34 @@ from .services import Conflict, NotFound
 
 MAX_DEPTH = 6
 MAX_MOVE = 1000
+_TREE_LOCK = 0x4731                      # advisory lock class "G1"; the object is hashtext(tenant)
 
 
-def _group(s, tenant_id: str, group_id: int) -> ItemGroup:
-    g = s.scalar(select(ItemGroup).where(ItemGroup.tenant_id == tenant_id, ItemGroup.id == group_id))
+def tree_lock(s, tenant_id: str, *, shared: bool) -> None:
+    """Transaction-scoped tree lock (PostgreSQL). Exclusive for tree changes, shared for putting items
+    into groups. Taken BEFORE the rules are checked; the checks then read committed state. SQLite
+    serialises writers itself (one writer at a time, a stale reader cannot commit a write)."""
+    if s.get_bind().dialect.name != "postgresql":
+        return
+    fn = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
+    s.execute(text(f"SELECT {fn}(:c, hashtext(:t))"), {"c": _TREE_LOCK, "t": tenant_id})
+
+
+def active_group_for_items(s, tenant_id: str, group_id: int) -> ItemGroup:
+    """The group items are about to be put into, checked under the shared tree lock."""
+    tree_lock(s, tenant_id, shared=True)
+    g = s.scalar(select(ItemGroup).where(ItemGroup.tenant_id == tenant_id, ItemGroup.id == group_id)
+                 .execution_options(populate_existing=True))
     if g is None:
         raise NotFound("item group not found")
+    if not g.active:
+        raise InvalidInventory("the group is archived")
     return g
 
 
 def _all(s, tenant_id: str) -> dict[int, ItemGroup]:
-    return {g.id: g for g in s.scalars(select(ItemGroup).where(ItemGroup.tenant_id == tenant_id))}
+    return {g.id: g for g in s.scalars(select(ItemGroup).where(ItemGroup.tenant_id == tenant_id)
+                                       .execution_options(populate_existing=True))}
 
 
 def _path(groups: dict[int, ItemGroup], gid: int | None) -> list[ItemGroup]:
@@ -83,6 +103,7 @@ def save_group(s, tenant_id: str, *, name: str, parent_id: int | None, sort: int
     name = (name or "").strip()
     if not name or len(name) > 100:
         raise InvalidInventory("a group name is 1 to 100 characters")
+    tree_lock(s, tenant_id, shared=False)
     groups = _all(s, tenant_id)
     g = None
     if group_id is not None:
@@ -132,8 +153,11 @@ def move_items(s, tenant_id: str, item_ids: list[int], group_id: int | None, *, 
     ids = list(dict.fromkeys(item_ids))
     if not ids or len(ids) > MAX_MOVE:
         raise InvalidInventory(f"choose 1 to {MAX_MOVE} items")
-    if group_id is not None and not _group(s, tenant_id, group_id).active:
-        raise InvalidInventory("the target group is archived")
+    if group_id is not None:
+        try:
+            active_group_for_items(s, tenant_id, group_id)
+        except InvalidInventory:
+            raise InvalidInventory("the target group is archived") from None
     items = list(s.scalars(select(Item).where(Item.tenant_id == tenant_id, Item.id.in_(ids)).with_for_update()))
     if len(items) != len(ids):
         raise NotFound("item not found")
@@ -147,5 +171,5 @@ def move_items(s, tenant_id: str, item_ids: list[int], group_id: int | None, *, 
 
 
 def check_new_item_group(s, tenant_id: str, group_id: int | None) -> None:
-    if group_id is not None and not _group(s, tenant_id, group_id).active:
-        raise InvalidInventory("the group is archived")
+    if group_id is not None:
+        active_group_for_items(s, tenant_id, group_id)
