@@ -95,7 +95,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
 
   // ---------------------------------------------------------------- invoices
 
-  async function renderInvoices(body) {
+  async function renderInvoices(body, openCheck) {
     body.replaceChildren();
     const head = el('div', 'inv-head');
     const add = el('button', 'primary-btn inv-add', 'Uus ostuarve'); add.type = 'button'; add.id = 'new-invoice';
@@ -111,15 +111,38 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       const tr = el('tr'); tr.dataset.doc = d.doc_no;
       const sup = st.suppliers.find((x) => x.id === d.supplier_id);
       const td = el('td');
+      const extra = [];
+      const allChecked = !d.review || d.checked === d.lines.length;
+      if (d.status === 'draft' && d.review) {   // S2: what arrived is checked line by line first
+        const chk = el('button', 'secondary-btn inv-check', `Kontrolli kaupa (${d.checked}/${d.lines.length})`); chk.type = 'button';
+        chk.addEventListener('click', () => {
+          const open = tb.querySelector(`tr.inv-check-row[data-doc="${CSS.escape(d.doc_no)}"]`);
+          if (open) { open.remove(); return; }
+          tr.after(checkRow(d, body));
+        });
+        td.append(chk);
+        if (openCheck === d.id) extra.push(checkRow(d, body));
+      }
       if (d.status === 'draft') {
         const post = el('button', 'secondary-btn inv-post', 'Kinnita ja võta lattu'); post.type = 'button';
+        post.disabled = !allChecked;
+        if (!allChecked) post.title = 'Kontrolli enne iga rida';
         post.addEventListener('click', async () => {
           post.disabled = true;
           try { await api(`/api/v1/inventory/documents/${d.id}/post`, { method: 'POST' }); announce(`Arve ${d.doc_no} kinnitatud`); renderInvoices(body); } catch (e) { post.disabled = false; td.append(stateBox('error', errText(e))); }
         });
         td.append(post);
       }
-      const extra = [];
+      if (d.review && d.status === 'posted') {          // the claim: what the supplier owes back
+        const diffs = d.lines.filter((l) => l.difference && (l.difference.qty_micro || l.difference.net_cents));
+        if (diffs.length) {
+          const cr = el('tr', 'inv-claim'); cr.dataset.doc = d.doc_no;
+          const c = el('td', null, `Pretensioon: ${diffs.map((l) => `${item(l.item_id)?.name || l.item_id} ${
+            formatQty(l.difference.qty_micro, item(l.item_id)?.uom)} (${CHECK_ET[l.check.status]}${l.check.note ? `: ${l.check.note}` : ''})`).join('; ')} · kokku ${
+            formatEuro(diffs.reduce((a, l) => a + l.difference.net_cents, 0))}`);
+          c.colSpan = 7; cr.append(c); extra.push(cr);
+        }
+      }
       if (d.status === 'posted' && !(d.doc_type === 'invoice' && d.matches_document_id)) {
         const back = el('button', 'secondary-btn inv-return', 'Tagasta tarnijale'); back.type = 'button';
         back.addEventListener('click', () => {
@@ -136,10 +159,83 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       }
       tr.append(el('td', null, sup ? sup.name : '?'), el('td', null, d.doc_no), el('td', null, d.doc_date),
         el('td', 'num', formatEuro(d.net_cents)), el('td', 'num', formatEuro(d.gross_cents)),
-        el('td', null, d.status === 'draft' ? 'Mustand' : 'Kinnitatud'), td);
+        el('td', null, (d.status === 'draft' ? 'Mustand' : 'Kinnitatud') + (d.review && d.status === 'draft' ? ` · kontrollitud ${d.checked}/${d.lines.length}` : '')), td);
       tb.append(tr, ...extra);
     }
     table.append(th, tb); body.append(table);
+  }
+
+  /** S2 receiving check: per line, what actually arrived – OK, short, damaged or extra. Each
+   * answer is stored at once (append-only, newest wins); the invoice posts what arrived. */
+  const CHECK_ET = { ok: 'OK', short: 'puudu', damaged: 'kahjustatud', extra: 'üle' };
+  function checkRow(d, body) {
+    const row = el('tr', 'inv-check-row'); row.dataset.doc = d.doc_no;
+    const cell = el('td'); cell.colSpan = 7;
+    const msg = el('div'); msg.setAttribute('role', 'status'); msg.className = 'chk-msg';
+    const send = async (lineNo, payload) => {
+      await api(`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`, { method: 'POST', body: payload });
+    };
+    const list = el('div', 'chk-lines');
+    for (const l of d.lines) {
+      const x = item(l.item_id);
+      const box = el('div', 'chk-line'); box.dataset.line = String(l.line_no);
+      const paper = l.pack_id ? `${l.pack_count} pakki = ${formatQty(l.qty_micro, x?.uom)}` : formatQty(l.qty_micro, x?.uom);
+      const state = el('span', 'chk-state', l.check ? `✓ ${CHECK_ET[l.check.status]}${
+        l.check.status === 'ok' ? '' : `: saabus ${formatQty(l.check.received_qty_micro, x?.uom)}, ${formatEuro(l.check.received_net_cents)}`}` : 'kontrollimata');
+      if (!l.check) state.classList.add('chk-open');
+      const qty = el('input', 'chk-qty'); qty.inputMode = 'decimal'; qty.hidden = true;
+      qty.placeholder = l.pack_id ? 'Saabus pakke' : `Saabus (${UOM_ET[x?.uom || 'kg']})`; qty.setAttribute('aria-label', qty.placeholder);
+      const note = el('input', 'chk-note'); note.placeholder = 'Märkus (kahjustuse korral kohustuslik)'; note.maxLength = 200; note.hidden = true;
+      note.setAttribute('aria-label', 'Märkus');
+      const save = el('button', 'primary-btn chk-save', 'Salvesta'); save.type = 'button'; save.hidden = true;
+      let status = null;
+      const btns = ['ok', 'short', 'damaged', 'extra'].map((k) => {
+        const b = el('button', `secondary-btn chk-${k}`, CHECK_ET[k] === 'OK' ? 'OK' : CHECK_ET[k][0].toUpperCase() + CHECK_ET[k].slice(1));
+        b.type = 'button';
+        b.addEventListener('click', async () => {
+          msg.replaceChildren();
+          if (k === 'ok') {
+            b.disabled = true;
+            try { await send(l.line_no, { status: 'ok' }); renderInvoices(body, d.id); } catch (e) { b.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
+            return;
+          }
+          status = k; qty.hidden = note.hidden = save.hidden = false; qty.focus();
+          for (const o of btns) o.classList.toggle('chk-on', o === b);
+        });
+        return b;
+      });
+      save.addEventListener('click', async () => {
+        const payload = { status };
+        if (l.pack_id) {
+          if (!/^\d{1,7}$/.test(qty.value.trim())) { msg.replaceChildren(stateBox('error', 'Pakkide arv peab olema täisarv (nt 3 või 0).')); return; }
+          payload.received_pack_count = Number(qty.value.trim());
+        } else {
+          const q = qty.value.trim() === '0' ? 0 : parseQty(qty.value);
+          if (q === null) { msg.replaceChildren(stateBox('error', 'Kogus on vigane (nt 7,5 või 0).')); return; }
+          payload.received_qty_micro = q;
+        }
+        if (note.value.trim()) payload.note = note.value.trim();
+        save.disabled = true;
+        try { await send(l.line_no, payload); renderInvoices(body, d.id); }
+        catch (e) { save.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
+      });
+      box.append(el('span', 'chk-name', `${l.line_no}. ${x ? x.name : l.item_id}${l.supplier_name ? ` („${l.supplier_name}“)` : ''} – arvel ${paper}`),
+        state, ...btns, qty, note, save);
+      list.append(box);
+    }
+    const allOk = el('button', 'secondary-btn chk-all-ok', 'Kõik ülejäänud OK'); allOk.type = 'button';
+    allOk.hidden = d.lines.every((l) => l.check);
+    allOk.addEventListener('click', async () => {
+      allOk.disabled = true;
+      try {
+        for (const l of d.lines) if (!l.check) await send(l.line_no, { status: 'ok' });
+        renderInvoices(body, d.id);
+      } catch (e) { allOk.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
+    });
+    cell.append(el('p', 'muted', 'Võrdle saabunud kaupa arvega. Puudu ja kahjustatud kaup jääb laost välja ja läheb pretensiooni; lattu läheb see, mis saabus.'),
+      list, allOk, msg);
+    row.append(cell);
+    return row;
   }
 
   /** Return to the supplier (G8): goods of a posted receipt go back at average cost. The return
@@ -195,6 +291,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const whSel = el('select'); whSel.id = 'inv-warehouse';
     whSel.append(...st.warehouses.map((w) => option(w.id, w.name, w.is_default)));
     const freight = el('input'); freight.id = 'inv-freight'; freight.inputMode = 'decimal'; freight.placeholder = '0,00';
+    const review = el('label', 'inv-review'); const reviewc = el('input'); reviewc.type = 'checkbox'; reviewc.id = 'inv-review';
+    review.append(reviewc, el('span', null, 'Kontrolli kaup enne lattu võtmist (rida-realt: OK / puudu / kahjustatud / üle)'));
     const lines = el('div', 'inv-lines'); lines.id = 'inv-lines';
     const scan = el('input'); scan.id = 'inv-scan'; scan.autocomplete = 'off';
     scan.placeholder = 'Skanni pakendi ribakood või sisesta tarnija kood + Enter';
@@ -240,7 +338,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const cancel = el('button', 'secondary-btn', 'Tühista'); cancel.type = 'button'; cancel.addEventListener('click', () => renderInvoices(body));
     const grid = el('div', 'inv-grid');
     grid.append(field('Tarnija', supSel), field('Uus tarnija', newSup), field('Arve number', no), field('Arve kuupäev', dt),
-      field('Ladu', whSel), field('Transport (€, jagatakse ridadele)', freight));
+      field('Ladu', whSel), field('Transport (€, jagatakse ridadele)', freight), review);
     newSup.parentElement.hidden = true;
     supSel.addEventListener('change', () => { newSup.parentElement.hidden = supSel.value !== 'new'; });
     form.append(title, grid, el('div', 'section-label', 'Read'), field('Skanner', scan), scanMsg, lines, addLine, msg, save, cancel);
@@ -263,7 +361,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         const fc = freight.value.trim() ? parseEuroInput(freight.value) : 0;
         if (fc === null) throw new Error('Transpordi summa on vigane.');
         const body2 = { supplier_id: supplierId, doc_type: 'invoice', doc_no: no.value.trim(), doc_date: dt.value,
-          warehouse_id: Number(whSel.value), freight_cents: fc, lines: [] };
+          warehouse_id: Number(whSel.value), freight_cents: fc, lines: [], ...(reviewc.checked ? { review: true } : {}) };
         for (const row of lines.querySelectorAll('.inv-line')) body2.lines.push(await row.read());
         if (!body2.lines.length) throw new Error('Lisa vähemalt üks rida.');
         save.disabled = true;
