@@ -42,7 +42,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, availability, card_refunds, catalog, closing, events, losses, realms, inventory, offline, orders, payments, proposals, reconcile, services, sync
+from . import __version__, auth, availability, card_refunds, catalog, closing, events, losses, realms, inventory, offline, orders, payments, proposals, receiving, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -641,6 +641,21 @@ class DocLineIn(Strict):
     vat_recoverable: bool = True
     pack_id: Id | None = None
     pack_count: Annotated[int, Field(strict=True, ge=1, le=1_000_000)] | None = None
+    # PRODUCT CORE slice 1: the line as the supplier wrote it; remember_name = a person confirms it
+    supplier_name: Annotated[str, Field(max_length=200)] | None = None
+    supplier_code: Annotated[str, Field(max_length=64)] | None = None
+    remember_name: bool = False
+
+
+class MatchLineIn(Strict):
+    name: Annotated[str, Field(max_length=200)] | None = None
+    code: Annotated[str, Field(max_length=64)] | None = None
+    barcode: Annotated[str, Field(max_length=32)] | None = None
+
+
+class MatchIn(Strict):
+    supplier_id: Id
+    lines: Annotated[list[MatchLineIn], Field(min_length=1, max_length=2000)]
 
 
 class PackIn(Strict):
@@ -2702,7 +2717,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "lines": [{"line_no": ln.line_no, "item_id": ln.item_id, "qty_micro": ln.qty_micro,
                            "net_cents": ln.net_cents, "vat_rate_bp": ln.vat_rate_bp,
                            "vat_recoverable": ln.vat_recoverable, "pack_id": ln.pack_id,
-                           "pack_count": ln.pack_count} for ln in d.lines]}
+                           "pack_count": ln.pack_count, "supplier_name": ln.supplier_name,
+                           "supplier_code": ln.supplier_code} for ln in d.lines]}
 
     def changed_by(s: Session, who: auth.Principal, event: str, detail: dict, now: datetime | None = None) -> None:
         """Who did it, in the SAME transaction as the change (AION 17.12): call before the commit."""
@@ -2805,10 +2821,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s, who.tenant_id, supplier_id=body.supplier_id, doc_type=body.doc_type, doc_no=body.doc_no,
             doc_date=body.doc_date, warehouse_id=body.warehouse_id, freight_cents=body.freight_cents,
             lines=[inventory.DocLine(x.item_id, x.qty_micro, x.net_cents, x.vat_rate_bp, x.vat_recoverable,
-                                     pack_id=x.pack_id, pack_count=x.pack_count)
+                                     pack_id=x.pack_id, pack_count=x.pack_count, supplier_name=x.supplier_name,
+                                     supplier_code=x.supplier_code, remember_name=x.remember_name)
                    for x in body.lines],
-            actor=who.staff_id, now=settings.clock(), matches_document_id=body.matches_document_id)
+            actor=who.staff_id, now=settings.clock(), matches_document_id=body.matches_document_id,
+            on_learned=lambda change: changed_by(s, who, "stock.supplier_name_learned", change))
         return doc_out(d)
+
+    @app.post("/api/v1/inventory/receiving/match")
+    def inv_receiving_match(body: MatchIn, who: Stockkeeper, s: Db):
+        """Read-only: what each supplier line most likely is. Known codes and confirmed names are
+        'matched'; similar names are only 'suggested' and never confirmed by the server."""
+        return receiving.match_lines(s, who.tenant_id, body.supplier_id,
+                                     [x.model_dump() for x in body.lines])
+
+    @app.get("/api/v1/inventory/suppliers/{supplier_id}/names")
+    def inv_supplier_names(supplier_id: int, who: Stockkeeper, s: Db):
+        """What this supplier's names were confirmed to mean (and by whom)."""
+        return receiving.list_names(s, who.tenant_id, supplier_id)
 
     @app.post("/api/v1/inventory/documents/{document_id}/post")
     def inv_post(document_id: str, who: Stockkeeper, s: Db):
