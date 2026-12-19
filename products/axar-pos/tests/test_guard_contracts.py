@@ -136,6 +136,7 @@ NOT_A_LEDGER: dict[str, str] = {
     "kitchens": "reference data (owner 08.12); changes audited in auth_events",
     "kitchen_routes": "configuration (till -> kitchen); changes audited in auth_events",
     "product_availability": "sold-out marks; no money or stock", "warehouses": "reference data", "items": "reference data",
+    "item_packs": "reference data (P1): a pack only derives a document line's qty_micro; stock moves from that line",
     "suppliers": "reference data", "product_groups": "display tree; no money or stock",
     "product_barcodes": "lookup keys", "price_lists": "names only; prices live in price_versions (R14)",
     "staff": "identity; audited in auth_events", "staff_roles": "identity; audited in auth_events",

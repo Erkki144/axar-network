@@ -632,11 +632,28 @@ MicroQty = Annotated[int, Field(strict=True, ge=1, le=10**15)]
 
 
 class DocLineIn(Strict):
+    """P1: either ``qty_micro``, or ``pack_id`` + ``pack_count`` (the server derives the quantity;
+    a quantity sent alongside must agree)."""
     item_id: Id
-    qty_micro: MicroQty
+    qty_micro: MicroQty | None = None
     net_cents: Cents
     vat_rate_bp: Annotated[int, Field(strict=True, ge=0, le=10000)]
     vat_recoverable: bool = True
+    pack_id: Id | None = None
+    pack_count: Annotated[int, Field(strict=True, ge=1, le=1_000_000)] | None = None
+
+
+class PackIn(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=60)]
+    qty_micro: MicroQty
+    barcode: Annotated[str, Field(max_length=32)] | None = None
+    supplier_id: Id | None = None
+    supplier_sku: Annotated[str, Field(max_length=64)] | None = None
+
+
+class PackUpdateIn(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=60)] | None = None
+    active: bool | None = None
 
 
 class SupplierDocIn(Strict):
@@ -2684,7 +2701,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "freight_cents": d.freight_cents, "matches_document_id": d.matches_document_id,
                 "lines": [{"line_no": ln.line_no, "item_id": ln.item_id, "qty_micro": ln.qty_micro,
                            "net_cents": ln.net_cents, "vat_rate_bp": ln.vat_rate_bp,
-                           "vat_recoverable": ln.vat_recoverable} for ln in d.lines]}
+                           "vat_recoverable": ln.vat_recoverable, "pack_id": ln.pack_id,
+                           "pack_count": ln.pack_count} for ln in d.lines]}
 
     def changed_by(s: Session, who: auth.Principal, event: str, detail: dict, now: datetime | None = None) -> None:
         """Who did it, in the SAME transaction as the change (AION 17.12): call before the commit."""
@@ -2697,6 +2715,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         changed_by(s, who, "stock.item_created", {"item": it.id, "sku": it.sku, "kind": it.kind, "uom": it.uom})
         s.commit()
         return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom}
+
+    @app.post("/api/v1/inventory/items/{item_id}/packs", status_code=201)
+    def inv_pack_create(item_id: int, body: PackIn, who: Stockkeeper, s: Db):
+        p = inventory.create_pack(s, who.tenant_id, item_id=item_id, name=body.name, qty_micro=body.qty_micro,
+                                  barcode=body.barcode, supplier_id=body.supplier_id, supplier_sku=body.supplier_sku,
+                                  actor=who.staff_id, now=settings.clock())
+        out = inventory._pack_out(p)
+        changed_by(s, who, "stock.pack_created", out)
+        s.commit()
+        return out
+
+    @app.get("/api/v1/inventory/items/{item_id}/packs")
+    def inv_packs(item_id: int, who: Stockkeeper, s: Db, include_inactive: bool = False):
+        return inventory.list_packs(s, who.tenant_id, item_id, include_inactive=include_inactive)
+
+    @app.put("/api/v1/inventory/packs/{pack_id}")
+    def inv_pack_update(pack_id: int, body: PackUpdateIn, who: Stockkeeper, s: Db):
+        p = s.scalar(select(inventory.ItemPack).where(inventory.ItemPack.id == pack_id,
+                                                      inventory.ItemPack.tenant_id == who.tenant_id))
+        was = None if p is None else {"name": p.name, "active": p.active}
+        p = inventory.update_pack(s, who.tenant_id, pack_id, name=body.name, active=body.active)
+        now = {"name": p.name, "active": p.active}
+        if now != was:
+            changed_by(s, who, "stock.pack_changed", {"pack": p.id, "item": p.item_id, "was": was, "now": now})
+        s.commit()
+        return inventory._pack_out(p)
+
+    @app.get("/api/v1/inventory/packs/lookup")
+    def inv_pack_lookup(who: Stockkeeper, s: Db, barcode: str | None = None, supplier_id: int | None = None,
+                        supplier_sku: str | None = None):
+        """Scan a barcode or type the supplier's code: the pack and its item, ready for a line."""
+        return inventory.find_pack(s, who.tenant_id, barcode=barcode, supplier_id=supplier_id,
+                                   supplier_sku=supplier_sku)
 
     @app.post("/api/v1/inventory/warehouses", status_code=201)
     def inv_wh(body: WarehouseIn, who: Stockkeeper, s: Db):
@@ -2753,7 +2804,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         d = inventory.create_document(
             s, who.tenant_id, supplier_id=body.supplier_id, doc_type=body.doc_type, doc_no=body.doc_no,
             doc_date=body.doc_date, warehouse_id=body.warehouse_id, freight_cents=body.freight_cents,
-            lines=[inventory.DocLine(x.item_id, x.qty_micro, x.net_cents, x.vat_rate_bp, x.vat_recoverable)
+            lines=[inventory.DocLine(x.item_id, x.qty_micro, x.net_cents, x.vat_rate_bp, x.vat_recoverable,
+                                     pack_id=x.pack_id, pack_count=x.pack_count)
                    for x in body.lines],
             actor=who.staff_id, now=settings.clock(), matches_document_id=body.matches_document_id)
         return doc_out(d)
