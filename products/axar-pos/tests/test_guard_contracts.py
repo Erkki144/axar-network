@@ -118,6 +118,7 @@ TABLE_COVERAGE: dict[str, str] = {
     "drawer_cash_movements": "R1.drawer_cash",
     "day_closures": "R15.day_closures",
     "supplier_document_lines": "R10.stock_ledger", "supplier_returns": "R10.stock_ledger",
+    "price_variances": "R10.stock_ledger", "late_cost_shares": "R10.stock_ledger",
     # orders and kitchen
     "orders": "R11.orders_kitchen", "order_lines": "R11.orders_kitchen",
     "kitchen_tickets": "R11.orders_kitchen", "kitchen_ticket_lines": "R11.orders_kitchen",

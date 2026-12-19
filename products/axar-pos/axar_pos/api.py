@@ -2828,6 +2828,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inv_recon(who: Stockkeeper, s: Db):
         return inventory.reconcile(s, who.tenant_id)
 
+    @app.get("/api/v1/inventory/price-variances")
+    def inv_price_variances(who: Stockkeeper, s: Db):
+        return inventory.price_variances(s, who.tenant_id)
+
     @app.get("/api/v1/inventory/margin")
     def inv_margin(who: Stockkeeper, s: Db, business_date: date | None = None):
         bdate = business_date or services.business_date_for(settings.clock(), settings)

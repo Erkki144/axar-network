@@ -69,7 +69,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20   # 814 passed in 9:48 on 19.12 (35eab80) and 10 cancelled the green run at teardown
     defaults:
       run:
         working-directory: products/axar-pos
