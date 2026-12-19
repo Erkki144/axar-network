@@ -1,0 +1,24 @@
+name: selfhost
+on:
+  pull_request:
+    paths:
+      - "products/axar-pos/deploy/selfhost/**"
+      - "products/axar-pos/axar_pos/**"
+      - "products/axar-pos/requirements.txt"
+      - ".github/workflows/selfhost.yml"
+  push:
+    branches: [main]
+    paths:
+      - "products/axar-pos/deploy/selfhost/**"
+      - "products/axar-pos/axar_pos/**"
+      - "products/axar-pos/requirements.txt"
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Self-hosted stack smoke test (build, RLS role, pilot guard, persistence, backup + restore drill, no secrets in logs)
+        run: products/axar-pos/deploy/selfhost/smoke.sh
