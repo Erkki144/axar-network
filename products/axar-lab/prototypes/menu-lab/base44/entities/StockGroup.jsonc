@@ -1,0 +1,22 @@
+{
+  "name": "StockGroup",
+  "type": "object",
+  "description": "AXAR LAB: synthetic stock item group (tree). Prototype only, no real data.",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Group name"
+    },
+    "parent_name": {
+      "type": "string",
+      "description": "Parent group name, empty for a top-level group"
+    },
+    "sort": {
+      "type": "number",
+      "description": "Order among siblings"
+    }
+  },
+  "required": [
+    "name"
+  ]
+}
