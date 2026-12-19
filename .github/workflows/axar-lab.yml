@@ -1,0 +1,31 @@
+name: axar-lab
+
+# AXAR LAB: Base44 prototypes are tested against a local synthetic stand-in, and no AXAR product may
+# depend on Base44. Local only: every server is 127.0.0.1, no Base44 account, no secret, no model call.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "products/**"
+      - ".github/workflows/axar-lab.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  lab-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: products/axar-lab
+    env:
+      BASE44_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --no-audit --no-fund
+      - run: npm test

@@ -1,0 +1,33 @@
+{
+  "name": "MenuProduct",
+  "type": "object",
+  "description": "AXAR LAB: synthetic sales product. One product card can appear in several menu groups without duplication. Prices are synthetic display values; AXAR owns real prices.",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Product name"
+    },
+    "sales_group": {
+      "type": "string",
+      "description": "Sales group (reporting), independent of menus"
+    },
+    "stock_group_suggestion": {
+      "type": "string",
+      "description": "Stock group the product's main ingredient belongs to; a suggestion only"
+    },
+    "menu_groups": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Names of the menu groups showing this product"
+    },
+    "price_cents": {
+      "type": "number",
+      "description": "Synthetic display price in cents"
+    }
+  },
+  "required": [
+    "name"
+  ]
+}

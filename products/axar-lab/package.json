@@ -1,0 +1,14 @@
+{
+  "name": "axar-lab",
+  "private": true,
+  "type": "module",
+  "description": "AXAR LAB: Base44 prototypes against a local synthetic stand-in; never a runtime dependency of AXAR products.",
+  "engines": { "node": ">=20.19" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "boundary": "node lab/boundary.mjs .. prototypes"
+  },
+  "dependencies": {
+    "@base44/sdk": "0.8.67"
+  }
+}
