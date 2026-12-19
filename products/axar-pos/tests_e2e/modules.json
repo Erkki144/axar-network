@@ -25,6 +25,8 @@
   ],
   "test_production_ui.py": ["ladu", "retseptuur"],
   "test_stocktake_ui.py": ["ladu"],
+  "test_item_packs_ui.py": ["ladu"],
+  "test_bistro_day_ui.py": ["ladu", "retseptuur", "kassa", "kontor", "finantsid", "oigused"],
   "test_warehouses_ui.py": ["ladu", "retseptuur", "kassa"],
   "test_supplier_return_ui.py": [
    "ladu",
