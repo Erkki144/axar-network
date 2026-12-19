@@ -256,3 +256,15 @@ def test_the_late_share_comes_back_once_and_its_record_is_append_only(k):
         rows[0].amount_cents = 0
         with pytest.raises(AppendOnlyViolation):
             s.flush()
+
+
+def test_refunds_before_and_after_the_invoice_together_bring_everything_back(k):
+    note = doc(k, "SL-1", 10 * PCS, NOTE)
+    sale = sell(k, 6)
+    refund(k, sale, 2)                                                # before the invoice: 4 still sold
+    inv = doc(k, "ARVE-1", 10 * PCS, INVOICE, "invoice", note)
+    assert effects(k, inv) == ((600, 400, 0), 800)
+    refund(k, sale, 3)                                                # after it: 3 of those 4 back
+    assert stock(k) == (9, 1_800) and late_back(k) == 300
+    refund(k, sale, 1)
+    assert stock(k) == (10, 2_000) and effects(k, inv)[1] == 0
