@@ -187,3 +187,27 @@ def test_another_company_sees_none_of_it(a, b):
     assert log(a.as_role("manager"), date_from=DAY, date_to=DAY)["total"] == 1
     other = log(b.as_role("manager"), date_from=DAY, date_to=DAY)
     assert other["total"] == 0 and other["sales"] == [] and other["totals"]["total_cents"] == 0
+
+
+def test_csv_keeps_formula_like_labels_literal_and_amounts_numeric():
+    import csv
+    import io
+
+    from axar_pos.invoice_log import invoice_log_csv
+
+    sale = dict(created_at="2026-03-10T09:00:00+00:00", receipt_label="=1+1", receipt_no=17,
+                location={"name": "  +2"}, register={"name": "-3"}, cashier_name="\t@nimi",
+                payment_method="cash", net_cents=-100, vat_cents=-24, total_cents=-124,
+                status="paid", refunded_cents=0, refunds=[],
+                customer_invoices=[dict(invoice_no="=4", reference_no="+5", status="issued")])
+    for name in ("\t@nimi", 'Mari; "Kassa"\nÕhtu', "Erkki", None):
+        sale["cashier_name"] = name
+        raw = invoice_log_csv({"sales": [sale]})
+        header, row = list(csv.reader(io.StringIO(raw), delimiter=";"))
+        assert len(row) == len(header) == 17
+        assert row[:2] == ["'=1+1", "17"]
+        assert row[4:6] == ["'  +2", "'-3"]
+        assert row[6] == ("'\t@nimi" if name == "\t@nimi" else (name or ""))
+        assert row[8:11] == ["-1,00", "-0,24", "-1,24"]
+        assert row[14:16] == ["'=4", "'+5"]
+        assert sale["cashier_name"] == name

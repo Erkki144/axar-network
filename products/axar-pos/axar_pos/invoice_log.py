@@ -212,6 +212,14 @@ def _local_parts(iso: str) -> tuple[str, str]:
     return local.strftime("%d.%m.%Y"), local.strftime("%H:%M")
 
 
+def _csv_text(value: str | None) -> str:
+    """Keep operator-entered labels literal when opened in a spreadsheet."""
+    text = value or ""
+    if text.lstrip(" \t\r\n\v\f\u00a0\ufeff").startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
 def invoice_log_csv(data: dict) -> str:
     """The same rows as a semicolon CSV (UTF-8 with BOM) for the accountant."""
     buf = io.StringIO()
@@ -225,14 +233,14 @@ def invoice_log_csv(data: dict) -> str:
         refunds = x["refunds"]
         invoices = x["customer_invoices"]
         w.writerow([
-            x["receipt_label"] or str(x["receipt_no"]), str(x["receipt_no"]), day, clock,
-            x["location"]["name"], x["register"]["name"], x["cashier_name"],
+            _csv_text(x["receipt_label"]) or str(x["receipt_no"]), str(x["receipt_no"]), day, clock,
+            _csv_text(x["location"]["name"]), _csv_text(x["register"]["name"]), _csv_text(x["cashier_name"]),
             PAYMENT_ET.get(x["payment_method"], x["payment_method"]),
             _euro(x["net_cents"]), _euro(x["vat_cents"]), _euro(x["total_cents"]),
             STATUS_ET.get(x["status"], x["status"]), _euro(x["refunded_cents"]),
             ", ".join(str(r["refund_no"]) for r in refunds),
-            ", ".join(str(i["invoice_no"]) for i in invoices),
-            ", ".join(i["reference_no"] for i in invoices),
+            _csv_text(", ".join(str(i["invoice_no"]) for i in invoices)),
+            _csv_text(", ".join(i["reference_no"] for i in invoices)),
             ", ".join(i["status"] for i in invoices),
         ])
     return buf.getvalue()
