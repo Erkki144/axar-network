@@ -129,3 +129,29 @@ def test_pickup_screen_shows_the_number_until_it_is_handed_over(browser, server)
     expect(screen.locator("#pickup-ready li")).to_have_text(["—"], timeout=10_000)
     for p in pages:
         p.context.close()
+
+
+def test_phone_search_enter_and_sticky_card_charge_once(phone, server):
+    phone.set_viewport_size({"width": 320, "height": 720})
+    open_drawer(phone)
+    search = phone.locator("#product-search")
+    search.fill("Koh")
+    search.press("Enter")
+    expect(phone.locator("#mini-cart")).to_be_hidden()
+    search.fill("RAAMAT")
+    search.press("Enter")
+    wait_quote(phone)
+    expect(phone.locator("#mini-total")).to_have_text("15,99 €")
+    expect(phone.locator("#mini-pay")).to_contain_text("16,00 €")
+    for selector in ("#mini-view", "#mini-card", "#mini-pay"):
+        btn = phone.locator(selector)
+        expect(btn).to_be_in_viewport()
+        rect = btn.bounding_box()
+        assert rect["height"] >= 48 and rect["x"] >= 0 and rect["x"] + rect["width"] <= 320
+    phone.click("#mini-card")
+    expect(phone.locator("#bill-confirm")).to_have_text("Saada terminali 15,99 €")
+    assert sales(server) == []
+    phone.click("#bill-confirm")
+    expect(phone.locator("#receipt")).to_contain_text("15,99")
+    result, = sales(server)
+    assert (result["payment_method"], result["total_cents"]) == ("card", 1599)

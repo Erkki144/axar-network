@@ -24,7 +24,7 @@ const PREFIX_RE = /^[A-Z0-9]{1,8}$/;
 export function createInvoicesOffice({ call, el, stateBox, announce, button, field, errText }) {
   const st = {
     from: null, to: null, receipt: '', location: '', register: '', method: '', status: '', limit: 200,
-    places: null, series: {}, data: null, expanded: null, showReceipt: null, receipts: {},
+    places: null, series: {}, data: null, expanded: null,
     seriesEdit: null, seriesMsg: null, journal: {}, busy: false,
   };
   const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
@@ -53,16 +53,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     return p.toString();
   }
 
-  async function fetchSeries(places) {
-    const regs = flatRegisters(places);
-    const entries = await Promise.all(regs.map(async (r) => {
-      const { data } = await call(`/api/v1/admin/registers/${r.id}/receipt-series`);
-      return [r.id, data];
-    }));
-    return Object.fromEntries(entries);
-  }
-
-  async function render(body) {
+  async function render(body, openUnique = false) {
     if (!body.isConnected) return;
     const generation = ++renderGeneration;
     const current = () => generation === renderGeneration && body.isConnected;
@@ -71,16 +62,19 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     let placesLoaded = false;
     body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     try {
-      const { data: places } = await call('/api/v1/admin/locations');
+      const { data: places } = await call('/api/v1/admin/locations?include_series=true');
       if (!current()) return;
       st.places = places.locations;
       placesLoaded = true;
-      const [sales, series] = await Promise.all([
-        call(`/api/v1/admin/sales?${requestedQuery}`),
-        fetchSeries(st.places),
-      ]);
+      const sales = await call(`/api/v1/admin/sales?${requestedQuery}`);
       if (!current()) return;
-      st.data = sales.data; st.series = series;
+      st.data = sales.data;
+      const regs = flatRegisters();
+      if (regs.some((r) => !r.series)) throw new Error('Kassade numbriseeriaid ei saanud laadida.');
+      st.series = Object.fromEntries(regs.map((r) => [r.id, r.series]));
+      if (openUnique === true && st.receipt && st.data.total === 1 && st.data.sales.length === 1) {
+        st.expanded = st.data.sales[0].id;
+      }
     } catch (e) {
       if (!current()) return;
       // Do not trap the operator on an error screen or present old totals as current.
@@ -105,7 +99,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       body.append(stateBox('ok', st.receipt ? `Arvet „${st.receipt}“ ei leitud.`
         : (st.from === st.to ? `${day(st.from)}: arveid pole.` : `${day(st.from)}–${day(st.to)}: arveid pole.`)));
     } else {
-      body.append(invoiceList(body));
+      body.append(invoiceList());
       if (d.has_more && st.limit < 500) {
         body.append(button('Näita rohkem', 'secondary-btn', 'invoices-more', () => {
           st.limit = Math.min(st.limit + 200, 500); render(body);
@@ -150,7 +144,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       ev.preventDefault();
       st.receipt = input.value.trim().replace(/^#/, '');
       st.expanded = null; st.limit = 200;
-      render(body);
+      render(body, true);
     });
     return form;
   }
@@ -205,7 +199,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
         st.from !== localDay() || st.to !== localDay()) {
       row.append(button('Tühjenda filtrid', 'secondary-btn', 'invoices-reset', () => {
         st.from = localDay(); st.to = st.from; st.receipt = ''; st.location = ''; st.register = '';
-        st.method = ''; st.status = ''; st.expanded = null; st.showReceipt = null; st.limit = 200;
+        st.method = ''; st.status = ''; st.expanded = null; st.limit = 200;
         render(body);
       }));
     }
@@ -224,13 +218,13 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     return dl;
   }
 
-  function invoiceList(body) {
+  function invoiceList() {
     const list = el('ul', 'recon-list'); list.id = 'invoice-log';
-    for (const x of st.data.sales) list.append(invoiceRow(x, body));
+    for (const x of st.data.sales) list.append(invoiceRow(x));
     return list;
   }
 
-  function invoiceRow(x, body) {
+  function invoiceRow(x) {
     const [statusText, statusCls] = STATUS[x.status] || [x.status, 'warning'];
     const li = el('li', `recon-row ${statusCls}`); li.dataset.sale = x.id; li.dataset.receipt = String(x.receipt_no);
     const top = el('div', 'recon-top');
@@ -254,13 +248,21 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     }
     const open = st.expanded === x.id;
     li.append(button(open ? 'Peida detailid' : 'Ava arve', 'secondary-btn', `invoice-open-${x.receipt_no}`, () => {
-      st.expanded = open ? null : x.id; st.showReceipt = null; render(body);
+      st.expanded = open ? null : x.id;
+      const list = li.parentElement;
+      for (const row of list.querySelectorAll(':scope > li')) {
+        if (row === li || row.querySelector('.invoice-detail')) {
+          const item = st.data.sales.find((sale) => String(sale.id) === row.dataset.sale);
+          if (item) row.replaceWith(invoiceRow(item));
+        }
+      }
+      document.getElementById(`invoice-open-${x.receipt_no}`)?.focus({ preventScroll: true });
     }));
-    if (open) li.append(detail(x, body));
+    if (open) li.append(detail(x));
     return li;
   }
 
-  function detail(x, body) {
+  function detail(x) {
     const box = el('div', 'invoice-detail'); box.dataset.detail = x.id;
     const lines = el('ul', 'trace-list');
     for (const ln of x.lines) {
@@ -282,22 +284,26 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       }
       box.append(rl);
     }
-    const show = st.showReceipt === x.id;
-    const btn = button(show ? 'Peida tšekk' : 'Näita tšekki', 'secondary-btn', `invoice-receipt-btn-${x.receipt_no}`, async () => {
-      if (st.showReceipt === x.id) { st.showReceipt = null; render(body); return; }
-      st.showReceipt = x.id;
-      if (st.receipts[x.id] === undefined) {
-        try { st.receipts[x.id] = (await call(`/api/v1/sales/${x.id}/receipt.txt`)).data; }
-        catch (e) { st.receipts[x.id] = `Tšekki ei saanud laadida: ${errText(e)}`; }
+    const pre = el('pre', 'recon-detail'); pre.id = `invoice-receipt-${x.receipt_no}`;
+    pre.hidden = true;
+    const btn = button('Näita tšekki', 'secondary-btn', `invoice-receipt-btn-${x.receipt_no}`, async () => {
+      if (!pre.hidden && !pre.dataset.failed) {
+        pre.hidden = true; btn.textContent = 'Näita tšekki'; btn.setAttribute('aria-expanded', 'false'); return;
       }
-      render(body);
+      pre.hidden = false; delete pre.dataset.failed;
+      btn.setAttribute('aria-expanded', 'true'); btn.textContent = 'Peida tšekk';
+      if (pre.dataset.ready) return;
+      btn.disabled = true; pre.textContent = 'Laadin…';
+      try {
+        pre.textContent = (await call(`/api/v1/sales/${x.id}/receipt.txt`)).data;
+        pre.dataset.ready = '1';
+      } catch (e) {
+        pre.textContent = `Tšekki ei saanud laadida: ${errText(e)}`; pre.dataset.failed = '1';
+        btn.textContent = 'Proovi uuesti';
+      } finally { btn.disabled = false; }
     });
-    box.append(btn);
-    if (show) {
-      const pre = el('pre', 'recon-detail'); pre.id = `invoice-receipt-${x.receipt_no}`;
-      pre.textContent = st.receipts[x.id] ?? 'Laadin…';
-      box.append(pre);
-    }
+    btn.setAttribute('aria-controls', pre.id); btn.setAttribute('aria-expanded', 'false');
+    box.append(btn, pre);
     return box;
   }
 
