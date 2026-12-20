@@ -1721,7 +1721,7 @@ async function applyLive() {
   if ((all || p.has('kitchen')) && S.mode === 'kitchen') await loadTickets();
   if ((all || p.has('kitchen')) && S.mode === 'pickup') await loadPickup();
   if (all || p.has('drawer')) await refreshDrawer();
-  if ((all || p.has('tables')) && S.bill && !$('modal').hidden && ['input', 'error'].includes(S.bill.state)) await loadBill();
+  if ((all || p.has('tables')) && S.bill && !$('modal').hidden && ['input', 'error'].includes(S.bill.state)) await loadBill({ background: true });
   if (all || p.has('catalog')) {
     try {
       await loadProducts();
@@ -2374,11 +2374,14 @@ async function openExpressBill(method = 'card', split = false) {
   } finally { S.orderBusy = false; }
 }
 
-async function loadBill() {
+async function loadBill({ background = false } = {}) {
   const b = S.bill; if (!b) return;
   try {
     const { data } = await api(`/api/v1/orders/${b.orderId}/bill`);
     if (S.bill !== b) return;
+    // Live events also arrive for unrelated orders. An unchanged bill must
+    // not replace the input under the cashier's cursor or close the keyboard.
+    if (background && b.state === 'input' && b.data && JSON.stringify(b.data) === JSON.stringify(data)) return;
     b.data = data;
     if (b.state === 'loading') b.state = 'input';
     if (b.state === 'input' && (b.amount == null || b.amount > data.remaining_cents)) b.amount = data.remaining_cents;
