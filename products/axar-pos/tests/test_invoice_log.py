@@ -211,3 +211,22 @@ def test_csv_keeps_formula_like_labels_literal_and_amounts_numeric():
         assert row[8:11] == ["-1,00", "-0,24", "-1,24"]
         assert row[14:16] == ["'=4", "'+5"]
         assert sale["cashier_name"] == name
+
+
+def test_csv_rejects_partial_export_but_keeps_exact_limit_and_json(a, monkeypatch):
+    from axar_pos import invoice_log
+
+    monkeypatch.setattr(invoice_log, "EXPORT_MAX", 1)
+    manager = a.as_role("manager")
+    a.open_drawer()
+    params = {"date_from": DAY, "date_to": DAY, "format": "csv"}
+    path = "/api/v1/admin/sales"
+    a.sell([("KOHV", 2)], 1000)
+    exact = manager.get(path, params=params)
+    assert exact.status_code == 200 and len(exact.text.splitlines()) == 2
+    a.sell([("KOHV", 2)], 1000)
+    over = manager.get(path, params=params)
+    assert over.status_code == 413
+    assert "content-disposition" not in over.headers
+    page = manager.get(path, params={"date_from": DAY, "date_to": DAY, "limit": 1}).json()
+    assert page["total"] == 2 and page["has_more"]

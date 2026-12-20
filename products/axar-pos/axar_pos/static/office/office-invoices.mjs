@@ -193,7 +193,9 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
         a.href = url; a.download = st.receipt ? 'arved-otsing.csv' : `arved-${st.from}-${st.to}.csv`;
         document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
         announce('CSV laaditud');
-      } catch (e) { announce(errText(e)); }
+      } catch (e) {
+        announce(e.status === 413 ? 'CSV jaoks on liiga palju arveid. Kitsenda perioodi või filtreid.' : errText(e));
+      }
     });
     const row = el('div', 'day-nav');
     row.append(field('Müügikoht', locSel), field('Kassa', regSel), field('Makseviis', methodSel),

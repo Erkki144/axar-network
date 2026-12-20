@@ -2200,6 +2200,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             register_id=register_id, payment_method=payment_method, status=status, scope=scope,
             limit=limit, offset=offset, names=_names(s, who.tenant_id), export=fmt == "csv")
         if fmt == "csv":
+            if data["has_more"]:
+                raise HTTPException(413, f"CSV piir on {invoice_log.EXPORT_MAX} arvet. Kitsenda perioodi või filtreid.")
             name = (f"arved-{first.isoformat()}-{last.isoformat()}.csv"
                     if not (receipt or "").strip() else "arved-otsing.csv")
             return Response(content=invoice_log.invoice_log_csv(data), media_type="text/csv; charset=utf-8",
