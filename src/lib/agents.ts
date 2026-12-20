@@ -1,5 +1,5 @@
 import { Job, updateJobStatus, logAgentAction } from './db'
-import { braveSearch, scrapeWebPage, SearchResult, WebPage } from './web-search'
+import { braveSearch, scrapeWebPage, SearchResult } from './web-search'
 
 // Content Marketing focused agents with web research capabilities
 const AGENT_PROMPTS = {
@@ -412,7 +412,7 @@ Evaluate this delivery strictly. Would you pay $${(job.budget_cents / 100).toFix
 }
 
 // Demo function for free competitor analysis
-export async function runFreeDemo(url: string, email: string): Promise<{ success: boolean; result: string }> {
+export async function runFreeDemo(url: string): Promise<{ success: boolean; result: string }> {
   try {
     const page = await scrapeWebPage(url)
     if (!page) {
