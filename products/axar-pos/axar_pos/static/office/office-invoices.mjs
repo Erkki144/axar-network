@@ -186,7 +186,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
         const a = document.createElement('a');
         a.href = url; a.download = st.receipt ? 'arved-otsing.csv' : `arved-${st.from}-${st.to}.csv`;
         document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-        announce('CSV laaditud');
+        announce('CSV laaditud. See ei kinnita raamatupidamise vastuvõttu.');
       } catch (e) {
         announce(e.status === 413 ? 'CSV jaoks on liiga palju arveid. Kitsenda perioodi või filtreid.' : errText(e));
       }

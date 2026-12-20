@@ -188,6 +188,32 @@ def tamper(app, sql, **params):
         c.execute(text(sql), params)
 
 
+def test_accounting_reconciliation_ignores_other_export_destinations(day, app):
+    tamper(app, """
+        INSERT INTO export_queue (tenant_id, destination, event_id, event_type, event_version,
+                                  recorded_seq, payload, payload_hash, status, created_at)
+        SELECT tenant_id, 'audit', event_id, event_type, event_version,
+               recorded_seq, payload, payload_hash, 'pending', created_at
+        FROM export_queue WHERE tenant_id = 't-a' AND destination = 'books'
+    """)
+    check = by_check(recon(day["m"]))["R8.books_export"]
+    assert check["status"] == "warning"
+    assert check["pending"][0]["export_rows_not_acknowledged"] == 4
+
+
+@pytest.mark.parametrize("receipt_id", [None, "  "])
+def test_accounting_acknowledged_without_receipt_is_not_success(day, app, receipt_id):
+    tamper(app, """
+        UPDATE export_queue SET status = 'acknowledged', receipt_id = :receipt_id
+        WHERE tenant_id = 't-a' AND destination = 'books'
+    """, receipt_id=receipt_id)
+    report = recon(day["m"])
+    check = by_check(report)["R8.books_export"]
+    assert not report["ok"] and not report["complete"]
+    assert check["status"] == "fail" and check["problem_count"] == 4
+    assert {problem["reason"] for problem in check["problems"]} == {"acknowledged without receipt id"}
+
+
 @pytest.mark.parametrize("sql, broken", [
     ("UPDATE drawer_sessions SET cash_sales_cents = cash_sales_cents + 100 WHERE id = :d1", "R1.drawer_cash"),
     ("UPDATE sale_lines SET gross_cents = gross_cents + 1 WHERE sale_id = :express AND line_no = 2",
