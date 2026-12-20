@@ -177,10 +177,21 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         pending = mart_office.locator("#cat-pending li[data-version]")
         expect(pending).to_have_count(4)                                             # 2 products + 2 variants
         expect(pending.first).to_contain_text("esitas Mari Kask")                    # a name, not an id
-        for _ in range(4):
-            pending.first.locator(".cat-approve").click()
-            time.sleep(0.3)
-        expect(pending).to_have_count(0)
+        for remaining in (3, 2, 1, 0):
+            version = pending.first.get_attribute("data-version")
+            assert version
+            with mart_office.expect_response(
+                lambda r: r.request.method == "POST" and r.url.endswith(f"/prices/{version}/approve")
+            ) as approval:
+                pending.first.locator(".cat-approve").click()
+            assert approval.value.ok, approval.value.text()
+            if remaining:
+                expect(pending).to_have_count(remaining)
+            else:
+                expect(mart_office.locator("#cat-pending")).to_contain_text(
+                    "Kinnitamist ootavaid hindu pole."
+                )
+                expect(pending).to_have_count(0)
         mart_office.context.close()
 
         # ---------------------------------------------------------------- 5. stock and recipes

@@ -7,7 +7,6 @@ The central app is the regular test app (SQLite, or PostgreSQL with
 AXAR_TEST_PG); the edge app is a second, independent app on its own SQLite."""
 
 import json
-import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
@@ -22,7 +21,7 @@ from axar_pos.models import (AuthEvent, DeviceCursor, DeviceInbox, DeviceJournal
                              Register, Sale, SyncOutbox, Tenant)
 from axar_pos.sync_agent import SyncAgent
 
-from conftest import Api, Clock
+from conftest import Api
 
 DEVICE = "edge-till-1"
 CENTRAL_H = {"X-Tenant-ID": "t-a", "X-Cashier-ID": "sync"}

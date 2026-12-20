@@ -1,7 +1,6 @@
 # NOTE: no `from __future__ import annotations` here — FastAPI must resolve the
 # locally defined dependency aliases (Who, Db) at route-definition time.
-from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Iterator, Literal
 
@@ -2293,7 +2292,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return loc
 
     @app.get("/api/v1/admin/locations")
-    def admin_locations(who: Who, s: Db):
+    def admin_locations(who: Who, s: Db, include_series: bool = False):
         """Places with ALL their tills (switched-off ones too) for the office."""
         vis = who.visible_locations()
         auth.require_admin(who, None if vis is None else next(iter(vis), -1))
@@ -2302,10 +2301,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         regs = s.scalars(select(Register).where(Register.tenant_id == who.tenant_id).order_by(Register.code)).all()
         whs = s.scalars(select(inventory.Warehouse).where(inventory.Warehouse.tenant_id == who.tenant_id)
                         .order_by(inventory.Warehouse.code)).all()
+        visible = {x.id for x in locs}
+        registers = {loc_id: [] for loc_id in visible}
+        warehouses = {loc_id: [] for loc_id in visible}
+        last = {}
+        if include_series and visible:
+            for loc_id in visible:
+                auth.require_admin(who, loc_id)
+            last = dict(s.execute(
+                select(Sale.register_id, func.max(Sale.register_receipt_no))
+                .join(Register, Register.id == Sale.register_id)
+                .where(Sale.tenant_id == who.tenant_id, Register.tenant_id == who.tenant_id,
+                       Register.location_id.in_(visible)).group_by(Sale.register_id)
+            ).all())
+        for reg in regs:
+            if reg.location_id in visible:
+                row = register_admin_out(reg)
+                if include_series:
+                    row["series"] = _series_values(reg, last.get(reg.id) or 0)
+                registers[reg.location_id].append(row)
+        for wh in whs:
+            if wh.location_id in visible:
+                warehouses[wh.location_id].append(warehouse_out(wh))
         return {"can_add_location": vis is None,
                 "locations": [{"id": x.id, "code": x.code, "name": x.name,
-                               "registers": [register_admin_out(r) for r in regs if r.location_id == x.id],
-                               "warehouses": [warehouse_out(w) for w in whs if w.location_id == x.id]}
+                               "registers": registers[x.id], "warehouses": warehouses[x.id]}
                               for x in locs]}
 
     @app.post("/api/v1/admin/locations", status_code=201)
@@ -2633,7 +2653,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             Sale.tenant_id == tenant_id, Sale.register_id == reg.id)) or 0
 
     def _series_out(s: Session, tenant_id: str, reg) -> dict:
-        last = _series_last(s, tenant_id, reg)
+        return _series_values(reg, _series_last(s, tenant_id, reg))
+
+    def _series_values(reg, last: int) -> dict:
         nxt = max(last + 1, reg.receipt_floor or 1)
         return {"register_id": reg.id, "prefix": reg.receipt_prefix, "last_number": last, "next_number": nxt,
                 "next_label": f"{reg.receipt_prefix}-{nxt:06d}" if reg.receipt_prefix else None}

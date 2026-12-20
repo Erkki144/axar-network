@@ -68,7 +68,7 @@ def test_office_invoice_log_lists_searches_refunds_and_exports(office):
     # Search by the printed number, from any day; an unknown number says so.
     p.fill("#invoices-search", "K1-000100")
     p.click("#invoices-search-go")
-    expect(p.locator("#invoice-log li")).to_have_count(1)
+    expect(p.locator("#invoice-log > li")).to_have_count(1)
     expect(p.locator("#office-body")).to_contain_text("Otsin kõigist päevadest")
     p.fill("#invoices-search", "K1-999999")
     p.click("#invoices-search-go")
@@ -181,3 +181,38 @@ def test_invoice_register_filter_is_scoped_and_error_can_be_retried(office):
     expect(reg).to_have_value("")
     expect(reg.locator(f'option[value="{first_register}"]')).to_have_count(1)
     expect(reg.locator(f'option[value="{remote_id}"]')).to_have_count(1)
+
+
+def test_unique_invoice_opens_immediately_and_receipt_retries_in_place(office):
+    p, srv = office, office.srv
+    post(srv, "/api/v1/drawer/open",
+         {"register_id": registers(srv)["KASSA1"], "opening_float_cents": 5000}, key=False)
+    first = sale(srv, "KOHV", 2)
+    sale(srv, "KOHV", 1)
+    calls = []
+    p.on("request", lambda r: calls.append(r.url))
+    open_tab(p)
+    assert not any(url.endswith("/receipt-series") for url in calls)
+    calls.clear()
+    p.fill("#invoices-search", str(first["receipt_no"]))
+    p.press("#invoices-search", "Enter")
+    detail = p.locator(f'[data-detail="{first["id"]}"]')
+    expect(detail).to_contain_text("2 × Kohv")
+    assert len([u for u in calls if "/admin/locations?" in u or "/admin/sales?" in u]) == 2
+    calls.clear()
+    pattern = "**/sales/*/receipt.txt"
+    p.route(pattern, lambda route: route.fulfill(status=503, content_type="application/json",
+                                                 body='{"detail":"Ajutine viga"}'), times=1)
+    btn = p.locator(f"#invoice-receipt-btn-{first['receipt_no']}")
+    btn.click()
+    expect(btn).to_have_text("Proovi uuesti")
+    btn.click()
+    expect(detail.locator("pre")).to_contain_text("Kohv")
+    btn.click()
+    expect(detail.locator("pre")).to_be_hidden()
+    btn.click()
+    expect(detail.locator("pre")).to_be_visible()
+    p.click(f"#invoice-open-{first['receipt_no']}")
+    expect(detail).to_have_count(0)
+    assert len([u for u in calls if u.endswith("/receipt.txt")]) == 2
+    assert not any("/admin/sales?" in u or "/admin/locations" in u for u in calls)

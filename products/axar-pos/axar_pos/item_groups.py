@@ -168,8 +168,3 @@ def move_items(s, tenant_id: str, item_ids: list[int], group_id: int | None, *, 
             it.group_id = group_id
         s.flush()
     return changes
-
-
-def check_new_item_group(s, tenant_id: str, group_id: int | None) -> None:
-    if group_id is not None:
-        active_group_for_items(s, tenant_id, group_id)

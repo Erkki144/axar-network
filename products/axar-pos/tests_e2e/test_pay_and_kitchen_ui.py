@@ -72,6 +72,55 @@ def test_table_split_five_euro_cash_then_the_rest_by_card(phone, server):
     assert len(t) == 1 and [ln["name"] for ln in t[0]["lines"]] == ["Päevasupp"]
 
 
+def test_unchanged_live_bill_refresh_preserves_cashier_input(phone, server):
+    # Drive a real bill refresh at a deterministic point in the typing, while
+    # keeping the order and bill APIs unchanged.
+    phone.add_init_script(r"""(() => {
+      const fetchOriginal = window.fetch.bind(window);
+      window.billRefreshes = 0;
+      window.fetch = async (...args) => {
+        const path = new URL(args[0], location.href).pathname;
+        if (path === '/api/v1/events/stream') {
+          return new Response(new ReadableStream({
+            start(controller) {
+              window.refreshTable = () => controller.enqueue(new TextEncoder().encode(
+                'event: order.updated\nid: 1\ndata: {}\n\n'));
+            },
+          }));
+        }
+        const response = await fetchOriginal(...args);
+        if (path.endsWith('/bill')) {
+          const parse = response.json.bind(response);
+          response.json = async () => {
+            const data = await parse();
+            setTimeout(() => { window.billRefreshes++; }, 0);
+            return data;
+          };
+        }
+        return response;
+      };
+    })()""")
+    phone.reload()
+    phone.wait_for_function("typeof window.refreshTable === 'function'")
+    open_drawer(phone)
+    phone.click('[data-mode="tables"]')
+    phone.locator("#table-grid .table-card", has_text="Laud 01").click()
+    add(phone, "Päevasupp", 2); add(phone, "Mineraalvesi 0,5 l"); wait_quote(phone)
+    phone.click("#split-button")
+    expect(phone.locator("#bill-remaining")).to_have_text("13,60 €")
+    phone.wait_for_function("window.billRefreshes >= 1")
+    amount = phone.locator("#bill-amount")
+    amount.fill("5,00")
+    expect(phone.locator("#cash-quick")).to_contain_text("Täpne 5,00 €")
+    before = phone.evaluate("window.billRefreshes")
+    phone.evaluate("window.refreshTable()")
+    phone.wait_for_function("(before) => window.billRefreshes > before", arg=before)
+    expect(amount).to_be_focused()
+    expect(amount).to_have_value("5,00")
+    expect(phone.locator("#cash-quick")).to_contain_text("Täpne 5,00 €")
+    assert sales(server) == []
+
+
 def test_even_split_buttons_share_the_bill(phone, server):
     open_drawer(phone)
     phone.click('[data-mode="tables"]')
@@ -129,3 +178,29 @@ def test_pickup_screen_shows_the_number_until_it_is_handed_over(browser, server)
     expect(screen.locator("#pickup-ready li")).to_have_text(["—"], timeout=10_000)
     for p in pages:
         p.context.close()
+
+
+def test_phone_search_enter_and_sticky_card_charge_once(phone, server):
+    phone.set_viewport_size({"width": 320, "height": 720})
+    open_drawer(phone)
+    search = phone.locator("#product-search")
+    search.fill("Koh")
+    search.press("Enter")
+    expect(phone.locator("#mini-cart")).to_be_hidden()
+    search.fill("RAAMAT")
+    search.press("Enter")
+    wait_quote(phone)
+    expect(phone.locator("#mini-total")).to_have_text("15,99 €")
+    expect(phone.locator("#mini-pay")).to_contain_text("16,00 €")
+    for selector in ("#mini-view", "#mini-card", "#mini-pay"):
+        btn = phone.locator(selector)
+        expect(btn).to_be_in_viewport()
+        rect = btn.bounding_box()
+        assert rect["height"] >= 48 and rect["x"] >= 0 and rect["x"] + rect["width"] <= 320
+    phone.click("#mini-card")
+    expect(phone.locator("#bill-confirm")).to_have_text("Saada terminali 15,99 €")
+    assert sales(server) == []
+    phone.click("#bill-confirm")
+    expect(phone.locator("#receipt")).to_contain_text("15,99")
+    result, = sales(server)
+    assert (result["payment_method"], result["total_cents"]) == ("card", 1599)
