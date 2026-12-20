@@ -103,10 +103,6 @@ def _show(q: tuple[str, Fraction]) -> str:
     return f"{num}{unit}"
 
 
-def _words(key: str) -> list[str]:
-    return [t for t in key.split() if t not in UNITS and t != "x" and not re.fullmatch(r"[\d.]+", t)]
-
-
 def _index_keys(key: str) -> list[str]:
     """What the pre-filter looks up: every word and its first three letters, and every number
     (a number is often the only thing that tells two items apart: "#40211", "2.5")."""

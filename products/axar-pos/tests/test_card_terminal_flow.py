@@ -153,7 +153,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 from axar_pos.models import AuthEvent, Sale
-from axar_pos.terminals import TerminalResult
 
 
 def _wait_for_status(app, status, timeout=10.0):

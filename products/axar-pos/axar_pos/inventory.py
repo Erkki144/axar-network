@@ -1465,16 +1465,6 @@ def recipe_for(s: Session, tenant_id: str, *, product_id: int | None = None, out
                     .order_by(Recipe.valid_from.desc(), Recipe.version.desc()).limit(1))
 
 
-def recipe_cost(s: Session, tenant_id: str, recipe: Recipe, warehouse_id: int) -> int:
-    """Theoretical cost of one recipe batch/portion at current average costs."""
-    total = 0
-    for ln in recipe.lines:
-        bal = s.get(StockBalance, (ln.item_id, warehouse_id))
-        unit = bal.last_unit_cost_micro if bal else 0
-        total += muldiv(unit, ln.qty_micro, QTY_SCALE * QTY_SCALE)
-    return total
-
-
 # ----------------------------------------------------------- production
 
 
