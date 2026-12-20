@@ -4,10 +4,10 @@ PIN tills on an enrolled device), in-process event worker.
 
   setup → owner office → staff (manager + cashier, PINs; manager gets office access)
   → till device → products (kitchen soup, bar coffee with variants) → four-eyes price
-  approval by the second office user → purchase invoice → recipes (incl. a variant's own)
+  approval by the second office user → purchase invoice → production batch + variant recipe
   → till: open drawer, cash sale, card sale (terminal simulator) → kitchen ready + handed
   over → refund with another manager's PIN (prepared food: written off) → drawer close
-  → reconciliation and independently calculated totals.
+  → blind stock count and invoice CSV → reconciliation and fixed totals.
 
 Expected values, worked out by hand (all prices include 24 % VAT, half-up per line):
   Päevasupp 5,90 (VAT 1,14) · Kohv · kaerapiim 3,00 (VAT 0,58)
@@ -15,7 +15,7 @@ Expected values, worked out by hand (all prices include 24 % VAT, half-up per li
   sale 2 card: 1 × supp                 =  5,90, VAT 1,14
   refund of 1 supp from sale 1 (cash)   = −5,90, VAT −1,14
   net: total 14,80 · VAT 2,86 · cash 50,00 + 14,80 − 5,90 = 58,90 in the drawer
-  stock: Kartul 10 kg €50 − 3 × 0,2 kg = 9,4 kg €47,00 · Kaerajook 4 l €10 − 0,2 l = 3,8 l €9,50
+  stock: Kartul 8 kg €40, Kaerajook 3,8 l €9,50, 6 finished portions €6 after the count
   COGS 3 × €1,00 + €0,50 = €3,50 (the refunded soup was written off, not put back)
 Accounting: every sale/refund lands in the books export queue (R8); delivery with a
 receiver ACK is not in main yet (AXAR CONNECT #8), so R8 waits — asserted, not hidden."""
@@ -23,7 +23,9 @@ receiver ACK is not in main yet (AXAR CONNECT #8), so R8 waits — asserted, not
 from __future__ import annotations
 
 import base64
+import csv
 import time
+from decimal import Decimal
 
 import httpx
 from playwright.sync_api import expect
@@ -198,7 +200,22 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         office.click("#area-inventory")
         _invoice(office, "A-1", "Kartul", "kg", "10", "50,00", new_supplier=True)
         _invoice(office, "A-2", "Kaerajook", "l", "4", "10,00")
-        _recipe(office, "Päevasupp", "Kartul (kg)", "0,2")
+        office.click('[data-tab="production"]')
+        office.select_option("#prod-item", "new")
+        office.fill("#prod-new-name", "Valmis supiportsjon")
+        office.click("#prod-new-save")
+        office.locator("#prod-lines .inv-item").select_option(label="Kartul (kg)")
+        office.locator("#prod-lines .inv-qty").fill("2")
+        office.fill("#prod-yield", "10")
+        expect(office.locator("#prod-cost")).to_contain_text("10,00 €")
+        office.click("#prod-recipe-save")
+        office.click("#prod-go")
+        expect(office.locator("#inv-body")).to_contain_text("Toodetud 10 tk Valmis supiportsjon")
+        office.click('[data-tab="recipes"]')
+        office.locator('button.inv-offer[data-offer="Päevasupp"]').click()
+        office.select_option("#link-item", label="Valmis supiportsjon")
+        office.click("#link-save")
+        expect(office.locator("#stock-link")).to_contain_text("Iga müük võtab laost 1 tk: Valmis supiportsjon")
         _recipe(office, "Kohv · kaerapiim", "Kaerajook (l)", "0,2")
 
         # ---------------------------------------------------------------- 6. till: sell
@@ -255,7 +272,42 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         till.click("#confirm-close")
         expect(till.locator("#modal-content")).to_contain_text("Kassa suletud")
 
-        # ---------------------------------------------------------------- 10. independent check
+        # ---------------------------------------------------------------- 10. blind count and accounting CSV
+        # The production batch yielded 10 portions; three were sold (the
+        # refunded serving was written off). Only six are physically left.
+        office.click("#area-inventory")
+        office.click('[data-tab="counts"]')
+        office.fill("#cnt-note", "Vahetuse lõpu inventuur")
+        office.click("#cnt-new")
+        lines = office.locator(".inv-count-lines")
+        expect(lines).to_be_visible()
+        expect(lines.locator("thead")).not_to_contain_text("Arvel")
+        portion = lines.locator("tbody tr", has_text="Valmis supiportsjon")
+        portion.locator(".cnt-qty").fill("6")
+        office.click("#cnt-save")
+        expect(office.locator("#inv-body")).to_contain_text("Laoseisu see veel ei muuda")
+        office.uncheck("#cnt-blind")
+        expect(portion.locator(".cnt-diff")).to_contain_text("−1 tk")
+        office.once("dialog", lambda dialog: dialog.accept())
+        office.click("#cnt-post")
+        expect(office.locator("#inv-body")).to_contain_text("puudujääk 1,00")
+
+        office.click("#area-office")
+        office.click("#office-tab-invoices")
+        expect(office.locator("#invoice-log > li")).to_have_count(2)
+        with office.expect_download() as downloaded:
+            office.click("#invoices-csv")
+        with open(downloaded.value.path(), encoding="utf-8-sig", newline="") as file:
+            csv_rows = list(csv.DictReader(file, delimiter=";"))
+        assert len(csv_rows) == 2
+
+        def cents(value):
+            return int(Decimal(value.replace(",", ".")) * 100)
+
+        assert sum(cents(row["Kokku €"]) for row in csv_rows) == 2070
+        assert sum(cents(row["Tagastatud €"]) for row in csv_rows) == 590
+
+        # ---------------------------------------------------------------- 11. independent check
         tok = httpx.post(f"{srv.base}/api/v1/auth/login", json={
             "tenant_id": tenant, "login": "mari", "password": OWNER_PW,
             "totp": auth.totp_at(owner_secret, int(time.time()) // 30 + 1)}).json()["token"]
@@ -265,9 +317,13 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         assert (day["net_total_cents"], day["net_vat_cents"], day["net_cash_cents"]) == (1480, 286, 890), day
         stock = {x["name"]: (x["qty_micro"], x["value_cents"])
                  for x in httpx.get(f"{srv.base}/api/v1/inventory/stock", headers=h).json()}
-        assert stock["Kartul"] == (9_400_000, 4700) and stock["Kaerajook"] == (3_800_000, 950), stock
+        assert stock["Kartul"] == (8_000_000, 4000), stock
+        assert stock["Kaerajook"] == (3_800_000, 950), stock
+        assert stock["Valmis supiportsjon"] == (6_000_000, 600), stock
         inv = httpx.get(f"{srv.base}/api/v1/inventory/reconciliation", headers=h).json()
         assert inv["ok"] and inv["cogs_cents"] == 350, inv
+        closing_value = sum(stock[name][1] for name in ("Kartul", "Kaerajook", "Valmis supiportsjon"))
+        assert closing_value + inv["cogs_cents"] + 100 == 6000  # stock + COGS + 1 EUR count loss
         for _ in range(50):                                                          # worker catches up
             rep = httpx.get(f"{srv.base}/api/v1/admin/reconciliation", headers=h).json()
             checks = {c["check"]: c for c in rep["checks"]}
