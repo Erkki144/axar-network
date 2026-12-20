@@ -34,8 +34,10 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
   const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
   const pct = (bp) => `${(bp / 100).toLocaleString('et-EE')} %`;
 
-  function flatRegisters() {
-    return (st.places || []).flatMap((p) => (p.registers || []).map((r) => ({ ...r, place: p })));
+  let renderGeneration = 0;
+
+  function flatRegisters(places = st.places) {
+    return (places || []).flatMap((p) => (p.registers || []).map((r) => ({ ...r, place: p })));
   }
 
   function query(extra = {}) {
@@ -51,32 +53,43 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     return p.toString();
   }
 
-  async function loadPlaces() {
-    const { data } = await call('/api/v1/admin/locations');
-    st.places = data.locations;
-  }
-
-  async function loadSeries() {
-    const regs = flatRegisters();
+  async function fetchSeries(places) {
+    const regs = flatRegisters(places);
     const entries = await Promise.all(regs.map(async (r) => {
       const { data } = await call(`/api/v1/admin/registers/${r.id}/receipt-series`);
       return [r.id, data];
     }));
-    st.series = Object.fromEntries(entries);
-  }
-
-  async function loadSales(extra = {}) {
-    const { data } = await call(`/api/v1/admin/sales?${query(extra)}`);
-    st.data = data;
+    return Object.fromEntries(entries);
   }
 
   async function render(body) {
+    if (!body.isConnected) return;
+    const generation = ++renderGeneration;
+    const current = () => generation === renderGeneration && body.isConnected;
     st.from = st.from || localDay(); st.to = st.to || st.from;
+    const requestedQuery = query();
+    let placesLoaded = false;
     body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     try {
-      await loadPlaces();
-      await Promise.all([loadSales(), loadSeries()]);
-    } catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
+      const { data: places } = await call('/api/v1/admin/locations');
+      if (!current()) return;
+      st.places = places.locations;
+      placesLoaded = true;
+      const [sales, series] = await Promise.all([
+        call(`/api/v1/admin/sales?${requestedQuery}`),
+        fetchSeries(st.places),
+      ]);
+      if (!current()) return;
+      st.data = sales.data; st.series = series;
+    } catch (e) {
+      if (!current()) return;
+      // Do not trap the operator on an error screen or present old totals as current.
+      body.replaceChildren(el('div', 'section-label', 'Arved'), dateRow(body), searchRow(body));
+      if (placesLoaded) body.append(filterRow(body, false));
+      body.append(stateBox('error', errText(e)),
+        button('Proovi uuesti', 'primary-btn', 'invoices-retry', () => render(body)));
+      return;
+    }
     const d = st.data;
     body.replaceChildren(
       el('div', 'section-label', 'Arved'),
@@ -142,7 +155,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     return form;
   }
 
-  function filterRow(body) {
+  function filterRow(body, canExport = true) {
     const regs = flatRegisters();
     const locSel = el('select'); locSel.id = 'invoices-location';
     locSel.append(new Option('Kõik müügikohad', ''));
@@ -151,12 +164,14 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     locSel.addEventListener('change', () => {
       st.location = locSel.value;
       const r = regs.find((x) => String(x.id) === st.register);
-      if (r && st.location && String(r.location_id) !== st.location) st.register = '';
+      if (r && st.location && String(r.place.id) !== st.location) st.register = '';
       st.expanded = null; st.limit = 200; render(body);
     });
     const regSel = el('select'); regSel.id = 'invoices-register';
     regSel.append(new Option('Kõik kassad', ''));
-    for (const r of regs) regSel.append(new Option(`${r.place.code} · ${r.name}${r.active ? '' : ' (väljas)'}`, String(r.id)));
+    for (const r of regs.filter((r) => !st.location || String(r.place.id) === st.location)) {
+      regSel.append(new Option(`${r.place.code} · ${r.name}${r.active ? '' : ' (väljas)'}`, String(r.id)));
+    }
     regSel.value = st.register;
     regSel.addEventListener('change', () => { st.register = regSel.value; st.expanded = null; st.limit = 200; render(body); });
     const methodSel = el('select'); methodSel.id = 'invoices-method';
@@ -182,7 +197,16 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     });
     const row = el('div', 'day-nav');
     row.append(field('Müügikoht', locSel), field('Kassa', regSel), field('Makseviis', methodSel),
-      field('Olek', statusSel), csv);
+      field('Olek', statusSel));
+    if (canExport) row.append(csv);
+    if (st.location || st.register || st.method || st.status || st.receipt ||
+        st.from !== localDay() || st.to !== localDay()) {
+      row.append(button('Tühjenda filtrid', 'secondary-btn', 'invoices-reset', () => {
+        st.from = localDay(); st.to = st.from; st.receipt = ''; st.location = ''; st.register = '';
+        st.method = ''; st.status = ''; st.expanded = null; st.showReceipt = null; st.limit = 200;
+        render(body);
+      }));
+    }
     return row;
   }
 
@@ -320,7 +344,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
           await call(`/api/v1/admin/registers/${r.id}/receipt-series`, { method: 'PUT',
             body: { prefix: p || null, next_number: n } });
           st.seriesEdit = null; announce(`Kassa ${r.name} seeria salvestatud`);
-          await loadSeries(); await render(body);
+          await render(body);
         } catch (e) {
           if (e instanceof Error && e.status === 409) {
             msg.replaceChildren(stateBox('error', 'Järgmine number peab olema suurem kui viimane väljastatud number – ' +

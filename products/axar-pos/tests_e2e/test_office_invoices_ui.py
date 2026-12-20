@@ -3,6 +3,7 @@ receipt copy, CSV and per-register numbering in the real browser, read back afte
 
 from __future__ import annotations
 
+import re
 import uuid
 
 import httpx
@@ -132,3 +133,51 @@ def test_office_invoice_log_lists_searches_refunds_and_exports(office):
     expect(p.locator("#invoice-log li")).to_have_count(3)
     expect(p.locator("#invoice-log")).to_contain_text("K2-000200")
     expect(p.locator("#invoice-log")).to_contain_text("Arve K1-000100")
+
+
+def test_invoice_register_filter_is_scoped_and_error_can_be_retried(office):
+    p, srv = office, office.srv
+    remote = post(srv, "/api/v1/admin/locations",
+                  {"code": "UXTEST", "name": "UX proovikoht"})
+    remote_register = post(srv, "/api/v1/admin/registers",
+                           {"code": "UXREG", "name": "UX proovikassa", "location_id": remote["id"]})
+    first_register = str(registers(srv)["KASSA1"])
+    remote_id = str(remote_register["id"])
+    open_tab(p)
+    loc = p.locator("#invoices-location")
+    reg = p.locator("#invoices-register")
+    expect(reg.locator(f'option[value="{first_register}"]')).to_have_count(1)
+    expect(reg.locator(f'option[value="{remote_id}"]')).to_have_count(1)
+
+    # Select a register, then another location: incompatible selection is cleared
+    # and impossible combinations are no longer offered.
+    reg.select_option(first_register)
+    expect(p.locator("#invoices-summary")).to_be_visible()
+    loc.select_option(str(remote["id"]))
+    expect(p.locator("#invoices-summary")).to_be_visible()
+    expect(reg).to_have_value("")
+    expect(reg.locator("option")).to_have_count(2)
+    expect(reg.locator(f'option[value="{first_register}"]')).to_have_count(0)
+    expect(reg.locator(f'option[value="{remote_id}"]')).to_have_count(1)
+
+    # One failed network response should preserve the user's filters and provide
+    # a retry, never masquerade previous invoice totals as a successful response.
+    pattern = re.compile(r"/api/v1/admin/sales\?")
+    p.route(pattern, lambda route: route.fulfill(status=503, content_type="application/json",
+                                                 body='{"detail":"Ajutine ühenduse viga"}'))
+    reg.select_option(remote_id)
+    expect(p.locator("#invoices-retry")).to_be_visible()
+    expect(p.locator("#invoices-summary")).to_have_count(0)
+    expect(loc).to_have_value(str(remote["id"]))
+    expect(reg).to_have_value(remote_id)
+    expect(p.locator("#invoices-csv")).to_have_count(0)
+    p.unroute(pattern)
+    p.click("#invoices-retry")
+    expect(p.locator("#invoices-summary")).to_be_visible()
+    expect(reg).to_have_value(remote_id)
+    p.click("#invoices-reset")
+    expect(p.locator("#invoices-summary")).to_be_visible()
+    expect(loc).to_have_value("")
+    expect(reg).to_have_value("")
+    expect(reg.locator(f'option[value="{first_register}"]')).to_have_count(1)
+    expect(reg.locator(f'option[value="{remote_id}"]')).to_have_count(1)

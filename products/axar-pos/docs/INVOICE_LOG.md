@@ -71,6 +71,11 @@ migratsiooni, raha-, KM- ega numbriloogika muudatust ei ole.
   või viitenumber).
 - **Arve detail:** read koos KM-ga, kreeditarved põhjuse ja kinnitajaga, ülekandearve staatus,
   tšekikoopia (`receipt.txt`).
+- **Asukohaga seotud kassafilter:** valitud müügikoha puhul näidatakse ainult selle koha kassasid. Kui
+  varem valitud kassa ei kuulu uude kohta, tühistatakse kassafilter. „Tühjenda filtrid“ taastab tänase päeva.
+- **Ühenduse viga:** säilivad valitud filtrid ja kuvatakse „Proovi uuesti“. Vana kokkuvõtet ei esitata
+  eduka vastusena ning CSV on kuni eduka päringuni peidetud. Hilinenud, enam mitteaktiivse vaate vastus
+  ei tohi uuema vaate andmeid asendada.
 - **Laadi CSV** samadest filtreeritud ridadest.
 - **Arve numbrid kassade kaupa:** iga kassa seeria (prefiks, järgmine number, viimane
   väljastatud) ja seeria muutmine (server keeldub numbri taaskasutamisest, logib muudatuse).
