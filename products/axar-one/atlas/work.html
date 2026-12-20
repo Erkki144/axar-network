@@ -6,7 +6,9 @@
 <h1>Ühest ostust päeva sulgemiseni</h1>
 <p>Erkki kinnitab väljalaske. AION juhib teostust ja integratsiooni. PRIME jälgib edenemist. Rollid kirjeldavad tööjaotust. Kaart on hetkeseis, värske seis avaneb GitHubis.</p>
 <article style="--c:#c9b5ff"><b>Ühine alus · ARCHITECT ja GUARD</b><br>Ettevõte → asukoht → müügipunkt → kassa. Kontrolli, et ühe ettevõtte töötaja ei näeks teise ettevõtte andmeid. <a href="https://github.com/Erkki144/axar-network/issues/27">#27</a></article>
-<nav><select id="roles" aria-label="Vastutusroll"><option value="">Kõik rollid</option></select> <button id="all">Ava kõik</button> <button id="reset">Algvaade</button></nav>
+<details open><summary>GitHub · kood ja testijooksud</summary>
+<p>Ühe koodiversiooniga võib olla seotud mitu muudatusettepanekut. Avades jooksu numbri näed GitHubis selle üksikasju. Tulemused ei muuda proovipäeva hinnanguid.</p>
+<button id="sync">Värskenda GitHubist</button><span id="notice" role="status"></span><div id="ci"></div></details><nav><select id="roles" aria-label="Vastutusroll"><option value="">Kõik rollid</option></select> <button id="all">Ava kõik</button> <button id="reset">Algvaade</button></nav>
 <article style="--c:#65dfce"><h2>PROOVIPÄEVA KONTROLL</h2>
 <p>Vali iga kontrolli tulemus. Muudatused kehtivad kuni lehe uuesti laadimiseni. Need ei muuda GitHubi.</p>
 <label>Ühine alus <select id="foundation"><option>Kontrollimata</option><option>Läbitud</option><option>Viga</option></select></label>
@@ -93,4 +95,54 @@ document.querySelector('#reset').onclick=()=>{filter.value='';draw()};
 document.querySelector('#all').onclick=()=>root.querySelectorAll('details').forEach(d=>d.open=true);
 document.onclick=e=>{if(e.target.dataset.go===undefined)return;const id='n'+e.target.dataset.go;filter.value='';draw();const d=document.getElementById(id);d.open=true;d.querySelector('summary').focus();d.scrollIntoView({block:'center'})};
 draw();
+
+const repo='Erkki144/axar-network',web='https://github.com/'+repo,api='https://api.github.com/repos/'+repo;
+let snapshot=[{"n":201,"sha":"bb2f056f6ff8322b0ae4db7bd488a2af346ef828","runs":[["axar-build",50639421287,"success"],["axar-pos",50639421412,"in_progress"],["axar-scout",50639421331,"success"],["security",50639421276,"success"],["axar-build",50632341659,"success"],["security",50632341656,"success"],["axar-scout",50632341673,"success"],["axar-pos",50632341654,"success"]]},{"n":214,"sha":"7c2ea086f25d2f498cb0bbb46607d395affd6a0a","runs":[["security",50640983939,"success"],["axar-pos",50640983926,"in_progress"]]}],when=1797778971424;
+const syncButton=document.querySelector('#sync'),notice=document.querySelector('#notice');
+function age(t,now){
+ return now<t?'Kontrolli seadme kellaaega':now-t>=3600000?'Aegunud · värskenda':'Hetkeseis';
+}
+function normalize(n,sha,data){
+ if(!/^[a-f0-9]{40}$/.test(sha)||!Array.isArray(data.workflow_runs)||data.total_count>data.workflow_runs.length)throw Error();
+ const runs=data.workflow_runs.filter(r=>r.head_sha===sha&&r.event==='pull_request').map(r=>{
+ if(!Number.isSafeInteger(r.id))throw Error();
+ return [r.name,r.id,r.conclusion||r.status,r.pull_requests?.map(p=>p.number).filter(Number.isSafeInteger).join(', #')];
+ });
+ return {n,sha,runs};
+}
+function showCI(){
+ const box=document.querySelector('#ci');box.replaceChildren();
+ const stamp=document.createElement('p');stamp.textContent=age(when,Date.now())+' · '+new Date(when).toLocaleString('et-EE',{timeZone:'Europe/Tallinn'})+' Tallinn';box.append(stamp);
+ for(const {n,sha,runs} of snapshot){
+ const panel=document.createElement('article');
+ const link=(url,caption)=>{const a=document.createElement('a');a.href=web+url;a.textContent=caption;panel.append(a)};
+ link('/pull/'+n,n===201?'#201 · Integratsioon':'#214 · ATLAS');
+ link('/commit/'+sha,sha.slice(0,10));
+ if(!runs.length)panel.append(' Jookse ei leitud');
+ for(const [name,id,state,pr] of runs){
+ const row=document.createElement('div');
+ row.textContent=name+' · '+({success:'läbitud',in_progress:'käib',failure:'viga',queued:'ootel',cancelled:'katkestatud',skipped:'vahele jäetud'}[state]||state)+(pr?' · #'+pr:' · SHA järgi');
+ row.style.color=state==='failure'?'#ff998e':state==='success'?'#65dfce':'#e7c288';
+ panel.append(row);link('/actions/runs/'+id,String(id));row.append(panel.lastChild);
+ }
+ box.append(panel);
+ }
+}
+async function readGit(path){
+ const r=await fetch(api+path,{credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(12000)});
+ if(!r.ok)throw Error();return r.json();
+}
+syncButton.onclick=async()=>{
+ syncButton.disabled=true;notice.textContent=' Kontrollin…';
+ try{
+ const next=await Promise.all([201,214].map(async n=>{
+ const {head}=await readGit('/pulls/'+n);
+ const data=await readGit('/actions/runs?event=pull_request&per_page=100&head_sha='+encodeURIComponent(head.sha));
+ return normalize(n,head.sha,data);
+ }));
+ snapshot=next;when=Date.now();showCI();notice.textContent=' Värskendatud';
+ }catch{notice.textContent=' Värskendamine ebaõnnestus. Alles jäi eelmine seis. Privaatse repo puhul ava GitHubi lingid.'}
+ finally{syncButton.disabled=false}
+};
+showCI();setInterval(showCI,60000);
 </script></html>
