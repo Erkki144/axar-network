@@ -12,7 +12,7 @@
 <article style="--c:#65dfce"><h2>PROOVIPÄEVA KONTROLL</h2>
 <p>Vali iga kontrolli tulemus. Muudatused kehtivad kuni lehe uuesti laadimiseni. Need ei muuda GitHubi.</p>
 <label>Ühine alus <select id="foundation"><option>Kontrollimata</option><option>Läbitud</option><option>Viga</option></select></label>
-<p id="progress" aria-live="polite"></p><div id="next"></div></article><main></main>
+<p id="progress" aria-live="polite"></p><small>Esmalt lahendatavad vead, seejärel suurema mõjuga kontrollid. Kokkuvõte hõlmab kõiki rolle.</small><div id="next"></div></article><main></main>
 <footer><b>Vastuvõtt · TEST ja FINANCE</b><p>Proovipäev ühe tootega. Võta vastu 10 kg, valmista 8 portsjonit kuluga 250 g tükk. Müü 6 portsjonit hinnaga 5 € ja tagasta ühe eest raha ilma kaupa lattu võtmata. Korda sünkroonimist.</p>
 <b>Oodatav tulemus</b> · 8 kg toorainet, 2 valmisportsjonit, 25 € netolaekumist. Tagastatud portsjoni kulu kajastub ühe korra. Kordus ei muuda saldosid.
 <p>RELEASE kontrollib seadmeid, taastamist ja ühe müügikoha pilooti. Iga etapp vajab testitõendit.</p>
@@ -39,6 +39,18 @@ function assess(graph,marks,base){
  }
  return graph.map((_,i)=>visit(i));
 }
+function plan(result,base,role){
+ return result.map(({pending,status},i)=>{
+  const owner=rows[i][2].split(' ')[0],found=new Set();
+  function walk(n){needs.forEach((list,j)=>{
+   if(list.includes(n)&&!found.has(j)){found.add(j);walk(j)}
+  })}
+  walk(i);
+  const rank=base!==1||pending.length?2:status==='Viga'?0:1;
+  return {i,owner,pending,status,rank,impact:found.size};
+ }).filter(t=>t.status!=='Läbitud'&&(!role||t.owner===role))
+ .sort((a,b)=>a.rank-b.rank||b.impact-a.impact||a.i-b.i);
+}
 function refresh(){
  const base=foundation.selectedIndex;
  const result=assess(needs,states,base);
@@ -52,13 +64,28 @@ function refresh(){
    label.style.color=status==='Viga'?'#ff998e':status==='Läbitud'?'#65dfce':status==='Ootel'?'#e7c288':'#8edcff';
   }
   if(status==='Läbitud')count++;
-  if(base===1&&!pending.length&&status!=='Läbitud'){
-   const button=document.createElement('button');
-   button.textContent=(status==='Viga'?'Paranda · ':'Kontrolli · ')+title(i);
-   button.dataset.go=i;next.append(button);
-  }
  });
- document.querySelector('#progress').textContent=count+' / '+rows.length+' läbitud · '+result.filter(x=>x.status==='Viga').length+' viga. '+(base!==1?'Alusta ühisest alusest.':count===rows.length?'Jätka päeva lõppsaldode võrdlusega.':'Järgmised tegevused kõigis harudes');
+ const tasks=plan(result,base,filter.value);
+ if(base!==1){
+  const first=document.createElement('button');
+  first.textContent=(base===2?'Paranda':'Kontrolli')+' · ühine alus · ARCHITECT + GUARD';
+  first.onclick=()=>foundation.focus();next.append(first);
+ }
+ const wait=document.createElement('details'),head=document.createElement('summary');
+ wait.append(head);
+ for(const {i,owner,pending,status,rank,impact} of tasks){
+  const line=document.createElement('div'),action=document.createElement('button');
+  action.dataset.go=i;
+  action.textContent=(rank===2?(status==='Viga'?'Viga · ootel':'Ootel'):rank===0?'Paranda':'Kontrolli')+' · '+title(i)+' · '+owner;
+  line.append(action);
+  const info=document.createElement('small');
+  info.textContent=rank===2?'Vajab: '+(base!==1?['Ühine alus']:[]).concat(pending.map(j=>title(j)+' ('+rows[j][2].split(' ')[0]+')')).join(', '):'Sõltuvaid töid kogu ahelas: '+impact;
+  line.append(info);
+  (rank===2?wait:next).append(line);
+ }
+ if(wait.children.length>1){head.textContent='Ootel tööd ja põhjused ('+(wait.children.length-1)+')';next.append(wait)}
+ if(!tasks.length&&filter.value)next.append('Selle rolli kontrollid on läbitud.');
+ document.querySelector('#progress').textContent=count+' / '+rows.length+' läbitud · '+(result.filter(x=>x.status==='Viga').length+Number(base===2))+' viga. '+(base!==1?'Alusta ühisest alusest.':count===rows.length?'Jätka päeva lõppsaldode võrdlusega.':'Tööjärjekord · '+(filter.value||'kõik rollid'));
 }
 function invalidate(i){
  needs.forEach((list,j)=>{if(list.includes(i)){if(states[j]===1)states[j]=0;invalidate(j)}});
@@ -93,7 +120,7 @@ refresh();
 filter.onchange=draw;
 document.querySelector('#reset').onclick=()=>{filter.value='';draw()};
 document.querySelector('#all').onclick=()=>root.querySelectorAll('details').forEach(d=>d.open=true);
-document.onclick=e=>{if(e.target.dataset.go===undefined)return;const id='n'+e.target.dataset.go;filter.value='';draw();const d=document.getElementById(id);d.open=true;d.querySelector('summary').focus();d.scrollIntoView({block:'center'})};
+document.onclick=e=>{if(e.target.dataset.go===undefined)return;const id='n'+e.target.dataset.go;if(!document.getElementById(id)){filter.value='';draw()}const d=document.getElementById(id);d.open=true;d.querySelector('summary').focus();d.scrollIntoView({block:'center'})};
 draw();
 
 const repo='Erkki144/axar-network',web='https://github.com/'+repo,api='https://api.github.com/repos/'+repo;
