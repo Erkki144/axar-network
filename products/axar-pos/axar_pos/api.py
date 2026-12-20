@@ -42,7 +42,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, availability, card_refunds, catalog, closing, events, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
+from . import __version__, auth, availability, card_refunds, catalog, closing, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -2158,6 +2158,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if (last - first).days >= losses.MAX_DAYS:
             raise HTTPException(422, f"at most {losses.MAX_DAYS} days at a time")
         return losses.losses(s, who.tenant_id, first, last, settings, scope, _names(s, who.tenant_id))
+
+    # ------------------------------------------------ invoice log (office, read-only)
+
+    @app.get("/api/v1/admin/sales")
+    def admin_sales(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,
+                    receipt: Annotated[str | None, Query(max_length=32)] = None,
+                    location_id: int | None = None, register_id: int | None = None,
+                    payment_method: str | None = None, status: str | None = None,
+                    limit: Annotated[int, Query(ge=1, le=invoice_log.PAGE_MAX)] = invoice_log.PAGE_DEFAULT,
+                    offset: Annotated[int, Query(ge=0)] = 0,
+                    fmt: Annotated[str | None, Query(alias="format")] = None):
+        """Office invoice log: every till invoice of a period (or matching a printed number)
+        with its numbers, till, cashier, payment method, VAT, status, credit notes and transfer
+        invoice. A location manager sees only their own places. Read-only."""
+        if fmt is not None and fmt != "csv":
+            raise HTTPException(422, "format must be csv")
+        scope = _z_scope(who)
+        today = services.business_date_for(settings.clock(), settings)
+        first, last = date_from or date_to or today, date_to or date_from or today
+        if last < first:
+            raise HTTPException(422, "date_to is before date_from")
+        if (last - first).days >= invoice_log.MAX_DAYS:
+            raise HTTPException(422, f"at most {invoice_log.MAX_DAYS} days at a time")
+        if payment_method is not None and payment_method not in invoice_log.PAYMENT_METHODS:
+            raise HTTPException(422, "unknown payment_method")
+        if status is not None and status not in invoice_log.STATUSES:
+            raise HTTPException(422, "unknown status")
+        if location_id is not None:
+            if s.scalar(select(Location.id).where(Location.id == location_id,
+                                                  Location.tenant_id == who.tenant_id)) is None:
+                raise services.NotFound("location not found")
+            if scope is not None and location_id not in scope:
+                raise services.Forbidden("managers may view only their own locations")
+        if register_id is not None:
+            reg = services.get_register(s, who.tenant_id, register_id)
+            if scope is not None and reg.location_id not in scope:
+                raise services.Forbidden("managers may view only their own locations")
+        data = invoice_log.invoice_log(
+            s, who.tenant_id, first, last, receipt=receipt, location_id=location_id,
+            register_id=register_id, payment_method=payment_method, status=status, scope=scope,
+            limit=limit, offset=offset, names=_names(s, who.tenant_id), export=fmt == "csv")
+        if fmt == "csv":
+            name = (f"arved-{first.isoformat()}-{last.isoformat()}.csv"
+                    if not (receipt or "").strip() else "arved-otsing.csv")
+            return Response(content=invoice_log.invoice_log_csv(data), media_type="text/csv; charset=utf-8",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+        return data
 
     @app.get("/api/v1/admin/day-closures/preview")
     def admin_day_close_preview(location_id: int, who: Who, s: Db, business_date: date | None = None):

@@ -45,6 +45,7 @@
    "kook"
   ],
   "test_pay_tap_ui.py": ["kassa"],
+  "test_cash_suggestions_ui.py": ["kassa", "finantsid"],
   "test_invoice_credit_ui.py": ["kassa", "finantsid"],
   "test_receipt_lookup_ui.py": ["kassa"],
   "test_refund_limit_ui.py": ["kassa", "oigused", "finantsid"],
@@ -139,6 +140,10 @@
   "test_office_places_ui.py": [
    "kontor",
    "oigused"
+  ],
+  "test_office_invoices_ui.py": [
+   "kontor",
+   "finantsid"
   ],
   "test_office_losses_ui.py": [
    "kontor",

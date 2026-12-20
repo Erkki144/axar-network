@@ -2186,12 +2186,14 @@ function renderPayment(c) {
   const label = el('label', 'section-label', 'Kliendilt saadud (€)'); label.htmlFor = 'tender-input';
   const input = el('input', 'tender-input'); input.id = 'tender-input'; input.inputMode = 'decimal'; input.value = centsToInput(p.tendered); input.disabled = locked;
   row.append(label, input);
-  const quick = el('div', 'quick-amounts');
-  for (const n of [10, 20, 50]) {
-    const b = el('button', null, `${n} €`); b.type = 'button'; b.disabled = locked;
-    b.addEventListener('click', () => { input.value = `${n},00`; update(); });
+  // Same suggestions as the bill dialog: never an amount below the total.
+  const quick = el('div', 'quick-amounts'); quick.id = 'payment-quick';
+  cashSuggestions(p.due).forEach((cents, i) => {
+    const b = el('button', null, i === 0 ? `Täpne ${formatEuro(cents)}` : formatEuro(cents));
+    b.type = 'button'; b.disabled = locked; b.dataset.cents = String(cents);
+    b.addEventListener('click', () => { input.value = centsToInput(cents); update(); });
     quick.append(b);
-  }
+  });
   const change = el('div', 'summary-line');
   const changeValue = el('strong'); changeValue.id = 'change-preview';
   change.append(el('span', null, 'Tagastusraha (eelvaade)'), changeValue);
@@ -2396,15 +2398,16 @@ function billDue(b) {
 
 const METHOD_ICON = { cash: '€', card: '▭', transfer: '⇄' };
 
-/** Cash notes a customer is likely to hand over for `due` (exact first). */
+/** Cash amounts a customer actually hands over for `due`: the exact total, the
+ * next rounded 5 € and the next euro notes. Never below the total (a button that
+ * can only answer "not enough cash" is a trap) and the next note above the total
+ * is always offered, however large the bill. */
 function cashSuggestions(due) {
   const out = [due];
-  for (const step of [500, 1000, 2000, 5000, 10000]) {
-    const v = Math.ceil(due / step) * step;
-    if (v > due && !out.includes(v)) out.push(v);
-    if (out.length >= 4) break;
-  }
-  return out;
+  const add = (v) => { if (v > due && !out.includes(v)) out.push(v); };
+  add(Math.ceil(due / 500) * 500);                        // rounded cash total
+  for (const note of [1000, 2000, 5000, 10000, 20000]) add(note);
+  return out.slice(0, 5);
 }
 
 function renderBill(c) {
