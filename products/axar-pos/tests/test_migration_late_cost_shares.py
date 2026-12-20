@@ -86,7 +86,7 @@ def test_a_database_already_at_0043_gets_the_table_and_the_refund_brings_the_sha
 
 @PG_ONLY
 def test_downgrade_to_0043_removes_only_late_cost_shares(database_urls, app):
-    url = admin_url = database_urls[1]
+    url = database_urls[1]
     _, before = _migrate(url, "head")
     _, after = _migrate(url, "0043", down=True)
     assert before - after == {"late_cost_shares"}

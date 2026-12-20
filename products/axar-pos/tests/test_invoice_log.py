@@ -230,3 +230,42 @@ def test_csv_rejects_partial_export_but_keeps_exact_limit_and_json(a, monkeypatc
     assert "content-disposition" not in over.headers
     page = manager.get(path, params={"date_from": DAY, "date_to": DAY, "limit": 1}).json()
     assert page["total"] == 2 and page["has_more"]
+
+
+def test_csv_avoids_unused_orm_details_and_preserves_json(a, app, monkeypatch):
+    from sqlalchemy import event
+    from axar_pos import invoice_log
+    from axar_pos.models import SaleLine, RefundLine, Refund, CustomerInvoice
+
+    m = a.as_role("manager")
+    a.open_drawer()
+    sale = a.sell([("KOHV", 2), ("SAI", 1)], 1000).json()
+    assert m.refund(sale["id"], [(1, 1)]).status_code == 201
+    assert a.sell([("KOHV", 1)], 500).status_code == 201
+    params = {"date_from": DAY, "date_to": DAY}
+    expected = log(m, **params)
+    assert all(row["lines"] for row in expected["sales"])
+    loaded = []
+
+    def record(obj, context):
+        loaded.append(type(obj).__name__)
+
+    models = (SaleLine, RefundLine, Refund, CustomerInvoice)
+    for model in models:
+        event.listen(model, "load", record)
+    try:
+        for cap in (2, 1):
+            monkeypatch.setattr(invoice_log, "EXPORT_MAX", cap)
+            loaded.clear()
+            response = m.get("/api/v1/admin/sales", params={**params, "format": "csv", "offset": 1, "limit": 1})
+            if cap == 2:
+                assert response.status_code == 200
+                assert response.content == invoice_log.invoice_log_csv(expected).encode()
+                assert loaded == ["Refund"]
+            else:
+                assert response.status_code == 413
+                assert loaded == []
+    finally:
+        for model in models:
+            event.remove(model, "load", record)
+    assert log(m, **params) == expected

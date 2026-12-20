@@ -1,7 +1,6 @@
 # NOTE: no `from __future__ import annotations` here — FastAPI must resolve the
 # locally defined dependency aliases (Who, Db) at route-definition time.
-from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Iterator, Literal
 
