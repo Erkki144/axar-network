@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 
 from ..models import MockTerminalRefund, MockTerminalTxn
 from .base import (
-    Capabilities, CapabilityNotSupported, Health, PaymentRequest, RefundRequest, SettlementLine, Status,
+    Capabilities, Health, PaymentRequest, RefundRequest, SettlementLine, Status,
     TerminalResult, TerminalTimeout, TerminalUnavailable,
 )
 

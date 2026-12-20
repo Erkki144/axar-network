@@ -34,7 +34,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -47,7 +47,6 @@ from .models import (
     Order,
     Payment,
     Sale,
-    SaleLine,
 )
 from .money import round_cash
 from .services import Conflict, DomainError, IdempotencyConflict, NotFound
@@ -682,9 +681,3 @@ def bank_transactions(s: Session, tenant_id: str, limit: int = 200) -> list[tupl
          .where(BankTransaction.tenant_id == tenant_id)
          .order_by(BankTransaction.id.desc()).limit(limit))
     return [(t, no) for t, no in s.execute(q)]
-
-
-def cash_in_payments(s: Session, tenant_id: str, drawer_id: int) -> int:
-    return s.scalar(select(func.coalesce(func.sum(Payment.amount_cents + Payment.rounding_cents), 0)).where(
-        Payment.tenant_id == tenant_id, Payment.drawer_session_id == drawer_id, Payment.method == "cash",
-        Payment.status == "captured")) or 0

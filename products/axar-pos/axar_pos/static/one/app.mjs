@@ -1069,7 +1069,7 @@ function renderMiniCart(lines, q) {
   const n = lines.reduce((s, x) => s + x.quantity, 0);
   bar.hidden = !n || !['express', 'tables'].includes(S.mode);
   $('mini-count').textContent = `${n} ${n === 1 ? 'toode' : 'toodet'}`;
-  $('mini-total').textContent = q ? formatEuro(q.cash_due_cents) : '…';
+  $('mini-total').textContent = q ? formatEuro(q.total_cents) : '…';
 }
 
 function renderTotals() {
@@ -1112,6 +1112,15 @@ function renderTotals() {
   const card = $('card-button');
   card.hidden = !tills || resuming;
   card.disabled = pay.disabled;
+  const miniCard = $('mini-card');
+  miniCard.hidden = card.hidden || partly || Boolean(S.bill?.state === 'unconfirmed');
+  miniCard.disabled = card.disabled || miniCard.hidden;
+  miniCard.setAttribute('aria-busy', pay.getAttribute('aria-busy'));
+  const miniPay = $('mini-pay');
+  miniPay.textContent = resuming ? 'Jätka' : partly ? 'Jääk' : pay.disabled ? 'Vaata' : 'Sularaha';
+  if (!resuming && !partly && !pay.disabled && q?.cash_rounding_cents) {
+    miniPay.append(el('small', 'mini-cash-due', formatEuro(q.cash_due_cents)));
+  }
   const split = $('split-button');
   // Express (S1): card / transfer go through the register's hidden express bill.
   split.hidden = !tills;
@@ -1219,7 +1228,7 @@ function renderProductGrid(root) {
   const toolbar = el('div', 'toolbar');
   const head = el('div'); head.append(el('div', 'section-label', 'Menüü'), el('div', 'section-caption', 'Vali toode ühe puudutusega'));
   const search = el('label', 'search-wrap');
-  const input = el('input'); input.id = 'product-search'; input.type = 'search'; input.placeholder = 'Otsi toodet... (/)';
+  const input = el('input'); input.id = 'product-search'; input.type = 'search'; input.placeholder = 'Nimi või SKU (/)'; input.enterKeyHint = 'go';
   input.setAttribute('aria-label', 'Otsi toodet'); input.autocomplete = 'off';
   search.append(el('span', null, '⌕'), input);
   const mark = el('button', `outline-button sold-out-toggle${S.markSoldOut ? ' active' : ''}`, S.markSoldOut ? 'Valmis' : 'Märgi otsas');
@@ -1245,6 +1254,7 @@ function renderProductGrid(root) {
     const [icon, tone] = ICONS[p.category] || ICONS.Muud;
     const b = el('button', 'product'); b.type = 'button';
     b.dataset.product = String(p.id); b.dataset.category = p.category; b.dataset.name = p.name.toLocaleLowerCase('et');
+    b.dataset.sku = (p.sku || '').toLocaleLowerCase('et');
     const media = el('div', `product-media ${tone}`, icon); media.setAttribute('aria-hidden', 'true');
     b.append(media, el('span', 'product-name', p.name), el('span', 'product-price'));
     b.addEventListener('click', () => addProduct(p.id));
@@ -1252,6 +1262,22 @@ function renderProductGrid(root) {
     paintProduct(p, b);
   }
   input.addEventListener('input', filterProducts);
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing || event.repeat) return;
+    event.preventDefault();
+    const q = input.value.trim().toLocaleLowerCase('et');
+    if (!q || S.markSoldOut || paymentLocked() || !$('modal').hidden || S.orderBusy ||
+        (S.mode === 'tables' && !S.order)) return;
+    // Never infer a sale from a partial match or an ambiguous name/code.
+    const matches = [...grid.querySelectorAll('.product:not([hidden])')].filter((b) =>
+      b.dataset.name === q || b.dataset.sku === q);
+    if (matches.length !== 1) { announce('Vali toode loendist või sisesta täpne nimi või SKU.'); return; }
+    const tile = matches[0];
+    const p = product(Number(tile.dataset.product));
+    if (!p || p.sold_out) { announce('Toode ei ole müügis.'); return; }
+    tile.click();
+    input.select();
+  });
   filterProducts();
 }
 
@@ -1279,7 +1305,7 @@ function filterProducts() {
   const q = input.value.toLocaleLowerCase('et').trim();
   let visible = 0;
   document.querySelectorAll('#product-grid .product').forEach((b) => {
-    const ok = (S.category === 'Kõik' || S.category === b.dataset.category) && b.dataset.name.includes(q);
+    const ok = (S.category === 'Kõik' || S.category === b.dataset.category) && (b.dataset.name.includes(q) || b.dataset.sku.includes(q));
     b.hidden = !ok; if (ok) visible++;
   });
   let empty = $('no-products');
@@ -1721,7 +1747,7 @@ async function applyLive() {
   if ((all || p.has('kitchen')) && S.mode === 'kitchen') await loadTickets();
   if ((all || p.has('kitchen')) && S.mode === 'pickup') await loadPickup();
   if (all || p.has('drawer')) await refreshDrawer();
-  if ((all || p.has('tables')) && S.bill && !$('modal').hidden && ['input', 'error'].includes(S.bill.state)) await loadBill();
+  if ((all || p.has('tables')) && S.bill && !$('modal').hidden && ['input', 'error'].includes(S.bill.state)) await loadBill({ background: true });
   if (all || p.has('catalog')) {
     try {
       await loadProducts();
@@ -2374,11 +2400,14 @@ async function openExpressBill(method = 'card', split = false) {
   } finally { S.orderBusy = false; }
 }
 
-async function loadBill() {
+async function loadBill({ background = false } = {}) {
   const b = S.bill; if (!b) return;
   try {
     const { data } = await api(`/api/v1/orders/${b.orderId}/bill`);
     if (S.bill !== b) return;
+    // Live events also arrive for unrelated orders. An unchanged bill must
+    // not replace the input under the cashier's cursor or close the keyboard.
+    if (background && b.state === 'input' && b.data && JSON.stringify(b.data) === JSON.stringify(data)) return;
     b.data = data;
     if (b.state === 'loading') b.state = 'input';
     if (b.state === 'input' && (b.amount == null || b.amount > data.remaining_cents)) b.amount = data.remaining_cents;
@@ -3468,6 +3497,10 @@ $('card-button').addEventListener('click', () => withKitchenFirst(() => (S.mode 
 $('pay-button').addEventListener('click', startPayment);
 $('lock-button').addEventListener('click', lockTill);
 $('lock-top').addEventListener('click', lockTill);
+$('mini-card').addEventListener('click', () => {
+  const card = $('card-button');
+  if (!card.hidden && !card.disabled && $('modal').hidden) card.click();
+});
 $('mini-pay').addEventListener('click', () => {
   if (!$('pay-button').disabled) startPayment();
   else $('checkout-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });

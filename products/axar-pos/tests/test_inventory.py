@@ -1,7 +1,6 @@
 """#14 vertical slice: goods receipt -> costing -> recipe -> sale -> COGS ->
 margin -> reconciliation. Runs on SQLite and PostgreSQL (AXAR_TEST_PG)."""
 
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest

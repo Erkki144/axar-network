@@ -23,7 +23,7 @@ from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, raiseload
 
 from .models import CustomerInvoice, Refund, RefundAllocation, Register, Sale, SaleLine
 
@@ -123,33 +123,27 @@ def invoice_log(s: Session, tenant_id: str, date_from: date, date_to: date, *,
     conds, sold_qty, ref_qty = _filters(tenant_id, receipt=receipt, date_from=date_from, date_to=date_to,
                                         location_id=location_id, register_id=register_id,
                                         payment_method=payment_method, status=status, scope=scope)
-    base = select(Sale.id).select_from(Sale).join(Register, Register.id == Sale.register_id)
-    total = s.scalar(select(func.count()).select_from(Sale)
-                     .join(Register, Register.id == Sale.register_id).where(*conds)) or 0
-    sums = s.execute(select(func.coalesce(func.sum(Sale.net_cents), 0),
-                            func.coalesce(func.sum(Sale.vat_cents), 0),
-                            func.coalesce(func.sum(Sale.total_cents), 0))
-                     .select_from(Sale).join(Register, Register.id == Sale.register_id)
-                     .where(*conds)).one()
-    refund_sums = s.execute(select(func.coalesce(func.sum(Refund.total_cents), 0), func.count(Refund.id))
-                            .where(Refund.tenant_id == tenant_id,
-                                   Refund.original_sale_id.in_(base.where(*conds)))).one()
-
+    # CSV only consumes sales and the overflow flag. Keep the same filtered
+    # query and ordering, without materialising receipt lines or JSON totals.
+    query = (select(Sale, sold_qty.label("sold_qty"), ref_qty.label("ref_qty"))
+             .join(Register, Register.id == Sale.register_id).where(*conds)
+             .order_by(Sale.created_at.desc(), Sale.receipt_no.desc()))
     if export:
         limit, offset = EXPORT_MAX, 0
-    rows = s.execute(select(Sale, sold_qty.label("sold_qty"), ref_qty.label("ref_qty"))
-                     .join(Register, Register.id == Sale.register_id).where(*conds)
-                     .order_by(Sale.created_at.desc(), Sale.receipt_no.desc())
-                     .offset(offset).limit(limit + 1)).all()
+        query = query.options(raiseload(Sale.lines))
+    rows = s.execute(query.offset(offset).limit(limit + 1)).all()
     has_more = len(rows) > limit
+    if export and has_more:
+        return {"has_more": True, "sales": []}
     rows = rows[:limit]
     sale_ids = [sale.id for sale, _, _ in rows]
 
     refunds_by_sale: dict[str, list[dict]] = {}
     invoices_by_sale: dict[str, list[dict]] = {}
     if sale_ids:
-        for r in s.scalars(select(Refund).where(Refund.tenant_id == tenant_id,
-                                                Refund.original_sale_id.in_(sale_ids))
+        for r in s.scalars(select(Refund).options(raiseload(Refund.lines), raiseload(Refund.original_sale))
+                           .where(Refund.tenant_id == tenant_id,
+                                  Refund.original_sale_id.in_(sale_ids))
                            .order_by(Refund.refund_no)):
             refunds_by_sale.setdefault(r.original_sale_id, []).append(_refund_out(r, names))
         for inv in s.scalars(select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id,
@@ -180,19 +174,31 @@ def invoice_log(s: Session, tenant_id: str, date_from: date, date_to: date, *,
             "cash_rounding_cents": sale.cash_rounding_cents, "cash_due_cents": sale.cash_due_cents,
             "status": st, "refunded_cents": sum(r["total_cents"] for r in refunds),
             "refunds": refunds, "customer_invoices": invoices_by_sale.get(sale.id, []),
-            "lines": [
+            "lines": [] if export else [
                 {"line_no": ln.line_no, "sku": ln.sku, "name": ln.name, "quantity": ln.quantity,
                  "unit_price_cents": ln.unit_price_cents, "gross_cents": ln.gross_cents,
                  "vat_rate_bp": ln.vat_rate_bp, "vat_cents": ln.vat_cents, "net_cents": ln.net_cents}
                 for ln in sale.lines
             ],
         })
+    if export:
+        return {"has_more": False, "sales": sales}
+
+    base = select(Sale.id).select_from(Sale).join(Register, Register.id == Sale.register_id)
+    total, net, vat, gross = s.execute(
+        select(func.count(), func.coalesce(func.sum(Sale.net_cents), 0),
+               func.coalesce(func.sum(Sale.vat_cents), 0), func.coalesce(func.sum(Sale.total_cents), 0))
+        .select_from(Sale).join(Register, Register.id == Sale.register_id).where(*conds)
+    ).one()
+    refund_sums = s.execute(select(func.coalesce(func.sum(Refund.total_cents), 0), func.count(Refund.id))
+                            .where(Refund.tenant_id == tenant_id,
+                                   Refund.original_sale_id.in_(base.where(*conds)))).one()
     return {
         "date_from": None if (receipt or "").strip() else date_from.isoformat(),
         "date_to": None if (receipt or "").strip() else date_to.isoformat(),
         "receipt": (receipt or "").strip() or None,
         "total": total, "offset": offset, "limit": limit, "has_more": has_more,
-        "totals": {"count": total, "net_cents": sums[0], "vat_cents": sums[1], "total_cents": sums[2],
+        "totals": {"count": total, "net_cents": net, "vat_cents": vat, "total_cents": gross,
                    "refunded_cents": refund_sums[0], "refund_count": refund_sums[1]},
         "sales": sales,
     }

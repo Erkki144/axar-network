@@ -62,7 +62,6 @@ def test_a_small_bill_keeps_the_familiar_notes_and_always_offers_the_exact_amoun
     wait_quote(tablet)
     tablet.click("#pay-button")
 
-    due = 250
     assert quick_cents(tablet) == [250, 500, 1000, 2000, 5000]
     assert quick_labels(tablet) == ["Täpne 2,50 €", "5,00 €", "10,00 €", "20,00 €", "50,00 €"]
 
