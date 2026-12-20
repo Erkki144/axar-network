@@ -2660,19 +2660,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "payload": json.loads(r.payload), "received_at": r.received_at.isoformat(),
                 "resolved_by": r.resolved_by, "resolution_note": r.resolution_note}
 
+    def review_scope(who: auth.Principal) -> frozenset[int | None] | None:
+        scope = who.visible_locations()
+        auth.require_admin(who, None if scope is None else next(iter(scope), -1))
+        return scope
+
     @app.get("/api/v1/sync/quarantine")
     def sync_quarantine(who: Reporter, s: Db):
-        return [inbox_out(r) for r in sync.quarantine(s, who.tenant_id)]
+        return [inbox_out(r) for r in sync.quarantine(s, who.tenant_id, location_ids=review_scope(who))]
 
     @app.post("/api/v1/sync/quarantine/{row_id}/retry")
     def sync_retry(row_id: int, who: Reporter, s: Db):
         return inbox_out(sync.retry(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
-                                    settings=settings, now=settings.clock()))
+                                    settings=settings, now=settings.clock(), location_ids=review_scope(who)))
 
     @app.post("/api/v1/sync/quarantine/{row_id}/dismiss")
     def sync_dismiss(row_id: int, body: DismissIn, who: Reporter, s: Db):
         return inbox_out(sync.dismiss(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
-                                      note=body.note, now=settings.clock()))
+                                      note=body.note, now=settings.clock(), location_ids=review_scope(who)))
 
     _PIN_REASON = {"no_match": "PIN ei sobinud", "not_granted": "tal pole selles kassas õigust",
                    "staff_locked": "töötaja on ajutiselt lukus"}

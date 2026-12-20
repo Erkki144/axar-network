@@ -7,7 +7,7 @@ import hashlib
 import json
 
 from sqlalchemy import select
-from test_auth import open_drawer, settings, shop, world  # noqa: F401 - fixtures
+from test_auth import MGR_PW, open_drawer, settings, shop, world  # noqa: F401 - fixtures
 
 from axar_pos import journal
 from axar_pos.models import DeviceInbox, Refund, Sale
@@ -74,6 +74,7 @@ def test_real_pin_device_cannot_sync_sale_to_another_register_or_retry_it(shop):
     assert _push(till, d1, good)["results"][0]["status"] == "duplicate"
     sales, refunds = _documents(w)
     assert len(sales) == 1 and sales[0].register_id == shop["reg"] and sales[0].total_cents == 250
+    assert sales[0].device_id == d1 and sales[0].session_id is None
     assert refunds == []
     q = adm.get("/api/v1/sync/quarantine").json()
     assert len(q) == 1
@@ -109,6 +110,7 @@ def test_refund_cannot_reference_another_device_sale_even_on_the_same_register(s
     assert _push(original_manager, d1, real)["results"][0]["status"] == "duplicate"
     sales, refunds = _documents(w)
     assert len(sales) == len(refunds) == 1 and refunds[0].total_cents == 250
+    assert refunds[0].device_id == d1 and refunds[0].session_id is None
 
 
 def test_altered_payload_cannot_be_acknowledged_as_an_identical_duplicate(shop):
@@ -150,3 +152,59 @@ def test_quarantine_retry_cannot_post_from_a_revoked_device(shop):
     assert retry.status_code == 409 and "device_binding" in retry.text
     assert _documents(w) == ([], [])
     assert till.post("/api/v1/sync/push", {"device_id": d1, "entries": [entry]}).status_code in (401, 403)
+
+
+def test_quarantine_review_scope_uses_enrolled_device_not_claimed_register(shop):
+    w, till, adm = shop["w"], shop["till"], shop["adm"]
+    d1 = _device_id(till)
+    loc2 = w.ids[("t-a", "L2")]
+    cashier2 = w.staff(adm, "L2 cashier", [("cashier", loc2)], "5829")
+    till2 = w.till(w.device(adm, loc="L2"), cashier2, "5829")
+    d2 = _device_id(till2)
+    secret = adm.put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                     {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    manager1 = w.admin(login="mart", password=MGR_PW, secret=secret)
+
+    # Both drawers are closed; ordinary sales wait for review. The second L2
+    # entry claims L1 but must not become visible to L1's manager.
+    one = _wire(d1, w.clock, _sale_payload(shop, "L1R1"))
+    one2 = _wire(d1, w.clock, _sale_payload(shop, "L1R1"), seq=2, prev=one["entry"]["hash"])
+    two_payload = {**_sale_payload(shop, "L2R1"), "cashier_id": cashier2}
+    two = _wire(d2, w.clock, two_payload)
+    forged = _wire(d2, w.clock, {**two_payload, "register_code": "L1R1"},
+                   seq=2, prev=two["entry"]["hash"])
+    assert [r["status"] for r in _push(till, d1, one, one2)["results"]] == ["quarantined"] * 2
+    assert [r["status"] for r in _push(till2, d2, two, forged)["results"]] == ["quarantined"] * 2
+    all_response = adm.get("/api/v1/sync/quarantine")
+    assert all_response.status_code == 200
+    all_rows = {(r["device_id"], r["seq"]): r for r in all_response.json()}
+    assert set(all_rows) == {(d1, 1), (d1, 2), (d2, 1), (d2, 2)}
+    local_response = manager1.get("/api/v1/sync/quarantine")
+    assert local_response.status_code == 200
+    assert {r["id"] for r in local_response.json()} == {all_rows[(d1, 1)]["id"], all_rows[(d1, 2)]["id"]}
+
+    # Now both drawers can accept legitimate retries; scope, not closed cash
+    # drawers, must prevent any cross-location operation.
+    open_drawer(till, shop["reg"])
+    open_drawer(till2, w.ids[("t-a", "L2", "R1")])
+    for seq in (1, 2):
+        foreign = all_rows[(d2, seq)]["id"]
+        assert manager1.post(f"/api/v1/sync/quarantine/{foreign}/retry").status_code == 404
+        assert manager1.post(f"/api/v1/sync/quarantine/{foreign}/dismiss",
+                             {"note": "cannot dismiss outside scope"}).status_code == 404
+    assert _documents(w) == ([], [])
+
+    local1, local2 = (all_rows[(d1, seq)]["id"] for seq in (1, 2))
+    resolved = manager1.post(f"/api/v1/sync/quarantine/{local1}/retry")
+    assert resolved.status_code == 200 and resolved.json()["status"] == "resolved"
+    dismissed = manager1.post(f"/api/v1/sync/quarantine/{local2}/dismiss", {"note": "reviewed manually"})
+    assert dismissed.status_code == 200 and dismissed.json()["status"] == "dismissed"
+    assert manager1.get("/api/v1/sync/quarantine").json() == []
+    foreign1 = all_rows[(d2, 1)]["id"]
+    assert adm.post(f"/api/v1/sync/quarantine/{foreign1}/retry").status_code == 200
+    sales, refunds = _documents(w)
+    assert {(x.device_id, x.register_id) for x in sales} == {
+        (d1, shop["reg"]), (d2, w.ids[("t-a", "L2", "R1")])}
+    assert refunds == []
+    [remaining] = adm.get("/api/v1/sync/quarantine").json()
+    assert remaining["id"] == all_rows[(d2, 2)]["id"] and remaining["status"] == "quarantined"

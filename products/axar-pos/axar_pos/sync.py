@@ -136,7 +136,8 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
             s, tenant_id=tenant_id, register_id=reg.id, cashier_id=str(payload.get("cashier_id") or "edge")[:64],
             idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=int(payload["tendered_cents"]),
             settings=settings, now=now, before_commit=lambda sess, sale: on_success(sess, sale.id),
-            hash_extra={"edge_device": device_id})
+            hash_extra={"edge_device": device_id},
+            actor_device_id=device_id if not settings.demo_identity else None)
     except services.DomainError as e:
         s.rollback()
         raise _Quarantine(f"{e.code}: {e}") from None
@@ -183,7 +184,8 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
             s, tenant_id=tenant_id, register_id=reg.id, cashier_id=str(payload.get("cashier_id") or "edge")[:64],
             role=payload["role"], sale_id=orig.sale_id, idempotency_key=f"edge:{w['id']}", lines=lines,
             reason=str(payload.get("reason") or "offline refund")[:200], settings=settings, now=now,
-            approved_by=str(payload.get("approved_by") or "")[:64] or None, before_commit=check_then_record)
+            approved_by=str(payload.get("approved_by") or "")[:64] or None, before_commit=check_then_record,
+            actor_device_id=device_id if not settings.demo_identity else None)
     except services.DomainError as e:
         s.rollback()
         raise _Quarantine(f"{e.code}: {e}") from None
@@ -272,14 +274,28 @@ def _ingest_one(s: Session, tenant_id: str, device_id: str, it: Item, settings, 
 # --------------------------------------------------------------- quarantine
 
 
-def quarantine(s: Session, tenant_id: str) -> list[DeviceInbox]:
-    return list(s.scalars(select(DeviceInbox).where(DeviceInbox.tenant_id == tenant_id,
-                                                    DeviceInbox.status == "quarantined")
+def _review_scope(query, tenant_id: str, location_ids: frozenset[int | None] | None):
+    """Location-limited office managers review only their own enrolled devices.
+    Never derive scope from an untrusted payload. Unknown/legacy devices are
+    visible only to a tenant-wide manager or owner. Revoked devices retain their
+    location so outstanding entries remain visible for investigation."""
+    if location_ids is None:
+        return query
+    return query.where(DeviceInbox.device_id.in_(select(Device.id).where(
+        Device.tenant_id == tenant_id, Device.location_id.in_(location_ids))))
+
+
+def quarantine(s: Session, tenant_id: str, *,
+               location_ids: frozenset[int | None] | None = None) -> list[DeviceInbox]:
+    q = select(DeviceInbox).where(DeviceInbox.tenant_id == tenant_id, DeviceInbox.status == "quarantined")
+    return list(s.scalars(_review_scope(q, tenant_id, location_ids)
                           .order_by(DeviceInbox.device_id, DeviceInbox.seq)))
 
 
-def _locked_row(s: Session, tenant_id: str, row_id: int) -> DeviceInbox:
-    row = s.scalar(select(DeviceInbox).where(DeviceInbox.id == row_id, DeviceInbox.tenant_id == tenant_id)
+def _locked_row(s: Session, tenant_id: str, row_id: int,
+                location_ids: frozenset[int | None] | None) -> DeviceInbox:
+    q = select(DeviceInbox).where(DeviceInbox.id == row_id, DeviceInbox.tenant_id == tenant_id)
+    row = s.scalar(_review_scope(q, tenant_id, location_ids)
                    .with_for_update().execution_options(populate_existing=True))
     if row is None:
         raise services.NotFound("quarantine entry not found")
@@ -288,10 +304,11 @@ def _locked_row(s: Session, tenant_id: str, row_id: int) -> DeviceInbox:
     return row
 
 
-def retry(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now: datetime) -> DeviceInbox:
+def retry(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now: datetime,
+          location_ids: frozenset[int | None] | None = None) -> DeviceInbox:
     """Apply a quarantined entry again (after fixing the cause, e.g. opening
     the drawer or adding the product). Same idempotency key: never sells twice."""
-    row = _locked_row(s, tenant_id, row_id)
+    row = _locked_row(s, tenant_id, row_id, location_ids)
     w = {"id": row.entry_id, "type": row.entry_type}
 
     def done(sess: Session, sale_id: str) -> None:
@@ -308,10 +325,11 @@ def retry(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now:
     return s.get(DeviceInbox, row_id)
 
 
-def dismiss(s: Session, *, tenant_id: str, row_id: int, actor: str, note: str, now: datetime) -> DeviceInbox:
+def dismiss(s: Session, *, tenant_id: str, row_id: int, actor: str, note: str, now: datetime,
+            location_ids: frozenset[int | None] | None = None) -> DeviceInbox:
     if len(note.strip()) < 5:
         raise services.DomainError("a reason (at least 5 characters) is required")
-    row = _locked_row(s, tenant_id, row_id)
+    row = _locked_row(s, tenant_id, row_id, location_ids)
     row.status, row.resolved_by, row.resolved_at, row.resolution_note = "dismissed", actor, now, note.strip()[:300]
     auth.audit(s, now, "sync.quarantine_dismissed", "ok", tenant_id=tenant_id, staff_id=actor,
                detail=json.dumps({"device": row.device_id, "seq": row.seq, "note": note[:200]}))
