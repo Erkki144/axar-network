@@ -7,7 +7,10 @@
 <p>Erkki kinnitab väljalaske. AION juhib teostust ja integratsiooni. PRIME jälgib edenemist. Rollid kirjeldavad tööjaotust. Kaart on hetkeseis, värske seis avaneb GitHubis.</p>
 <article style="--c:#c9b5ff"><b>Ühine alus · ARCHITECT ja GUARD</b><br>Ettevõte → asukoht → müügipunkt → kassa. Kontrolli, et ühe ettevõtte töötaja ei näeks teise ettevõtte andmeid. <a href="https://github.com/Erkki144/axar-network/issues/27">#27</a></article>
 <nav><select id="roles" aria-label="Vastutusroll"><option value="">Kõik rollid</option></select> <button id="all">Ava kõik</button> <button id="reset">Algvaade</button></nav>
-<main></main>
+<article style="--c:#65dfce"><h2>PROOVIPÄEVA KONTROLL</h2>
+<p>Vali iga kontrolli tulemus. Muudatused kehtivad kuni lehe uuesti laadimiseni. Need ei muuda GitHubi.</p>
+<label>Ühine alus <select id="foundation"><option>Kontrollimata</option><option>Läbitud</option><option>Viga</option></select></label>
+<p id="progress" aria-live="polite"></p><div id="next"></div></article><main></main>
 <footer><b>Vastuvõtt · TEST ja FINANCE</b><p>Proovipäev ühe tootega. Võta vastu 10 kg, valmista 8 portsjonit kuluga 250 g tükk. Müü 6 portsjonit hinnaga 5 € ja tagasta ühe eest raha ilma kaupa lattu võtmata. Korda sünkroonimist.</p>
 <b>Oodatav tulemus</b> · 8 kg toorainet, 2 valmisportsjonit, 25 € netolaekumist. Tagastatud portsjoni kulu kajastub ühe korra. Kordus ei muuda saldosid.
 <p>RELEASE kontrollib seadmeid, taastamist ja ühe müügikoha pilooti. Iga etapp vajab testitõendit.</p>
@@ -19,6 +22,46 @@ const checks=['Mustand ei muuda laoseisu. Kinnita tarne kaks korda ja kontrolli,
 const root=document.querySelector('main'),filter=document.querySelector('select');
 const title=i=>rows[i][1].split(' · ')[0];
 for(const r of new Set(rows.map(x=>x[2].split(' ')[0])))filter.add(new Option(r,r));
+const states=rows.map(()=>0);
+const foundation=document.querySelector('#foundation');
+function assess(graph,marks,base){
+ const seen=new Set(),memo=[];
+ function visit(i){
+  if(!Number.isInteger(i)||!Array.isArray(graph[i])||seen.has(i))throw Error('Puuduv või ringikujuline sõltuvus');
+  if(memo[i])return memo[i];
+  seen.add(i);
+  const pending=graph[i].filter(j=>visit(j).status!=='Läbitud');
+  seen.delete(i);
+  const status=marks[i]===2?'Viga':base!==1||pending.length?'Ootel':marks[i]===1?'Läbitud':'Kontrolli';
+  return memo[i]={pending,status};
+ }
+ return graph.map((_,i)=>visit(i));
+}
+function refresh(){
+ const base=foundation.selectedIndex;
+ const result=assess(needs,states,base);
+ const next=document.querySelector('#next');
+ next.replaceChildren();
+ let count=0;
+ result.forEach(({pending,status},i)=>{
+  const label=document.getElementById('status'+i);
+  if(label){
+   label.textContent=status+(base!==1?' · ühine alus':pending.length?' · vajab '+pending.map(title).join(', '):'');
+   label.style.color=status==='Viga'?'#ff998e':status==='Läbitud'?'#65dfce':status==='Ootel'?'#e7c288':'#8edcff';
+  }
+  if(status==='Läbitud')count++;
+  if(base===1&&!pending.length&&status!=='Läbitud'){
+   const button=document.createElement('button');
+   button.textContent=(status==='Viga'?'Paranda · ':'Kontrolli · ')+title(i);
+   button.dataset.go=i;next.append(button);
+  }
+ });
+ document.querySelector('#progress').textContent=count+' / '+rows.length+' läbitud · '+result.filter(x=>x.status==='Viga').length+' viga. '+(base!==1?'Alusta ühisest alusest.':count===rows.length?'Jätka päeva lõppsaldode võrdlusega.':'Järgmised tegevused kõigis harudes');
+}
+function invalidate(i){
+ needs.forEach((list,j)=>{if(list.includes(i)){if(states[j]===1)states[j]=0;invalidate(j)}});
+}
+foundation.onchange=()=>{if(foundation.selectedIndex!==1)states.forEach((s,i)=>{if(s===1)states[i]=0});draw()};
 function draw(){
 root.replaceChildren();
 for(let k=0;k<3;k++){
@@ -28,13 +71,26 @@ for(let k=0;k<3;k++){
  rows.forEach(([group,name,role],i)=>{
  if(Math.floor(i/4)!==k||!role.startsWith(filter.value))return;
  const [owner,...ids]=role.split(/\s+/);
- box.innerHTML+='<details id="n'+i+'"><summary>'+title(i)+'<small>'+owner+'</small></summary><p>'+name.split(' · ').slice(1).join(' · ')+'</p><b>Eeldused</b><br>'+ (needs[i].map(j=>'<button data-go="'+j+'">'+title(j)+'</button>').join('')||'Ühine alus')+'<p><b>Kontroll</b><br>'+checks[i]+'</p>'+ids.map(id=>'<a href="https://github.com/Erkki144/axar-network/issues/'+id.slice(1)+'">'+id+'</a>').join('')+'</details>';
+ box.innerHTML+='<details id="n'+i+'"><summary>'+title(i)+'<small>'+owner+'</small><small id="status'+i+'"></small></summary><select aria-label="Kontrolli tulemus" data-row="'+i+'"><option>Kontrollimata</option><option>Läbitud</option><option>Viga</option></select><p>'+name.split(' · ').slice(1).join(' · ')+'</p><b>Eeldused</b><br>'+ (needs[i].map(j=>'<button data-go="'+j+'">'+title(j)+'</button>').join('')||'Ühine alus')+'<p><b>Kontroll</b><br>'+checks[i]+'</p>'+ids.map(id=>'<a href="https://github.com/Erkki144/axar-network/issues/'+id.slice(1)+'">'+id+'</a>').join('')+'</details>';
  });
  if(box.querySelector('details'))root.append(box);
-}}
+} 
+const result=assess(needs,states,foundation.selectedIndex);
+root.querySelectorAll('[data-row]').forEach(el=>{
+ const i=Number(el.dataset.row);el.selectedIndex=states[i];
+ el.options[1].disabled=foundation.selectedIndex!==1||result[i].pending.length>0;
+ el.onchange=()=>{
+ const open=Array.from(root.querySelectorAll('details[open]'),d=>d.id);
+ states[i]=el.selectedIndex;if(states[i]!==1)invalidate(i);draw();
+ open.forEach(id=>document.getElementById(id).open=true);
+ document.querySelector('[data-row="'+i+'"]').focus({preventScroll:true});
+ };
+});
+refresh();
+}
 filter.onchange=draw;
 document.querySelector('#reset').onclick=()=>{filter.value='';draw()};
 document.querySelector('#all').onclick=()=>root.querySelectorAll('details').forEach(d=>d.open=true);
-root.onclick=e=>{if(e.target.dataset.go===undefined)return;const id='n'+e.target.dataset.go;filter.value='';draw();const d=document.getElementById(id);d.open=true;d.querySelector('summary').focus();d.scrollIntoView({block:'center'})};
+document.onclick=e=>{if(e.target.dataset.go===undefined)return;const id='n'+e.target.dataset.go;filter.value='';draw();const d=document.getElementById(id);d.open=true;d.querySelector('summary').focus();d.scrollIntoView({block:'center'})};
 draw();
 </script></html>
