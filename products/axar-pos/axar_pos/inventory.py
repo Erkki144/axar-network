@@ -39,8 +39,8 @@ from sqlalchemy.orm import Session
 from .models import (
     QTY_SCALE,
     Item,
-    ItemGroup,
     ItemPack,
+    LateCostShare,
     Location,
     PriceVariance,
     Product,
@@ -99,11 +99,9 @@ def create_item(s: Session, tenant_id: str, *, sku: str, name: str, kind: str, u
     if kind not in ITEM_KINDS or uom not in UOMS:
         raise InvalidInventory("unknown item kind or unit")
     if group_id is not None:               # G1: a new item goes straight into the chosen (active) group
-        g = s.scalar(select(ItemGroup).where(ItemGroup.tenant_id == tenant_id, ItemGroup.id == group_id))
-        if g is None:
-            raise NotFound("item group not found")
-        if not g.active:
-            raise InvalidInventory("the group is archived")
+        from .item_groups import active_group_for_items      # (item_groups imports this module)
+
+        active_group_for_items(s, tenant_id, group_id)       # under the shared tree lock (PRIME 19.12)
     it = Item(tenant_id=tenant_id, sku=sku, name=name, kind=kind, uom=uom, group_id=group_id)
     s.add(it)
     try:
@@ -670,13 +668,19 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
         s.rollback()
         raise Conflict("stock moved while the invoice was posted; retry")
     seq = 0
-    for kind, origin, item_id, wh_id, cents, reason in postings:
+    for kind, origin, item_id, wh_id, cents, reason, *per_sale in postings:
         if kind == "stock":
             _move(s, bals[(item_id, wh_id)], kind="invoice_adjustment", qty=0, value=cents,
                   ref_type="supplier_document", ref_id=inv.id, ref_line=seq, bdate=bdate, now=now)
         elif kind == "cogs":
             _move(s, bals[(item_id, wh_id)], kind="cogs_adjustment", qty=0, value=0, cogs=cents,
                   ref_type="supplier_document", ref_id=inv.id, ref_line=seq, bdate=bdate, now=now)
+            # #198 (PRIME 19.12): remember which sale line carries which part, so a later refund back
+            # into stock brings that part back with the goods (restock_for_refund).
+            for sale_id, ref_line, ours, others, part in (per_sale[0] if per_sale else []):
+                s.add(LateCostShare(tenant_id=tenant_id, document_id=inv.id, refund_id="", sale_id=sale_id,
+                                    sale_ref_line=ref_line, item_id=item_id, warehouse_id=wh_id, qty_micro=ours,
+                                    others_micro=others, amount_cents=part, created_at=now))
         else:
             s.add(PriceVariance(tenant_id=tenant_id, document_id=inv.id, seq=seq, item_id=origin, at_item_id=item_id,
                                 warehouse_id=wh_id, amount_cents=cents, reason=reason, business_date=bdate,
@@ -827,7 +831,11 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
         if cents == 0:
             continue
         if key[0] == "cogs":
-            out.append(("cogs", origin, item_id, wh_id, cents, ""))
+            # the sale lines that still hold units of ours, each with its exact part (sums to ``cents``)
+            lines = sorted((k, r[0] - r[2], r[1] - r[3]) for k, r in sold.items() if r[0] - r[2] > 0)
+            parts = _split(cents, [ours for _, ours, _ in lines])
+            out.append(("cogs", origin, item_id, wh_id, cents, "",
+                        [(k[0], k[1], ours, others, part) for (k, ours, others), part in zip(lines, parts)]))
         elif key[0] == "transfer":
             legs = list(s.scalars(select(StockMovement).where(
                 StockMovement.tenant_id == tenant_id, StockMovement.kind == "transfer_in",
@@ -1699,10 +1707,56 @@ def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datet
         bal = _lock_balances(s, tenant_id, [(out.item_id, out.warehouse_id)])[(out.item_id, out.warehouse_id)]
         _move(s, bal, kind="refund_restock", qty=qty, value=cost, cogs=-cost, ref_type="refund", ref_id=refund_id,
               ref_line=rl.line_no, bdate=refund.business_date, now=now)
+        late = _late_cost_back(s, tenant_id, refund_id=refund_id, sale_id=sl.sale_id, ref_line=out.ref_line,
+                               qty=qty, item_id=out.item_id, wh_id=out.warehouse_id, now=now)
+        if late:
+            _move(s, bal, kind="refund_late_cost", qty=0, value=late, cogs=-late, ref_type="refund",
+                  ref_id=refund_id, ref_line=rl.line_no, bdate=refund.business_date, now=now)
         touched.setdefault(out.warehouse_id, []).append(out.item_id)
-        total += cost
+        total += cost + late
     for wh_id, items in touched.items():
         _stock_changed(s, tenant_id, wh_id, items, "refund", refund_id, now)
+    return total
+
+
+def _late_cost_back(s: Session, tenant_id: str, *, refund_id: str, sale_id: str, ref_line: int, qty: int,
+                    item_id: int, wh_id: int, now: datetime) -> int:
+    """#198 (PRIME 19.12): a late invoice booked part of its difference as COGS on this sale line
+    (``LateCostShare``). ``qty`` units of the line come back into stock: bring their part back.
+
+    Per invoice, the units back are counted against the other units the line took first, so from a
+    mixed sale only what is certainly the invoiced goods comes back (the same rule as the invoice
+    trace); the rest stays where the invoice put it. Rounding is cumulative (#195): after n of the N
+    units the total back is round(share * n / N), so the last unit closes the share to the cent, also
+    for a negative difference. Appends one row per invoice; returns the cents back."""
+    acc: dict[str, list[int]] = {}       # invoice -> [ours sold, others taken, amount, ours back, others back, back]
+    for r in s.scalars(select(LateCostShare).where(LateCostShare.tenant_id == tenant_id,
+                                                   LateCostShare.sale_id == sale_id,
+                                                   LateCostShare.sale_ref_line == ref_line)
+                       .order_by(LateCostShare.id)):
+        x = acc.setdefault(r.document_id, [0, 0, 0, 0, 0, 0])
+        if r.refund_id:
+            x[3] -= r.qty_micro
+            x[4] -= r.others_micro
+            x[5] -= r.amount_cents
+        else:
+            x[0] += r.qty_micro
+            x[1] += r.others_micro
+            x[2] += r.amount_cents
+    total = 0
+    for document_id in sorted(acc):
+        ours, others, amount, ours_back, others_back, back = acc[document_id]
+        back_others = min(qty, max(others - others_back, 0))
+        back_ours = min(qty - back_others, ours - ours_back)
+        if ours <= 0 or (back_ours <= 0 and back_others <= 0):
+            continue
+        # cumulative rounding (#195): after n of N units the total back is round(amount * n / N)
+        n = ours_back + back_ours
+        part = (amount if n == ours else muldiv(amount, n, ours)) - back
+        s.add(LateCostShare(tenant_id=tenant_id, document_id=document_id, refund_id=refund_id, sale_id=sale_id,
+                            sale_ref_line=ref_line, item_id=item_id, warehouse_id=wh_id, qty_micro=-back_ours,
+                            others_micro=-back_others, amount_cents=-part, created_at=now))
+        total += part
     return total
 
 

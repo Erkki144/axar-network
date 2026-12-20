@@ -120,7 +120,7 @@ TABLE_COVERAGE: dict[str, str] = {
     "supplier_document_lines": "R10.stock_ledger", "supplier_returns": "R10.stock_ledger",
     # #60 S1: document value = its own movements (inventory.reconcile)
     "stock_write_offs": "R10.stock_ledger", "stock_counts": "R10.stock_ledger", "stock_count_lines": "R10.stock_ledger",
-    "price_variances": "R10.stock_ledger",
+    "price_variances": "R10.stock_ledger", "late_cost_shares": "R10.stock_ledger",
     # orders and kitchen
     "orders": "R11.orders_kitchen", "order_lines": "R11.orders_kitchen",
     "kitchen_tickets": "R11.orders_kitchen", "kitchen_ticket_lines": "R11.orders_kitchen",

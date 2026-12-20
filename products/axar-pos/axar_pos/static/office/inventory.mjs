@@ -9,6 +9,7 @@ const KIND_ET = {
   receipt: 'Vastuvõtt', supplier_return: 'Tagastus tarnijale', sale_consumption: 'Müük',
   production_consumption: 'Tootmisse', production_output: 'Toodang',
   invoice_adjustment: 'Arve hinnavahe (laos)', cogs_adjustment: 'Arve hinnavahe (kulu)',
+  refund_late_cost: 'Tagastus: arve hinnavahe tagasi lattu',
   refund_restock: 'Tagastus lattu (müügikõlblik)',   // #48
   transfer_out: 'Liikumine välja', transfer_in: 'Liikumine sisse',   // #14
   write_off: 'Mahakandmine', count_gain: 'Inventuuri ülejääk', count_loss: 'Inventuuri puudujääk',   // #60 S1

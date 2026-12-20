@@ -1312,6 +1312,35 @@ class PriceVariance(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "document_id", "seq", name="uq_price_variance_seq"),)
 
 
+class LateCostShare(Base):
+    """#198 (PRIME 19.12): the part of a late invoice's difference that went to COGS, per sale line.
+
+    ``_post_invoice`` books the difference of units already sold as COGS. When such a sale line is later
+    refunded back into stock (#48 "restock"), the units come back at the cost they left with - and their
+    share of the late difference must come back with them, not stay in COGS. Rows with ``refund_id`` = ""
+    are written by the invoice (units of the invoiced inflow the sale line still held, and how many other
+    units it took, so a mixed sale only gives back what is certainly ours); rows with a ``refund_id`` are
+    what each refund brought back (negative qty/amount). Append-only: corrections are new rows."""
+
+    __tablename__ = "late_cost_shares"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), index=True)   # the invoice
+    refund_id: Mapped[str] = mapped_column(String(36), default="")         # "" = written by the invoice
+    sale_id: Mapped[str] = mapped_column(String(36), index=True)
+    sale_ref_line: Mapped[int] = mapped_column(Integer)                    # the sale_consumption ref_line
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    qty_micro: Mapped[int] = mapped_column(BigInteger)                     # ours sold (+) / refunded (-)
+    others_micro: Mapped[int] = mapped_column(BigInteger, default=0)       # other units the line took
+    amount_cents: Mapped[int] = mapped_column(BigInteger)                  # COGS share (+/-) / back (opposite)
+    created_at: Mapped[datetime]
+
+    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "refund_id", "sale_id", "sale_ref_line",
+                                       name="uq_late_cost_share"),)
+
+
 class SaleConsumptionPlan(Base):
     """#69 part 2 (V03): what ONE sale takes from stock, fixed when the sale is made.
 
@@ -1761,7 +1790,7 @@ class DayClosure(Base):
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, SaleConsumptionPlan,
-               PriceVariance)
+               PriceVariance, LateCostShare)
 
 
 class AppendOnlyViolation(RuntimeError):
