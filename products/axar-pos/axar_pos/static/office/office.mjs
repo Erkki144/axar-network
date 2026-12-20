@@ -147,7 +147,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const r = st.report;
     const verdict = r.ok ? (r.complete ? 'Kõik registrid on kooskõlas.' : 'Vigu pole; mõni töö on veel pooleli (vt „Ootel“).')
       : 'Registrid ei klapi: vaata punaseid ridu.';
-    out.replaceChildren(stateBox(r.ok ? 'ok' : 'error', verdict));
+    out.replaceChildren(stateBox(!r.ok ? 'error' : r.complete ? 'ok' : 'unconfirmed', verdict));
     const list = el('ul', 'recon-list'); list.id = 'recon-list';
     for (const c of r.checks) {
       const li = el('li', `recon-row ${c.status}`); li.dataset.check = c.check;
@@ -155,6 +155,13 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       top.append(el('span', `recon-badge ${c.status}`, STATUS_ET[c.status]), el('strong', null, c.title),
         el('small', null, `${c.check} · kontrollitud ${c.checked}`));
       li.append(top);
+      if (c.check === 'R8.books_export' && c.status !== 'ok') {
+        const queued = c.pending.find((x) => Number.isSafeInteger(x.export_rows_not_acknowledged))?.export_rows_not_acknowledged;
+        const summary = c.status === 'fail' ? 'Raamatupidamise ekspordikirjed vajavad kontrolli.'
+          : queued ? `Raamatupidamise vastuvõtt kinnitamata: ${queued} ${queued === 1 ? 'kirje' : 'kirjet'}.`
+            : 'Raamatupidamise eksport on veel ettevalmistamisel.';
+        li.append(el('p', 'muted', summary), el('p', 'muted', 'CSV allalaadimine ei kinnita vastuvõttu.'));
+      }
       const rows = c.status === 'fail' ? c.problems : c.status === 'warning' ? c.pending : [];
       if (rows.length) {
         const n = c.status === 'fail' ? c.problem_count : c.pending_count;

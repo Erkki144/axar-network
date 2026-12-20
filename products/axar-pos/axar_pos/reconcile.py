@@ -362,10 +362,11 @@ def _books_export(s: Session, tenant_id: str) -> _Finding:
             f.wait(event_id=ev_id, event_type=ev.type, reason="not exported yet")
         elif len(rows.get(ev_id, [])) != 1 or rows[ev_id][0].payload_hash != ev.payload_hash:
             f.fail(event_id=ev_id, event_type=ev.type, export_rows=len(rows.get(ev_id, [])))
+        elif rows[ev_id][0].status == "acknowledged" and not (rows[ev_id][0].receipt_id or "").strip():
+            f.fail(event_id=ev_id, event_type=ev.type, reason="acknowledged without receipt id")
     for ev_id in set(rows) - set(relevant):
         f.fail(event_id=ev_id, reason="export row without a books event")
-    pending = s.scalar(select(func.count(ExportQueue.id)).where(
-        ExportQueue.tenant_id == tenant_id, ExportQueue.status != "acknowledged")) or 0
+    pending = sum(r.status != "acknowledged" for batch in rows.values() for r in batch)
     if pending:
         # No delivery adapter exists yet (AXAR CONNECT is not in main): rows wait here.
         f.wait(export_rows_not_acknowledged=pending, reason="no accounting delivery adapter in main yet")

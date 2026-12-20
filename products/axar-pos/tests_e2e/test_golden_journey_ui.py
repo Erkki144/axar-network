@@ -337,6 +337,12 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         for k in ("R1.drawer_cash", "R2.sale_totals", "R3.tenders", "R4.refunds", "R5.numbering",
                   "R9.stock_consumption", "R10.stock_ledger", "R11.orders_kitchen", "R14.sale_prices"):
             assert checks[k]["status"] == "ok", (k, checks[k])
+        office.click("#office-tab-recon")
+        office.click("#recon-run")
+        books = office.locator('[data-check="R8.books_export"]')
+        expect(books).to_have_class("recon-row warning")
+        expect(books).to_contain_text("Raamatupidamise vastuvõtt kinnitamata: 3 kirjet.")
+        expect(books).to_contain_text("CSV allalaadimine ei kinnita vastuvõttu.")
         assert errors == [], errors
     finally:
         srv.stop()
