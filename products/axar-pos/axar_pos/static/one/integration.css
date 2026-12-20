@@ -60,9 +60,12 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .lock-top:not([hidden]){display:inline-block}
   .mini-cart:not([hidden]){display:flex;position:fixed;left:8px;right:8px;bottom:80px;z-index:8;gap:8px;
     background:#112c37;border-radius:16px;padding:8px;box-shadow:0 10px 30px #0b232c66}
-  .mini-view{flex:1;display:flex;justify-content:space-between;align-items:center;background:transparent;border:0;color:#cfe4e0;font-size:14px;padding:0 10px;min-height:48px}
-  .mini-view strong{color:#fff;font-size:18px}
-  .mini-pay{min-height:48px;min-width:110px;border:0;border-radius:12px;background:#95e7cc;color:#0f3a35;font-weight:800;font-size:15px}
+  .mini-view{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;background:transparent;border:0;color:#cfe4e0;font-size:14px;padding:0 10px;min-height:48px}
+  .mini-view strong{color:#fff;font-size:clamp(14px,4vw,18px);overflow-wrap:anywhere}
+  .mini-pay.mini-card{background:#d7eaff;min-width:64px;color:#14314a}
+  .mini-cash-due{display:block;font-size:13px}
+  .mini-pay:disabled{opacity:.55}
+  .mini-pay{min-height:48px;min-width:84px;border:0;border-radius:12px;background:#95e7cc;color:#0f3a35;font-weight:800;font-size:15px}
   .app-shell{padding-bottom:150px}
 }
 /* ---- inventory screens (#14) ---- */

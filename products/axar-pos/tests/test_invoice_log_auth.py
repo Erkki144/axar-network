@@ -50,3 +50,22 @@ def test_till_is_refused_and_a_place_manager_sees_only_their_own_place(shop, wor
     other = world.admin(tenant="t-b")
     assert other.get(path()).json()["total"] == 0
     assert other.get(path(register_id=reg1)).status_code == 404
+
+
+def test_batch_series_respects_the_same_place_scope_as_single_read(shop, world):
+    adm = shop["adm"]
+    till, reg1 = shop["till"], shop["reg"]
+    open_drawer(till, reg1)
+    assert till.sell(reg1).status_code == 201
+    url = "/api/v1/admin/locations?include_series=true"
+    assert till.get(url).status_code == 403
+    mgr = manager_office(shop, world, shop["manager"])
+    regs = [r for place in mgr.get(url).json()["locations"] for r in place["registers"]]
+    assert reg1 in {r["id"] for r in regs}
+    assert world.ids[("t-a", "L2", "R1")] not in {r["id"] for r in regs}
+    for reg in regs:
+        assert reg["series"] == mgr.get(f"/api/v1/admin/registers/{reg['id']}/receipt-series").json()
+    other = world.admin(tenant="t-b")
+    assert all(r["id"] != reg1 for place in other.get(url).json()["locations"] for r in place["registers"])
+    assert all("series" not in r for place in adm.get("/api/v1/admin/locations").json()["locations"]
+               for r in place["registers"])
