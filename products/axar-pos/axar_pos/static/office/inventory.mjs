@@ -323,7 +323,14 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   }
 
   function documentMovements(d) {
-    const details = el('details', 'purchase-stock-movements');
+    return stockEntriesDetails({
+      css: 'purchase-stock-movements', path: `/api/v1/inventory/documents/${encodeURIComponent(d.id)}/stock-entries`,
+      empty: d.status === 'draft' ? 'Mustandil pole laokandeid.' : 'Sellel dokumendil pole seotud laokandeid.',
+    });
+  }
+
+  function stockEntriesDetails({ css, path, empty, recipeVersion, showCogs = true }) {
+    const details = el('details', css);
     details.append(el('summary', null, 'Laokanded'));
     const output = el('div'); output.setAttribute('aria-live', 'polite'); details.append(output);
     let generation = 0;
@@ -332,11 +339,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       if (!details.open) return;
       output.replaceChildren(el('p', 'muted', 'Laadin laokandeid…'));
       try {
-        const { data: moves } = await api(`/api/v1/inventory/documents/${encodeURIComponent(d.id)}/stock-entries`);
+        const { data: moves } = await api(path);
         if (current !== generation || !details.isConnected) return;
         if (!moves.length) {
-          output.replaceChildren(el('p', 'muted', d.status === 'draft'
-            ? 'Mustandil pole laokandeid.' : 'Sellel dokumendil pole seotud laokandeid.'));
+          output.replaceChildren(el('p', 'muted', empty));
           return;
         }
         const list = el('ul', 'trace-list');
@@ -344,15 +350,20 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
           const product = item(m.item_id);
           const qty = m.qty_micro === 0 ? 'Kogus ei muutunud' : formatQty(m.qty_micro, product?.uom || '');
           const row = el('li', null, `${KIND_ET[m.kind] || m.kind} · ${m.business_date} · ${product?.name || 'Kaup nr ' + m.item_id} · ` +
-            `${whName(m.warehouse_id)} · ${qty} · laoväärtuse muutus ${formatEuro(m.value_cents)} · ` +
-            `müüdud kauba kulu muutus ${formatEuro(m.cogs_cents)}`);
+            `${whName(m.warehouse_id)} · ${qty} · laoväärtuse muutus ${formatEuro(m.value_cents)}` +
+            (showCogs ? ` · müüdud kauba kulu muutus ${formatEuro(m.cogs_cents)}` : '') +
+            (m.negative_stock ? ' · Koostisosa laoseis läks miinusesse' : ''));
           row.dataset.kind = m.kind;
           list.append(row);
         }
-        output.replaceChildren(list);
+        output.replaceChildren();
+        if (recipeVersion != null) output.append(el('p', 'muted', `Kasutatud retsepti versioon: ${recipeVersion}`));
+        output.append(list);
       } catch (e) {
         if (current !== generation || !details.isConnected) return;
-        output.replaceChildren(stateBox('error', `Laokandeid ei saanud laadida. Sulge ja ava uuesti. ${e.message}`));
+        output.replaceChildren(stateBox('error', e.status === 403
+          ? 'Selle lao laokannete vaatamiseks pole õigust.'
+          : `Laokandeid ei saanud laadida. Sulge ja ava uuesti. ${e.message}`));
       }
     });
     return details;
@@ -1544,7 +1555,12 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     th.append(hr); const tb = el('tbody');
     for (const b of done) {
       const tr = el('tr'); tr.dataset.batch = b.id;
-      tr.append(el('td', null, b.created_at.slice(0, 16).replace('T', ' ')), el('td', null, `${b.name}${b.short_ingredients ? ' ⚠' : ''}`),
+      const name = el('td', null, `${b.name}${b.short_ingredients ? ' ⚠' : ''}`);
+      name.append(stockEntriesDetails({
+        css: 'batch-stock-entries', path: `/api/v1/inventory/production/${encodeURIComponent(b.id)}/stock-entries`,
+        empty: 'Selle partii laokandeid ei leitud.', recipeVersion: b.recipe_version, showCogs: false,
+      }));
+      tr.append(el('td', null, b.created_at.slice(0, 16).replace('T', ' ')), name,
         el('td', null, whName(b.warehouse_id)), el('td', 'num', formatQty(b.output_qty_micro, b.uom)),
         el('td', 'num', formatEuro(b.cost_cents)), el('td', 'num', `${formatEuro(b.unit_cost_cents)}/${UOM_ET[b.uom] || b.uom}`));
       tb.append(tr);

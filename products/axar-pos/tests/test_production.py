@@ -125,3 +125,32 @@ def test_short_ingredients_are_produced_and_flagged(kitchen, world):
     assert r.status_code == 201 and r.json()["short_ingredients"] == 1
     assert bal(world, kitchen, "pot")[0] == DELIVERED - 6 * PER_BATCH
     assert kitchen["adm"].get("/api/v1/inventory/production").json()[0]["short_ingredients"] == 1
+
+
+def test_batch_stock_entries_stay_on_original_recipe_and_warehouse(kitchen, shop, world):
+    k, adm = kitchen, kitchen["adm"]
+    first = produce(adm, k).json()
+    path = f"/api/v1/inventory/production/{first['id']}/stock-entries"
+    v2 = adm.post("/api/v1/inventory/recipes", {
+        "output_item_id": k["soup"], "valid_from": "2026-01-01", "yield_micro": 8 * KG,
+        "lines": [{"item_id": k["pot"], "qty_micro": KG}],
+    })
+    assert v2.status_code == 201 and v2.json()["version"] == 2, v2.text
+    second = produce(adm, k, batches=1).json()
+    remote = produce(adm, k, batches=1, wh="w2")
+    assert remote.status_code == 201, remote.text
+    mgr = manager_office(shop, world, shop["manager"])
+    response = mgr.get(path)
+    assert response.status_code == 200, response.text
+    entries = response.json()
+    assert [(m["kind"], m["item_id"], m["qty_micro"], m["value_cents"], m["cogs_cents"], m["warehouse_id"])
+            for m in entries] == [
+        ("production_consumption", k["pot"], -4 * KG, -2000, 0, k["w1"]),
+        ("production_output", k["soup"], 20 * KG, 2000, 0, k["w1"]),
+    ]
+    assert [m["qty_micro"] for m in
+            adm.get(f"/api/v1/inventory/production/{second['id']}/stock-entries").json()] == [-KG, 8 * KG]
+    assert mgr.get(f"/api/v1/inventory/production/{remote.json()['id']}/stock-entries").status_code == 403
+    assert world.admin(tenant="t-b").get(path).status_code == 404
+    assert shop["till"].get(path).status_code in (401, 403)
+    assert adm.get("/api/v1/inventory/production/missing/stock-entries").status_code == 404
