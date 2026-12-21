@@ -295,6 +295,18 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         office.click("#area-office")
         office.click("#office-tab-invoices")
         expect(office.locator("#invoice-log > li")).to_have_count(2)
+        refunded = office.locator("#invoice-log > li", has_text="Osaliselt tagastatud")
+        refunded.get_by_role("button", name="Ava arve").click()
+        refunded.get_by_role("button", name="Näita laokandeid").click()
+        movements = refunded.locator(".invoice-stock li")
+        expect(movements).to_have_count(2)
+        soup_move = movements.filter(has_text="Valmis supiportsjon")
+        expect(soup_move).to_contain_text("Kesklinn ladu")
+        expect(soup_move).to_contain_text("−2 tk")
+        expect(soup_move).to_contain_text("müüdud kauba kulu 2,00 €")
+        expect(movements.filter(has_text="Kaerajook")).to_contain_text("müüdud kauba kulu 0,50 €")
+        refunded.get_by_role("button", name="Peida laokanded").click()
+        expect(soup_move).to_be_hidden()
         with office.expect_download() as downloaded:
             office.click("#invoices-csv")
         with open(downloaded.value.path(), encoding="utf-8-sig", newline="") as file:

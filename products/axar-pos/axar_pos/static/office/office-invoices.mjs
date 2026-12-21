@@ -19,6 +19,11 @@ const STATUS = {
 };
 const PAYMENT_ET = { cash: 'Sularaha', card: 'Kaart', mixed: 'Segamakse', transfer: 'Ülekanne' };
 const INV_ET = { issued: 'Tasumata', partially_paid: 'Osaliselt tasutud', paid: 'Tasutud', credited: 'Krediteeritud' };
+const STOCK_KIND_ET = {
+  sale_consumption: 'Müük', refund_restock: 'Tagastus lattu', refund_late_cost: 'Tagastuse hinnavahe',
+};
+const STOCK_UOM_ET = { kg: 'kg', l: 'l', pcs: 'tk' };
+const stockQuantity = new Intl.NumberFormat('et-EE', { maximumFractionDigits: 6 });
 const PREFIX_RE = /^[A-Z0-9]{1,8}$/;
 
 export function createInvoicesOffice({ call, el, stateBox, announce, button, field, errText }) {
@@ -303,8 +308,55 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       } finally { btn.disabled = false; }
     });
     btn.setAttribute('aria-controls', pre.id); btn.setAttribute('aria-expanded', 'false');
-    box.append(btn, pre);
+    box.append(btn, pre, stockDetail(x));
     return box;
+  }
+
+  function stockDetail(sale) {
+    const wrap = el('div', 'invoice-stock');
+    const panel = el('div'); panel.id = `invoice-stock-${sale.receipt_no}`; panel.hidden = true;
+    const toggle = button('Näita laokandeid', 'secondary-btn', `invoice-stock-btn-${sale.receipt_no}`, async () => {
+      if (!panel.hidden && panel.dataset.ready) {
+        panel.hidden = true;
+        delete panel.dataset.ready;
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.textContent = 'Näita laokandeid';
+        return;
+      }
+      panel.hidden = false;
+      toggle.disabled = true;
+      toggle.setAttribute('aria-expanded', 'true');
+      panel.replaceChildren(el('p', 'muted', 'Laadin laokandeid…'));
+      try {
+        const { data } = await call(`/api/v1/admin/trace/sales/${encodeURIComponent(sale.id)}`);
+        panel.replaceChildren();
+        const moves = data.stock_movements;
+        if (!moves.length) {
+          panel.append(el('p', 'muted', 'Selle arve laokandeid pole veel registris näha.'));
+        } else {
+          const list = el('ul', 'trace-list');
+          for (const m of moves) {
+            const qty = `${stockQuantity.format(m.qty_micro / 1_000_000)} ${STOCK_UOM_ET[m.uom] || 'ühikut'}`;
+            const name = m.item_name || `Kaup #${m.item_id}`;
+            const warehouse = m.warehouse_name || `Ladu #${m.warehouse_id}`;
+            list.append(el('li', null, `${STOCK_KIND_ET[m.kind] || m.kind} · ${name} · ${warehouse} · ${qty} · ` +
+              `laoväärtuse muutus ${formatEuro(m.value_cents)} · müüdud kauba kulu ${formatEuro(m.cogs_cents)}`));
+          }
+          panel.append(list);
+        }
+        // No rows may mean the stock worker has not processed it yet; allow refresh.
+        if (moves.length) panel.dataset.ready = '1';
+        toggle.textContent = moves.length ? 'Peida laokanded' : 'Värskenda laokandeid';
+      } catch (e) {
+        panel.replaceChildren(stateBox('error', e.status === 403
+          ? 'Laokannete vaatamiseks on vaja ettevõtteülest kontoriõigust.' : errText(e)));
+        toggle.textContent = 'Proovi uuesti';
+      } finally { toggle.disabled = false; }
+    });
+    toggle.setAttribute('aria-controls', panel.id);
+    toggle.setAttribute('aria-expanded', 'false');
+    wrap.append(toggle, panel);
+    return wrap;
   }
 
   function seriesSection(body) {
