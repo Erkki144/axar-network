@@ -288,9 +288,16 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         expect(office.locator("#inv-body")).to_contain_text("Laoseisu see veel ei muuda")
         office.uncheck("#cnt-blind")
         expect(portion.locator(".cnt-diff")).to_contain_text("−1 tk")
+        # The draft preview already displays the same €1 shortage. Do not let
+        # that preview stand in for the committed count on a slow/failed request.
+        summary = office.locator("#inv-body .cnt-summary")
+        heading = office.locator("#inv-body .section-label")
+        expect(summary).to_contain_text("puudujääk 1,00")
+        expect(heading).to_contain_text("Pooleli")
         office.once("dialog", lambda dialog: dialog.accept())
         office.click("#cnt-post")
-        expect(office.locator("#inv-body")).to_contain_text("puudujääk 1,00")
+        expect(heading).to_contain_text("Kinnitatud")
+        expect(summary).to_contain_text("puudujääk 1,00")
 
         office.click("#area-office")
         office.click("#office-tab-invoices")
