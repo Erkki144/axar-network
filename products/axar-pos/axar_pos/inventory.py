@@ -1771,6 +1771,22 @@ def stock_card(s: Session, tenant_id: str, item_id: int) -> list[dict]:
              "warehouse_id": m.warehouse_id} for m in rows]
 
 
+def supplier_document_movements(s: Session, tenant_id: str, document_id: str) -> list[dict]:
+    """Only recorded movements directly referenced to this supplier document."""
+    exists = s.scalar(select(SupplierDocument.id).where(
+        SupplierDocument.tenant_id == tenant_id, SupplierDocument.id == document_id))
+    if exists is None:
+        raise NotFound("document not found")
+    rows = s.scalars(select(StockMovement).where(
+        StockMovement.tenant_id == tenant_id, StockMovement.ref_type == "supplier_document",
+        StockMovement.ref_id == document_id,
+        StockMovement.kind.in_(("receipt", "supplier_return", "invoice_adjustment", "cogs_adjustment")),
+    ).order_by(StockMovement.id))
+    return [{"kind": m.kind, "item_id": m.item_id, "warehouse_id": m.warehouse_id,
+             "qty_micro": m.qty_micro, "value_cents": m.value_cents, "cogs_cents": m.cogs_cents,
+             "business_date": m.business_date.isoformat()} for m in rows]
+
+
 def cogs(s: Session, tenant_id: str, business_date: date | None = None) -> int:
     q = select(func.coalesce(func.sum(StockMovement.cogs_cents), 0)).where(StockMovement.tenant_id == tenant_id)
     if business_date is not None:

@@ -3264,6 +3264,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise services.NotFound("document not found")
         return {**doc_with_checks(s, d), **inventory.document_total(d)}
 
+    @app.get("/api/v1/inventory/documents/{document_id}/stock-entries")
+    def inv_doc_movements(document_id: str, who: Stockkeeper, s: Db):
+        return inventory.supplier_document_movements(s, who.tenant_id, document_id)
+
     @app.get("/api/v1/inventory/recipes")
     def inv_recipe_get(who: Stockkeeper, s: Db, product_id: int | None = None, output_item_id: int | None = None):
         on = services.business_date_for(settings.clock(), settings)

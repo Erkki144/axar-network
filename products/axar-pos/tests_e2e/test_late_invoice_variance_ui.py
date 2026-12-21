@@ -78,6 +78,20 @@ def test_open_variance_of_a_late_invoice_is_shown_not_booked_as_cogs(page):  # n
         expect(doc).to_contain_text(title)
         expect(doc.locator(".movement-document-line")).to_have_count(1 if kind == "receipt" else 0)
 
+    p.locator('[data-tab="invoices"]').click()
+    received = p.locator("tr[data-doc='SL-1']").first
+    received.get_by_text("Laokanded", exact=True).click()
+    moves = received.locator(".purchase-stock-movements li")
+    expect(moves).to_have_count(2)
+    expect(received.locator(".purchase-stock-movements li[data-kind='receipt']")).to_contain_text("10 kg")
+    expect(received.locator(".purchase-stock-movements li[data-kind='supplier_return']")).to_contain_text("−2 kg")
+    invoice = p.locator("tr[data-doc='ARVE-1']").first
+    invoice.get_by_text("Laokanded", exact=True).click()
+    adjustment = invoice.locator(".purchase-stock-movements li")
+    expect(adjustment).to_have_count(1)
+    expect(adjustment).to_contain_text("Kogus ei muutunud")
+    expect(adjustment).to_contain_text("laoväärtuse muutus 8,00 €")
+
 
 def test_a_bottle_back_from_a_mixed_sale_is_shown_as_an_open_variance(page):  # noqa: F811
     """AION 20:29 (#198): 2 older + 10 new bottles; the till sells 4 (a mix), one comes back into stock

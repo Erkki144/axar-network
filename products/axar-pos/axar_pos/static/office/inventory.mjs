@@ -289,6 +289,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         });
         td.append(post);
       }
+      td.append(documentMovements(d));
       if (d.review && d.status === 'posted') {          // the claim: what the supplier owes back
         const diffs = d.lines.filter((l) => l.difference && (l.difference.qty_micro || l.difference.net_cents));
         if (diffs.length) {
@@ -319,6 +320,42 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       tb.append(tr, ...extra);
     }
     table.append(th, tb); body.append(table);
+  }
+
+  function documentMovements(d) {
+    const details = el('details', 'purchase-stock-movements');
+    details.append(el('summary', null, 'Laokanded'));
+    const output = el('div'); output.setAttribute('aria-live', 'polite'); details.append(output);
+    let generation = 0;
+    details.addEventListener('toggle', async () => {
+      const current = ++generation;
+      if (!details.open) return;
+      output.replaceChildren(el('p', 'muted', 'Laadin laokandeid…'));
+      try {
+        const { data: moves } = await api(`/api/v1/inventory/documents/${encodeURIComponent(d.id)}/stock-entries`);
+        if (current !== generation || !details.isConnected) return;
+        if (!moves.length) {
+          output.replaceChildren(el('p', 'muted', d.status === 'draft'
+            ? 'Mustandil pole laokandeid.' : 'Sellel dokumendil pole seotud laokandeid.'));
+          return;
+        }
+        const list = el('ul', 'trace-list');
+        for (const m of moves) {
+          const product = item(m.item_id);
+          const qty = m.qty_micro === 0 ? 'Kogus ei muutunud' : formatQty(m.qty_micro, product?.uom || '');
+          const row = el('li', null, `${KIND_ET[m.kind] || m.kind} · ${m.business_date} · ${product?.name || 'Kaup nr ' + m.item_id} · ` +
+            `${whName(m.warehouse_id)} · ${qty} · laoväärtuse muutus ${formatEuro(m.value_cents)} · ` +
+            `müüdud kauba kulu muutus ${formatEuro(m.cogs_cents)}`);
+          row.dataset.kind = m.kind;
+          list.append(row);
+        }
+        output.replaceChildren(list);
+      } catch (e) {
+        if (current !== generation || !details.isConnected) return;
+        output.replaceChildren(stateBox('error', `Laokandeid ei saanud laadida. Sulge ja ava uuesti. ${e.message}`));
+      }
+    });
+    return details;
   }
 
   /** S2 receiving check: per line, what actually arrived – OK, short, damaged or extra. Each

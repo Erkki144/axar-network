@@ -93,12 +93,34 @@ def test_late_invoice_price_difference_split_between_stock_and_cogs(a, inv):
     a.open_drawer()
     a.sell([("SUPP", 20)], 20 * GROSS_10_NET)
     run_worker(inv)
-    deliver(inv, doc_no="ARVE-77", net=5500, doc_type="invoice", matches=note)   # €5.50/kg invoiced
+    invoice = deliver(inv, doc_no="ARVE-77", net=5500, doc_type="invoice", matches=note)   # €5.50/kg invoiced
     st = stock_of(inv, inv["potato"])
     assert (st["qty_micro"], st["value_cents"]) == (6 * KG, 3300)               # +€3 on the 6 kg left
     assert recon(inv)["cogs_cents"] == 2200                                     # +€2 on the 4 kg consumed
     kinds = [x["kind"] for x in inv["m"].get(f"/api/v1/inventory/items/{inv['potato']}/card").json()]
     assert kinds == ["receipt", "sale_consumption", "invoice_adjustment", "cogs_adjustment"]  # history kept
+
+    def movements(doc):
+        response = inv["m"].get(f"/api/v1/inventory/documents/{doc}/stock-entries")
+        assert response.status_code == 200, response.text
+        return {(m["kind"], m["qty_micro"], m["value_cents"], m["cogs_cents"])
+                for m in response.json()}
+    assert movements(note) == {("receipt", 10 * KG, 5000, 0)}
+    assert movements(invoice) == {("invoice_adjustment", 0, 300, 0), ("cogs_adjustment", 0, 0, 200)}
+
+
+def test_supplier_document_movements_draft_and_scope(inv, b):
+    manager = inv["m"]
+    draft = manager.post("/api/v1/inventory/documents", {
+        "supplier_id": inv["sup"], "doc_type": "delivery_note", "doc_no": "DRAFT",
+        "doc_date": "2026-03-10", "warehouse_id": inv["wh"],
+        "lines": [{"item_id": inv["potato"], "qty_micro": KG, "net_cents": 500, "vat_rate_bp": 2400}],
+    })
+    assert draft.status_code == 201, draft.text
+    path = f"/api/v1/inventory/documents/{draft.json()['id']}/stock-entries"
+    response = manager.get(path)
+    assert response.status_code == 200 and response.json() == []
+    assert b.as_role("manager").get(path).status_code == 404
 
 
 def test_duplicate_document_and_double_post_are_refused(inv):
