@@ -110,6 +110,7 @@ TABLE_COVERAGE: dict[str, str] = {
     # events and exports
     "outbox_events": "R6.events_per_document", "event_consumers": "R7.event_pipeline",
     "event_inbox": "R7.event_pipeline", "event_dead_letters": "R7.event_pipeline", "export_queue": "R8.books_export",
+    "books_deliveries": "R8.books_export",
     # stock
     "stock_movements": "R10.stock_ledger", "stock_balances": "R10.stock_ledger",
     "recipes": "R9.stock_consumption", "recipe_lines": "R9.stock_consumption",

@@ -39,6 +39,7 @@ from .models import (
     DrawerCashMovement,
     DrawerSession,
     EventConsumer,
+    BooksDelivery,
     CardRefundAttempt,
     ExportQueue,
     InboxEntry,
@@ -351,13 +352,22 @@ def _applied(s: Session, tenant_id: str, consumer: str) -> set[str]:
 
 def _books_export(s: Session, tenant_id: str) -> _Finding:
     """R8: each sale/refund event applied by ``books.export`` has exactly one
-    export row with the same payload hash, and no export row lacks its event."""
+    export row with its event hash. An acknowledgement also needs a matching
+    durable receipt; a frozen plan may still be awaiting that receipt."""
     f = _Finding("R8.books_export", "Raamatupidamise ekspordijärjekord = müügi- ja tagastussündmused")
     applied = _applied(s, tenant_id, "books.export")
     rows = defaultdict(list)
     for r in s.scalars(select(ExportQueue).where(ExportQueue.tenant_id == tenant_id,
                                                  ExportQueue.destination == "books")):
         rows[r.event_id].append(r)
+    proofs = {p.export_id: p for p in s.execute(select(
+        BooksDelivery.export_id, BooksDelivery.source_hash, BooksDelivery.receipt_id, BooksDelivery.verified_at,
+    ).where(BooksDelivery.tenant_id == tenant_id))}
+    by_id = {row.id: row for batch in rows.values() for row in batch}
+    for export_id, proof in proofs.items():
+        row = by_id.get(export_id)
+        if row is None or row.payload_hash != proof.source_hash:
+            f.fail(export_id=export_id, reason="accounting plan without matching source export")
     relevant = {ev.id: ev for ev in s.scalars(select(OutboxEvent).where(
         OutboxEvent.tenant_id == tenant_id, OutboxEvent.type.in_({t for t, _ in BOOKS_EVENTS})))
         if (ev.type, ev.version) in BOOKS_EVENTS}
@@ -367,8 +377,16 @@ def _books_export(s: Session, tenant_id: str) -> _Finding:
             f.wait(event_id=ev_id, event_type=ev.type, reason="not exported yet")
         elif len(rows.get(ev_id, [])) != 1 or rows[ev_id][0].payload_hash != ev.payload_hash:
             f.fail(event_id=ev_id, event_type=ev.type, export_rows=len(rows.get(ev_id, [])))
-        elif rows[ev_id][0].status == "acknowledged" and not (rows[ev_id][0].receipt_id or "").strip():
-            f.fail(event_id=ev_id, event_type=ev.type, reason="acknowledged without receipt id")
+        else:
+            row = rows[ev_id][0]
+            proof = proofs.get(row.id)
+            if row.status == "acknowledged":
+                if not (row.receipt_id or "").strip():
+                    f.fail(event_id=ev_id, event_type=ev.type, reason="acknowledged without receipt id")
+                elif proof is None or proof.receipt_id != row.receipt_id or proof.verified_at is None:
+                    f.fail(event_id=ev_id, event_type=ev.type, reason="acknowledged without matching stored proof")
+            elif row.receipt_id is not None or (proof is not None and proof.receipt_id is not None):
+                f.fail(event_id=ev_id, event_type=ev.type, reason="receipt on an unacknowledged export")
     for ev_id in set(rows) - set(relevant):
         f.fail(event_id=ev_id, reason="export row without a books event")
     pending = sum(r.status != "acknowledged" for batch in rows.values() for r in batch)
