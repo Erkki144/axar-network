@@ -66,6 +66,18 @@ def test_open_variance_of_a_late_invoice_is_shown_not_booked_as_cogs(page):  # n
     expect(v).to_contain_text("2,00 €")
     expect(v).to_contain_text("tagastati tarnijale")
 
+    row.get_by_role("button", name="Laokaart: Kartul").click()
+    for kind, label, title in (
+        ("receipt", "Ostudokument", "Saateleht SL-1"),
+        ("supplier_return", "Algne ostudokument", "Saateleht SL-1"),
+        ("invoice_adjustment", "Ostudokument", "Ostuarve ARVE-1"),
+    ):
+        step = p.locator(f"tr[data-kind='{kind}']")
+        step.get_by_text(label, exact=True).click()
+        doc = step.locator(".movement-document")
+        expect(doc).to_contain_text(title)
+        expect(doc.locator(".movement-document-line")).to_have_count(1 if kind == "receipt" else 0)
+
 
 def test_a_bottle_back_from_a_mixed_sale_is_shown_as_an_open_variance(page):  # noqa: F811
     """AION 20:29 (#198): 2 older + 10 new bottles; the till sells 4 (a mix), one comes back into stock
