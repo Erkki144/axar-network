@@ -344,6 +344,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
           }
           panel.append(list);
         }
+        if (data.late_cost?.shares.length) panel.append(lateCostDetail(data.late_cost));
         // No rows may mean the stock worker has not processed it yet; allow refresh.
         if (moves.length) panel.dataset.ready = '1';
         toggle.textContent = moves.length ? 'Peida laokanded' : 'Värskenda laokandeid';
@@ -357,6 +358,30 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     toggle.setAttribute('aria-expanded', 'false');
     wrap.append(toggle, panel);
     return wrap;
+  }
+
+  function lateCostDetail(cost) {
+    const box = el('section', 'invoice-late-cost');
+    box.setAttribute('aria-label', 'Omahinna muutused');
+    box.append(el('div', 'section-label', 'Omahinna muutused'),
+      el('p', 'muted', 'Seis pärast kõiki seotud kandeid. Algset müüki ega suletud päeva aruannet ei muudeta.'),
+      el('p', null, `Algne kaubakulu ${formatEuro(cost.original_cogs_cents)} · ` +
+        `Hilisem ostuhinna vahe ${formatEuro(cost.invoice_delta_cents)} · ` +
+        `Tagastuste mõju ${formatEuro(cost.refund_cogs_cents)} · ` +
+        `Kaubakulu praegu ${formatEuro(cost.current_cogs_cents)}`));
+    const list = el('ul', 'trace-list');
+    for (const share of cost.shares) {
+      const title = share.refund_id ? 'Tagastusega tühistatud hinnavahe' : 'Selle müügi osa hinnavahest';
+      const text = `${stamp(share.posted_at)} · Ostuarve ${share.document_no}` +
+        (share.supplier_name ? ` (${share.supplier_name})` : '') +
+        ` · ${share.item_name || 'Kaup #' + share.item_id} · ${title}: ${formatEuro(share.amount_cents)}`;
+      const row = el('li', null, text);
+      row.dataset.document = share.document_id;
+      row.dataset.kind = share.refund_id ? 'refund' : 'invoice';
+      list.append(row);
+    }
+    box.append(list);
+    return box;
   }
 
   function seriesSection(body) {

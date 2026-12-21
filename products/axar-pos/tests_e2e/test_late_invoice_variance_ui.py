@@ -221,3 +221,17 @@ def test_invoice_before_the_refund_the_office_sees_the_difference_back_in_stock(
     expect(back).to_contain_text("Tagastus: arve hinnavahe tagasi lattu")
     expect(back).to_contain_text("10,00 €")
     expect(p.locator("tr[data-kind='refund_restock']")).to_contain_text("10,00 €")
+
+    p.click("#area-office")
+    p.click("#office-tab-invoices")
+    row = p.locator(f'#invoice-log > li[data-sale="{sale["id"]}"]')
+    row.get_by_role("button", name="Ava arve").click()
+    row.get_by_role("button", name="Näita laokandeid").click()
+    cost = row.get_by_role("region", name="Omahinna muutused")
+    expect(cost).to_contain_text("Algne kaubakulu 10,00 €")
+    expect(cost).to_contain_text("Kaubakulu praegu 0,00 €")
+    for kind, label in [("invoice", "Selle müügi osa hinnavahest"), ("refund", "Tagastusega tühistatud hinnavahe")]:
+        line = cost.locator(f'li[data-kind="{kind}"]')
+        expect(line).to_contain_text("Ostuarve ARVE-1")
+        expect(line).to_contain_text(label)
+        expect(line).to_contain_text("10,00 €")

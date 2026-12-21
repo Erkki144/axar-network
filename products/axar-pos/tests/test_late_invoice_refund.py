@@ -268,3 +268,34 @@ def test_refunds_before_and_after_the_invoice_together_bring_everything_back(k):
     assert stock(k) == (9, 1_800) and late_back(k) == 300
     refund(k, sale, 1)
     assert stock(k) == (10, 2_000) and effects(k, inv)[1] == 0
+
+
+@pytest.mark.parametrize(("invoice_net", "delta", "back", "net_stock", "net_cogs"), [
+    (5500, 200, -50, 3850, 1650),
+    (4500, -200, 50, 3150, 1350),
+])
+def test_sale_trace_explains_its_late_invoice_without_counting_a_return_twice(
+        k, b, invoice_net, delta, back, net_stock, net_cogs):
+    note = doc(k, "SL-1", 10 * PCS, 5000)
+    sale = sell(k, 4)
+    invoice = doc(k, "ARVE-1", 10 * PCS, invoice_net, "invoice", note)
+
+    def trace(sale_id):
+        response = k["m"].get(f"/api/v1/admin/trace/sales/{sale_id}")
+        assert response.status_code == 200, response.text
+        return response.json()["late_cost"]
+
+    assert trace(sale)["current_cogs_cents"] == 2000 + delta
+    refund(k, sale, 1)
+    cost = trace(sale)
+    assert (cost["original_cogs_cents"], cost["invoice_delta_cents"],
+            cost["refund_cogs_cents"], cost["current_cogs_cents"]) == (2000, delta, -500 + back, net_cogs)
+    assert [(r["document_id"], r["document_no"], r["sale_ref_line"], bool(r["refund_id"]), r["amount_cents"])
+            for r in cost["shares"]] == [(invoice, "ARVE-1", 100, False, delta), (invoice, "ARVE-1", 100, True, back)]
+    assert stock(k) == (7, net_stock)
+    assert net_stock + net_cogs == invoice_net
+    assert effects(k, invoice)[1] == net_cogs
+    # Another sale of the exact item after the invoice cannot borrow this sale's allocation.
+    another = trace(sell(k, 1))
+    assert another["shares"] == [] and another["current_cogs_cents"] == invoice_net // 10
+    assert b.as_role("manager").get(f"/api/v1/admin/trace/sales/{sale}").status_code == 404
