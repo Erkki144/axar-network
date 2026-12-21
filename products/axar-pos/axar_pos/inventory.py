@@ -1545,6 +1545,18 @@ def list_production(s: Session, tenant_id: str, limit: int = 50) -> list[dict]:
     return [batch_out(s, b) for b in rows]
 
 
+def production_batch_entries(s: Session, batch: ProductionBatch) -> list[dict]:
+    """The posted inputs and output, not a reconstruction from today's recipe."""
+    rows = s.scalars(select(StockMovement).where(
+        StockMovement.tenant_id == batch.tenant_id, StockMovement.warehouse_id == batch.warehouse_id,
+        StockMovement.ref_type == "production", StockMovement.ref_id == batch.id,
+        StockMovement.kind.in_(("production_consumption", "production_output")),
+    ).order_by(StockMovement.id))
+    return [{"kind": m.kind, "item_id": m.item_id, "warehouse_id": m.warehouse_id,
+             "qty_micro": m.qty_micro, "value_cents": m.value_cents, "cogs_cents": m.cogs_cents,
+             "negative_stock": m.negative_stock, "business_date": m.business_date.isoformat()} for m in rows]
+
+
 # ------------------------------------------------- sale consumption (consumer)
 
 
