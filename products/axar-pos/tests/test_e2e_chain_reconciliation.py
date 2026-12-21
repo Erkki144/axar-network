@@ -163,6 +163,12 @@ def test_trace_follows_a_table_sale_through_every_register(day):
     assert [x["consumer"] for x in sale_ev["applied_by"]] == ["books.export", "stock.consume"]
     assert sorted((mv["kind"], mv["item_id"]) for mv in tr["stock_movements"]) == sorted(
         [("sale_consumption", day["inv"]["potato"]), ("sale_consumption", day["bun"])])
+    assert [(m["item_name"], m["warehouse_name"], m["uom"], m["qty_micro"],
+             m["value_cents"], m["cogs_cents"], m["business_date"])
+            for m in sorted(tr["stock_movements"], key=lambda m: m["uom"])] == [
+        ("Kartul", "Ladu", "kg", -400_000, -200, 200, "2026-03-10"),
+        ("Saiake (ost)", "Ladu", "pcs", -4_000_000, -400, 400, "2026-03-10"),
+    ]
     assert [(x["event_type"], x["status"]) for x in tr["accounting_export"]] == [("pos.sale.completed", "pending")]
 
     ex = day["m"].get(f"/api/v1/admin/trace/sales/{day['express']['id']}").json()

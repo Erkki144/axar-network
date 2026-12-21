@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 from collections.abc import Container
 from datetime import datetime
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import events, inventory, services
@@ -42,6 +42,7 @@ from .models import (
     CardRefundAttempt,
     ExportQueue,
     InboxEntry,
+    Item,
     KitchenTicket,
     KitchenTicketLine,
     MockTerminalRefund,
@@ -58,6 +59,7 @@ from .models import (
     SaleLine,
     SaleRefundState,
     StockMovement,
+    Warehouse,
 )
 
 SETTLING = ("captured", "pending")   # payment states that count towards a bill
@@ -711,9 +713,16 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
                                         .where(InboxEntry.tenant_id == tenant_id,
                                                InboxEntry.event_id.in_([e.id for e in evs]))):
         applied[e_id].append({"consumer": consumer, "at": at.isoformat()})
-    moves = list(s.scalars(select(StockMovement).where(StockMovement.tenant_id == tenant_id,
-                                                       StockMovement.ref_id.in_([sale_id, *(r.id for r in refunds)]))
-                           .order_by(StockMovement.id)))
+    moves = s.execute(
+        select(StockMovement, Item.name, Item.uom, Warehouse.name)
+        .outerjoin(Item, and_(Item.id == StockMovement.item_id, Item.tenant_id == tenant_id))
+        .outerjoin(Warehouse, and_(Warehouse.id == StockMovement.warehouse_id, Warehouse.tenant_id == tenant_id))
+        .where(StockMovement.tenant_id == tenant_id, or_(
+            and_(StockMovement.ref_type == "sale", StockMovement.ref_id == sale_id),
+            and_(StockMovement.ref_type == "refund", StockMovement.ref_id.in_([r.id for r in refunds])),
+        ))
+        .order_by(StockMovement.id)
+    ).all()
     exports = list(s.scalars(select(ExportQueue).where(ExportQueue.tenant_id == tenant_id,
                                                        ExportQueue.event_id.in_([e.id for e in evs]))))
     journal = list(s.scalars(select(DeviceJournalEntry).where(DeviceJournalEntry.tenant_id == tenant_id,
@@ -750,7 +759,10 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
                     "applied_by": sorted(applied.get(e.id, []), key=lambda x: x["consumer"])} for e in evs],
         "stock_movements": [{"kind": m.kind, "item_id": m.item_id, "warehouse_id": m.warehouse_id,
                              "qty_micro": m.qty_micro, "value_cents": m.value_cents, "cogs_cents": m.cogs_cents,
-                             "ref_id": m.ref_id, "ref_line": m.ref_line} for m in moves],
+                             "ref_id": m.ref_id, "ref_line": m.ref_line,
+                             "item_name": name, "uom": uom, "warehouse_name": warehouse,
+                             "business_date": m.business_date.isoformat()}
+                            for m, name, uom, warehouse in moves],
         "accounting_export": [{"event_id": x.event_id, "event_type": x.event_type, "status": x.status,
                                "receipt_id": x.receipt_id} for x in exports],
         "device_journal": [{"stream": j.stream_id, "seq": j.seq, "entry_id": j.id, "type": j.entry_type}
