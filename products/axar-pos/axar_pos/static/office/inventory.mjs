@@ -761,6 +761,36 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     return box;
   }
 
+  // The movement already records its exact source. Never search by price, date,
+  // or item name. The existing receipt endpoints still enforce location access.
+  function movementReceipt(m) {
+    const sale = m.ref_type === 'sale' && m.kind === 'sale_consumption';
+    const refund = m.ref_type === 'refund' && ['refund_restock', 'refund_late_cost'].includes(m.kind);
+    if (!m.ref_id || (!sale && !refund)) return null;
+    const details = el('details', 'movement-receipt');
+    details.dataset.movement = String(m.id);
+    details.append(el('summary', null, sale ? 'Müügitšekk' : 'Tagastustšekk'));
+    const output = el('div'); output.setAttribute('aria-live', 'polite'); details.append(output);
+    let loading = false;
+    async function load() {
+      if (loading) return;
+      loading = true;
+      output.replaceChildren(el('p', 'muted', 'Laadin tšekki…'));
+      try {
+        const path = sale ? 'sales' : 'refunds';
+        const { data } = await api(`/api/v1/${path}/${encodeURIComponent(m.ref_id)}/receipt.txt`);
+        output.replaceChildren(el('pre', 'recon-detail', data));
+      } catch (e) {
+        const retry = el('button', 'secondary-btn', 'Proovi uuesti'); retry.type = 'button';
+        retry.addEventListener('click', load);
+        output.replaceChildren(stateBox('error', e.status === 403
+          ? 'Selle tšeki vaatamiseks pole õigust.' : e.message), retry);
+      } finally { loading = false; }
+    }
+    details.addEventListener('toggle', () => { if (details.open) load(); });
+    return details;
+  }
+
   async function renderCard(body) {
     const gen = ++stockGen;
     const r = st.card;
@@ -771,17 +801,24 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const [{ data: moves }, packs] = await Promise.all([api(`/api/v1/inventory/items/${r.item_id}/card`),
       reuse ? kept : packsPanel(r)]);
     if (gen !== stockGen) return;
+    // Keep an open receipt on a live stock refresh, like the pack editor.
+    const opened = new Map(reuse ? [...body.querySelectorAll('.movement-receipt[open]')]
+      .map(d => [d.dataset.movement, d]) : []);
     body.replaceChildren();
     const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.addEventListener('click', () => { st.card = null; renderStock(body); });
     body.append(back, el('div', 'section-label', `Laokaart: ${r.name}`), packs);
     const table = el('table', 'sales-table inv-card'); const th = el('thead'); const hr = el('tr');
-    for (const h of ['Kuupäev', 'Liik', 'Ladu', 'Kogus', 'Väärtus', 'Omahinda (kulu)']) hr.append(el('th', null, h));
+    for (const h of ['Kuupäev', 'Liik', 'Ladu', 'Kogus', 'Väärtus', 'Omahinda (kulu)', 'Alusdokument']) hr.append(el('th', null, h));
     th.append(hr); const tb = el('tbody');
     for (const m of moves) {
       const tr = el('tr'); tr.dataset.kind = m.kind;
       tr.append(el('td', null, m.business_date), el('td', null, KIND_ET[m.kind] || m.kind), el('td', null, whName(m.warehouse_id)),
         el('td', 'num', m.qty_micro ? formatQty(m.qty_micro, r.uom) : '—'), el('td', 'num', formatEuro(m.value_cents)),
         el('td', 'num', m.cogs_cents ? formatEuro(m.cogs_cents) : ''));
+      const source = el('td');
+      const details = opened.get(String(m.id)) || movementReceipt(m);
+      if (details) source.append(details);
+      tr.append(source);
       tb.append(tr);
     }
     table.append(th, tb); body.append(table);

@@ -5,6 +5,8 @@ never go back on a refund, because every new item became an ingredient and linki
 
 from __future__ import annotations
 
+import re
+
 from playwright.sync_api import expect
 
 from test_cashier_ui import add, open_drawer, wait_quote
@@ -84,6 +86,20 @@ def test_bottle_is_linked_sold_refunded_to_stock_and_unlinked(page):  # noqa: F8
     for kind, qty in (("receipt", "10 tk"), ("sale_consumption", "−3 tk"), ("refund_restock", "1 tk")):
         expect(p.locator(f"tr[data-kind='{kind}']")).to_have_count(1)
         expect(p.locator(f"tr[data-kind='{kind}']")).to_contain_text(qty)
+
+    # Open the stored source of each movement. The return must display its
+    # own receipt and cite exactly the original receipt shown on the sale row.
+    sale = p.locator("tr[data-kind='sale_consumption']")
+    sale.get_by_text("Müügitšekk", exact=True).click()
+    sale_doc = sale.locator("pre")
+    expect(sale_doc).to_contain_text("Mineraalvesi 0,5 l")
+    match = re.search(r"Tšekk nr (\d+)", sale_doc.inner_text())
+    assert match, sale_doc.inner_text()
+    refund = p.locator("tr[data-kind='refund_restock']")
+    refund.get_by_text("Tagastustšekk", exact=True).click()
+    expect(refund.locator("pre")).to_contain_text(f"Algne tšekk nr {match[1]}")
+    expect(refund.locator("pre")).to_contain_text("pudel avamata")
+    expect(p.locator("tr[data-kind='receipt'] details")).to_have_count(0)
 
     # another item, entered as an ingredient: the choice says what happens, one click does it
     p.locator('[data-tab="recipes"]').click()
