@@ -48,3 +48,30 @@ sale, payment, stock or ledger entries.
 A real adapter must demonstrate exhaustive lookup of committed records,
 stable provider/company/account identifiers and provider-side idempotency
 before any real delivery is enabled. No Merit or other service was contacted.
+
+## POS revenue and tender mapping
+
+`books_mapping.freeze_pos` builds a journal from an exact completed POS event
+already staged by `books.export`. The caller supplies an explicit account map
+for the event's outlet; there are no default account numbers or live settings.
+The mapping snapshot stays with that original journal. A refund at the same
+outlet reverses the original account mapping even if codes later change;
+switching provider/company/outlet requires a separate reconciliation decision.
+The snapshot is internal metadata, not part of the journal sent to a provider.
+
+- Cash uses the amount actually received/paid, and the difference from the
+  invoiced amount is a separate rounding line. Card goes to a clearing account,
+  not to the bank. Transfer goes to receivables, with the original invoice
+  identifier, not to the bank even if a statement later matched.
+- Revenue and output VAT use the recorded net/VAT cents and historical rate
+  on the source lines. The mapper checks balance; it never recalculates past
+  VAT by applying today's rate. The card amount in a v1 refund is read from the
+  exact committed refund row, because the legacy event does not include it.
+- A refund at a different outlet can have the original outlet on its event
+  but take cash from another register. That path is explicitly held instead
+  of attributing the payout to the wrong outlet. Zero-value documents, missing
+  mappings, inconsistent totals, pending card tenders and unsupported cases
+  do not generate a journal or a receipt.
+- This prepares only the revenue side: no inventory/COGS, supplier postings,
+  bank settlement, live mapping UI, retry sender or tax export. A real account
+  chart and external receipt workflow still need separate validation.
