@@ -2,14 +2,15 @@
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import json
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from axar_pos import books_delivery, reconcile, worker
-from axar_pos.books_mapping import AccountMap, MappingError, _sale_tenders, freeze_pos
-from axar_pos.books_readback import Readback
+from axar_pos.books_mapping import AccountMap, CashCustodyMap, MappingError, _sale_tenders, freeze_pos
+from axar_pos.books_readback import Candidate, Readback
 from axar_pos.models import BooksDelivery, ExportQueue, Location, OutboxEvent, Register
 from test_books_readback import LocalProvider
 from test_e2e_chain_reconciliation import day  # noqa: F401
@@ -170,24 +171,105 @@ def test_two_workers_freeze_once_and_missing_mapping_is_held(a, app, settings):
         assert s.scalars(select(ExportQueue.status)).one() == "pending"
 
 
-def test_refund_paid_at_another_outlet_requires_cash_custody_mapping(a, app, settings):
+def _other_drawer(a, app):
     with app.state.session_factory.begin() as s:
         location = Location(tenant_id="t-a", code="B", name="Second synthetic outlet")
         s.add(location); s.flush()
         s.add(Register(tenant_id="t-a", location_id=location.id, code="R3", name="Other drawer"))
+        location_id = location.id
+    drawer = a.open_drawer(register="R3")
+    return CashCustodyMap("fake", "test-company", location_id, "LOCATION-B", "cash-B", "rounding-B"), drawer
+
+
+def test_cross_outlet_refund_books_revenue_at_sale_and_cash_at_historical_drawer(a, app, settings, clock):
     a.open_drawer(register="R1")
-    a.open_drawer(register="R3")
+    payout, drawer = _other_drawer(a, app)
+    sale = a.sell([("SAI", 1)], 200).json()
+    refund = a.as_role("manager").refund(sale["id"], [(1, 1)], register="R3")
+    assert refund.status_code == 201, refund.text
+    assert (refund.json()["total_cents"], refund.json()["cash_paid_cents"]) == (199, 200)
+    worker.run_once(app.state.request_factory, settings, "mapping")
+    ev, loc = source(app, sale["id"])
+    chart = accounts(loc)
+    f = app.state.request_factory
+    freeze_pos(f, "t-a", ev, chart)
+    refund_event, event_location = source(app, refund.json()["id"])
+    assert event_location == loc  # refund envelope still identifies the original sale outlet.
+    for bad in (None, replace(payout, location_id=loc), replace(payout, company="different-company"),
+                replace(payout, provider="different-provider"), replace(payout, outlet=chart.outlet)):
+        with pytest.raises(MappingError, match="cross-location refund"):
+            freeze_pos(f, "t-a", refund_event, chart, payout=bad)
+    with app.state.session_factory.begin() as s:
+        assert len(s.scalars(select(BooksDelivery)).all()) == 1
+        # Simulate later register reassignment. The historic opening, not the
+        # register's current location, supplies evidence of the cash outlet.
+        s.execute(text("UPDATE registers SET location_id=:loc WHERE tenant_id='t-a' AND code='R3'"), {"loc":loc})
+
+    credit_note = freeze_pos(f, "t-a", refund_event, chart, payout=payout)
+    assert credit_note.outlet == "LOCATION-A"
+    assert simple(credit_note) == amounts(("cash-B", 0, 200), ("rounding-B", 1, 0),
+                                         ("sales-revenue", 160, 0), ("output-tax", 39, 0))
+    assert {line.account: dict(line.dimensions)["outlet"] for line in credit_note.lines} == {
+        "cash-B": "LOCATION-B", "rounding-B": "LOCATION-B", "sales-revenue": "LOCATION-A",
+        "output-tax": "LOCATION-A",
+    }
+    assert freeze_pos(f, "t-a", refund_event, chart, payout=payout) == credit_note
+    with pytest.raises(ValueError, match="already frozen"):
+        freeze_pos(f, "t-a", refund_event, chart, payout=replace(payout, cash="cash-B-new"))
+
+    wrong = replace(credit_note, lines=tuple(
+        replace(line, dimensions=(("outlet", "LOCATION-A"),)) if line.account == "cash-B" else line
+        for line in credit_note.lines))
+    assert books_delivery.recover(f, "t-a", refund_event, lambda *_: ([Candidate("cr-B", wrong)], True),
+                                  now=clock()) == Readback("unknown")
+    assert books_delivery.recover(f, "t-a", refund_event, lambda *_: ([Candidate("cr-B", credit_note)], True),
+                                  now=clock()) == Readback("verified", "cr-B")
+    with app.state.session_factory() as s:
+        proof = s.scalars(select(BooksDelivery).where(BooksDelivery.receipt_id == "cr-B")).one()
+        frozen = json.loads(proof.journal)["pos_mapping"]["cash_custody"]
+        assert frozen["drawer_id"] == drawer["id"]
+        assert s.get(OutboxEvent, frozen["opened_event_id"]).location_id == payout.location_id
+
+
+def test_mixed_cross_outlet_refund_changes_only_the_cash_outlet(a, app, settings):
+    a.open_drawer()
+    payout, _ = _other_drawer(a, app)
+    order = open_bill(a, [("KOHV", 2)])
+    assert pay(a, order["id"], "card", 200, 500).status_code == 201
+    sale = pay(a, order["id"], "cash", 300, 500, tendered_cents=300).json()["bill"]["sale_id"]
+    refund = a.as_role("manager").refund(sale, [(1, 1)], register="R3")
+    assert refund.status_code == 201, refund.text
+    worker.run_once(app.state.request_factory, settings, "mapping")
+    ev, loc = source(app, sale)
+    chart = accounts(loc)
+    f = app.state.request_factory
+    freeze_pos(f, "t-a", ev, chart)
+    r = freeze_pos(f, "t-a", source(app, refund.json()["id"])[0], chart, payout=payout)
+    assert simple(r) == amounts(("card-clearing", 0, 200), ("cash-B", 0, 50),
+                               ("sales-revenue", 201, 0), ("output-tax", 49, 0))
+    assert {line.account: dict(line.dimensions)["outlet"] for line in r.lines} == {
+        "cash-B": "LOCATION-B", "card-clearing": "LOCATION-A", "sales-revenue": "LOCATION-A",
+        "output-tax": "LOCATION-A",
+    }
+
+
+def test_missing_historical_drawer_outlet_cannot_be_inferred(a, app, settings):
+    a.open_drawer()
+    payout, drawer = _other_drawer(a, app)
     sale = a.sell([("KOHV", 1)], 250).json()
     refund = a.as_role("manager").refund(sale["id"], [(1, 1)], register="R3")
     assert refund.status_code == 201, refund.text
     worker.run_once(app.state.request_factory, settings, "mapping")
     ev, loc = source(app, sale["id"])
     chart = accounts(loc)
-    freeze_pos(app.state.request_factory, "t-a", ev, chart)
-    refund_event, event_location = source(app, refund.json()["id"])
-    assert event_location == loc  # current event assigns the sale outlet; cash left R3.
-    with pytest.raises(MappingError, match="cross-location refund"):
-        freeze_pos(app.state.request_factory, "t-a", refund_event, chart)
+    f = app.state.request_factory
+    freeze_pos(f, "t-a", ev, chart)
+    with app.state.session_factory.begin() as s:
+        s.execute(text("""UPDATE outbox_events SET location_id=NULL
+                        WHERE tenant_id='t-a' AND type='drawer.opened' AND aggregate_id=:drawer"""),
+                  {"drawer": str(drawer["id"])})
+    with pytest.raises(MappingError, match="drawer outlet is not proven"):
+        freeze_pos(f, "t-a", source(app, refund.json()["id"])[0], chart, payout=payout)
     with app.state.session_factory() as s:
         assert len(s.scalars(select(BooksDelivery)).all()) == 1
         assert reconcile._books_export(s, "t-a").pending[0]["export_rows_not_acknowledged"] == 2

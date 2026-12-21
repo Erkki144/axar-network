@@ -67,11 +67,15 @@ The snapshot is internal metadata, not part of the journal sent to a provider.
   on the source lines. The mapper checks balance; it never recalculates past
   VAT by applying today's rate. The card amount in a v1 refund is read from the
   exact committed refund row, because the legacy event does not include it.
-- A refund at a different outlet can have the original outlet on its event
-  but take cash from another register. That path is explicitly held instead
-  of attributing the payout to the wrong outlet. Zero-value documents, missing
-  mappings, inconsistent totals, pending card tenders and unsupported cases
-  do not generate a journal or a receipt.
+- Cross-outlet cash uses the refund's recorded drawer and its unique earlier
+  `drawer.opened` event (historical outlet, not the register's current location).
+  With a distinct, same-provider/company payout mapping, the cash and cash
+  rounding lines use the payout outlet and accounts. Revenue, VAT and any card
+  portion keep the original outlet. Both outlet dimensions must match on
+  readback. The journal stores the exact drawer/opening reference internally.
+  Missing or ambiguous provenance and different-company postings are held.
+- Zero-value documents, missing mappings, inconsistent totals, pending card
+  tenders and unsupported cases do not generate a journal or a receipt.
 - This prepares only the revenue side: no inventory/COGS, supplier postings,
   bank settlement, live mapping UI, retry sender or tax export. A real account
   chart and external receipt workflow still need separate validation.

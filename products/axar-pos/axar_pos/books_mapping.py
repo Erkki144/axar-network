@@ -5,6 +5,7 @@ COGS, bank settlements or an accountant-approved chart of accounts.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, replace
@@ -15,7 +16,7 @@ from sqlalchemy import select
 from . import books_delivery as delivery
 from .books_readback import Journal, JournalLine
 from .db import bind_tenant
-from .models import OutboxEvent, Payment, Refund, RefundLine, Register, Sale, SaleLine
+from .models import DrawerSession, Location, OutboxEvent, Payment, Refund, RefundLine, Sale, SaleLine
 
 
 class MappingError(ValueError):
@@ -34,6 +35,23 @@ class AccountMap:
     revenue: str
     rounding: str
     vat_accounts: tuple[tuple[int, str], ...]
+
+
+@dataclass(frozen=True)
+class CashCustodyMap:
+    provider: str
+    company: str
+    location_id: int
+    outlet: str
+    cash: str
+    rounding: str
+
+
+@dataclass(frozen=True)
+class _CashCustody:
+    mapping: CashCustodyMap
+    drawer_id: int
+    opened_event_id: str
 
 
 @dataclass(frozen=True)
@@ -96,7 +114,8 @@ def _sale_tenders(payload: dict, version: int) -> list[Tender]:
     return result
 
 
-def _journal(mapping: AccountMap, source: dict, tenders: list[Tender], *, refund=False) -> Journal:
+def _journal(mapping: AccountMap, source: dict, tenders: list[Tender], *, refund=False,
+             custody: _CashCustody | None = None) -> Journal:
     total = _integer(source.get("total_cents"), "total")
     total_tax = _integer(source.get("vat_cents"), "VAT")
     net = _integer(source.get("net_cents"), "net")
@@ -136,19 +155,25 @@ def _journal(mapping: AccountMap, source: dict, tenders: list[Tender], *, refund
             delta = direction * signed_debit
             rows.append(JournalLine(_label(account, "account mapping"), max(delta, 0), max(-delta, 0), dims))
 
-    accounts = {"cash": mapping.cash, "card": mapping.card_clearing, "transfer": mapping.receivable}
+    payout = custody.mapping if custody else None
+    original_dims = (("outlet", mapping.outlet),) if payout else ()
+    cash_dims = (("outlet", payout.outlet),) if payout else ()
+    accounts = {"cash": payout.cash if payout else mapping.cash, "card": mapping.card_clearing,
+                "transfer": mapping.receivable}
     # Sorting avoids remapping the same immutable document if tender ordering changes.
     for p in sorted(tenders, key=lambda x: (x.method, x.invoice or "", x.amount, x.rounding)):
-        dims = (("invoice_id", p.invoice),) if p.invoice is not None else ()
+        dims = cash_dims if p.method == "cash" else original_dims
+        if p.invoice is not None:
+            dims += (("invoice_id", p.invoice),)
         add(accounts[p.method], p.amount + p.rounding, dims)
     vat = dict(mapping.vat_accounts)
     if len(vat) != len(mapping.vat_accounts):
         raise MappingError("duplicate VAT account mapping")
     for rate, (base, tax) in sorted(rates.items()):
-        dims = (("vat_rate_bp", str(rate)),)
+        dims = original_dims + (("vat_rate_bp", str(rate)),)
         add(mapping.revenue, -base, dims)
         add(vat.get(rate), -tax, dims)
-    add(mapping.rounding, -rounding)
+    add(payout.rounding if payout else mapping.rounding, -rounding, cash_dims)
     raw_date = _label(source.get("business_date"), "date")
     return Journal(mapping.company, mapping.outlet, "", date.fromisoformat(raw_date), "EUR", tuple(rows))
 
@@ -200,24 +225,63 @@ def _event(s, tenant_id: str, event_id: str) -> OutboxEvent | None:
     return s.scalar(select(OutboxEvent).where(OutboxEvent.id == event_id, OutboxEvent.tenant_id == tenant_id))
 
 
+
+def _cash_custody(s, event: OutboxEvent, drawer_id: int, register_id: int, original: AccountMap,
+                  payout: CashCustodyMap | None) -> _CashCustody | None:
+    """Prove the refund's location from its own historical drawer opening."""
+    drawer = s.execute(select(DrawerSession.register_id, DrawerSession.opened_at, DrawerSession.opening_float_cents)
+                       .where(DrawerSession.id == drawer_id, DrawerSession.tenant_id == event.tenant_id)).one_or_none()
+    opened = list(s.scalars(select(OutboxEvent).where(
+        OutboxEvent.tenant_id == event.tenant_id, OutboxEvent.type == "drawer.opened",
+        OutboxEvent.aggregate_type == "drawer_session", OutboxEvent.aggregate_id == str(drawer_id),
+    ).limit(2)))
+    if drawer is None or drawer.register_id != register_id or len(opened) != 1:
+        raise MappingError("missing or ambiguous refund drawer opening")
+    opening = opened[0]
+    if (opening.version, opening.aggregate_version) != (1, 1) or not (
+        opening.recorded_seq and event.recorded_seq and opening.recorded_seq < event.recorded_seq
+    ) or opening.occurred_at != drawer.opened_at or (
+        hashlib.sha256(opening.payload.encode()).hexdigest() != opening.payload_hash
+    ):
+        raise MappingError("refund drawer opening provenance does not match")
+    payload = json.loads(opening.payload)
+    if payload != {"drawer_id": drawer_id, "register_id": register_id,
+                   "opening_float_cents": drawer.opening_float_cents}:
+        raise MappingError("refund drawer opening payload does not match")
+    location = s.scalar(select(Location.id).where(
+        Location.id == opening.location_id, Location.tenant_id == event.tenant_id))
+    if location is None:
+        raise MappingError("refund drawer outlet is not proven")
+    if location == original.location_id:
+        if payout is not None:
+            raise MappingError("separate cash-custody mapping is only for cross-location refunds")
+        return None
+    if payout is None or (
+        payout.provider, payout.company, payout.location_id
+    ) != (original.provider, original.company, location) or payout.outlet == original.outlet:
+        raise MappingError("cross-location refund requires cash-custody mapping for the actual outlet in the same company")
+    _label(payout.outlet, "payout outlet")
+    _label(payout.cash, "payout cash account")
+    _label(payout.rounding, "payout rounding account")
+    return _CashCustody(payout, drawer_id, opening.id)
+
 def _refund_plan(s, tenant_id: str, event: OutboxEvent, source: dict,
-                 mapping: AccountMap) -> tuple[AccountMap, list[Tender]]:
+                 mapping: AccountMap, payout: CashCustodyMap | None) -> tuple[AccountMap, list[Tender], _CashCustody | None]:
     # The v1 event does not have the recorded card/cash split. Never infer it
     # from the original split or today’s card balances; use the actual refund.
     r = s.execute(select(
         Refund.original_sale_id, Refund.payment_method, Refund.total_cents, Refund.net_cents,
         Refund.vat_cents, Refund.cash_paid_cents, Refund.cash_rounding_cents, Refund.card_refund_cents,
-        Refund.business_date, Refund.register_id, Register.location_id,
-    ).join(Register, (Register.id == Refund.register_id) & (Register.tenant_id == tenant_id))
-     .where(Refund.tenant_id == tenant_id, Refund.id == event.aggregate_id)).one_or_none()
+        Refund.business_date, Refund.register_id, Refund.drawer_session_id,
+    ).where(Refund.tenant_id == tenant_id, Refund.id == event.aggregate_id)).one_or_none()
     if r is None or tuple(r)[:7] != tuple(source.get(k) for k in (
         "original_sale_id", "payment_method", "total_cents", "net_cents", "vat_cents", "cash_paid_cents",
         "cash_rounding_cents",
-    )) or r.business_date.isoformat() != source.get("business_date") or r.register_id != source.get("register_id"):
+    )) or r.business_date.isoformat() != source.get("business_date") or (
+        r.register_id, r.drawer_session_id
+    ) != (source.get("register_id"), source.get("drawer_session_id")):
         raise MappingError("refund event does not match the recorded refund")
     _line_proof(s, tenant_id, event.aggregate_id, source, refund=True)
-    if r.location_id != mapping.location_id:
-        raise MappingError("cross-location refund requires an explicit cash-custody mapping")
     original_events = list(s.scalars(select(OutboxEvent).where(
         OutboxEvent.tenant_id == tenant_id, OutboxEvent.type == "pos.sale.completed",
         OutboxEvent.aggregate_id == r.original_sale_id)))
@@ -249,24 +313,31 @@ def _refund_plan(s, tenant_id: str, event: OutboxEvent, source: dict,
     method = source.get("payment_method")
     if method != sale.get("payment_method"):
         raise MappingError("refund method differs from original sale")
+    if method in ("transfer", "card") and payout is not None:
+        raise MappingError("noncash refund has no cash-custody mapping")
     if method == "transfer":
         if len(sale_tenders) != 1 or any((card, r.cash_paid_cents, r.cash_rounding_cents)):
             raise MappingError("credit note needs one invoice, no cash or card")
-        return historic, [Tender("transfer", total, invoice=sale_tenders[0].invoice)]
+        return historic, [Tender("transfer", total, invoice=sale_tenders[0].invoice)], None
     if not 0 <= card <= min(total, sum(t.amount for t in sale_tenders if t.method == "card")):
         raise MappingError("card refund exceeds original card portion")
     if method == "card":
         if card != total or r.cash_paid_cents or r.cash_rounding_cents:
             raise MappingError("card refund cannot move cash")
-        return historic, [Tender("card", card)]
+        return historic, [Tender("card", card)], None
     if method in ("cash", "mixed") and not any(t.method == "transfer" for t in sale_tenders):
         parts = [Tender("card", card)] if card else []
         parts.append(Tender("cash", total - card, _integer(r.cash_rounding_cents, "refund rounding", signed=True)))
-        return historic, parts
+        custody = (_cash_custody(s, event, r.drawer_session_id, r.register_id, historic, payout)
+                   if r.cash_paid_cents or r.cash_rounding_cents else None)
+        if custody is None and payout is not None:
+            raise MappingError("refund has no cross-location cash payout")
+        return historic, parts, custody
     raise MappingError("unsupported refund tender")
 
 
-def freeze_pos(factory, tenant_id: str, event_id: str, mapping: AccountMap) -> Journal:
+def freeze_pos(factory, tenant_id: str, event_id: str, mapping: AccountMap, *,
+               payout: CashCustodyMap | None = None) -> Journal:
     """Prepare a scoped, exact export from committed sale/refund data only."""
     with factory.begin() as s:
         bind_tenant(s, tenant_id)
@@ -280,9 +351,15 @@ def freeze_pos(factory, tenant_id: str, event_id: str, mapping: AccountMap) -> J
             source.get("refund_id" if refund else "sale_id") != event.aggregate_id
         ):
             raise MappingError("event and document identity do not match")
+        custody = None
         if refund:
-            mapping, tenders = _refund_plan(s, tenant_id, event, source, mapping)
+            mapping, tenders, custody = _refund_plan(s, tenant_id, event, source, mapping, payout)
         else:
+            if payout is not None:
+                raise MappingError("a sale does not use a refund cash-custody mapping")
             tenders = _sale_plan(s, tenant_id, event, source)
-        return delivery._freeze_locked(s, row, mapping.provider, _journal(mapping, source, tenders, refund=refund),
-                                       pos_mapping=_snapshot(mapping))
+        snapshot = _snapshot(mapping)
+        if custody:
+            snapshot["cash_custody"] = asdict(custody)
+        journal = _journal(mapping, source, tenders, refund=refund, custody=custody)
+        return delivery._freeze_locked(s, row, mapping.provider, journal, pos_mapping=snapshot)
