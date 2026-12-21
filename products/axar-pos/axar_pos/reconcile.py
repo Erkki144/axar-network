@@ -45,6 +45,7 @@ from .models import (
     Item,
     KitchenTicket,
     KitchenTicketLine,
+    LateCostShare,
     MockTerminalRefund,
     Order,
     OutboxEvent,
@@ -59,6 +60,8 @@ from .models import (
     SaleLine,
     SaleRefundState,
     StockMovement,
+    Supplier,
+    SupplierDocument,
     Warehouse,
 )
 
@@ -723,6 +726,19 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
         ))
         .order_by(StockMovement.id)
     ).all()
+    shares = s.execute(
+        select(LateCostShare, SupplierDocument.doc_no, Supplier.name, Item.name)
+        .join(SupplierDocument, and_(SupplierDocument.id == LateCostShare.document_id,
+                                     SupplierDocument.tenant_id == tenant_id))
+        .outerjoin(Supplier, and_(Supplier.id == SupplierDocument.supplier_id, Supplier.tenant_id == tenant_id))
+        .outerjoin(Item, and_(Item.id == LateCostShare.item_id, Item.tenant_id == tenant_id))
+        .where(LateCostShare.tenant_id == tenant_id, LateCostShare.sale_id == sale_id)
+        .order_by(LateCostShare.id)
+    ).all()
+    # Refund movements already include refund_late_cost. Refund shares explain
+    # their source and must not be added to the total a second time.
+    invoice_delta = sum(row.amount_cents for row, *_ in shares if not row.refund_id)
+    posted_cogs = sum(m.cogs_cents for m, *_ in moves)
     exports = list(s.scalars(select(ExportQueue).where(ExportQueue.tenant_id == tenant_id,
                                                        ExportQueue.event_id.in_([e.id for e in evs]))))
     journal = list(s.scalars(select(DeviceJournalEntry).where(DeviceJournalEntry.tenant_id == tenant_id,
@@ -763,6 +779,17 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
                              "item_name": name, "uom": uom, "warehouse_name": warehouse,
                              "business_date": m.business_date.isoformat()}
                             for m, name, uom, warehouse in moves],
+        "late_cost": {
+            "original_cogs_cents": sum(m.cogs_cents for m, *_ in moves if m.kind == "sale_consumption"),
+            "refund_cogs_cents": sum(m.cogs_cents for m, *_ in moves if m.ref_type == "refund"),
+            "invoice_delta_cents": invoice_delta,
+            "current_cogs_cents": posted_cogs + invoice_delta,
+            "shares": [{"document_id": row.document_id, "document_no": no, "supplier_name": supplier,
+                        "sale_ref_line": row.sale_ref_line, "item_id": row.item_id, "item_name": item,
+                        "warehouse_id": row.warehouse_id, "refund_id": row.refund_id or None,
+                        "amount_cents": row.amount_cents, "posted_at": row.created_at.isoformat()}
+                       for row, no, supplier, item in shares],
+        },
         "accounting_export": [{"event_id": x.event_id, "event_type": x.event_type, "status": x.status,
                                "receipt_id": x.receipt_id} for x in exports],
         "device_journal": [{"stream": j.stream_id, "seq": j.seq, "entry_id": j.id, "type": j.entry_type}
