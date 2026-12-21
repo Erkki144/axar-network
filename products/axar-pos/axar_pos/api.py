@@ -3189,14 +3189,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inv_production(who: Stockkeeper, s: Db):
         return inventory.list_production(s, who.tenant_id)
 
-    @app.get("/api/v1/inventory/production/{batch_id}/stock-entries")
-    def inv_production_entries(batch_id: str, who: Stockkeeper, s: Db):
+    def _own_production_batch(s, who, batch_id: str):
         batch = s.scalar(select(inventory.ProductionBatch).where(
             inventory.ProductionBatch.id == batch_id, inventory.ProductionBatch.tenant_id == who.tenant_id))
         if batch is None:
             raise services.NotFound("production batch not found")
         _own_warehouse(s, who, batch.warehouse_id, "production entries are visible in your own location")
-        return inventory.production_batch_entries(s, batch)
+        return batch
+
+    @app.get("/api/v1/inventory/production/{batch_id}/stock-entries")
+    def inv_production_entries(batch_id: str, who: Stockkeeper, s: Db):
+        return inventory.production_batch_entries(s, _own_production_batch(s, who, batch_id))
+
+    @app.get("/api/v1/inventory/production/{batch_id}")
+    def inv_production_batch(batch_id: str, who: Stockkeeper, s: Db):
+        batch = _own_production_batch(s, who, batch_id)
+        return {**inventory.batch_out(s, batch), "stock_entries": inventory.production_batch_entries(s, batch)}
 
     @app.get("/api/v1/inventory/stock")
     def inv_stock(who: Stockkeeper, s: Db):
