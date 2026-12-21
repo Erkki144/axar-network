@@ -87,8 +87,12 @@ def test_a_database_already_at_0043_gets_the_table_and_the_refund_brings_the_sha
 @PG_ONLY
 def test_downgrade_to_0043_removes_only_late_cost_shares(database_urls, app):
     url = database_urls[1]
-    _, before = _migrate(url, "head")
-    _, after = _migrate(url, "0043", down=True)
-    assert before - after == {"late_cost_shares"}
-    _, again = _migrate(url, "head")
-    assert again == before
+    # Verify the exact revision under test. Downgrading straight from head
+    # would also (correctly) remove tables added by newer migrations.
+    version, before = _migrate(url, "0044", down=True)
+    assert version == "0044"
+    version, after = _migrate(url, "0043", down=True)
+    assert version == "0043" and before - after == {"late_cost_shares"} and not after - before
+    version, again = _migrate(url, "0044")
+    assert version == "0044" and again == before
+    _migrate(url, "head")
