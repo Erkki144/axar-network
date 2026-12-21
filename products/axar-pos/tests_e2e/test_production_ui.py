@@ -73,6 +73,8 @@ def test_batch_recipe_and_produce(page):  # noqa: F811
     p.locator('[data-tab="production"]').click()
     batch = p.locator("table.inv-batches tbody tr")
     expect(batch).to_have_count(1)
+    first_id = batch.get_attribute("data-batch")
+    assert first_id
     expect(batch).to_contain_text("Supp portsjon")
     expect(batch).to_contain_text("20,00 €")
     batch.get_by_text("Laokanded", exact=True).click()
@@ -89,3 +91,29 @@ def test_batch_recipe_and_produce(page):  # noqa: F811
     expect(made).to_contain_text("laoväärtuse muutus 20,00 €")
     p.locator('[data-tab="stock"]').click()
     expect(p.locator("#inv-body")).to_contain_text("Supp portsjon")
+
+
+    # Make a second batch of the same product on the same day. The stock card
+    # must open the exact source, not the latest batch or any name/date match.
+    p.locator('[data-tab="production"]').click()
+    p.select_option("#prod-item", label="Supp portsjon (tk)")
+    p.fill("#prod-batches", "1")
+    p.click("#prod-go")
+    expect(p.locator("table.inv-batches tbody tr")).to_have_count(2)
+    p.locator('[data-tab="stock"]').click()
+    stock = p.locator("tr[data-item]").filter(has_text="Kartul").first
+    stock.get_by_role("button", name="Laokaart").click()
+    consumes = p.locator(".inv-card tr[data-kind='production_consumption']")
+    expect(consumes).to_have_count(2)
+    consumes.filter(has_text="−4 kg").get_by_text("Tootmispartii", exact=True).click()
+    older = p.locator(f".movement-production[data-batch='{first_id}']")
+    expect(older).to_contain_text("Retsepti versioon 1")
+    expect(older).to_contain_text("Toodetud 20 tk")
+    expect(older.locator("li")).to_have_count(2)
+    consumes.filter(has_text="−2 kg").get_by_text("Tootmispartii", exact=True).click()
+    newer = p.locator(f".movement-production:not([data-batch='{first_id}'])")
+    expect(newer).to_contain_text("Toodetud 10 tk")
+    p.get_by_role("button", name="← Laoseis").click()
+    p.locator("tr[data-item]").filter(has_text="Supp portsjon").first.get_by_role("button", name="Laokaart").click()
+    p.locator(".inv-card tr[data-kind='production_output']").filter(has_text="20 tk").get_by_text("Tootmispartii", exact=True).click()
+    expect(older).to_contain_text("partii omahind 20,00 €")

@@ -345,20 +345,9 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
           output.replaceChildren(el('p', 'muted', empty));
           return;
         }
-        const list = el('ul', 'trace-list');
-        for (const m of moves) {
-          const product = item(m.item_id);
-          const qty = m.qty_micro === 0 ? 'Kogus ei muutunud' : formatQty(m.qty_micro, product?.uom || '');
-          const row = el('li', null, `${KIND_ET[m.kind] || m.kind} · ${m.business_date} · ${product?.name || 'Kaup nr ' + m.item_id} · ` +
-            `${whName(m.warehouse_id)} · ${qty} · laoväärtuse muutus ${formatEuro(m.value_cents)}` +
-            (showCogs ? ` · müüdud kauba kulu muutus ${formatEuro(m.cogs_cents)}` : '') +
-            (m.negative_stock ? ' · Koostisosa laoseis läks miinusesse' : ''));
-          row.dataset.kind = m.kind;
-          list.append(row);
-        }
         output.replaceChildren();
         if (recipeVersion != null) output.append(el('p', 'muted', `Kasutatud retsepti versioon: ${recipeVersion}`));
-        output.append(list);
+        output.append(stockEntriesList(moves, showCogs));
       } catch (e) {
         if (current !== generation || !details.isConnected) return;
         output.replaceChildren(stateBox('error', e.status === 403
@@ -367,6 +356,21 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       }
     });
     return details;
+  }
+
+  function stockEntriesList(moves, showCogs) {
+    const list = el('ul', 'trace-list');
+    for (const m of moves) {
+      const product = item(m.item_id);
+      const qty = m.qty_micro === 0 ? 'Kogus ei muutunud' : formatQty(m.qty_micro, product?.uom || '');
+      const row = el('li', null, `${KIND_ET[m.kind] || m.kind} · ${m.business_date} · ${product?.name || 'Kaup nr ' + m.item_id} · ` +
+        `${whName(m.warehouse_id)} · ${qty} · laoväärtuse muutus ${formatEuro(m.value_cents)}` +
+        (showCogs ? ` · müüdud kauba kulu muutus ${formatEuro(m.cogs_cents)}` : '') +
+        (m.negative_stock ? ' · Koostisosa laoseis läks miinusesse' : ''));
+      row.dataset.kind = m.kind;
+      list.append(row);
+    }
+    return list;
   }
 
   /** S2 receiving check: per line, what actually arrived – OK, short, damaged or extra. Each
@@ -831,15 +835,27 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     return panel;
   }
 
+  function productionSource(batch) {
+    const panel = el('div', 'movement-production');
+    panel.dataset.batch = batch.id;
+    panel.append(el('strong', null, `Tootmispartii: ${batch.name}`),
+      el('p', null, `${when(batch.created_at)} · ${whName(batch.warehouse_id)} · Retsepti versioon ${batch.recipe_version}`),
+      el('p', null, `Toodetud ${formatQty(batch.output_qty_micro, batch.uom)} · partii omahind ${formatEuro(batch.cost_cents)}`));
+    if (batch.stock_entries.length) panel.append(stockEntriesList(batch.stock_entries, false));
+    else panel.append(el('p', 'muted', 'Selle partii laokandeid ei leitud.'));
+    return panel;
+  }
+
   // The movement already records its exact source. Never search by price, date,
-  // or item name. Use the existing receipt and purchase-document permissions.
+  // or item name. Each source applies its own existing read permissions.
   function movementSource(m, itemId) {
     const sale = m.ref_type === 'sale' && m.kind === 'sale_consumption';
     const refund = m.ref_type === 'refund' && ['refund_restock', 'refund_late_cost'].includes(m.kind);
     const purchase = m.ref_type === 'supplier_document' &&
       ['receipt', 'supplier_return', 'invoice_adjustment', 'cogs_adjustment'].includes(m.kind);
-    if (!m.ref_id || (!sale && !refund && !purchase)) return null;
-    const label = sale ? 'Müügitšekk' : refund ? 'Tagastustšekk' :
+    const production = m.ref_type === 'production' && ['production_consumption', 'production_output'].includes(m.kind);
+    if (!m.ref_id || (!sale && !refund && !purchase && !production)) return null;
+    const label = sale ? 'Müügitšekk' : refund ? 'Tagastustšekk' : production ? 'Tootmispartii' :
       m.kind === 'supplier_return' ? 'Algne ostudokument' : 'Ostudokument';
     const details = el('details', 'movement-receipt');
     details.dataset.movement = String(m.id);
@@ -853,9 +869,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       try {
         const ref = encodeURIComponent(m.ref_id);
         const path = purchase ? `/api/v1/inventory/documents/${ref}` :
-          `/api/v1/${sale ? 'sales' : 'refunds'}/${ref}/receipt.txt`;
+          production ? `/api/v1/inventory/production/${ref}` : `/api/v1/${sale ? 'sales' : 'refunds'}/${ref}/receipt.txt`;
         const { data } = await api(path);
-        output.replaceChildren(purchase ? supplierSource(data, m, itemId) : el('pre', 'recon-detail', data));
+        output.replaceChildren(purchase ? supplierSource(data, m, itemId) :
+          production ? productionSource(data) : el('pre', 'recon-detail', data));
       } catch (e) {
         const retry = el('button', 'secondary-btn', 'Proovi uuesti'); retry.type = 'button';
         retry.addEventListener('click', load);
@@ -877,7 +894,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const [{ data: moves }, packs] = await Promise.all([api(`/api/v1/inventory/items/${r.item_id}/card`),
       reuse ? kept : packsPanel(r)]);
     if (gen !== stockGen) return;
-    // Keep an open receipt on a live stock refresh, like the pack editor.
+    // Keep an open source document on a live stock refresh, like the pack editor.
     const opened = new Map(reuse ? [...body.querySelectorAll('.movement-receipt[open]')]
       .map(d => [d.dataset.movement, d]) : []);
     body.replaceChildren();

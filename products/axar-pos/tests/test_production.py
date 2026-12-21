@@ -154,3 +154,18 @@ def test_batch_stock_entries_stay_on_original_recipe_and_warehouse(kitchen, shop
     assert world.admin(tenant="t-b").get(path).status_code == 404
     assert shop["till"].get(path).status_code in (401, 403)
     assert adm.get("/api/v1/inventory/production/missing/stock-entries").status_code == 404
+
+    first_source = f"/api/v1/inventory/production/{first['id']}"
+    got = mgr.get(first_source)
+    assert got.status_code == 200, got.text
+    data = got.json()
+    assert (data["id"], data["recipe_version"], data["cost_cents"], data["output_qty_micro"]) == (
+        first["id"], 1, 2000, 20 * KG)
+    assert data["stock_entries"] == entries
+    for item in ("pot", "soup"):
+        card = adm.get(f"/api/v1/inventory/items/{k[item]}/card").json()
+        refs = {m["ref_id"] for m in card if m["ref_type"] == "production" and m["warehouse_id"] == k["w1"]}
+        assert refs == {first["id"], second["id"]}
+    assert mgr.get(f"/api/v1/inventory/production/{remote.json()['id']}").status_code == 403
+    assert world.admin(tenant="t-b").get(first_source).status_code == 404
+    assert shop["till"].get(first_source).status_code in (401, 403)
