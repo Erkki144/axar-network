@@ -761,30 +761,58 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     return box;
   }
 
+  function supplierSource(d, m, itemId) {
+    const supplier = st.suppliers.find(x => x.id === d.supplier_id);
+    const type = d.doc_type === 'delivery_note' ? 'Saateleht' : 'Ostuarve';
+    const panel = el('div', 'movement-document');
+    panel.append(el('strong', null, `${type} ${d.doc_no}`),
+      el('p', null, `${supplier?.name || 'Tarnija nr ' + d.supplier_id} · ${d.doc_date} · ${whName(d.warehouse_id)}`),
+      el('p', null, `Dokumendi netosumma ${formatEuro(d.net_cents)}`));
+    // Only a receipt's movement ref_line is a supplier line number.
+    // On a revaluation or return it identifies a posting, not an invoice row.
+    if (m.kind === 'receipt') {
+      const row = d.lines.find(l => l.line_no === m.ref_line && l.item_id === itemId);
+      if (row) {
+        const product = item(row.item_id);
+        panel.append(el('p', 'movement-document-line', `Rida ${row.line_no}: ${product?.name || 'Kaup nr ' + row.item_id} · ` +
+          `dokumendil ${formatQty(row.qty_micro, product?.uom || '')} · neto ${formatEuro(row.net_cents)}`));
+      } else {
+        panel.append(el('p', 'muted', 'Täpset dokumendirida ei leitud.'));
+      }
+    }
+    return panel;
+  }
+
   // The movement already records its exact source. Never search by price, date,
-  // or item name. The existing receipt endpoints still enforce location access.
-  function movementReceipt(m) {
+  // or item name. Use the existing receipt and purchase-document permissions.
+  function movementSource(m, itemId) {
     const sale = m.ref_type === 'sale' && m.kind === 'sale_consumption';
     const refund = m.ref_type === 'refund' && ['refund_restock', 'refund_late_cost'].includes(m.kind);
-    if (!m.ref_id || (!sale && !refund)) return null;
+    const purchase = m.ref_type === 'supplier_document' &&
+      ['receipt', 'supplier_return', 'invoice_adjustment', 'cogs_adjustment'].includes(m.kind);
+    if (!m.ref_id || (!sale && !refund && !purchase)) return null;
+    const label = sale ? 'Müügitšekk' : refund ? 'Tagastustšekk' :
+      m.kind === 'supplier_return' ? 'Algne ostudokument' : 'Ostudokument';
     const details = el('details', 'movement-receipt');
     details.dataset.movement = String(m.id);
-    details.append(el('summary', null, sale ? 'Müügitšekk' : 'Tagastustšekk'));
+    details.append(el('summary', null, label));
     const output = el('div'); output.setAttribute('aria-live', 'polite'); details.append(output);
     let loading = false;
     async function load() {
       if (loading) return;
       loading = true;
-      output.replaceChildren(el('p', 'muted', 'Laadin tšekki…'));
+      output.replaceChildren(el('p', 'muted', 'Laadin dokumenti…'));
       try {
-        const path = sale ? 'sales' : 'refunds';
-        const { data } = await api(`/api/v1/${path}/${encodeURIComponent(m.ref_id)}/receipt.txt`);
-        output.replaceChildren(el('pre', 'recon-detail', data));
+        const ref = encodeURIComponent(m.ref_id);
+        const path = purchase ? `/api/v1/inventory/documents/${ref}` :
+          `/api/v1/${sale ? 'sales' : 'refunds'}/${ref}/receipt.txt`;
+        const { data } = await api(path);
+        output.replaceChildren(purchase ? supplierSource(data, m, itemId) : el('pre', 'recon-detail', data));
       } catch (e) {
         const retry = el('button', 'secondary-btn', 'Proovi uuesti'); retry.type = 'button';
         retry.addEventListener('click', load);
         output.replaceChildren(stateBox('error', e.status === 403
-          ? 'Selle tšeki vaatamiseks pole õigust.' : e.message), retry);
+          ? 'Selle dokumendi vaatamiseks pole õigust.' : e.message), retry);
       } finally { loading = false; }
     }
     details.addEventListener('toggle', () => { if (details.open) load(); });
@@ -816,7 +844,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         el('td', 'num', m.qty_micro ? formatQty(m.qty_micro, r.uom) : '—'), el('td', 'num', formatEuro(m.value_cents)),
         el('td', 'num', m.cogs_cents ? formatEuro(m.cogs_cents) : ''));
       const source = el('td');
-      const details = opened.get(String(m.id)) || movementReceipt(m);
+      const details = opened.get(String(m.id)) || movementSource(m, r.item_id);
       if (details) source.append(details);
       tr.append(source);
       tb.append(tr);

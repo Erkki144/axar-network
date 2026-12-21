@@ -99,7 +99,14 @@ def test_bottle_is_linked_sold_refunded_to_stock_and_unlinked(page):  # noqa: F8
     refund.get_by_text("Tagastustšekk", exact=True).click()
     expect(refund.locator("pre")).to_contain_text(f"Algne tšekk nr {match[1]}")
     expect(refund.locator("pre")).to_contain_text("pudel avamata")
-    expect(p.locator("tr[data-kind='receipt'] details")).to_have_count(0)
+    received = p.locator("tr[data-kind='receipt']")
+    received.get_by_text("Ostudokument", exact=True).click()
+    source = received.locator(".movement-document")
+    expect(source).to_contain_text("Ostuarve J-1")
+    expect(source).to_contain_text("Joogid OÜ")
+    expect(source.locator(".movement-document-line")).to_contain_text("Veepudel")
+    expect(source.locator(".movement-document-line")).to_contain_text("10 tk")
+    expect(source).not_to_contain_text("J-2")
 
     # another item, entered as an ingredient: the choice says what happens, one click does it
     p.locator('[data-tab="recipes"]').click()
