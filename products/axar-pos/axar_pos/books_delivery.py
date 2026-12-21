@@ -42,13 +42,16 @@ def _delivery(s, row: ExportQueue) -> BooksDelivery | None:
         BooksDelivery.tenant_id == row.tenant_id, BooksDelivery.export_id == row.id))
 
 
-def _encode(journal: Journal) -> str:
-    return json.dumps({**asdict(journal), "business_date": journal.business_date.isoformat()},
-                      ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+def _encode(journal: Journal, *, pos_mapping: dict | None = None) -> str:
+    data = {**asdict(journal), "business_date": journal.business_date.isoformat()}
+    if pos_mapping is not None:
+        data["pos_mapping"] = pos_mapping  # internal provenance, not part of provider readback
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def _decode(data: str) -> Journal:
     values = json.loads(data)
+    values.pop("pos_mapping", None)
     values["business_date"] = date.fromisoformat(values["business_date"])
     values["lines"] = tuple(
         JournalLine(**{**line, "dimensions": tuple(map(tuple, line["dimensions"]))}) for line in values["lines"])
@@ -57,30 +60,35 @@ def _decode(data: str) -> Journal:
 
 def freeze(factory, tenant_id: str, event_id: str, provider: str, journal: Journal) -> Journal:
     """Store the mapped plan before delivery. The immutable reference is ours."""
-    if not provider.strip() or len(provider) > 32 or not journal.company.strip() or len(journal.company) > 128:
-        raise ValueError("invalid accounting provider or company")
-    if journal.currency != "EUR" or not journal.outlet.strip() or _normalized_lines(journal) is None:
-        raise ValueError("invalid accounting journal")
-    journal = replace(journal, reference=f"AXAR:{event_id}")
-    data = _encode(journal)
     with factory.begin() as s:
         bind_tenant(s, tenant_id)
         row = _queue(s, tenant_id, event_id, lock=True)
         if row is None:
             raise ValueError("invalid accounting export")
-        if json.loads(row.payload).get("business_date") != journal.business_date.isoformat():
-            raise ValueError("accounting date does not match source event")
-        stored = _delivery(s, row)
-        if stored is not None:
-            if (stored.provider, stored.company, stored.source_hash, stored.journal) != (
-                provider, journal.company, row.payload_hash, data
-            ):
-                raise ValueError("accounting plan already frozen")
-        elif row.status == "pending" and row.receipt_id is None:
-            s.add(BooksDelivery(export_id=row.id, tenant_id=tenant_id, provider=provider,
-                                company=journal.company, source_hash=row.payload_hash, journal=data))
-        else:
-            raise ValueError("export is not pending")
+        return _freeze_locked(s, row, provider, journal)
+
+
+def _freeze_locked(s, row: ExportQueue, provider: str, journal: Journal, *,
+                   pos_mapping: dict | None = None) -> Journal:
+    if not provider.strip() or len(provider) > 32 or not journal.company.strip() or len(journal.company) > 128:
+        raise ValueError("invalid accounting provider or company")
+    if journal.currency != "EUR" or not journal.outlet.strip() or _normalized_lines(journal) is None:
+        raise ValueError("invalid accounting journal")
+    journal = replace(journal, reference=f"AXAR:{row.event_id}")
+    data = _encode(journal, pos_mapping=pos_mapping)
+    if json.loads(row.payload).get("business_date") != journal.business_date.isoformat():
+        raise ValueError("accounting date does not match source event")
+    stored = _delivery(s, row)
+    if stored is not None:
+        if (stored.provider, stored.company, stored.source_hash, stored.journal) != (
+            provider, journal.company, row.payload_hash, data
+        ):
+            raise ValueError("accounting plan already frozen")
+    elif row.status == "pending" and row.receipt_id is None:
+        s.add(BooksDelivery(export_id=row.id, tenant_id=row.tenant_id, provider=provider,
+                            company=journal.company, source_hash=row.payload_hash, journal=data))
+    else:
+        raise ValueError("export is not pending")
     return journal
 
 
