@@ -26,3 +26,25 @@ lines cannot clear the unknown state.
 This module is not wired into the delivery queue or Office. It never writes to
 either. No live accounting system, provider-specific search capability, or
 end-to-end application restart is verified here.
+
+## Durable local confirmation
+
+`books_delivery.freeze` freezes one trusted EUR mapping on the existing
+`books.export` row, checks the source event and accounting date, and assigns
+`AXAR:<event-id>`. Re-freezing with an identical plan is a no-op; changing the
+company, outlet, provider or lines requires a separate correction process.
+The mapping worker and actual provider transport are not part of this slice.
+
+`books_delivery.recover` reads the frozen plan, calls a read-only lookup
+outside the database transaction, and re-checks the exact export under lock
+before committing the verified receipt and queue state together. No sender
+or public endpoint is exposed. Missing or partial lookup stays pending. A
+receipt may only be used once in a provider company, including across tenants.
+A failed local commit may be followed by another read; it is not permission
+to resend. R8 rejects a receipt string without its stored proof. Downgrading
+reopens only the accounting rows whose proof is removed; it does not change
+sale, payment, stock or ledger entries.
+
+A real adapter must demonstrate exhaustive lookup of committed records,
+stable provider/company/account identifiers and provider-side idempotency
+before any real delivery is enabled. No Merit or other service was contacted.

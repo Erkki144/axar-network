@@ -638,6 +638,26 @@ class ExportQueue(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "destination", "event_id", name="uq_export_event"),)
 
 
+class BooksDelivery(Base):
+    """One frozen accounting plan and at most one verified proof per export."""
+
+    __tablename__ = "books_deliveries"
+
+    export_id: Mapped[int] = mapped_column(ForeignKey("export_queue.id"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    provider: Mapped[str] = mapped_column(String(32))
+    company: Mapped[str] = mapped_column(String(128))
+    source_hash: Mapped[str] = mapped_column(String(64))
+    journal: Mapped[str] = mapped_column(Text)
+    receipt_id: Mapped[str | None] = mapped_column(String(128))
+    verified_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        UniqueConstraint("provider", "company", "receipt_id", name="uq_books_provider_receipt"),
+        CheckConstraint("(receipt_id IS NULL) = (verified_at IS NULL)", name="ck_books_receipt_timestamp"),
+    )
+
+
 class DeadLetter(Base):
     """An event a consumer could not apply after bounded retries. Visible to
     operators; replay is an explicit, audited command."""
