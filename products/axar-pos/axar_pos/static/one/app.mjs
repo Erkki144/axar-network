@@ -1316,6 +1316,18 @@ function filterProducts() {
 
 function renderExpress() { const root = $('view-root'); root.replaceChildren(); renderProductGrid(root); }
 
+/** Redraw the menu under the cashier's hands: keep the typed search, its focus and caret. */
+function redrawMenu() {
+  const old = $('product-search');
+  const typing = document.activeElement === old;
+  renderExpress();
+  if (!old?.value && !typing) return;
+  const input = $('product-search');
+  input.value = old.value;
+  filterProducts();
+  if (typing) { input.focus({ preventScroll: true }); input.setSelectionRange(old.selectionStart, old.selectionEnd); }
+}
+
 const identityNote = () => (AUTH.mode === 'server' ? '' : 'Ettevõte ja kassapidaja on DEMO päised, mitte sisselogimine (RFC-0002).');
 
 function renderTables() {
@@ -1752,7 +1764,7 @@ async function applyLive() {
   if (all || p.has('catalog')) {
     try {
       await loadProducts();
-      if (S.mode === 'express' && !$('product-grid')?.contains(document.activeElement)) renderExpress();
+      if (S.mode === 'express' && !$('product-grid')?.contains(document.activeElement)) redrawMenu();
       // loadProducts dropped the quote (prices may have changed): ask the server again, else the
       // basket waits on "Arvutan serveris…" with Pay disabled until the cashier changes it.
       if (S.mode === 'express' || S.mode === 'tables') cartChanged();
