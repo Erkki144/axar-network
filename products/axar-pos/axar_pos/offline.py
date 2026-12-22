@@ -100,6 +100,30 @@ def record_contact(s: Session, *, tenant_id: str, device_id: str, now: datetime,
     s.commit()
 
 
+def take_contact(s: Session, *, tenant_id: str, device_id: str, data: dict, now: datetime,
+                 public: str | None) -> None:
+    """The central server answered (a sync or a PIN login): take over its staff
+    permissions, then renew the offline window with its policy. Permissions it
+    did not sign make the whole answer untrusted: nothing is acked or renewed."""
+    from . import authority
+
+    if data.get("authority") is not None:
+        authority.store(s, tenant_id=tenant_id, device_id=device_id, answer=data["authority"], public=public)
+    hours = (data.get("policy") or {}).get("offline_limit_hours", DEFAULT_OFFLINE_HOURS)
+    record_contact(s, tenant_id=tenant_id, device_id=device_id, now=now, limit_hours=hours)
+
+
+def refuse_if_blocked(s: Session, *, tenant_id: str, device_id: str, now: datetime) -> None:
+    """Without the centre nobody new unlocks a till that may not sell anyway:
+    its staff permissions are only good for the offline limit (#81)."""
+    st = status(s, tenant_id=tenant_id, device_id=device_id, now=now)
+    if st["reason"] == "clock_moved_back":
+        raise ClockMovedBack("the till's clock is behind the last time it used; fix the clock")
+    if st["blocked"]:
+        raise OfflineLimitExceeded("no contact with the central server within the offline limit; "
+                                   "reconnect to sign in")
+
+
 def status(s: Session, *, tenant_id: str, device_id: str, now: datetime) -> dict:
     st = s.get(EdgeSyncState, (tenant_id, device_id))
     if st is None:

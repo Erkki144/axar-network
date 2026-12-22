@@ -574,13 +574,16 @@ def _lock_device(s: Session, device: Device) -> Device:
 
 
 def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | None, now: datetime,
-                     ip: str | None, event: str = "login.pin", allowed=None) -> Staff:
+                     ip: str | None, event: str = "login.pin", allowed=None, secret=None) -> Staff:
     """#81 PIN-only login: one blind-index lookup + one Argon2 verification.
 
     Never iterates over staff hashes. Missing, unknown, inactive or not
     granted all give the same error and count against the DEVICE (durable
     lockout in the database), so the till cannot be used as a PIN oracle.
     The PIN itself is never stored or logged.
+
+    ``secret`` (edge only, ``edge_login.binder``): what the stored hash covers
+    for this person; None from it = nobody vouches for them, so no match.
     """
     device = _lock_device(s, device)
     if _locked(device.pin_locked_until, now):
@@ -593,7 +596,9 @@ def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | No
         staff = s.scalar(select(Staff).where(Staff.tenant_id == device.tenant_id,
                                              Staff.pin_index == pin_index(pepper, device.tenant_id, pin))
                          .with_for_update().execution_options(populate_existing=True))
-    ok = verify_secret(staff.pin_hash if staff is not None else None, pin)  # constant work either way
+    checked = secret(staff, pin) if secret is not None and staff is not None else pin
+    ok = verify_secret(staff.pin_hash if staff is not None and checked is not None else None,
+                       checked or pin)  # constant work either way
     usable = ok and staff is not None and not _locked(staff.pin_locked_until, now)
     if usable and (allowed or (lambda x: may_work_on(x, device)))(staff):
         staff.failed_pin_attempts, staff.pin_locked_until = 0, None
@@ -695,7 +700,7 @@ def logout(s: Session, who: Principal, now: datetime) -> None:
 
 def create_approval(s: Session, who: Principal, *, device: Device, action: str, request_hash: str,
                     approver_id: str | None, pin: str, now: datetime, ip: str | None,
-                    pepper: bytes | None = None) -> Approval:
+                    pepper: bytes | None = None, secret=None) -> Approval:
     """approver_id None = #81: the manager types only their PIN; the server
     finds them. A PIN that is wrong, not a manager's at this location, or the
     requester's own gives one generic 401 and counts against the device, so
@@ -707,7 +712,7 @@ def create_approval(s: Session, who: Principal, *, device: Device, action: str, 
             return (st.active and st.id != who.staff_id
                     and bool(roles_at(st, device.location_id) & set(MANAGER_ROLES)))
         approver = _identify_by_pin(s, device=device, pin=pin, pepper=pepper, now=now, ip=ip,
-                                    event=f"approval.{action}", allowed=is_other_manager)
+                                    event=f"approval.{action}", allowed=is_other_manager, secret=secret)
     else:
         approver = _verify_pin_for(s, device=device, staff_id=approver_id, pin=pin, now=now, ip=ip,
                                    event=f"approval.{action}")

@@ -115,17 +115,9 @@ class SyncAgent:
         return self._apply_answer(rows, data, now)
 
     def _contact(self, data: dict, now: datetime) -> None:
-        """The central server answered: take over its staff permissions, then
-        renew the offline window with its policy. Permissions it did not sign
-        make the whole answer untrusted: nothing is acked or renewed."""
-        if data.get("authority") is not None:
-            with self.factory() as s:
-                authority.store(s, tenant_id=self.tenant_id, device_id=self.device_id, answer=data["authority"],
-                                public=self.central_public_key)
-        hours = (data.get("policy") or {}).get("offline_limit_hours", offline.DEFAULT_OFFLINE_HOURS)
         with self.factory() as s:
-            offline.record_contact(s, tenant_id=self.tenant_id, device_id=self.device_id, now=now,
-                                   limit_hours=hours)
+            offline.take_contact(s, tenant_id=self.tenant_id, device_id=self.device_id, data=data, now=now,
+                                 public=self.central_public_key)
 
     def _heartbeat(self, now: datetime) -> RoundResult:
         try:

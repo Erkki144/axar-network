@@ -47,6 +47,9 @@ class Settings:
     # authority-public-key` on the centre). Staff permissions not signed with
     # it are refused (#81 O2b).
     central_public_key: str | None = None
+    # Edge node: asks the centre to check a PIN (``edge_login.over_http`` of
+    # AXAR_POS_CENTRAL_URL). None = the centre is never reachable from here.
+    central_pin_login: Callable[[str, str], tuple[int, dict | None]] | None = None
     till_idle_minutes: int = 15
     session_absolute_hours: int = 12
     admin_idle_minutes: int = 15
@@ -75,7 +78,11 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        from .edge_login import over_http
+
+        central_url = os.environ.get("AXAR_POS_CENTRAL_URL")
         return cls(
+            central_pin_login=over_http(central_url) if central_url else None,
             database_url=os.environ.get("AXAR_POS_DATABASE_URL", cls.database_url),
             admin_database_url=os.environ.get("AXAR_POS_ADMIN_DATABASE_URL") or None,
             business_timezone=os.environ.get("AXAR_POS_TIMEZONE", cls.business_timezone),
