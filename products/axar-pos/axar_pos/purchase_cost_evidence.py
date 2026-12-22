@@ -5,8 +5,9 @@ or the correctness of every historical lineage decision. Open variances retain
 their own status even if positive and negative variances net to zero.
 """
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import select, exists, or_
 
 from . import inventory
 from .models import LateCostShare, PriceVariance, StockMovement, SupplierDocument, Warehouse
@@ -17,16 +18,73 @@ def _document(s, tenant, doc_id):
         SupplierDocument.tenant_id == tenant, SupplierDocument.id == doc_id))
 
 
-def _moves(s, tenant, doc_id):
-    return list(s.scalars(select(StockMovement).where(
-        StockMovement.tenant_id == tenant, StockMovement.ref_type == "supplier_document",
-        StockMovement.ref_id == doc_id)))
+# Bounded IN clauses on both SQLite and PostgreSQL. All source rows are
+# loaded per group, not by walking every invoice's dependent tables.
+BATCH = 200
 
 
-def _cost(s, doc):
-    lines = inventory.received_lines(s, doc)
-    costs = inventory._line_costs(doc, lines)
-    return lines, costs
+def _batches(ids):
+    keys = sorted(set(ids))
+    for at in range(0, len(keys), BATCH):
+        yield keys[at:at+BATCH]
+
+
+@dataclass
+class _Context:
+    notes: dict
+    linked: dict
+    received: dict
+    moves: dict
+    variances: dict
+    shares: dict
+    sources: dict
+    own_warehouses: set
+
+
+def _load(s, tenant, invoices):
+    notes, linked, received = {}, defaultdict(list), {}
+    invoice_ids = [i.id for i in invoices]
+    note_ids = {i.matches_document_id for i in invoices}
+    for batch in _batches(note_ids):
+        for note in s.scalars(select(SupplierDocument).where(
+                SupplierDocument.tenant_id == tenant, SupplierDocument.id.in_(batch))):
+            notes[note.id] = note
+        # Include every status/type. A legacy conflicting link must not disappear
+        # just because the other document is still draft.
+        for note_id, child in s.execute(select(SupplierDocument.matches_document_id, SupplierDocument.id).where(
+                SupplierDocument.tenant_id == tenant, SupplierDocument.matches_document_id.in_(batch))):
+            linked[note_id].append(child)
+    review_ids = [i.id for i in notes.values() if i.review]
+    for batch in _batches(review_ids):
+        received.update(inventory.latest_checks(s, tenant, batch))
+
+    moves, variances, shares, sources = (defaultdict(list) for _ in range(4))
+    warehouse_ids, sale_ids = set(), set()
+    for batch in _batches([*invoice_ids, *note_ids]):
+        for row in s.scalars(select(StockMovement).where(
+                StockMovement.tenant_id == tenant, StockMovement.ref_type == "supplier_document",
+                StockMovement.ref_id.in_(batch))):
+            moves[row.ref_id].append(row)
+            warehouse_ids.add(row.warehouse_id)
+    for batch in _batches(invoice_ids):
+        for row in s.scalars(select(PriceVariance).where(
+                PriceVariance.tenant_id == tenant, PriceVariance.document_id.in_(batch))):
+            variances[row.document_id].append(row)
+            warehouse_ids.add(row.warehouse_id)
+        for row in s.scalars(select(LateCostShare).where(
+                LateCostShare.tenant_id == tenant, LateCostShare.document_id.in_(batch), LateCostShare.refund_id == "")):
+            shares[row.document_id].append(row)
+            warehouse_ids.add(row.warehouse_id)
+            sale_ids.add(row.sale_id)
+    for batch in _batches(sale_ids):
+        for row in s.scalars(select(StockMovement).where(StockMovement.tenant_id == tenant,
+                StockMovement.ref_type == "sale", StockMovement.kind == "sale_consumption",
+                StockMovement.ref_id.in_(batch))):
+            sources[row.ref_id, row.ref_line].append(row)
+    own = set()
+    for batch in _batches(warehouse_ids):
+        own.update(s.scalars(select(Warehouse.id).where(Warehouse.tenant_id == tenant, Warehouse.id.in_(batch))))
+    return _Context(notes, linked, received, moves, variances, shares, sources, own)
 
 
 def inspect(s, tenant, invoice_id):
@@ -37,17 +95,20 @@ def inspect(s, tenant, invoice_id):
         return {"status": "not_applicable"}
     if invoice.status != "posted":
         return {"status": "pending"}
-    note = _document(s, tenant, invoice.matches_document_id)
+    return _evaluate(s, invoice, _load(s, tenant, [invoice]))
+
+
+def _evaluate(s, invoice, ctx):
+    note = ctx.notes.get(invoice.matches_document_id)
     if (note is None or note.doc_type != "delivery_note" or note.status != "posted"
             or note.supplier_id != invoice.supplier_id or invoice.review):
         return {"status": "held", "reason": "source_document"}
-    other = s.scalar(select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant,
-        SupplierDocument.matches_document_id == note.id, SupplierDocument.id != invoice.id).limit(1))
-    if other is not None:
+    if any(link != invoice.id for link in ctx.linked.get(note.id, [])):
         return {"status": "held", "reason": "duplicate_link"}
 
-    received, received_costs = _cost(s, note)
-    billed, invoice_costs = _cost(s, invoice)
+    received = inventory.received_lines(s, note, checks_by_line=ctx.received.get(note.id, {}))
+    billed = inventory.received_lines(s, invoice, checks_by_line={})
+    received_costs, invoice_costs = inventory._line_costs(note, received), inventory._line_costs(invoice, billed)
     if (note.freight_cents and not any(x.net_cents for x in received)) or (
             invoice.freight_cents and not any(x.net_cents for x in billed)):
         return {"status": "held", "reason": "freight"}
@@ -60,21 +121,20 @@ def inspect(s, tenant, invoice_id):
             billed_qty[line.item_id] += line.qty_micro
     if received_qty != billed_qty:
         return {"status": "held", "reason": "quantity"}
-    receipts = [r for r in _moves(s, tenant, note.id) if r.kind == "receipt"]
+    receipts = [r for r in ctx.moves.get(note.id, []) if r.kind == "receipt"]
     expected = Counter((x.line_no, x.item_id, x.qty_micro, c) for x, c in zip(received, received_costs) if x.qty_micro)
     actual = Counter((r.ref_line, r.item_id, r.qty_micro, r.value_cents) for r in receipts)
     if (actual != expected or any(r.warehouse_id != note.warehouse_id or r.business_date != note.doc_date
                                   or r.cogs_cents or r.negative_stock for r in receipts)):
         return {"status": "held", "reason": "receipt"}
+    if receipts and note.warehouse_id not in ctx.own_warehouses:
+        return {"status": "held", "reason": "warehouse"}
 
-    moves = _moves(s, tenant, invoice.id)
-    variances = list(s.scalars(select(PriceVariance).where(
-        PriceVariance.tenant_id == tenant, PriceVariance.document_id == invoice.id).order_by(PriceVariance.seq)))
-    shares = list(s.scalars(select(LateCostShare).where(
-        LateCostShare.tenant_id == tenant, LateCostShare.document_id == invoice.id, LateCostShare.refund_id == "")))
+    moves = ctx.moves.get(invoice.id, [])
+    variances = ctx.variances.get(invoice.id, [])
+    shares = ctx.shares.get(invoice.id, [])
     warehouses = {r.warehouse_id for r in moves + variances + shares}
-    own = set(s.scalars(select(Warehouse.id).where(Warehouse.tenant_id == tenant, Warehouse.id.in_(warehouses))))
-    if own != warehouses:
+    if not warehouses.issubset(ctx.own_warehouses):
         return {"status": "held", "reason": "warehouse"}
     seqs = [x.ref_line for x in moves] + [x.seq for x in variances]
     if sorted(seqs) != list(range(len(seqs))):
@@ -95,14 +155,8 @@ def inspect(s, tenant, invoice_id):
         if m.kind == "cogs_adjustment":
             cogs_by[m.item_id, m.warehouse_id] += m.cogs_cents
     shares_by = Counter()
-    source_rows = defaultdict(list)
-    if shares:
-        for m in s.scalars(select(StockMovement).where(StockMovement.tenant_id == tenant,
-                StockMovement.ref_type == "sale", StockMovement.kind == "sale_consumption",
-                StockMovement.ref_id.in_({share.sale_id for share in shares}))):
-            source_rows[m.ref_id, m.ref_line].append(m)
     for share in shares:
-        original = source_rows[share.sale_id, share.sale_ref_line]
+        original = ctx.sources.get((share.sale_id, share.sale_ref_line), [])
         if (share.qty_micro <= 0 or share.others_micro < 0 or len(original) != 1
                 or (original[0].item_id, original[0].warehouse_id) != (share.item_id, share.warehouse_id)
                 or -original[0].qty_micro < share.qty_micro + share.others_micro
@@ -135,3 +189,57 @@ def inspect(s, tenant, invoice_id):
             "received_cost_cents": prior, "invoiced_cost_cents": current, "difference_cents": delta,
             "stock_cents": stock, "cogs_cents": cogs, "open_cents": unsettled,
             "open_count": len(variances)}
+
+
+def inspect_all(s, tenant):
+    """Batch check posted matched invoices; never sum away individual errors.
+
+    Orphan adjustment/share/variance rows may not refer to an unposted or
+    standalone purchase document. The general ledger may otherwise appear
+    balanced if both a movement and its balance were altered.
+    """
+    held, open_rows = [], []
+    checked, cursor = 0, None
+    while True:
+        query = select(SupplierDocument).where(
+            SupplierDocument.tenant_id == tenant, SupplierDocument.doc_type == "invoice",
+            SupplierDocument.matches_document_id.is_not(None), SupplierDocument.status == "posted")
+        if cursor is not None:
+            query = query.where(SupplierDocument.id > cursor)
+        batch = list(s.scalars(query.order_by(SupplierDocument.id).limit(BATCH)))
+        if not batch:
+            break
+        checked += len(batch)
+        cursor = batch[-1].id
+        ctx = _load(s, tenant, batch)
+        for invoice in batch:
+            result = _evaluate(s, invoice, ctx)
+            detail = {"purchase_invoice": invoice.id, "doc_no": invoice.doc_no}
+            if result["status"] == "held":
+                held.append({**detail, "reason": result["reason"]})
+            elif result["status"] == "balanced_open":
+                open_rows.append({**detail, "reason": "unresolved_purchase_variance",
+                                  "open_cents": result["open_cents"], "open_count": result["open_count"]})
+    # A legacy non-invoice carrying a matched note is itself contradictory,
+    # even if it only received stock and has no explicit adjustment rows.
+    for ref, number in s.execute(select(SupplierDocument.id, SupplierDocument.doc_no).where(
+            SupplierDocument.tenant_id == tenant, SupplierDocument.status == "posted",
+            SupplierDocument.matches_document_id.is_not(None), SupplierDocument.doc_type != "invoice")):
+        held.append({"purchase_invoice": ref, "doc_no": number, "reason": "source_document"})
+
+    def valid(ref):
+        return exists(select(SupplierDocument.id).where(
+            SupplierDocument.tenant_id == tenant, SupplierDocument.id == ref,
+            SupplierDocument.doc_type == "invoice", SupplierDocument.matches_document_id.is_not(None),
+            SupplierDocument.status == "posted"))
+    # Correlated EXISTS avoids giant IN lists; same transaction sees the
+    # actual posted document, not a stale set loaded before a concurrent post.
+    for ref, kind in s.execute(select(StockMovement.ref_id, StockMovement.kind).where(
+            StockMovement.tenant_id == tenant, StockMovement.kind.in_(("invoice_adjustment", "cogs_adjustment")),
+            or_(StockMovement.ref_type != "supplier_document", ~valid(StockMovement.ref_id))).distinct()):
+        held.append({"purchase_invoice": ref, "kind": kind, "reason": "orphan_purchase_adjustment"})
+    for model, kind in ((PriceVariance, "variance"), (LateCostShare, "cogs_share")):
+        for ref in s.scalars(select(model.document_id).where(
+                model.tenant_id == tenant, ~valid(model.document_id)).distinct()):
+            held.append({"purchase_invoice": ref, "kind": kind, "reason": "orphan_purchase_adjustment"})
+    return {"checked": checked, "held": held, "open": open_rows}

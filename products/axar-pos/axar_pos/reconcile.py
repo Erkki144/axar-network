@@ -513,6 +513,9 @@ def _stock_ledger(s: Session, tenant_id: str) -> _Finding:
         f.fail(**m)
     for n in r["negative_stock"]:
         f.wait(reason="negative stock", **n)
+    f.checked += r["purchase_cost_evidence"]["checked"]
+    for row in r["purchase_cost_evidence"]["open"]:
+        f.wait(**row)
     return f
 
 

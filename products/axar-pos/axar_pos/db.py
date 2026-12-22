@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from sqlalchemy import create_engine, event, null, select, text
+from sqlalchemy import create_engine, event, inspect, null, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -60,6 +60,30 @@ MIGRATIONS = Path(__file__).parent / "migrations"
 def migrate(engine: Engine) -> None:
     """PostgreSQL: Alembic ``upgrade head`` (owner connection). SQLite (local
     demo, fast tests): ``create_all`` — RLS and grants do not exist there."""
+    if engine.dialect.name == "sqlite":
+        # create_all only creates missing tables, not new indexes on an
+        # existing demo DB. Use one transaction, so an upgrade conflict also
+        # rolls back any new schema objects (BEGIN IMMEDIATE in make_engine).
+        with engine.begin() as conn:
+            Base.metadata.create_all(conn)
+            name = "uq_supplier_document_note_link"
+            index = next((i for i in inspect(conn).get_indexes("supplier_documents")
+                          if i["name"] == name), None)
+            if index is not None:
+                if (not index["unique"] or index["column_names"] != ["tenant_id", "matches_document_id"]
+                        or index.get("dialect_options", {}).get("sqlite_where") is not None):
+                    raise RuntimeError("supplier invoice link index is inconsistent; review before starting")
+            else:
+                duplicates = conn.scalar(text("""SELECT count(*) FROM (
+                    SELECT tenant_id, matches_document_id FROM supplier_documents
+                    WHERE matches_document_id IS NOT NULL
+                    GROUP BY tenant_id, matches_document_id HAVING count(*) > 1
+                ) AS duplicate_links"""))
+                if duplicates:
+                    raise RuntimeError("conflicting supplier invoice links; reconcile the historical documents before upgrading")
+                conn.exec_driver_sql("CREATE UNIQUE INDEX uq_supplier_document_note_link "
+                                     "ON supplier_documents (tenant_id, matches_document_id)")
+        return
     if engine.dialect.name != "postgresql":
         Base.metadata.create_all(engine)
         return

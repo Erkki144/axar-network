@@ -435,8 +435,15 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     s.add(doc)
     try:
         s.flush()
-    except IntegrityError:
+    except IntegrityError as exc:
+        # Keep the application lock for useful concurrency behaviour but the
+        # database now also rejects a duplicate even if a writer misses the lock.
+        name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        duplicate_link = name == "uq_supplier_document_note_link" or (
+            "UNIQUE constraint failed: supplier_documents.tenant_id, supplier_documents.matches_document_id" in str(exc.orig))
         s.rollback()
+        if duplicate_link:
+            raise DuplicateDocument("this delivery note already has an invoice") from None
         raise DuplicateDocument("this supplier document number is already registered") from None
     # Two lines of one document may not teach the same name two different things.
     taught: dict[str, tuple[int, int | None]] = {}
@@ -483,8 +490,12 @@ def latest_checks(s: Session, tenant_id: str, document_ids) -> dict[str, dict[in
     return out
 
 
-def received_lines(s: Session, doc: SupplierDocument) -> list[Received]:
-    checks = latest_checks(s, doc.tenant_id, [doc.id]).get(doc.id, {}) if doc.review else {}
+def received_lines(s: Session, doc: SupplierDocument, *,
+                   checks_by_line: dict[int, ReceivingCheck] | None = None) -> list[Received]:
+    # The bulk evidence check preloads the latest immutable checks. Both
+    # individual document and whole-tenant reconciliation use this same logic.
+    checks = (latest_checks(s, doc.tenant_id, [doc.id]).get(doc.id, {})
+              if checks_by_line is None else checks_by_line) if doc.review else {}
     out = []
     for ln in doc.lines:
         c = checks.get(ln.line_no)
@@ -1865,9 +1876,15 @@ def reconcile(s: Session, tenant_id: str) -> dict:
                      .where(StockBalance.tenant_id == tenant_id)) or 0
     open_variance = s.scalar(select(func.coalesce(func.sum(PriceVariance.amount_cents), 0))
                              .where(PriceVariance.tenant_id == tenant_id)) or 0
+    # A stock balance can still sum exactly when an entire invoice adjustment
+    # or two equal/opposite variance rows are missing. Reuse the same source
+    # proof as the purchase-document detail; no separate accounting truth.
+    from .purchase_cost_evidence import inspect_all
+    purchase = inspect_all(s, tenant_id)
+    mismatches.extend(purchase["held"])
     return {"ok": not mismatches, "mismatches": mismatches, "negative_stock": negative,
             "stock_value_cents": value, "cogs_cents": cogs(s, tenant_id),
-            "price_variance_open_cents": int(open_variance)}
+            "price_variance_open_cents": int(open_variance), "purchase_cost_evidence": purchase}
 
 
 # ------------------------------------------------------------- read models for the UI

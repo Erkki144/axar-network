@@ -12,10 +12,15 @@ tenant's delivery-note row before checking/reserving the link (SQLite requests
 already begin IMMEDIATE; PostgreSQL uses FOR UPDATE). A second claimant receives
 a duplicate-document conflict. Legacy conflicting links are held at posting
 rather than choosing an invoice or posting twice. A delivery note cannot claim
-another delivery note. No migration or retroactive data rewriting. No external
-process may insert directly into the POS tables; a database-level unique link
-constraint, with an explicit historical duplicate-remediation migration, remains
-a future defense-in-depth.
+another delivery note. Revision 0046 additionally enforces one non-NULL delivery
+note link per tenant with a unique database index. Independent invoices with no
+note remain valid. PostgreSQL holds an ordinary table share lock during
+preflight and index creation; existing SQLite demo files add the same index
+under the existing IMMEDIATE transaction. A duplicate causes an actionable
+upgrade failure, not guessed remediation, deletion, or automatic price correction.
+Downgrade removes only the index. No production migration is authorized or run.
+The application lock remains for predictable conflicts; the database index is
+the final protection if a writer misses the lock.
 
 Freight must not be silently discarded: the established allocation uses positive
 net line values. A zero-net document with nonzero freight cannot be posted until
@@ -55,3 +60,32 @@ opposing variances, missing adjustments, modified per-sale COGS share, exact
 money, cross-tenant isolation and real PIN-only cashier denial. Browser
 regression checks visible allocation and open status in an actual purchasing
 workflow. No real payment, accounting connection, merge, or deployment.
+
+Revision 0046 tests cover old-schema duplicates causing a transactional upgrade
+failure, unchanged source documents and stock movements, successful re-upgrade
+after the synthetic conflict is removed, multiple unlinked invoices, direct-write
+duplicate rejection, and SQLite restart/idempotency and misnamed nonunique index
+detection. Historical real duplicate resolution requires explicit accounting
+review; there is no automatic winner-selection or rollback of old postings.
+
+## Whole-company consistency check (existing R10)
+
+The existing stock ledger reconciliation now calls the same evidence evaluator
+as the individual matched-invoice detail. A ledger and balance can both be
+altered by exactly the same amount, or two opposing variances can be removed,
+without revealing a discrepancy in aggregate stock balances. The document
+proof must still fail. A balanced but unresolved variance is a warning, including
+a zero net sum with nonzero count. Drafts are not posted evidence. An orphan
+adjustment, variance or cost share referenced to a missing/unposted/unlinked
+document is a failure, even if its value is zero.
+
+The evaluator batches posted invoices, accepted notes, receiving checks and
+source movements in bounded groups, uses tenant-scoped keyset pagination and
+loads shared source rows instead of per-invoice queries. The same source logic
+is used in the existing invoice detail and general R10 report. The API retains
+its old stock-balance fields and adds the detail object; Office displays
+Estonian reasons and invoice numbers under the existing Kooskõla view.
+No new posting, correction, accounting acceptance or role. This is a
+recorded consistency check, not an external audit opinion. Query-count
+regression uses multiple real API-posted documents, including a forced batch
+boundary; it is not a production-scale latency benchmark.
