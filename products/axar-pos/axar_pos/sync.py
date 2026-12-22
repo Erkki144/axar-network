@@ -76,6 +76,35 @@ class _Quarantine(Exception):
     pass
 
 
+def _integer(value, field: str, *, minimum: int, maximum: int | None = None) -> int:
+    """The journal is outside the normal strict API schema. Never coerce
+    amounts, quantities or line references before they reach the money path."""
+    if type(value) is not int:
+        raise _Quarantine(f"invalid payload: {field} must be an integer")
+    if value < minimum or (maximum is not None and value > maximum):
+        raise _Quarantine(f"invalid payload: {field} integer outside permitted range")
+    return value
+
+
+def _expect_money(payload: dict, cash_key: str) -> tuple[int, int | None]:
+    fields = payload.get("expect")
+    if not isinstance(fields, dict):
+        raise _Quarantine("invalid payload: expect must be an object")
+    total = _integer(fields.get("total_cents"), "total_cents", minimum=0)
+    # Older journal fixtures did not include physical cash; do not invent it.
+    # Current till entries include it and it must match, even if total matches.
+    cash = (_integer(fields[cash_key], cash_key, minimum=0)
+            if cash_key in fields else None)
+    return total, cash
+
+
+def _line_rows(payload: dict, key: str) -> list:
+    rows = payload.get(key)
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 200:
+        raise _Quarantine(f"invalid payload: {key} must contain 1–200 rows")
+    return rows
+
+
 def _entry_register(s: Session, tenant_id: str, device_id: str, payload: dict, settings) -> Register:
     """A journal cannot choose its register. Check the enrolled device on both
     initial ingest and quarantine retry; revoked/unbound devices fail closed.
@@ -121,20 +150,24 @@ def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dic
     reg = _entry_register(s, tenant_id, device_id, payload, settings)
     _require_authority(s, tenant_id, device_id, w, payload, settings, now)
     lines = []
-    for row in payload.get("lines", []):
-        sku, qty = row[0], row[1]
-        typed = int(row[2]) if len(row) > 2 else None        # open-price amount ("vaba summa")
+    for row in _line_rows(payload, "lines"):
+        if not isinstance(row, list) or len(row) not in (2, 3) or not isinstance(row[0], str):
+            raise _Quarantine("invalid payload: malformed sale line")
+        sku = row[0]
+        qty = _integer(row[1], "quantity", minimum=1, maximum=999)
+        typed = (_integer(row[2], "unit_price_cents", minimum=1, maximum=10_000_000)
+                 if len(row) == 3 else None)
         pid = s.scalar(select(Product.id).where(Product.tenant_id == tenant_id, Product.sku == sku,
                                                 Product.active.is_(True)))
         if pid is None:
             raise _Quarantine(f"unknown or inactive product {sku!r}")
-        lines.append(services.LineRequest(pid, int(qty), typed))
+        lines.append(services.LineRequest(pid, qty, typed))
     if not lines:
         raise _Quarantine("sale without lines")
     priced = services._price_lines(s, tenant_id, lines, services.business_date_for(now, settings), None,
                                    location_id=reg.location_id, at=now)
     central_total = sum(x.gross_cents for x in priced)
-    expected = payload.get("expect", {}).get("total_cents")
+    expected, _ = _expect_money(payload, "cash_due_cents")
     if central_total != expected:
         raise _Quarantine(f"price_mismatch: till charged {expected}, central prices give {central_total}")
     return reg, lines, payload
@@ -144,6 +177,8 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
            on_success) -> str:
     """Apply one entry; ``on_success(sess, sale_id)`` runs inside the same
     transaction just before commit. Returns the sale id. Raises _Quarantine."""
+    if not isinstance(payload, dict):
+        raise _Quarantine("invalid payload: expected object")
     if w["type"] == "refund":
         return _apply_refund(s, tenant_id=tenant_id, device_id=device_id, w=w, payload=payload, settings=settings, now=now,
                              on_success=on_success)
@@ -153,18 +188,30 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
         raise _Quarantine("table bill paid offline (split/card/transfer tenders) - automatic sync is not "
                           "supported yet; review and record manually")
     reg, lines, payload = _plan_sale(s, tenant_id, device_id, w, payload, settings, now)
+    tendered = _integer(payload.get("tendered_cents"), "tendered_cents", minimum=0, maximum=100_000_000)
+    expected_total, expected_cash = _expect_money(payload, "cash_due_cents")
+
+    def check_then_record(sess: Session, sale) -> None:
+        # The preliminary quote is not proof: pricing is computed again when
+        # creating the sale, and a concurrent publication may have changed it.
+        if sale.total_cents != expected_total:
+            raise _Quarantine("price_mismatch: till total differs from central sale")
+        if expected_cash is not None and sale.cash_due_cents != expected_cash:
+            raise _Quarantine("cash_mismatch: till cash due differs from central sale")
+        on_success(sess, sale.id)
+
     try:
         sale, replayed = services.create_cash_sale(
             s, tenant_id=tenant_id, register_id=reg.id, cashier_id=str(payload.get("cashier_id") or "edge")[:64],
-            idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=int(payload["tendered_cents"]),
-            settings=settings, now=now, before_commit=lambda sess, sale: on_success(sess, sale.id),
+            idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=tendered,
+            settings=settings, now=now, before_commit=check_then_record,
             hash_extra={"edge_device": device_id},
             actor_device_id=device_id if not settings.demo_identity else None)
     except services.DomainError as e:
         s.rollback()
         raise _Quarantine(f"{e.code}: {e}") from None
     if replayed:                       # already applied earlier (e.g. a manager retry): record, don't resell
-        on_success(s, sale.id)
+        check_then_record(s, sale)
         s.commit()
     return sale.id
 
@@ -192,14 +239,20 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
         raise _Quarantine(f"refund role {payload.get('role')!r} is not allowed to refund")
     reg = _entry_register(s, tenant_id, device_id, payload, settings)
     _require_authority(s, tenant_id, device_id, w, payload, settings, now)
-    lines = [services.RefundLineRequest(int(no), int(qty)) for no, qty in payload.get("sale_lines", [])]
-    if not lines:
-        raise _Quarantine("refund without lines")
-    expected = (payload.get("expect") or {}).get("total_cents")
+    lines = []
+    for row in _line_rows(payload, "sale_lines"):
+        if not isinstance(row, list) or len(row) != 2:
+            raise _Quarantine("invalid payload: malformed refund line")
+        no = _integer(row[0], "line_no", minimum=1)
+        qty = _integer(row[1], "quantity", minimum=1, maximum=999)
+        lines.append(services.RefundLineRequest(no, qty))
+    expected, expected_cash = _expect_money(payload, "cash_paid_cents")
 
     def check_then_record(sess: Session, refund) -> None:
         if refund.total_cents != expected:
             raise _RefundMismatch(f"till refunded {expected}, central sale gives {refund.total_cents}")
+        if expected_cash is not None and refund.cash_paid_cents != expected_cash:
+            raise _RefundMismatch("till cash payout differs from central refund")
         on_success(sess, refund.id)
 
     try:
@@ -213,7 +266,11 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
         s.rollback()
         raise _Quarantine(f"{e.code}: {e}") from None
     if replayed:                       # applied earlier (e.g. manager retry): record, never refund twice
-        on_success(s, refund.id)
+        try:
+            check_then_record(s, refund)
+        except _RefundMismatch as e:
+            s.rollback()
+            raise _Quarantine(f"{e.code}: {e}") from None
         s.commit()
     return refund.id
 
