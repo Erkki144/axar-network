@@ -2214,7 +2214,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """What the Z would say now, and what still blocks it (open shifts)."""
         auth.require_admin(who, location_id)
         day = business_date or services.business_date_for(settings.clock(), settings)
-        out = closing.preview(s, who.tenant_id, location_id, day, settings)
+        out = closing.preview(s, who.tenant_id, location_id, day, settings,
+                              include_unassigned=who.visible_locations() is None)
         if out["closure"]:
             out["closure"]["created_by_name"] = _names(s, who.tenant_id).get(out["closure"]["created_by"],
                                                                              out["closure"]["created_by"])

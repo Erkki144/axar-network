@@ -244,3 +244,62 @@ def test_dismissed_cash_claim_stays_visible_and_reconciliation_is_incomplete(off
     r13.get_by_role("button", name="Vaata võrguühenduseta kirjeid").click()
     expect(rows.first).to_contain_text("Tagasi lükatud")
     assert srv.api("/api/v1/sales") == []
+
+
+def test_day_closing_keeps_unassigned_cash_claim_and_offsetting_drawer_variances_visible(office, till):
+    p, srv = office, office.srv
+    reg = next(r["id"] for r in till.get("/api/v1/registers", headers=HEADERS).json() if r["code"] == "KASSA1")
+    pid = till.get("/api/v1/products", headers=HEADERS).json()[0]["id"]
+    assert till.post("/api/v1/drawer/open", json={"register_id": reg, "opening_float_cents": 0},
+                     headers=HEADERS).status_code == 201
+    r = till.post("/api/v1/sales/cash", json={"register_id": reg, "lines": [{"product_id": pid, "quantity": 1}],
+                                              "tendered_cents": 1000},
+                  headers={**HEADERS, "Idempotency-Key": str(uuid.uuid4())})
+    assert r.status_code == 201, r.text
+    claim = r.json()["cash_due_cents"]
+    assert claim > 0
+    def send(body):
+        resp = httpx.post(f"{srv.base}/api/v1/sync/push", json=body, headers=HEADERS, timeout=5)
+        return resp.status_code, resp.json()
+    SyncAgent(till.app_.state.session_factory, "demo", "e2e-till", send, till.settings.clock).run_until_idle()
+    open_office(p)
+    p.click("#office-tab-quarantine")
+    row = p.locator("#quarantine-list .recon-row").first
+    row.locator(".q-note").fill("Sõltumatu loendus vajalik")
+    row.locator(".q-dismiss").click()
+    expect(row).to_contain_text("Tagasi lükatud")
+    regs = registers(srv)
+    d1 = post(srv, "/api/v1/drawer/open", {"register_id": regs["KASSA1"], "opening_float_cents": 0}, key=False)
+    d2 = post(srv, "/api/v1/drawer/open", {"register_id": regs["KASSA2"], "opening_float_cents": claim}, key=False)
+    p.click("#office-tab-shifts")
+    place = p.locator("#z-section .z-place").first
+    expect(place).to_contain_text("Sularaha loendamata")
+    expect(place).to_contain_text("määramata seadmete rahakirjeid: 1")
+    loc = place.get_attribute("data-location")
+    p.click(f"#z-preview-{loc}")
+    expect(p.locator("#closing-report")).to_contain_text("eelvaade")
+    # Count one drawer; the other is still unknown. Aggregate variance cannot
+    # pretend that an uncounted shift is zero.
+    post(srv, f"/api/v1/drawer/{d1['id']}/close", {"counted_cents": claim}, key=False)
+    p.click("#office-tab-shifts")
+    expect(place).to_contain_text("Sularaha loendamata")
+    post(srv, f"/api/v1/drawer/{d2['id']}/close", {"counted_cents": 0}, key=False)
+    p.click("#office-tab-shifts")
+    expect(place).to_contain_text("2 kassavahetus(t) erinevusega")
+    expect(place).to_contain_text("vahe 0,00 €")
+    p.click(f"#z-close-{loc}")
+    expect(p.locator(f"#z-confirm-{loc}")).to_be_visible()
+    p.click(f"#z-confirm-{loc}")
+    expect(place).to_contain_text("Z1 tehtud")
+    expect(place).to_have_class("z-place recon-row warning")
+    expect(place).to_contain_text("2 kassavahetus(t) erinevusega")
+    expect(place).to_contain_text("määramata seadmete rahakirjeid: 1")
+    expect(place).to_contain_text("ei ole valitud päeva kinnitatud käive")
+    z = httpx.get(f"{srv.base}/api/v1/admin/day-closures", headers=MANAGER, timeout=5).json()[0]
+    assert z["report"]["variance_cents"] == 0
+    assert {d["variance_cents"] for d in z["report"]["shifts"]} == {claim, -claim}
+    assert "offline_review" not in z["report"]
+    place.get_by_role("button", name="Vaata rahakirjeid").click()
+    expect(row).to_contain_text("Tagasi lükatud")
+    assert srv.api("/api/v1/sales") == []
+    assert httpx.get(f"{srv.base}/api/v1/admin/day-closures/{z['id']}", headers=MANAGER, timeout=5).json() == z

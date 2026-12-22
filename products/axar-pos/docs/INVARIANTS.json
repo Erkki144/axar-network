@@ -87,7 +87,8 @@
         "F10",
         "F13",
         "F14",
-        "F18"
+        "F18",
+        "F31"
       ],
       "backend": [
         {
@@ -251,7 +252,8 @@
       "failure_catalog_ids": [
         "F07",
         "F26",
-        "F27"
+        "F27",
+        "F31"
       ],
       "backend": [
         {
@@ -273,11 +275,19 @@
         {
           "node": "tests/test_offline_money_review.py::test_dismissed_refund_claim_does_not_cancel_accepted_sale",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_cash_closing.py::test_cash_count_and_quarantined_claim_stay_distinct_through_z",
+          "minimum_cases": 1
         }
       ],
       "browser": [
         {
           "node": "tests_e2e/test_office_admin.py::test_dismissed_cash_claim_stays_visible_and_reconciliation_is_incomplete",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_office_admin.py::test_day_closing_keeps_unassigned_cash_claim_and_offsetting_drawer_variances_visible",
           "minimum_cases": 1
         }
       ]

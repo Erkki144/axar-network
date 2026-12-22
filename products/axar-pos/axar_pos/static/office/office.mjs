@@ -334,8 +334,14 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       top.append(el('strong', null, loc.name));
       const acts = el('div', 'report-actions');
       const show = st.zShow === loc.id;
+      const counts = p.offline_review || {};
+      const locationClaims = counts.location_count > 0;
+      const unassignedClaims = counts.unassigned_count > 0;
+      const variances = (p.closure?.report.shifts || p.shifts || []).filter(
+        (d) => Number.isSafeInteger(d.variance_cents) && d.variance_cents !== 0);
+      const reviewNeeded = locationClaims || unassignedClaims || variances.length > 0;
       if (p.closure) {
-        item.classList.add('ok');
+        item.classList.add(reviewNeeded ? 'warning' : 'ok');
         top.append(el('small', null, `Z${p.closure.z_no} tehtud · ${p.closure.created_by_name} · ${zStamp(p.closure.created_at)}`));
         acts.append(button(show ? 'Peida Z' : 'Näita Z-aruannet', 'secondary-btn', `z-show-${loc.id}`,
           () => { st.zShow = show ? null : loc.id; renderShifts(body); }));
@@ -351,6 +357,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         item.append(top, ul, acts);
         if (show) item.append(reportView(p, previewMeta(p)));
       } else {
+        if (reviewNeeded) item.classList.add('warning');
         top.append(el('small', null, `${p.sale_count} müüki · neto ${formatEuro(p.net_cents)} · vahe ${formatEuro(p.variance_cents)}`));
         acts.append(button(show ? 'Peida eelvaade' : 'Eelvaade', 'secondary-btn', `z-preview-${loc.id}`,
           () => { st.zShow = show ? null : loc.id; st.zConfirm = null; renderShifts(body); }));
@@ -364,13 +371,29 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
             } catch (e) { go.disabled = false; item.append(stateBox('error', errText(e))); }
           });
           acts.append(go, button('Loobu', 'secondary-btn', `z-cancel-${loc.id}`, () => { st.zConfirm = null; renderShifts(body); }));
-          item.append(top, el('p', 'muted', 'Pärast sulgemist ei saa selle koha kassad sel päeval enam vahetust avada ega müüa. Aruannet ei saa muuta.'), acts);
+          item.append(top, el('p', 'muted', 'Pärast sulgemist ei saa selle koha kassad sel päeval enam vahetust avada ega müüa. Aruannet ei saa muuta. Z ei lahenda lahtisi rahalisi erinevusi.'), acts);
         } else {
           acts.append(button('Sulge päev (Z)', 'primary-btn', `z-close-${loc.id}`, () => { st.zConfirm = loc.id; renderShifts(body); }));
           item.append(top, acts);
         }
         if (show) item.append(reportView(p, previewMeta(p)));
       }
+      const notice = el('div', 'z-review');
+      if (!p.closure && p.cash_count_complete === false) {
+        notice.append(el('p', 'muted', 'Sularaha loendamata: loetud kogusumma ja vahe on teadmata.'));
+      }
+      if (variances.length) {
+        notice.append(el('p', 'muted', `${variances.length} kassavahetus(t) erinevusega. Z ei lahenda rahavahet.`));
+      }
+      if (locationClaims || unassignedClaims) {
+        if (locationClaims) notice.append(el('p', 'muted', `Praegu kontrollimata võrguühenduseta rahakirjeid selle koha seadmetelt: ${counts.location_count}.`));
+        if (unassignedClaims) notice.append(el('p', 'muted', `Ettevõttes määramata seadmete rahakirjeid: ${counts.unassigned_count} (müügikoht teadmata).`));
+        notice.append(el('p', 'muted', 'Need ei ole valitud päeva kinnitatud käive ega tegeliku raha tõend.'),
+          button('Vaata rahakirjeid', 'secondary-btn', null, () => {
+            st.tab = 'quarantine'; remember(st.tab); render(root);
+          }));
+      }
+      if (notice.childNodes.length) top.after(notice);
       box.append(item);
     }
     return box;

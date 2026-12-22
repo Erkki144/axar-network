@@ -34,7 +34,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import or_, and_, select
+from sqlalchemy import or_, and_, func, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
@@ -413,6 +413,25 @@ def money_claim(row: DeviceInbox) -> dict:
 
 def dismissed_money(row: DeviceInbox) -> bool:
     return row.status == "dismissed" and row.entry_type in ("sale", "refund")
+
+
+def current_money_review_counts(s: Session, tenant_id: str, location_id: int, *,
+                                include_unassigned: bool = False) -> dict:
+    """Live exceptions, not evidence of a particular business date or cash sum.
+
+    Only actual device enrollment can associate a claim with a location.
+    Unassigned devices are visible only to a tenant-wide office principal.
+    Do not infer either the register or the business date from journal claims.
+    """
+    query = select(func.count()).select_from(DeviceInbox).where(
+        DeviceInbox.tenant_id == tenant_id, DeviceInbox.entry_type.in_(("sale", "refund")),
+        DeviceInbox.status.in_(("quarantined", "dismissed")))
+    location_count = s.scalar(_review_scope(query, tenant_id, frozenset({location_id})))
+    unassigned = None
+    if include_unassigned:
+        known = select(Device.id).where(Device.tenant_id == tenant_id)
+        unassigned = s.scalar(query.where(~DeviceInbox.device_id.in_(known)))
+    return {"location_count": location_count, "unassigned_count": unassigned}
 
 
 def quarantine(s: Session, tenant_id: str, *,
