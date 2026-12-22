@@ -109,6 +109,22 @@ def _recipe(office, offer, item_label, qty):
     expect(office.locator("#recipe-editor")).to_contain_text("Kehtiv versioon 1")
 
 
+def _post_count(office):
+    """Confirm the count as a person does. The refund seconds ago may not be in stock yet (the
+    worker runs every second); the office then refuses and asks to try again in a moment.
+    Only that answer is retried: any other error fails here."""
+    post = office.locator("#cnt-post")
+    for _ in range(20):
+        office.once("dialog", lambda dialog: dialog.accept())
+        post.click()
+        office.wait_for_function("() => { const b = document.querySelector('#cnt-post'); return !b || !b.disabled; }")
+        if post.count() == 0:
+            return
+        expect(office.locator(".cnt-actions")).to_contain_text("alles laoseisu jõudmas")
+        office.wait_for_timeout(500)
+    raise AssertionError("the refund did not reach stock in 20 attempts")
+
+
 def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
     srv = Server(tmp_path, {"AXAR_POS_DEMO_IDENTITY": None, "AXAR_POS_SEED_DEMO": None,
                             "AXAR_POS_SECRET_KEY": KEY, "AXAR_POS_SETUP_CODE": CODE,
@@ -294,8 +310,7 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         heading = office.locator("#inv-body .section-label")
         expect(summary).to_contain_text("puudujääk 1,00")
         expect(heading).to_contain_text("Pooleli")
-        office.once("dialog", lambda dialog: dialog.accept())
-        office.click("#cnt-post")
+        _post_count(office)
         expect(heading).to_contain_text("Kinnitatud")
         expect(summary).to_contain_text("puudujääk 1,00")
 
