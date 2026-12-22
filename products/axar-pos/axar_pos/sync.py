@@ -22,9 +22,14 @@ Guarantees (tested in tests/test_offline_sync.py):
   on, and waits for a manager to ``retry`` (same idempotency key) or
   ``dismiss`` it with a note. Money taken at the till is never silently lost.
 
-O1b limitation (documented): a sale is applied at CENTRAL prices; if they
-differ from what the till charged, it is quarantined instead of recorded
-"as sold". Recording at the snapshot price comes with the signed snapshot (O2).
+A document keeps the time it was made on the till, not the time it arrived:
+business date, VAT rate, price, recipe and stock moment all follow it
+(``_made_at``). A business day that already has its Z report is never changed:
+an entry for it waits in quarantine.
+
+O1b limitation (documented): a sale is applied at the CENTRAL prices valid when
+it was made; if they differ from what the till charged, it is quarantined
+instead of recorded "as sold".
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import or_, and_, func, select
 from sqlalchemy.dialects import postgresql, sqlite
@@ -146,9 +151,28 @@ def _require_authority(s: Session, tenant_id: str, device_id: str, w: dict, payl
         raise _Quarantine(f"authority: {why}")
 
 
-def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now) -> tuple[Register, list, dict]:
+def _made_at(s: Session, tenant_id: str, location_id: int, w: dict, settings, now: datetime) -> datetime:
+    """When the till made this document. For an enrolled device the time was
+    checked by ``authority.problem``; it is part of the entry's hash. The shared
+    lock on the place keeps a Z of that day from being made until we commit."""
+    from . import closing
+
+    at = _entry_at(w)
+    if at is None:
+        raise _Quarantine("entry has no valid time")
+    at = min(at.astimezone(timezone.utc), now)          # a till clock slightly ahead of ours is not the future
+    day = services.business_date_for(at, settings)
+    closing.lock_place(s, tenant_id, location_id, shared=True)
+    if closing.is_closed(s, tenant_id, location_id, day):
+        raise _Quarantine(f"day_closed: {day.isoformat()} already has its Z report, which cannot change; "
+                          "review and decide how to record this entry")
+    return at
+
+
+def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now) -> tuple[Register, list, datetime]:
     reg = _entry_register(s, tenant_id, device_id, payload, settings)
     _require_authority(s, tenant_id, device_id, w, payload, settings, now)
+    made_at = _made_at(s, tenant_id, reg.location_id, w, settings, now)
     lines = []
     for row in _line_rows(payload, "lines"):
         if not isinstance(row, list) or len(row) not in (2, 3) or not isinstance(row[0], str):
@@ -164,13 +188,13 @@ def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dic
         lines.append(services.LineRequest(pid, qty, typed))
     if not lines:
         raise _Quarantine("sale without lines")
-    priced = services._price_lines(s, tenant_id, lines, services.business_date_for(now, settings), None,
-                                   location_id=reg.location_id, at=now)
+    priced = services._price_lines(s, tenant_id, lines, services.business_date_for(made_at, settings), None,
+                                   location_id=reg.location_id, at=made_at)
     central_total = sum(x.gross_cents for x in priced)
     expected, _ = _expect_money(payload, "cash_due_cents")
     if central_total != expected:
         raise _Quarantine(f"price_mismatch: till charged {expected}, central prices give {central_total}")
-    return reg, lines, payload
+    return reg, lines, made_at
 
 
 def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
@@ -187,7 +211,7 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
     if payload.get("kind") == "bill":
         raise _Quarantine("table bill paid offline (split/card/transfer tenders) - automatic sync is not "
                           "supported yet; review and record manually")
-    reg, lines, payload = _plan_sale(s, tenant_id, device_id, w, payload, settings, now)
+    reg, lines, made_at = _plan_sale(s, tenant_id, device_id, w, payload, settings, now)
     tendered = _integer(payload.get("tendered_cents"), "tendered_cents", minimum=0, maximum=100_000_000)
     expected_total, expected_cash = _expect_money(payload, "cash_due_cents")
 
@@ -204,7 +228,7 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
         sale, replayed = services.create_cash_sale(
             s, tenant_id=tenant_id, register_id=reg.id, cashier_id=str(payload.get("cashier_id") or "edge")[:64],
             idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=tendered,
-            settings=settings, now=now, before_commit=check_then_record,
+            settings=settings, now=now, occurred_at=made_at, before_commit=check_then_record,
             hash_extra={"edge_device": device_id},
             actor_device_id=device_id if not settings.demo_identity else None)
     except services.DomainError as e:
@@ -239,6 +263,7 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
         raise _Quarantine(f"refund role {payload.get('role')!r} is not allowed to refund")
     reg = _entry_register(s, tenant_id, device_id, payload, settings)
     _require_authority(s, tenant_id, device_id, w, payload, settings, now)
+    made_at = _made_at(s, tenant_id, reg.location_id, w, settings, now)
     lines = []
     try:
         original = services.get_sale(s, tenant_id, orig.sale_id)
@@ -276,7 +301,7 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
         refund, replayed = services.create_cash_refund(
             s, tenant_id=tenant_id, register_id=reg.id, cashier_id=str(payload.get("cashier_id") or "edge")[:64],
             role=payload["role"], sale_id=orig.sale_id, idempotency_key=f"edge:{w['id']}", lines=lines,
-            reason=str(payload.get("reason") or "offline refund")[:200], settings=settings, now=now,
+            reason=str(payload.get("reason") or "offline refund")[:200], settings=settings, now=now, occurred_at=made_at,
             approved_by=str(payload.get("approved_by") or "")[:64] or None, before_commit=check_then_record,
             actor_device_id=device_id if not settings.demo_identity else None)
     except services.DomainError as e:

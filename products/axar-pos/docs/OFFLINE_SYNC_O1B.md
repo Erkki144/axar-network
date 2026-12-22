@@ -55,11 +55,36 @@ audit (retention policy is O5).
 - unknown or inactive register / product,
 - drawer closed or another domain rule refused the sale,
 - `price_mismatch`: the till charged a total that central prices do not give,
+- `day_closed`: the business day the entry was made on already has its Z report
+  (see "Time of an offline document"),
 - refund made offline (see limitations),
 - invalid payload.
 
 `retry` re-applies with the **same** idempotency key, so a retry never sells
 twice. `dismiss` records who, when and why.
+
+## Time of an offline document
+
+A sale or refund keeps the time it was **made on the till** (`at` of the journal
+entry; part of the entry's hash, and for an enrolled till checked by
+`authority.problem`). Business date, VAT rate, price, recipe, stock movement and
+the event for Books all follow it. The arrival stays in `device_inbox.received_at`.
+Before 22.12.2026 the centre used the arrival time: a sale of 10 March synced on
+11 March was recorded on 11 March with that day's VAT rate, without a warning.
+
+- A till clock up to 5 minutes ahead is taken as "now", never as the future.
+- **A day with a Z report is never changed.** An entry for it is quarantined as
+  `day_closed`; a retry gives the same answer. How such money is recorded is an
+  open owner/accountant decision; until then it stays visible in the review queue.
+- The place row is locked (shared by late entries, exclusive for a Z), so a Z
+  cannot be frozen while a late entry for that day is being recorded.
+- A late sale is booked in the shift that is open centrally. A Z of the sale's
+  day waits until that shift is closed too.
+- A stock count that was **posted** before the sale arrived cannot know about it;
+  the next count corrects the difference.
+- Documents recorded before this change keep the date they got.
+
+Tests: `tests/test_offline_sale_time.py`, `tests/test_offline_sale_time_stock.py`.
 
 ## Configuration
 
@@ -73,7 +98,8 @@ UPDATE` (no `DELETE`) for the application role.
 
 ## Known limitations (O1b)
 
-1. **Central prices.** A sale is applied at central prices. If they differ from
+1. **Central prices.** A sale is applied at the central prices valid when it was
+   made (a price approved later does not matter). If they differ from
    what the till charged, the sale is quarantined, not recorded "as sold".
    Recording at the snapshot price comes with the signed price snapshot (O2).
 2. **Offline refunds** sync automatically since O3 (see below). Table bills paid

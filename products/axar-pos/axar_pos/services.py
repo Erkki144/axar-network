@@ -715,6 +715,7 @@ def create_cash_sale(
     actor_device_id: str | None = None,
     actor_session_id: str | None = None,
     refuse_sold_out: bool = False,
+    occurred_at: datetime | None = None,
 ) -> tuple[Sale, bool]:
     """Create a cash sale on one register. Returns ``(sale, replayed)``.
 
@@ -722,6 +723,11 @@ def create_cash_sale(
     commit (e.g. to close an order atomically with its sale); a DomainError
     it raises rolls back everything. ``hash_extra`` is bound into the
     idempotency request hash (e.g. the order id being paid).
+
+    ``occurred_at``: when the sale was really made, for a till's offline sale
+    that arrives later (only ``sync`` passes it, after checking the time). It
+    decides the business date, VAT rate, price, recipe and stock moment;
+    ``now`` stays the time of recording. None = made now.
 
     A retry with the same key and identical body returns the original sale and
     creates nothing. The same key with a different body is a 409.
@@ -743,11 +749,12 @@ def create_cash_sale(
     if drawer is None:
         raise NoOpenDrawer("open this register's cash drawer before selling")
 
-    bdate = business_date_for(now, settings)
+    made_at = occurred_at or now
+    bdate = business_date_for(made_at, settings)
     sale_id = str(uuid.uuid4())
     correlation_id = str(uuid.uuid4())
 
-    sale_lines = _price_lines(s, tenant_id, lines, bdate, sale_id, location_id=register.location_id, at=now)
+    sale_lines = _price_lines(s, tenant_id, lines, bdate, sale_id, location_id=register.location_id, at=made_at)
     total = sum(ln.gross_cents for ln in sale_lines)
     vat_total = sum(ln.vat_cents for ln in sale_lines)
     cash_due = round_cash(total, settings.cash_rounding_step_cents)
@@ -789,7 +796,7 @@ def create_cash_sale(
         idempotency_key=idempotency_key,
         request_hash=req_hash,
         correlation_id=correlation_id,
-        created_at=now,
+        created_at=made_at,
         business_date=bdate,
         payment_method="cash",
         net_cents=total - vat_total,
@@ -806,7 +813,7 @@ def create_cash_sale(
     store_consumption_plan(s, tenant_id, sale, consumption, now)  # #69 part 2: writes only
     s.add(sale)
     s.add_all(sale_lines)
-    _sale_completed_event(s, sale, sale_lines, now, register.location_id)
+    _sale_completed_event(s, sale, sale_lines, made_at, register.location_id)
     try:
         s.flush()  # assigns sale line ids; a concurrent same-key sale fails HERE (handled below)
         # The lines are known: mark the collection loaded so before_commit hooks read it without SQL.
@@ -1217,6 +1224,7 @@ def _create_cash_refund(
     before_commit=None,
     method: str = "cash",
     card_cents: int | None = None,
+    occurred_at: datetime | None = None,
 ) -> tuple[Refund, bool]:
     """Simulated cash refund against an existing sale. Returns ``(refund, replayed)``.
 
@@ -1232,6 +1240,9 @@ def _create_cash_refund(
     counters. A card refund moves no cash (it is still booked on this register's
     open drawer session); a mixed refund pays the rest (total − card_cents) in
     cash from the drawer, with the cumulative cash rounding.
+
+    ``occurred_at``: when a till's offline refund was really made (see
+    ``create_cash_sale``). VAT always follows the original sale.
     """
     if role not in REFUND_ROLES and not (role == FREE_REFUND_ROLE and method in FREE_REFUND_METHODS):
         raise Forbidden("refunds require the manager or owner role")
@@ -1385,8 +1396,8 @@ def _create_cash_refund(
         idempotency_key=idempotency_key,
         request_hash=req_hash,
         correlation_id=str(uuid.uuid4()),
-        created_at=now,
-        business_date=business_date_for(now, settings),
+        created_at=occurred_at or now,
+        business_date=business_date_for(occurred_at or now, settings),
         payment_method=method,
         total_cents=total,
         vat_cents=vat_total,
