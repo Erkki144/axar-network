@@ -1294,9 +1294,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sale = visible_sale(s, who, sale_id)
         out = _sale_out(sale)
         state = services.refund_state(s, who.tenant_id, sale.id)
+        modes = services.refund_stock_modes(s, who.tenant_id, sale)
         for ln_out, ln in zip(out["lines"], sale.lines):
             alloc = state.get(ln.id)
             ln_out["refunded_quantity"] = alloc.refunded_quantity if alloc else 0
+            ln_out["refund_stock_mode"] = modes.get(ln.line_no)
         # #48: the till asks for a manager's PIN only when needed; the server decides anyway.
         out["refund_free_left_cents"] = (
             services.free_refund_left(s, who.tenant_id, sale.id, who.staff_id, settings.clock())

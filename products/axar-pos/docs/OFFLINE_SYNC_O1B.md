@@ -206,3 +206,38 @@ Verified on isolated integration copy of #238 7b856c2 and #237 b4f029c:
   reaches quarantine, not inventory or a central sale; R10 remains balanced,
   R13 warns and the overall report is incomplete. Physical cash disposition
   still requires the separate business policy. Test ran on SQLite and PG.
+
+### O3: original stock disposition over the offline stream
+
+A refund now records four fields for every original sale line:
+`[original_line_no, quantity, disposition, waste_reason]`. Values come
+from the actual persisted refund lines. A new receiver verifies disposition
+and reason; it never infers a physical return from a money-only refund.
+The old two-field format lacks that decision; it is accepted only for an
+original sale line proven non-stock by its immutable consumption plan.
+A stocked or unresolved legacy line stays in the review queue. Older
+receivers reject the four-field shape rather than applying a reduced
+money-only refund. Upgrade/rollout must be reviewed in a staging environment,
+central first, and existing offline queues must be reconciled before rollout.
+No migration or rewriting of previously recorded events is done.
+
+The refund dialog and server both use the original sale's frozen stock mode.
+A later link/unlink or recipe edit cannot change whether these sold items were
+sealed stock or prepared food. Unknown old plans or ambiguous movement
+references have an explicit money-only choice and require review for any
+physical disposition. Existing >99-ingredient reference design requires its
+own migration/acceptance; this guard does not guess an ambiguous source.
+
+The ordered stock consumer verifies the unique direct original movement
+against its frozen plan (item, warehouse, quantity and value); a missing or
+contradictory original stops that stock event without applying a movement.
+Cumulative base cost remains the original amount, and existing late-invoice
+shares follow the returned units. A waste disposition records the reason and
+does not put the item back. This is not a new independent write-off document
+or a policy for cash counted from a quarantined payment.
+
+Synthetic cross-workflow: independent edge and centre databases, receipt
+10 units/€10, sale 3, late €20 supplier invoice, later central product changed
+to recipe; one sealed unit restocked, one damaged unit marked waste; replay
+and review: 8 units/€16 remaining stock, €4 sold COGS, two refund records,
+original warehouse and cost. No live payments or actual devices.

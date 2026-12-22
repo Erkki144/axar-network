@@ -30,6 +30,8 @@ from .models import (
     Sale,
     TenantCounter,
     SaleLine,
+    SaleConsumptionPlan,
+    QTY_SCALE,
     SaleRefundState,
     TaxRate,
 )
@@ -948,16 +950,53 @@ def refund_state(s: Session, tenant_id: str, sale_id: str) -> dict[int, RefundAl
     return {r.sale_line_id: r for r in rows}
 
 
-def _check_disposition(s: Session, tenant_id: str, sl: SaleLine, req: RefundLineRequest) -> None:
-    """#48 rules, enforced on the server whatever the till sends:
-    - restock only for a stocked ITEM (sealed resale goods); prepared food
-      (recipe) is never put back as raw ingredients;
-    - waste needs a reason and only applies to stocked products;
-    - a product without stock tracking can only be "none"."""
+def refund_stock_modes(s: Session, tenant_id: str, sale: Sale) -> dict[int, str | None]:
+    """Sale-time stock source for each original line, never today's catalogue.
+
+    Unknown/unplanned or ambiguous old references must not authorize a physical
+    return. A duplicate/boundary reference can overlap another recipe line.
+    Read the frozen plan once and preserve the existing movement reference
+    contract; do not guess a line from the current product or recipe.
+    """
+    originals = {ln.line_no: ln for ln in sale.lines}
+    unknown = dict.fromkeys(originals, None)
+    if sale.tenant_id != tenant_id or not sale.consumption_planned:
+        return unknown
+    modes = dict.fromkeys(originals, "none")
+    rows = list(s.scalars(select(SaleConsumptionPlan).where(
+        SaleConsumptionPlan.tenant_id == tenant_id, SaleConsumptionPlan.sale_id == sale.id)))
+    refs = set()
+    recipes = {}
+    for p in rows:
+        number, offset = divmod(p.ref_line, 100)
+        if (number not in originals or p.ref_line in refs or p.qty_micro <= 0
+                or p.warehouse_id != sale.stock_warehouse_id):
+            return unknown
+        refs.add(p.ref_line)
+        if offset == 0:
+            if (p.recipe_id is not None or p.recipe_version is not None
+                    or p.qty_micro != originals[number].quantity * QTY_SCALE
+                    or modes[number] != "none"):
+                return unknown
+            modes[number] = "item"
+        else:
+            if p.recipe_id is None or p.recipe_version is None or modes[number] == "item":
+                return unknown
+            key = (p.recipe_id, p.recipe_version)
+            if recipes.setdefault(number, key) != key:
+                return unknown
+            modes[number] = "recipe"
+    return modes
+
+
+def _check_disposition(req: RefundLineRequest, mode: str | None) -> None:
+    """#48: the original sale, not a later edit, decides physical treatment."""
     if req.disposition not in DISPOSITIONS:
         raise InvalidRefund(f"line {req.line_no}: disposition must be restock, waste or none")
-    sold = s.scalar(select(Product).where(Product.id == sl.product_id, Product.tenant_id == tenant_id))
-    mode = stock_source(s, tenant_id, sold).stock_mode if sold is not None else None
+    if req.disposition == "none":
+        return
+    if mode is None:
+        raise InvalidRefund(f"line {req.line_no}: original stock source is unresolved; only money-only refund is available")
     if req.disposition == "restock" and mode != "item":
         raise InvalidRefund(f"line {req.line_no}: only sealed stocked goods can go back to stock"
                             + (" (prepared food is written off, never restocked as ingredients)"
@@ -1034,6 +1073,7 @@ def refund_plan(s: Session, tenant_id: str, sale: Sale, lines: list[RefundLineRe
         seen.add(ln.line_no)
     by_no = {ln.line_no: ln for ln in sale.lines}
     allocations = refund_state(s, tenant_id, sale.id)
+    modes = refund_stock_modes(s, tenant_id, sale) if any(r.disposition != "none" for r in lines) else {}
     plan = []
     for req in sorted(lines, key=lambda x: x.line_no):
         sl = by_no.get(req.line_no)
@@ -1042,7 +1082,7 @@ def refund_plan(s: Session, tenant_id: str, sale: Sale, lines: list[RefundLineRe
         alloc = allocations.get(sl.id)
         if alloc is None:
             raise LedgerMismatch(f"no refund allocation for sale line {sl.id}")
-        _check_disposition(s, tenant_id, sl, req)
+        _check_disposition(req, modes.get(req.line_no))
         seen_qty = alloc.refunded_quantity
         remaining = alloc.original_quantity - seen_qty
         if req.quantity > remaining:
@@ -1382,6 +1422,7 @@ def _create_cash_refund(
         before_commit(s, refund)  # a DomainError rolls back (create_cash_refund)
     try:
         s.flush()  # a concurrent same-key refund fails HERE (handled below), before the journal
+        original_numbers = {ln.id: ln.line_no for ln in sale.lines}
         journal.record(s, settings, tenant_id=tenant_id, register_id=register_id, entry_type="refund",
                        entity_id=refund.id, summary=journal.refund_summary(refund, refund_lines), now=now,
                        payload={"original_sale_id": sale.id,
@@ -1390,7 +1431,10 @@ def _create_cash_refund(
                                 "register_code": register.code, "cashier_id": cashier_id,
                                 "approved_by": approved_by or cashier_id, "role": role, "reason": reason,
                                 "local_time": now.isoformat(),
-                                "sale_lines": [[r.line_no, r.quantity] for r in lines],
+                                # Explicit per-line physical treatment, including "none".
+                                # Old receivers reject the four-field row rather than silently posting money-only.
+                                "sale_lines": [[original_numbers[ln.sale_line_id], ln.quantity,
+                                                ln.disposition, ln.waste_reason] for ln in refund_lines],
                                 "lines": [[ln.sku, ln.quantity, ln.gross_cents] for ln in refund_lines],
                                 "expect": {"total_cents": total, "cash_paid_cents": cash_paid}})
         s.commit()

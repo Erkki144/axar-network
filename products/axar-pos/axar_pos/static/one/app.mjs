@@ -2901,8 +2901,9 @@ const DISPOSITION_OPTIONS = {
   item: [['restock', 'Tagasi lattu (müügikõlblik, kontrollitud)'], ['waste', 'Maha kanda (põhjus = tagastuse põhjus)'],
     ['none', 'Laos ei liigu (kaupa ei väljastatud)']],
   recipe: [['waste', 'Maha kanda (põhjus = tagastuse põhjus)'], ['none', 'Laos ei liigu (toitu ei valmistatud)']],
+  unknown: [['none', 'Ainult raha – algne laoseos vajab kontrolli']],
 };
-const stockModeOf = (ln) => S.products.find((p) => p.id === ln.product_id)?.stock_mode || 'none';
+const stockModeOf = (ln) => ln.refund_stock_mode || 'unknown';
 
 // #48: what the chosen units are worth (an estimate for the PIN prompt only — the server prices
 // the refund and checks the POS limit itself; a 1-cent rounding difference is caught there).

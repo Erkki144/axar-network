@@ -240,12 +240,29 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
     reg = _entry_register(s, tenant_id, device_id, payload, settings)
     _require_authority(s, tenant_id, device_id, w, payload, settings, now)
     lines = []
+    try:
+        original = services.get_sale(s, tenant_id, orig.sale_id)
+    except services.DomainError as exc:
+        raise _Quarantine(f"{exc.code}: {exc}") from None
+    modes = services.refund_stock_modes(s, tenant_id, original)
     for row in _line_rows(payload, "sale_lines"):
-        if not isinstance(row, list) or len(row) != 2:
+        if not isinstance(row, list) or len(row) not in (2, 4):
             raise _Quarantine("invalid payload: malformed refund line")
         no = _integer(row[0], "line_no", minimum=1)
         qty = _integer(row[1], "quantity", minimum=1, maximum=999)
-        lines.append(services.RefundLineRequest(no, qty))
+        if len(row) == 2:
+            # The legacy format did not say what happened to the item.
+            # Only a proven non-stock line can safely be treated as money-only.
+            if modes.get(no) != "none":
+                raise _Quarantine("stock disposition missing from legacy refund; original sale needs review")
+            disposition, reason = "none", None
+        else:
+            disposition, reason = row[2], row[3]
+            if not isinstance(disposition, str) or disposition not in services.DISPOSITIONS:
+                raise _Quarantine("invalid payload: unknown stock disposition")
+            if reason is not None and (not isinstance(reason, str) or len(reason) > 200):
+                raise _Quarantine("invalid payload: invalid waste reason")
+        lines.append(services.RefundLineRequest(no, qty, disposition, reason))
     expected, expected_cash = _expect_money(payload, "cash_paid_cents")
 
     def check_then_record(sess: Session, refund) -> None:
