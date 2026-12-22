@@ -294,6 +294,28 @@ def test_an_unbooked_sale_before_the_count_moment_blocks_posting_until_the_worke
     recon_ok(st)
 
 
+def test_a_draft_says_that_sales_are_still_on_their_way_so_its_differences_are_not_final(st):
+    sell(st, [("SUPP", 2)])                                          # 0.4 kg, not consumed yet
+    st["clock"].at += timedelta(minutes=5)
+    cid = new_count(st).json()["id"]
+    sell(st, [("SUPP", 1)])                                          # same instant as the count: belongs to it
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("SUPP", 1)])                                          # after the count: not its business
+    enter(st, cid, [(st["potato"], 9_400_000, False)])
+
+    def draft(blind=False):
+        d = st["m"].get(f"/api/v1/inventory/counts/{cid}{'?blind=true' if blind else ''}").json()
+        line = next(x for x in d["lines"] if x["item_id"] == st["potato"])
+        return d["pending_stock_events"], line.get("adjustment_qty_micro")
+
+    assert draft() == (2, -600_000)                                  # looks like a loss, and says why it is not
+    assert draft(blind=True) == (2, None)                            # a blind count still hides the book
+    run(st)
+    assert draft() == (0, 0)
+    assert post(st, cid).json()["pending_stock_events"] == 0
+    recon_ok(st)
+
+
 def test_a_sale_after_the_count_moment_does_not_block_posting(st):
     c = new_count(st).json()
     st["clock"].at += timedelta(minutes=5)

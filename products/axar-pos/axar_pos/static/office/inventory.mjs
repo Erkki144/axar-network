@@ -1193,6 +1193,38 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     table.append(th, tb); body.append(table);
   }
 
+  const PENDING_POLL_MS = 1000; const PENDING_TRIES = 20;     // sales normally reach the stock within seconds
+  const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+
+  const orDash = (v, show) => (v === null || v === undefined ? '–' : show(v));
+  const bookCells = (ln) => [
+    el('td', 'num cnt-book', orDash(ln.book_qty_micro, (v) => formatQty(v, ln.uom))),
+    el('td', 'num cnt-diff', orDash(ln.adjustment_qty_micro, (v) => formatQty(v, ln.uom))),
+    el('td', 'num cnt-value', orDash(ln.adjustment_value_cents, formatEuro))];
+  const summaryText = (sum, blind) => `Ridu ${sum.lines}, loetud ${sum.counted}, lugemata ${sum.uncounted}` +
+    (blind ? '' : ` · ülejääk ${formatEuro(sum.gain_cents)}, puudujääk ${formatEuro(sum.loss_cents)}, kokku ${formatEuro(sum.net_cents)}`);
+
+  /** Sales made before the count are still on their way to the stock, so the shown differences are not
+   * final. Say so, and update only the book columns when they arrive: typed quantities stay. */
+  async function followBook(c, tb, sumLine) {
+    const note = stateBox('unconfirmed', 'Viimased müügid jõuavad alles laoseisu. Vahed uuenevad ise.');
+    note.classList.add('cnt-pending'); sumLine.after(note);
+    for (let i = 0; i < PENDING_TRIES; i += 1) {
+      await pause(PENDING_POLL_MS);
+      if (!note.isConnected) return;
+      let now;
+      try { ({ data: now } = await api(`/api/v1/inventory/counts/${c.id}`)); } catch { continue; }
+      if (!note.isConnected || now.status !== 'draft') return;
+      for (const ln of now.lines) {
+        const tr = [...tb.children].find((x) => x.dataset.item === ln.sku);
+        if (tr) bookCells(ln).forEach((cell) => tr.querySelector(`.${cell.classList[1]}`).replaceWith(cell));
+      }
+      sumLine.textContent = summaryText(now.summary, false);
+      if (!now.pending_stock_events) { note.remove(); return; }
+    }
+    note.textContent = 'Mõni müük pole ikka veel laoseisu jõudnud. Näidatud vahed ei ole lõplikud.';
+  }
+
   async function renderCount(body, flash) {
     const blind = st.count.blind;
     const { data: c } = await api(`/api/v1/inventory/counts/${st.count.id}${blind ? '?blind=true' : ''}`);
@@ -1231,18 +1263,14 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         cell.textContent = ln.counted_qty_micro === null ? '–' : formatQty(ln.counted_qty_micro, ln.uom);
       }
       tr.append(el('td', null, ln.name), cell);
-      if (!blind) {
-        tr.append(el('td', 'num', ln.book_qty_micro === null || ln.book_qty_micro === undefined ? '–' : formatQty(ln.book_qty_micro, ln.uom)),
-          el('td', 'num cnt-diff', ln.adjustment_qty_micro === null || ln.adjustment_qty_micro === undefined ? '–' : formatQty(ln.adjustment_qty_micro, ln.uom)),
-          el('td', 'num', ln.adjustment_value_cents === null || ln.adjustment_value_cents === undefined ? '–' : formatEuro(ln.adjustment_value_cents)));
-      }
+      if (!blind) tr.append(...bookCells(ln));
       tb.append(tr);
     }
     table.append(th, tb); body.append(table);
-    const sum = c.summary;
-    body.append(el('p', 'muted cnt-summary', `Ridu ${sum.lines}, loetud ${sum.counted}, lugemata ${sum.uncounted}` +
-      (blind ? '' : ` · ülejääk ${formatEuro(sum.gain_cents)}, puudujääk ${formatEuro(sum.loss_cents)}, kokku ${formatEuro(sum.net_cents)}`)));
+    const sumLine = el('p', 'muted cnt-summary', summaryText(c.summary, blind));
+    body.append(sumLine);
     if (!draft) return;
+    if (!blind && c.pending_stock_events) followBook(c, tb, sumLine);
 
     function readLines() {
       const out = []; const bad = [];
@@ -1271,15 +1299,30 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const postBtn = el('button', 'primary-btn', 'Kinnita inventuur'); postBtn.type = 'button'; postBtn.id = 'cnt-post';
     postBtn.addEventListener('click', async () => {
       if (!window.confirm('Kinnitada inventuur? Vahed kantakse lattu ja seda enam muuta ei saa.')) return;
-      postBtn.disabled = true;
+      // What was confirmed is what gets posted: nothing may be typed while the request is on its way.
+      const { out, bad } = readLines();
+      if (bad.length) { msg.replaceChildren(stateBox('error', `Vigane kogus: ${bad.join(', ')}`)); return; }
+      const held = [...body.querySelectorAll('.inv-count-lines input, #cnt-blind, #cnt-save, #cnt-post, #cnt-cancel')].filter((x) => !x.disabled);
+      held.forEach((x) => { x.disabled = true; });
+      const here = () => postBtn.isConnected && st.count?.id === c.id;
       try {
-        if (!(await save())) { postBtn.disabled = false; return; }
-        const { data } = await api(`/api/v1/inventory/counts/${c.id}/post`, { method: 'POST' });
+        if (out.length) await api(`/api/v1/inventory/counts/${c.id}/lines`, { method: 'PUT', body: { lines: out } });
+        let data;
+        for (let left = PENDING_TRIES; ; left -= 1) {
+          if (!here()) return;                    // the person left the count: do not post behind their back
+          try { ({ data } = await api(`/api/v1/inventory/counts/${c.id}/post`, { method: 'POST' })); break; }
+          catch (e) {
+            if (!(e instanceof ApiError && e.code === 'pending_stock_events') || left <= 0) throw e;
+            if (left === PENDING_TRIES) msg.replaceChildren(stateBox('unconfirmed', 'Viimased müügid jõuavad alles laoseisu. Inventuur kinnitatakse ise, kui need on kirjas.'));
+            await pause(PENDING_POLL_MS);
+          }
+        }
+        if (!here()) return;
         st.count.blind = false;
         announce('Inventuur kinnitatud');
         await renderCount(body, `Kinnitatud: ülejääk ${formatEuro(data.summary.gain_cents)}, puudujääk ${formatEuro(data.summary.loss_cents)}.`);
       } catch (e) {
-        postBtn.disabled = false;
+        held.forEach((x) => { x.disabled = false; });
         msg.replaceChildren(stateBox('error', e instanceof ApiError && e.code === 'pending_stock_events'
           ? 'Mõni müük enne loendushetke on alles laoseisu jõudmas. Proovi mõne hetke pärast uuesti.'
           : e instanceof ApiError && e.code === 'count_order' ? 'Selle lao hilisem inventuur on juba kinnitatud.'
