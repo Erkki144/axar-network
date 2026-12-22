@@ -147,7 +147,7 @@ tests: `tests/test_offline_authority.py`.
 
 | Rule | How |
 |---|---|
-| Staff are managed in OFFICE only | the centre writes one snapshot per till: staff ids, roles, who may use this till, who may approve, the offline limit. No names, no PIN, no PIN hash |
+| Staff are managed in OFFICE only | the centre writes one snapshot per till: staff ids, roles, who may use this till, who may approve, the offline limit, and per person a mark that changes with their PIN (second slice below). No names, no PIN, no PIN hash |
 | A change is dated | deactivating a person or changing their registers writes the new version in the same transaction; other changes at the till's next contact |
 | The till trusts only its centre | signature checked on receipt and before each sale or refund; an answer that fails is ignored as a whole (no acks, offline window not renewed); an older version never replaces a newer one |
 | A till refuses people the snapshot does not list | `403 authority_denied`; no snapshot or a changed one: `423 authority_missing`. Nothing is recorded |
@@ -163,13 +163,36 @@ contact (at most the offline limit); those entries wait in quarantine. A till cl
 fresh entries quarantined (a retry later works); one more than 5 minutes behind can have entries refused after a
 permission change.
 
-**Not covered yet.** Checking a PIN on the till without the centre, and delivering staff to the till for it: the
-snapshot says who may work, not that the person at the till is that one. A till whose software was replaced can still
+**Not covered.** Whether the person at the till is the named one: see the second slice. A till whose software was replaced can still
 backdate an entry as far as its previous accepted one. Posting money that a no longer allowed person took offline
 needs an owner decision; today it can only be reviewed and dismissed.
 
 Migration `0047_permission_snapshots`: table with RLS, `SELECT, INSERT` for the application role, and
 `device_inbox.entry_at`.
+
+## O2b, second slice: PIN on the till without the centre (#81)
+
+Code: `axar_pos/edge_login.py`; tests: `tests/test_edge_login.py`, `tests_e2e/test_edge_login_ui.py` (two real servers,
+the centre really stopped). No schema change.
+
+| Rule | How |
+|---|---|
+| The centre checks the PIN whenever it answers | the till's node forwards each login (3 s limit). A definite no (wrong PIN, locked, till revoked) is final and removes what the till kept; a proxy page, 5xx or a wrongly signed answer counts as no answer |
+| No PIN data is sent to tills | after the centre's yes the till hashes the PIN just typed: Argon2id with its own salt, blind index under its own key. It knows only people who unlocked **this** till online |
+| Offline unlock is limited | only inside the offline limit, with an unmoved clock, and only for people the current signed permissions list. Wrong PINs lock the till with the usual backoff, also over a restart |
+| A change in OFFICE reaches the till at its next contact (login or sync) | new PIN: the old one stops working offline. Deactivated or lost till grant: the open session ends too |
+| The manager's approval PIN works the same way | the manager must have unlocked this till online once before; approvals are checked on the till, also when the centre is up |
+
+**Setup.** On the till's node: `AXAR_POS_CENTRAL_URL` (https only), `AXAR_POS_CENTRAL_PUBLIC_KEY`, and an
+`AXAR_POS_SECRET_KEY` of its **own**: the node refuses to start with the centre's key.
+
+**Risks to know.** New PINs have exactly four ASCII digits; existing longer credentials remain usable until reset. Someone who takes both the till's disk and its key can try all of them and learn
+the PINs of people who used that till. Then revoke the device and give those people new PINs; disk encryption is #72.
+A till that is offline keeps accepting a withdrawn PIN until its next contact, at most the offline limit.
+
+**Not covered yet.** Installing a till's node (its device row, products and registers are still set up by hand, #72); the
+sync agent's own HTTP transport (P2-1); a manager who has no till grant, or has not unlocked this till online, cannot
+approve on it.
 
 ### Integrated test candidate (#237 + #238)
 
@@ -186,7 +209,7 @@ disposable draft database may be recreated. For a database that contains real
 history, stop, take a verified backup and plan a reviewed forward repair; do not
 downgrade or discard permission history to make the revision marker match.
 
-This integration does not resolve offline PIN identity, actual cash disposition
+This integration does not resolve offline PIN identity (added later, see O2b second slice), actual cash disposition
 after authority quarantine, key rotation, or real payment terminal operation.
 
 Verified on isolated integration copy of #238 7b856c2 and #237 b4f029c:
@@ -242,3 +265,19 @@ Synthetic cross-workflow: independent edge and centre databases, receipt
 to recipe; one sealed unit restocked, one damaged unit marked waste; replay
 and review: 8 units/€16 remaining stock, €4 sold COGS, two refund records,
 original warehouse and cost. No live payments or actual devices.
+
+### Integrated authentication control (I04, F32–F33)
+
+Online invalid PIN decisions count against the same durable device counter as
+offline failures. A central 429 persists locally with the maximum central
+backoff (one hour) because the reply has no remaining-duration evidence.
+A verified later central success can clear the lock sooner. Network loss or
+restart alone cannot clear it. This is intentionally conservative; real TLS,
+credential storage on the physical till, and actual edge installation remain
+unverified. No financial or historical ledger data changes.
+
+Owner policy 22.12.2026: every new or reset till/manager PIN has exactly four
+ASCII digits, including leading zero if nontrivial. Both generation paths
+retain random selection, uniqueness per tenant and rejection of trivial PINs.
+Existing longer credentials remain usable until deliberately renewed; no bulk
+reset or silent account lockout. Office password/TOTP is unchanged.

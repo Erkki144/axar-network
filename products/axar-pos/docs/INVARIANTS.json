@@ -122,7 +122,10 @@
         "F12",
         "F15",
         "F20",
-        "F27"
+        "F27",
+        "F32",
+        "F33",
+        "F34"
       ],
       "backend": [
         {
@@ -140,11 +143,63 @@
         {
           "node": "tests/test_offline_authority.py::test_another_devices_version_is_refused",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_login.py::test_unlock_online_then_sell_and_refund_offline_and_everything_arrives_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_login.py::test_deactivation_ends_the_open_session_and_the_offline_pin",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_edge_login.py::test_online_rejected_guesses_count_toward_offline_device_lock",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_login.py::test_central_lock_survives_disconnect_and_restart",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_login.py::test_offline_unlock_ends_with_the_offline_limit_and_with_a_clock_set_back",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_identity.py::test_wrong_unknown_and_not_granted_pins_look_identical_and_lock_the_device",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_identity.py::test_new_pins_are_four_ascii_digits_legacy_still_works_until_reset",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_staff_one_step.py::test_person_grants_and_pin_are_saved_together_and_the_pin_works",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_staff_one_step.py::test_a_drawn_pin_that_is_taken_is_drawn_again_without_a_half_saved_person",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_identity.py::test_server_generated_pin_is_unique_and_shown_once",
+          "minimum_cases": 1
         }
       ],
       "browser": [
         {
           "node": "tests_e2e/test_offline_banner.py::test_a_person_without_permission_is_told_so_and_the_basket_stays",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_login_ui.py::test_pin_opens_the_till_and_sells_after_the_centre_has_gone",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_login_ui.py::test_centre_lock_stays_locked_after_real_disconnect",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_server_auth.py::test_office_generates_a_pin_and_limits_tills_and_the_till_obeys",
           "minimum_cases": 1
         }
       ]

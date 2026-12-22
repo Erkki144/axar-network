@@ -59,7 +59,7 @@ def cmd_bootstrap(args, settings: Settings) -> None:
     if not settings.secret_key:
         sys.exit("AXAR_POS_SECRET_KEY must be set (python -m axar_pos.cli gen-secret-key)")
     password = _secret("Owner password (min 12 characters)", "AXAR_POS_BOOTSTRAP_PASSWORD")
-    pin = _secret("Owner till PIN (4-8 digits)", "AXAR_POS_BOOTSTRAP_PIN", required=False)
+    pin = _secret("Owner till PIN (4 digits)", "AXAR_POS_BOOTSTRAP_PIN", required=False)
     with _factory(settings)() as s:
         st, secret = auth.bootstrap_owner(
             s, tenant_id=args.tenant, tenant_name=args.tenant_name or args.tenant, owner_name=args.owner_name,

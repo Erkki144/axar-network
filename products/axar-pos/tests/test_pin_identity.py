@@ -12,9 +12,13 @@ AND on every request; the PIN is never stored in clear or written to audit.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from uuid import UUID
+
+from axar_pos import auth
 
 from sqlalchemy import func, select
-from test_auth import Client, open_drawer, settings, shop, world  # noqa: F401  (fixtures)
+from test_auth import TEST_KEY, Client, open_drawer, settings, shop, world  # noqa: F401  (fixtures)
 
 from axar_pos.models import AuthEvent, AuthSession, Sale, Staff
 
@@ -60,10 +64,15 @@ def test_client_cannot_name_the_register_or_override_identity(shop):
     assert w.c.post(PIN_ONLY, json={"pin": "4829"}).status_code in (401, 403)
 
 
-def test_wrong_unknown_and_not_granted_pins_look_identical_and_lock_the_device(shop):
+def test_wrong_unknown_and_not_granted_pins_look_identical_and_lock_the_device(shop, monkeypatch):
     w, adm = shop["w"], shop["adm"]
     # Someone whose PIN is right but who may not work on this register.
-    other = w.staff(adm, "Liis", [("cashier", w.ids[("t-a", "L2")])], "6152")
+    # Real identifier can contain the same digits as a PIN. Force this case.
+    collision = UUID("61520000-0000-4000-8000-000000000001")
+    with monkeypatch.context() as m:
+        m.setattr(auth, "uuid", SimpleNamespace(uuid4=lambda: collision))
+        other = w.staff(adm, "Liis", [("cashier", w.ids[("t-a", "L2")])], "6152")
+    assert other == str(collision)
     before = session_count(w)
     bodies = set()
     for pin in ("1111", "0000", "6152", "abcd", "12"):  # LOCK_AFTER = 5
@@ -75,13 +84,33 @@ def test_wrong_unknown_and_not_granted_pins_look_identical_and_lock_the_device(s
     assert pin_only(w, shop["dev"], "4829").status_code == 429
     assert session_count(w) == before
     with w.app.state.session_factory() as s:
-        details = [(e.detail or "") + (e.staff_id or "") for e in s.scalars(select(AuthEvent))]
+        events = list(s.scalars(select(AuthEvent).order_by(AuthEvent.id)))
+        staff_ids = set(s.scalars(select(Staff.id)))
+        # Check structured identity fields against their actual source, not a
+        # substring of a random UUID. Only known identifier fields in details
+        # are normalized; raw credentials in any other text still fail.
+        assert all(e.staff_id is None or e.staff_id in staff_ids for e in events)
+        details = []
+        for e in events:
+            detail = e.detail or ""
+            for sid in staff_ids:
+                for key in ("new", "target"):
+                    detail = detail.replace(f"{key}={sid}", f"{key}=<staff-id>")
+            details.append(detail)
+        pin_events = [e for e in events if e.event == "login.pin" and e.outcome in ("fail", "locked")]
+        assert [e.detail for e in pin_events] == [
+            "mode=pin_only reason=no_match", "mode=pin_only reason=no_match",
+            "mode=pin_only reason=not_granted", "mode=pin_only reason=no_match",
+            "mode=pin_only reason=no_match", "mode=pin_only",
+        ]
         not_granted = s.scalar(select(func.count()).select_from(AuthEvent).where(
             AuthEvent.detail == "mode=pin_only reason=not_granted", AuthEvent.staff_id == other))
         st = s.get(Staff, shop["cashier"])
     assert not any(p in d for d in details for p in ("4829", "6152", "1111", "7351"))  # never the PIN
     assert not_granted == 1  # the office can see who tried where
-    assert st.pin_index.startswith("v1:") and "4829" not in st.pin_index and "4829" not in (st.pin_hash or "")
+    assert st.pin_index == auth.pin_index(auth.pin_pepper(TEST_KEY), st.tenant_id, "4829")
+    assert st.pin_hash.startswith("$argon2id$") and auth.verify_secret(st.pin_hash, "4829")
+    assert st.pin_hash != "4829"
 
 
 # ------------------------------------------------------ uniqueness / tenants
@@ -142,7 +171,7 @@ def test_server_generated_pin_is_unique_and_shown_once(shop):
     r = adm.post(f"/api/v1/admin/staff/{st}/pin/generate")
     assert r.status_code == 200, r.text
     pin = r.json()["pin"]
-    assert pin.isdigit() and len(pin) == 6
+    assert pin.isascii() and pin.isdigit() and len(pin) == 4
     assert pin_only(w, shop["dev"], pin).status_code == 401            # no till granted yet (explicit)
     assert adm.put(f"/api/v1/admin/staff/{st}/registers", {"register_ids": [shop["reg"]]}).status_code == 200
     r = pin_only(w, shop["dev"], pin)
@@ -379,3 +408,23 @@ def test_grant_for_another_location_or_tenant_never_opens_this_till(shop):
     adm_b = w.admin("t-b")
     w.staff(adm_b, "B", [("cashier", w.ids[("t-b", "L1")])], "6391")
     assert pin_only(w, shop["dev"], "6391").status_code == 401
+
+
+def test_new_pins_are_four_ascii_digits_legacy_still_works_until_reset(shop):
+    w, adm = shop["w"], shop["adm"]
+    role = [{"role": "cashier", "location_id": shop["loc"]}]
+    url = "/api/v1/admin/staff"
+    for wrong in ("582913", "58291", "58291378", "５８２９", "582", "0000", "1234"):
+        assert adm.post(url, {"display_name": "Invalid", "roles": role, "pin": wrong}).status_code == 422
+        assert adm.put(f"{url}/{shop['cashier']}/pin", {"pin": wrong}).status_code == 422
+    # Failed policy changes did not rewrite the current credential.
+    assert pin_only(w, shop["dev"], "4829").status_code == 200
+    # Simulate a pre-policy credential, not an actual company's record.
+    with w.app.state.session_factory.begin() as s:
+        st = s.get(Staff, shop["cashier"])
+        auth._assign_pin(st, "582913", auth.pin_pepper(TEST_KEY))
+    assert pin_only(w, shop["dev"], "582913").status_code == 200
+    r = adm.put(f"{url}/{shop['cashier']}/pin", {"pin": "0582"})
+    assert r.status_code == 204
+    assert pin_only(w, shop["dev"], "582913").status_code == 401
+    assert pin_only(w, shop["dev"], "0582").status_code == 200

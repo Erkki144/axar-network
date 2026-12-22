@@ -78,7 +78,8 @@ PERMISSIONS: dict[str, tuple[str, ...]] = {
     "ai.review": MANAGER_ROLES,        # see AI proposals; approving also needs the intent's own permission
 }
 
-PIN_MIN, PIN_MAX = 4, 8
+PIN_MIN, PIN_MAX = 4, 8    # read-only compatibility with existing credentials
+NEW_PIN_LENGTH = 4        # owner decision 22.12.2026: all new and reset PINs
 PASSWORD_MIN = 12
 LOCK_AFTER = 5                      # failures before backoff starts
 LOCK_BASE = timedelta(seconds=30)   # 30 s, 60 s, 120 s ... capped
@@ -164,8 +165,8 @@ def verify_secret(stored: str | None, value: str) -> bool:
 
 
 def check_pin(pin: str) -> None:
-    if not (pin.isdigit() and PIN_MIN <= len(pin) <= PIN_MAX):
-        raise WeakSecret(f"PIN must be {PIN_MIN}-{PIN_MAX} digits")
+    if not (pin.isascii() and pin.isdigit() and len(pin) == NEW_PIN_LENGTH):
+        raise WeakSecret(f"PIN must be exactly {NEW_PIN_LENGTH} digits")
     if len(set(pin)) == 1 or pin in "0123456789012" or pin in "9876543210987":
         raise WeakSecret("PIN is too easy to guess")
 
@@ -574,13 +575,16 @@ def _lock_device(s: Session, device: Device) -> Device:
 
 
 def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | None, now: datetime,
-                     ip: str | None, event: str = "login.pin", allowed=None) -> Staff:
+                     ip: str | None, event: str = "login.pin", allowed=None, secret=None) -> Staff:
     """#81 PIN-only login: one blind-index lookup + one Argon2 verification.
 
     Never iterates over staff hashes. Missing, unknown, inactive or not
     granted all give the same error and count against the DEVICE (durable
     lockout in the database), so the till cannot be used as a PIN oracle.
     The PIN itself is never stored or logged.
+
+    ``secret`` (edge only, ``edge_login.binder``): what the stored hash covers
+    for this person; None from it = nobody vouches for them, so no match.
     """
     device = _lock_device(s, device)
     if _locked(device.pin_locked_until, now):
@@ -593,7 +597,9 @@ def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | No
         staff = s.scalar(select(Staff).where(Staff.tenant_id == device.tenant_id,
                                              Staff.pin_index == pin_index(pepper, device.tenant_id, pin))
                          .with_for_update().execution_options(populate_existing=True))
-    ok = verify_secret(staff.pin_hash if staff is not None else None, pin)  # constant work either way
+    checked = secret(staff, pin) if secret is not None and staff is not None else pin
+    ok = verify_secret(staff.pin_hash if staff is not None and checked is not None else None,
+                       checked or pin)  # constant work either way
     usable = ok and staff is not None and not _locked(staff.pin_locked_until, now)
     if usable and (allowed or (lambda x: may_work_on(x, device)))(staff):
         staff.failed_pin_attempts, staff.pin_locked_until = 0, None
@@ -695,7 +701,7 @@ def logout(s: Session, who: Principal, now: datetime) -> None:
 
 def create_approval(s: Session, who: Principal, *, device: Device, action: str, request_hash: str,
                     approver_id: str | None, pin: str, now: datetime, ip: str | None,
-                    pepper: bytes | None = None) -> Approval:
+                    pepper: bytes | None = None, secret=None) -> Approval:
     """approver_id None = #81: the manager types only their PIN; the server
     finds them. A PIN that is wrong, not a manager's at this location, or the
     requester's own gives one generic 401 and counts against the device, so
@@ -707,7 +713,7 @@ def create_approval(s: Session, who: Principal, *, device: Device, action: str, 
             return (st.active and st.id != who.staff_id
                     and bool(roles_at(st, device.location_id) & set(MANAGER_ROLES)))
         approver = _identify_by_pin(s, device=device, pin=pin, pepper=pepper, now=now, ip=ip,
-                                    event=f"approval.{action}", allowed=is_other_manager)
+                                    event=f"approval.{action}", allowed=is_other_manager, secret=secret)
     else:
         approver = _verify_pin_for(s, device=device, staff_id=approver_id, pin=pin, now=now, ip=ip,
                                    event=f"approval.{action}")
@@ -824,7 +830,7 @@ def create_staff_ready(s: Session, who: Principal, *, display_name: str, roles: 
         if not any(loc is None or loc == reg.location_id for _, loc in roles):
             raise InvalidGrant("give the staff member a role at this register's location first")
     for _ in range(25):
-        pin = "".join(secrets.choice("0123456789") for _ in range(6))
+        pin = "".join(secrets.choice("0123456789") for _ in range(NEW_PIN_LENGTH))
         try:
             check_pin(pin)
         except WeakSecret:
@@ -887,14 +893,13 @@ def set_pin(s: Session, who: Principal, staff_id: str, pin: str, now: datetime, 
         raise PinUnavailable("this PIN cannot be used; choose another or let the system generate one") from e
 
 
-def generate_pin(s: Session, who: Principal, staff_id: str, now: datetime, pepper: bytes | None,
-                 length: int = 6) -> str:
+def generate_pin(s: Session, who: Principal, staff_id: str, now: datetime, pepper: bytes | None) -> str:
     """#81 recommended path: the server picks a random unique PIN and returns it
     ONCE. Nobody learns which PINs colleagues hold (no 'taken' oracle)."""
     if pepper is None:
         raise InvalidGrant("PIN identity needs AXAR_POS_SECRET_KEY on the server")
     for _ in range(25):
-        pin = "".join(secrets.choice("0123456789") for _ in range(length))
+        pin = "".join(secrets.choice("0123456789") for _ in range(NEW_PIN_LENGTH))
         try:
             check_pin(pin)
         except WeakSecret:

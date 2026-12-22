@@ -384,7 +384,7 @@ def test_office_generates_a_pin_and_limits_tills_and_the_till_obeys(till, auth_s
     pin = office.locator("#staff-pin-value").inner_text()
     if os.environ.get("AXAR_SHOT_DIR"):
         office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-pin-once.png"), full_page=True)
-    assert pin.isdigit() and len(pin) == 6
+    assert pin.isascii() and pin.isdigit() and len(pin) == 4
     office.click("#staff-pin-hide")
     expect(office.locator("#staff-pin-value")).to_have_count(0)
     # The new person got explicit grants for the chosen location's tills.

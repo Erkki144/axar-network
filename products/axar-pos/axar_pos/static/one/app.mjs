@@ -3292,7 +3292,7 @@ async function showPinLogin(note = '') {
       if (busy) return;
       if (!pinOnly && !chosen) { msg.textContent = 'Vali enda nimi.'; return; }
       if (pin.value.length < 4) { msg.textContent = 'Sisesta oma PIN.'; return; }
-      busy = true; ok.disabled = true;
+      busy = true; ok.disabled = true; msg.textContent = ''; pin.readOnly = true;
       try {
         const body = pinOnly ? { pin: pin.value } : { staff_id: chosen, pin: pin.value };
         const { data } = await api('/api/v1/auth/pin-login', { method: 'POST', body });
@@ -3300,20 +3300,22 @@ async function showPinLogin(note = '') {
         pin.value = '';
         await afterLogin();
       } catch (e) {
-        pin.value = ''; ok.disabled = false; busy = false;
+        pin.value = ''; pin.readOnly = false; ok.disabled = false; busy = false;
         msg.textContent = e instanceof ApiError && e.status === 429 ? 'Liiga palju valesid PIN-e. Oota veidi ja proovi uuesti.'
-          : e instanceof ApiError && e.status === 401 ? 'Vale PIN.' : e.message;
+          : e instanceof ApiError && e.code === 'invalid_credentials' ? 'Vale PIN.'
+          : PIN_LOGIN_MSG[e.code] || e.message;
       }
     };
     ok.addEventListener('click', submit);
     pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-    pin.placeholder = pinOnly ? 'Sisesta oma PIN' : 'PIN';
+    pin.placeholder = pinOnly ? 'Sisesta oma PIN' : 'PIN'; // existing longer codes remain usable until deliberately renewed
     // Large on-screen keypad for shared touch tills (the field still accepts a keyboard).
     const pad = el('div', 'pin-pad');
     for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', '✓']) {
       const kb = el('button', `pin-key${k === '✓' ? ' ok' : ''}`, k); kb.type = 'button';
       kb.setAttribute('aria-label', k === '⌫' ? 'Kustuta' : k === '✓' ? 'Logi sisse' : k);
       kb.addEventListener('click', () => {
+        if (busy) return; // the preceding PIN decision must finish first
         if (k === '⌫') pin.value = pin.value.slice(0, -1);
         else if (k === '✓') submit();
         else if (pin.value.length < 8) pin.value += k;
@@ -3380,6 +3382,14 @@ const OFFLINE_MSG = {
   clock_moved_back: 'Kassa kell on tagasi keeratud – müük on peatatud. Paranda kassa kell.',
   authority_denied: 'Sul pole selles kassas selleks õigust. Midagi ei salvestatud. Küsi juhatajalt õigust või lase teha see kolleegil, kellel õigus on.',
   authority_missing: 'Kassa pole keskserverist töötajate õigusi saanud. Ühenda kassa korra internetti, siis saab müüa.',
+};
+// The same refusals before anyone is signed in (#81 O2b: a till that asks its centre about the PIN).
+const PIN_LOGIN_MSG = {
+  unauthorized: 'Keskserver ei luba seda kassat enam kasutada. Palu juhil seade AXAR OFFICE-is üle vaadata.',
+  offline_limit_exceeded: 'Keskserveriga pole ühendust olnud lubatud aja jooksul. Sisse saab logida, kui ühendus taastub.',
+  clock_moved_back: 'Kassa kell on tagasi keeratud. Paranda kassa kell, siis saab sisse logida.',
+  authority_denied: 'Sul pole selles kassas töötamise õigust. Küsi seda juhatajalt.',
+  authority_missing: OFFLINE_MSG.authority_missing,
 };
 const OFFLINE_WARN_S = 12 * 3600;
 const OFFLINE = { edge: null, timer: null };

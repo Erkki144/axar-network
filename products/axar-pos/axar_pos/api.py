@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, authority, availability, card_refunds, catalog, closing, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
+from . import __version__, auth, authority, availability, card_refunds, catalog, closing, edge_login, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -320,6 +320,9 @@ class PinLoginIn(Strict):
     # blind PIN index). A given staff_id is the pre-#81 name-grid path.
     staff_id: Annotated[str | None, Field(min_length=1, max_length=36)] = None
     pin: Annotated[str, Field(min_length=1, max_length=16)]
+    # #81 O2b: asked by a till's own node (edge_login), not by a browser: add this
+    # till's signed staff permissions and the PIN's current mark to the answer.
+    with_authority: bool = False
 
 
 class PasswordLoginIn(Strict):
@@ -890,6 +893,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 print(banner, flush=True)
     setup_lock = __import__("threading").Lock()
     pepper = auth.pin_pepper(settings.secret_key)  # #81 blind PIN index; None = PIN-only login off
+    # #81 O2b: this process is a till's own node with real sign-in; PINs belong to the centre.
+    edge_identity = bool(settings.edge_device_id) and not settings.demo_identity
+    if edge_identity and (pepper is None or not settings.central_public_key):
+        raise RuntimeError("a till's node needs AXAR_POS_SECRET_KEY (its own, not the centre's) and "
+                           "AXAR_POS_CENTRAL_PUBLIC_KEY")
+    if edge_identity and authority.public_key(settings.secret_key) == settings.central_public_key:
+        raise RuntimeError("this till has the centre's own AXAR_POS_SECRET_KEY; give it a key of its own")
     login_limiter = auth.RateLimiter(limit=20, window_s=300)
 
     lifespan = None
@@ -1971,9 +1981,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def pin_login(body: PinLoginIn, request: Request, s: Db,
                   x_device_token: Annotated[str | None, Header()] = None):
         d = the_device(s, x_device_token)
+        if edge_identity:
+            if body.staff_id is not None:
+                raise auth.PinOnlyMode("this till signs in with the PIN only")
+            return session_out(*edge_login.pin_login(s, device=d, device_token=x_device_token, pin=body.pin, settings=settings,
+                                                     now=settings.clock(), ip=client_ip(request), pepper=pepper))
         sess, raw, st = auth.pin_login(s, device=d, staff_id=body.staff_id, pin=body.pin, settings=settings,
                                        now=settings.clock(), ip=client_ip(request), pepper=pepper)
-        return session_out(sess, raw, st)
+        out = session_out(sess, raw, st)
+        if body.with_authority:
+            # the mark of the PIN just checked, read before the permissions reload the person
+            out["credential"] = edge_login.credential(st.pin_hash)
+            out["policy"] = {"offline_limit_hours": offline.offline_limit_hours(s, d.tenant_id)}
+            out["authority"] = authority.for_device(s, tenant_id=d.tenant_id, device_id=d.id,
+                                                    secret_key=settings.secret_key, now=settings.clock())
+        return out
 
     @app.post("/api/v1/auth/login")
     def password_login(body: PasswordLoginIn, request: Request, s: Db):
@@ -2029,9 +2051,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             till_register(who, drawer.register_id)
             req_hash = services.cash_movement_hash(r.drawer_id, r.direction, r.amount_cents,
                                                    r.reason_code, r.reason_text)
-        a = auth.create_approval(s, who, device=d, action=body.action, request_hash=req_hash,
-                                 approver_id=body.approver_id, pin=body.pin, now=settings.clock(),
-                                 ip=client_ip(request), pepper=pepper)
+        if edge_identity and body.approver_id is not None:
+            raise auth.PinOnlyMode("the manager approves with the PIN only")
+        try:
+            a = auth.create_approval(s, who, device=d, action=body.action, request_hash=req_hash,
+                                     approver_id=body.approver_id, pin=body.pin, now=settings.clock(),
+                                     ip=client_ip(request), pepper=pepper,
+                                     secret=edge_login.binder(s, settings, who.tenant_id) if edge_identity else None)
+        except auth.InvalidCredentials as e:
+            raise edge_login.PinNotKnownHere() if edge_identity else e
         return {"approval_id": a.id, "expires_at": a.expires_at.isoformat(), "approver_role": a.approver_role}
 
     # ------------------------------------------------- back office (MFA only)

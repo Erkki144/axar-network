@@ -141,7 +141,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
         await render(body);
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
-    wrap.append(field('Nimi', name), field('Roll', role), field('Asukoht', loc), save, msg);
+    wrap.append(field('Nimi', name), field('Roll', role), field('Asukoht', loc), el('p', 'muted', 'Uus PIN on 4-kohaline.'), save, msg);
     return wrap;
   }
 
