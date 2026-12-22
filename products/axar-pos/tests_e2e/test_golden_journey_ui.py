@@ -312,6 +312,10 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         expect(soup_move).to_contain_text("−2 tk")
         expect(soup_move).to_contain_text("müüdud kauba kulu 2,00 €")
         expect(movements.filter(has_text="Kaerajook")).to_contain_text("müüdud kauba kulu 0,50 €")
+        proof = refunded.locator(".invoice-stock-proof")
+        expect(proof).to_contain_text("Müük · Kontrollitud laokanded: 2,50 €")
+        expect(proof).to_contain_text("Tagastus · Kontrollitud laokanded: 0,00 €")
+        expect(proof).to_contain_text("mitte raamatupidamise vastuvõtukinnitus")
         refunded.get_by_role("button", name="Peida laokanded").click()
         expect(soup_move).to_be_hidden()
         with office.expect_download() as downloaded:

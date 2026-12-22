@@ -170,9 +170,12 @@ def test_open_variances_are_office_only_with_real_identities(k, shop):
     note = doc(k, "SL-1", RECEIVED, NOTE_NET)
     move(k)
     produce(k)
-    doc(k, "ARVE-1", RECEIVED, 2 * NOTE_NET, "invoice", note)
+    invoice = doc(k, "ARVE-1", RECEIVED, 2 * NOTE_NET, "invoice", note)
     assert [v["doc_no"] for v in k["adm"].get("/api/v1/inventory/price-variances").json()] == ["ARVE-1"]
     assert shop["till"].get("/api/v1/inventory/price-variances").status_code == 403
+    path = f"/api/v1/inventory/documents/{invoice}/stock-entries?include_cost_evidence=true"
+    assert k["adm"].get(path).json()["cost_evidence"]["status"] == "balanced_open"
+    assert shop["till"].get(path).status_code == 403
 
 
 def test_goods_moved_away_and_partly_back_carry_the_difference_per_warehouse(k):

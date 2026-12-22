@@ -763,6 +763,25 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
                                                               DeviceJournalEntry.entity_id.in_(doc_ids))))
     inbox = list(s.scalars(select(DeviceInbox).where(DeviceInbox.tenant_id == tenant_id,
                                                      DeviceInbox.sale_id.in_([sale_id, *(r.id for r in refunds)]))))
+    # Do not let a recorded revenue export or an empty movement list imply
+    # proven stock cost. Read-only, with the same tenant scope as this trace.
+    from .books_mapping import MappingError
+    from .books_stock import prove_stock_in_session
+    stock_cost_evidence = []
+    for doc, typ in [(sale, "pos.sale.completed"), *((r, "pos.refund.completed") for r in refunds)]:
+        candidates = [e for e in evs if e.aggregate_id == doc.id and e.type == typ]
+        evidence = {"document_id": doc.id, "type": typ, "status": "held", "cogs_cents": None}
+        if len(candidates) == 1:
+            ev = candidates[0]
+            if not any(a["consumer"] == "stock.consume" for a in applied.get(ev.id, [])):
+                evidence["status"] = "pending"
+            else:
+                try:
+                    proof = prove_stock_in_session(s, tenant_id, ev.id)
+                    evidence.update(status="verified_movements", cogs_cents=proof.cogs_cents)
+                except MappingError:
+                    pass  # do not invent a zero; the existing rows remain visible for investigation
+        stock_cost_evidence.append(evidence)
     reg = s.get(Register, sale.register_id)
     return {
         "sale": {"id": sale.id, "receipt_no": sale.receipt_no, "receipt_label": sale.receipt_label,
@@ -797,6 +816,7 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
                              "item_name": name, "uom": uom, "warehouse_name": warehouse,
                              "business_date": m.business_date.isoformat()}
                             for m, name, uom, warehouse in moves],
+        "stock_cost_evidence": stock_cost_evidence,
         "late_cost": {
             "original_cogs_cents": sum(m.cogs_cents for m, *_ in moves if m.kind == "sale_consumption"),
             "refund_cogs_cents": sum(m.cogs_cents for m, *_ in moves if m.ref_type == "refund"),

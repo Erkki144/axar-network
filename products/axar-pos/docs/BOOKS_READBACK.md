@@ -79,3 +79,32 @@ The snapshot is internal metadata, not part of the journal sent to a provider.
 - This prepares only the revenue side: no inventory/COGS, supplier postings,
   bank settlement, live mapping UI, retry sender or tax export. A real account
   chart and external receipt workflow still need separate validation.
+
+## Inventory/COGS evidence and posting-line preparation
+
+The invoice register's existing sale trace now distinguishes three states:
+stock consumer pending, recorded movements verified, and cost evidence held
+for review. A proved unstocked sale or money-only/waste refund can have zero
+stock movement; a missing movement is not treated as zero. The visible cost
+proof is deliberately not an external accounting receipt.
+
+`books_stock.prove_stock` checks the existing accounting event hash/identity,
+committed stock inbox, frozen sale consumption plan, movement identity, item,
+quantity, historical warehouse and business date. Ambiguous movement reference
+numbers, unplanned legacy sales, negative stock and unbalanced movements are
+held. A restock must match the original direct-item movement and cumulative
+partial-return cost, not today's average cost. The already recorded late-cost
+shares explain the signed refund adjustment separately. This verifies recorded
+movements and their source, not a reconstruction of every historical purchase
+valuation or the independent correctness of the supplier invoice allocation.
+
+`journal_lines` prepares signed inventory/COGS pairs from that proof with
+explicit warehouse-scoped accounts and movement identifiers. It does not
+write a new journal, alter the frozen revenue journal or acknowledge it. The
+supplier invoice's own COGS adjustment still needs a distinct posting and
+durable idempotent delivery boundary. For example, 10 units received at €10,
+sold, revalued by a late invoice to €20 and then fully restocked: original
+COGS €10, invoice COGS adjustment €10, refund COGS −€20, stock €20, net COGS
+zero. Only the sale/refund movement proofs and posting lines are implemented
+here; the separate supplier adjustment journal is not posted. No new
+permission, schema, live adapter or default account mapping.

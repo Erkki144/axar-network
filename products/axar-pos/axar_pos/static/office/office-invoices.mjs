@@ -332,7 +332,10 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
         panel.replaceChildren();
         const moves = data.stock_movements;
         if (!moves.length) {
-          panel.append(el('p', 'muted', 'Selle arve laokandeid pole veel registris näha.'));
+          const verifiedZero = data.stock_cost_evidence?.length &&
+            data.stock_cost_evidence.every(e => e.status === 'verified_movements' && e.cogs_cents === 0);
+          panel.append(el('p', 'muted', verifiedZero
+            ? 'Laokandeid ei olnud vaja.' : 'Selle arve laokandeid pole veel registris näha.'));
         } else {
           const list = el('ul', 'trace-list');
           for (const m of moves) {
@@ -344,10 +347,25 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
           }
           panel.append(list);
         }
+        if (data.stock_cost_evidence?.length) {
+          const proof = el('div', 'invoice-stock-proof');
+          proof.append(el('div', 'section-label', 'Kaubakulu kontroll'));
+          for (const e of data.stock_cost_evidence) {
+            const kind = e.type === 'pos.sale.completed' ? 'Müük' : 'Tagastus';
+            const label = e.status === 'verified_movements'
+              ? `Kontrollitud laokanded: ${formatEuro(e.cogs_cents)}`
+              : e.status === 'pending' ? 'Laotöötlus ootel' : 'Kaubakulu vajab kontrolli';
+            proof.append(el('p', null, `${kind} · ${label}`));
+          }
+          proof.append(el('p', 'muted', 'Laokannete kontroll, mitte raamatupidamise vastuvõtukinnitus.'));
+          panel.append(proof);
+        }
         if (data.late_cost?.shares.length) panel.append(lateCostDetail(data.late_cost));
-        // No rows may mean the stock worker has not processed it yet; allow refresh.
-        if (moves.length) panel.dataset.ready = '1';
-        toggle.textContent = moves.length ? 'Peida laokanded' : 'Värskenda laokandeid';
+        // An empty but proven stock plan is final; pending/held data can be refreshed.
+        const checked = data.stock_cost_evidence?.length &&
+          data.stock_cost_evidence.every(e => e.status === 'verified_movements');
+        if (checked) panel.dataset.ready = '1';
+        toggle.textContent = checked ? 'Peida laokanded' : 'Värskenda laokandeid';
       } catch (e) {
         panel.replaceChildren(stateBox('error', e.status === 403
           ? 'Laokannete vaatamiseks on vaja ettevõtteülest kontoriõigust.' : errText(e)));

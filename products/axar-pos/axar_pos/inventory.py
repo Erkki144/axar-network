@@ -409,8 +409,13 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     if review and matches_document_id is not None:
         raise InvalidInventory("an invoice for a received delivery note only adjusts prices; check the delivery note")
     if matches_document_id is not None:
+        if doc_type != "invoice":
+            raise InvalidInventory("only an invoice can match a delivery note")
+        # Serialize distinct invoice numbers against the SAME delivery note. An ordinary
+        # duplicate-number constraint cannot protect this link. SQLite starts with
+        # BEGIN IMMEDIATE; PostgreSQL holds the note row until the insert commits.
         base = s.scalar(select(SupplierDocument).where(SupplierDocument.id == matches_document_id,
-                                                       SupplierDocument.tenant_id == tenant_id))
+                                                       SupplierDocument.tenant_id == tenant_id).with_for_update())
         if base is None or base.doc_type != "delivery_note" or base.supplier_id != supplier_id:
             raise InvalidInventory("an invoice can only match a delivery note of the same supplier")
         if s.scalar(select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
@@ -580,7 +585,10 @@ def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, n
                                                   SupplierDocument.tenant_id == tenant_id))
     if doc is None:
         raise NotFound("document not found")
-    res = s.execute(update(SupplierDocument).where(SupplierDocument.id == document_id, SupplierDocument.status == "draft")
+    if doc.matches_document_id is not None and doc.doc_type != "invoice":
+        raise InvalidInventory("only an invoice can match a delivery note")
+    res = s.execute(update(SupplierDocument).where(SupplierDocument.id == document_id,
+                    SupplierDocument.tenant_id == tenant_id, SupplierDocument.status == "draft")
                     .values(status="posted", posted_by=actor, posted_at=now)
                     .execution_options(synchronize_session=False))
     if res.rowcount != 1:
@@ -593,9 +601,11 @@ def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, n
         if len(checked) != len(doc.lines):
             s.rollback()
             raise InvalidInventory(f"check every line first ({len(checked)} of {len(doc.lines)} checked)")
-        if doc.freight_cents and not any(ln.net_cents for ln in lines):
-            s.rollback()
-            raise InvalidInventory("freight cannot be booked when nothing arrived")
+    if doc.freight_cents and not any(ln.net_cents for ln in lines):
+        s.rollback()
+        # The existing allocation is by net value. No arbitrary quantity allocation
+        # and no silently dropped freight on zero-value goods or a matching invoice.
+        raise InvalidInventory("freight cannot be allocated without a positive received net value")
     costs = _line_costs(doc, lines)
     # Invoice-based flow (owner decision): an invoice WITHOUT a delivery note is
     # the receipt itself. A delivery note is optional; when an invoice matches
@@ -626,9 +636,17 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
     share there, sold goods carry it to COGS. A share that cannot be followed
     with certainty is kept as an open ``PriceVariance`` - never named COGS.
     Past movements are never rewritten. Returns {warehouse: items} whose stock value changed."""
-    note = s.scalar(select(SupplierDocument).where(SupplierDocument.id == inv.matches_document_id))
+    note = s.scalar(select(SupplierDocument).where(SupplierDocument.id == inv.matches_document_id,
+        SupplierDocument.tenant_id == tenant_id).with_for_update())
+    if note is None or note.doc_type != "delivery_note" or note.supplier_id != inv.supplier_id:
+        raise InvalidInventory("an invoice can only match a delivery note of the same supplier")
     if note.status != "posted":
         raise InvalidInventory("post the delivery note first")
+    # Also stop legacy duplicates already created before the lock was added.
+    # Do not silently choose which of two conflicting invoices is authoritative.
+    if s.scalar(select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
+            SupplierDocument.matches_document_id == note.id, SupplierDocument.id != inv.id).limit(1)):
+        raise DuplicateDocument("this delivery note has conflicting invoice links")
     received = {}
     note_lines = received_lines(s, note)
     for ln, cost in zip(note_lines, _line_costs(note, note_lines)):
