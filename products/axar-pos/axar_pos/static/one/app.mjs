@@ -3302,7 +3302,7 @@ async function showPinLogin(note = '') {
       } catch (e) {
         pin.value = ''; ok.disabled = false; busy = false;
         msg.textContent = e instanceof ApiError && e.status === 429 ? 'Liiga palju valesid PIN-e. Oota veidi ja proovi uuesti.'
-          : e instanceof ApiError && e.status === 401 && e.code !== 'pin_not_known_here' ? 'Vale PIN.'
+          : e instanceof ApiError && e.code === 'invalid_credentials' ? 'Vale PIN.'
           : PIN_LOGIN_MSG[e.code] || e.message;
       }
     };
@@ -3384,6 +3384,7 @@ const OFFLINE_MSG = {
 };
 // The same refusals before anyone is signed in (#81 O2b: a till that asks its centre about the PIN).
 const PIN_LOGIN_MSG = {
+  unauthorized: 'Keskserver ei luba seda kassat enam kasutada. Palu juhil seade AXAR OFFICE-is üle vaadata.',
   offline_limit_exceeded: 'Keskserveriga pole ühendust olnud lubatud aja jooksul. Sisse saab logida, kui ühendus taastub.',
   clock_moved_back: 'Kassa kell on tagasi keeratud. Paranda kassa kell, siis saab sisse logida.',
   authority_denied: 'Sul pole selles kassas töötamise õigust. Küsi seda juhatajalt.',

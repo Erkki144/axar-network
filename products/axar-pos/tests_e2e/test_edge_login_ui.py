@@ -62,6 +62,17 @@ def lock(page):
     expect(page.locator("#auth-title")).to_have_text("Sisselogimine")
 
 
+def test_a_till_revoked_in_office_says_so_instead_of_wrong_pin(edge_till, auth_server):
+    eng = create_engine(auth_server.env["AXAR_POS_DATABASE_URL"])
+    with Session(eng) as s:
+        for d in s.scalars(select(Device)):
+            d.revoked_at = datetime.now(timezone.utc)
+        s.commit()
+    eng.dispose()
+    login(edge_till, "Kati", "4829")
+    expect(edge_till.locator("#auth-content .dialog-error")).to_contain_text("Keskserver ei luba seda kassat")
+
+
 def test_pin_opens_the_till_and_sells_after_the_centre_has_gone(edge_till, auth_server):
     p = edge_till
     login(p, "Kati", "0000")

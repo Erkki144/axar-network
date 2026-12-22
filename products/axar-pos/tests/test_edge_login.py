@@ -210,6 +210,15 @@ def test_losing_the_till_grant_closes_the_till_but_a_manager_still_approves(edge
     refused(kati.post("/api/v1/auth/approvals", {**req, "pin": KATI}), 401, "pin_not_known_here")   # not oneself
 
 
+def test_losing_one_of_two_roles_reaches_the_till(edge, shop):
+    kati = edge.unlock(KATI)
+    with edge.w.app.state.session_factory.begin() as s:       # OFFICE has no role editor yet
+        [waiter] = [r for r in s.get(Staff, shop["cashier"]).roles if r.role == "waiter"]
+        s.delete(waiter)
+    assert edge.contact()[-1].detail == "heartbeat"
+    assert kati.get("/api/v1/auth/me").json()["roles"] == ["cashier"]
+
+
 def test_a_pin_that_moved_to_another_person_opens_only_the_new_one(edge, shop):
     edge.unlock(KATI)
     adm = office(edge)

@@ -162,8 +162,12 @@ def mirror(s: Session, tenant_id: str, body: dict) -> None:
         st.active = person is not None
         roles = set(person["roles"]) if person else set()
         till = bool(person and person["till"] and device.register_id is not None)
-        if {(r.role, r.location_id) for r in st.roles} != {(r, device.location_id) for r in roles}:
-            st.roles = [StaffRole(tenant_id=tenant_id, role=r, location_id=device.location_id) for r in sorted(roles)]
+        # Diff, not replace: a kept role must not be inserted again before the old row is deleted.
+        have = {r.role: r for r in st.roles}
+        for role in have.keys() - roles:
+            st.roles.remove(have[role])
+        for role in sorted(roles - have.keys()):
+            st.roles.append(StaffRole(tenant_id=tenant_id, role=role, location_id=device.location_id))
         if {g.register_id for g in st.register_grants} != ({device.register_id} if till else set()):
             st.register_grants = [StaffRegisterGrant(
                 tenant_id=tenant_id, register_id=device.register_id, created_by="central",
