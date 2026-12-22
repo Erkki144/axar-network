@@ -174,13 +174,16 @@ def _day_documents(s: Session, tenant_id: str, location_id: int, day: date):
 def _day_drawers(s: Session, tenant_id: str, regs: list[Register], day: date, settings: Settings,
                  sales: list[Sale], refunds: list[Refund]) -> tuple[list[DrawerSession], list[DrawerSession]]:
     """Shifts of the day (opened that day, or holding its documents) and the
-    still-open shifts that block the Z (opened on or before that day)."""
+    still-open shifts that block the Z (opened on or before that day, or
+    holding its documents)."""
     reg_ids = {r.id for r in regs}
     ids = {d.id for d in services.list_drawers_for_day(s, tenant_id, day, settings) if d.register_id in reg_ids}
     ids |= {x.drawer_session_id for x in sales} | {x.drawer_session_id for x in refunds if x.drawer_session_id}
+    # a later shift that took in this day's offline sales counts too: its expected cash still moves
     blocking = [d for d in s.scalars(select(DrawerSession).where(
         DrawerSession.tenant_id == tenant_id, DrawerSession.status == "open",
-        DrawerSession.register_id.in_(reg_ids))) if services.business_date_for(d.opened_at, settings) <= day] \
+        DrawerSession.register_id.in_(reg_ids)))
+        if d.id in ids or services.business_date_for(d.opened_at, settings) <= day] \
         if reg_ids else []
     return _drawers_by_id(s, tenant_id, ids), blocking
 
@@ -256,6 +259,13 @@ def get_for_day(s: Session, tenant_id: str, location_id: int, day: date) -> DayC
                                              DayClosure.business_date == day))
 
 
+def lock_place(s: Session, tenant_id: str, location_id: int, *, shared: bool = False) -> None:
+    """Until commit, a Z of this place and a late offline document for it take
+    turns; late documents do not wait for each other. (SQLite: one writer anyway.)"""
+    s.execute(select(Location.id).where(Location.id == location_id, Location.tenant_id == tenant_id)
+              .with_for_update(read=shared, key_share=not shared))
+
+
 def is_closed(s: Session, tenant_id: str, location_id: int, day: date) -> bool:
     return get_for_day(s, tenant_id, location_id, day) is not None
 
@@ -265,6 +275,7 @@ def close_day(s: Session, tenant_id: str, location_id: int, day: date, actor: st
     loc = _location(s, tenant_id, location_id)
     if day > services.business_date_for(now, settings):
         raise services.DomainError("a future business day cannot be closed")
+    lock_place(s, tenant_id, location_id)
     if is_closed(s, tenant_id, location_id, day):
         raise DayAlreadyClosed("this business day is already closed for this place")
     body, blockers = _live(s, tenant_id, loc, day, settings)

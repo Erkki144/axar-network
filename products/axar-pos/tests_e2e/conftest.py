@@ -12,7 +12,9 @@ import socket
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -60,8 +62,20 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _not_across_midnight(room: float = 60) -> None:
+    """These tests use the real clock. One that starts seconds before midnight in the
+    till's time zone has its sales on two business days, and rightly gets two Z reports
+    (CI, 22.12.2026, 23:59:57 in Tallinn). So start such a test just after midnight."""
+    now = datetime.now(ZoneInfo("Europe/Tallinn"))
+    midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    left = midnight.timestamp() - now.timestamp()
+    if left < room:
+        time.sleep(left + 1)
+
+
 class Server:
     def __init__(self, tmp: Path, extra_env: dict | None = None, before_start=None):
+        _not_across_midnight()
         self.port = _free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         env = {**os.environ,

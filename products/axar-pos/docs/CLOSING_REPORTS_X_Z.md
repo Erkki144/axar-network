@@ -19,7 +19,8 @@ sularaha ning käibemaks. Pärast sulgemist ei saa päeva enam muuta.
 * **Kus:** kontor → **Vahetused** → **Päeva sulgemine (Z)**, iga koha (asukoha)
   kohta eraldi.
 * **Eeltingimus:** kõik selle koha vahetused, mis avati sel päeval või varem,
-  peavad olema suletud. Avatud vahetused on nimekirjas näha. Eelvaate saab
+  peavad olema suletud. Sama kehtib hilisema avatud vahetuse kohta, kuhu
+  jõudis selle päeva võrguta müük. Avatud vahetused on nimekirjas näha. Eelvaate saab
   avada ka siis, kui päeva veel sulgeda ei saa.
 * **Kaks sammu:** „Sulge päev (Z)“ → „Kinnita“. Server määrab koha numbri (Z1,
   Z2, …) ja salvestab aruande kanoonilise JSON-ina koos SHA-256
@@ -33,8 +34,10 @@ sularaha ning käibemaks. Pärast sulgemist ei saa päeva enam muuta.
   oma ettevõtte ridu. Sulgemine kirjutab tegevuste logisse kirje `day.closed`.
 * **Kooskõla R15:** arvutab iga Z-aruande uuesti muutmatutest müükidest,
   tagastustest ja vahetustest. Kui aruande tekst või päeva dokumendid on
-  hiljem muutunud, on tulemus „VIGA“. Nii jääb näiteks hiljem sünkroniseeritud
-  võrguühenduseta müük sulgemata päevale nähtavaks.
+  hiljem muutunud, on tulemus „VIGA“.
+* **Hiljem saabunud võrguta müük:** läheb oma müügipäeva. Kui sellel päeval on
+  Z juba tehtud, jääb müük ülevaatuse järjekorda põhjusega `day_closed` ja
+  Z-aruanne ei muutu.
 * **API (kontori piirkond, juht oma kohtades, omanik kõikjal):**
   `GET /api/v1/admin/day-closures/preview?location_id&business_date`,
   `POST /api/v1/admin/day-closures {location_id, business_date}`,
