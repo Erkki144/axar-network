@@ -9,7 +9,8 @@
         "F02",
         "F03",
         "F04",
-        "F28"
+        "F28",
+        "F35"
       ],
       "backend": [
         {
@@ -30,6 +31,10 @@
         },
         {
           "node": "tests/test_offline_money_strict.py::test_price_change_between_quote_and_sale_cannot_hide_behind_same_cash_rounding",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_sale_time.py::test_vat_rate_is_the_one_of_the_sale_day",
           "minimum_cases": 1
         }
       ],
@@ -88,7 +93,8 @@
         "F13",
         "F14",
         "F18",
-        "F31"
+        "F31",
+        "F35"
       ],
       "backend": [
         {
@@ -105,6 +111,18 @@
         },
         {
           "node": "tests/test_device_journal.py::test_deleted_entry_and_edited_hash_are_detected",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_sale_time.py::test_sale_and_refund_synced_next_day_keep_their_own_day_and_moment",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_sale_time.py::test_a_day_with_a_z_report_never_changes_and_the_sale_waits_visibly",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_sale_time.py::test_z_waits_for_the_open_shift_that_took_in_the_late_sale",
           "minimum_cases": 1
         }
       ],
@@ -278,7 +296,8 @@
       "failure_catalog_ids": [
         "F26",
         "F29",
-        "F30"
+        "F30",
+        "F35"
       ],
       "backend": [
         {
@@ -291,6 +310,10 @@
         },
         {
           "node": "tests/test_books_mapping.py::test_cross_outlet_refund_books_revenue_at_sale_and_cash_at_historical_drawer",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_sale_time_stock.py::test_enrolled_till_stock_moves_at_the_sale_and_a_later_count_is_not_charged_twice",
           "minimum_cases": 1
         }
       ],
