@@ -1283,11 +1283,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       }
       return { out, bad };
     }
+    async function sendLines(out) {
+      if (out.length) await api(`/api/v1/inventory/counts/${c.id}/lines`, { method: 'PUT', body: { lines: out } });
+    }
     async function save() {
       const { out, bad } = readLines();
       if (bad.length) { msg.replaceChildren(stateBox('error', `Vigane kogus: ${bad.join(', ')}`)); return false; }
-      if (!out.length) return true;
-      await api(`/api/v1/inventory/counts/${c.id}/lines`, { method: 'PUT', body: { lines: out } });
+      await sendLines(out);
       return true;
     }
     const saveBtn = el('button', 'secondary-btn', 'Salvesta loendus'); saveBtn.type = 'button'; saveBtn.id = 'cnt-save';
@@ -1306,7 +1308,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       held.forEach((x) => { x.disabled = true; });
       const here = () => postBtn.isConnected && st.count?.id === c.id;
       try {
-        if (out.length) await api(`/api/v1/inventory/counts/${c.id}/lines`, { method: 'PUT', body: { lines: out } });
+        await sendLines(out);
         let data;
         for (let left = PENDING_TRIES; ; left -= 1) {
           if (!here()) return;                    // the person left the count: do not post behind their back
