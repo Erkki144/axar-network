@@ -69,7 +69,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The SQLite suite takes ~9 min on main (2026-12-18); 10 cut a healthy run at 95 %.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: products/axar-pos
