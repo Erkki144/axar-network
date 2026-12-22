@@ -113,9 +113,10 @@ def status(s: Session, *, tenant_id: str, device_id: str, now: datetime) -> dict
             "deadline": deadline.isoformat(), "remaining_s": max(0, int((deadline - now).total_seconds()))}
 
 
-def guard(s: Session, settings, tenant_id: str, now: datetime) -> None:
+def guard(s: Session, settings, tenant_id: str, now: datetime, *, staff_id: str, permission: str = "sale") -> None:
     """Call before a NEW money operation on an edge node (no-op centrally).
-    Runs inside the operation's transaction; it also advances ``max_seen_at``."""
+    Runs inside the operation's transaction; it also advances ``max_seen_at``.
+    Also refuses a person the till's signed permissions do not allow (#81 O2b)."""
     if not settings.edge_device_id:
         return
     # Use the same row lock as record_contact: a parallel sale/refund or contact
@@ -137,3 +138,5 @@ def guard(s: Session, settings, tenant_id: str, now: datetime) -> None:
                                    f"(sales made so far are kept and will sync)")
     if now > st.max_seen_at:
         st.max_seen_at = now
+    from . import authority
+    authority.guard(s, settings, tenant_id, staff_id=staff_id, permission=permission)

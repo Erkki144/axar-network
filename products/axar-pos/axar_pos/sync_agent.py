@@ -30,7 +30,7 @@ from typing import Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import offline
+from . import authority, offline
 from .journal import entry_wire
 from .models import DeviceJournalEntry, EdgeSyncState, SyncOutbox
 
@@ -53,6 +53,7 @@ class SyncAgent:
     device_id: str
     send: Send
     clock: Callable[[], datetime]
+    central_public_key: str | None = None       # Settings.central_public_key
     batch_size: int = 50
     base_delay: timedelta = timedelta(seconds=2)
     max_delay: timedelta = timedelta(minutes=5)
@@ -107,11 +108,20 @@ class SyncAgent:
             return self._failed(rows, f"{type(e).__name__}: {e}"[:300], now)
         if status != 200 or not isinstance(data, dict):
             return self._failed(rows, f"HTTP {status}", now)
-        self._contact(data, now)
+        try:
+            self._contact(data, now)
+        except authority.UntrustedSnapshot as e:
+            return self._failed(rows, str(e), now)
         return self._apply_answer(rows, data, now)
 
     def _contact(self, data: dict, now: datetime) -> None:
-        """The central server answered: renew the offline window with its policy."""
+        """The central server answered: take over its staff permissions, then
+        renew the offline window with its policy. Permissions it did not sign
+        make the whole answer untrusted: nothing is acked or renewed."""
+        if data.get("authority") is not None:
+            with self.factory() as s:
+                authority.store(s, tenant_id=self.tenant_id, device_id=self.device_id, answer=data["authority"],
+                                public=self.central_public_key)
         hours = (data.get("policy") or {}).get("offline_limit_hours", offline.DEFAULT_OFFLINE_HOURS)
         with self.factory() as s:
             offline.record_contact(s, tenant_id=self.tenant_id, device_id=self.device_id, now=now,
@@ -124,7 +134,10 @@ class SyncAgent:
             return RoundResult("offline", detail=f"{type(e).__name__}: {e}"[:300])
         if status != 200 or not isinstance(data, dict):
             return RoundResult("offline", detail=f"HTTP {status}")
-        self._contact(data, now)
+        try:
+            self._contact(data, now)
+        except authority.UntrustedSnapshot as e:
+            return RoundResult("offline", detail=str(e))
         return RoundResult("idle", detail="heartbeat")
 
     def _failed(self, rows, error: str, now: datetime) -> RoundResult:

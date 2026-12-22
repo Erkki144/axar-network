@@ -157,7 +157,10 @@ def record(s: Session, settings, *, tenant_id: str, register_id: int, entry_type
     e = append(s, tenant_id=tenant_id, stream_id=stream_for(settings, register_id), entry_type=entry_type,
                entity_id=entity_id, summary=summary, now=now)
     if settings.edge_device_id:
-        body = _canonical(payload)
+        from . import authority
+
+        version = authority.current_version(s, tenant_id, settings.edge_device_id)
+        body = _canonical(payload if version is None else {**payload, "authority_version": version})
         s.add(SyncOutbox(entry_id=e.id, tenant_id=tenant_id, device_id=settings.edge_device_id, seq=e.seq,
                          entry_type=entry_type, payload=body, payload_hash=_sha(body), status="pending",
                          attempts=0, created_at=now))

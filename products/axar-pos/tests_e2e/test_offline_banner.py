@@ -11,11 +11,26 @@ from playwright.sync_api import expect
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from axar_pos.models import EdgeSyncState
+from axar_pos import authority
+from axar_pos.models import EdgeSyncState, PermissionSnapshot
 from conftest import Server
 from test_cashier_ui import add, open_drawer, pay, sales
 
 DEVICE = "e2e-till"
+CENTRE_KEY = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE="     # test centre, not a secret
+
+
+def set_staff(srv, version: int, staff: dict):
+    """What the sync agent stores: who may work on this till, signed by the centre."""
+    now = datetime.now(timezone.utc)
+    body = authority._canonical({"tenant_id": "demo", "device_id": DEVICE, "version": version, "staff": staff,
+                                 "issued_at": now.isoformat(), "offline_limit_hours": 72})
+    eng = create_engine(srv.env["AXAR_POS_DATABASE_URL"])
+    with Session(eng) as s:
+        s.add(PermissionSnapshot(tenant_id="demo", version=version, device_id=DEVICE, issued_at=now, body=body,
+                                 signature=authority._sign(CENTRE_KEY, body)))
+        s.commit()
+    eng.dispose()
 
 
 def set_contact(srv, hours_ago: float, limit: int = 72):
@@ -34,7 +49,8 @@ def set_contact(srv, hours_ago: float, limit: int = 72):
 
 @pytest.fixture
 def edge_page(browser, tmp_path):
-    srv = Server(tmp_path, {"AXAR_POS_EDGE_DEVICE_ID": DEVICE})
+    srv = Server(tmp_path, {"AXAR_POS_EDGE_DEVICE_ID": DEVICE,
+                             "AXAR_POS_CENTRAL_PUBLIC_KEY": authority.public_key(CENTRE_KEY)})
     ctx = browser.new_context(viewport={"width": 1280, "height": 900})
     p = ctx.new_page()
     errors = []
@@ -102,6 +118,31 @@ def test_clock_set_back_is_explained(edge_page):
     banner = p.locator("#offline-banner")
     expect(banner).to_have_class("offline-banner blocked")
     expect(banner).to_contain_text("kell on tagasi keeratud")
+
+
+def test_a_person_without_permission_is_told_so_and_the_basket_stays(edge_page):
+    """#81 O2b: the till itself refuses; after the permission arrives the same basket is paid once."""
+    p = edge_page
+    set_contact(p.srv, hours_ago=1)
+    set_staff(p.srv, 1, {"someone-else": {"roles": ["cashier"], "till": True}})
+    open_till(p)
+    open_drawer(p)
+    add(p, "Kohv")
+    with p.expect_request(lambda r: r.method == "POST" and "/sales" in r.url) as sent:
+        pay(p, "10,00")
+    expect(p.locator("#modal-content")).to_contain_text("Makset ei salvestatud: Sul pole selles kassas selleks õigust")
+    expect(p.locator("#modal-content")).not_to_contain_text("teadmata")
+    assert sales(p.srv) == []
+    expect(p.locator("#basket-count")).to_have_text("1")
+
+    set_staff(p.srv, 2, {sent.value.headers["x-cashier-id"]: {"roles": ["cashier"], "till": True}})
+    p.reload()
+    p.wait_for_selector("#product-grid .product")
+    if p.locator("#basket-count").inner_text() == "0":
+        add(p, "Kohv")
+    pay(p, "10,00")
+    expect(p.locator("#change-due")).to_be_visible()
+    assert len(sales(p.srv)) == 1
 
 
 def test_central_server_shows_no_banner(page_central):

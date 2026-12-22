@@ -732,7 +732,7 @@ def create_cash_sale(
         return _replay_or_conflict(existing, req_hash)
 
     from . import offline  # edge node: refuse NEW sales past the offline limit (replays above still work)
-    offline.guard(s, settings, tenant_id, now)
+    offline.guard(s, settings, tenant_id, now, staff_id=cashier_id)
 
     register = get_register(s, tenant_id, register_id)
     if refuse_sold_out:             # a new express sale; a bill already holding the product stays payable
@@ -1236,7 +1236,7 @@ def _create_cash_refund(
     if existing is not None:  # a concurrent same-key request committed first
         return _refund_replay_or_conflict(existing, req_hash)
     from . import offline
-    offline.guard(s, settings, tenant_id, now)
+    offline.guard(s, settings, tenant_id, now, staff_id=cashier_id, permission="refund.request")
     register = get_register(s, tenant_id, register_id)
     drawer = get_open_drawer(s, tenant_id, register_id)
     if drawer is None:
