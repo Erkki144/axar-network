@@ -139,3 +139,53 @@ def test_reconciliation_names_a_missing_or_unasked_restock(shop, sql, reason):
         c.execute(text(sql))
     rep, by = recon(shop)
     assert not rep["ok"] and any(reason in p["reason"] for p in by["R9.stock_consumption"]["problems"]), by
+
+
+def test_a_historical_recipe_does_not_become_a_restockable_item(shop):
+    m = shop["m"]
+    pid = shop["a"].product_id("SUPP")
+    card = m.get(f"/api/v1/catalog/products/{pid}").json()
+    assert m.put(f"/api/v1/catalog/products/{pid}",
+                 {"version":card["version"], "stock_mode":"none"}).status_code == 200
+    assert m.post("/api/v1/inventory/sell-item",
+                  {"product_id":pid, "item_id":shop["bottle"]}).status_code == 200
+    detail = m.get(f"/api/v1/sales/{shop['sale']['id']}").json()
+    assert [ln["refund_stock_mode"] for ln in detail["lines"]] == ["item", "recipe", "none"]
+    rejected = refund(shop, [(2, 1, "restock", None)])
+    assert rejected.status_code == 422 and "prepared food" in rejected.text
+    r = refund(shop, [(2, 1, "waste", "toit riknenud")])
+    assert r.status_code == 201
+    run(shop["app"], shop["settings"])
+    assert stock(shop, shop["bottle"])["qty_micro"] == 21 * KG
+    assert stock(shop, shop["potato"])["qty_micro"] == 9_600_000
+
+
+def test_unproven_original_stock_plan_does_not_authorize_restock(shop):
+    with shop["app"].state.admin_engine.begin() as s:
+        s.execute(text("UPDATE sales SET consumption_planned=false WHERE id=:id"), {"id":shop["sale"]["id"]})
+    detail = shop["m"].get(f"/api/v1/sales/{shop['sale']['id']}").json()
+    assert all(ln["refund_stock_mode"] is None for ln in detail["lines"])
+    rejected = refund(shop, [(1, 1, "restock", None)])
+    assert rejected.status_code == 422 and "unresolved" in rejected.text
+    r = refund(shop, [(1, 1, "none", None)])
+    assert r.status_code == 201
+    run(shop["app"], shop["settings"])
+    assert stock(shop, shop["bottle"])["qty_micro"] == 21 * KG
+
+
+def test_stock_consumer_holds_refund_if_actual_outgoing_movement_is_missing(shop):
+    accepted = refund(shop, [(1, 1, "restock", None)])
+    assert accepted.status_code == 201
+    refund_id = accepted.json()["id"]
+    # Synthetic corruption before the stock consumer sees this refund. The
+    # frozen sale plan still exists; do not infer an outgoing cost of zero.
+    with shop["app"].state.admin_engine.begin() as s:
+        s.execute(text("DELETE FROM stock_movements WHERE tenant_id='t-a' AND ref_id=:sale "
+                       "AND kind='sale_consumption' AND ref_line=100"), {"sale":shop["sale"]["id"]})
+    outcomes = worker.run_once(shop["app"].state.request_factory, shop["settings"], "test-restock-guard")
+    result = outcomes[("stock.consume","t-a")]
+    assert result.failed or result.blocked
+    with shop["app"].state.admin_engine.connect() as c:
+        assert c.scalar(text("SELECT count(*) FROM stock_movements WHERE tenant_id='t-a' AND ref_id=:ref "
+                             "AND kind='refund_restock'"), {"ref":refund_id}) == 0
+    assert stock(shop, shop["bottle"])["qty_micro"] == 21 * KG

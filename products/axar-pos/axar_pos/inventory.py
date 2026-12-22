@@ -1702,10 +1702,11 @@ def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datet
     Called by the ``stock.consume`` consumer for ``pos.refund.completed``.
     Events are applied in commit order, so the sale's consumption is already
     there. Idempotent: the unique movement reference (refund, line, item).
-    A sale that never took the item from stock (it was not stock-tracked
-    then) has nothing to put back: skipped, and reconciliation R9 shows it.
+    An absent or contradictory outgoing movement is not a zero-cost
+    return: hold the ordered stock consumer for review, with no new movement.
     Returns the value restocked (cents)."""
-    from .models import Refund, RefundLine, SaleLine
+    from .models import Refund, RefundLine, Sale, SaleLine
+    from .services import refund_stock_modes
 
     refund = s.scalar(select(Refund).where(Refund.id == refund_id, Refund.tenant_id == tenant_id))
     if refund is None:
@@ -1713,14 +1714,34 @@ def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datet
     rows = s.execute(select(RefundLine, SaleLine).join(SaleLine, SaleLine.id == RefundLine.sale_line_id)
                      .where(RefundLine.refund_id == refund_id, RefundLine.tenant_id == tenant_id,
                             RefundLine.disposition == "restock").order_by(RefundLine.line_no)).all()
+    if not rows:
+        return 0
+    sale = s.scalar(select(Sale).where(Sale.tenant_id == tenant_id, Sale.id == refund.original_sale_id))
+    if sale is None:
+        raise InvalidInventory("restock: original sale missing")
+    modes = refund_stock_modes(s, tenant_id, sale)
+    refs = {sl.line_no * 100 for _, sl in rows}
+    plans = {p.ref_line: p for p in s.scalars(select(SaleConsumptionPlan).where(
+        SaleConsumptionPlan.tenant_id == tenant_id, SaleConsumptionPlan.sale_id == sale.id,
+        SaleConsumptionPlan.ref_line.in_(refs), SaleConsumptionPlan.recipe_id.is_(None)))}
+    outgoing = {}
+    for mov in s.scalars(select(StockMovement).where(
+            StockMovement.tenant_id == tenant_id, StockMovement.kind == "sale_consumption",
+            StockMovement.ref_type == "sale", StockMovement.ref_id == sale.id,
+            StockMovement.ref_line.in_(refs))):
+        outgoing.setdefault(mov.ref_line, []).append(mov)
     total, touched = 0, {}
     for rl, sl in rows:
-        out = s.scalar(select(StockMovement).where(
-            StockMovement.tenant_id == tenant_id, StockMovement.kind == "sale_consumption",
-            StockMovement.ref_type == "sale", StockMovement.ref_id == sl.sale_id,
-            StockMovement.ref_line == sl.line_no * 100))
-        if out is None or out.qty_micro >= 0:
-            continue
+        ref = sl.line_no * 100
+        expected, found = plans.get(ref), outgoing.get(ref, [])
+        if (sl.sale_id != sale.id or sl.tenant_id != tenant_id or modes.get(sl.line_no) != "item"
+                or expected is None or len(found) != 1):
+            raise InvalidInventory("restock: original direct-item movement is unresolved")
+        out = found[0]
+        if ((out.item_id, out.warehouse_id, -out.qty_micro) !=
+                (expected.item_id, expected.warehouse_id, expected.qty_micro)
+                or out.qty_micro >= 0 or out.cogs_cents < 0 or out.value_cents != -out.cogs_cents):
+            raise InvalidInventory("restock: outgoing movement does not match original plan")
         qty = rl.quantity * QTY_SCALE
         # Cumulative, not per refund (PRIME 18.12, #60): rounding each partial refund on its own
         # lets 3 x 1 unit of a 1000-cent line come back as 999 (or 1001 -> 1002). The value is
@@ -1734,7 +1755,12 @@ def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datet
             .where(StockMovement.tenant_id == tenant_id, StockMovement.kind == "refund_restock",
                    StockMovement.ref_type == "refund", StockMovement.item_id == out.item_id,
                    RefundLine.sale_line_id == sl.id)).one()
-        cost = muldiv(out.cogs_cents, int(prev_q) + qty, -out.qty_micro) - int(prev_v)
+        prior_q, prior_v = int(prev_q), int(prev_v)
+        if qty <= 0 or prior_q < 0 or prior_q + qty > -out.qty_micro or not 0 <= prior_v <= out.cogs_cents:
+            raise InvalidInventory("restock: cumulative quantity or cost exceeds original")
+        cost = muldiv(out.cogs_cents, prior_q + qty, -out.qty_micro) - prior_v
+        if cost < 0:
+            raise InvalidInventory("restock: prior cost does not match original quantity")
         bal = _lock_balances(s, tenant_id, [(out.item_id, out.warehouse_id)])[(out.item_id, out.warehouse_id)]
         _move(s, bal, kind="refund_restock", qty=qty, value=cost, cogs=-cost, ref_type="refund", ref_id=refund_id,
               ref_line=rl.line_no, bdate=refund.business_date, now=now)

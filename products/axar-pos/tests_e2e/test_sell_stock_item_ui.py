@@ -119,3 +119,43 @@ def test_bottle_is_linked_sold_refunded_to_stock_and_unlinked(page):  # noqa: F8
     expect(p.locator("#recipe-lines")).to_be_visible()                 # a recipe can be written again
     expect(p.locator("#link-item")).to_contain_text("Vana pudel")
     expect(p.locator("#link-item")).not_to_contain_text("praegu tooraine")
+
+
+def test_refund_uses_sale_time_stock_mode_after_office_unlinks_offer(page):  # noqa: F811
+    p = page
+    open_inventory(p)
+    buy(p, "HISTORY-1", "Veepudel", "10", "10,00", kind="resale")
+    p.locator('[data-tab="recipes"]').click()
+    offer = p.locator(".inv-offer[data-offer='Mineraalvesi 0,5 l']")
+    offer.click()
+    p.select_option("#link-item", label="Veepudel")
+    p.click("#link-save")
+    expect(offer).to_contain_text("laokaup")
+
+    open_till(p)
+    open_drawer(p)
+    add(p, "Mineraalvesi 0,5 l", 2)
+    wait_quote(p)
+    p.click("#pay-button")
+    p.fill("#tender-input", "20,00")
+    p.click("#confirm-payment")
+    p.click("#next-customer")
+    open_inventory(p)
+    expect(stock_row(p, "VEEPUDEL")).to_contain_text("8 tk")
+    p.locator('[data-tab="recipes"]').click()
+    offer.click()
+    p.click("#link-remove")
+    expect(offer).to_contain_text("laoga sidumata")
+
+    open_till(p)
+    p.click('[data-mode="manager"]')
+    p.locator("#sales-list button", has_text="Tagasta").first.click()
+    p.locator('button[aria-label="Tagasta veel: Mineraalvesi 0,5 l"]').click()
+    p.locator(".refund-disposition").select_option("restock")
+    p.fill("#refund-reason", "pudel on avamata")
+    p.click("#confirm-refund")
+    expect(p.locator("#refund-paid")).to_be_visible()
+    open_inventory(p)
+    row = stock_row(p, "VEEPUDEL")
+    expect(row).to_contain_text("9 tk")
+    expect(row).to_contain_text("9,00 €")
