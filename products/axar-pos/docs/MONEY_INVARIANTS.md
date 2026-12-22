@@ -76,3 +76,24 @@ to prove the central document, and cannot be performed on a dismissed row.
 Historical dismissals receive the same read-only warning without modifying
 any original documents. See the catalogue F27 regression and the Office
 browser journey in tests_e2e/test_office_admin.py.
+
+### Day closure is not payment reconciliation (F31 / I03 / I08)
+
+The mutable Z preview must not convert an uncounted shift into a confirmed
+zero. Until all relevant shifts are counted/closed, its aggregate counted
+amount and variance are null. Expected cash remains the posted ledger value.
+A real count is separate evidence; even an exact match between a drawer
+surplus and an unverified device claim does not prove they are the same money.
+
+The Office closing screen additionally shows **current** unresolved
+sale/refund device claims from the location's enrolled devices. A tenant-wide
+manager can see the count of unassigned devices, never assigned to a location
+from payload text. These are not asserted to belong to the selected business
+date, nor are they included in revenue/stock/accounting. Two offsetting drawer
+variances still warrant review even when the aggregate is zero.
+
+This is a live read-only overlay. No new condition for legal/fiscal Z creation,
+no cash adjustment or accounting posting, and no mutation of the stored Z
+canonical JSON or hash. A posted Z and an unresolved exception can coexist.
+A separate authorized policy and documentary proof are required to resolve the
+money discrepancy, not just close the day or dismiss an entry.

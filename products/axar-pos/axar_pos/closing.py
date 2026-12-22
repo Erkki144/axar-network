@@ -25,7 +25,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import payments, services
+from . import payments, services, sync
 from .config import Settings
 from .models import (CustomerInvoice, DayClosure, DrawerCashMovement, DrawerSession, Location, Payment, Refund,
                      Register, Sale)
@@ -233,11 +233,22 @@ def _location(s: Session, tenant_id: str, location_id: int) -> Location:
     return loc
 
 
-def preview(s: Session, tenant_id: str, location_id: int, day: date, settings: Settings) -> dict:
+def preview(s: Session, tenant_id: str, location_id: int, day: date, settings: Settings, *,
+            include_unassigned: bool = False) -> dict:
     loc = _location(s, tenant_id, location_id)
     existing = get_for_day(s, tenant_id, location_id, day)
     body, blockers = _live(s, tenant_id, loc, day, settings)
-    return {"kind": "Z-preview", **body, "blockers": blockers, "closure": closure_out(existing) if existing else None}
+    # Preview-only: an uncounted shift is unknown, never a counted zero.
+    # Do NOT change _z_body or the canonical historical report/hash.
+    count_complete = not blockers and all(
+        d["counted_cents"] is not None and d["variance_cents"] is not None for d in body["shifts"])
+    return {"kind": "Z-preview", **body,
+            "counted_cents": body["counted_cents"] if count_complete else None,
+            "variance_cents": body["variance_cents"] if count_complete else None,
+            "cash_count_complete": count_complete,
+            "offline_review": sync.current_money_review_counts(s, tenant_id, location_id,
+                                                               include_unassigned=include_unassigned),
+            "blockers": blockers, "closure": closure_out(existing) if existing else None}
 
 
 def get_for_day(s: Session, tenant_id: str, location_id: int, day: date) -> DayClosure | None:
