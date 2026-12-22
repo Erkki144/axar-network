@@ -151,6 +151,7 @@ NOT_A_LEDGER: dict[str, str] = {
     "staff_register_grants": "identity (#81 till grants); audited in auth_events",
     "pos_settings": "configuration; changes audited",
     "edge_sync_state": "edge-node cursor; R13 checks the documents it produced",
+    "permission_snapshots": "identity (#81 O2b): who may work on a till; append-only, checked at ingest",
     "sync_outbox": "edge-node queue; R13 checks central effects",
     "ai_proposals": "proposals only; an approved one runs a domain command whose ledger is checked (R14 for prices)",
 }

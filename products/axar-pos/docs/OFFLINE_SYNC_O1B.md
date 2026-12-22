@@ -138,3 +138,35 @@ Migration `0007_offline_limit`: `pos_settings` (central) and `edge_sync_state` (
 
 `device_inbox.sale_id` holds the id of the document an entry created (a sale or a refund).
 Mutation check: 4 of 5 deliberate bugs caught; the 5th (dropping the status check) is equivalent, because a quarantined or dismissed sale never has a central sale id.
+
+## O2b, first slice: signed staff permissions (#81)
+
+Every answer to `POST /api/v1/sync/push` for an enrolled, register-bound till carries `authority`: the current
+permission snapshot (`body`, canonical JSON) and its Ed25519 `signature`. Code: `axar_pos/authority.py`;
+tests: `tests/test_offline_authority.py`.
+
+| Rule | How |
+|---|---|
+| Staff are managed in OFFICE only | the centre writes one snapshot per till: staff ids, roles, who may use this till, who may approve, the offline limit. No names, no PIN, no PIN hash |
+| A change is dated | deactivating a person or changing their registers writes the new version in the same transaction; other changes at the till's next contact |
+| The till trusts only its centre | signature checked on receipt and before each sale or refund; an answer that fails is ignored as a whole (no acks, offline window not renewed); an older version never replaces a newer one |
+| A till refuses people the snapshot does not list | `403 authority_denied`; no snapshot or a changed one: `423 authority_missing`. Nothing is recorded |
+| Ingest checks the entry, not its word | version issued to this device, not expired (offline limit after it was replaced), not older than one already used; cashier allowed by that version **and** at the time of the entry; refund approver a different manager/owner; entry time not in the future, not before the version or the previous accepted entry (5 min tolerance) |
+| Nothing is lost | a failed check is quarantined with the reason `authority: …`; a retry repeats the check, so such an entry can only be dismissed with a note |
+
+**Setup.** On the centre: `python -m axar_pos.cli authority-public-key`; set the value on each till as
+`AXAR_POS_CENTRAL_PUBLIC_KEY` and pass it to `SyncAgent(central_public_key=…)`. Changing `AXAR_POS_SECRET_KEY` on the
+centre changes this key too: tills stop syncing (nothing is lost) until they get the new one.
+
+**Consequences to know.** A till that is offline when a person is deactivated keeps letting them sell until its next
+contact (at most the offline limit); those entries wait in quarantine. A till clock more than 5 minutes ahead gets its
+fresh entries quarantined (a retry later works); one more than 5 minutes behind can have entries refused after a
+permission change.
+
+**Not covered yet.** Checking a PIN on the till without the centre, and delivering staff to the till for it: the
+snapshot says who may work, not that the person at the till is that one. A till whose software was replaced can still
+backdate an entry as far as its previous accepted one. Posting money that a no longer allowed person took offline
+needs an owner decision; today it can only be reviewed and dismissed.
+
+Migration `0047_permission_snapshots`: table with RLS, `SELECT, INSERT` for the application role, and
+`device_inbox.entry_at`.

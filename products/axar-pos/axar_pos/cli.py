@@ -20,7 +20,7 @@ import sys
 
 from sqlalchemy import select
 
-from . import auth
+from . import auth, authority
 from .config import Settings
 from .db import init_db, make_engine
 from .models import Location, Register, StaffRole
@@ -46,6 +46,13 @@ def _secret(prompt: str, env: str, required: bool = True) -> str | None:
 
 def cmd_gen_secret_key(_args, _settings) -> None:
     print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())
+
+
+def cmd_authority_public_key(_args, settings: Settings) -> None:
+    """For AXAR_POS_CENTRAL_PUBLIC_KEY on each till (not a secret)."""
+    if not settings.secret_key:
+        sys.exit("AXAR_POS_SECRET_KEY must be set")
+    print(authority.public_key(settings.secret_key))
 
 
 def cmd_bootstrap(args, settings: Settings) -> None:
@@ -88,6 +95,7 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="axar_pos.cli")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("gen-secret-key")
+    sub.add_parser("authority-public-key")
     b = sub.add_parser("bootstrap")
     b.add_argument("--tenant", required=True)
     b.add_argument("--tenant-name")
@@ -101,7 +109,7 @@ def main(argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
     settings = Settings.from_env()
     {"gen-secret-key": cmd_gen_secret_key, "bootstrap": cmd_bootstrap,
-     "enroll-code": cmd_enroll_code}[args.cmd](args, settings)
+     "enroll-code": cmd_enroll_code, "authority-public-key": cmd_authority_public_key}[args.cmd](args, settings)
 
 
 if __name__ == "__main__":

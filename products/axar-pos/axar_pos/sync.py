@@ -38,7 +38,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
-from . import auth, services
+from . import auth, authority, services
 from .journal import GENESIS, wire_hash_ok
 from .models import Device, DeviceCursor, DeviceInbox, Product, Register
 
@@ -96,8 +96,30 @@ def _entry_register(s: Session, tenant_id: str, device_id: str, payload: dict, s
     return reg
 
 
-def _plan_sale(s: Session, tenant_id: str, device_id: str, payload: dict, settings, now) -> tuple[Register, list, dict]:
+def _entry_at(w: dict) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(w["at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return at if at.tzinfo is not None else None
+
+
+def _require_authority(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now) -> None:
+    """#81 O2b: the names, role and time in an entry are the till's claim; check
+    them against the permission versions issued to this device. Same demo
+    exception as ``_entry_register``: only devices that were never enrolled."""
+    if settings.demo_identity and s.scalar(select(Device.id).where(Device.tenant_id == tenant_id,
+                                                                    Device.id == device_id)) is None:
+        return
+    why = authority.problem(s, tenant_id=tenant_id, device_id=device_id, seq=int(w["seq"]), entry_at=_entry_at(w),
+                            payload=payload, now=now, refund=w["type"] == "refund")
+    if why:
+        raise _Quarantine(f"authority: {why}")
+
+
+def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now) -> tuple[Register, list, dict]:
     reg = _entry_register(s, tenant_id, device_id, payload, settings)
+    _require_authority(s, tenant_id, device_id, w, payload, settings, now)
     lines = []
     for row in payload.get("lines", []):
         sku, qty = row[0], row[1]
@@ -130,7 +152,7 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
     if payload.get("kind") == "bill":
         raise _Quarantine("table bill paid offline (split/card/transfer tenders) - automatic sync is not "
                           "supported yet; review and record manually")
-    reg, lines, payload = _plan_sale(s, tenant_id, device_id, payload, settings, now)
+    reg, lines, payload = _plan_sale(s, tenant_id, device_id, w, payload, settings, now)
     try:
         sale, replayed = services.create_cash_sale(
             s, tenant_id=tenant_id, register_id=reg.id, cashier_id=str(payload.get("cashier_id") or "edge")[:64],
@@ -169,6 +191,7 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
     if payload.get("role") not in services.REFUND_ROLES:
         raise _Quarantine(f"refund role {payload.get('role')!r} is not allowed to refund")
     reg = _entry_register(s, tenant_id, device_id, payload, settings)
+    _require_authority(s, tenant_id, device_id, w, payload, settings, now)
     lines = [services.RefundLineRequest(int(no), int(qty)) for no, qty in payload.get("sale_lines", [])]
     if not lines:
         raise _Quarantine("refund without lines")
@@ -252,7 +275,7 @@ def _ingest_one(s: Session, tenant_id: str, device_id: str, it: Item, settings, 
         sess.add(DeviceInbox(tenant_id=tenant_id, device_id=device_id, seq=seq, entry_id=w["id"],
                              entry_type=w["type"], entry_hash=w["hash"], payload=it.payload,
                              payload_hash=it.payload_hash, status=status, reason=reason, sale_id=sale_id,
-                             received_at=now))
+                             entry_at=_entry_at(w), received_at=now))
 
     try:
         payload = json.loads(it.payload)
@@ -309,7 +332,8 @@ def retry(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now:
     """Apply a quarantined entry again (after fixing the cause, e.g. opening
     the drawer or adding the product). Same idempotency key: never sells twice."""
     row = _locked_row(s, tenant_id, row_id, location_ids)
-    w = {"id": row.entry_id, "type": row.entry_type}
+    w = {"id": row.entry_id, "type": row.entry_type, "seq": row.seq,
+         "at": row.entry_at.isoformat() if row.entry_at else None}
 
     def done(sess: Session, sale_id: str) -> None:
         r = sess.get(DeviceInbox, row.id)
