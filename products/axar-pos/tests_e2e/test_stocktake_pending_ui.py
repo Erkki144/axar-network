@@ -72,6 +72,8 @@ def counting(browser, tmp_path):
     open_drawer(p)
     add(p, "Cappuccino", 3)
     pay(p, "50,00")
+    # Leaving the till before the answer drops the request (CI 22.12): then there is no sale to wait for.
+    expect(p.locator("#change-due")).to_have_text("Tagasi 40,10 €")
 
     p.goto(f"{srv.base}/office/")
     p.click("#area-inventory")
