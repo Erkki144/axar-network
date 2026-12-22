@@ -20,6 +20,9 @@ def open_drawer(page: Page, float_eur: str = "50,00"):
     page.fill("#float-input", float_eur)
     page.click("#confirm-open-drawer")
     expect(page.locator("#drawer-status")).to_contain_text("avatud")
+    # The live stream may show "avatud" before the dialog itself has closed; until then
+    # the till rightly ignores Enter in the search box.
+    expect(page.locator("#modal")).to_be_hidden()
 
 
 def drawer_action(page: Page, action_id: str):
