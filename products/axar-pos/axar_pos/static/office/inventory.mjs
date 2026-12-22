@@ -830,6 +830,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     production_output: 'Tootmise väljund pole üheselt määratud',
     no_inflow: 'Laosse saabumist ei leitud',
     mixed_refund: 'Segatud varust müüdud kaup tuli tagastusega lattu tagasi – pole teada, kumb partii',
+    ambiguous_sale_ref: 'Algne müügirida või selle laokanne ei ole üheselt tõendatud',
   };
   function varianceBox(rows) {
     const box = el('section', 'inv-variances'); box.id = 'inv-variances';

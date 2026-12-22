@@ -225,8 +225,9 @@ The refund dialog and server both use the original sale's frozen stock mode.
 A later link/unlink or recipe edit cannot change whether these sold items were
 sealed stock or prepared food. Unknown old plans or ambiguous movement
 references have an explicit money-only choice and require review for any
-physical disposition. Existing >99-ingredient reference design requires its
-own migration/acceptance; this guard does not guess an ambiguous source.
+physical disposition. New references use the reserved extended component range documented in
+PURCHASE_COST_EVIDENCE.md. Previously ambiguous references are not rewritten;
+their source must be investigated rather than guessed.
 
 The ordered stock consumer verifies the unique direct original movement
 against its frozen plan (item, warehouse, quantity and value); a missing or

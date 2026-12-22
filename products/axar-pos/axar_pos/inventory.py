@@ -62,6 +62,7 @@ from .models import (
     Warehouse,
 )
 from .services import Conflict, DomainError, NotFound, set_stock_mode, stock_source
+from .stock_refs import component_ref, plan_modes, StockReferenceError
 
 ITEM_KINDS = ("ingredient", "finished", "resale", "packaging")
 UOMS = ("kg", "l", "pcs")
@@ -675,6 +676,7 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
 
     def plan(bal_of) -> list[tuple]:
         out: list[tuple] = []
+        reference_proofs = {}
         for item_id in sorted(invoiced):
             diff = invoiced[item_id][1] - received[item_id][1]
             if diff == 0:
@@ -684,7 +686,7 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
                 StockMovement.ref_type == "supplier_document", StockMovement.ref_id == note.id,
                 StockMovement.item_id == item_id, StockMovement.warehouse_id == note.warehouse_id)))
             _trace_difference(s, tenant_id, item_id, item_id, note.warehouse_id, ins, received[item_id][0], diff,
-                              bal_of, out, depth=0)
+                              bal_of, out, depth=0, reference_proofs=reference_proofs)
         return out
 
     # 1) find every balance the difference reaches, 2) lock them in one ordered call, 3) plan again
@@ -744,11 +746,43 @@ def _restocked_sale_line(s: Session, tenant_id: str, m: StockMovement) -> tuple 
         RefundLine, RefundLine.sale_line_id == SaleLine.id).where(
         RefundLine.tenant_id == tenant_id, RefundLine.refund_id == m.ref_id,
         RefundLine.line_no == m.ref_line)).first()
-    return (row[0], row[1] * 100) if row else None
+    return (row[0], component_ref(row[1])) if row else None
+
+
+def _load_sale_reference_proofs(s: Session, tenant_id: str, sale_ids, cache: dict) -> None:
+    """Batch read frozen component provenance, reused across items/transfers.
+    No extra query per sale movement; legacy/ambiguous plans remain unproven.
+    """
+    from .models import Sale, SaleLine
+    ids = sorted(set(sale_ids) - set(cache))
+    for start in range(0, len(ids), 200):
+        batch = ids[start:start + 200]
+        sale_info = {sid: (wh, planned) for sid, wh, planned in s.execute(select(
+            Sale.id, Sale.stock_warehouse_id, Sale.consumption_planned).where(
+            Sale.tenant_id == tenant_id, Sale.id.in_(batch)))}
+        quantities = {}
+        for sid, no, qty in s.execute(select(SaleLine.sale_id, SaleLine.line_no, SaleLine.quantity).where(
+                SaleLine.tenant_id == tenant_id, SaleLine.sale_id.in_(batch))):
+            quantities.setdefault(sid, {})[no] = qty
+        plans = {}
+        for p in s.scalars(select(SaleConsumptionPlan).where(SaleConsumptionPlan.tenant_id == tenant_id,
+                                                             SaleConsumptionPlan.sale_id.in_(batch))):
+            plans.setdefault(p.sale_id, []).append(p)
+        for sid in batch:
+            cache[sid] = None
+            if sid not in sale_info or not sale_info[sid][1]:
+                continue
+            rows = plans.get(sid, [])
+            try:
+                plan_modes(rows, quantities.get(sid, {}), sale_info[sid][0])
+            except StockReferenceError:
+                continue
+            cache[sid] = {p.ref_line: (p.item_id, p.warehouse_id, p.qty_micro) for p in rows}
 
 
 def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_id: int, in_ids: list[int],
-                      qty_in: int, amount: int, bal_of, out: list[tuple], depth: int) -> None:
+                      qty_in: int, amount: int, bal_of, out: list[tuple], depth: int,
+                      reference_proofs: dict) -> None:
     """Place ``amount`` (the price difference of ``qty_in`` units that entered (item, wh) through the
     movements ``in_ids``) where those units are now. Appends (kind, origin, item, wh, cents, reason).
 
@@ -783,6 +817,8 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
     unsure_back = False
     dest: dict[tuple, int] = {}
     sold: dict[tuple, list[int]] = {}      # (sale, ref_line) -> [ours taken, others taken, ours back, others back]
+    _load_sale_reference_proofs(s, tenant_id, s.scalars(select(StockMovement.ref_id).where(
+        *here, StockMovement.id >= first, StockMovement.kind == "sale_consumption").distinct()), reference_proofs)
     for m in s.scalars(select(StockMovement).where(*here, StockMovement.id >= first).order_by(StockMovement.id)):
         q = m.qty_micro
         if q == 0:
@@ -819,6 +855,12 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
         others -= take - from_ours                 # beyond ours it is other (or negative) stock
         ours -= from_ours
         if m.kind == "sale_consumption":
+            proof = reference_proofs.get(m.ref_id)
+            if proof is None or proof.get(m.ref_line) != (m.item_id, m.warehouse_id, take):
+                if from_ours:
+                    key = ("other", "ambiguous_sale_ref")
+                    dest[key] = dest.get(key, 0) + from_ours
+                continue
             rec = sold.setdefault((m.ref_id, m.ref_line), [0, 0, 0, 0])
             rec[0] += from_ours
             rec[1] += take - from_ours
@@ -872,7 +914,7 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
                 StockMovement.item_id == item_id)))
             to_wh = legs[0].warehouse_id if legs else wh_id
             _trace_difference(s, tenant_id, origin, item_id, to_wh, [m.id for m in legs],
-                              sum(m.qty_micro for m in legs), cents, bal_of, out, depth + 1)
+                              sum(m.qty_micro for m in legs), cents, bal_of, out, depth + 1, reference_proofs)
         elif key[0] == "production":
             made = list(s.scalars(select(StockMovement).where(
                 StockMovement.tenant_id == tenant_id, StockMovement.kind == "production_output",
@@ -882,7 +924,7 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
                 continue
             m = made[0]
             _trace_difference(s, tenant_id, origin, m.item_id, m.warehouse_id, [m.id], m.qty_micro, cents,
-                              bal_of, out, depth + 1)
+                              bal_of, out, depth + 1, reference_proofs)
         else:
             out.append(("variance", origin, item_id, wh_id, cents, key[1][:32]))
 
@@ -1104,7 +1146,7 @@ def _write_off_plan(s: Session, tenant_id: str, lines: list[WriteOffLine], on: d
             if ln.qty_micro is None or ln.qty_micro <= 0 or ln.quantity is not None:
                 raise InvalidInventory("an item line needs a positive qty_micro")
             _item(s, tenant_id, ln.item_id)
-            plan.append((n * 100, ln.item_id, ln.qty_micro))
+            plan.append((component_ref(n), ln.item_id, ln.qty_micro))
             continue
         if ln.quantity is None or ln.quantity <= 0 or ln.qty_micro is not None:
             raise InvalidInventory("a menu offer line needs a positive quantity")
@@ -1113,12 +1155,12 @@ def _write_off_plan(s: Session, tenant_id: str, lines: list[WriteOffLine], on: d
             raise NotFound(f"product {ln.product_id} not found")
         p = stock_source(s, tenant_id, p)
         if p.stock_mode == "item" and p.stock_item_id is not None:
-            plan.append((n * 100, p.stock_item_id, ln.quantity * QTY_SCALE))
+            plan.append((component_ref(n), p.stock_item_id, ln.quantity * QTY_SCALE))
         elif p.stock_mode == "recipe":
             r = recipe_for(s, tenant_id, product_id=p.id, on=on)
             if r is None:
                 raise InvalidInventory(f"no recipe valid on {on} for {p.sku}")
-            plan.extend((n * 100 + j, rl.item_id, rl.qty_micro * ln.quantity) for j, rl in enumerate(r.lines, 1))
+            plan.extend((component_ref(n, j), rl.item_id, rl.qty_micro * ln.quantity) for j, rl in enumerate(r.lines, 1))
         else:
             raise InvalidInventory(f"{p.sku} takes nothing from stock: write off its items instead")
     return plan
@@ -1625,6 +1667,10 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
             # the plan must agree with the sale's own warehouse and the register's place
             raise InvalidInventory(f"sale {sale_id}: its consumption plan does not match its warehouse "
                                    f"{sale.stock_warehouse_id} at the place of register {register_id}")
+        try:
+            plan_modes(rows, {ln.line_no: ln.quantity for ln in sale.lines}, sale.stock_warehouse_id)
+        except StockReferenceError as exc:
+            raise InvalidInventory("sale: ambiguous frozen stock reference; review required") from exc
         plan = [(r.ref_line, r.item_id, r.qty_micro) for r in rows]
     else:
         plan = [(ref, item, q) for ref, item, q, _r in _resolve_consumption(
@@ -1643,7 +1689,8 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
 def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, int]], business_date: date,
                          wh, register_id: int) -> list[tuple[int, int, int, "Recipe | None"]]:
     """What the sale lines take from stock: [(ref_line, item_id, qty_micro, recipe or None)].
-    ref_line = line_no * 100 (+ recipe line j). Raises InvalidInventory when it cannot be decided."""
+    Component references are encoded canonically; direct and 1..99 stay compact.
+    Raises InvalidInventory when stock source cannot be decided."""
     plan: list[tuple[int, int, int, Recipe | None]] = []
     for line_no, (sku, qty) in enumerate(lines, start=1):
         p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == sku))
@@ -1654,13 +1701,13 @@ def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, i
         if wh is None:
             raise InvalidInventory(f"no default warehouse for the location of register {register_id}")
         if p.stock_mode == "item":
-            plan.append((line_no * 100, p.stock_item_id, qty * QTY_SCALE, None))
+            plan.append((component_ref(line_no), p.stock_item_id, qty * QTY_SCALE, None))
         else:
             r = recipe_for(s, tenant_id, product_id=p.id, on=business_date)
             if r is None:
                 raise InvalidInventory(f"no recipe valid on {business_date} for {sku}")
             for j, rl in enumerate(r.lines, start=1):
-                plan.append((line_no * 100 + j, rl.item_id, rl.qty_micro * qty, r))
+                plan.append((component_ref(line_no, j), rl.item_id, rl.qty_micro * qty, r))
     return plan
 
 
@@ -1686,7 +1733,7 @@ def store_consumption_plan(s: Session, tenant_id: str, sale, plan: list[tuple] |
     (append-only) and ``sale.consumption_planned``. The stock consumer later applies exactly these."""
     if plan is None:
         return False
-    # ref_line is unique per row (line_no*100 + recipe line), so every row is one future movement.
+    # Each canonical component reference is unique; historical references remain unchanged.
     s.add_all(SaleConsumptionPlan(tenant_id=tenant_id, sale_id=sale.id, ref_line=ref, item_id=item,
                                   warehouse_id=sale.stock_warehouse_id, qty_micro=q, recipe_id=rid,
                                   recipe_version=rver, created_at=now)
@@ -1720,7 +1767,7 @@ def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datet
     if sale is None:
         raise InvalidInventory("restock: original sale missing")
     modes = refund_stock_modes(s, tenant_id, sale)
-    refs = {sl.line_no * 100 for _, sl in rows}
+    refs = {component_ref(sl.line_no) for _, sl in rows}
     plans = {p.ref_line: p for p in s.scalars(select(SaleConsumptionPlan).where(
         SaleConsumptionPlan.tenant_id == tenant_id, SaleConsumptionPlan.sale_id == sale.id,
         SaleConsumptionPlan.ref_line.in_(refs), SaleConsumptionPlan.recipe_id.is_(None)))}
@@ -1732,7 +1779,7 @@ def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datet
         outgoing.setdefault(mov.ref_line, []).append(mov)
     total, touched = 0, {}
     for rl, sl in rows:
-        ref = sl.line_no * 100
+        ref = component_ref(sl.line_no)
         expected, found = plans.get(ref), outgoing.get(ref, [])
         if (sl.sale_id != sale.id or sl.tenant_id != tenant_id or modes.get(sl.line_no) != "item"
                 or expected is None or len(found) != 1):

@@ -31,7 +31,6 @@ from .models import (
     TenantCounter,
     SaleLine,
     SaleConsumptionPlan,
-    QTY_SCALE,
     SaleRefundState,
     TaxRate,
 )
@@ -958,35 +957,18 @@ def refund_stock_modes(s: Session, tenant_id: str, sale: Sale) -> dict[int, str 
     Read the frozen plan once and preserve the existing movement reference
     contract; do not guess a line from the current product or recipe.
     """
-    originals = {ln.line_no: ln for ln in sale.lines}
-    unknown = dict.fromkeys(originals, None)
+    from .stock_refs import StockReferenceError, plan_modes
+
+    quantities = {ln.line_no: ln.quantity for ln in sale.lines}
+    unknown = dict.fromkeys(quantities, None)
     if sale.tenant_id != tenant_id or not sale.consumption_planned:
         return unknown
-    modes = dict.fromkeys(originals, "none")
     rows = list(s.scalars(select(SaleConsumptionPlan).where(
         SaleConsumptionPlan.tenant_id == tenant_id, SaleConsumptionPlan.sale_id == sale.id)))
-    refs = set()
-    recipes = {}
-    for p in rows:
-        number, offset = divmod(p.ref_line, 100)
-        if (number not in originals or p.ref_line in refs or p.qty_micro <= 0
-                or p.warehouse_id != sale.stock_warehouse_id):
-            return unknown
-        refs.add(p.ref_line)
-        if offset == 0:
-            if (p.recipe_id is not None or p.recipe_version is not None
-                    or p.qty_micro != originals[number].quantity * QTY_SCALE
-                    or modes[number] != "none"):
-                return unknown
-            modes[number] = "item"
-        else:
-            if p.recipe_id is None or p.recipe_version is None or modes[number] == "item":
-                return unknown
-            key = (p.recipe_id, p.recipe_version)
-            if recipes.setdefault(number, key) != key:
-                return unknown
-            modes[number] = "recipe"
-    return modes
+    try:
+        return plan_modes(rows, quantities, sale.stock_warehouse_id)
+    except StockReferenceError:
+        return unknown
 
 
 def _check_disposition(req: RefundLineRequest, mode: str | None) -> None:
