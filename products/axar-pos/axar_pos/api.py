@@ -2733,7 +2733,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inbox_out(r) -> dict:
         return {"id": r.id, "device_id": r.device_id, "seq": r.seq, "entry_id": r.entry_id,
                 "entry_type": r.entry_type, "status": r.status, "reason": r.reason, "sale_id": r.sale_id,
-                "payload": json.loads(r.payload), "received_at": r.received_at.isoformat(),
+                "payload": sync.review_payload(r), "money_claim": sync.money_claim(r),
+                "received_at": r.received_at.isoformat(),
                 "resolved_by": r.resolved_by, "resolution_note": r.resolution_note}
 
     def review_scope(who: auth.Principal) -> frozenset[int | None] | None:
@@ -2742,8 +2743,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return scope
 
     @app.get("/api/v1/sync/quarantine")
-    def sync_quarantine(who: Reporter, s: Db):
-        return [inbox_out(r) for r in sync.quarantine(s, who.tenant_id, location_ids=review_scope(who))]
+    def sync_quarantine(who: Reporter, s: Db, include_dismissed: bool = False):
+        return [inbox_out(r) for r in sync.quarantine(s, who.tenant_id, location_ids=review_scope(who),
+                                                     include_dismissed=include_dismissed)]
 
     @app.post("/api/v1/sync/quarantine/{row_id}/retry")
     def sync_retry(row_id: int, who: Reporter, s: Db):

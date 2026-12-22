@@ -210,3 +210,37 @@ def test_quarantined_till_entry_is_retried_once_from_the_review_screen(office, t
     assert rep["ok"], rep
     r13 = next(c for c in rep["checks"] if c["check"] == "R13.offline_sync")
     assert r13["status"] == "ok" and r13["checked"] == 1
+
+def test_dismissed_cash_claim_stays_visible_and_reconciliation_is_incomplete(office, till):
+    p, srv = office, office.srv
+    reg = next(r["id"] for r in till.get("/api/v1/registers", headers=HEADERS).json() if r["code"] == "KASSA1")
+    pid = till.get("/api/v1/products", headers=HEADERS).json()[0]["id"]
+    assert till.post("/api/v1/drawer/open", json={"register_id": reg, "opening_float_cents": 0},
+                     headers=HEADERS).status_code == 201
+    r = till.post("/api/v1/sales/cash", json={"register_id": reg, "lines": [{"product_id": pid, "quantity": 1}],
+                                              "tendered_cents": 1000},
+                  headers={**HEADERS, "Idempotency-Key": str(uuid.uuid4())})
+    assert r.status_code == 201, r.text
+    def send(body):
+        resp = httpx.post(f"{srv.base}/api/v1/sync/push", json=body, headers=HEADERS, timeout=5)
+        return resp.status_code, resp.json()
+    SyncAgent(till.app_.state.session_factory, "demo", "e2e-till", send, till.settings.clock).run_until_idle()
+    open_office(p)
+    p.click("#office-tab-quarantine")
+    rows = p.locator("#quarantine-list .recon-row")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("kassa väide")
+    expect(rows.first).to_contain_text("kinnitamata")
+    rows.first.locator(".q-note").fill("Raha loendamine veel pooleli")
+    rows.first.locator(".q-dismiss").click()
+    expect(rows.first).to_contain_text("Tagasi lükatud · raha vajab kontrolli")
+    expect(rows.first).to_contain_text("Raha loendamine veel pooleli")
+    expect(rows.first.locator(".q-retry")).to_have_count(0)
+    p.click("#office-tab-recon")
+    p.click("#recon-run")
+    r13 = p.locator('[data-check="R13.offline_sync"]')
+    expect(r13).to_have_class("recon-row warning")
+    expect(r13).to_contain_text("Tagasilükkamine ei tõenda raha liikumist")
+    r13.get_by_role("button", name="Vaata võrguühenduseta kirjeid").click()
+    expect(rows.first).to_contain_text("Tagasi lükatud")
+    assert srv.api("/api/v1/sales") == []

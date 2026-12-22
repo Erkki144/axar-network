@@ -34,7 +34,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, and_, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
@@ -382,9 +382,47 @@ def _review_scope(query, tenant_id: str, location_ids: frozenset[int | None] | N
         Device.tenant_id == tenant_id, Device.location_id.in_(location_ids))))
 
 
+def review_payload(row: DeviceInbox) -> dict:
+    """A quarantined payload may be malformed; the original bytes stay intact."""
+    def invalid_constant(value):
+        raise ValueError(f"non-JSON constant {value}")
+
+    try:
+        payload = json.loads(row.payload, parse_constant=invalid_constant)
+        json.dumps(payload, allow_nan=False, ensure_ascii=False).encode("utf-8")  # JSON-safe UI
+    except (ValueError, TypeError, RecursionError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def money_claim(row: DeviceInbox) -> dict:
+    """Device assertions only, never ledger evidence. Unknown is not zero.
+    Bound the display to integers that retain precision in the browser."""
+    fields = review_payload(row).get("expect")
+    if not isinstance(fields, dict):
+        fields = {}
+
+    def cents(key):
+        value = fields.get(key)
+        return value if type(value) is int and 0 <= value <= 2**53 - 1 else None
+
+    cash_key = {"sale": "cash_due_cents", "refund": "cash_paid_cents"}.get(row.entry_type)
+    return {"claimed_total_cents": cents("total_cents"),
+            "claimed_cash_cents": cents(cash_key) if cash_key else None}
+
+
+def dismissed_money(row: DeviceInbox) -> bool:
+    return row.status == "dismissed" and row.entry_type in ("sale", "refund")
+
+
 def quarantine(s: Session, tenant_id: str, *,
-               location_ids: frozenset[int | None] | None = None) -> list[DeviceInbox]:
-    q = select(DeviceInbox).where(DeviceInbox.tenant_id == tenant_id, DeviceInbox.status == "quarantined")
+               location_ids: frozenset[int | None] | None = None,
+               include_dismissed: bool = False) -> list[DeviceInbox]:
+    status = DeviceInbox.status == "quarantined"
+    if include_dismissed:
+        status = or_(status, and_(DeviceInbox.status == "dismissed",
+                                  DeviceInbox.entry_type.in_(("sale", "refund"))))
+    q = select(DeviceInbox).where(DeviceInbox.tenant_id == tenant_id, status)
     return list(s.scalars(_review_scope(q, tenant_id, location_ids)
                           .order_by(DeviceInbox.device_id, DeviceInbox.seq)))
 
