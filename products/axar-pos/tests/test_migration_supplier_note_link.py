@@ -74,7 +74,9 @@ def test_pg_upgrade_and_rollback_preserve_the_database(inv, app, database_urls):
     note, first = original(inv)
     url = database_urls[1]
     old = snapshot(app)
-    version, tables = _migrate(url, "0045", down=True)
+    _, tables = _migrate(url, "0046", down=True)
+    version, older = _migrate(url, "0045", down=True)
+    assert tables == older
     assert version == "0045" and NAME not in indexes(app)
     assert snapshot(app) == old
     insert_duplicate(app, first)
@@ -97,6 +99,7 @@ def test_pg_upgrade_and_rollback_preserve_the_database(inv, app, database_urls):
         insert_duplicate(app, first)
     assert inv["m"].post(f"/api/v1/inventory/documents/{first}/post").status_code == 200
     assert stock_of(inv, inv["potato"])["value_cents"] == 5500
+    assert _migrate(url, "head")[0] == "0047"
 
 
 @pytest.mark.skipif(bool(__import__("os").environ.get("AXAR_TEST_PG")), reason="SQLite legacy upgrade")
@@ -131,3 +134,18 @@ def test_sqlite_wrong_named_index_cannot_masquerade_as_guard(inv, app):
         c.exec_driver_sql(f"CREATE INDEX {NAME} ON supplier_documents(tenant_id, matches_document_id)")
     with pytest.raises(RuntimeError, match="index is inconsistent"):
         migrate(app.state.admin_engine)
+
+
+@PG_ONLY
+def test_standalone_0047_database_cannot_silently_skip_0046(inv, app):
+    # Models a disposable database upgraded on the sibling 0047 draft before
+    # the 0046 predecessor was linked. Alembic reports head but the index is absent.
+    original(inv)
+    old = snapshot(app)
+    with app.state.admin_engine.begin() as c:
+        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0047"
+        c.exec_driver_sql(f"DROP INDEX {NAME}")
+    with pytest.raises(RuntimeError, match="supplier invoice link index"):
+        migrate(app.state.admin_engine)
+    assert NAME not in indexes(app)
+    assert snapshot(app) == old

@@ -180,7 +180,7 @@ def valid_reference(ref: str) -> bool:
 
 
 def _common(s: Session, tenant_id: str, order_id: str, expected_total_cents: int, amount_cents: int, now: datetime,
-            settings: Settings, key: str, req_hash: str) -> tuple[Order, BillState, Payment | None]:
+            settings: Settings, key: str, req_hash: str, actor: str) -> tuple[Order, BillState, Payment | None]:
     order = _lock_bill(s, tenant_id, order_id)
     # Re-check the key under the bill lock: a parallel request with the same
     # key that committed first must be replayed, not judged as overpayment.
@@ -188,7 +188,7 @@ def _common(s: Session, tenant_id: str, order_id: str, expected_total_cents: int
         s.rollback()
         return order, None, p
     from . import offline  # edge node: no NEW bill payments past the offline limit (replays above still work)
-    offline.guard(s, settings, tenant_id, now)
+    offline.guard(s, settings, tenant_id, now, staff_id=actor)
     if order.status not in OPEN_STATES:
         raise BillClosed(f"bill is {order.status}")
     if not order.lines:
@@ -234,7 +234,7 @@ def pay_cash(s: Session, *, tenant_id: str, order_id: str, register_id: int, exp
     if (p := _existing(s, tenant_id, idempotency_key, req)) is not None:
         return p, True
     order, st, again = _common(s, tenant_id, order_id, expected_total_cents, amount_cents, now, settings,
-                               idempotency_key, req)
+                               idempotency_key, req, actor)
     if again is not None:
         return again, True
     final = amount_cents == st.remaining and st.reserved == 0
@@ -302,7 +302,7 @@ def pay_card(s: Session, *, tenant_id: str, order_id: str, register_id: int, exp
     if (p := _existing(s, tenant_id, idempotency_key, req)) is not None:
         return p, True
     order, st, again = _common(s, tenant_id, order_id, expected_total_cents, amount_cents, now, settings,
-                               idempotency_key, req)
+                               idempotency_key, req, actor)
     if again is not None:
         return again, True
     reg = services.get_register(s, tenant_id, register_id)
@@ -455,7 +455,7 @@ def pay_transfer(s: Session, *, tenant_id: str, order_id: str, register_id: int,
     if len(customer_name.strip()) < 2:
         raise InvalidPayment("customer name is required for an invoice")
     order, st, again = _common(s, tenant_id, order_id, expected_total_cents, amount_cents, now, settings,
-                               idempotency_key, req)
+                               idempotency_key, req, actor)
     if again is not None:
         return again, True
     services.get_register(s, tenant_id, register_id)

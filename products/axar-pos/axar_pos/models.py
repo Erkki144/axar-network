@@ -1741,6 +1741,7 @@ class DeviceInbox(Base):
     status: Mapped[str] = mapped_column(String(16))      # accepted | quarantined | resolved | dismissed
     reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
     sale_id: Mapped[str | None] = mapped_column(String(36), nullable=True)  # created document: sale or refund (O3)
+    entry_at: Mapped[datetime | None] = mapped_column(nullable=True)   # the till's own time of the entry (#81 O2b)
     received_at: Mapped[datetime]
     resolved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(nullable=True)
@@ -1748,6 +1749,23 @@ class DeviceInbox(Base):
 
     __table_args__ = (UniqueConstraint("tenant_id", "device_id", "seq", name="uq_device_inbox_seq"),
                       UniqueConstraint("tenant_id", "entry_id", name="uq_device_inbox_entry"))
+
+
+class PermissionSnapshot(Base):
+    """#81 O2b: who may work on one till, one row per version (``authority.py``).
+    CENTRAL: every version it issued (signed when sent, ``signature`` NULL).
+    EDGE: the versions this till received, with the centre's signature."""
+
+    __tablename__ = "permission_snapshots"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    device_id: Mapped[str] = mapped_column(String(64))
+    issued_at: Mapped[datetime]
+    body: Mapped[str] = mapped_column(Text)
+    signature: Mapped[str | None] = mapped_column(String(100), nullable=True)
+
+    __table_args__ = (Index("ix_permission_snapshots_device", "tenant_id", "device_id", "version"),)
 
 
 class PosSettings(Base):
@@ -1815,7 +1833,7 @@ class DayClosure(Base):
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, SaleConsumptionPlan,
-               PriceVariance, LateCostShare)
+               PriceVariance, LateCostShare, PermissionSnapshot)
 
 
 class AppendOnlyViolation(RuntimeError):

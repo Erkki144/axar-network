@@ -25,7 +25,7 @@ def test_books_downgrade_reopens_only_proven_books_rows_and_preserves_source(que
 
     before = rows()
     assert before[first.id][:2] == ("acknowledged", "test-proof-0045")
-    _, tables = _migrate(url, "0045", down=True)
+    _, tables = _migrate(url, "0045", down=True)  # test precisely 0045
     version, older = _migrate(url, "0044", down=True)
     assert version == "0044" and tables - older == {"books_deliveries"} and not older - tables
     assert rows() == {first.id: ("pending", None, before[first.id][2]), second.id: before[second.id]}

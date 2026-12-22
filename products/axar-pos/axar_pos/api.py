@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, availability, card_refunds, catalog, closing, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
+from . import __version__, auth, authority, availability, card_refunds, catalog, closing, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -2684,6 +2684,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                           items=[sync.Item(e.entry, e.payload, e.payload_hash) for e in body.entries],
                           settings=settings, now=settings.clock())
         out["policy"] = {"offline_limit_hours": offline.offline_limit_hours(s, who.tenant_id)}
+        # #81 O2b: who may work on this till, signed; null for a device that is not enrolled
+        out["authority"] = authority.for_device(s, tenant_id=who.tenant_id, device_id=body.device_id,
+                                                secret_key=settings.secret_key, now=settings.clock())
         return out
 
     @app.get("/api/v1/sync/status")

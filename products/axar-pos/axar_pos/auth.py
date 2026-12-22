@@ -913,6 +913,8 @@ def set_register_grants(s: Session, who: Principal, staff_id: str, register_ids:
     An empty list means NO till at all (not "all"). Only active registers at
     a location where the person holds a role can be granted. Takes effect at
     the next request of an open till session (``resolve_session``)."""
+    from . import authority
+
     st = _managed_staff(s, who, staff_id)
     ids = sorted(set(register_ids))
     regs = s.scalars(select(Register).where(Register.tenant_id == who.tenant_id, Register.id.in_(ids))).all() \
@@ -939,6 +941,7 @@ def set_register_grants(s: Session, who: Principal, staff_id: str, register_ids:
                                                          created_by=who.staff_id, created_at=now))
     audit(s, now, "staff.registers_set", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
           session_id=who.session_id, detail=f"target={st.id} registers={ids or 'none'}")
+    authority.refresh(s, who.tenant_id, now)   # #81 O2b: tills' permission snapshots date this change
     s.commit()
     return st
 
@@ -970,6 +973,8 @@ def set_back_office_credentials(s: Session, who: Principal, staff_id: str, *, lo
 
 
 def deactivate_staff(s: Session, who: Principal, staff_id: str, now: datetime) -> Staff:
+    from . import authority
+
     st = _managed_staff(s, who, staff_id)
     if st.id == who.staff_id:
         raise Forbidden("you cannot deactivate yourself")
@@ -979,6 +984,7 @@ def deactivate_staff(s: Session, who: Principal, staff_id: str, now: datetime) -
               .values(revoked_at=now))
     audit(s, now, "staff.deactivate", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
           session_id=who.session_id, detail=f"target={st.id}")
+    authority.refresh(s, who.tenant_id, now)   # #81 O2b: tills' permission snapshots date this change
     s.commit()
     return st
 
