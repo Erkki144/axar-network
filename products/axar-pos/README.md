@@ -50,6 +50,23 @@ AXAR_TEST_PG=postgresql+psycopg://postgres@127.0.0.1:5432 python -m pytest
 
 See [docs/SLICE_5_POSTGRES.md](docs/SLICE_5_POSTGRES.md) for migrations, RLS and roles.
 
+## Run a real till on this computer (place-bound till, staff PIN)
+
+```bash
+cd products/axar-pos
+python scripts/start_real_till.py        # Windows: python scripts\start_real_till.py
+```
+
+On the first start it creates the owner account and prints the TOTP secret
+once. It then prints the steps:
+1. In the office (`/office/`), add staff with PINs.
+2. Create an enrolment code for a register.
+3. Enter that code once on the till (`/one/`).
+
+After that the till is fixed to that place and register, and staff sign in
+with their PIN. Secret key and database live in `.axar-local/`, which is
+git-ignored and must be kept private. Payments stay simulated.
+
 ## Run the local demo
 
 ```bash

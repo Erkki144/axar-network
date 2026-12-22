@@ -1,0 +1,10 @@
+[project]
+name = "axar-scout"
+version = "0.1.0"
+description = "AXAR SCOUT: map and test web applications in authorised demo/test environments with Playwright"
+requires-python = ">=3.11"
+dependencies = ["playwright==1.63.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

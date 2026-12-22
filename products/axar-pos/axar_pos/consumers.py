@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from .events import consumer
 from .models import ExportQueue, OutboxEvent
 
-BOOKS_EVENTS = {("pos.sale.completed", 1), ("pos.refund.completed", 1)}
+BOOKS_EVENTS = {("pos.sale.completed", 1), ("pos.sale.completed", 2), ("pos.refund.completed", 1)}
 
 
 class CorruptEvent(ValueError):
@@ -33,12 +33,20 @@ def books_export(s: Session, ev: OutboxEvent) -> None:
 @consumer("stock.consume", on_poison="block")  # inventory: never out of order
 def stock_consume(s: Session, ev: OutboxEvent) -> None:
     """A completed sale consumes stock (recipe ingredients or a stocked item).
-    Idempotent twice over: the inbox, and a unique movement reference per
-    (sale, line, item). Refunds do not restock (explicit disposition later)."""
-    if (ev.type, ev.version) != ("pos.sale.completed", 1):
-        return
+    A completed refund puts back the lines whose disposition is "restock"
+    (#48; "waste" and "none" move nothing: the goods already left stock at
+    the sale). Idempotent twice over: the inbox, and a unique movement
+    reference per (document, line, item)."""
     import json
     from datetime import date
+
+    if ev.type == "pos.refund.completed" and ev.version == 1:
+        from .inventory import restock_for_refund
+
+        restock_for_refund(s, ev.tenant_id, refund_id=json.loads(ev.payload)["refund_id"], now=ev.occurred_at)
+        return
+    if ev.type != "pos.sale.completed" or ev.version not in (1, 2):
+        return  # v2 = bill settled with split tenders (C3); lines are identical
 
     from .inventory import consume_for_sale
 

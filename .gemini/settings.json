@@ -1,0 +1,10 @@
+{
+  "context": { "fileName": ["AGENTS.md", "GEMINI.md"] },
+  "mcpServers": {
+    "playwright": {
+      "command": "node",
+      "args": ["tools/playwright/mcp-launch.mjs"],
+      "timeout": 120000
+    }
+  }
+}

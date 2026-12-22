@@ -1,0 +1,28 @@
+[
+  {
+    "viewport": "1366x768",
+    "wrong_pin_taps": 5,
+    "wrong_pin_message": "Vale PIN.",
+    "login_taps": 5,
+    "login_ms": 153,
+    "register_label": "Kesklinna kohvik · Kassa 1",
+    "sale_taps_excl_amount_typing": 3,
+    "page_errors": [],
+    "device_info_staff_names": [
+      "Mart"
+    ]
+  },
+  {
+    "viewport": "1024x768",
+    "wrong_pin_taps": 5,
+    "wrong_pin_message": "Vale PIN.",
+    "login_taps": 5,
+    "login_ms": 143,
+    "register_label": "Kesklinna kohvik · Kassa 1",
+    "sale_taps_excl_amount_typing": 3,
+    "page_errors": [],
+    "device_info_staff_names": [
+      "Mart"
+    ]
+  }
+]

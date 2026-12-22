@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Playwright MCP / AXAR SCOUT local output (screenshots, snapshots, traces)
+/.playwright-mcp/
+/.scout-private/
+__pycache__/

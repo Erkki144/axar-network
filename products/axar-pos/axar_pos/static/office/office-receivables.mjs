@@ -1,0 +1,177 @@
+// AXAR ONE — office: bank-transfer invoices and the bank statement (button audit G3).
+//
+// A bill paid "Ülekandega" at the till becomes an invoice with a reference
+// number; it is paid when a bank statement line with that reference arrives.
+// Until now the invoices and the statement import existed only as an API.
+// Here the manager sees what is still owed (and what is overdue), pastes or
+// loads a statement and sees what each line did. Matching, partial payments
+// and surpluses are decided by the server; this module only shows its answers.
+// SANDBOX: there is no bank connection, the statement is imported by hand.
+import { formatEuro } from '../one/format.mjs';
+
+const INVOICE_ET = { issued: 'Tasumata', partially_paid: 'Osaliselt tasutud', paid: 'Tasutud', credited: 'Krediteeritud' };
+const LINE_ET = { matched: 'Tasus arve', partial: 'Osamakse', overpaid: 'Ülemakse – vaata üle',
+  unmatched: 'Ei leidnud arvet – vaata üle', duplicate: 'Juba imporditud' };
+const MAX_LINES = 1000;
+
+/** "12,30" / "-12.30" / "1 234,50" -> cents; anything else -> null. */
+function cents(text) {
+  const m = String(text ?? '').trim().replace(/\s/g, '').replace(',', '.').match(/^([-+]?)(\d{1,9})(?:\.(\d{1,2}))?$/);
+  if (!m) return null;
+  const v = Number.parseInt(m[2], 10) * 100 + Number.parseInt((m[3] || '').padEnd(2, '0'), 10);
+  return m[1] === '-' ? -v : v;
+}
+
+/** "31.12.2026" or "2026-12-31" -> "2026-12-31"; anything else -> null. */
+function isoDate(text) {
+  const t = String(text ?? '').trim();
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) { m = t.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/); if (m) m = [m[0], m[3], m[2].padStart(2, '0'), m[1].padStart(2, '0')]; }
+  if (!m) return null;
+  const d = new Date(`${m[1]}-${m[2]}-${m[3]}T12:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== `${m[1]}-${m[2]}-${m[3]}` ? null : `${m[1]}-${m[2]}-${m[3]}`;
+}
+
+/** Statement text -> bank lines, or the first problem with its line number. A header row is skipped. */
+export function parseStatement(text) {
+  const rows = String(text ?? '').split(/\r?\n/).map((r) => r.trim()).filter(Boolean);
+  const lines = [];
+  for (const [i, row] of rows.entries()) {
+    const f = row.split(row.includes(';') ? ';' : row.includes('\t') ? '\t' : ',').map((x) => x.trim().replace(/^"(.*)"$/, '$1'));
+    const date = isoDate(f[1]); const amount = cents(f[2]);
+    if (i === 0 && date == null && amount == null) continue;                     // column titles
+    if (f.length < 3 || !f[0]) return { error: `Rida ${i + 1}: vaja on vähemalt tehingu id, kuupäev ja summa.` };
+    if (f[0].length > 64) return { error: `Rida ${i + 1}: tehingu id on liiga pikk.` };
+    if (date == null) return { error: `Rida ${i + 1}: kuupäev „${f[1]}“ ei sobi (PP.KK.AAAA või AAAA-KK-PP).` };
+    if (amount == null || amount === 0 || Math.abs(amount) > 100_000_000) return { error: `Rida ${i + 1}: summa „${f[2]}“ ei sobi.` };
+    lines.push({ bank_tx_id: f[0], booked_date: date, amount_cents: amount,
+      reference: (f[3] || '').slice(0, 35), payer: (f[4] || '').slice(0, 200) });
+  }
+  if (!lines.length) return { error: 'Väljavõttes pole ühtegi rida.' };
+  if (lines.length > MAX_LINES) return { error: `Korraga kuni ${MAX_LINES} rida.` };
+  return { lines };
+}
+
+export function createReceivablesOffice({ call, el, stateBox, announce, button, field, errText }) {
+  const st = { invoices: [], lines: [], result: null, showPaid: false, draft: '' };
+  const day = (iso) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('et-EE') : '—');
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+  async function load() {
+    const [{ data: invoices }, { data: lines }] = await Promise.all([
+      call('/api/v1/receivables/invoices'), call('/api/v1/receivables/bank-transactions')]);
+    st.invoices = invoices; st.lines = lines;
+  }
+
+  async function render(body) {
+    body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
+    try { await load(); } catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
+    body.replaceChildren(el('div', 'section-label', 'Ülekandega arved'),
+      el('p', 'muted', 'Kassas „Ülekandega“ tasutud arve on laekumata, kuni pangaväljavõttes tuleb sama viitenumbriga makse. ' +
+        'Osamakse jätab ülejäänu võlgu; ülemakset ega viiteta makset ei arvestata vaikselt – need jäävad üle vaatamiseks.'));
+    body.append(summary(), invoiceList(body), importBox(body));
+    if (st.result) body.append(resultBox());
+    body.append(lineList());
+  }
+
+  function summary() {
+    const open = st.invoices.filter((i) => i.outstanding_cents > 0);
+    const late = open.filter((i) => i.due_date < today());
+    const dl = el('dl', 'shift-figures'); dl.id = 'receivables-summary';
+    const add = (key, label, text) => { const w = el('div', 'fig'); w.dataset.fig = key; w.append(el('dt', null, label), el('dd', null, text)); dl.append(w); };
+    add('open', 'Laekumata', `${formatEuro(open.reduce((n, i) => n + i.outstanding_cents, 0))} (${open.length})`);
+    add('late', 'Tähtaeg möödas', `${formatEuro(late.reduce((n, i) => n + i.outstanding_cents, 0))} (${late.length})`);
+    add('review', 'Pangaread üle vaadata', String(st.lines.filter((l) => l.status === 'overpaid' || l.status === 'unmatched').length));
+    return dl;
+  }
+
+  function invoiceList(body) {
+    const wrap = el('div');
+    const shown = st.invoices.filter((i) => st.showPaid || i.outstanding_cents > 0);
+    if (!st.invoices.length) { wrap.append(stateBox('ok', 'Ülekandega arveid pole veel.')); return wrap; }
+    if (!shown.length) wrap.append(stateBox('ok', 'Kõik ülekandega arved on tasutud.'));
+    const list = el('ul', 'recon-list'); list.id = 'invoice-list';
+    for (const i of shown) {
+      const late = i.outstanding_cents > 0 && i.due_date < today();
+      const li = el('li', `recon-row ${i.status === 'paid' || i.status === 'credited' ? 'ok' : late ? 'fail' : 'warning'}`); li.dataset.invoice = i.invoice_no;
+      const top = el('div', 'recon-top');
+      top.append(el('strong', null, `${i.invoice_no} · ${i.customer_name}`),
+        el('small', null, `viitenumber ${i.reference_no} · tähtaeg ${day(i.due_date)}${late ? ' – möödas' : ''} · ${INVOICE_ET[i.status] || i.status}`));
+      const dl = el('dl', 'shift-figures');
+      for (const [k, label, v] of [['amount', 'Summa', i.amount_cents], ['paid', 'Laekunud', i.paid_cents],
+        ...(i.credited_cents ? [['credited', 'Krediteeritud', i.credited_cents]] : []), ['due', 'Võlgu', i.outstanding_cents]]) {
+        const w = el('div', 'fig'); w.dataset.fig = k; w.append(el('dt', null, label), el('dd', null, formatEuro(v))); dl.append(w);
+      }
+      li.append(top, dl);
+      list.append(li);
+    }
+    if (shown.length) wrap.append(list);
+    const paid = st.invoices.length - st.invoices.filter((i) => i.outstanding_cents > 0).length;
+    if (paid) wrap.append(button(st.showPaid ? 'Peida tasutud arved' : `Näita ka tasutud arveid (${paid})`, 'secondary-btn', 'invoice-show-paid',
+      () => { st.showPaid = !st.showPaid; render(body); }));
+    return wrap;
+  }
+
+  function importBox(body) {
+    const box = el('details', 'staff-create'); box.id = 'bank-import';
+    box.open = true;                                   // the tab's main action: never hidden behind a click
+    box.append(el('summary', null, 'Impordi pangaväljavõte'));
+    const text = el('textarea'); text.id = 'bank-statement'; text.rows = 6; text.value = st.draft;
+    text.placeholder = 'tehingu id; kuupäev; summa; viitenumber; maksja\nTX-1001; 11.12.2026; 85,00; 1234561; OÜ Klient';
+    text.addEventListener('input', () => { st.draft = text.value; });
+    const file = el('input'); file.type = 'file'; file.id = 'bank-statement-file'; file.accept = '.csv,.txt,text/csv,text/plain';
+    file.addEventListener('change', async () => {
+      const f = file.files?.[0]; if (!f) return;
+      if (f.size > 1_000_000) { msg.replaceChildren(stateBox('error', 'Fail on liiga suur (kuni 1 MB).')); return; }
+      text.value = await f.text(); st.draft = text.value; msg.replaceChildren();
+    });
+    const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'bank-import-msg';
+    const go = button('Impordi', 'primary-btn', 'bank-import-save', async () => {
+      const parsed = parseStatement(text.value);
+      if (parsed.error) { msg.replaceChildren(stateBox('error', parsed.error)); return; }
+      go.disabled = true;
+      try {
+        const { data } = await call('/api/v1/receivables/bank-import', { method: 'POST', body: { lines: parsed.lines } });
+        st.result = data; st.draft = '';
+        announce(`Väljavõte imporditud: ${data.length} rida.`);
+        await render(body);
+      } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); go.disabled = false; }
+    });
+    box.append(el('p', 'muted', 'Liivakast: päris pangaühendust pole. Kleebi väljavõte või laadi CSV-fail – üks makse reale, ' +
+      'väljad semikooloniga: tehingu id; kuupäev; summa; viitenumber; maksja. Sama tehingut ei arvestata kaks korda.'),
+    field('Väljavõte', text), field('või fail', file), go, msg);
+    return box;
+  }
+
+  function resultBox() {
+    const count = (s) => st.result.filter((r) => r.status === s).length;
+    const parts = Object.keys(LINE_ET).map((s) => [s, count(s)]).filter(([, n]) => n).map(([s, n]) => `${LINE_ET[s].split(' – ')[0].toLowerCase()} ${n}`);
+    const review = count('overpaid') + count('unmatched');
+    const box = stateBox(review ? 'unconfirmed' : 'ok', `Imporditud ${st.result.length} rida: ${parts.join(', ')}.` +
+      (review ? ' Üle vaadata: vt allpool.' : ''));
+    box.id = 'bank-import-result';
+    return box;
+  }
+
+  function lineList() {
+    const wrap = el('div');
+    wrap.append(el('div', 'section-label', 'Pangaread'));
+    if (!st.lines.length) { wrap.append(stateBox('ok', 'Ühtegi pangarida pole veel imporditud.')); return wrap; }
+    const list = el('ul', 'recon-list'); list.id = 'bank-line-list';
+    for (const l of st.lines) {
+      const review = l.status === 'overpaid' || l.status === 'unmatched';
+      const li = el('li', `recon-row ${review ? 'fail' : 'ok'}`); li.dataset.bankTx = l.bank_tx_id; li.dataset.status = l.status;
+      const top = el('div', 'recon-top');
+      top.append(el('strong', null, `${formatEuro(l.amount_cents)} · ${l.payer || 'maksja teadmata'}`),
+        el('small', null, `${day(l.booked_date)} · ${l.bank_tx_id} · viide ${l.reference || '—'} · ${LINE_ET[l.status] || l.status}` +
+          (l.invoice_no ? ` · arve ${l.invoice_no}` : '') +
+          (l.unallocated_cents && l.amount_cents > 0 ? ` · arvele mitte kantud ${formatEuro(l.unallocated_cents)}` : '')));
+      li.append(top);
+      list.append(li);
+    }
+    wrap.append(list);
+    return wrap;
+  }
+
+  return { render };
+}

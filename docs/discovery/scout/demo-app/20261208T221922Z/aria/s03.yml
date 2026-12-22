@@ -1,0 +1,19 @@
+- banner:
+  - heading "Proovirakendus" [level=1]
+  - navigation "Peamenüü":
+    - button "Avaleht"
+    - button "Tooted"
+    - button "Seaded"
+- main:
+  - heading "Seaded" [level=2]
+  - text: Poe nimi
+  - textbox "Poe nimi"
+  - text: Käibemaks
+  - combobox "Käibemaks":
+    - option "22 %" [selected]
+    - option "24 %"
+    - option "9 %"
+  - checkbox "Luba võrguühenduseta müük"
+  - text: Luba võrguühenduseta müük
+  - button "Salvesta"
+  - status

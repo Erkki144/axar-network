@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "axar://events/kitchen.ticket.started/1",
+  "title": "kitchen.ticket.started v1 payload",
+  "description": "A kitchen started the ticket (\"töös\", owner 08.12): a new ticket became in_progress. Emitted once per ticket (orders.start_ticket); a recall puts it back to new and a later start emits again.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ticket_id",
+    "ticket_no",
+    "order_id",
+    "status"
+  ],
+  "properties": {
+    "ticket_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ticket_no": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "order_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid",
+      "description": "The table bill; null for a counter (express) sale ticket, which belongs to a sale (orders.counter_ticket_in_tx, #68)."
+    },
+    "status": {
+      "const": "in_progress"
+    }
+  }
+}

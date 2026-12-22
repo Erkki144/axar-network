@@ -6,6 +6,7 @@ bound to 127.0.0.1 only. Run with:  python -m pytest tests_e2e
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
@@ -18,6 +19,38 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+MODULES = json.loads((Path(__file__).with_name("modules.json")).read_text(encoding="utf-8"))
+
+
+# ------------------------------------------------- business modules (tests_e2e/modules.json)
+
+def pytest_addoption(parser):
+    parser.addoption("--axar-module", action="append", default=[],
+                     help=f"run only browser tests of these modules: {', '.join(MODULES['modules'])}")
+
+
+def pytest_configure(config):
+    for m, title in MODULES["modules"].items():
+        config.addinivalue_line("markers", f"{m}: {title}")
+
+
+def pytest_collection_modifyitems(config, items):
+    """Every browser test is marked with its modules (``-m ladu`` works too)."""
+    wanted = set(config.getoption("--axar-module"))
+    unknown = wanted - set(MODULES["modules"])
+    if unknown:
+        raise pytest.UsageError(f"unknown module(s) {sorted(unknown)}; known: {sorted(MODULES['modules'])}")
+    keep, drop = [], []
+    for it in items:
+        mods = MODULES["files"].get(Path(str(it.fspath)).name, [])
+        for m in mods:
+            it.add_marker(getattr(pytest.mark, m))
+        (keep if not wanted or wanted & set(mods) else drop).append(it)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = keep
+
+
 HEADERS = {"X-Tenant-ID": "demo", "X-Cashier-ID": "kassa1"}
 
 

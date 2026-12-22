@@ -1,0 +1,127 @@
+"""Button audit G8 (15.12): batch production from the office (real identity; SQLite + PostgreSQL).
+
+Expected numbers are computed here from the inputs: 10 kg potatoes delivered into the L1 warehouse
+at € 50.00 net (€ 5.00 / kg). The batch recipe of "Supp portsjon": 2 kg potatoes -> 10 portions.
+Producing 2 batches takes 4 kg (€ 20.00) off the potatoes and books 20 portions worth exactly
+€ 20.00 (€ 1.00 each). Stock value is unchanged and nothing reaches COGS.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+
+import pytest
+from sqlalchemy import func, select
+
+from axar_pos.models import AuthEvent, StockBalance, StockMovement
+from test_auth import settings, shop, world  # noqa: F401  (fixtures)
+from test_office_places import manager_office
+
+KG = 1_000_000
+DELIVERED, NET = 10 * KG, 5_000
+PER_BATCH, YIELD = 2 * KG, 10 * KG             # 2 kg -> 10 portions (pcs use the same micro scale)
+BATCHES = 2
+COST = NET * PER_BATCH * BATCHES // DELIVERED  # 2 000 cents
+
+
+@pytest.fixture
+def kitchen(shop, world):
+    adm = shop["adm"]
+    w1 = adm.post("/api/v1/inventory/warehouses", {"location_id": shop["loc"], "code": "W1", "name": "Köögi ladu",
+                                                   "is_default": True}).json()["id"]
+    place = adm.post("/api/v1/admin/locations", {"code": "SADAM", "name": "Sadama kohvik"}).json()
+    w2 = place["warehouses"][0]["id"]
+    pot = adm.post("/api/v1/inventory/items", {"sku": "KARTUL", "name": "Kartul", "kind": "ingredient",
+                                               "uom": "kg"}).json()["id"]
+    soup = adm.post("/api/v1/inventory/items", {"sku": "SUPP-P", "name": "Supp portsjon", "kind": "finished",
+                                                "uom": "pcs"}).json()["id"]
+    sup = adm.post("/api/v1/inventory/suppliers", {"code": "TALU", "name": "Talu OÜ"}).json()["id"]
+    doc = adm.post("/api/v1/inventory/documents", {
+        "supplier_id": sup, "doc_type": "delivery_note", "doc_no": "K-1", "doc_date": "2026-03-10",
+        "warehouse_id": w1, "freight_cents": 0, "matches_document_id": None,
+        "lines": [{"item_id": pot, "qty_micro": DELIVERED, "net_cents": NET, "vat_rate_bp": 2400}]}).json()
+    assert adm.post(f"/api/v1/inventory/documents/{doc['id']}/post").status_code == 200
+    r = adm.post("/api/v1/inventory/recipes", {"output_item_id": soup, "valid_from": "2026-01-01",
+                                               "yield_micro": YIELD, "lines": [{"item_id": pot, "qty_micro": PER_BATCH}]})
+    assert r.status_code == 201, r.text
+    return {"adm": adm, "w1": w1, "w2": w2, "pot": pot, "soup": soup}
+
+
+def produce(cl, k, batches=BATCHES, key=None, wh="w1", item="soup"):
+    return cl.post("/api/v1/inventory/production",
+                   {"output_item_id": k[item], "warehouse_id": k[wh], "batches": batches},
+                   {"Idempotency-Key": key or str(uuid.uuid4())})
+
+
+def bal(world, k, item, wh="w1"):
+    with world.app.state.session_factory() as s:
+        b = s.get(StockBalance, {"item_id": k[item], "warehouse_id": k[wh]})
+        return (b.qty_micro, b.value_cents) if b else (0, 0)
+
+
+def produced_moves(world):
+    with world.app.state.session_factory() as s:
+        return s.scalar(select(func.count()).select_from(StockMovement).where(StockMovement.ref_type == "production"))
+
+
+def test_a_batch_moves_the_ingredients_into_the_output_at_their_cost(kitchen, world):
+    r = produce(kitchen["adm"], kitchen)
+    assert r.status_code == 201, r.text
+    b = r.json()
+    assert (b["name"], b["batches"], b["output_qty_micro"], b["cost_cents"], b["unit_cost_cents"],
+            b["short_ingredients"], b["warehouse_id"]) == ("Supp portsjon", BATCHES, YIELD * BATCHES, COST, 100, 0,
+                                                           kitchen["w1"])
+    assert bal(world, kitchen, "pot") == (DELIVERED - PER_BATCH * BATCHES, NET - COST)
+    assert bal(world, kitchen, "soup") == (YIELD * BATCHES, COST)
+    inv = kitchen["adm"].get("/api/v1/inventory/reconciliation").json()
+    assert (inv["ok"], inv["stock_value_cents"], inv["cogs_cents"]) == (True, NET, 0)
+    assert [x["id"] for x in kitchen["adm"].get("/api/v1/inventory/production").json()] == [b["id"]]
+    with world.app.state.session_factory() as s:
+        ev = s.scalars(select(AuthEvent).where(AuthEvent.event == "stock.produced")).all()
+        assert len(ev) == 1 and json.loads(ev[0].detail)["cost_cents"] == COST
+
+
+def test_the_same_key_is_one_batch_and_another_body_is_refused(kitchen, world):
+    key = str(uuid.uuid4())
+    first, again = produce(kitchen["adm"], kitchen, key=key), produce(kitchen["adm"], kitchen, key=key)
+    assert (first.status_code, again.status_code) == (201, 200)
+    assert again.json() == first.json()
+    assert produce(kitchen["adm"], kitchen, batches=3, key=key).status_code == 409     # another quantity
+    assert produce(kitchen["adm"], kitchen, wh="w2", key=key).status_code == 409       # another warehouse
+    assert bal(world, kitchen, "soup") == (YIELD * BATCHES, COST)                       # produced once
+    assert produced_moves(world) == 2                                                   # 1 consumption + 1 output
+    with world.app.state.session_factory() as s:
+        assert s.scalar(select(func.count()).select_from(AuthEvent).where(AuthEvent.event == "stock.produced")) == 1
+
+
+def test_refusals_move_nothing(kitchen, world):
+    adm = kitchen["adm"]
+    assert produce(adm, kitchen, item="pot").status_code == 422          # potatoes have no batch recipe
+    assert adm.post("/api/v1/inventory/production", {"output_item_id": 999_999, "warehouse_id": kitchen["w1"],
+                                                     "batches": 1},
+                    {"Idempotency-Key": str(uuid.uuid4())}).status_code == 404
+    assert produce(adm, kitchen, batches=0).status_code == 422
+    assert adm.post("/api/v1/inventory/production", {"output_item_id": kitchen["soup"], "warehouse_id": kitchen["w1"],
+                                                     "batches": 1}).status_code == 422   # no Idempotency-Key
+    assert produced_moves(world) == 0 and adm.get("/api/v1/inventory/production").json() == []
+
+
+def test_only_the_own_place_produces_in_its_warehouse(kitchen, shop, world):
+    mgr = manager_office(shop, world, shop["manager"])                  # manager of L1 only
+    assert produce(mgr, kitchen, batches=1).status_code == 201
+    there = produce(mgr, kitchen, batches=1, wh="w2")
+    assert there.status_code == 403, there.text                         # the harbour's kitchen is not L1's
+    assert produce(world.admin(tenant="t-b"), kitchen).status_code == 404
+    assert produce(shop["till"], kitchen).status_code in (401, 403)
+    assert bal(world, kitchen, "soup", "w2") == (0, 0)
+    assert bal(world, kitchen, "soup") == (YIELD, COST // BATCHES)
+
+
+def test_short_ingredients_are_produced_and_flagged(kitchen, world):
+    """6 batches need 12 kg; 10 kg are there. Like a sale, production is not stopped (the soup is
+    cooked), but the batch says so and the potatoes show a negative balance to fix."""
+    r = produce(kitchen["adm"], kitchen, batches=6)
+    assert r.status_code == 201 and r.json()["short_ingredients"] == 1
+    assert bal(world, kitchen, "pot")[0] == DELIVERED - 6 * PER_BATCH
+    assert kitchen["adm"].get("/api/v1/inventory/production").json()[0]["short_ingredients"] == 1

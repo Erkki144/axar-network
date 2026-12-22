@@ -1,0 +1,16 @@
+- banner:
+  - text: ◈ AXAR ONE KONTOR
+  - navigation "Kontori alad":
+    - button "Kontor"
+    - button "Ladu"
+  - text: kontor · Demo kohvik
+  - button "Logi välja"
+- main:
+  - tablist:
+    - tab "Arved"
+    - tab "Laoseis" [selected]
+    - tab "Retseptid"
+  - text: Laoseis
+  - paragraph: Väärtus on liikuva kaalutud keskmise omahinnaga (km-ta). Müügid kantakse laost maha automaatselt.
+  - paragraph: Laos pole veel midagi. Kinnita esimene ostuarve.
+- text: Kontori sisselogimine õnnestus

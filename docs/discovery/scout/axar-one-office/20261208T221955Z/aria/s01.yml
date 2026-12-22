@@ -1,0 +1,26 @@
+- banner:
+  - text: ◈ AXAR ONE KONTOR
+  - navigation "Kontori alad":
+    - button "Kontor"
+    - button "Ladu"
+  - text: kontor · Demo kohvik
+  - button "Logi välja"
+- main:
+  - tablist:
+    - tab "Kooskõla" [selected]
+    - tab "Vahetused"
+    - tab "Tooted ja hinnad"
+    - tab "Töötajad"
+    - tab "Seadmed"
+    - tab "Köögid"
+    - tab "Kassa seaded"
+    - tab "Võrguühenduseta kirjed"
+  - text: Registrite kooskõla
+  - button "Kontrolli"
+  - paragraph: Võrdleb kassasahtlit, müüke, makseid, tagastusi, tšekinumbreid, sündmusi, ladu, kööki, arveid ja kassade sünkroonimist. Midagi ei muudeta.
+  - paragraph: Vajuta „Kontrolli“.
+  - text: Müügi teekond läbi registrite Müük
+  - textbox "Müük":
+    - /placeholder: müügi id
+  - button "Jälgi müüki"
+- text: Kontori sisselogimine õnnestus

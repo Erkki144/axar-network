@@ -1,0 +1,91 @@
+name: deploy-production
+
+# The ONLY way the website reaches Vercel production (docs/deploy/README.md).
+# - vercel.json turns off Vercel's automatic deploys from main; previews stay.
+# - Started by hand with a main commit SHA; that commit must be on main and green.
+# - The deploy job uses the GitHub Environment "production": it waits for the
+#   owner's approval, and VERCEL_TOKEN exists only as that environment's secret.
+# Agents never run this workflow, `vercel --prod` or a promote (AGENTS.md).
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full 40-character main commit SHA to deploy"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  checks: read
+  statuses: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+env:
+  VERCEL_CLI: "vercel@68.9.0"
+
+jobs:
+  production-verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: github.ref == 'refs/heads/main'
+    env:
+      SHA: ${{ inputs.sha }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: SHA format
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character lowercase SHA"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Commit is on main
+        run: |
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main"; exit 1; }
+      - name: Policy holds at that commit
+        run: |
+          git show "$SHA:vercel.json" > /tmp/vercel.json
+          python -m pip install -q pyyaml==6.0.2
+          python tools/deploy/check_policy.py --vercel-json /tmp/vercel.json
+      - name: All checks on that commit are green
+        run: python tools/deploy/check_green.py "$REPO" "$SHA"
+
+  production-deploy:
+    needs: production-verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: production
+    env:
+      SHA: ${{ inputs.sha }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Environment is configured
+        run: |
+          for v in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            [ -n "${!v}" ] || { echo "::error::$v is missing in the production environment"; exit 1; }
+          done
+      - name: Pull production settings
+        run: npx --yes "$VERCEL_CLI" pull --yes --environment=production --token="$VERCEL_TOKEN"
+      - name: Build
+        run: npx --yes "$VERCEL_CLI" build --prod --token="$VERCEL_TOKEN"
+      - name: Deploy to production
+        run: |
+          url=$(npx --yes "$VERCEL_CLI" deploy --prebuilt --prod --token="$VERCEL_TOKEN")
+          echo "Deployed $SHA -> $url" | tee -a "$GITHUB_STEP_SUMMARY"

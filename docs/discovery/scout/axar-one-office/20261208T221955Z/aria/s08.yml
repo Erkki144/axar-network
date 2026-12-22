@@ -1,0 +1,32 @@
+- banner:
+  - text: ◈ AXAR ONE KONTOR
+  - navigation "Kontori alad":
+    - button "Kontor"
+    - button "Ladu"
+  - text: kontor · Demo kohvik
+  - button "Logi välja"
+- main:
+  - tablist:
+    - tab "Kooskõla"
+    - tab "Vahetused"
+    - tab "Tooted ja hinnad"
+    - tab "Töötajad"
+    - tab "Seadmed"
+    - tab "Köögid"
+    - tab "Kassa seaded" [selected]
+    - tab "Võrguühenduseta kirjed"
+  - text: Võrguühenduseta müük
+  - paragraph: Kui kaua tohib kassa müüa ilma keskserverita (1–72 h). Piiri ületamisel kassa lukustub; tehtud müügid jäävad alles.
+  - text: Piirang (tundi)
+  - spinbutton "Piirang (tundi)": "72"
+  - text: Vaba summa
+  - paragraph: Suurim summa, mille kassapidaja võib vaba summaga tootele (nt „Muu kaup“) ise sisestada. Suurem summa lükatakse tagasi.
+  - text: Ülempiir (€)
+  - textbox "Ülempiir (€)": 200,00
+  - text: Soodustused
+  - paragraph: Suurim soodustus (%), mille ettekandja või kassapidaja annab ise. Suurema kinnitab teine juht oma PIN-iga. 0 = alati juhi kinnitusega.
+  - text: Ilma juhita kuni (%)
+  - spinbutton "Ilma juhita kuni (%)": "10"
+  - button "Salvesta"
+  - status
+- text: Kontori sisselogimine õnnestus

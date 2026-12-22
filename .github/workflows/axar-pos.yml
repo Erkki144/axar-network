@@ -1,22 +1,73 @@
 name: axar-pos
 
+# Runs on EVERY pull request so its jobs can be required status checks in
+# branch protection: when a PR does not touch the POS, the `changes` job says
+# so and the test jobs are skipped - a skipped job counts as passed for a
+# required check, so website-only PRs are not blocked.
 on:
   pull_request:
-    paths:
-      - "products/axar-pos/**"
-      - "products/axar-one/**"
-      - ".github/workflows/axar-pos.yml"
   push:
     branches: [main]
     paths:
       - "products/axar-pos/**"
       - "products/axar-one/**"
+      - "products/axar-scout/**"
+      - "products/axar-scout/**"
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pos: ${{ steps.detect.outputs.pos }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Fail-safe: if the diff cannot be computed, run everything.
+          if ! changed=$(git diff --name-only "$BASE" HEAD 2>/dev/null); then
+            echo "pos=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if echo "$changed" | grep -qE '^(products/axar-scout/|products/axar-pos/|products/axar-one/|\.github/workflows/axar-pos\.yml$)'; then
+            echo "pos=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pos=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "changed files:"; echo "$changed" | head -50
+
+  # Release/merge guard: migration, ADR and architecture numbers are unique in
+  # this branch (error) and against every other OPEN pull request (warning
+  # annotation naming the PR and the renumbering fix).
+  numbering:
+    needs: changes
+    if: needs.changes.outputs.pos == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: git fetch --no-tags origin main
+      - run: python products/axar-pos/scripts/check_number_collisions.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
   test:
+    needs: changes
+    if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -35,8 +86,10 @@ jobs:
   test-postgres:
     # Whole suite on PostgreSQL 16 as the non-owner, RLS-bound role axar_app,
     # plus PostgreSQL-only tests (RLS, grants, drift, real lock interleavings).
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.pos == 'true'
+    runs-on: ubuntu-24.04   # pinned: needs postgresql-client-16 (not packaged on 26.04)
+    timeout-minutes: 25   # the suite takes 10.5–13.5 min (12.2026); 15 cancelled a green run under load
     services:
       postgres:
         image: postgres:16
@@ -61,14 +114,28 @@ jobs:
           cache: pip
           cache-dependency-path: products/axar-pos/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
+      - name: PostgreSQL 16 client tools (backup tests need pg_dump/pg_restore = server major)
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/pg_dump ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-16
+          fi
+          /usr/lib/postgresql/16/bin/pg_dump --version
       - run: python -m pytest -p no:cacheprovider -rs
-      - name: PostgreSQL-only tests must not be skipped
-        run: python -m pytest tests/test_postgres.py -p no:cacheprovider -rs | tee pg.txt && ! grep -q skipped pg.txt
+      - name: PostgreSQL-only tests must not be skipped (RLS/grants + backup/restore drill)
+        run: |
+          # -rA lists every result ("PASSED tests/...", "SKIPPED [1] ...") even with addopts=-q
+          python -m pytest tests/test_postgres.py tests/test_backup_restore.py -p no:cacheprovider -rA | tee pg.txt
+          ! grep -qi skipped pg.txt
+          n=$(grep -cE "^PASSED tests/test_backup_restore.py::" pg.txt || true)
+          echo "backup/restore tests passed: $n"
+          test "$n" -ge 5
 
   browser-e2e:
     # AXAR ONE cashier UI against a real local uvicorn (127.0.0.1 only).
+    needs: changes
+    if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25   # green runs took 12.5-14.6 min (14.12); 15 cancelled one at the cap
     defaults:
       run:
         working-directory: products/axar-pos
@@ -80,12 +147,19 @@ jobs:
           cache: pip
           cache-dependency-path: products/axar-pos/requirements-e2e.txt
       - run: pip install -r requirements-e2e.txt
-      - run: python -m playwright install --with-deps chromium
-      - run: python -m pytest tests_e2e -p no:cacheprovider -rA
+      - run: |
+          # packages.microsoft.com answered apt 403 on 4 runs 15.12; Chromium deps come from Ubuntu
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          python -m playwright install --with-deps chromium
+      # -v names each test as it runs, --durations=10 shows where the time goes, and --timeout fails one
+      # stuck test with its stack instead of the job being cancelled with only dots in the log (14.12).
+      - run: python -m pytest tests_e2e -p no:cacheprovider -rA -v --durations=10 --timeout=420
 
   dependency-audit:
     # #34 SEC-3: known vulnerabilities in pinned Python dependencies (PyPI/OSV advisories).
     # Fails the build on any finding; upgrade the pin (and re-run all suites) to fix.
+    needs: changes
+    if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

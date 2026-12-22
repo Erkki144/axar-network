@@ -30,16 +30,27 @@ class Settings:
     # Server auth (RFC-0002). 32 bytes, urlsafe base64; encrypts TOTP seeds.
     # Never commit it; set via the environment / secret store.
     secret_key: str | None = None
+    # First-run setup code for /setup/ (only while the database has no
+    # company). Unset = the server generates one and prints it at start-up.
+    setup_code: str | None = None
     # "dev" (default) or "pilot". The pilot profile refuses to start with
     # anything that is only acceptable on a developer machine (G-SEC-2).
     profile: str = "dev"
     # Run the event consumers inside the API process (single-process setups
     # and demos). Several processes are safe: consumers are lease-based.
     inprocess_worker: bool = False
+    # Offline-first edge node (ADR-0012 O1b): when set, this process is a till's
+    # local node - money operations journal to stream ``device:<id>`` and also
+    # write a sync outbox row (same transaction) that the sync agent pushes.
+    edge_device_id: str | None = None
     till_idle_minutes: int = 15
     session_absolute_hours: int = 12
     admin_idle_minutes: int = 15
     admin_absolute_hours: int = 8
+    # How long a request waits for a free database connection (PostgreSQL pool)
+    # before the server answers 503 "server_busy". Below the till's 8 s request
+    # timeout, so the till gets a clear answer instead of giving up blind.
+    db_pool_timeout_s: float = 5.0
     # Realtime feed: DB poll interval per open stream and session re-check.
     stream_poll_s: float = 0.5
     stream_auth_recheck_s: float = 15.0
@@ -69,7 +80,10 @@ class Settings:
             demo_identity=os.environ.get("AXAR_POS_DEMO_IDENTITY") == "1",
             seed_demo_data=os.environ.get("AXAR_POS_SEED_DEMO") == "1",
             secret_key=os.environ.get("AXAR_POS_SECRET_KEY") or None,
+            setup_code=os.environ.get("AXAR_POS_SETUP_CODE") or None,
             profile=os.environ.get("AXAR_POS_PROFILE", "dev"),
             inprocess_worker=os.environ.get("AXAR_POS_INPROCESS_WORKER") == "1",
+            edge_device_id=os.environ.get("AXAR_POS_EDGE_DEVICE_ID") or None,
             till_idle_minutes=int(os.environ.get("AXAR_POS_TILL_IDLE_MINUTES", "15")),
+            db_pool_timeout_s=float(os.environ.get("AXAR_POS_DB_POOL_TIMEOUT", "5")),
         )

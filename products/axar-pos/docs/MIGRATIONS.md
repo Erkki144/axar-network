@@ -1,0 +1,45 @@
+# Database migrations — numbering rules
+
+Alembic migrations live in `axar_pos/migrations/versions/`. Each file is named
+`NNNN_<topic>.py`, with `revision = "NNNN"` and `down_revision` = the previous
+number, so the history is one straight line.
+
+## Rules
+1. **A migration that is on `main` is never changed, renumbered or removed.**
+   Databases may already have it applied. Fixes go into a new migration.
+2. **Exactly one head.** Two open PRs that each add the next number create two
+   heads. The PR that merges second renumbers *its own* migration to the next
+   free number and points `down_revision` at the newly merged one.
+3. Both rules are enforced by `tests/test_migration_history.py`
+   (`test_single_head_and_linear_chain`,
+   `test_revisions_already_released_in_main_are_unchanged`), which runs in CI.
+4. Every migration supports `upgrade` and `downgrade`; CI runs
+   up → down → up plus `alembic check` on an empty PostgreSQL database.
+
+## Register (2026-11-25, updated with O1c)
+
+| Number | Migration | Where | State |
+| --- | --- | --- | --- |
+| 0001 | `baseline_schema` | `main` | released |
+| 0002 | `server_identity` | `main` | released |
+| 0003 | `outbox_v2_consumers` | `main` | released |
+| 0004 | `inventory_and_costing` | `main` | released |
+| 0005 | `device_journal_register_series` | `main` (PR #49) | released |
+| 0006 | `offline_sync` | PR #53 (O1b) | open |
+| 0007 | `offline_limit` | PR O1c (stacked on #53) | open |
+| 0008 | `payments_c3` | PR #26 (stacked on O1c) | open |
+| 0009–0016 | catalog, drawer, PIN, grants, refunds, express, day closures, sold out | `main` | released |
+| 0017 | `ai_proposals` | PR CORE-P0 AI proposals | open |
+| 0018 | `products.prep_station`, `kitchen_ticket_lines.station`, counter `kitchen_tickets` | PR #117 (owner 07.12) | released |
+| 0019 | `note` on `order_lines`, `sale_lines`, `kitchen_ticket_lines` | PR #118 (owner 07.12) | released |
+| 0020 | `order_voids` (+ void kitchen tickets) | PR #120 (owner 07.12) | released |
+| 0021 | line discounts on `order_lines`/`sale_lines` + `pos_settings.discount_free_pct` | PR #123 (owner 07.12) | released |
+| 0022 | `orders.merged_into` (bill merge) | PR #126 (owner 07.12) | released |
+| 0023 | `kitchens`, `kitchen_routes`, `kitchen_ticket_lines.kitchen_id/ready_at` | PR #128 (owner 08.12) | released |
+| 0024 | `order_line_moves` (split a bill by items) | PR #129 (owner 08.12) | released |
+| 0025 | `kitchen_ticket_lines.started_at`, `locations.kds_warn_min/kds_late_min` (KDS "töös" + timers) | PR #132 (owner 08.12) | released |
+| 0026 | `products.variant_of_id/variant_label` (forced choice as variants) | PR #133 (owner 08.12) | released |
+| 0027 | `orders.fired_course`, `order_lines.course`, `kitchen_ticket_lines.course` (courses: hold / fire) | PR #135 (owner 08.12) | released |
+| 0028 | `dining_tables.seats/map_row/map_col` (floor map) | PR pos-floor-map (owner 09.12) | draft |
+
+When a PR merges, update this table in the same PR.

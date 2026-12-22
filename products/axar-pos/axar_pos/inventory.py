@@ -27,6 +27,7 @@ Rules (each has a test in ``tests/test_inventory.py``):
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -44,14 +45,16 @@ from .models import (
     Recipe,
     RecipeLine,
     Register,
+    SaleConsumptionPlan,
     StockBalance,
     StockMovement,
     Supplier,
     SupplierDocument,
     SupplierDocumentLine,
+    SupplierReturn,
     Warehouse,
 )
-from .services import Conflict, DomainError, NotFound
+from .services import Conflict, DomainError, NotFound, set_stock_mode, stock_source
 
 ITEM_KINDS = ("ingredient", "finished", "resale", "packaging")
 UOMS = ("kg", "l", "pcs")
@@ -90,7 +93,7 @@ def create_item(s: Session, tenant_id: str, *, sku: str, name: str, kind: str, u
     it = Item(tenant_id=tenant_id, sku=sku, name=name, kind=kind, uom=uom)
     s.add(it)
     try:
-        s.commit()
+        s.flush()          # the caller commits, together with its audit row
     except IntegrityError:
         s.rollback()
         raise Conflict("an item with this SKU exists") from None
@@ -106,15 +109,36 @@ def create_warehouse(s: Session, tenant_id: str, *, location_id: int, code: str,
                   .values(is_default=False))
     w = Warehouse(tenant_id=tenant_id, location_id=location_id, code=code, name=name, is_default=is_default)
     s.add(w)
-    s.commit()
+    try:
+        s.flush()          # the caller commits, together with its audit row
+    except IntegrityError:
+        s.rollback()
+        raise Conflict("a warehouse with this code exists") from None
     return w
+
+
+def update_warehouse(s: Session, tenant_id: str, warehouse_id: int, *, name: str | None,
+                     make_default: bool) -> tuple[Warehouse, dict]:
+    """Rename a warehouse and/or make it the one its place's sales take stock from (the others
+    of that place stop being it). A place always keeps exactly one such warehouse, so "not
+    the default any more" is said by making another one the default. Returns (warehouse, was)."""
+    w = _warehouse(s, tenant_id, warehouse_id)
+    was = {"name": w.name, "is_default": w.is_default}
+    if name is not None:
+        w.name = name
+    if make_default and not w.is_default:
+        s.execute(update(Warehouse).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == w.location_id,
+                                          Warehouse.id != w.id).values(is_default=False))
+        w.is_default = True
+    s.flush()
+    return w, was
 
 
 def create_supplier(s: Session, tenant_id: str, *, code: str, name: str) -> Supplier:
     sp = Supplier(tenant_id=tenant_id, code=code, name=name)
     s.add(sp)
     try:
-        s.commit()
+        s.flush()          # the caller commits, together with its audit row
     except IntegrityError:
         s.rollback()
         raise Conflict("a supplier with this code exists") from None
@@ -347,12 +371,33 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
 
 
 def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id: int, qty_micro: int,
-                       return_no: str, now: datetime) -> StockMovement:
-    """Partial return of received goods at current average cost."""
+                       return_no: str, now: datetime, actor: str | None = None,
+                       bdate: date | None = None) -> tuple[SupplierReturn, bool]:
+    """Partial return of received goods at current average cost.
+
+    The return note number is stored and is the idempotency key: the same (document, number,
+    item) again returns the first return (created=False) and moves nothing; the same number
+    with another quantity is refused."""
+    return_no = return_no.strip()
+    if not return_no:
+        raise InvalidInventory("return number is required")
     doc = s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id,
                                                   SupplierDocument.tenant_id == tenant_id))
     if doc is None or doc.status != "posted" or (doc.doc_type == "invoice" and doc.matches_document_id):
         raise InvalidInventory("returns are made against the posted receipt document")
+
+    def same() -> SupplierReturn | None:
+        return s.scalar(select(SupplierReturn).where(
+            SupplierReturn.tenant_id == tenant_id, SupplierReturn.document_id == document_id,
+            SupplierReturn.return_no == return_no, SupplierReturn.item_id == item_id))
+
+    def replay(r: SupplierReturn) -> tuple[SupplierReturn, bool]:
+        if r.qty_micro != qty_micro:
+            raise Conflict("this return number is already used for this item with another quantity")
+        return r, False
+
+    if (r := same()) is not None:
+        return replay(r)
     received = sum(ln.qty_micro for ln in doc.lines if ln.item_id == item_id)
     returned = s.scalar(select(func.coalesce(func.sum(-StockMovement.qty_micro), 0)).where(
         StockMovement.tenant_id == tenant_id, StockMovement.kind == "supplier_return",
@@ -364,16 +409,122 @@ def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id:
     n = s.scalar(select(func.count()).select_from(StockMovement).where(
         StockMovement.tenant_id == tenant_id, StockMovement.kind == "supplier_return",
         StockMovement.ref_id == document_id)) or 0
-    _consume(s, bal, qty_micro, kind="supplier_return", ref_type="supplier_document", ref_id=document_id,
-             ref_line=1000 + n, bdate=now.date(), now=now, to_cogs=False)
+    day = bdate or now.date()
+    cost = _consume(s, bal, qty_micro, kind="supplier_return", ref_type="supplier_document", ref_id=document_id,
+                    ref_line=1000 + n, bdate=day, now=now, to_cogs=False)
+    r = SupplierReturn(tenant_id=tenant_id, document_id=document_id, return_no=return_no, item_id=item_id,
+                       qty_micro=qty_micro, value_cents=cost, ref_line=1000 + n, business_date=day,
+                       returned_by=actor, created_at=now)
+    s.add(r)
     _stock_changed(s, tenant_id, doc.warehouse_id, [item_id], "supplier_return", document_id, now)
     try:
         s.commit()
     except IntegrityError:
         s.rollback()
+        if (r := same()) is not None:       # the same return arrived twice at once: one of them wins
+            return replay(r)
         raise Conflict("concurrent return; retry") from None
-    return s.scalar(select(StockMovement).where(StockMovement.ref_id == document_id,
-                                                StockMovement.ref_line == 1000 + n))
+    return r, True
+
+
+def supplier_returns(s: Session, tenant_id: str) -> dict[str, list[dict]]:
+    """Every return to a supplier, by receipt document, oldest first."""
+    rows = s.execute(select(SupplierReturn, Item).join(Item, Item.id == SupplierReturn.item_id).where(
+        SupplierReturn.tenant_id == tenant_id).order_by(SupplierReturn.id)).all()
+    out: dict[str, list[dict]] = {}
+    for r, it in rows:
+        out.setdefault(r.document_id, []).append(
+            {"return_no": r.return_no, "item_id": r.item_id, "name": it.name, "uom": it.uom,
+             "qty_micro": r.qty_micro, "value_cents": r.value_cents, "business_date": r.business_date.isoformat(),
+             "returned_by": r.returned_by})
+    return out
+
+
+# ------------------------------------------------------------- transfers (#14)
+
+
+@dataclass
+class TransferLine:
+    item_id: int
+    qty_micro: int
+
+
+def _transfer_out(s: Session, tenant_id: str, key: str) -> dict | None:
+    rows = s.execute(select(StockMovement, Item).join(Item, Item.id == StockMovement.item_id).where(
+        StockMovement.tenant_id == tenant_id, StockMovement.ref_type == "transfer", StockMovement.ref_id == key)
+        .order_by(StockMovement.ref_line, StockMovement.qty_micro)).all()
+    if not rows:
+        return None
+    outs = [m for m, _ in rows if m.kind == "transfer_out"]
+    ins = [m for m, _ in rows if m.kind == "transfer_in"]
+    names = {it.id: (it.sku, it.name, it.uom) for _, it in rows}
+    return {"id": key, "from_warehouse_id": outs[0].warehouse_id, "to_warehouse_id": ins[0].warehouse_id,
+            "business_date": outs[0].business_date.isoformat(), "created_at": outs[0].created_at.isoformat(),
+            "value_cents": sum(-m.value_cents for m in outs),
+            "lines": [{"line_no": m.ref_line, "item_id": m.item_id, "sku": names[m.item_id][0],
+                       "name": names[m.item_id][1], "uom": names[m.item_id][2], "qty_micro": -m.qty_micro,
+                       "value_cents": -m.value_cents} for m in outs]}
+
+
+def transfer(s: Session, tenant_id: str, *, from_warehouse_id: int, to_warehouse_id: int,
+             lines: list[TransferLine], key: str, now: datetime,
+             before_commit: Callable[[int], None] | None = None) -> tuple[dict, bool]:
+    """#14: move goods between two warehouses of the tenant at moving-average cost.
+
+    Both legs are written in one transaction; stock value is conserved and nothing goes to COGS.
+    A transfer never makes the source negative. Idempotent per key (the movements' ref_id):
+    the same key with the same body returns the first result, with another body it is refused.
+    Returns (transfer, created)."""
+    want = sorted((ln.item_id, ln.qty_micro) for ln in lines)
+    done = _transfer_out(s, tenant_id, key)
+    if done is not None:
+        same = (done["from_warehouse_id"], done["to_warehouse_id"],
+                sorted((x["item_id"], x["qty_micro"]) for x in done["lines"]))
+        if same != (from_warehouse_id, to_warehouse_id, want):
+            raise Conflict("this Idempotency-Key was used for another transfer")
+        return done, False
+    if from_warehouse_id == to_warehouse_id:
+        raise InvalidInventory("choose two different warehouses")
+    if not lines or len({ln.item_id for ln in lines}) != len(lines) or any(ln.qty_micro <= 0 for ln in lines):
+        raise InvalidInventory("each item once, with a positive quantity")
+    _warehouse(s, tenant_id, from_warehouse_id)
+    _warehouse(s, tenant_id, to_warehouse_id)
+    for ln in lines:
+        _item(s, tenant_id, ln.item_id)
+    bals = _lock_balances(s, tenant_id, [(ln.item_id, w) for ln in lines for w in (from_warehouse_id, to_warehouse_id)])
+    short = [ln.item_id for ln in lines if bals[(ln.item_id, from_warehouse_id)].qty_micro < ln.qty_micro]
+    if short:
+        s.rollback()
+        raise InvalidInventory(f"not enough stock to move for item(s) {', '.join(map(str, short))}")
+    total = 0
+    for i, ln in enumerate(lines, start=1):
+        cost = _consume(s, bals[(ln.item_id, from_warehouse_id)], ln.qty_micro, kind="transfer_out",
+                        ref_type="transfer", ref_id=key, ref_line=i, bdate=now.date(), now=now, to_cogs=False)
+        _move(s, bals[(ln.item_id, to_warehouse_id)], kind="transfer_in", qty=ln.qty_micro, value=cost,
+              ref_type="transfer", ref_id=key, ref_line=i, bdate=now.date(), now=now)
+        total += cost
+    if before_commit:
+        before_commit(total)          # e.g. the audit row: same transaction as the movements
+    ids = [ln.item_id for ln in lines]
+    _stock_changed(s, tenant_id, from_warehouse_id, ids, "transfer_out", key, now)
+    _stock_changed(s, tenant_id, to_warehouse_id, ids, "transfer_in", key, now)
+    try:
+        s.commit()
+    except IntegrityError:
+        s.rollback()          # the same key won a race: answer with that transfer
+        again = _transfer_out(s, tenant_id, key)
+        if again is None:
+            raise
+        return transfer(s, tenant_id, from_warehouse_id=from_warehouse_id, to_warehouse_id=to_warehouse_id,
+                        lines=lines, key=key, now=now, before_commit=before_commit)
+    return _transfer_out(s, tenant_id, key), True
+
+
+def list_transfers(s: Session, tenant_id: str, limit: int = 50) -> list[dict]:
+    keys = s.execute(select(StockMovement.ref_id, func.max(StockMovement.id).label("m")).where(
+        StockMovement.tenant_id == tenant_id, StockMovement.kind == "transfer_out")
+        .group_by(StockMovement.ref_id).order_by(func.max(StockMovement.id).desc()).limit(limit)).all()
+    return [_transfer_out(s, tenant_id, k) for k, _ in keys]
 
 
 # ------------------------------------------------------------- recipes
@@ -396,7 +547,8 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
             raise NotFound("product not found")
         if p.stock_mode == "item":
             raise InvalidInventory("this offer sells a stocked item; it cannot also consume a recipe")
-        p.stock_mode = "recipe"
+        if p.stock_mode != "recipe":
+            set_stock_mode(s, tenant_id, p, "recipe", None, now)
         key = Recipe.product_id == product_id
     else:
         _item(s, tenant_id, output_item_id)
@@ -407,21 +559,44 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
                valid_from=valid_from, yield_micro=yield_micro, created_at=now)
     r.lines = [RecipeLine(tenant_id=tenant_id, item_id=i, qty_micro=q) for i, q in lines]
     s.add(r)
-    s.commit()
+    s.flush()              # the caller commits, together with its audit row
     return r
 
 
-def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int) -> Product:
-    """The offer consumes ONE unit of a finished/resale item per sale unit."""
-    p = s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id))
+def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | None, now: datetime,
+              as_resale: bool = False) -> tuple[Product, dict | None]:
+    """The offer consumes ONE piece of a finished/resale item per sale unit.
+
+    ``item_id`` None removes the link: the offer goes back to its recipe, if it has one, else to
+    "not tracked". ``as_resale`` also turns an ingredient into resale goods (the office made every
+    new item an ingredient before 15.12). Does not commit; returns the product and what changed
+    (None when it was already so)."""
+    from . import catalog
+
+    p = s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id).with_for_update())
     if p is None:
         raise NotFound("product not found")
-    it = _item(s, tenant_id, item_id)
-    if it.kind not in ("finished", "resale"):
-        raise InvalidInventory("only finished or resale items can be sold directly")
-    p.stock_mode, p.stock_item_id = "item", item_id
-    s.commit()
-    return p
+    before = {"mode": p.stock_mode, "item": p.stock_item_id}
+    if item_id is None:
+        if p.stock_mode != "item":
+            return p, None
+        has_recipe = s.scalar(select(Recipe.id).where(Recipe.tenant_id == tenant_id,
+                                                      Recipe.product_id == product_id).limit(1)) is not None
+        set_stock_mode(s, tenant_id, p, "recipe" if has_recipe else "none", None, now)
+    else:
+        it = _item(s, tenant_id, item_id)
+        if it.uom != "pcs":
+            raise InvalidInventory("only items counted in pieces can be sold one to one; use a recipe instead")
+        if it.kind not in ("finished", "resale"):
+            if not (as_resale and it.kind == "ingredient"):
+                raise InvalidInventory("only finished or resale items can be sold directly")
+            it.kind = "resale"
+        if before == {"mode": "item", "item": item_id}:
+            return p, None
+        set_stock_mode(s, tenant_id, p, "item", item_id, now)
+    p.version += 1
+    catalog._emit_product(s, p, now, "updated")        # the tills re-read it (refund choices depend on it)
+    return p, {"product_id": p.id, "before": before, "after": {"mode": p.stock_mode, "item": p.stock_item_id}}
 
 
 def recipe_for(s: Session, tenant_id: str, *, product_id: int | None = None, output_item_id: int | None = None,
@@ -444,18 +619,31 @@ def recipe_cost(s: Session, tenant_id: str, recipe: Recipe, warehouse_id: int) -
 # ----------------------------------------------------------- production
 
 
+def _same_batch(s: Session, b: ProductionBatch, output_item_id: int, warehouse_id: int, batches: int) -> bool:
+    r = s.get(Recipe, b.recipe_id)
+    return (b.output_item_id, b.warehouse_id, b.output_qty_micro) == (output_item_id, warehouse_id,
+                                                                      r.yield_micro * batches)
+
+
 def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: int, batches: int,
-            idempotency_key: str, actor: str, now: datetime) -> ProductionBatch:
+            idempotency_key: str, actor: str, now: datetime,
+            bdate: date | None = None,
+            before_commit: Callable[[ProductionBatch], None] | None = None) -> tuple[ProductionBatch, bool]:
     """Consume ingredients and book the output at exactly their cost, in one
-    transaction. Idempotent per key."""
+    transaction. Idempotent per key: the same key and body answer with the first batch
+    (``created`` False); the same key with another body is refused (409), never booked."""
+    bdate = bdate or now.date()
     existing = s.scalar(select(ProductionBatch).where(ProductionBatch.tenant_id == tenant_id,
                                                       ProductionBatch.idempotency_key == idempotency_key))
     if existing is not None:
-        return existing
+        if not _same_batch(s, existing, output_item_id, warehouse_id, batches):
+            raise Conflict("this Idempotency-Key was used for another production batch")
+        return existing, False
     if batches <= 0:
         raise InvalidInventory("batches must be positive")
     _warehouse(s, tenant_id, warehouse_id)
-    recipe = recipe_for(s, tenant_id, output_item_id=output_item_id, on=now.date())
+    _item(s, tenant_id, output_item_id)
+    recipe = recipe_for(s, tenant_id, output_item_id=output_item_id, on=bdate)
     if recipe is None:
         raise InvalidInventory("no batch recipe for this item")
     batch_id = str(uuid.uuid4())
@@ -464,15 +652,17 @@ def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: in
     cost = 0
     for i, ln in enumerate(recipe.lines, start=1):
         cost += _consume(s, bals[(ln.item_id, warehouse_id)], ln.qty_micro * batches, kind="production_consumption",
-                         ref_type="production", ref_id=batch_id, ref_line=i, bdate=now.date(), now=now,
+                         ref_type="production", ref_id=batch_id, ref_line=i, bdate=bdate, now=now,
                          to_cogs=False)
     out_qty = recipe.yield_micro * batches
     _move(s, bals[(output_item_id, warehouse_id)], kind="production_output", qty=out_qty, value=cost,
-          ref_type="production", ref_id=batch_id, ref_line=0, bdate=now.date(), now=now)
+          ref_type="production", ref_id=batch_id, ref_line=0, bdate=bdate, now=now)
     b = ProductionBatch(id=batch_id, tenant_id=tenant_id, recipe_id=recipe.id, warehouse_id=warehouse_id,
                         output_item_id=output_item_id, output_qty_micro=out_qty, cost_cents=cost,
                         idempotency_key=idempotency_key, created_by=actor, created_at=now)
     s.add(b)
+    if before_commit:
+        before_commit(b)              # e.g. the audit row: same transaction as the movements
     _stock_changed(s, tenant_id, warehouse_id, [k[0] for k in keys], "production", batch_id, now)
     try:
         s.commit()
@@ -482,8 +672,28 @@ def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: in
                                                        ProductionBatch.idempotency_key == idempotency_key))
         if again is None:
             raise
-        return again
-    return b
+        if not _same_batch(s, again, output_item_id, warehouse_id, batches):
+            raise Conflict("this Idempotency-Key was used for another production batch") from None
+        return again, False
+    return b, True
+
+
+def batch_out(s: Session, b: ProductionBatch) -> dict:
+    it, r = s.get(Item, b.output_item_id), s.get(Recipe, b.recipe_id)
+    short = s.scalar(select(func.count()).select_from(StockMovement).where(
+        StockMovement.tenant_id == b.tenant_id, StockMovement.ref_type == "production",
+        StockMovement.ref_id == b.id, StockMovement.negative_stock.is_(True))) or 0
+    return {"id": b.id, "output_item_id": b.output_item_id, "name": it.name, "uom": it.uom,
+            "warehouse_id": b.warehouse_id, "batches": b.output_qty_micro // r.yield_micro,
+            "recipe_version": r.version, "output_qty_micro": b.output_qty_micro, "cost_cents": b.cost_cents,
+            "unit_cost_cents": muldiv(b.cost_cents, QTY_SCALE, b.output_qty_micro),
+            "short_ingredients": short, "created_by": b.created_by, "created_at": b.created_at.isoformat()}
+
+
+def list_production(s: Session, tenant_id: str, limit: int = 50) -> list[dict]:
+    rows = s.scalars(select(ProductionBatch).where(ProductionBatch.tenant_id == tenant_id)
+                     .order_by(ProductionBatch.created_at.desc(), ProductionBatch.id).limit(limit))
+    return [batch_out(s, b) for b in rows]
 
 
 # ------------------------------------------------- sale consumption (consumer)
@@ -493,24 +703,42 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
                      lines: list[tuple[str, int]], now: datetime) -> int:
     """Called by the ``stock.consume`` consumer inside its transaction.
     ``lines`` = [(sku, quantity)]. Returns the COGS posted (cents)."""
+    from .models import Sale
+
     reg = s.scalar(select(Register).where(Register.id == register_id, Register.tenant_id == tenant_id))
-    wh = s.scalar(select(Warehouse).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == reg.location_id,
-                                          Warehouse.is_default.is_(True))) if reg else None
-    plan: list[tuple[int, int, int]] = []  # (line_no, item_id, qty_micro)
-    for line_no, (sku, qty) in enumerate(lines, start=1):
-        p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == sku))
-        if p is None or p.stock_mode == "none":
-            continue
-        if wh is None:
-            raise InvalidInventory(f"no default warehouse for the location of register {register_id}")
-        if p.stock_mode == "item":
-            plan.append((line_no * 100, p.stock_item_id, qty * QTY_SCALE))
-        else:
-            r = recipe_for(s, tenant_id, product_id=p.id, on=business_date)
-            if r is None:
-                raise InvalidInventory(f"no recipe valid on {business_date} for {sku}")
-            for j, rl in enumerate(r.lines, start=1):
-                plan.append((line_no * 100 + j, rl.item_id, rl.qty_micro * qty))
+    sale = s.scalar(select(Sale).where(Sale.id == sale_id, Sale.tenant_id == tenant_id))
+    if sale is not None and sale.stock_warehouse_id is not None:
+        # #69: the sale fixed its source when it was made; a later „Müük võtab siit“ change
+        # (or a retry after one) does not decide again. It must still be this company's
+        # warehouse at the register's place, otherwise stop instead of moving the wrong stock.
+        wh = s.scalar(select(Warehouse).where(Warehouse.id == sale.stock_warehouse_id,
+                                              Warehouse.tenant_id == tenant_id))
+        if wh is None or reg is None or wh.location_id != reg.location_id:
+            raise InvalidInventory(f"sale {sale_id}: its warehouse {sale.stock_warehouse_id} "
+                                   f"is not at the place of register {register_id}")
+    else:  # sales made before 0033, or when the place had no sales warehouse yet
+        wh = s.scalar(select(Warehouse).where(Warehouse.tenant_id == tenant_id,
+                                              Warehouse.location_id == reg.location_id,
+                                              Warehouse.is_default.is_(True))) if reg else None
+    if sale is not None and sale.consumption_planned:
+        # #69 part 2 (V03): the sale fixed item, quantity, recipe version and warehouse in its own
+        # transaction. Apply exactly that; a later recipe, stock-mode or variant change does not count.
+        rows = s.scalars(select(SaleConsumptionPlan).where(SaleConsumptionPlan.tenant_id == tenant_id,
+                                                           SaleConsumptionPlan.sale_id == sale_id)
+                         .order_by(SaleConsumptionPlan.ref_line, SaleConsumptionPlan.item_id)).all()
+        if not rows:
+            return 0
+        whs = {r.warehouse_id for r in rows}
+        wh = s.scalar(select(Warehouse).where(Warehouse.id == rows[0].warehouse_id, Warehouse.tenant_id == tenant_id))
+        if (len(whs) != 1 or wh is None or wh.id != sale.stock_warehouse_id or reg is None
+                or wh.location_id != reg.location_id):
+            # the plan must agree with the sale's own warehouse and the register's place
+            raise InvalidInventory(f"sale {sale_id}: its consumption plan does not match its warehouse "
+                                   f"{sale.stock_warehouse_id} at the place of register {register_id}")
+        plan = [(r.ref_line, r.item_id, r.qty_micro) for r in rows]
+    else:
+        plan = [(ref, item, q) for ref, item, q, _r in _resolve_consumption(
+            s, tenant_id, lines=lines, business_date=business_date, wh=wh, register_id=register_id)]
     if not plan:
         return 0
     bals = _lock_balances(s, tenant_id, [(item_id, wh.id) for _, item_id, _ in plan])
@@ -519,6 +747,99 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
         total += _consume(s, bals[(item_id, wh.id)], q, kind="sale_consumption", ref_type="sale", ref_id=sale_id,
                           ref_line=ref_line, bdate=business_date, now=now, to_cogs=True)
     _stock_changed(s, tenant_id, wh.id, [i for _, i, _ in plan], "sale", sale_id, now)
+    return total
+
+
+def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, int]], business_date: date,
+                         wh, register_id: int) -> list[tuple[int, int, int, "Recipe | None"]]:
+    """What the sale lines take from stock: [(ref_line, item_id, qty_micro, recipe or None)].
+    ref_line = line_no * 100 (+ recipe line j). Raises InvalidInventory when it cannot be decided."""
+    plan: list[tuple[int, int, int, Recipe | None]] = []
+    for line_no, (sku, qty) in enumerate(lines, start=1):
+        p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == sku))
+        if p is not None:
+            p = stock_source(s, tenant_id, p)      # a variant without its own recipe follows its base
+        if p is None or p.stock_mode == "none":
+            continue
+        if wh is None:
+            raise InvalidInventory(f"no default warehouse for the location of register {register_id}")
+        if p.stock_mode == "item":
+            plan.append((line_no * 100, p.stock_item_id, qty * QTY_SCALE, None))
+        else:
+            r = recipe_for(s, tenant_id, product_id=p.id, on=business_date)
+            if r is None:
+                raise InvalidInventory(f"no recipe valid on {business_date} for {sku}")
+            for j, rl in enumerate(r.lines, start=1):
+                plan.append((line_no * 100 + j, rl.item_id, rl.qty_micro * qty, r))
+    return plan
+
+
+def resolve_consumption_plan(s: Session, tenant_id: str, *, warehouse_id: int | None, business_date: date,
+                             register_id: int, lines: list[tuple[str, int]]) -> list[tuple] | None:
+    """#69 part 2 (V03), step 1 - READS ONLY, called by the sale BEFORE it takes the drawer and
+    receipt-counter locks (#60 11.12: nothing is read inside that window).
+
+    Resolves what the sale will take from stock with the setup valid now (stock mode, variant
+    source, recipe version) from the sale's warehouse: [(ref_line, item_id, qty_micro, recipe_id,
+    recipe_version)]. None when it cannot be decided now (no recipe valid yet, no sales warehouse):
+    the sale is NOT blocked, it stays unplanned and the consumer resolves as before."""
+    try:
+        plan = _resolve_consumption(s, tenant_id, lines=lines, business_date=business_date,
+                                    wh=warehouse_id, register_id=register_id)
+    except InvalidInventory:
+        return None
+    return [(ref, item, q, r.id if r else None, r.version if r else None) for ref, item, q, r in plan]
+
+
+def store_consumption_plan(s: Session, tenant_id: str, sale, plan: list[tuple] | None, now: datetime) -> bool:
+    """Step 2 - WRITES ONLY, inside the sale transaction before the sale is flushed: the plan rows
+    (append-only) and ``sale.consumption_planned``. The stock consumer later applies exactly these."""
+    if plan is None:
+        return False
+    # ref_line is unique per row (line_no*100 + recipe line), so every row is one future movement.
+    s.add_all(SaleConsumptionPlan(tenant_id=tenant_id, sale_id=sale.id, ref_line=ref, item_id=item,
+                                  warehouse_id=sale.stock_warehouse_id, qty_micro=q, recipe_id=rid,
+                                  recipe_version=rver, created_at=now)
+              for ref, item, q, rid, rver in plan if q > 0)
+    sale.consumption_planned = True
+    return True
+
+def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datetime) -> int:
+    """#48: refund lines with disposition "restock" (sealed resale goods only,
+    enforced when the refund is made) go back into the warehouse they left,
+    at the cost they left with, and that cost leaves COGS again.
+
+    Called by the ``stock.consume`` consumer for ``pos.refund.completed``.
+    Events are applied in commit order, so the sale's consumption is already
+    there. Idempotent: the unique movement reference (refund, line, item).
+    A sale that never took the item from stock (it was not stock-tracked
+    then) has nothing to put back: skipped, and reconciliation R9 shows it.
+    Returns the value restocked (cents)."""
+    from .models import Refund, RefundLine, SaleLine
+
+    refund = s.scalar(select(Refund).where(Refund.id == refund_id, Refund.tenant_id == tenant_id))
+    if refund is None:
+        return 0
+    rows = s.execute(select(RefundLine, SaleLine).join(SaleLine, SaleLine.id == RefundLine.sale_line_id)
+                     .where(RefundLine.refund_id == refund_id, RefundLine.tenant_id == tenant_id,
+                            RefundLine.disposition == "restock").order_by(RefundLine.line_no)).all()
+    total, touched = 0, {}
+    for rl, sl in rows:
+        out = s.scalar(select(StockMovement).where(
+            StockMovement.tenant_id == tenant_id, StockMovement.kind == "sale_consumption",
+            StockMovement.ref_type == "sale", StockMovement.ref_id == sl.sale_id,
+            StockMovement.ref_line == sl.line_no * 100))
+        if out is None or out.qty_micro >= 0:
+            continue
+        qty = rl.quantity * QTY_SCALE
+        cost = muldiv(out.cogs_cents, qty, -out.qty_micro)          # the unit cost it left with
+        bal = _lock_balances(s, tenant_id, [(out.item_id, out.warehouse_id)])[(out.item_id, out.warehouse_id)]
+        _move(s, bal, kind="refund_restock", qty=qty, value=cost, cogs=-cost, ref_type="refund", ref_id=refund_id,
+              ref_line=rl.line_no, bdate=refund.business_date, now=now)
+        touched.setdefault(out.warehouse_id, []).append(out.item_id)
+        total += cost
+    for wh_id, items in touched.items():
+        _stock_changed(s, tenant_id, wh_id, items, "refund", refund_id, now)
     return total
 
 
@@ -551,19 +872,27 @@ def cogs(s: Session, tenant_id: str, business_date: date | None = None) -> int:
 
 
 def reconcile(s: Session, tenant_id: str) -> dict:
-    """Every balance must equal the sum of its movements; flags negative stock."""
+    """Every balance must equal the sum of its movements; flags negative stock.
+
+    Both sides are compared (AION 17.12): balances are never deleted, so movements without a
+    balance row are a fault even when they sum to zero ("balance": None); a balance without
+    movements is a fault unless it is an untouched zero row (locked, then nothing moved)."""
     sums = {(i, w): (q, v) for i, w, q, v in s.execute(
         select(StockMovement.item_id, StockMovement.warehouse_id, func.sum(StockMovement.qty_micro),
                func.sum(StockMovement.value_cents))
         .where(StockMovement.tenant_id == tenant_id).group_by(StockMovement.item_id, StockMovement.warehouse_id))}
-    mismatches, negative = [], []
+    mismatches, negative, seen = [], [], set()
     for b in s.scalars(select(StockBalance).where(StockBalance.tenant_id == tenant_id)):
+        seen.add((b.item_id, b.warehouse_id))
         q, v = sums.get((b.item_id, b.warehouse_id), (0, 0))
         if (int(q), int(v)) != (b.qty_micro, b.value_cents):
             mismatches.append({"item_id": b.item_id, "warehouse_id": b.warehouse_id,
                                "balance": [b.qty_micro, b.value_cents], "movements": [int(q), int(v)]})
         if b.qty_micro < 0:
             negative.append({"item_id": b.item_id, "warehouse_id": b.warehouse_id, "qty_micro": b.qty_micro})
+    for (i, w), (q, v) in sorted(sums.items()):
+        if (i, w) not in seen:
+            mismatches.append({"item_id": i, "warehouse_id": w, "balance": None, "movements": [int(q), int(v)]})
     value = s.scalar(select(func.coalesce(func.sum(StockBalance.value_cents), 0))
                      .where(StockBalance.tenant_id == tenant_id)) or 0
     return {"ok": not mismatches, "mismatches": mismatches, "negative_stock": negative,
@@ -586,11 +915,22 @@ def list_documents(s: Session, tenant_id: str, status: str | None = None) -> lis
     return list(s.scalars(q.order_by(SupplierDocument.status, SupplierDocument.created_at.desc()).limit(200)))
 
 
+def offer_gross_price(s: Session, tenant_id: str, product: Product, on: date) -> int:
+    """Base price valid at the end of ``on`` (catalog.resolve, P1-1a); 0 if none is approved yet."""
+    from datetime import datetime, time, timezone
+
+    from . import catalog
+
+    at = datetime.combine(on, time(23, 59, 59), tzinfo=timezone.utc)
+    return catalog.resolve(s, tenant_id, product, None, at)[0] or 0
+
+
 def offer_net_price(s: Session, tenant_id: str, product: Product, on: date) -> int:
     from .money import vat_from_gross
     from .services import tax_rate_for
 
-    return product.price_cents - vat_from_gross(product.price_cents, tax_rate_for(s, product.tax_category, on))
+    gross = offer_gross_price(s, tenant_id, product, on)
+    return gross - vat_from_gross(gross, tax_rate_for(s, product.tax_category, on))
 
 
 def preview_recipe(s: Session, tenant_id: str, *, product_id: int | None, lines: list[tuple[int, int]],
@@ -618,7 +958,7 @@ def preview_recipe(s: Session, tenant_id: str, *, product_id: int | None, lines:
         if p is None:
             raise NotFound("product not found")
         net = offer_net_price(s, tenant_id, p, on)
-        res.update({"price_gross_cents": p.price_cents, "price_net_cents": net,
+        res.update({"price_gross_cents": offer_gross_price(s, tenant_id, p, on), "price_net_cents": net,
                     "food_cost_bp": muldiv(per_unit, 10000, net) if net else None,
                     "margin_cents": net - per_unit})
     return res

@@ -1,0 +1,22 @@
+- banner:
+  - text: ◈ AXAR ONE KONTOR
+  - navigation "Kontori alad":
+    - button "Kontor"
+    - button "Ladu"
+  - text: kontor · Demo kohvik
+  - button "Logi välja"
+- main:
+  - tablist:
+    - tab "Kooskõla"
+    - tab "Vahetused"
+    - tab "Tooted ja hinnad"
+    - tab "Töötajad"
+    - tab "Seadmed" [selected]
+    - tab "Köögid"
+    - tab "Kassa seaded"
+    - tab "Võrguühenduseta kirjed"
+  - text: Kassaseadmed
+  - paragraph: Kassa töötab ainult seotud seadmes ja seade määrab kassa. Uus seade seotakse ühekordse koodiga; kadunud või välja vahetatud seade tühistatakse ja selle avatud sessioonid lõpevad kohe.
+  - group: Seo uus seade
+  - status: Ühtegi seadet pole veel seotud.
+- text: Kontori sisselogimine õnnestus

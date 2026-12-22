@@ -13,8 +13,12 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from axar_pos import auth
+
+from axar_pos import auth, reconcile
 from conftest import ROOT, Server
+
+# The former Windows hang (26.11.2026) was the bootstrap CLI waiting on an
+# invisible console prompt for the optional owner PIN; it now gets empty stdin.
 from test_cashier_ui import add, open_drawer, pay, wait_quote
 
 KEY = base64.urlsafe_b64encode(b"e" * 32).decode()   # test-only server key
@@ -28,7 +32,8 @@ def _bootstrap(env):
                    cwd=ROOT, env=env, check=True)
     out = subprocess.run([sys.executable, "-m", "axar_pos.cli", "bootstrap", "--tenant", "demo",
                           "--owner-name", "Omanik", "--login", "owner"], cwd=ROOT, check=True,
-                         env={**env, "AXAR_POS_BOOTSTRAP_PASSWORD": OWNER_PW}, capture_output=True, text=True)
+                         env={**env, "AXAR_POS_BOOTSTRAP_PASSWORD": OWNER_PW}, capture_output=True, text=True,
+                         input="")  # never a console: the optional PIN prompt is skipped, not waited for
     env["_TOTP"] = next(l.split(": ")[1] for l in out.stdout.splitlines() if l.startswith("TOTP secret"))
 
 
@@ -50,6 +55,11 @@ def auth_server(tmp_path):
                        json={"display_name": name, "pin": pin, "roles": [{"role": role}]})
         assert r.status_code == 201, r.text
         staff[name] = r.json()["id"]
+        # #81 explicit grants: the office decides which tills each person may use.
+        regs = [x["id"] for x in httpx.get(f"{srv.base}/api/v1/admin/registers", headers=h).json()]
+        g = httpx.put(f"{srv.base}/api/v1/admin/staff/{staff[name]}/registers", headers=h,
+                      json={"register_ids": regs})
+        assert g.status_code == 200, g.text
 
     def code():
         # Owner back office would show this; here via API. Location/register of the demo seed.
@@ -65,9 +75,12 @@ def auth_server(tmp_path):
 
 
 def login(page, name, pin):
-    page.locator(".staff-btn", has_text=name).click()
-    page.fill("#pin-input", pin)
-    page.click("#pin-submit")
+    """#81: the cashier types ONLY the PIN on the keypad and confirms. The
+    name is not chosen (``name`` documents who the PIN belongs to)."""
+    expect(page.locator(".staff-btn")).to_have_count(0)        # no name grid
+    for k in pin:
+        page.click(f'.pin-key[aria-label="{k}"]')
+    page.click('.pin-key[aria-label="Logi sisse"]')
 
 
 @pytest.fixture
@@ -92,11 +105,59 @@ def test_enrol_pin_login_sell_and_wrong_pin(till, auth_server):
     login(till, "Kati", "4829")
     expect(till.locator("#auth-screen")).to_be_hidden()
     expect(till.locator("#cashier-name")).to_have_text("Kati")
-    expect(till.locator("#register-select")).to_be_disabled()      # bound to this device's register
+    expect(till.locator("#register-select")).to_have_count(0)      # bound to this device's register; no picker
     open_drawer(till)
     add(till, "Kohv")
     pay(till, "5,00")
     expect(till.locator("#change-due")).to_have_text("Tagasi 2,50 €")
+
+
+
+def test_provisioned_register_is_read_only_and_not_from_localstorage(till, auth_server):
+    """#81: an authenticated till must display its assigned register, no picker."""
+    login(till, "Kati", "4829")
+    expect(till.locator("#register-select")).to_have_count(0)
+    fixed = till.locator("#register-fixed-label")
+    expect(fixed).to_be_visible()
+    expect(fixed).to_contain_text("Kassa")
+    initial_label = fixed.text_content()
+    till.evaluate("localStorage.setItem('axar.one.register', '999999')")
+    till.reload()
+    expect(till.locator("#register-select")).to_have_count(0)
+    expect(fixed).to_have_text(initial_label)
+    open_drawer(till)
+    add(till, "Kohv")
+    pay(till, "5,00")
+    expect(till.locator("#change-due")).to_have_text("Tagasi 2,50 €")
+
+
+def test_device_without_register_never_guesses_a_register(browser, auth_server):
+    """A real device with register=None cannot silently use the first till."""
+    cmd = subprocess.run([sys.executable, "-m", "axar_pos.cli", "enroll-code",
+                          "--tenant", "demo", "--location", "POOD1",
+                          "--name", "Unbound-Device"], cwd=ROOT, env=auth_server.env,
+                         check=True, capture_output=True, text=True)
+    code = cmd.stdout.strip().rsplit(" ", 1)[1]
+    ctx = browser.new_context(viewport={"width": 1024, "height": 768})
+    page = ctx.new_page()
+    try:
+        page.goto(f"{auth_server.base}/one/")
+        page.fill("#enroll-code", code)
+        page.click("#enroll-submit")
+        expect(page.locator("#auth-title")).to_have_text("Sisselogimine")
+        # #81 fail-closed: told before any PIN, and no PIN entry at all.
+        expect(page.locator("#device-not-ready")).to_contain_text("Kassa ei ole sellele seadmele õigesti määratud")
+        expect(page.locator("#pin-input")).to_have_count(0)
+        # Even a direct API call with a valid PIN gets no session on this device.
+        token = page.evaluate("localStorage.getItem('axar.one.device.v1')")
+        r = httpx.post(f"{auth_server.base}/api/v1/auth/pin-login", json={"pin": "4829"},
+                       headers={"X-Device-Token": token})
+        assert r.status_code == 401
+        expect(page.locator("#register-select")).to_have_count(0)
+        expect(page.locator("#product-grid .product")).to_have_count(0)
+    finally:
+        ctx.close()
+
 
 
 def test_refund_needs_another_managers_pin_in_the_ui(till, auth_server):
@@ -110,7 +171,10 @@ def test_refund_needs_another_managers_pin_in_the_ui(till, auth_server):
     till.locator('#modal-content button[aria-label^="Tagasta veel"]').first.click()
     till.fill("#refund-reason", "klient tagastas")
     expect(till.locator("#confirm-refund")).to_be_disabled()        # no manager approval yet
-    till.select_option("#approver-select", label="Mart")
+    expect(till.locator("#approver-select")).to_have_count(0)        # #81: no manager name list
+    till.fill("#approver-pin", "4829")                                 # her own PIN is not an approval
+    till.click("#confirm-refund")
+    expect(till.locator("#modal-content")).to_contain_text("juhi kinnitus ebaõnnestus")
     till.fill("#approver-pin", "1111")
     till.click("#confirm-refund")
     expect(till.locator("#modal-content")).to_contain_text("juhi kinnitus ebaõnnestus")
@@ -142,7 +206,6 @@ def test_phone_mini_cart_keeps_total_and_pay_in_view(browser, auth_server):
     page.goto(f"{auth_server.base}/one/")
     page.fill("#enroll-code", auth_server.enroll_code())
     page.click("#enroll-submit")
-    page.locator(".staff-btn", has_text="Kati").click()
     for k in "4829":
         page.click(f'.pin-key[aria-label="{k}"]')
     page.click('.pin-key[aria-label="Logi sisse"]')
@@ -175,4 +238,250 @@ def test_kitchen_view_respects_permissions(till, auth_server):
     expect(ticket).to_contain_text("Valmis märgib köök")
     expect(ticket.locator("button.ticket-ready")).to_be_hidden()
     till.click('[data-mode="manager"]')
-    expect(till.locator("#report")).to_contain_text("ainult juht")
+    # A cashier never asks for the tenant report; they see their own shift instead (no red refusal).
+    expect(till.locator("#report")).to_contain_text("Vahetus")
+    expect(till.locator("#report")).not_to_contain_text("Müük")
+
+
+def test_office_needs_a_back_office_login_and_keeps_the_till_session(till, auth_server):
+    """#76: the till and the office are two applications with two logins. The
+    till has no office entry at all; the office at /office/ needs password +
+    TOTP even for a manager already signed in at the till; a failed office
+    login never touches the till session, and the office never sees the till."""
+    login(till, "Mart", "7351")                                        # a manager at the till
+    expect(till.locator('[data-mode="office"]')).to_have_count(0)      # no office inside the till
+    expect(till.locator('[data-mode="inventory"]')).to_have_count(0)
+    office = till.context.new_page()
+    office.goto(f"{auth_server.base}/office/")
+    expect(office.locator("#login-user")).to_be_visible()               # only the login, no office data
+    expect(office.locator("#office-tab-recon")).to_have_count(0)
+    office.fill("#login-tenant", "demo")
+    office.fill("#login-user", "owner")
+    office.fill("#login-password", OWNER_PW)
+    office.fill("#login-totp", "000000")
+    office.click("#login-submit")
+    expect(office.locator("#office-login-form .dialog-error")).not_to_be_empty()
+    step = int(time.time()) // 30 + 1                                   # newer than the fixture's login step
+    office.fill("#login-user", "owner")
+    office.fill("#login-password", OWNER_PW)
+    office.fill("#login-totp", auth.totp_at(auth_server.env["_TOTP"], step))
+    office.click("#login-submit")
+    office.click("#recon-run")
+    expect(office.locator("#recon-list .recon-row")).to_have_count(len(reconcile.RULES))
+    expect(office.locator("#recon-list .recon-row.fail")).to_have_count(0)
+    office.click("#office-tab-settings")
+    expect(office.locator("#offline-limit")).to_have_value("72")
+    expect(office.locator("#product-grid")).to_have_count(0)            # no till inside the office
+    # The till session is untouched by everything above.
+    expect(till.locator("#auth-screen")).to_be_hidden()
+    expect(till.locator("#cashier-name")).to_have_text("Mart")
+    # Logging out of the office does not log out the till, and back.
+    office.click("#office-logout")
+    expect(office.locator("#login-user")).to_be_visible()
+    expect(till.locator("#cashier-name")).to_have_text("Mart")
+
+
+# ------------------------------------------------- #81 measured tap journey
+
+
+@pytest.mark.parametrize("width,height", [(1366, 768), (1024, 768)])
+def test_pin_only_tap_journey_is_measured(browser, auth_server, width, height):
+    """Owner P0 #81: PIN only, one input, the device's own register.
+
+    Counts every tap from the locked screen to a finished cash sale, the
+    errors on the way and the login latency, and writes them to
+    ``AXAR_TAP_REPORT`` (CI artifact) so the numbers are evidence, not claims."""
+    ctx = browser.new_context(viewport={"width": width, "height": height})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(f"{auth_server.base}/one/")
+    page.fill("#enroll-code", auth_server.enroll_code())
+    page.click("#enroll-submit")
+    expect(page.locator("#auth-title")).to_have_text("Sisselogimine")
+    expect(page.locator("#device-where")).to_contain_text("Kassa 1")   # informative, not a choice
+    expect(page.locator(".staff-btn")).to_have_count(0)
+    expect(page.locator("#auth-content select")).to_have_count(0)
+
+    taps = 0
+
+    def tap(sel):
+        nonlocal taps
+        page.click(sel)
+        taps += 1
+
+    # A wrong PIN first: generic answer, nothing opens.
+    for k in "1111":
+        tap(f'.pin-key[aria-label="{k}"]')
+    tap('.pin-key[aria-label="Logi sisse"]')
+    expect(page.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
+    wrong_taps, taps = taps, 0
+
+    for k in "4829":
+        tap(f'.pin-key[aria-label="{k}"]')
+    t0 = time.perf_counter()
+    tap('.pin-key[aria-label="Logi sisse"]')
+    expect(page.locator("#auth-screen")).to_be_hidden()
+    expect(page.locator("#cashier-name")).to_have_text("Kati")
+    login_ms = round((time.perf_counter() - t0) * 1000)
+    login_taps = taps
+    expect(page.locator("#register-fixed-label")).to_contain_text("Kassa 1")
+    expect(page.locator("#register-select")).to_have_count(0)
+    assert login_taps == len("4829") + 1        # the PIN and one confirm, nothing else
+
+    open_drawer(page)
+    taps = 0
+    tap('#product-grid button[aria-label^="Lisa ostukorvi: Kohv,"]')
+    wait_quote(page)
+    tap("#pay-button")
+    page.fill("#tender-input", "2,50")
+    tap("#confirm-payment")
+    expect(page.locator("#change-due")).to_have_text("Tagasi 0,00 €")
+    sale_taps = taps
+    assert errors == [], errors
+    report = os.environ.get("AXAR_TAP_REPORT")
+    if report:
+        import json
+
+        with open(report, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"viewport": f"{width}x{height}", "wrong_pin_taps": wrong_taps,
+                                 "login_taps": login_taps, "login_ms": login_ms,
+                                 "sale_taps_excl_amount": sale_taps, "page_errors": len(errors)}) + "\n")
+    ctx.close()
+
+
+def _office_login(page, auth_server):
+    page.goto(f"{auth_server.base}/office/")
+    page.fill("#login-tenant", "demo")
+    page.fill("#login-user", "owner")
+    page.fill("#login-password", OWNER_PW)
+    step = int(time.time()) // 30 + 1                                   # newer than the fixture's login step
+    page.fill("#login-totp", auth.totp_at(auth_server.env["_TOTP"], step))
+    page.click("#login-submit")
+    page.click("#office-tab-staff")
+    expect(page.locator("#staff-list")).to_be_visible()
+
+
+def test_office_generates_a_pin_and_limits_tills_and_the_till_obeys(till, auth_server):
+    """#81 office side: the manager adds a person and the SERVER generates the
+    PIN (shown once); the manager takes a till away from a cashier and the
+    cashier's open till session ends at the next action; that PIN no longer
+    opens this till."""
+    login(till, "Kati", "4829")
+    expect(till.locator("#cashier-name")).to_have_text("Kati")
+    office = till.context.new_page()
+    _office_login(office, auth_server)
+    kati = office.locator("#staff-list li", has_text="Kati")
+    expect(kati.locator(".staff-info")).to_contain_text("PIN korras")
+    expect(kati.locator(".staff-info")).to_contain_text("Kassad: Kassa 1, Kassa 2")  # explicit, never "all"
+    expect(office.locator("#staff-legacy-warning")).to_have_count(0)
+
+    # New person: no PIN typed by the manager; the server picks a unique one.
+    office.click("#staff-create summary")
+    office.fill("#staff-new-name", "Liis")
+    office.select_option("#staff-new-role", "cashier")
+    office.click("#staff-new-save")
+    pin = office.locator("#staff-pin-value").inner_text()
+    if os.environ.get("AXAR_SHOT_DIR"):
+        office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-pin-once.png"), full_page=True)
+    assert pin.isdigit() and len(pin) == 6
+    office.click("#staff-pin-hide")
+    expect(office.locator("#staff-pin-value")).to_have_count(0)
+    # The new person got explicit grants for the chosen location's tills.
+    expect(office.locator("#staff-list li", has_text="Liis").locator(".staff-info")).to_contain_text("Kassa 1")
+
+    # Kati may no longer work on Kassa 1.
+    kati.locator(".staff-edit-grants").click()
+    office.uncheck('#staff-grants input[data-register="KASSA1"]')
+    office.click("#staff-grants-save")
+    expect(office.locator("#staff-list li", has_text="Kati").locator(".staff-info")).to_contain_text("Kassa 2")
+    if os.environ.get("AXAR_SHOT_DIR"):                                 # evidence for the PR
+        office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-staff-grants.png"), full_page=True)
+
+    till.click('[data-mode="manager"]')                                 # any next action
+    expect(till.locator("#auth-title")).to_have_text("Sisselogimine")
+    login(till, "Kati", "4829")
+    expect(till.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
+    login(till, "Liis", pin)                                            # the generated PIN works here
+    expect(till.locator("#cashier-name")).to_have_text("Liis")
+    office.close()
+
+
+def test_office_enrols_and_revokes_a_device_and_deactivates_a_person(till, auth_server, browser):
+    """Button audit G4/G7: devices and leaving staff are managed from OFFICE and
+    stay visible there (also after a reload); the tills obey at once."""
+    login(till, "Kati", "4829")
+    expect(till.locator("#cashier-name")).to_have_text("Kati")
+    office = till.context.new_page()
+    _office_login(office, auth_server)
+    office.click("#office-tab-devices")
+    first = office.locator("#device-list li", has_text="Kassa 1")       # the fixture's till
+    expect(first).to_have_count(1)
+    expect(first.locator(".device-info")).not_to_contain_text("viimati kasutatud —")  # Kati's login counts
+
+    # New device for Kassa 2: a one-time code, shown once.
+    office.click("#device-create summary")
+    if os.environ.get("AXAR_SHOT_DIR"):
+        office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-devices.png"), full_page=True)
+    office.fill("#device-new-name", "Tahvel 2")
+    opt = office.locator("#device-new-register option", has_text="Kassa 2")
+    expect(opt).to_have_count(1)
+    office.select_option("#device-new-register", value=opt.get_attribute("value"))
+    office.click("#device-new-save")
+    code = office.locator("#device-code-value").inner_text()
+    ctx2 = browser.new_context(viewport={"width": 1024, "height": 768})
+    tablet = ctx2.new_page()
+    tablet.goto(f"{auth_server.base}/one/")
+    tablet.fill("#enroll-code", code)
+    tablet.click("#enroll-submit")
+    expect(tablet.locator("#auth-title")).to_have_text("Sisselogimine")
+
+    office.click("#office-tab-staff")                                    # away and back: read from the server
+    office.click("#office-tab-devices")
+    row = office.locator("#device-list li", has_text="Tahvel 2")
+    expect(row).to_contain_text("Kassa 2")
+    expect(row.locator(".device-info")).not_to_contain_text("Tühistatud")
+
+    # Revoke it: two steps; afterwards it is listed as revoked and cannot log in.
+    row.locator(".device-revoke").click()
+    office.locator("#device-list li", has_text="Tahvel 2").locator(".device-revoke-confirm").click()
+    expect(office.locator("#device-list li", has_text="Tahvel 2").locator(".device-info")).to_contain_text("Tühistatud")
+    login(tablet, "Mart", "7351")
+    expect(tablet.locator("#auth-content .dialog-error")).to_be_visible()
+    ctx2.close()
+
+    # Kati leaves: two steps; her open till session ends and her PIN no longer works.
+    office.click("#office-tab-staff")
+    kati = office.locator("#staff-list li", has_text="Kati")
+    kati.locator(".staff-deactivate").click()
+    office.locator("#staff-list li", has_text="Kati").locator(".staff-deactivate-confirm").click()
+    expect(office.locator("#staff-list li", has_text="Kati").locator(".staff-info")).to_contain_text("Deaktiveeritud")
+    till.click('[data-mode="manager"]')
+    expect(till.locator("#auth-title")).to_have_text("Sisselogimine")
+    login(till, "Kati", "4829")
+    expect(till.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
+    office.close()
+
+
+def test_office_activity_log_shows_who_did_what_and_the_problems(till, auth_server):
+    """Button audit G5: logins, wrong PINs and office changes are readable in
+    OFFICE afterwards, with names, and can be narrowed to the problems."""
+    login(till, "Kati", "0000")                                          # wrong PIN
+    expect(till.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
+    login(till, "Kati", "4829")
+    expect(till.locator("#cashier-name")).to_have_text("Kati")
+    office = till.context.new_page()
+    _office_login(office, auth_server)
+    office.click("#office-tab-log")
+    ok = office.locator('#log-list li[data-event="login.pin"]', has_text="korras").first
+    expect(ok).to_contain_text("Kassa PIN-sisselogimine")
+    expect(ok.locator(".log-info")).to_contain_text("kes: Kati · seade: Kassa 1")
+    expect(office.locator('#log-list li[data-event="login.password"]').first).to_contain_text("Omanik")
+    office.check("#log-problems")
+    expect(office.locator("#log-list li.ok")).to_have_count(0)
+    bad = office.locator('#log-list li[data-event="login.pin"]').first
+    expect(bad).to_contain_text("ebaõnnestus")
+    expect(bad.locator(".log-info")).to_have_text("seade: Kassa 1 · PIN ei sobinud")   # plain words, no "mode=..."
+    if os.environ.get("AXAR_SHOT_DIR"):
+        office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-log.png"), full_page=True)
+    office.close()
