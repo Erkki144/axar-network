@@ -162,7 +162,36 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
             : 'Raamatupidamise eksport on veel ettevalmistamisel.';
         li.append(el('p', 'muted', summary), el('p', 'muted', 'CSV allalaadimine ei kinnita vastuvõttu.'));
       }
-      const rows = c.status === 'fail' ? c.problems : c.status === 'warning' ? c.pending : [];
+      if (c.check === 'R10.stock_ledger') {
+        const purchase = [...c.problems, ...c.pending].filter((x) => x.purchase_invoice);
+        if (purchase.length) {
+          const details = el('ul', 'recon-purchase-cost');
+          const reasons = {
+            source_document: 'Algne saateleht ei ole tõendatud.',
+            duplicate_link: 'Saatelehega on seotud mitu ostudokumenti.',
+            freight: 'Transpordikulu jaotus ei ole tõendatud.',
+            quantity: 'Arve ja saatelehe kogused ei klapi.',
+            receipt: 'Saatelehe algsed laokanded ei klapi.',
+            warehouse: 'Lao seos ei ole tõendatud.',
+            posting_sequence: 'Hinnavahe kannete järjekord ei klapi.',
+            movement: 'Hinnavahe laokanded on vastuolus.',
+            variance: 'Avatud hinnavahe on vastuolus.',
+            cogs_shares: 'Müüdud kauba kulu seosed ei klapi.',
+            sum: 'Hinnavahe kogusumma ei klapi.',
+            offsetting_rows: 'Vastassuunalised hinnavahed ei klapi.',
+            orphan_purchase_adjustment: 'Hinnavahe kandel puudub kehtiv ostuarve.',
+          };
+          for (const x of purchase) {
+            const description = x.reason === 'unresolved_purchase_variance'
+              ? `${x.open_count} lahendamata hinnavahe(t) · netosumma ${formatEuro(x.open_cents)}`
+              : (reasons[x.reason] || 'Hinnavahe vajab kontrolli.');
+            details.append(el('li', null, `Ostuarve ${x.doc_no || x.purchase_invoice}: ${description}`));
+          }
+          li.append(details);
+        }
+      }
+      const rows = (c.status === 'fail' ? c.problems : c.status === 'warning' ? c.pending : [])
+        .filter((x) => c.check !== 'R10.stock_ledger' || !x.purchase_invoice);
       if (rows.length) {
         const n = c.status === 'fail' ? c.problem_count : c.pending_count;
         const det = el('details'); det.append(el('summary', null, `${n} ${c.status === 'fail' ? 'viga' : 'ootel'}`));

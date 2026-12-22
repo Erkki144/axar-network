@@ -1146,7 +1146,12 @@ class SupplierDocument(Base):
 
     lines: Mapped[list["SupplierDocumentLine"]] = relationship(lazy="selectin", order_by="SupplierDocumentLine.line_no")
 
-    __table_args__ = (UniqueConstraint("tenant_id", "supplier_id", "doc_type", "doc_no", name="uq_supplier_document"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "supplier_id", "doc_type", "doc_no", name="uq_supplier_document"),
+        # NULL means a standalone purchase; PostgreSQL and SQLite both allow
+        # multiple NULLs in a unique index. A non-NULL delivery note is claimable once.
+        Index("uq_supplier_document_note_link", "tenant_id", "matches_document_id", unique=True),
+    )
 
 
 class SupplierDocumentLine(Base):

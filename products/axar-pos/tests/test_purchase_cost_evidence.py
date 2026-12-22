@@ -78,6 +78,9 @@ def test_legacy_conflicting_links_stop_before_any_revaluation(inv):
     first = r.json()["id"]
     # Recreate a former race's second draft in the isolated test owner session.
     with inv["app"].state.session_factory.begin() as s:
+        # The new index rejects this in current databases. Drop it only in this
+        # disposable database to exercise a legacy-schema application's guard.
+        s.execute(text("DROP INDEX uq_supplier_document_note_link"))
         old = s.get(SupplierDocument, first)
         s.add(SupplierDocument(id="legacy-duplicate", tenant_id=old.tenant_id, supplier_id=old.supplier_id,
             doc_type="invoice", doc_no="AR-2", doc_date=old.doc_date, warehouse_id=old.warehouse_id,
@@ -139,6 +142,11 @@ def test_opposing_open_variances_never_hide_each_other(inv):
     p = evidence(inv, invoice)
     assert (p["status"], p["difference_cents"], p["stock_cents"], p["cogs_cents"],
             p["open_cents"], p["open_count"]) == ("balanced_open", 0, 0, 0, 0, 2)
+    report = manager.get("/api/v1/admin/reconciliation").json()
+    check = next(c for c in report["checks"] if c["check"] == "R10.stock_ledger")
+    assert report["ok"] and not report["complete"] and check["status"] == "warning"
+    assert check["pending"] == [{"purchase_invoice": invoice, "doc_no": "ARVE-77",
+                                "reason": "unresolved_purchase_variance", "open_cents": 0, "open_count": 2}]
     # Losing +€2 and −€2 does not change any net total. It must still be held.
     with inv["app"].state.session_factory.begin() as s:
         s.execute(text("DELETE FROM price_variances WHERE document_id=:id"), {"id": invoice})
@@ -147,6 +155,10 @@ def test_opposing_open_variances_never_hide_each_other(inv):
     with inv["app"].state.session_factory.begin() as s:
         s.execute(text("DELETE FROM stock_movements WHERE ref_id=:id"), {"id": invoice})
     assert evidence(inv, invoice) == {"status": "held", "reason": "offsetting_rows"}
+    report = manager.get("/api/v1/admin/reconciliation").json()
+    check = next(c for c in report["checks"] if c["check"] == "R10.stock_ledger")
+    assert not report["ok"] and check["status"] == "fail"
+    assert {"purchase_invoice": invoice, "doc_no": "ARVE-77", "reason": "offsetting_rows"} in check["problems"]
 
 
 

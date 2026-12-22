@@ -98,6 +98,14 @@ def test_open_variance_of_a_late_invoice_is_shown_not_booked_as_cogs(page):  # n
     expect(proof).to_contain_text("avatud hinnavahe 2,00 €")
     expect(proof).to_contain_text("1 hinnavahe(t) vajab lahendamist.")
     expect(proof).to_contain_text("mitte raamatupidamise vastuvõtukinnitus")
+    p.click("#area-office")
+    p.click("#office-tab-recon")
+    p.click("#recon-run")
+    overall = p.locator('[data-check="R10.stock_ledger"]')
+    expect(overall).to_have_class("recon-row warning")
+    expect(overall.locator(".recon-purchase-cost")).to_contain_text(
+        "Ostuarve ARVE-1: 1 lahendamata hinnavahe(t) · netosumma 2,00 €")
+
 
 
 def test_a_bottle_back_from_a_mixed_sale_is_shown_as_an_open_variance(page):  # noqa: F811
