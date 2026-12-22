@@ -22,6 +22,7 @@ from sqlalchemy import (
     TypeDecorator,
     UniqueConstraint,
     event,
+    false,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
@@ -1159,7 +1160,8 @@ class StockBalance(Base):
 class StockMovement(Base):
     """Append-only. kind: receipt | supplier_return | sale_consumption |
     production_consumption | production_output | invoice_adjustment |
-    cogs_adjustment (qty 0, value moved to COGS)."""
+    cogs_adjustment (qty 0, value moved to COGS) | refund_restock | transfer_out |
+    transfer_in | write_off | count_gain | count_loss (#60 S1: expense, not COGS)."""
 
     __tablename__ = "stock_movements"
 
@@ -1248,6 +1250,68 @@ class ProductionBatch(Base):
     created_at: Mapped[datetime]
 
     __table_args__ = (UniqueConstraint("tenant_id", "idempotency_key", name="uq_batch_idempotency"),)
+
+
+class StockWriteOff(Base):
+    """Goods taken off the stock without a sale (spoiled, damaged, expired, staff, sample, other).
+    The lines are the ``write_off`` stock movements (ref_id = id); the value is an expense, not COGS.
+    (tenant, Idempotency-Key) is unique: a retry answers with the first document."""
+
+    __tablename__ = "stock_write_offs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    reason: Mapped[str] = mapped_column(String(16))
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    value_cents: Mapped[int] = mapped_column(BigInteger)        # positive: stock value that left
+    idempotency_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    business_date: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (UniqueConstraint("tenant_id", "idempotency_key", name="uq_write_off_idempotency"),)
+
+
+class StockCount(Base):
+    """Stocktake (inventuur) of one warehouse at the moment ``as_of``: draft -> posted | cancelled."""
+
+    __tablename__ = "stock_counts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    status: Mapped[str] = mapped_column(String(10))
+    as_of: Mapped[datetime]
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    gain_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    loss_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    posted_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    posted_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    __table_args__ = (Index("ix_stock_counts_warehouse_status", "tenant_id", "warehouse_id", "status"),)
+
+
+class StockCountLine(Base):
+    """One item of a count. ``counted_qty_micro`` None = not counted (changes nothing). The book
+    quantity at ``as_of``, the adjustment and its value are kept when the count is posted."""
+
+    __tablename__ = "stock_count_lines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    count_id: Mapped[str] = mapped_column(ForeignKey("stock_counts.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    counted_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    confirm_zero: Mapped[bool] = mapped_column(default=False, server_default=false())
+    book_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    adjustment_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    adjustment_value_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+    __table_args__ = (UniqueConstraint("count_id", "item_id", name="uq_stock_count_line"),)
 
 
 # ------------------------------------------------------------ identity (RFC-0002)
