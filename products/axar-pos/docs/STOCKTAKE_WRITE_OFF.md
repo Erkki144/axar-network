@@ -62,6 +62,14 @@ Kinnitamisel tehakse järgmist:
 Linnukese eemaldamisel näeb arvestuslikku kogust ja vahet. Kogus 0 küsib eraldi kinnitust („jah, 0“).
 Kinnitamine ja tühistamine küsivad kinnitust dialoogis.
 
+**Müügid, mis on alles laoseisu jõudmas.** `GET /inventory/counts/{id}` annab mustandil välja
+`pending_stock_events`: mitu müüki või tagastust enne `as_of` hetke ei ole veel laos kirjas. Kuni see ei
+ole 0, ei ole vahed lõplikud. Kontor ütleb seda ja uuendab ise ainult arvestusliku koguse, vahe ja
+väärtuse; sisestatud kogused jäävad alles. „Kinnita inventuur“ ootab samal põhjusel (409
+`pending_stock_events`) ise kuni 20 sekundit ja kinnitab siis, ilma uue vajutuseta. Oodates on väljad
+lukus. Kui inimene inventuurist lahkub, siis enam ei kinnitata. Kui müügid 20 sekundiga kohale ei jõua,
+tuleb senine teade ja nupp töötab uuesti.
+
 ## Teadlikult tegemata (järgmised lõigud)
 
 - Mahakandmise ja inventuuri kulu ei lähe veel raamatupidamise eksporti (`books.export` kannab ainult
@@ -78,3 +86,4 @@ Kinnitamine ja tühistamine küsivad kinnitust dialoogis.
 - `tests/test_stocktake.py`: SQLite ja PostgreSQL, sh samaaegsed kinnitused.
 - `tests/test_stocktake_auth.py`: päris seansid. Kassapidaja ei tohi, teise asukoha juht ei tohi.
 - `tests_e2e/test_stocktake_ui.py`: moodul „ladu“.
+- `tests_e2e/test_stocktake_pending_ui.py`: laotöötleja käivitub ainult testi käsul, nii et ootamine on korratav.

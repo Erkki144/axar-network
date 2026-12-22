@@ -1408,6 +1408,11 @@ def count_out(s: Session, c: StockCount, *, blind: bool = False) -> dict:
     ids = sorted(set(stored) | set(bals))
     items = {it.id: it for it in s.scalars(select(Item).where(Item.tenant_id == c.tenant_id, Item.id.in_(ids)))} \
         if ids else {}
+    # Read before the book: a sale booked in between then shows as still pending, never as final.
+    pending = 0
+    if c.status == "draft":
+        wh = s.scalar(select(Warehouse).where(Warehouse.id == c.warehouse_id, Warehouse.tenant_id == c.tenant_id))
+        pending = _pending_stock_events(s, c.tenant_id, wh, c.as_of)
     book = _book_at(s, c.tenant_id, c.warehouse_id, c.as_of) if c.status == "draft" else {}
     out_lines, gain, loss, counted = [], 0, 0, 0
     for i in sorted(ids, key=lambda i: (items[i].name.lower(), i)):
@@ -1444,7 +1449,7 @@ def count_out(s: Session, c: StockCount, *, blind: bool = False) -> dict:
     return {"id": c.id, "warehouse_id": c.warehouse_id, "status": c.status, "as_of": c.as_of.isoformat(),
             "note": c.note, "created_by": c.created_by, "created_at": c.created_at.isoformat(),
             "posted_by": c.posted_by, "posted_at": c.posted_at.isoformat() if c.posted_at else None,
-            "blind": blind, "summary": summary, "lines": out_lines}
+            "blind": blind, "pending_stock_events": pending, "summary": summary, "lines": out_lines}
 
 
 def list_counts(s: Session, tenant_id: str, location_ids: set[int] | None = None, limit: int = 50) -> list[dict]:
