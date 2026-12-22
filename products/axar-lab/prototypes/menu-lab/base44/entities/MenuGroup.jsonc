@@ -1,0 +1,33 @@
+{
+  "name": "MenuGroup",
+  "type": "object",
+  "description": "AXAR LAB: synthetic till menu display group, per point of sale. Prototype only.",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Menu group name shown on the till"
+    },
+    "place": {
+      "type": "string",
+      "description": "Point of sale",
+      "enum": [
+        "lett",
+        "saal",
+        "terrass"
+      ],
+      "enumColors": [
+        "blue",
+        "green",
+        "yellow"
+      ]
+    },
+    "sort": {
+      "type": "number",
+      "description": "Order on the till"
+    }
+  },
+  "required": [
+    "name",
+    "place"
+  ]
+}
