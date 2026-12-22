@@ -29,6 +29,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import events, inventory, services
+from .stock_refs import decode_component, plan_modes, StockReferenceError
 from .consumers import BOOKS_EVENTS
 from .models import (
     QTY_SCALE,
@@ -406,18 +407,24 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
     events_by_sale = {ev.aggregate_id: ev for ev in s.scalars(select(OutboxEvent).where(
         OutboxEvent.tenant_id == tenant_id, OutboxEvent.type == "pos.sale.completed"))}
     moved = defaultdict(set)   # sale_id -> {line_no}
-    exact = defaultdict(set)   # sale_id -> {(ref_line, item_id, qty_micro taken out)}
-    for ref_id, ref_line, item_id, qty in s.execute(select(
-            StockMovement.ref_id, StockMovement.ref_line, StockMovement.item_id, StockMovement.qty_micro).where(
+    exact = defaultdict(set)   # sale_id -> {(ref_line, item_id, warehouse_id, qty taken out)}
+    for ref_id, ref_line, item_id, wh, qty in s.execute(select(
+            StockMovement.ref_id, StockMovement.ref_line, StockMovement.item_id,
+            StockMovement.warehouse_id, StockMovement.qty_micro).where(
             StockMovement.tenant_id == tenant_id, StockMovement.kind == "sale_consumption")):
-        moved[ref_id].add(int(ref_line) // 100)
-        exact[ref_id].add((int(ref_line), int(item_id), -int(qty)))
-    planned = set(s.scalars(select(Sale.id).where(Sale.tenant_id == tenant_id, Sale.consumption_planned.is_(True))))
-    plans = defaultdict(set)   # #69 part 2: what each planned sale fixed when it was made
-    for sid, ref_line, item_id, qty in s.execute(select(
-            SaleConsumptionPlan.sale_id, SaleConsumptionPlan.ref_line, SaleConsumptionPlan.item_id,
-            SaleConsumptionPlan.qty_micro).where(SaleConsumptionPlan.tenant_id == tenant_id)):
-        plans[sid].add((int(ref_line), int(item_id), int(qty)))
+        try:
+            number, _ = decode_component(ref_line)
+            moved[ref_id].add(number)
+        except StockReferenceError:
+            f.fail(sale_id=ref_id, reason="invalid stock component reference")
+        exact[ref_id].add((int(ref_line), int(item_id), int(wh), -int(qty)))
+    planned = dict(s.execute(select(Sale.id, Sale.stock_warehouse_id).where(
+        Sale.tenant_id == tenant_id, Sale.consumption_planned.is_(True))).all())
+    plans = defaultdict(set)
+    plan_rows = defaultdict(list)
+    for p in s.scalars(select(SaleConsumptionPlan).where(SaleConsumptionPlan.tenant_id == tenant_id)):
+        plans[p.sale_id].add((p.ref_line, p.item_id, p.warehouse_id, p.qty_micro))
+        plan_rows[p.sale_id].append(p)
     source = {p.sku: services.stock_source(s, tenant_id, p)     # variants follow their base
               for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
 
@@ -426,18 +433,32 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
         p = source.get(sku)
         return p is not None and p.stock_mode != "none" and (p.stock_since is None or at >= p.stock_since)
 
+    given = {}  # proven direct original quantity for physical refunds
     for sale_id, ev in events_by_sale.items():
         f.checked += 1
+        valid_plan = False
+        if sale_id in planned:
+            # Validate provenance even before applying; old component 100
+            # could share the next sale line's identity.
+            try:
+                quantities = {n: ln["quantity"] for n, ln in enumerate(json.loads(ev.payload)["lines"], 1)}
+                plan_modes(plan_rows.get(sale_id, []), quantities, planned[sale_id])
+                valid_plan = True
+            except (StockReferenceError, ValueError, TypeError, KeyError):
+                f.fail(sale_id=sale_id, reason="ambiguous frozen stock component reference")
         if ev.id not in applied:
             f.wait(sale_id=sale_id, reason="stock not consumed yet")
             continue
         if sale_id in planned:
-            # the sale fixed its consumption: movements must be exactly the plan, nothing judged by
-            # today's settings (no "became stocked later" doubt)
+            # movements must be exactly the frozen plan, not today's settings.
             if exact.get(sale_id, set()) != plans.get(sale_id, set()):
                 f.fail(sale_id=sale_id, reason="stock movements differ from the sale's consumption plan",
                        missing=sorted(plans.get(sale_id, set()) - exact.get(sale_id, set())),
                        unexpected=sorted(exact.get(sale_id, set()) - plans.get(sale_id, set())))
+            elif valid_plan:
+                for p in plan_rows.get(sale_id, []):
+                    if p.recipe_id is None:
+                        given[sale_id, decode_component(p.ref_line)[0]] = p.qty_micro
             continue
         lines = json.loads(ev.payload)["lines"]
         want = {n for n, ln in enumerate(lines, start=1) if due(ln["sku"], applied[ev.id])}
@@ -456,11 +477,11 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
     sales = set(s.scalars(select(Sale.id).where(Sale.tenant_id == tenant_id)))
     for sale_id in set(moved) - sales:
         f.fail(sale_id=sale_id, reason="stock movement for a sale that does not exist")
-    _refund_restocks(s, tenant_id, f, applied)
+    _refund_restocks(s, tenant_id, f, applied, given)
     return f
 
 
-def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: Container[str]) -> None:
+def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: Container[str], given: dict) -> None:
     """R9 part 2 (#48): every refund line marked "restock" whose refund event
     was applied put the goods back exactly once, only lines marked restock
     did, and no sale line got back more than it gave out."""
@@ -470,11 +491,6 @@ def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: Container
     for ref_id, ref_line in s.execute(select(StockMovement.ref_id, StockMovement.ref_line).where(
             StockMovement.tenant_id == tenant_id, StockMovement.kind == "refund_restock")):
         back[(ref_id, int(ref_line))] += 1
-    given = defaultdict(int)      # (sale_id, line_no) -> qty_micro consumed
-    for ref_id, ref_line, q in s.execute(select(StockMovement.ref_id, StockMovement.ref_line, StockMovement.qty_micro)
-                                         .where(StockMovement.tenant_id == tenant_id,
-                                                StockMovement.kind == "sale_consumption")):
-        given[(ref_id, int(ref_line) // 100)] += -int(q)
     restocked = defaultdict(int)  # (sale_id, line_no) -> qty_micro back
     marked = set()
     rows = s.execute(select(RefundLine, SaleLine).join(SaleLine, SaleLine.id == RefundLine.sale_line_id)
@@ -785,6 +801,25 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
                 except MappingError:
                     pass  # do not invent a zero; the existing rows remain visible for investigation
         stock_cost_evidence.append(evidence)
+    # Add original line + component provenance only when frozen plan agrees.
+    # An ambiguous legacy reference remains visible as raw ref_line but not a guessed owner.
+    source_refs = {}
+    if sale.consumption_planned:
+        source_plan = list(s.scalars(select(SaleConsumptionPlan).where(
+            SaleConsumptionPlan.tenant_id == tenant_id, SaleConsumptionPlan.sale_id == sale_id)))
+        try:
+            plan_modes(source_plan, {ln.line_no: ln.quantity for ln in sale.lines}, sale.stock_warehouse_id)
+            source_refs = {p.ref_line: p for p in source_plan}
+        except StockReferenceError:
+            pass
+
+    def source_fields(m):
+        p = source_refs.get(m.ref_line) if m.ref_type == "sale" else None
+        if p is None or (p.item_id, p.warehouse_id, p.qty_micro) != (m.item_id, m.warehouse_id, -m.qty_micro):
+            return {"sale_line_no": None, "recipe_component_no": None}
+        line, component = decode_component(m.ref_line)
+        return {"sale_line_no": line, "recipe_component_no": component}
+
     reg = s.get(Register, sale.register_id)
     return {
         "sale": {"id": sale.id, "receipt_no": sale.receipt_no, "receipt_label": sale.receipt_label,
@@ -816,6 +851,7 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
         "stock_movements": [{"kind": m.kind, "item_id": m.item_id, "warehouse_id": m.warehouse_id,
                              "qty_micro": m.qty_micro, "value_cents": m.value_cents, "cogs_cents": m.cogs_cents,
                              "ref_id": m.ref_id, "ref_line": m.ref_line,
+                             **source_fields(m),
                              "item_name": name, "uom": uom, "warehouse_name": warehouse,
                              "business_date": m.business_date.isoformat()}
                             for m, name, uom, warehouse in moves],

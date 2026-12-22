@@ -342,7 +342,12 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
             const qty = `${stockQuantity.format(m.qty_micro / 1_000_000)} ${STOCK_UOM_ET[m.uom] || 'ühikut'}`;
             const name = m.item_name || `Kaup #${m.item_id}`;
             const warehouse = m.warehouse_name || `Ladu #${m.warehouse_id}`;
-            list.append(el('li', null, `${STOCK_KIND_ET[m.kind] || m.kind} · ${name} · ${warehouse} · ${qty} · ` +
+            const source = m.kind === 'sale_consumption'
+              ? (Number.isInteger(m.sale_line_no) && Number.isInteger(m.recipe_component_no)
+                ? `Müügirida ${m.sale_line_no} · ${m.recipe_component_no === 0 ? 'otseladukaup' : `koostisosa ${m.recipe_component_no}`} · `
+                : 'Algne müügirida vajab kontrolli · ')
+              : '';
+            list.append(el('li', null, `${source}${STOCK_KIND_ET[m.kind] || m.kind} · ${name} · ${warehouse} · ${qty} · ` +
               `laoväärtuse muutus ${formatEuro(m.value_cents)} · müüdud kauba kulu ${formatEuro(m.cogs_cents)}`));
           }
           panel.append(list);

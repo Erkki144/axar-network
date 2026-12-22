@@ -89,3 +89,40 @@ No new posting, correction, accounting acceptance or role. This is a
 recorded consistency check, not an external audit opinion. Query-count
 regression uses multiple real API-posted documents, including a forced batch
 boundary; it is not a production-scale latency benchmark.
+
+### Canonical component reference (F30)
+
+A sale with a 100-component recipe and the same stock item on the next direct
+line previously collided on the reference and the sale returned a misleading
+409. Different items could hide the same ambiguity in apparently balanced
+movement totals. The reference is an opaque ledger identity, not a division
+by 100 everywhere.
+
+One codec in `stock_refs.py` preserves direct/ingredients 1–99 compact
+references. For component ordinals 100 and above it uses a disjoint reserved
+range: 10,000,000 + 10,000 × original line + component ordinal. Bounds are
+1–99,999 original lines, 0–9,999 component ordinal; the maximum stays below
+the signed 32-bit database limit. Existing recipe API limit of 100 ingredients
+is unchanged; this is not a claim that larger recipes are user-facing yet.
+The codec rejects noncanonical values, and expanded write-offs use the same
+source contract. Direct references and harmless historical plans are unchanged;
+no migration, renumbering or rewrite of stored records.
+
+The immutable recipe id/version, ordinal and original line are cross-checked
+before a planned sale consumes stock, when deciding a refund disposition,
+when reconciling actual movements (including their warehouse), and when
+certifying books cost. A previously applied ambiguous plan cannot be a
+verified source; a not-yet-consumed ambiguous plan stays held. A late invoice
+does not assign that sale's unproven portion to COGS; it is an open variance.
+Valid original stock receives its own value change. Invoice tracing reads
+sale reference proofs in batches of 200 per replay, caches them across
+affected items and transfer/production branches, and does not query per movement.
+
+Office invoice detail displays the original sale line and recipe component
+when the frozen movement is proven, or a review label when not. Synthetic
+acceptance: 100 recipe components + one direct line, same physical item in
+both; 101 unique movements. Receipt €60, sale cost €6.95, late bottle invoice
++€10, direct bottle refund reverses €2 from original source, final bottle
+stock 9 units/€18 and total €6.95 COGS. The same 100-component setup works for
+write-off with exact idempotency. Actual hardware, physical inventory and
+external accounting acceptance remain separate.

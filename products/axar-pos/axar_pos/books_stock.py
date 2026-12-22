@@ -15,6 +15,7 @@ from datetime import date
 from sqlalchemy import select
 
 from . import books_delivery as delivery
+from .stock_refs import component_ref, plan_modes, StockReferenceError
 from .books_mapping import MappingError, _line_proof, _sale_plan
 from .books_readback import JournalLine
 from .db import bind_tenant
@@ -99,8 +100,10 @@ def _sale_rows(s, event):
     plan = list(s.scalars(select(SaleConsumptionPlan).where(
         SaleConsumptionPlan.tenant_id == tenant, SaleConsumptionPlan.sale_id == sale.id)))
     rows = _movements(s, tenant, "sale", sale.id)
-    if len({p.ref_line for p in plan}) != len(plan):
-        raise MappingError("ambiguous sale movement references")
+    try:
+        plan_modes(plan, {ln.line_no: ln.quantity for ln in sale.lines}, sale.stock_warehouse_id)
+    except StockReferenceError as exc:
+        raise MappingError("ambiguous sale movement references") from exc
     if Counter((p.ref_line, p.item_id, p.warehouse_id, p.qty_micro) for p in plan) != Counter(
         (r.ref_line, r.item_id, r.warehouse_id, -r.qty_micro) for r in rows):
         raise MappingError("stock movements differ from frozen sale plan")
@@ -155,7 +158,7 @@ def _refund_rows(s, event):
             raise MappingError("unknown refund disposition")
         if rl.disposition != "restock":
             continue
-        direct = [p for p in plan if p.ref_line == sl.line_no * 100 and p.recipe_id is None]
+        direct = [p for p in plan if p.ref_line == component_ref(sl.line_no) and p.recipe_id is None]
         if len(direct) != 1:
             raise MappingError("restock lacks a uniquely proven direct-item sale")
         p = direct[0]

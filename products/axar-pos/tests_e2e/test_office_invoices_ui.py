@@ -216,3 +216,46 @@ def test_unique_invoice_opens_immediately_and_receipt_retries_in_place(office):
     expect(detail).to_have_count(0)
     assert len([u for u in calls if u.endswith("/receipt.txt")]) == 2
     assert not any("/admin/sales?" in u or "/admin/locations" in u for u in calls)
+
+
+def test_invoice_shows_100th_recipe_component_and_direct_line_separately(office):
+    p, srv = office, office.srv
+    products = {x["sku"]:x["id"] for x in srv.api("/api/v1/products")}
+    warehouses = httpx.get(f"{srv.base}/api/v1/inventory/warehouses", headers=MANAGER, timeout=5).json()
+    wh = next(w["id"] for w in warehouses if w["is_default"])
+    supplier = post(srv,"/api/v1/inventory/suppliers",{"code":"ALIAS100","name":"Proov"},key=False)["id"]
+    potato = post(srv,"/api/v1/inventory/items",
+                  {"sku":"ALIAS-POT","name":"Proovitooraine","kind":"ingredient","uom":"kg"},key=False)["id"]
+    bottle = post(srv,"/api/v1/inventory/items",
+                  {"sku":"ALIAS-BOT","name":"Proovipudel","kind":"resale","uom":"pcs"},key=False)["id"]
+    doc=post(srv,"/api/v1/inventory/documents",{
+        "supplier_id":supplier,"doc_type":"invoice","doc_no":"ALIAS100","doc_date":"2026-01-01",
+        "warehouse_id":wh,"freight_cents":0,
+        "lines":[{"item_id":potato,"qty_micro":10_000_000,"net_cents":5000,"vat_rate_bp":2400},
+                 {"item_id":bottle,"qty_micro":10_000_000,"net_cents":1000,"vat_rate_bp":2400}]},key=False)
+    post(srv,f"/api/v1/inventory/documents/{doc['id']}/post",key=False)
+    post(srv,"/api/v1/inventory/recipes",{"product_id":products["SUPP"],"valid_from":"2026-01-01",
+         "lines":[{"item_id":potato,"qty_micro":10_000} for _ in range(99)]+
+                 [{"item_id":bottle,"qty_micro":1_000_000}]},key=False)
+    post(srv,"/api/v1/inventory/sell-item",{"product_id":products["VESI"],"item_id":bottle},key=False)
+    reg=registers(srv)["KASSA1"]
+    post(srv,"/api/v1/drawer/open",{"register_id":reg,"opening_float_cents":5000},key=False)
+    sold=post(srv,"/api/v1/sales/cash",{"register_id":reg,"lines":[
+        {"product_id":products["SUPP"],"quantity":1},{"product_id":products["VESI"],"quantity":1}],
+        "tendered_cents":5000})
+    # Wait for the real worker, then use the real invoice view rather than a mock API.
+    for _ in range(50):
+        trace=httpx.get(f"{srv.base}/api/v1/admin/trace/sales/{sold['id']}",headers=MANAGER,timeout=5).json()
+        if len(trace.get("stock_movements",[]))==101:
+            break
+        p.wait_for_timeout(100)
+    assert len(trace.get("stock_movements",[]))==101
+    open_tab(p)
+    p.click(f"#invoice-open-{sold['receipt_no']}")
+    row=p.locator(f'[data-detail="{sold["id"]}"]')
+    row.get_by_role("button",name="Näita laokandeid").click()
+    movements=row.locator(".invoice-stock li")
+    expect(movements).to_have_count(101)
+    expect(row.locator(".invoice-stock")).to_contain_text("Müügirida 1 · koostisosa 100 ·")
+    expect(row.locator(".invoice-stock")).to_contain_text("Müügirida 2 · otseladukaup ·")
+    expect(row.locator(".invoice-stock-proof")).to_contain_text("Kontrollitud laokanded")

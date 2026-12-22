@@ -1378,7 +1378,7 @@ class SaleConsumptionPlan(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     sale_id: Mapped[str] = mapped_column(ForeignKey("sales.id"), index=True)
-    ref_line: Mapped[int] = mapped_column(Integer)          # sale line_no * 100 (+ recipe line)
+    ref_line: Mapped[int] = mapped_column(Integer)          # canonical sale component ref (compact or extended)
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
     qty_micro: Mapped[int] = mapped_column(BigInteger)       # > 0, taken out
