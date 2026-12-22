@@ -22,6 +22,7 @@ from sqlalchemy import (
     TypeDecorator,
     UniqueConstraint,
     event,
+    false,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
@@ -1065,8 +1066,28 @@ class Item(Base):
     kind: Mapped[str] = mapped_column(String(16))  # ingredient|finished|resale|packaging
     uom: Mapped[str] = mapped_column(String(8))    # kg|l|pcs (base unit)
     active: Mapped[bool] = mapped_column(default=True)
+    # G1: where the item sits in the stock classification (NULL = not grouped); master data only
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("item_groups.id"), nullable=True, index=True)
 
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
+
+
+class ItemGroup(Base):
+    """G1: the stock classification tree ("Kuivained > Jahu"). Archived, never deleted."""
+
+    __tablename__ = "item_groups"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("item_groups.id"), nullable=True)
+    name: Mapped[str] = mapped_column(String(100))
+    sort: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    changed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    changed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    __table_args__ = (CheckConstraint("length(trim(name)) > 0", name="ck_item_group_name"),
+                      CheckConstraint("parent_id IS NULL OR parent_id <> id", name="ck_item_group_not_own_parent"))
 
 
 class Supplier(Base):
@@ -1096,6 +1117,8 @@ class SupplierDocument(Base):
     matches_document_id: Mapped[str | None] = mapped_column(String(36), nullable=True)  # invoice -> delivery note
     status: Mapped[str] = mapped_column(String(16), default="draft")  # draft|posted
     freight_cents: Mapped[int] = mapped_column(BigInteger, default=0)
+    # PRODUCT CORE S2: received line by line; posting needs a check on every line
+    review: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime]
     posted_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -1118,6 +1141,86 @@ class SupplierDocumentLine(Base):
     net_cents: Mapped[int] = mapped_column(BigInteger)      # line total net of discounts
     vat_rate_bp: Mapped[int] = mapped_column(Integer)
     vat_recoverable: Mapped[bool] = mapped_column(default=True)
+    # P1 (#60 product chain): the line as the supplier wrote it; qty_micro = pack_count x pack size
+    pack_id: Mapped[int | None] = mapped_column(ForeignKey("item_packs.id", name="fk_doc_line_pack"), nullable=True)
+    pack_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # PRODUCT CORE slice 1: the line as the supplier wrote it (shown beside our item in review)
+    supplier_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    supplier_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    __table_args__ = (CheckConstraint("(pack_id IS NULL AND pack_count IS NULL) OR (pack_id IS NOT NULL AND pack_count IS NOT NULL AND pack_count > 0)",
+                                      name="ck_doc_line_pack_pair"),)
+
+
+class ItemPack(Base):
+    """One way a stock item is bought (P1, #60 product chain): a named pack of ``qty_micro`` base
+    units, optionally with its barcode and the supplier's own code. The size never changes once
+    created (a different size is a new pack), so a document line that used it stays true."""
+
+    __tablename__ = "item_packs"
+    __table_args__ = (
+        CheckConstraint("qty_micro > 0", name="ck_item_pack_qty_positive"),
+        CheckConstraint("supplier_sku IS NULL OR supplier_id IS NOT NULL", name="ck_item_pack_sku_needs_supplier"),
+        UniqueConstraint("tenant_id", "barcode", name="uq_item_pack_barcode"),
+        UniqueConstraint("tenant_id", "supplier_id", "supplier_sku", name="uq_item_pack_supplier_sku"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    qty_micro: Mapped[int] = mapped_column(BigInteger)
+    barcode: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
+    supplier_sku: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ReceivingCheck(Base):
+    """One receiving check of one document line (PRODUCT CORE S2). Append-only: the newest row of a
+    line counts, older rows are the history. The paper line is never changed."""
+
+    __tablename__ = "receiving_checks"
+    __table_args__ = (
+        CheckConstraint("status IN ('ok', 'short', 'damaged', 'extra')", name="ck_receiving_check_status"),
+        CheckConstraint("received_qty_micro >= 0 AND received_net_cents >= 0", name="ck_receiving_check_nonneg"),
+        CheckConstraint("received_qty_micro > 0 OR received_net_cents = 0", name="ck_receiving_check_nothing_free"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), index=True)
+    line_no: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(8))
+    received_qty_micro: Mapped[int] = mapped_column(BigInteger)
+    received_net_cents: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    checked_by: Mapped[str] = mapped_column(String(64))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SupplierItemName(Base):
+    """What one supplier calls one of our items (PRODUCT CORE slice 1). Stored ONLY when a person
+    confirms it; a suggestion never lands here. ``name_key`` is the normalised spelling."""
+
+    __tablename__ = "supplier_item_names"
+    __table_args__ = (
+        CheckConstraint("length(name_key) > 0", name="ck_supplier_name_key_nonempty"),
+        UniqueConstraint("tenant_id", "supplier_id", "name_key", name="uq_supplier_item_name"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"))
+    name_key: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(200))
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    pack_id: Mapped[int | None] = mapped_column(ForeignKey("item_packs.id"), nullable=True)
+    confirmed_by: Mapped[str] = mapped_column(String(64))
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    changed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class SupplierReturn(Base):
@@ -1159,7 +1262,8 @@ class StockBalance(Base):
 class StockMovement(Base):
     """Append-only. kind: receipt | supplier_return | sale_consumption |
     production_consumption | production_output | invoice_adjustment |
-    cogs_adjustment (qty 0, value moved to COGS)."""
+    cogs_adjustment (qty 0, value moved to COGS) | refund_restock | transfer_out |
+    transfer_in | write_off | count_gain | count_loss (#60 S1: expense, not COGS)."""
 
     __tablename__ = "stock_movements"
 
@@ -1180,6 +1284,61 @@ class StockMovement(Base):
 
     __table_args__ = (UniqueConstraint("tenant_id", "kind", "ref_type", "ref_id", "ref_line", "item_id",
                                        name="uq_stock_movement_ref"),)
+
+
+class PriceVariance(Base):
+    """Late invoice price difference whose destination could not be proven (owner gate 18.12).
+
+    When a matched invoice changes the cost of goods that already left the receiving warehouse,
+    ``_post_invoice`` follows them (transfer, production, sale). The part it cannot follow with
+    certainty (mixed stock, several destinations, a supplier return, unexplained quantity) is NOT
+    named COGS and NOT added to stock: it is kept here as an open variance for a finance decision.
+    Append-only; ``seq`` is the posting order inside the invoice."""
+
+    __tablename__ = "price_variances"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), index=True)   # the invoice
+    seq: Mapped[int] = mapped_column(Integer)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))           # invoiced item
+    at_item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))        # where the trail stopped
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    amount_cents: Mapped[int] = mapped_column(BigInteger)                  # signed
+    reason: Mapped[str] = mapped_column(String(32))
+    business_date: Mapped[date] = mapped_column(Date)
+    created_at: Mapped[datetime]
+
+    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "seq", name="uq_price_variance_seq"),)
+
+
+class LateCostShare(Base):
+    """#198 (PRIME 19.12): the part of a late invoice's difference that went to COGS, per sale line.
+
+    ``_post_invoice`` books the difference of units already sold as COGS. When such a sale line is later
+    refunded back into stock (#48 "restock"), the units come back at the cost they left with - and their
+    share of the late difference must come back with them, not stay in COGS. Rows with ``refund_id`` = ""
+    are written by the invoice (units of the invoiced inflow the sale line still held, and how many other
+    units it took, so a mixed sale only gives back what is certainly ours); rows with a ``refund_id`` are
+    what each refund brought back (negative qty/amount). Append-only: corrections are new rows."""
+
+    __tablename__ = "late_cost_shares"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), index=True)   # the invoice
+    refund_id: Mapped[str] = mapped_column(String(36), default="")         # "" = written by the invoice
+    sale_id: Mapped[str] = mapped_column(String(36), index=True)
+    sale_ref_line: Mapped[int] = mapped_column(Integer)                    # the sale_consumption ref_line
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    qty_micro: Mapped[int] = mapped_column(BigInteger)                     # ours sold (+) / refunded (-)
+    others_micro: Mapped[int] = mapped_column(BigInteger, default=0)       # other units the line took
+    amount_cents: Mapped[int] = mapped_column(BigInteger)                  # COGS share (+/-) / back (opposite)
+    created_at: Mapped[datetime]
+
+    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "refund_id", "sale_id", "sale_ref_line",
+                                       name="uq_late_cost_share"),)
 
 
 class SaleConsumptionPlan(Base):
@@ -1248,6 +1407,68 @@ class ProductionBatch(Base):
     created_at: Mapped[datetime]
 
     __table_args__ = (UniqueConstraint("tenant_id", "idempotency_key", name="uq_batch_idempotency"),)
+
+
+class StockWriteOff(Base):
+    """Goods taken off the stock without a sale (spoiled, damaged, expired, staff, sample, other).
+    The lines are the ``write_off`` stock movements (ref_id = id); the value is an expense, not COGS.
+    (tenant, Idempotency-Key) is unique: a retry answers with the first document."""
+
+    __tablename__ = "stock_write_offs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    reason: Mapped[str] = mapped_column(String(16))
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    value_cents: Mapped[int] = mapped_column(BigInteger)        # positive: stock value that left
+    idempotency_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    business_date: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (UniqueConstraint("tenant_id", "idempotency_key", name="uq_write_off_idempotency"),)
+
+
+class StockCount(Base):
+    """Stocktake (inventuur) of one warehouse at the moment ``as_of``: draft -> posted | cancelled."""
+
+    __tablename__ = "stock_counts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    status: Mapped[str] = mapped_column(String(10))
+    as_of: Mapped[datetime]
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    gain_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    loss_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    posted_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    posted_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    __table_args__ = (Index("ix_stock_counts_warehouse_status", "tenant_id", "warehouse_id", "status"),)
+
+
+class StockCountLine(Base):
+    """One item of a count. ``counted_qty_micro`` None = not counted (changes nothing). The book
+    quantity at ``as_of``, the adjustment and its value are kept when the count is posted."""
+
+    __tablename__ = "stock_count_lines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    count_id: Mapped[str] = mapped_column(ForeignKey("stock_counts.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    counted_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    confirm_zero: Mapped[bool] = mapped_column(default=False, server_default=false())
+    book_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    adjustment_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    adjustment_value_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+    __table_args__ = (UniqueConstraint("count_id", "item_id", name="uq_stock_count_line"),)
 
 
 # ------------------------------------------------------------ identity (RFC-0002)
@@ -1568,7 +1789,8 @@ class DayClosure(Base):
 
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
-               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, SaleConsumptionPlan)
+               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, SaleConsumptionPlan,
+               PriceVariance, LateCostShare)
 
 
 class AppendOnlyViolation(RuntimeError):

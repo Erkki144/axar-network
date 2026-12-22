@@ -118,8 +118,12 @@ def guard(s: Session, settings, tenant_id: str, now: datetime) -> None:
     Runs inside the operation's transaction; it also advances ``max_seen_at``."""
     if not settings.edge_device_id:
         return
+    # Use the same row lock as record_contact: a parallel sale/refund or contact
+    # must not check an outdated clock watermark and then overwrite it. Refresh
+    # even if this session already loaded the row (PostgreSQL READ COMMITTED).
     st = s.scalar(select(EdgeSyncState).where(EdgeSyncState.tenant_id == tenant_id,
-                                              EdgeSyncState.device_id == settings.edge_device_id))
+                                              EdgeSyncState.device_id == settings.edge_device_id)
+                  .with_for_update().execution_options(populate_existing=True))
     if st is None:
         raise OfflineLimitExceeded("this till has not connected to the central server yet; "
                                    "connect it once before selling")

@@ -91,7 +91,7 @@ def run(browser, server, w, h, tag):
         p.click("#close-modal")
     # office
     p.goto(f"{server.base}/office/"); p.wait_for_timeout(1200)
-    for k in ["recon", "shifts", "catalog", "staff", "devices", "settings", "log", "quarantine"]:
+    for k in ["recon", "shifts", "invoices", "catalog", "staff", "devices", "settings", "log", "quarantine"]:
         p.evaluate(f"localStorage.setItem('axar.office.tab','{k}')"); p.goto(f"{server.base}/office/"); p.wait_for_timeout(1200); shot(f"office-{k}")
     p.evaluate("localStorage.setItem('axar.office.tab','shifts')"); p.goto(f"{server.base}/office/")
     p.locator("[id^=z-preview-], [id^=z-show-]").first.click(); p.wait_for_selector("#closing-report"); shot("office-z-preview")

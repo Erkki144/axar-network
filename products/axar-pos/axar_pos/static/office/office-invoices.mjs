@@ -1,0 +1,389 @@
+// AXAR ONE — office: invoice log and invoice numbering (office sales screens).
+//
+// Every till sale is an immutable invoice: it carries the tenant-wide number
+// (receipt_no), the gap-free per-register number and, when the register has a
+// prefix, the printed label (e.g. K1-000123). A refund is a separate credit
+// note (kreeditarve) that references the original invoice; a bill paid by bank
+// transfer also carries a customer invoice number and reference number.
+//
+// This screen is read-only for invoices: the server decides scope (a location
+// manager sees only their own places), status and totals. The only writes are
+// the per-register series settings (prefix + next number, audited by the
+// server) and the journal check, which recomputes the hash-chained log.
+import { formatEuro } from '../one/format.mjs';
+
+const STATUS = {
+  paid: ['Kehtiv', 'ok'],
+  partially_refunded: ['Osaliselt tagastatud', 'warning'],
+  refunded: ['Täielikult tagastatud', 'fail'],
+};
+const PAYMENT_ET = { cash: 'Sularaha', card: 'Kaart', mixed: 'Segamakse', transfer: 'Ülekanne' };
+const INV_ET = { issued: 'Tasumata', partially_paid: 'Osaliselt tasutud', paid: 'Tasutud', credited: 'Krediteeritud' };
+const PREFIX_RE = /^[A-Z0-9]{1,8}$/;
+
+export function createInvoicesOffice({ call, el, stateBox, announce, button, field, errText }) {
+  const st = {
+    from: null, to: null, receipt: '', location: '', register: '', method: '', status: '', limit: 200,
+    places: null, series: {}, data: null, expanded: null, showReceipt: null, receipts: {},
+    seriesEdit: null, seriesMsg: null, journal: {}, busy: false,
+  };
+  const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
+  const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
+  const stamp = (iso) => new Date(iso).toLocaleString('et-EE',
+    { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' });
+  const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
+  const pct = (bp) => `${(bp / 100).toLocaleString('et-EE')} %`;
+
+  let renderGeneration = 0;
+
+  function flatRegisters(places = st.places) {
+    return (places || []).flatMap((p) => (p.registers || []).map((r) => ({ ...r, place: p })));
+  }
+
+  function query(extra = {}) {
+    const p = new URLSearchParams();
+    if (st.receipt) p.set('receipt', st.receipt);
+    else { p.set('date_from', st.from); p.set('date_to', st.to); }
+    if (st.location) p.set('location_id', st.location);
+    if (st.register) p.set('register_id', st.register);
+    if (st.method) p.set('payment_method', st.method);
+    if (st.status) p.set('status', st.status);
+    if (st.limit !== 200) p.set('limit', String(st.limit));
+    for (const [k, v] of Object.entries(extra)) p.set(k, v);
+    return p.toString();
+  }
+
+  async function fetchSeries(places) {
+    const regs = flatRegisters(places);
+    const entries = await Promise.all(regs.map(async (r) => {
+      const { data } = await call(`/api/v1/admin/registers/${r.id}/receipt-series`);
+      return [r.id, data];
+    }));
+    return Object.fromEntries(entries);
+  }
+
+  async function render(body) {
+    if (!body.isConnected) return;
+    const generation = ++renderGeneration;
+    const current = () => generation === renderGeneration && body.isConnected;
+    st.from = st.from || localDay(); st.to = st.to || st.from;
+    const requestedQuery = query();
+    let placesLoaded = false;
+    body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
+    try {
+      const { data: places } = await call('/api/v1/admin/locations');
+      if (!current()) return;
+      st.places = places.locations;
+      placesLoaded = true;
+      const [sales, series] = await Promise.all([
+        call(`/api/v1/admin/sales?${requestedQuery}`),
+        fetchSeries(st.places),
+      ]);
+      if (!current()) return;
+      st.data = sales.data; st.series = series;
+    } catch (e) {
+      if (!current()) return;
+      // Do not trap the operator on an error screen or present old totals as current.
+      body.replaceChildren(el('div', 'section-label', 'Arved'), dateRow(body), searchRow(body));
+      if (placesLoaded) body.append(filterRow(body, false));
+      body.append(stateBox('error', errText(e)),
+        button('Proovi uuesti', 'primary-btn', 'invoices-retry', () => render(body)));
+      return;
+    }
+    const d = st.data;
+    body.replaceChildren(
+      el('div', 'section-label', 'Arved'),
+      el('p', 'muted', 'Kõik kassaarved ühes logis: arve number, kassa, kassapidaja, makseviis, käibemaks, ' +
+        'olek ja kreeditarved. Arvet ei muudeta – tagastus on uus kreeditarve, mis viitab algsele arvele.'),
+      dateRow(body),
+      searchRow(body),
+      filterRow(body),
+      summary(d),
+    );
+    if (st.receipt) body.append(el('p', 'muted', `Otsin kõigist päevadest numbri „${st.receipt}“ järgi.`));
+    if (!d.sales.length) {
+      body.append(stateBox('ok', st.receipt ? `Arvet „${st.receipt}“ ei leitud.`
+        : (st.from === st.to ? `${day(st.from)}: arveid pole.` : `${day(st.from)}–${day(st.to)}: arveid pole.`)));
+    } else {
+      body.append(invoiceList(body));
+      if (d.has_more && st.limit < 500) {
+        body.append(button('Näita rohkem', 'secondary-btn', 'invoices-more', () => {
+          st.limit = Math.min(st.limit + 200, 500); render(body);
+        }));
+      } else if (d.has_more) {
+        body.append(el('p', 'muted', 'Kuvatakse esimesed 500 arvet – kitsenda perioodi või laadi CSV.'));
+      }
+    }
+    body.append(seriesSection(body));
+  }
+
+  function dateRow(body) {
+    const from = el('input'); from.type = 'date'; from.id = 'invoices-from'; from.value = st.from;
+    const to = el('input'); to.type = 'date'; to.id = 'invoices-to'; to.value = st.to;
+    const set = (f, t) => { st.from = f; st.to = t; st.receipt = ''; st.expanded = null; st.limit = 200; render(body); };
+    from.addEventListener('change', () => set(from.value, to.value < from.value ? from.value : to.value));
+    to.addEventListener('change', () => set(from.value > to.value ? to.value : from.value, to.value));
+    const today = localDay();
+    const row = el('div', 'day-nav');
+    row.append(field('Alates', from), field('Kuni', to),
+      button('Täna', 'secondary-btn', 'invoices-today', () => set(today, today)),
+      button('Eile', 'secondary-btn', 'invoices-yesterday', () => set(shift(today, -1), shift(today, -1))),
+      button('7 päeva', 'secondary-btn', 'invoices-week', () => set(shift(today, -6), today)),
+      button('See kuu', 'secondary-btn', 'invoices-month', () => set(`${today.slice(0, 8)}01`, today)));
+    return row;
+  }
+
+  function searchRow(body) {
+    const form = el('form', 'day-nav');
+    const input = el('input'); input.id = 'invoices-search'; input.type = 'search'; input.maxLength = 32;
+    input.placeholder = 'nt 123, K1-000123 või ülekandearve nr'; input.value = st.receipt;
+    input.setAttribute('aria-label', 'Arve number');
+    const go = el('button', 'secondary-btn', 'Otsi'); go.type = 'submit'; go.id = 'invoices-search-go';
+    form.append(field('Arve number', input), go);
+    if (st.receipt) {
+      const clear = button('Tühista otsing', 'secondary-btn', 'invoices-search-clear', () => {
+        st.receipt = ''; st.expanded = null; st.limit = 200; render(body);
+      });
+      clear.type = 'button'; form.append(clear);
+    }
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      st.receipt = input.value.trim().replace(/^#/, '');
+      st.expanded = null; st.limit = 200;
+      render(body);
+    });
+    return form;
+  }
+
+  function filterRow(body, canExport = true) {
+    const regs = flatRegisters();
+    const locSel = el('select'); locSel.id = 'invoices-location';
+    locSel.append(new Option('Kõik müügikohad', ''));
+    for (const p of st.places) locSel.append(new Option(p.name, String(p.id)));
+    locSel.value = st.location;
+    locSel.addEventListener('change', () => {
+      st.location = locSel.value;
+      const r = regs.find((x) => String(x.id) === st.register);
+      if (r && st.location && String(r.place.id) !== st.location) st.register = '';
+      st.expanded = null; st.limit = 200; render(body);
+    });
+    const regSel = el('select'); regSel.id = 'invoices-register';
+    regSel.append(new Option('Kõik kassad', ''));
+    for (const r of regs.filter((r) => !st.location || String(r.place.id) === st.location)) {
+      regSel.append(new Option(`${r.place.code} · ${r.name}${r.active ? '' : ' (väljas)'}`, String(r.id)));
+    }
+    regSel.value = st.register;
+    regSel.addEventListener('change', () => { st.register = regSel.value; st.expanded = null; st.limit = 200; render(body); });
+    const methodSel = el('select'); methodSel.id = 'invoices-method';
+    methodSel.append(new Option('Kõik makseviisid', ''));
+    for (const [k, label] of Object.entries(PAYMENT_ET)) methodSel.append(new Option(label, k));
+    methodSel.value = st.method;
+    methodSel.addEventListener('change', () => { st.method = methodSel.value; st.expanded = null; st.limit = 200; render(body); });
+    const statusSel = el('select'); statusSel.id = 'invoices-status';
+    statusSel.append(new Option('Kõik olekud', ''));
+    for (const [k, [label]] of Object.entries(STATUS)) statusSel.append(new Option(label, k));
+    statusSel.value = st.status;
+    statusSel.addEventListener('change', () => { st.status = statusSel.value; st.expanded = null; st.limit = 200; render(body); });
+    const csv = button('Laadi CSV', 'secondary-btn', 'invoices-csv', async () => {
+      try {
+        const { data } = await call(`/api/v1/admin/sales?${query({ format: 'csv' })}`);
+        const blob = new Blob([data], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = st.receipt ? 'arved-otsing.csv' : `arved-${st.from}-${st.to}.csv`;
+        document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+        announce('CSV laaditud');
+      } catch (e) {
+        announce(e.status === 413 ? 'CSV jaoks on liiga palju arveid. Kitsenda perioodi või filtreid.' : errText(e));
+      }
+    });
+    const row = el('div', 'day-nav');
+    row.append(field('Müügikoht', locSel), field('Kassa', regSel), field('Makseviis', methodSel),
+      field('Olek', statusSel));
+    if (canExport) row.append(csv);
+    if (st.location || st.register || st.method || st.status || st.receipt ||
+        st.from !== localDay() || st.to !== localDay()) {
+      row.append(button('Tühjenda filtrid', 'secondary-btn', 'invoices-reset', () => {
+        st.from = localDay(); st.to = st.from; st.receipt = ''; st.location = ''; st.register = '';
+        st.method = ''; st.status = ''; st.expanded = null; st.showReceipt = null; st.limit = 200;
+        render(body);
+      }));
+    }
+    return row;
+  }
+
+  function summary(d) {
+    const t = d.totals;
+    const dl = el('dl', 'shift-figures'); dl.id = 'invoices-summary';
+    const add = (key, label, text) => { const w = el('div', 'fig'); w.dataset.fig = key;
+      w.append(el('dt', null, label), el('dd', null, text)); dl.append(w); };
+    add('count', 'Arveid', String(t.count));
+    add('total', 'Müük', formatEuro(t.total_cents));
+    add('vat', 'Käibemaks', formatEuro(t.vat_cents));
+    add('refunded', 'Tagastatud', `${formatEuro(t.refunded_cents)} (${t.refund_count})`);
+    return dl;
+  }
+
+  function invoiceList(body) {
+    const list = el('ul', 'recon-list'); list.id = 'invoice-log';
+    for (const x of st.data.sales) list.append(invoiceRow(x, body));
+    return list;
+  }
+
+  function invoiceRow(x, body) {
+    const [statusText, statusCls] = STATUS[x.status] || [x.status, 'warning'];
+    const li = el('li', `recon-row ${statusCls}`); li.dataset.sale = x.id; li.dataset.receipt = String(x.receipt_no);
+    const top = el('div', 'recon-top');
+    const number = x.receipt_label ? `Arve ${x.receipt_label}` : `Arve #${x.receipt_no}`;
+    top.append(el('strong', null, number), el('span', `recon-badge ${statusCls}`, statusText),
+      el('small', null, `${stamp(x.created_at)} · üldnumber #${x.receipt_no} · ${x.location.name} · ` +
+        `${x.register.name} · ${x.cashier_name} · ${PAYMENT_ET[x.payment_method] || x.payment_method}`));
+    li.append(top);
+    const sums = el('dl', 'shift-figures');
+    const add = (key, label, value, extra = '') => { const w = el('div', 'fig'); w.dataset.fig = key;
+      w.append(el('dt', null, label), el('dd', null, `${formatEuro(value)}${extra}`)); sums.append(w); };
+    add('total', 'Kokku', x.total_cents);
+    add('net', 'Neto', x.net_cents);
+    add('vat', 'Käibemaks', x.vat_cents);
+    if (x.refunds.length) add('refunded', 'Tagastatud', x.refunded_cents, ` (${x.refunds.length})`);
+    li.append(sums);
+    for (const inv of x.customer_invoices) {
+      li.append(el('p', 'muted', `Ülekandearve nr ${inv.invoice_no} · viitenumber ${inv.reference_no} · ` +
+        `${inv.customer_name} · ${INV_ET[inv.status] || inv.status} · võlgu ${formatEuro(inv.outstanding_cents)} · ` +
+        `tähtaeg ${day(inv.due_date)}`));
+    }
+    const open = st.expanded === x.id;
+    li.append(button(open ? 'Peida detailid' : 'Ava arve', 'secondary-btn', `invoice-open-${x.receipt_no}`, () => {
+      st.expanded = open ? null : x.id; st.showReceipt = null; render(body);
+    }));
+    if (open) li.append(detail(x, body));
+    return li;
+  }
+
+  function detail(x, body) {
+    const box = el('div', 'invoice-detail'); box.dataset.detail = x.id;
+    const lines = el('ul', 'trace-list');
+    for (const ln of x.lines) {
+      lines.append(el('li', null, `${ln.quantity} × ${ln.name} · ${formatEuro(ln.unit_price_cents)} / tk · ` +
+        `${formatEuro(ln.gross_cents)} (KM ${pct(ln.vat_rate_bp)}, ${formatEuro(ln.vat_cents)})`));
+    }
+    box.append(el('div', 'section-label', 'Read'), lines);
+    if (x.refunds.length) {
+      box.append(el('div', 'section-label', 'Kreeditarved (tagastused)'));
+      const rl = el('ul', 'recon-list'); rl.id = `invoice-refunds-${x.receipt_no}`;
+      for (const r of x.refunds) {
+        const li = el('li', 'recon-row warning'); li.dataset.refund = String(r.refund_no);
+        const parts = [`Kreeditarve nr ${r.refund_no}`, stamp(r.created_at), formatEuro(r.total_cents),
+          PAYMENT_ET[r.payment_method] || r.payment_method, `kassa ${r.register.name}`,
+          `põhjus: ${r.reason}`, `kinnitas ${r.approved_by_name}`];
+        const top = el('div', 'recon-top');
+        top.append(el('strong', null, `Kreeditarve nr ${r.refund_no}`), el('small', null, parts.slice(1).join(' · ')));
+        li.append(top); rl.append(li);
+      }
+      box.append(rl);
+    }
+    const show = st.showReceipt === x.id;
+    const btn = button(show ? 'Peida tšekk' : 'Näita tšekki', 'secondary-btn', `invoice-receipt-btn-${x.receipt_no}`, async () => {
+      if (st.showReceipt === x.id) { st.showReceipt = null; render(body); return; }
+      st.showReceipt = x.id;
+      if (st.receipts[x.id] === undefined) {
+        try { st.receipts[x.id] = (await call(`/api/v1/sales/${x.id}/receipt.txt`)).data; }
+        catch (e) { st.receipts[x.id] = `Tšekki ei saanud laadida: ${errText(e)}`; }
+      }
+      render(body);
+    });
+    box.append(btn);
+    if (show) {
+      const pre = el('pre', 'recon-detail'); pre.id = `invoice-receipt-${x.receipt_no}`;
+      pre.textContent = st.receipts[x.id] ?? 'Laadin…';
+      box.append(pre);
+    }
+    return box;
+  }
+
+  function seriesSection(body) {
+    const wrap = el('section'); wrap.id = 'invoice-series';
+    wrap.append(el('div', 'section-label', 'Arve numbrid kassade kaupa'),
+      el('p', 'muted', 'Iga kassa number on lünkadeta ja kordub ainult ühe korra. Prefiksiga seeria trükitakse ' +
+        'tšekile (nt K1-000123); ilma prefiksita kehtib üldnumber. Muudatus logitakse ja jõustub järgmisel müügil; ' +
+        'numbreid ei kasutata uuesti.'));
+    const regs = flatRegisters();
+    if (!regs.length) { wrap.append(stateBox('ok', 'Kassasid pole veel lisatud.')); return wrap; }
+    const list = el('ul', 'recon-list'); list.id = 'series-list';
+    for (const r of regs) list.append(seriesRow(r, body));
+    wrap.append(list);
+    return wrap;
+  }
+
+  function seriesRow(r, body) {
+    const s = st.series[r.id] || { prefix: null, last_number: 0, next_number: 1, next_label: null };
+    const li = el('li', `recon-row ${r.active ? 'ok' : 'warning'}`); li.dataset.register = r.code;
+    const top = el('div', 'recon-top');
+    top.append(el('strong', null, `${r.name} (${r.code})`),
+      el('small', null, `${r.place.name} · ${r.active ? 'töös' : 'välja lülitatud'}`));
+    li.append(top);
+    const next = s.prefix ? `${s.prefix}-${String(s.next_number).padStart(6, '0')}` : `kassanumber ${s.next_number}`;
+    li.append(el('p', 'muted', s.prefix
+      ? `Seeria: ${s.prefix} · järgmine ${next} · viimane väljastatud ${s.last_number}`
+      : `Seeria väljas · tšekil on üldnumber · järgmine ${next} · viimane väljastatud ${s.last_number}`));
+    const msg = el('div'); msg.setAttribute('role', 'status');
+    const acts = el('div', 'q-actions');
+    if (st.seriesEdit === r.id) {
+      const prefix = el('input'); prefix.id = `series-prefix-${r.code}`; prefix.maxLength = 8;
+      prefix.value = s.prefix || ''; prefix.placeholder = 'nt K1 (tühi = väljas)';
+      const num = el('input'); num.id = `series-next-${r.code}`; num.type = 'number'; num.min = '1';
+      num.max = '99999999'; num.inputMode = 'numeric'; num.value = String(s.next_number);
+      const save = button('Salvesta', 'primary-btn', `series-save-${r.code}`, async () => {
+        const p = prefix.value.trim().toUpperCase();
+        const n = Number(num.value);
+        if (p && !PREFIX_RE.test(p)) {
+          msg.replaceChildren(stateBox('error', 'Prefiks: 1–8 tähte või numbrit (A–Z, 0–9) või jäta tühjaks.')); return;
+        }
+        if (!Number.isInteger(n) || n < 1 || n > 99_999_999) {
+          msg.replaceChildren(stateBox('error', 'Järgmine number peab olema täisarv 1–99 999 999.')); return;
+        }
+        try {
+          await call(`/api/v1/admin/registers/${r.id}/receipt-series`, { method: 'PUT',
+            body: { prefix: p || null, next_number: n } });
+          st.seriesEdit = null; announce(`Kassa ${r.name} seeria salvestatud`);
+          await render(body);
+        } catch (e) {
+          if (e instanceof Error && e.status === 409) {
+            msg.replaceChildren(stateBox('error', 'Järgmine number peab olema suurem kui viimane väljastatud number – ' +
+              'numbreid ei kasutata uuesti.'));
+          } else if (e instanceof Error && e.status === 422) {
+            msg.replaceChildren(stateBox('error', 'Kontrolli välju: prefiks A–Z/0–9 (kuni 8) ja number alates 1.'));
+          } else if (e instanceof Error && e.status === 403) {
+            msg.replaceChildren(stateBox('error', 'Seda seeriat saab muuta ainult selle koha juht või omanik.'));
+          } else { msg.replaceChildren(stateBox('error', errText(e))); }
+        }
+      });
+      const cancel = button('Loobu', 'secondary-btn', `series-cancel-${r.code}`, () => {
+        st.seriesEdit = null; st.seriesMsg = null; render(body);
+      });
+      acts.append(field('Prefiks', prefix), field('Järgmine number', num), save, cancel);
+      li.append(acts, msg);
+      return li;
+    }
+    acts.append(button('Muuda seeriat', 'secondary-btn', `series-edit-${r.code}`, () => {
+      st.seriesEdit = r.id; st.seriesMsg = null; render(body);
+    }), button('Kontrolli päevikut', 'secondary-btn', `series-journal-${r.code}`, async () => {
+      try {
+        const { data } = await call(`/api/v1/admin/registers/${r.id}/journal/verify`);
+        st.journal[r.id] = data;
+        announce(data.ok ? `Päevik korras (${data.entries} kirjet)` : 'Päevikus on probleeme');
+        render(body);
+      } catch (e) { st.journal[r.id] = { ok: false, entries: 0, problems: [errText(e)] }; render(body); }
+    }));
+    li.append(acts, msg);
+    const j = st.journal[r.id];
+    if (j) {
+      li.append(j.ok
+        ? stateBox('ok', `Päevik korras: ${j.entries} kirjet, ahel terve.`)
+        : stateBox('error', `Päevik on katki: ${(j.problems || []).join('; ') || 'tundmatu viga'}`));
+    }
+    return li;
+  }
+
+  return { render };
+}

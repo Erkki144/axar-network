@@ -103,6 +103,14 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/inventory/suppliers'", "'/api/v1/inventory/items'", "'/api/v1/inventory/documents'",
         "`/api/v1/inventory/documents/${d.id}/post`", "`/api/v1/inventory/documents/${d.id}/returns`",  # G8: stock back to supplier, keyed by return no
         "'/api/v1/inventory/production'",  # G8: batch production (keyed; own place's warehouse; audited)
+        # P1 packs: made on an invoice line or on the stock card, retired/renamed there (no money; audited)
+        "`/api/v1/inventory/items/${itemId}/packs`", "`/api/v1/inventory/items/${r.item_id}/packs`",
+        "`/api/v1/inventory/packs/${x.id}`", "'/api/v1/inventory/receiving/match'",
+        # PRODUCT CORE S2: what arrived per line (append-only, audited; the invoice posts only that)
+        "`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`",
+        # PRODUCT CORE G1: stock item groups and moving items between them (master data, audited, no stock)
+        "'/api/v1/inventory/item-groups'", "`/api/v1/inventory/item-groups/${g.id}`", "`/api/v1/inventory/item-groups/${g.id}`",
+        "'/api/v1/inventory/items'", "'/api/v1/inventory/items/regroup'", "'/api/v1/inventory/items/regroup'",
         # G8 Tootmine: a new finished good, its batch recipe and the batch recipe's live cost
         "'/api/v1/inventory/items'", "'/api/v1/inventory/recipes'", "'/api/v1/inventory/recipes/preview'",
         # G8 Laod: add a warehouse; rename it / make it the one the place's sales take stock from (audited)
@@ -111,6 +119,9 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/inventory/recipes'",
         "'/api/v1/inventory/sell-item'",  # G8: which stock item an offer takes (no money moves)
         "'/api/v1/inventory/transfers'",  # #14 goods between warehouses (keyed, no money moves)
+        # #60 S1: write-off (keyed; own place's warehouse; audited) and stocktake draft/lines/post/cancel
+        "'/api/v1/inventory/write-offs'", "'/api/v1/inventory/counts'", "`/api/v1/inventory/counts/${c.id}/lines`",
+        "`/api/v1/inventory/counts/${c.id}/post`", "`/api/v1/inventory/counts/${c.id}/cancel`",
         # G3 sandbox bank statement: each line is applied once by its bank transaction id (server-side)
         "'/api/v1/receivables/bank-import'",
         # C3: ask the (mock) provider about a lost card answer; creates no money
@@ -147,6 +158,8 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/admin/registers/${r.id}`", "`/api/v1/admin/registers/${r.id}`",
         # 09.12 tables + floor map (office only; no money moves)
         "'/api/v1/admin/tables'", "`/api/v1/admin/tables/${sel.id}`", "`/api/v1/admin/tables/${t.id}`",
+        # P1-6 invoice log: per-register receipt series (prefix + next number); audited, moves no money
+        "`/api/v1/admin/registers/${r.id}/receipt-series`",
     ]), paths
     assert src.count("method: 'POST'") + src.count("method: 'PUT'") == len(writes)
     for money in ("/api/v1/sales/cash'", "/pay-cash`", "/refunds`", "/payments`"):
