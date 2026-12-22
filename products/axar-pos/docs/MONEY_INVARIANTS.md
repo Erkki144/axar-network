@@ -55,3 +55,24 @@ Independent counterexamples: the prior combined tree accepted five malformed
 money/quantity claims in a synthetic enrolled-device stream. The new
 regressions also assert drawer running totals, original documents, retry
 behavior, and a change of price between initial quote and actual sale.
+
+### Dismissal is not financial reconciliation (F27)
+
+A device inbox entry has two different dimensions: whether the centre can
+apply it, and whether money actually moved. Dismissing an invalid sale or
+refund only ends the automatic posting attempt. Neither a signed device
+claim nor a manager's dismissal note proves physical receipt or payout.
+Keep dismissed financial entries in R13 as incomplete and in the existing
+location-scoped Office review screen; the legacy pending-only API remains
+compatible. Display the reported gross and cash separately; a missing,
+invalid or out-of-range amount is unknown, not zero. Do not net unrelated
+claims or add any of them to confirmed drawer, revenue, stock or books totals.
+
+The unresolved cases require actual cash count / independent tender evidence
+and an approved corrective accounting policy. There is intentionally no
+"mark financially resolved" action in this change, no new ledger entry and
+no migration. A successful eligible retry remains the sole existing way
+to prove the central document, and cannot be performed on a dismissed row.
+Historical dismissals receive the same read-only warning without modifying
+any original documents. See the catalogue F27 regression and the Office
+browser journey in tests_e2e/test_office_admin.py.

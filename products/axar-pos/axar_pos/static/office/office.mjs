@@ -145,7 +145,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
 
   function drawReport(out) {
     const r = st.report;
-    const verdict = r.ok ? (r.complete ? 'Kõik registrid on kooskõlas.' : 'Vigu pole; mõni töö on veel pooleli (vt „Ootel“).')
+    const verdict = r.ok ? (r.complete ? 'Kõik registrid on kooskõlas.' : 'Kinnitatud registrites vastuolu ei leitud; kontroll on veel pooleli (vt „Ootel“).')
       : 'Registrid ei klapi: vaata punaseid ridu.';
     out.replaceChildren(stateBox(!r.ok ? 'error' : r.complete ? 'ok' : 'unconfirmed', verdict));
     const list = el('ul', 'recon-list'); list.id = 'recon-list';
@@ -161,6 +161,12 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
           : queued ? `Raamatupidamise vastuvõtt kinnitamata: ${queued} ${queued === 1 ? 'kirje' : 'kirjet'}.`
             : 'Raamatupidamise eksport on veel ettevalmistamisel.';
         li.append(el('p', 'muted', summary), el('p', 'muted', 'CSV allalaadimine ei kinnita vastuvõttu.'));
+      }
+      if (c.check === 'R13.offline_sync' && c.pending_count) {
+        li.append(el('p', 'muted', 'Kassade kinnitamata kirjed vajavad kontrolli. Tagasilükkamine ei tõenda raha liikumist.'));
+        li.append(button('Vaata võrguühenduseta kirjeid', 'secondary-btn', null, () => {
+          st.tab = 'quarantine'; remember(st.tab); render(root);
+        }));
       }
       if (c.check === 'R10.stock_ledger') {
         const purchase = [...c.problems, ...c.pending].filter((x) => x.purchase_invoice);
@@ -504,29 +510,42 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   async function renderQuarantine(body) {
     body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     let rows;
-    try { rows = (await call('/api/v1/sync/quarantine')).data; }
+    try { rows = (await call('/api/v1/sync/quarantine?include_dismissed=true')).data; }
     catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
     body.replaceChildren(el('div', 'section-label', 'Läbivaatust ootavad kassade kirjed'),
-      el('p', 'muted', 'Kassa saatis need kirjed, aga keskserver ei saanud neid rakendada. Midagi pole kadunud. Paranda põhjus (nt ava kassa) ja proovi uuesti, või lükka tagasi koos põhjusega.'));
+      el('p', 'muted', 'Kassa saatis need kirjed, aga keskserver ei saanud neid rakendada. Paranda põhjus (nt ava kassa) ja proovi uuesti, või lükka tagasi koos põhjusega. Tagasilükkamine ei kinnita raha liikumist ega lahenda rahalist erinevust.'));
     if (!rows.length) { body.append(stateBox('ok', 'Läbivaatust ootavaid kirjeid pole.')); return; }
     const list = el('ul', 'recon-list'); list.id = 'quarantine-list';
     for (const r of rows) {
       const li = el('li', 'recon-row warning'); li.dataset.row = String(r.id);
       const p = r.payload || {};
-      const total = p.expect?.total_cents;
+      const claim = r.money_claim || {};
+      const total = claim.claimed_total_cents;
+      const cash = claim.claimed_cash_cents;
+      const shown = (v) => Number.isSafeInteger(v) && v >= 0 ? formatEuro(v) : 'teadmata';
       li.append(el('div', 'recon-top'));
-      li.firstChild.append(el('strong', null, `${ENTRY_ET[r.entry_type] || r.entry_type} · kassa ${p.register_code || '?'} · ${total != null ? formatEuro(total) : ''}`),
+      li.firstChild.append(el('strong', null, `${ENTRY_ET[r.entry_type] || r.entry_type} · väidetud kassa ${typeof p.register_code === 'string' ? p.register_code : '?'} · ${shown(total)} (kassa väide)`),
         el('small', null, `${r.device_id} #${r.seq} · ${new Date(r.received_at).toLocaleString('et-EE')}`));
       li.append(el('p', 'muted', r.reason || ''));
+      if (['sale', 'refund'].includes(r.entry_type)) {
+        li.append(el('p', 'muted', `Kassa väidetud ${r.entry_type === 'refund' ? 'väljamakse' : 'sularaha'}: ${shown(cash)} · kinnitamata`));
+      }
+      if (r.status === 'dismissed') {
+        li.append(el('strong', null, 'Tagasi lükatud · raha vajab kontrolli'),
+          el('p', 'muted', r.resolution_note || 'Põhjus puudub'),
+          el('p', 'muted', 'Võrdle kassa tegelikku rahaseisu ja algdokumente. Tagasilükkamine ise ei tee rahakannet.'));
+        list.append(li);
+        continue;
+      }
       const note = el('input'); note.placeholder = 'tagasilükkamise põhjus (vähemalt 5 märki)'; note.className = 'q-note';
       const msg = el('div'); msg.setAttribute('role', 'status');
       const retry = button('Proovi uuesti', 'primary-btn q-retry', null, async () => {
-        try { await call(`/api/v1/sync/quarantine/${r.id}/retry`, { method: 'POST' }); announce('Kirje rakendati'); await renderQuarantine(body); }
+        try { await call(`/api/v1/sync/quarantine/${r.id}/retry`, { method: 'POST' }); st.report = null; announce('Kirje rakendati'); await renderQuarantine(body); }
         catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
       });
       const dismiss = button('Lükka tagasi', 'secondary-btn q-dismiss', null, async () => {
         if (note.value.trim().length < 5) { msg.replaceChildren(stateBox('error', 'Kirjuta põhjus (vähemalt 5 märki).')); return; }
-        try { await call(`/api/v1/sync/quarantine/${r.id}/dismiss`, { method: 'POST', body: { note: note.value.trim() } }); await renderQuarantine(body); }
+        try { await call(`/api/v1/sync/quarantine/${r.id}/dismiss`, { method: 'POST', body: { note: note.value.trim() } }); st.report = null; announce('Kirje tagasi lükatud; rahaline kontroll jääb avatuks'); await renderQuarantine(body); }
         catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
       });
       const actions = el('div', 'q-actions'); actions.append(retry, note, dismiss);

@@ -28,7 +28,7 @@ from datetime import datetime
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from . import events, inventory, services
+from . import events, inventory, services, sync
 from .stock_refs import decode_component, plan_modes, StockReferenceError
 from .consumers import BOOKS_EVENTS
 from .models import (
@@ -701,7 +701,7 @@ def _receivables(s: Session, tenant_id: str) -> _Finding:
 def _sync_inbox(s: Session, tenant_id: str) -> _Finding:
     """R13 (central): every accepted till journal entry points to the
     document it created, and each document was created by one entry only.
-    Quarantined entries wait for a manager (warning)."""
+    Quarantined entries wait for a manager; dismissal is not proof of money disposition."""
     f = _Finding("R13.offline_sync", "Kassade võrguühenduseta kirjed = keskserveri dokumendid")
     sales = set(s.scalars(select(Sale.id).where(Sale.tenant_id == tenant_id)))
     refunds = set(s.scalars(select(Refund.id).where(Refund.tenant_id == tenant_id)))
@@ -715,8 +715,10 @@ def _sync_inbox(s: Session, tenant_id: str) -> _Finding:
                        reason="accepted entry without its document")
             else:
                 seen[row.sale_id] += 1
-        elif row.status == "quarantined":
-            f.wait(device_id=row.device_id, seq=row.seq, entry_id=row.entry_id, reason=row.reason)
+        elif row.status == "quarantined" or sync.dismissed_money(row):
+            f.wait(device_id=row.device_id, seq=row.seq, entry_id=row.entry_id,
+                   status=row.status, entry_type=row.entry_type, **sync.money_claim(row),
+                   reason=("dismissed money claim remains unverified" if sync.dismissed_money(row) else row.reason))
     for doc, n in seen.items():
         if n > 1:
             f.fail(document=doc, entries=n, reason="one document created by several till entries")

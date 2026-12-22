@@ -218,3 +218,14 @@ def test_quarantine_review_scope_uses_enrolled_device_not_claimed_register(shop)
     assert refunds == []
     [remaining] = adm.get("/api/v1/sync/quarantine").json()
     assert remaining["id"] == all_rows[(d2, 2)]["id"] and remaining["status"] == "quarantined"
+
+    assert adm.post(f"/api/v1/sync/quarantine/{remaining['id']}/dismiss",
+                    {"note": "Investigate foreign claim"}).status_code == 200
+    assert {r["id"] for r in adm.get("/api/v1/sync/quarantine?include_dismissed=true").json()} == {
+        local2, remaining["id"]}
+    assert [r["id"] for r in manager1.get("/api/v1/sync/quarantine?include_dismissed=true").json()] == [local2]
+    other_tenant = w.admin(tenant="t-b")
+    assert other_tenant.get("/api/v1/sync/quarantine?include_dismissed=true").json() == []
+    assert other_tenant.post(f"/api/v1/sync/quarantine/{local2}/retry").status_code == 404
+    assert _push(till, d1, one2)["results"][0]["server_status"] == "dismissed"
+    assert len(_documents(w)[0]) == 2
