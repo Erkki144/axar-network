@@ -104,12 +104,13 @@ async function api(path, { method = 'GET', body, headers = {}, noLock = false } 
 // offline_limit_exceeded / clock_moved_back (423): the till's offline guard runs
 // AFTER the key lookup, so a same-key retry of a recorded sale would replay it;
 // a 423 therefore proves "nothing recorded with this key".
+// authority_denied (403) / authority_missing (423), #81 O2b: same guard, same place.
 // invoice_already_paid (409, #48): the refund looks its key up first; the invoice check comes after.
 // approval_required (403, #48 refund limit): same — the key is looked up first and the limit is
 // checked inside the refund's transaction, which is rolled back.
 const DEFINITIVE_CODES = new Set(['no_open_drawer', 'insufficient_tender', 'insufficient_drawer_cash',
   'over_refund', 'invalid_refund', 'not_found', 'order_changed', 'approval_invalid',
-  'offline_limit_exceeded', 'clock_moved_back', 'sold_out', 'invoice_already_paid', 'approval_required']);
+  'offline_limit_exceeded', 'clock_moved_back', 'authority_denied', 'authority_missing', 'sold_out', 'invoice_already_paid', 'approval_required']);
 const isDefinitive = (e) => e instanceof ApiError && (e.status === 422 || (DEFINITIVE_CODES.has(e.code) && [403, 404, 409, 422, 423].includes(e.status)));
 const isUncertain = (e) => !isDefinitive(e);
 
@@ -3376,6 +3377,8 @@ async function loadProducts() {
 const OFFLINE_MSG = {
   offline_limit_exceeded: 'Kassa on lukus: keskserveriga pole ühendust olnud lubatud aja jooksul. Senised müügid on alles ja sünkroonitakse, kui ühendus taastub.',
   clock_moved_back: 'Kassa kell on tagasi keeratud – müük on peatatud. Paranda kassa kell.',
+  authority_denied: 'Sul pole selles kassas selleks õigust. Midagi ei salvestatud. Küsi juhatajalt õigust või lase teha see kolleegil, kellel õigus on.',
+  authority_missing: 'Kassa pole keskserverist töötajate õigusi saanud. Ühenda kassa korra internetti, siis saab müüa.',
 };
 const OFFLINE_WARN_S = 12 * 3600;
 const OFFLINE = { edge: null, timer: null };

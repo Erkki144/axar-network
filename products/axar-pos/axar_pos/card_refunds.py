@@ -157,7 +157,7 @@ def _attempt(s: Session, tenant_id: str, register_id: int, cashier_id: str, role
         return att, False
 
     from . import offline
-    offline.guard(s, settings, tenant_id, now)
+    offline.guard(s, settings, tenant_id, now, staff_id=cashier_id, permission="refund.request")
     services.get_register(s, tenant_id, register_id)
     if services.get_open_drawer(s, tenant_id, register_id) is None:
         raise NoOpenDrawer("open this register's cash drawer before refunding")

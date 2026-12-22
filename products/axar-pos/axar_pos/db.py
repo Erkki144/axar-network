@@ -66,6 +66,12 @@ def migrate(engine: Engine) -> None:
         # rolls back any new schema objects (BEGIN IMMEDIATE in make_engine).
         with engine.begin() as conn:
             Base.metadata.create_all(conn)
+            # 0047 adds a column as well as a table. create_all cannot add
+            # columns to an existing inbox. Keep existing accepted/quarantined
+            # entries unchanged; their missing original device time stays NULL.
+            columns = {c["name"] for c in inspect(conn).get_columns("device_inbox")}
+            if "entry_at" not in columns:
+                conn.exec_driver_sql("ALTER TABLE device_inbox ADD COLUMN entry_at DATETIME")
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)
@@ -95,6 +101,15 @@ def migrate(engine: Engine) -> None:
     with engine.begin() as conn:
         cfg.attributes["connection"] = conn
         command.upgrade(cfg, "head")
+        # A database used on the standalone 0047 draft can report "head"
+        # while never having run its now-linked 0046 predecessor. Do not start
+        # with missing/incorrect protection, or silently repair live history.
+        index = next((i for i in inspect(conn).get_indexes("supplier_documents")
+                      if i["name"] == "uq_supplier_document_note_link"), None)
+        if (index is None or not index["unique"]
+                or index["column_names"] != ["tenant_id", "matches_document_id"]
+                or index.get("dialect_options", {}).get("postgresql_where") is not None):
+            raise RuntimeError("supplier invoice link index is inconsistent; review before starting")
 
 
 def init_db(engine: Engine) -> sessionmaker[Session]:

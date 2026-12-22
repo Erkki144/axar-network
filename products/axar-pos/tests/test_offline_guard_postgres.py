@@ -23,7 +23,7 @@ def _seed(app, clock):
     with app.state.session_factory() as s:
         bind_tenant(s, "t-a")
         offline.record_contact(s, tenant_id="t-a", device_id=DEVICE, now=clock(), limit_hours=72)
-    return SimpleNamespace(edge_device_id=DEVICE)
+    return SimpleNamespace(edge_device_id=DEVICE, demo_identity=True)     # no permission snapshot: not the subject here
 
 
 def test_second_guard_waits_for_first_then_refuses_stale_clock(app, clock):
@@ -33,19 +33,19 @@ def test_second_guard_waits_for_first_then_refuses_stale_clock(app, clock):
     with app.state.session_factory() as a, app.state.session_factory() as b:
         bind_tenant(a, "t-a")
         bind_tenant(b, "t-a")
-        offline.guard(a, cfg, "t-a", newer)
+        offline.guard(a, cfg, "t-a", newer, staff_id="kassa1")
         # No sleep or thread scheduling assumption: the first transaction is
         # deliberately held open and PostgreSQL itself enforces a short wait.
         b.execute(text("SET LOCAL lock_timeout = '500ms'"))
         with pytest.raises(OperationalError) as err:
-            offline.guard(b, cfg, "t-a", older)
+            offline.guard(b, cfg, "t-a", older, staff_id="kassa1")
         assert getattr(err.value.orig, "sqlstate", None) == "55P03"
         b.rollback()
         a.commit()
     with app.state.session_factory() as s:
         bind_tenant(s, "t-a")
         with pytest.raises(offline.ClockMovedBack):
-            offline.guard(s, cfg, "t-a", older)
+            offline.guard(s, cfg, "t-a", older, staff_id="kassa1")
         s.rollback()
         bind_tenant(s, "t-a")
         assert s.get(EdgeSyncState, ("t-a", DEVICE)).max_seen_at == newer
@@ -61,9 +61,9 @@ def test_guard_refreshes_preloaded_watermark_after_parallel_commit(app, clock):
         # Keep a strong reference so the SQLAlchemy identity map retains old values.
         cached = stale.get(EdgeSyncState, ("t-a", DEVICE))
         assert cached.max_seen_at == clock()
-        offline.guard(fresh, cfg, "t-a", newer)
+        offline.guard(fresh, cfg, "t-a", newer, staff_id="kassa1")
         fresh.commit()
         with pytest.raises(offline.ClockMovedBack):
-            offline.guard(stale, cfg, "t-a", older)
+            offline.guard(stale, cfg, "t-a", older, staff_id="kassa1")
         assert cached.max_seen_at == newer
         stale.rollback()

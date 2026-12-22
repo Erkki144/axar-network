@@ -1,7 +1,7 @@
 """Offline sync #81/O2a: real centre auth, immutable device/register binding.
 
-Synthetic wire entries model an untrusted edge. This does not claim signed
-offline staff snapshots or authentic edge PIN events (O2b).
+Synthetic wire entries model an untrusted edge. Staff permission snapshots
+(O2b) are tested in test_offline_authority.py.
 """
 import hashlib
 import json
@@ -11,6 +11,9 @@ from test_auth import MGR_PW, open_drawer, settings, shop, world  # noqa: F401 -
 
 from axar_pos import journal
 from axar_pos.models import DeviceInbox, Refund, Sale
+
+
+VERSION = {}      # device id -> the permission version its entries name
 
 
 def _digest(text):
@@ -25,7 +28,7 @@ def _wire(device, clock, payload, *, seq=1, prev=journal.GENESIS, kind="sale"):
     body = {"id": journal.ulid(), "stream": f"device:{device}", "seq": seq, "type": kind,
             "entity": journal.ulid(), "summary": "1" * 64, "at": clock().isoformat()}
     wire = {**body, "prev_hash": prev, "hash": _digest(prev + _canonical(body))}
-    data = _canonical(payload)
+    data = _canonical({"authority_version": VERSION.get(device), **payload})
     return {"entry": wire, "payload": data, "payload_hash": _digest(data)}
 
 
@@ -41,7 +44,13 @@ def _sale_payload(shop, register_code):
 
 
 def _device_id(client):
-    return client.get("/api/v1/auth/me").json()["device_id"]
+    """The device's id, after its first contact: that is when a till gets its
+    staff permission snapshot (O2b), without which it may not sell."""
+    device = client.get("/api/v1/auth/me").json()["device_id"]
+    r = client.post("/api/v1/sync/push", {"device_id": device, "entries": []})
+    assert r.status_code == 200, r.text
+    VERSION[device] = json.loads(r.json()["authority"]["body"])["version"]
+    return device
 
 
 def _documents(w):
@@ -94,7 +103,8 @@ def test_refund_cannot_reference_another_device_sale_even_on_the_same_register(s
     manager = w.till(token, shop["manager"], "7351")
     d2 = _device_id(manager)
     assert d1 != d2
-    refund_payload = {"register_code": "L1R1", "cashier_id": shop["manager"], "role": "manager",
+    refund_payload = {"register_code": "L1R1", "cashier_id": shop["cashier"], "role": "manager",
+                      "approved_by": shop["manager"],
                       "reason": "test tagastus", "original_entry_id": sale["entry"]["id"],
                       "sale_lines": [[1, 1]], "expect": {"total_cents": 250}}
     forged = _wire(d2, w.clock, refund_payload, kind="refund")

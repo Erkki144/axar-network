@@ -138,3 +138,71 @@ Migration `0007_offline_limit`: `pos_settings` (central) and `edge_sync_state` (
 
 `device_inbox.sale_id` holds the id of the document an entry created (a sale or a refund).
 Mutation check: 4 of 5 deliberate bugs caught; the 5th (dropping the status check) is equivalent, because a quarantined or dismissed sale never has a central sale id.
+
+## O2b, first slice: signed staff permissions (#81)
+
+Every answer to `POST /api/v1/sync/push` for an enrolled, register-bound till carries `authority`: the current
+permission snapshot (`body`, canonical JSON) and its Ed25519 `signature`. Code: `axar_pos/authority.py`;
+tests: `tests/test_offline_authority.py`.
+
+| Rule | How |
+|---|---|
+| Staff are managed in OFFICE only | the centre writes one snapshot per till: staff ids, roles, who may use this till, who may approve, the offline limit. No names, no PIN, no PIN hash |
+| A change is dated | deactivating a person or changing their registers writes the new version in the same transaction; other changes at the till's next contact |
+| The till trusts only its centre | signature checked on receipt and before each sale or refund; an answer that fails is ignored as a whole (no acks, offline window not renewed); an older version never replaces a newer one |
+| A till refuses people the snapshot does not list | `403 authority_denied`; no snapshot or a changed one: `423 authority_missing`. Nothing is recorded |
+| Ingest checks the entry, not its word | version issued to this device, not expired (offline limit after it was replaced), not older than one already used; cashier allowed by that version **and** at the time of the entry; refund approver a different manager/owner; entry time not in the future, not before the version or the previous accepted entry (5 min tolerance) |
+| Nothing is lost | a failed check is quarantined with the reason `authority: …`; a retry repeats the check, so such an entry can only be dismissed with a note |
+
+**Setup.** On the centre: `python -m axar_pos.cli authority-public-key`; set the value on each till as
+`AXAR_POS_CENTRAL_PUBLIC_KEY` and pass it to `SyncAgent(central_public_key=…)`. Changing `AXAR_POS_SECRET_KEY` on the
+centre changes this key too: tills stop syncing (nothing is lost) until they get the new one.
+
+**Consequences to know.** A till that is offline when a person is deactivated keeps letting them sell until its next
+contact (at most the offline limit); those entries wait in quarantine. A till clock more than 5 minutes ahead gets its
+fresh entries quarantined (a retry later works); one more than 5 minutes behind can have entries refused after a
+permission change.
+
+**Not covered yet.** Checking a PIN on the till without the centre, and delivering staff to the till for it: the
+snapshot says who may work, not that the person at the till is that one. A till whose software was replaced can still
+backdate an entry as far as its previous accepted one. Posting money that a no longer allowed person took offline
+needs an owner decision; today it can only be reviewed and dismissed.
+
+Migration `0047_permission_snapshots`: table with RLS, `SELECT, INSERT` for the application role, and
+`device_inbox.entry_at`.
+
+### Integrated test candidate (#237 + #238)
+
+Revision chain is 0045 → 0046 (supplier invoice claim) → 0047 (permission snapshots).
+These are separate draft changes, not merged or deployed. An existing local SQLite
+inbox gains the nullable device timestamp and snapshot table within the same
+startup transaction as the supplier-note unique index. Existing inbox rows,
+including their original payload and status, remain unchanged; missing timestamps
+stay unknown rather than being reconstructed.
+
+A database created on the isolated 0047 draft may report the new head without
+having the 0046 index. Integrated PostgreSQL startup refuses that drift. Only a
+disposable draft database may be recreated. For a database that contains real
+history, stop, take a verified backup and plan a reviewed forward repair; do not
+downgrade or discard permission history to make the revision marker match.
+
+This integration does not resolve offline PIN identity, actual cash disposition
+after authority quarantine, key rotation, or real payment terminal operation.
+
+Verified on isolated integration copy of #238 7b856c2 and #237 b4f029c:
+
+- SQLite full pre-cross-test suite: 1078 passed, 59 skipped, 1 known xfail;
+  added cross-workflow regression ran separately (passed).
+- PostgreSQL 16 target set: 61 passed, 3 SQLite-only/skipped; added cross-workflow
+  regression separately (passed). Full PostgreSQL/CI still required.
+- Local Chromium: 10 flows (restaurant/bistro, offline banner, late invoice).
+- SQLite old-inbox regression failed before adding the column migration and
+  passed after. Removing the PostgreSQL index-drift check in a disposable copy
+  failed the specific expected-error regression; the unchanged copy passed.
+- New end-to-end synthetic cross-workflow regression: both till and centre,
+  signed permissions, receipt of 10 units for €10, 2 sold and 1 money-only
+  refund, repeated sync, late €20 invoice: 8 units/€16 stock + €4 COGS.
+  Duplicate invoice rejected. After staff deactivation a disconnected sale
+  reaches quarantine, not inventory or a central sale; R10 remains balanced,
+  R13 warns and the overall report is incomplete. Physical cash disposition
+  still requires the separate business policy. Test ran on SQLite and PG.

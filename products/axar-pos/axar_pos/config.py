@@ -43,6 +43,10 @@ class Settings:
     # local node - money operations journal to stream ``device:<id>`` and also
     # write a sync outbox row (same transaction) that the sync agent pushes.
     edge_device_id: str | None = None
+    # Edge node: the central server's public key (`python -m axar_pos.cli
+    # authority-public-key` on the centre). Staff permissions not signed with
+    # it are refused (#81 O2b).
+    central_public_key: str | None = None
     till_idle_minutes: int = 15
     session_absolute_hours: int = 12
     admin_idle_minutes: int = 15
@@ -84,6 +88,7 @@ class Settings:
             profile=os.environ.get("AXAR_POS_PROFILE", "dev"),
             inprocess_worker=os.environ.get("AXAR_POS_INPROCESS_WORKER") == "1",
             edge_device_id=os.environ.get("AXAR_POS_EDGE_DEVICE_ID") or None,
+            central_public_key=os.environ.get("AXAR_POS_CENTRAL_PUBLIC_KEY") or None,
             till_idle_minutes=int(os.environ.get("AXAR_POS_TILL_IDLE_MINUTES", "15")),
             db_pool_timeout_s=float(os.environ.get("AXAR_POS_DB_POOL_TIMEOUT", "5")),
         )
