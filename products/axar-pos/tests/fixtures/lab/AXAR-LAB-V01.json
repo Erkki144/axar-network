@@ -1,0 +1,101 @@
+{
+  "schema": "axar-pilot-oracle-v0",
+  "test_scope": "independent arithmetic fixture; no AXAR runtime assertion",
+  "id": "PRIME-LAB-V01",
+  "input": {
+    "currency": "EUR",
+    "tax_profile": "synthetic zero-tax fixture, not a fiscal/legal assertion",
+    "opening_drawer_cents": {
+      "D1": 5000,
+      "D2": 4000
+    },
+    "purchase": {
+      "site": "A",
+      "warehouse": "A-main",
+      "sku": "sealed",
+      "qty": 12,
+      "unit_cost_cents": 250
+    },
+    "alternate": {
+      "site": "B",
+      "warehouse": "B-main",
+      "qty": 0
+    },
+    "sale": {
+      "business_day": "D1",
+      "qty": 4,
+      "unit_price_cents": 500,
+      "cash_cents": 1000,
+      "card_cents": 1000
+    },
+    "refund": {
+      "business_day": "D2",
+      "qty": 1,
+      "card_cents": 500,
+      "disposition": "sealed_restocks_original_warehouse"
+    },
+    "card_processor_fee_cents": 50
+  },
+  "expected": {
+    "d1_sales_cents": 2000,
+    "d1_cash_close_cents": 6000,
+    "d1_COGS_cents": 1000,
+    "d2_refund_cents": 500,
+    "d2_cash_close_cents": 4000,
+    "d2_COGS_reversal_cents": 250,
+    "net_sales_cents": 1500,
+    "net_COGS_cents": 750,
+    "warehouse_A_qty": 9,
+    "warehouse_A_value_cents": 2250,
+    "warehouse_B_qty": 0,
+    "card_payout_cents": 450,
+    "card_clearing_remaining_cents": 0
+  },
+  "checks_not_run": [
+    "native AXAR E2E and hardware",
+    "concurrent configured policy",
+    "processor and accounting sandbox adapters"
+  ],
+  "evidence": [
+    {
+      "id": "V01-E01",
+      "purpose": "purchase and first sale",
+      "expected": "inventory 8 units / 2000 cents after day-one sale; exactly one posted synthetic cash tender and one simulated card tender on the same receipt",
+      "status": "arithmetic_checked_not_e2e"
+    },
+    {
+      "id": "V01-E02",
+      "purpose": "linked next-day refund",
+      "expected": "original day-one receipt and Z unchanged; new day-two refund 500 cents; sealed item returns to original warehouse at historical unit cost; alternate warehouse unchanged",
+      "status": "arithmetic_checked_not_e2e"
+    },
+    {
+      "id": "V01-E03",
+      "purpose": "payout and external acknowledgments",
+      "expected": "one simulated payout 450 cents; exact duplicate ACK has no effect; a pending or mismatched ACK cannot greenlight R8",
+      "status": "arithmetic_checked_not_e2e"
+    },
+    {
+      "id": "V01-E04",
+      "purpose": "failure variants",
+      "expected": "drop simulated response then reconcile original payment identity; three replays cannot duplicate tender, receipt, stock or ledger; only produce a new payment after verified final decline or operator policy",
+      "status": "proposed"
+    },
+    {
+      "id": "V01-E05",
+      "purpose": "concurrent policy and coverage",
+      "expected": "configured refund-policy decisions evaluated atomically, on original sale plus staff period; include a shift boundary without resetting the staff policy. Control policy values are test fixtures only; strict configured default is unchanged",
+      "status": "proposed"
+    }
+  ],
+  "process": [
+    "seed",
+    "receive stock",
+    "approve sale readiness",
+    "sell via two tenders",
+    "close D1",
+    "refund D2",
+    "reconcile payout",
+    "acknowledge ledger separately"
+  ]
+}
