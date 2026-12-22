@@ -3282,8 +3282,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {**doc_with_checks(s, d), **inventory.document_total(d)}
 
     @app.get("/api/v1/inventory/documents/{document_id}/stock-entries")
-    def inv_doc_movements(document_id: str, who: Stockkeeper, s: Db):
-        return inventory.supplier_document_movements(s, who.tenant_id, document_id)
+    def inv_doc_movements(document_id: str, who: Stockkeeper, s: Db, include_cost_evidence: bool = False):
+        moves = inventory.supplier_document_movements(s, who.tenant_id, document_id)
+        if not include_cost_evidence:
+            return moves  # existing API contract
+        from . import purchase_cost_evidence
+        return {"movements": moves, "cost_evidence": purchase_cost_evidence.inspect(s, who.tenant_id, document_id)}
 
     @app.get("/api/v1/inventory/recipes")
     def inv_recipe_get(who: Stockkeeper, s: Db, product_id: int | None = None, output_item_id: int | None = None):

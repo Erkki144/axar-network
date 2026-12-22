@@ -91,6 +91,13 @@ def test_open_variance_of_a_late_invoice_is_shown_not_booked_as_cogs(page):  # n
     expect(adjustment).to_have_count(1)
     expect(adjustment).to_contain_text("Kogus ei muutunud")
     expect(adjustment).to_contain_text("laoväärtuse muutus 8,00 €")
+    proof = invoice.locator(".purchase-cost-evidence")
+    expect(proof).to_contain_text("hinnavahe 10,00 €")
+    expect(proof).to_contain_text("Laoväärtuse muutus 8,00 €")
+    expect(proof).to_contain_text("müüdud kauba kulu muutus 0,00 €")
+    expect(proof).to_contain_text("avatud hinnavahe 2,00 €")
+    expect(proof).to_contain_text("1 hinnavahe(t) vajab lahendamist.")
+    expect(proof).to_contain_text("mitte raamatupidamise vastuvõtukinnitus")
 
 
 def test_a_bottle_back_from_a_mixed_sale_is_shown_as_an_open_variance(page):  # noqa: F811
@@ -227,6 +234,9 @@ def test_invoice_before_the_refund_the_office_sees_the_difference_back_in_stock(
     row = p.locator(f'#invoice-log > li[data-sale="{sale["id"]}"]')
     row.get_by_role("button", name="Ava arve").click()
     row.get_by_role("button", name="Näita laokandeid").click()
+    proof = row.locator(".invoice-stock-proof")
+    expect(proof).to_contain_text("Müük · Kontrollitud laokanded: 10,00 €")
+    expect(proof).to_contain_text("Tagastus · Kontrollitud laokanded: −20,00 €")
     cost = row.get_by_role("region", name="Omahinna muutused")
     expect(cost).to_contain_text("Algne kaubakulu 10,00 €")
     expect(cost).to_contain_text("Kaubakulu praegu 0,00 €")

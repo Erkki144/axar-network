@@ -324,7 +324,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
 
   function documentMovements(d) {
     return stockEntriesDetails({
-      css: 'purchase-stock-movements', path: `/api/v1/inventory/documents/${encodeURIComponent(d.id)}/stock-entries`,
+      css: 'purchase-stock-movements', path: `/api/v1/inventory/documents/${encodeURIComponent(d.id)}/stock-entries` +
+        (d.doc_type === 'invoice' && d.matches_document_id ? '?include_cost_evidence=true' : ''),
       empty: d.status === 'draft' ? 'Mustandil pole laokandeid.' : 'Sellel dokumendil pole seotud laokandeid.',
     });
   }
@@ -339,13 +340,17 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       if (!details.open) return;
       output.replaceChildren(el('p', 'muted', 'Laadin laokandeid…'));
       try {
-        const { data: moves } = await api(path);
+        const { data } = await api(path);
         if (current !== generation || !details.isConnected) return;
+        const moves = Array.isArray(data) ? data : data.movements;
+        output.replaceChildren();
+        if (data.cost_evidence && data.cost_evidence.status !== 'not_applicable') {
+          output.append(purchaseCostEvidence(data.cost_evidence));
+        }
         if (!moves.length) {
-          output.replaceChildren(el('p', 'muted', empty));
+          output.append(el('p', 'muted', empty));
           return;
         }
-        output.replaceChildren();
         if (recipeVersion != null) output.append(el('p', 'muted', `Kasutatud retsepti versioon: ${recipeVersion}`));
         output.append(stockEntriesList(moves, showCogs));
       } catch (e) {
@@ -356,6 +361,39 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       }
     });
     return details;
+  }
+
+  function purchaseCostEvidence(evidence) {
+    const box = el('div', 'purchase-cost-evidence');
+    box.append(el('strong', null, 'Hinnavahe kontroll'));
+    if (evidence.status === 'pending') {
+      box.append(el('p', 'muted', 'Ostuarve on kinnitamata. Hinnavahet ei ole laos kajastatud.'));
+    } else if (evidence.status === 'held') {
+      const reasons = {
+        source_document: 'Algne saateleht ei ole tõendatud.',
+        duplicate_link: 'Saatelehega on seotud mitu ostudokumenti.',
+        quantity: 'Arve ja saatelehe kogused ei klapi.',
+        freight: 'Transpordikulu ei ole võimalik netohinna põhjal jaotada.',
+        receipt: 'Saatelehe algsed laokanded ei klapi.',
+        warehouse: 'Lao seos ei ole tõendatud.',
+        posting_sequence: 'Hinnavahe kannete järjekord ei klapi.',
+        movement: 'Hinnavahe laokanded on vastuolus.',
+        variance: 'Avatud hinnavahe on vastuolus.',
+        cogs_shares: 'Müüdud kauba kulu seosed ei klapi.',
+        sum: 'Hinnavahe kogusumma ei klapi.',
+        offsetting_rows: 'Vastassuunalised hinnavahed ei klapi.',
+      };
+      box.append(stateBox('error', reasons[evidence.reason] || 'Hinnavahe vajab kontrolli.'));
+    } else {
+      box.append(el('p', null, `Saateleht ${evidence.delivery_note_no} · algne kaubaväärtus ${formatEuro(evidence.received_cost_cents)} · ` +
+        `arvestuslik kaubaväärtus arvel ${formatEuro(evidence.invoiced_cost_cents)} · hinnavahe ${formatEuro(evidence.difference_cents)}`));
+      box.append(el('p', null, `Laoväärtuse muutus ${formatEuro(evidence.stock_cents)} · ` +
+        `müüdud kauba kulu muutus ${formatEuro(evidence.cogs_cents)} · avatud hinnavahe ${formatEuro(evidence.open_cents)}`));
+      box.append(stateBox(evidence.status === 'balanced_open' ? 'warning' : 'ok',
+        evidence.status === 'balanced_open' ? `Summad klapivad, kuid ${evidence.open_count} hinnavahe(t) vajab lahendamist.` : 'Hinnavahe summa klapib.'));
+      box.append(el('p', 'muted', 'Summa kontroll, mitte raamatupidamise vastuvõtukinnitus.'));
+    }
+    return box;
   }
 
   function stockEntriesList(moves, showCogs) {
