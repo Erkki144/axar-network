@@ -1,0 +1,317 @@
+{
+  "version": 1,
+  "invariants": [
+    {
+      "id": "I01",
+      "rule": "Money is exact cents; VAT and every cumulative refund reverse the original amount without drift.",
+      "failure_catalog_ids": [
+        "F01",
+        "F02",
+        "F03",
+        "F04",
+        "F28"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_money_properties.py::test_vat_equals_exact_rational_vat_rounded_half_up",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_money_properties.py::test_all_money_arguments_require_actual_integer_type",
+          "minimum_cases": 6
+        },
+        {
+          "node": "tests/test_refund_allocation.py::test_p0_hundred_one_cent_units_refunded_one_by_one",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_payments.py::test_cash_rounding_only_on_final_cash_part",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_money_strict.py::test_price_change_between_quote_and_sale_cannot_hide_behind_same_cash_rounding",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_full_day_ui.py::test_a_full_day_every_tender_x_report_shift_close_and_z",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I02",
+      "rule": "One money-moving intent creates exactly one document; unknown payment does not become approved on retry.",
+      "failure_catalog_ids": [
+        "F05",
+        "F06",
+        "F07",
+        "F08",
+        "F09",
+        "F11"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_crash_recovery.py::test_lost_response_after_commit_never_sells_twice",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_payments.py::test_parallel_final_payments_issue_exactly_one_sale",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_payments.py::test_card_unknown_blocks_settlement_until_reconciled",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_sync.py::test_lost_response_and_replayed_batches_never_duplicate",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_bill_payments_ui.py::test_lost_tender_answer_recovers_once_after_reload",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_bill_payments_ui.py::test_declined_card_and_lost_card_answer_reconciled",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I03",
+      "rule": "Drawer running totals reconcile to immutable movements; closed days do not change silently.",
+      "failure_catalog_ids": [
+        "F10",
+        "F13",
+        "F14",
+        "F18"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_registers_and_concurrency.py::test_parallel_sales_vs_close_keep_drawer_consistent",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_registers_and_concurrency.py::test_close_refuses_when_running_total_disagrees_with_ledger",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_day_closing.py::test_r15_fails_when_a_closed_day_changes_afterwards",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_device_journal.py::test_deleted_entry_and_edited_hash_are_detected",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_day_closing_ui.py::test_x_report_on_the_till_and_z_close_in_the_office",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I04",
+      "rule": "Authorisation and data isolation apply to every tenant, device and location, including offline review.",
+      "failure_catalog_ids": [
+        "F12",
+        "F15",
+        "F20",
+        "F27"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_tenancy_and_identity.py::test_cannot_read_or_list_another_tenants_sales",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_device_binding.py::test_quarantine_review_scope_uses_enrolled_device_not_claimed_register",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_authority.py::test_deactivation_reaches_the_till_at_the_next_contact",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_authority.py::test_another_devices_version_is_refused",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_offline_banner.py::test_a_person_without_permission_is_told_so_and_the_basket_stays",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I05",
+      "rule": "A receipt affects the correct warehouse once; draft and ambiguous cost evidence cannot become a posting.",
+      "failure_catalog_ids": [
+        "F22",
+        "F26"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_purchase_cost_evidence.py::test_parallel_invoice_numbers_can_claim_note_only_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_purchase_cost_reconciliation.py::test_matching_stock_balance_cannot_hide_missing_invoice_adjustment",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_purchase_cost_reconciliation.py::test_draft_is_not_a_posting_and_orphan_is_a_problem",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_purchase_cost_evidence.py::test_opposing_open_variances_never_hide_each_other",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_inventory_ui.py::test_invoice_to_stock_to_recipe_to_sale",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I06",
+      "rule": "Production and sale record exact original recipe/component references, not mutable present-day settings.",
+      "failure_catalog_ids": [
+        "F29",
+        "F30"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_production.py::test_batch_stock_entries_stay_on_original_recipe_and_warehouse",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_stock_reference_boundary.py::test_hundredth_recipe_component_and_same_direct_item_have_distinct_sources",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_stock_reference_boundary.py::test_already_applied_legacy_collision_is_not_credited_as_proven",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_refund_stock.py::test_offline_restock_and_waste_follow_original_sale_and_late_invoice",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_sell_stock_item_ui.py::test_refund_uses_sale_time_stock_mode_after_office_unlinks_offer",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_office_invoices_ui.py::test_invoice_shows_100th_recipe_component_and_direct_line_separately",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I07",
+      "rule": "Stock and COGS value follow actual goods and original accounting references through late invoices and refunds.",
+      "failure_catalog_ids": [
+        "F26",
+        "F29",
+        "F30"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_late_invoice_lineage.py::test_prime_case_moved_and_produced_goods_carry_the_difference_and_nothing_is_cogs",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_books_stock.py::test_late_cost_stays_distinct_from_historical_sale",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_books_mapping.py::test_cross_outlet_refund_books_revenue_at_sale_and_cash_at_historical_drawer",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_late_invoice_variance_ui.py::test_invoice_before_the_refund_the_office_sees_the_difference_back_in_stock",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I08",
+      "rule": "No acknowledgement or dismissal is proof of external posting or physical payment; unresolved entries remain incomplete.",
+      "failure_catalog_ids": [
+        "F07",
+        "F26",
+        "F27"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_books_readback.py::test_lost_reply_and_restart_do_not_make_duplicate_entry",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_e2e_chain_reconciliation.py::test_accounting_acknowledged_without_receipt_is_not_success",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_money_review.py::test_dismissed_offline_cash_remains_unreconciled",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_money_review.py::test_untrusted_or_missing_money_claim_is_not_a_confirmed_zero",
+          "minimum_cases": 5
+        },
+        {
+          "node": "tests/test_offline_money_review.py::test_dismissed_refund_claim_does_not_cancel_accepted_sale",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_office_admin.py::test_dismissed_cash_claim_stays_visible_and_reconciliation_is_incomplete",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I09",
+      "rule": "Whole day connects source documents, inventory, POS, refunds, tills and reconciliation in one business flow.",
+      "failure_catalog_ids": [
+        "F19",
+        "F21",
+        "F26",
+        "F27",
+        "F29"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_e2e_chain_reconciliation.py::test_one_business_day_reconciles_across_every_register",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_core_offline_integration.py::test_signed_offline_cash_refund_late_invoice_and_authority_quarantine",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_books_stock.py::test_restaurant_day_receipt_to_cost",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_bistro_day_ui.py::test_a_bistro_day_from_packs_to_books",
+          "minimum_cases": 1
+        }
+      ]
+    }
+  ]
+}
