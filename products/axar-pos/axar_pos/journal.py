@@ -40,6 +40,7 @@ class JournalBroken(DomainError):
     code = "journal_broken"
 
 GENESIS = "0" * 64
+MAX_RECEIPT_NO = 99_999_999       # as OFFICE allows for a series
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
@@ -129,6 +130,27 @@ def next_register_receipt(s: Session, tenant_id: str, register: Register) -> tup
     n = _counter(s, tenant_id, f"rcpt:{register.id}", seed, floor)
     label = f"{register.receipt_prefix}-{n:06d}" if register.receipt_prefix else None
     return n, label
+
+
+def keep_register_receipt(s: Session, tenant_id: str, register: Register, number: int,
+                          label: str | None) -> tuple[int | None, str | None]:
+    """The number a till already printed for a sale it made itself: kept, not given anew.
+    The register's series moves past it. If another sale here holds that number, the money is
+    recorded all the same, with the printed label but without a place in the series; the
+    reconciliation (R5) names both. Same lock order as ``next_register_receipt``."""
+    from sqlalchemy.dialects import postgresql, sqlite
+
+    ins = (postgresql.insert if s.get_bind().dialect.name == "postgresql" else sqlite.insert)(TenantCounter)
+    name = f"rcpt:{register.id}"
+    last = s.scalar(select(func.max(Sale.register_receipt_no)).where(
+        Sale.tenant_id == tenant_id, Sale.register_id == register.id)) or 0
+    s.execute(ins.values(tenant_id=tenant_id, name=name, value=max(last, number)).on_conflict_do_update(
+        index_elements=[TenantCounter.tenant_id, TenantCounter.name],
+        set_={"value": case((TenantCounter.value >= number, TenantCounter.value), else_=number)}))
+    # The counter row is locked now: nobody else can take the number between this look and our commit.
+    taken = s.scalar(select(Sale.id).where(Sale.tenant_id == tenant_id, Sale.register_id == register.id,
+                                           Sale.register_receipt_no == number))
+    return (None if taken else number), label
 
 
 def append(s: Session, *, tenant_id: str, stream_id: str, entry_type: str, entity_id: str,

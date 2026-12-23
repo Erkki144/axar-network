@@ -280,7 +280,13 @@ def _numbering(s: Session, tenant_id: str) -> _Finding:
             f.fail(series="register", register_id=reg, repeated=[n for n, c in Counter(nos).items() if c > 1])
         elif nos[-1] - nos[0] + 1 != len(nos):
             f.wait(series="register", register_id=reg, first=nos[0], last=nos[-1], count=len(nos),
-                   note="gap in the register series: check the series floor changes")
+                   note="gap in the register series: a till's sale that waits for review or was dismissed, "
+                        "or a change of the series floor")
+    for label, n in s.execute(select(Sale.receipt_label, func.count()).where(
+            Sale.tenant_id == tenant_id, Sale.receipt_label.is_not(None))
+            .group_by(Sale.receipt_label).having(func.count() > 1).order_by(Sale.receipt_label)):
+        f.wait(series="label", receipt_label=label, count=int(n),
+               note="two customers hold the same number: a till lost its database before it sent the first one")
     return f
 
 

@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -43,7 +44,7 @@ from sqlalchemy import or_, and_, func, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
-from . import auth, authority, drawer_sync, services
+from . import auth, authority, drawer_sync, journal, services
 from .journal import GENESIS, wire_hash_ok
 from .models import Device, DeviceCursor, DeviceInbox, Product, Register
 
@@ -200,6 +201,23 @@ def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dic
     return reg, lines, made_at
 
 
+_LABEL = re.compile(r"[A-Z0-9]{1,8}-(\d{6,8})")
+
+
+def _printed_receipt(payload: dict) -> tuple[int, str | None] | None:
+    """The receipt number the customer holds. None = the entry names none."""
+    expect = payload.get("expect")
+    if not isinstance(expect, dict) or expect.get("register_receipt_no") is None:
+        return None
+    number = _integer(expect["register_receipt_no"], "register_receipt_no", minimum=1, maximum=journal.MAX_RECEIPT_NO)
+    label = expect.get("receipt_label")
+    if label is not None:
+        m = _LABEL.fullmatch(label) if isinstance(label, str) and label.isascii() else None
+        if m is None or int(m.group(1)) != number:
+            raise _Quarantine("invalid payload: receipt_label does not match register_receipt_no")
+    return number, label
+
+
 def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
            on_success) -> str:
     """Apply one entry; ``on_success(sess, sale_id)`` runs inside the same
@@ -220,6 +238,7 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
     reg, lines, made_at = _plan_sale(s, tenant_id, device_id, w, payload, settings, now)
     tendered = _integer(payload.get("tendered_cents"), "tendered_cents", minimum=0, maximum=100_000_000)
     expected_total, expected_cash = _expect_money(payload, "cash_due_cents")
+    printed = _printed_receipt(payload)
 
     def check_then_record(sess: Session, sale) -> None:
         # The preliminary quote is not proof: pricing is computed again when
@@ -235,7 +254,7 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
             s, tenant_id=tenant_id, register_id=reg.id, cashier_id=str(payload.get("cashier_id") or "edge")[:64],
             idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=tendered,
             settings=settings, now=now, occurred_at=made_at, before_commit=check_then_record,
-            hash_extra={"edge_device": device_id},
+            printed_receipt=printed, hash_extra={"edge_device": device_id},
             actor_device_id=device_id if not settings.demo_identity else None)
     except services.DomainError as e:
         s.rollback()

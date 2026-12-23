@@ -727,6 +727,7 @@ def create_cash_sale(
     actor_session_id: str | None = None,
     refuse_sold_out: bool = False,
     occurred_at: datetime | None = None,
+    printed_receipt: tuple[int, str | None] | None = None,
 ) -> tuple[Sale, bool]:
     """Create a cash sale on one register. Returns ``(sale, replayed)``.
 
@@ -739,6 +740,8 @@ def create_cash_sale(
     that arrives later (only ``sync`` passes it, after checking the time). It
     decides the business date, VAT rate, price, recipe and stock moment;
     ``now`` stays the time of recording. None = made now.
+
+    ``printed_receipt``: (number, label) the till already gave the customer for such a sale.
 
     A retry with the same key and identical body returns the original sale and
     creates nothing. The same key with a different body is a 409.
@@ -793,7 +796,9 @@ def create_cash_sale(
     receipt_no = next_number(s, tenant_id, "receipt", Sale, Sale.receipt_no)
     from . import journal
 
-    register_receipt_no, receipt_label = journal.next_register_receipt(s, tenant_id, register)
+    register_receipt_no, receipt_label = (
+        journal.next_register_receipt(s, tenant_id, register) if printed_receipt is None
+        else journal.keep_register_receipt(s, tenant_id, register, *printed_receipt))
 
     sale = Sale(
         id=sale_id,
@@ -1643,7 +1648,7 @@ def render_refund_receipt_text(refund: Refund, tenant_name: str, settings: Setti
         "TAGASTUS — SIMULEERITUD / DEMO".center(width),
         "-" * width,
         f"Tagastus nr {refund.refund_no}",
-        f"Algne tšekk nr {refund.original_sale.receipt_no}",
+        f"Algne tšekk nr {refund.original_sale.receipt_label or refund.original_sale.receipt_no}",
         f"{refund.register.location.name} · {refund.register.name}"[:width],
         f"Aeg {local:%d.%m.%Y %H:%M}",
         ("Kinnitus: kassapiir, ilma juhita" if refund.approver_role == FREE_REFUND_ROLE
