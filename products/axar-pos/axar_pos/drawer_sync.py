@@ -18,11 +18,11 @@ at the till's own time; the rest acts on exactly the drawer that opening made.
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, select
 from sqlalchemy.orm import Session
 
 from . import journal, services
-from .models import DeviceInbox, DrawerSession
+from .models import Device, DeviceInbox, DrawerSession
 from .money import format_eur
 
 OPEN, MOVE, CLOSE = "drawer_open", "cash_move", "drawer_close"
@@ -104,6 +104,20 @@ def _opened_by_entry(s: Session, tenant_id: str, device_id: str, entry_id) -> in
         raise sync._Quarantine(f"shift_not_opened: the opening of this shift is {row.status} "
                                "(resolve it first, then retry this entry)")
     return int(row.sale_id)
+
+
+def stranded(s: Session, tenant_id: str, drawer_ids) -> set[int]:
+    """Of these drawers, the open ones whose till will never close them: the shift came
+    from a till's journal and that device is revoked (lost, broken or set up again).
+    A revoked device never becomes active again and nothing more is taken from it."""
+    return {int(x) for x in s.scalars(
+        select(DeviceInbox.sale_id)
+        .join(Device, (Device.id == DeviceInbox.device_id) & (Device.tenant_id == DeviceInbox.tenant_id))
+        .where(DeviceInbox.tenant_id == tenant_id, DeviceInbox.entry_type == OPEN,
+               DeviceInbox.status.in_(("accepted", "resolved")), Device.revoked_at.is_not(None),
+               DeviceInbox.sale_id.in_(select(cast(DrawerSession.id, String)).where(
+                   DrawerSession.tenant_id == tenant_id, DrawerSession.status == "open",
+                   DrawerSession.id.in_(drawer_ids)))))}
 
 
 def _join(s: Session, tenant_id: str, register_id: int, float_cents: int) -> DrawerSession | None:

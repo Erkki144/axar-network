@@ -268,9 +268,14 @@ till's drawer and travel in the same order as its sales. Later entries name the 
 and the note visible. If the sale is accepted later, it goes into the shift open at that time, whose expected cash is
 then too high by the same sum; the two differences cancel out. How such money should be booked is the owner's decision.
 
-**Not covered.** A till whose database was lost never closes its old shift, so the next opening waits until someone
-closes the old one with a till session at the centre; OFFICE has no button for it. Until then sales go into the old
-shift. A shift opened before this version has no opening entry: its sales sync as before, its close waits.
+**A till that is gone never closes its shift** (database lost, machine broken). In OFFICE: accept or dismiss that till's
+waiting entries, revoke the device, then Vahetused → "Sulge vahetus siin" with the counted cash and a reason, then
+"Proovi uuesti" on the new till's opening. Only a shift that came from a revoked device can be closed there
+(`POST /api/v1/admin/drawers/{id}/close`); a working till's shift is counted on the till (409 `shift_has_till`). Order
+matters: after the device is revoked its waiting entries can no longer be accepted.
+
+**Not covered.** Until the old shift is closed, sales of the new till go into the old one: day totals are right, but the
+two shifts show opposite differences. A shift opened before this version has no opening entry: its sales sync as before, its close waits.
 
 ## Setting up a till with a code from OFFICE (#72, #81)
 

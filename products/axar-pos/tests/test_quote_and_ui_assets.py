@@ -150,6 +150,8 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/admin/staff/${s.id}/credentials`",  # #60: owner gives a manager office access
         # Z report: closes a business day (office, freezes figures; moves no money)
         "'/api/v1/admin/day-closures'",
+        # #81 the shift of a till that is gone: a count, once only (a second one is 409)
+        "`/api/v1/admin/drawers/${d.id}/close`",
         # 08.12 kitchens + till->kitchen routes (office only; no money moves)
         "'/api/v1/admin/kitchens'", "`/api/v1/admin/kitchens/${k.id}`", "`/api/v1/admin/kitchens/${k.id}`",
         "'/api/v1/admin/kitchen-routes'", "'/api/v1/admin/kitchen-timers'",
