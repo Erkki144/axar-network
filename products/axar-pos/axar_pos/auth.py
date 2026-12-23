@@ -328,9 +328,15 @@ class Principal:
 
 def audit(s: Session, now: datetime, event: str, outcome: str, *, tenant_id=None, staff_id=None,
           device_id=None, session_id=None, ip=None, detail=None) -> None:
-    s.add(AuthEvent(tenant_id=tenant_id, at=now, event=event, outcome=outcome, staff_id=staff_id,
-                    device_id=device_id, session_id=session_id, ip=(ip or "")[:64] or None,
-                    detail=(detail or "")[:300] or None))
+    row = dict(tenant_id=tenant_id, at=now, event=event, outcome=outcome, staff_id=staff_id,
+               device_id=device_id, session_id=session_id, ip=(ip or "")[:64] or None,
+               detail=(detail or "")[:300] or None)
+    if tenant_id is None:
+        # Row-level security lets the app role write a row of no company but never read it, and
+        # the id an ORM insert asks back is a read: on PostgreSQL that refused the whole request.
+        s.execute(AuthEvent.__table__.insert().inline().values(**row))
+    else:
+        s.add(AuthEvent(**row))
 
 
 def roles_at(staff: Staff, location_id: int | None) -> frozenset[str]:
