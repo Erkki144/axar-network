@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from axar_pos import auth, authority
 from axar_pos.db import init_db, make_engine, seed_demo
-from axar_pos.models import Device, DeviceJournalEntry, Register, Sale
+from axar_pos.models import Device, DeviceInbox, DeviceJournalEntry, Register, Sale, SyncOutbox
 from conftest import Server
 from test_cashier_ui import add, open_drawer, pay
 from test_server_auth import KEY, auth_server, login  # noqa: F401 - fixture
@@ -41,6 +41,7 @@ def edge_till(browser, auth_server, tmp_path):
     srv = Server(tmp_path / "till", {
         "AXAR_POS_DEMO_IDENTITY": None, "AXAR_POS_SEED_DEMO": None, "AXAR_POS_SECRET_KEY": TILL_KEY,
         "AXAR_POS_EDGE_DEVICE_ID": device, "AXAR_POS_CENTRAL_URL": auth_server.base,
+        "AXAR_POS_EDGE_DEVICE_TOKEN": token,
         "AXAR_POS_CENTRAL_PUBLIC_KEY": authority.public_key(KEY)}, before_start=set_up)
     ctx = browser.new_context(viewport={"width": 1024, "height": 768})
     page = ctx.new_page()
@@ -119,3 +120,64 @@ def test_centre_lock_stays_locked_after_real_disconnect(edge_till, auth_server):
     with Session(eng) as s:
         assert not s.scalars(select(Sale)).all()
     eng.dispose()
+
+
+def rows(srv, model):
+    eng = create_engine(srv.env["AXAR_POS_DATABASE_URL"])
+    with Session(eng) as s:
+        out = list(s.scalars(select(model)))
+    eng.dispose()
+    return out
+
+
+def until(check, seconds=30):
+    end = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < end, "did not happen in time"
+        time.sleep(0.2)
+
+
+def test_sales_made_while_the_centre_was_down_arrive_by_themselves_after_sign_out(edge_till, auth_server):
+    """Nobody is signed in and nobody presses anything when the centre comes back."""
+    p = edge_till
+    login(p, "Kati", "4829")
+    expect(p.locator("#cashier-name")).to_have_text("Kati")
+    open_drawer(p)
+    auth_server.stop()
+    for _ in range(2):
+        add(p, "Kohv")
+        pay(p, "5,00")
+        expect(p.locator("#change-due")).to_have_text("Tagasi 2,50 €")
+        p.keyboard.press("Escape")
+    lock(p)
+    until(lambda: any(r.attempts for r in rows(p.srv, SyncOutbox)))          # really tried and failed
+    assert [r.status for r in rows(p.srv, SyncOutbox)] == ["pending", "pending"]
+    auth_server.start()
+    until(lambda: all(r.status != "pending" for r in rows(p.srv, SyncOutbox)), 60)
+    # The centre has no open drawer for this till, so both wait there for a manager: received, not lost.
+    got = rows(auth_server, DeviceInbox)
+    assert [(r.seq, r.status) for r in got] == [(1, "quarantined"), (2, "quarantined")]
+    assert all("drawer" in r.reason for r in got)
+    time.sleep(3)                                                            # further rounds send nothing twice
+    assert len(rows(auth_server, DeviceInbox)) == 2
+
+
+def test_a_till_whose_sync_was_stopped_says_so_and_still_sells(edge_till):
+    p = edge_till
+    login(p, "Kati", "4829")
+    expect(p.locator("#cashier-name")).to_have_text("Kati")
+    open_drawer(p)
+    expect(p.locator("#offline-banner")).to_be_hidden()
+    add(p, "Kohv")
+    pay(p, "5,00")
+    until(lambda: rows(p.srv, SyncOutbox) and rows(p.srv, SyncOutbox)[0].status != "pending")
+    eng = create_engine(p.srv.env["AXAR_POS_DATABASE_URL"])
+    with Session(eng) as s:
+        s.scalars(select(SyncOutbox)).one().status = "rejected"
+        s.commit()
+    eng.dispose()
+    p.reload()
+    expect(p.locator("#offline-banner")).to_contain_text("ei jõua enam keskserverisse")
+    add(p, "Kohv")
+    pay(p, "5,00")
+    until(lambda: len(rows(p.srv, Sale)) == 2)

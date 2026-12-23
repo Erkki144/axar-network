@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, authority, availability, card_refunds, catalog, closing, edge_login, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
+from . import __version__, auth, authority, availability, card_refunds, catalog, closing, edge_login, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -903,7 +903,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     login_limiter = auth.RateLimiter(limit=20, window_s=300)
 
     lifespan = None
-    if settings.inprocess_worker:
+    # #81 O2b: a till's own node sends its journal to the centre by itself.
+    edge_sender = edge_sync.Runner(factory, settings) if edge_identity and settings.central_sync else None
+    if settings.inprocess_worker or edge_sender:
         import contextlib
         import threading
 
@@ -913,6 +915,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async def lifespan(app_: FastAPI):
             # Lifespan (Starlette >= 1.0 removed add_event_handler/on_event).
             stop = threading.Event()
+            if edge_sender:
+                edge_sender.start()
 
             def loop():
                 wid = f"inproc:{uuid.uuid4().hex[:8]}"
@@ -922,13 +926,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     except Exception:  # never kill the API; failures are recorded per consumer
                         log.exception("in-process worker round failed")
 
-            t = threading.Thread(target=loop, daemon=True, name="axar-worker")
-            t.start()
+            t = threading.Thread(target=loop, daemon=True, name="axar-worker") if settings.inprocess_worker else None
+            if t:
+                t.start()
             try:
                 yield
             finally:
                 stop.set()
-                t.join(timeout=5)
+                if edge_sender:
+                    edge_sender.stop()
+                if t:
+                    t.join(timeout=5)
 
     app = FastAPI(title="AXAR POS (simulated cash)", version=__version__, lifespan=lifespan)
     app.state.settings = settings
@@ -2702,21 +2710,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # ------------------------------------------------- offline sync (O1b)
 
+    def sync_caller(request: Request, s: Db, authorization: Annotated[str | None, Header()] = None,
+                    x_device_token: Annotated[str | None, Header()] = None) -> tuple[str, str | None]:
+        """(tenant, device; None = demo identity) of whoever pushes a journal: a till
+        session, or the till's own node with its device token alone (#81 O2b) - it
+        must deliver the day's sales also after everybody has signed out."""
+        if settings.demo_identity or authorization is not None:
+            who = need("sale")(identity(request, s, authorization, x_device_token,
+                                        *(request.headers.get(h) for h in ("x-tenant-id", "x-cashier-id", "x-role"))))
+            return who.tenant_id, None if who.demo else who.device_id
+        d = the_device(s, x_device_token)
+        bind_tenant(s, d.tenant_id)
+        if d.register_id is None:
+            raise services.Forbidden("this device is not bound to a register")
+        s.info["actor"] = {"kind": "system", "staff_id": None, "device_id": d.id, "session_id": None}
+        return auth.device_seen(s, d, settings.clock())
+
     @app.post("/api/v1/sync/push")
-    def sync_push(body: SyncPushIn, who: Seller, s: Db):
+    def sync_push(body: SyncPushIn, caller: Annotated[tuple, Depends(sync_caller)], s: Db):
         """A till pushes its journal (ADR-0012 §7). A device may only push its
         OWN stream; demo identity (tests/dev) may name the device."""
-        if not who.demo and who.device_id != body.device_id:
+        tenant_id, device_id = caller
+        if device_id is not None and device_id != body.device_id:
             raise services.Forbidden("a device may only push its own journal")
         for e in body.entries:
             if not isinstance(e.entry.get("seq"), int) or not isinstance(e.entry.get("id"), str):
                 raise services.DomainError("each entry needs an integer seq and an id")
-        out = sync.ingest(s, tenant_id=who.tenant_id, device_id=body.device_id,
+        out = sync.ingest(s, tenant_id=tenant_id, device_id=body.device_id,
                           items=[sync.Item(e.entry, e.payload, e.payload_hash) for e in body.entries],
                           settings=settings, now=settings.clock())
-        out["policy"] = {"offline_limit_hours": offline.offline_limit_hours(s, who.tenant_id)}
+        out["policy"] = {"offline_limit_hours": offline.offline_limit_hours(s, tenant_id)}
         # #81 O2b: who may work on this till, signed; null for a device that is not enrolled
-        out["authority"] = authority.for_device(s, tenant_id=who.tenant_id, device_id=body.device_id,
+        out["authority"] = authority.for_device(s, tenant_id=tenant_id, device_id=body.device_id,
                                                 secret_key=settings.secret_key, now=settings.clock())
         return out
 
@@ -2725,7 +2750,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """EDGE: may this till sell, and for how long without contact."""
         if not settings.edge_device_id:
             return {"edge": False}   # the central server is never limited; a plain answer, no 404 noise
-        return offline.status(s, tenant_id=who.tenant_id, device_id=settings.edge_device_id, now=settings.clock())
+        mine = {"tenant_id": who.tenant_id, "device_id": settings.edge_device_id}
+        return {**offline.status(s, **mine, now=settings.clock()), "queue": offline.queue(s, **mine)}
 
     @app.get("/api/v1/admin/pos-settings")
     def pos_settings_get(who: Who, s: Db):

@@ -85,10 +85,14 @@ class Server:
         self.env = env
         if before_start:
             before_start(env)
+        self.start()
+
+    def start(self):
+        """Also after ``stop``: the same database and the same address again."""
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "axar_pos.main:app",
              "--host", "127.0.0.1", "--port", str(self.port), "--log-level", "warning"],
-            cwd=ROOT, env=env)
+            cwd=ROOT, env=self.env)
         deadline = time.time() + 20
         while time.time() < deadline:
             try:

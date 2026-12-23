@@ -24,16 +24,14 @@ revoking the device belong to the edge packaging work (#72)."""
 from __future__ import annotations
 
 import hashlib
-import http.client
 import json
 from datetime import datetime
 from typing import Callable
-from urllib.parse import urlsplit
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from . import auth, authority, offline
+from . import auth, authority, edge_sync, offline
 from .models import AuthSession, Device, Staff, StaffRegisterGrant, StaffRole
 from .services import Forbidden
 
@@ -46,17 +44,13 @@ TIMEOUT_S = 3.0          # a person is waiting; the till's own page gives up aft
 
 
 def over_http(url: str) -> CentralPinLogin:
-    """AXAR_POS_CENTRAL_URL. HTTPS only (the PIN travels in it), except to this machine itself."""
-    u = urlsplit(url)
-    local = u.hostname in ("127.0.0.1", "localhost", "::1")
-    if not u.hostname or not (u.scheme == "https" or (u.scheme == "http" and local)):
-        raise ValueError("AXAR_POS_CENTRAL_URL must be an https:// address")
-    kind = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+    """AXAR_POS_CENTRAL_URL (https only, see ``edge_sync.connector``)."""
+    connect, prefix = edge_sync.connector(url, TIMEOUT_S)
 
     def ask(pin: str, device_token: str) -> tuple[int, dict | None]:
-        conn = kind(u.hostname, u.port, timeout=TIMEOUT_S)
+        conn = connect()
         try:
-            conn.request("POST", u.path.rstrip("/") + "/api/v1/auth/pin-login",
+            conn.request("POST", prefix + "/api/v1/auth/pin-login",
                          json.dumps({"pin": pin, "with_authority": True}),
                          {"Content-Type": "application/json", "X-Device-Token": device_token})
             r = conn.getresponse()

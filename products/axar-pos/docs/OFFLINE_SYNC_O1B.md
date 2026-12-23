@@ -108,8 +108,8 @@ UPDATE` (no `DELETE`) for the application role.
    be open centrally, otherwise the sale is quarantined and can be retried after
    the drawer is opened.
 4. **72 h limit** — done in O1c, see below.
-5. The agent's HTTP transport is injected (`send(body)`); the production
-   client for Windows/Android tills is part of the edge packaging work.
+5. The agent's HTTP transport — done, see "O2b, third slice". Installing the
+   node on Windows/Android tills is still the edge packaging work (#72).
 
 ## Migration numbering
 
@@ -216,9 +216,33 @@ the centre really stopped). No schema change.
 the PINs of people who used that till. Then revoke the device and give those people new PINs; disk encryption is #72.
 A till that is offline keeps accepting a withdrawn PIN until its next contact, at most the offline limit.
 
-**Not covered yet.** Installing a till's node (its device row, products and registers are still set up by hand, #72); the
-sync agent's own HTTP transport (P2-1); a manager who has no till grant, or has not unlocked this till online, cannot
+**Not covered yet.** Installing a till's node (its device row, products and registers are still set up by hand, #72); a manager who has no till grant, or has not unlocked this till online, cannot
 approve on it.
+
+## O2b, third slice: the till delivers its journal by itself (#81, P2-1)
+
+Code: `axar_pos/edge_sync.py`; tests: `tests/test_edge_sync.py` (real sockets and TLS), `tests_e2e/test_edge_login_ui.py`
+(two real servers, the centre stopped and started again). No schema change.
+
+| Rule | How |
+|---|---|
+| Sales leave the till without anybody signed in | a background thread in the till's node runs `SyncAgent`; a new sale goes out within about 2 s, a failed one with the agent's backoff (2 s … 5 min) |
+| The node identifies itself with its device token | `POST /api/v1/sync/push` accepts `X-Device-Token` without a session, only for that device's own journal and only while it is active and bound to a register. Every other route still needs a session, and a bad session is never replaced by the device token |
+| Only the centre's own answer counts | it must be JSON for this device with a signed permission snapshot; a Wi-Fi login page, redirect, 5xx or unsigned answer acknowledges nothing and does not renew the offline limit |
+| The line is encrypted | https with a trusted certificate; http only to the same machine |
+| A till that could never deliver does not start | `AXAR_POS_CENTRAL_URL` on a till without `AXAR_POS_EDGE_DEVICE_TOKEN` is a start-up error: PIN logins would keep renewing the limit while no sale leaves the till |
+| A stopped stream is visible | `GET /api/v1/sync/status` has `queue` (`pending`, `oldest_pending_at`, `stopped`); when the centre refused an entry the till shows a red banner. Selling goes on |
+
+**Setup.** On the till's node, besides the second slice's variables: `AXAR_POS_EDGE_DEVICE_TOKEN`, the token this device
+got when it was enrolled. It is a secret: keep it out of logs and backups that leave the till.
+
+**Risk to know.** Before, sending needed a person's session as well. Now whoever has the device token can send entries
+naming a person the signed permissions allow at that time. The centre's checks of version, person, time and amounts are
+unchanged. When a till is lost, revoke the device: its token stops working at once.
+
+**Not covered.** A real till, a slow or lossy network, a certificate behind a company proxy, several processes per
+node, and paying table bills offline (they still wait for review). The centre still needs its own open drawer for the
+till; without one the sales wait in the review queue.
 
 ### Integrated test candidate (#237 + #238)
 
