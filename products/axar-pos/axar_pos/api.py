@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, authority, availability, card_refunds, catalog, closing, edge_login, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
+from . import __version__, auth, authority, availability, card_refunds, catalog, closing, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -313,6 +313,9 @@ Identity = auth.Principal  # backwards-compatible name
 
 class EnrollIn(Strict):
     code: Annotated[str, Field(min_length=8, max_length=40)]
+    # #72: sent by a till's own node (edge_setup), not by a browser: the token it made for
+    # itself. The answer then also carries what the node needs to sell.
+    device_token: Annotated[str | None, Field(pattern=r"^[A-Za-z0-9_-]{43,100}$")] = None
 
 
 class PinLoginIn(Strict):
@@ -876,6 +879,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings.demo_identity and settings.secret_key:
         # Fail closed: header identity must never coexist with real auth.
         raise RuntimeError("AXAR_POS_DEMO_IDENTITY cannot be enabled when AXAR_POS_SECRET_KEY is set")
+    if settings.edge_state is not None:       # #72: go on as the till this node was set up as
+        edge_setup.restore(settings, admin_factory)
     box = auth.SecretBox(settings.secret_key) if settings.secret_key else None
     # First run (no company yet, real sessions): a one-time code for /setup/,
     # shown only in the server's own output, so only whoever runs the server
@@ -883,7 +888,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     setup_state = {"code": None}
     if box is not None and not settings.demo_identity:
         with admin_factory() as s0:
-            if first_run.setup_needed(s0):
+            if settings.edge_state is None and first_run.setup_needed(s0):
                 import secrets as _secrets
 
                 setup_state["code"] = settings.setup_code or _secrets.token_hex(4).upper()
@@ -894,8 +899,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     setup_lock = __import__("threading").Lock()
     pepper = auth.pin_pepper(settings.secret_key)  # #81 blind PIN index; None = PIN-only login off
     # #81 O2b: this process is a till's own node with real sign-in; PINs belong to the centre.
-    edge_identity = bool(settings.edge_device_id) and not settings.demo_identity
-    if edge_identity and (pepper is None or not settings.central_public_key):
+    # With ``edge_state`` it is one from the first start, also before anybody has entered the code (#72).
+    edge_identity = (settings.edge_state is not None or bool(settings.edge_device_id)) and not settings.demo_identity
+    waiting = settings.edge_state is not None and settings.edge_device_id is None
+    if edge_identity and not waiting and (pepper is None or not settings.central_public_key):
         raise RuntimeError("a till's node needs AXAR_POS_SECRET_KEY (its own, not the centre's) and "
                            "AXAR_POS_CENTRAL_PUBLIC_KEY")
     if edge_identity and authority.public_key(settings.secret_key) == settings.central_public_key:
@@ -1962,8 +1969,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/auth/devices/enroll", status_code=201)
     def enroll(body: EnrollIn, request: Request, s: Db):
         throttle(request, "enroll")
-        dev, raw = auth.enroll_device(s, code=body.code, ip=client_ip(request), now=settings.clock())
-        return {"device_token": raw, "device": device_out(dev)}
+        if edge_identity:
+            if settings.edge_state is None:
+                raise services.Conflict("this till was set up by hand; a code cannot change it")
+            raw, dev = edge_setup.run(settings, admin_factory, body.code)
+            return {"device_token": raw, "device": device_out(dev)}
+        if body.device_token is not None and settings.secret_key is None:
+            raise HTTPException(503, "AXAR_POS_SECRET_KEY is not configured")
+        dev, raw = auth.enroll_device(s, code=body.code, ip=client_ip(request), now=settings.clock(),
+                                      node_token=body.device_token)
+        out = {"device_token": raw, "device": device_out(dev)}
+        if body.device_token is not None:
+            bind_tenant(s, dev.tenant_id)
+            out["node"] = edge_setup.package(s, dev, settings)
+        return out
 
     @app.get("/api/v1/auth/device")
     def device_info(s: Db, x_device_token: Annotated[str | None, Header()] = None):

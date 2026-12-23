@@ -328,9 +328,15 @@ class Principal:
 
 def audit(s: Session, now: datetime, event: str, outcome: str, *, tenant_id=None, staff_id=None,
           device_id=None, session_id=None, ip=None, detail=None) -> None:
-    s.add(AuthEvent(tenant_id=tenant_id, at=now, event=event, outcome=outcome, staff_id=staff_id,
-                    device_id=device_id, session_id=session_id, ip=(ip or "")[:64] or None,
-                    detail=(detail or "")[:300] or None))
+    row = dict(tenant_id=tenant_id, at=now, event=event, outcome=outcome, staff_id=staff_id,
+               device_id=device_id, session_id=session_id, ip=(ip or "")[:64] or None,
+               detail=(detail or "")[:300] or None)
+    if tenant_id is None:
+        # Row-level security lets the app role write a row of no company but never read it, and
+        # the id an ORM insert asks back is a read: on PostgreSQL that refused the whole request.
+        s.execute(AuthEvent.__table__.insert().inline().values(**row))
+    else:
+        s.add(AuthEvent(**row))
 
 
 def roles_at(staff: Staff, location_id: int | None) -> frozenset[str]:
@@ -475,9 +481,31 @@ def _norm_code(code: str) -> str:
     return "".join(ch for ch in code.upper() if ch.isalnum())
 
 
-def enroll_device(s: Session, *, code: str, ip: str | None, now: datetime) -> tuple[Device, str]:
+class NodeNeedsRegister(Conflict):
+    code = "node_needs_register"
+
+
+class DeviceRevoked(Conflict):
+    code = "device_revoked"
+
+
+def enroll_device(s: Session, *, code: str, ip: str | None, now: datetime,
+                  node_token: str | None = None) -> tuple[Device, str]:
+    """``node_token``: a till's own node (``edge_setup``) brings the token it made
+    itself. The same code with the same token gives the same device again (the
+    first answer got lost), and a new code for the same register lets a till that
+    is already set up in again; neither makes a second device."""
     h = token_hash(_norm_code(code))
     ec = s.scalar(select(EnrollmentCode).where(EnrollmentCode.code_hash == h))
+    mine = None
+    if ec is not None and node_token is not None:
+        mine = s.scalar(select(Device).where(Device.token_hash == token_hash(node_token)))
+        if mine is not None and (mine.tenant_id, mine.register_id) != (ec.tenant_id, ec.register_id):
+            ec = mine = None                       # a code for another till: as good as no code
+        elif mine is not None and mine.revoked_at is not None:
+            raise DeviceRevoked("this device was revoked")
+        elif mine is not None and ec.used_at is not None and ec.device_id == mine.id:
+            return mine, node_token
     if ec is None or ec.used_at is not None or now >= ec.expires_at:
         if ec is not None:
             from .db import bind_tenant
@@ -489,8 +517,12 @@ def enroll_device(s: Session, *, code: str, ip: str | None, now: datetime) -> tu
     from .db import bind_tenant
 
     bind_tenant(s, ec.tenant_id)
-    raw = token()
-    dev = Device(id=str(uuid.uuid4()), tenant_id=ec.tenant_id, location_id=ec.location_id,
+    if node_token is not None:
+        reg = s.get(Register, ec.register_id) if ec.register_id is not None else None
+        if reg is None or not reg.active:
+            raise NodeNeedsRegister("a till's node needs a code made for an active register")
+    raw = node_token or token()
+    dev = mine or Device(id=str(uuid.uuid4()), tenant_id=ec.tenant_id, location_id=ec.location_id,
                  register_id=ec.register_id, name=ec.device_name, token_hash=token_hash(raw),
                  enrolled_by=ec.created_by, created_at=now, last_seen_at=now)
     # Single use under concurrency: conditional UPDATE claims the code.
@@ -500,7 +532,8 @@ def enroll_device(s: Session, *, code: str, ip: str | None, now: datetime) -> tu
         s.rollback()
         raise InvalidCredentials("enrolment code is invalid, used or expired")
     s.add(dev)
-    audit(s, now, "device.enroll", "ok", tenant_id=ec.tenant_id, device_id=dev.id, staff_id=ec.created_by, ip=ip)
+    audit(s, now, "device.enroll", "ok", tenant_id=ec.tenant_id, device_id=dev.id, staff_id=ec.created_by, ip=ip,
+          detail=None if node_token is None else "node=again" if mine else "node=new")
     s.commit()
     return dev, raw
 

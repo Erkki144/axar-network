@@ -870,3 +870,12 @@ def test_office_activity_log_names_people_and_devices_and_filters_problems(shop,
     # The office offers the tab only to whom the server will show it (no red 403 screen).
     assert mgr.get("/api/v1/auth/me").json()["audit_log"] is False
     assert adm.get("/api/v1/auth/me").json()["audit_log"] is True
+
+
+def test_an_unknown_enrolment_code_is_refused_and_audited(world):
+    """On PostgreSQL this was a 500 without any trace: the audit row has no company."""
+    r = world.c.post("/api/v1/auth/devices/enroll", json={"code": "AAAA-BBBB-CCCC-DDDD"})
+    assert (r.status_code, r.json()["error"]) == (401, "invalid_credentials")
+    with world.app.state.session_factory() as s:
+        [event] = s.scalars(select(AuthEvent).where(AuthEvent.event == "device.enroll"))
+        assert (event.tenant_id, event.outcome, event.ip) == (None, "fail", "testclient")

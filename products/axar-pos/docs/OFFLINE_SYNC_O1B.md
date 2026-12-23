@@ -90,7 +90,9 @@ Tests: `tests/test_offline_sale_time.py`, `tests/test_offline_sale_time_stock.py
 
 | Variable | Meaning |
 |---|---|
-| `AXAR_POS_EDGE_DEVICE_ID` | Set on a till: this installation is an edge node and writes `sync_outbox` rows for this device. Unset on the central server. |
+| `AXAR_POS_CENTRAL_URL` | On a till: the address of the central server, https. |
+| `AXAR_POS_EDGE_STATE` | On a till: path of the node's own file, made on the first start. With it the till is set up at the till with a code from OFFICE; the hand-made settings below, `AXAR_POS_SECRET_KEY` and `AXAR_POS_CENTRAL_PUBLIC_KEY` are then not allowed. |
+| `AXAR_POS_EDGE_DEVICE_ID` | Set by hand on a till without `AXAR_POS_EDGE_STATE`: this installation is an edge node and writes `sync_outbox` rows for this device. Unset on the central server. |
 
 Migration `0006_offline_sync` adds `sync_outbox`, `device_cursors`,
 `device_inbox`, with row-level security on `tenant_id` and `SELECT, INSERT,
@@ -108,8 +110,9 @@ UPDATE` (no `DELETE`) for the application role.
    be open centrally, otherwise the sale is quarantined and can be retried after
    the drawer is opened.
 4. **72 h limit** — done in O1c, see below.
-5. The agent's HTTP transport — done, see "O2b, third slice". Installing the
-   node on Windows/Android tills is still the edge packaging work (#72).
+5. The agent's HTTP transport — done, see "O2b, third slice". First set-up with an
+   OFFICE code — done, see "Setting up a till". An installer for Windows/Android and
+   disk encryption are still the edge packaging work (#72).
 
 ## Migration numbering
 
@@ -216,7 +219,7 @@ the centre really stopped). No schema change.
 the PINs of people who used that till. Then revoke the device and give those people new PINs; disk encryption is #72.
 A till that is offline keeps accepting a withdrawn PIN until its next contact, at most the offline limit.
 
-**Not covered yet.** Installing a till's node (its device row, products and registers are still set up by hand, #72); a manager who has no till grant, or has not unlocked this till online, cannot
+**Not covered yet.** A manager who has no till grant, or has not unlocked this till online, cannot
 approve on it.
 
 ## O2b, third slice: the till delivers its journal by itself (#81, P2-1)
@@ -243,6 +246,35 @@ unchanged. When a till is lost, revoke the device: its token stops working at on
 **Not covered.** A real till, a slow or lossy network, a certificate behind a company proxy, several processes per
 node, and paying table bills offline (they still wait for review). The centre still needs its own open drawer for the
 till; without one the sales wait in the review queue.
+
+## Setting up a till with a code from OFFICE (#72, #81)
+
+Code: `axar_pos/edge_setup.py`; tests: `tests/test_edge_setup.py`, `tests_e2e/test_edge_setup_ui.py` (two real
+servers, the till starts from an empty folder). No schema change.
+
+1. The installer starts the node with `AXAR_POS_CENTRAL_URL`, `AXAR_POS_EDGE_STATE` and `AXAR_POS_DATABASE_URL`
+   (a file next to it), bound to 127.0.0.1.
+2. OFFICE → devices: make a code for that register. On the till open `/one/` and type it.
+3. The till asks for a PIN and is ready. The first PIN of each person needs the centre.
+
+| Rule | How |
+|---|---|
+| The code is all a person types | the node passes it to the centre and stores in one transaction: company, place, register, VAT rates, products, barcodes, approved prices of this place (also future ones), POS limits, cash rounding, time zone, day start. Ids stay the centre's |
+| No more than a sale needs | no people, PIN data, costs, stock, other registers or places. People are learnt at their PIN login |
+| A lost answer never uses up a code | the node makes and saves its device token before it asks; the same code with the same token gives the same device again |
+| Nothing half done | an answer that is incomplete, of another version or not the centre's leaves the database empty; the same code works again |
+| Receipt numbers are not repeated | the till's series starts after the last number the centre has for that register |
+| A browser that lost its data gets in again | a new code for the same register; the till stays the same device. It needs the centre |
+| File lost, database there | refused: the database may hold sales that were not sent. Put the file back |
+| Database lost, file there | the till becomes a new device (a new journal under the old one would stop the sync); the old file is kept as `….lost-<time>`. Revoke the old device in OFFICE |
+
+**Risks to know.** The file holds the till's key and device token in plain text (only the till's own user may read it on
+Linux; on Windows this depends on the folder's permissions). The centre's public key is trusted because it comes over
+https at set-up. Disk encryption is #72.
+
+**Not covered.** Product and price changes made after the set-up do not reach the till yet (P1-1d): a price approved later is
+sold at the old price and that sale waits for review at the centre. Tables, kitchens, recipes and stocked items are not
+sent, so on such a till a refund cannot put goods back to stock, only return the money. No installer, no real device tried.
 
 ### Integrated test candidate (#237 + #238)
 
