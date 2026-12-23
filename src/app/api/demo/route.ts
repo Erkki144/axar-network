@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const result = await runFreeDemo(url, email)
+    const result = await runFreeDemo(url)
 
     if (!result.success) {
       return NextResponse.json(
