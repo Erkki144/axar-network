@@ -307,10 +307,39 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const open = button(st.shift === d.id ? 'Peida liikumised' : 'Näita liikumisi', 'secondary-btn shift-open', null,
         () => { st.shift = st.shift === d.id ? null : d.id; renderShifts(body); });
       li.append(open);
+      if (d.stranded) li.append(strandedClose(d, body));
       if (st.shift === d.id) li.append(await shiftDetail(d.id));
       list.append(li);
     }
     body.append(list);
+  }
+
+  /** A shift whose till is gone (device revoked): the only one that is closed here. */
+  function strandedClose(d, body) {
+    const box = el('div', 'inv-form shift-stranded');
+    box.append(el('p', 'muted', 'Selle vahetuse kassa on tühistatud ja ei saa seda enam ise sulgeda.'));
+    if (st.shiftClose !== d.id) {
+      box.append(button('Sulge vahetus siin', 'secondary-btn', `shift-close-${d.id}`, () => { st.shiftClose = d.id; renderShifts(body); }));
+      return box;
+    }
+    const counted = el('input'); counted.id = 'shift-close-counted'; counted.inputMode = 'decimal'; counted.autocomplete = 'off';
+    const note = el('input'); note.id = 'shift-close-note'; note.maxLength = 300; note.placeholder = 'nt kassa läks katki';
+    const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
+    const go = button('Kinnita sulgemine', 'primary-btn', 'shift-close-confirm', async () => {
+      const cents = parseEuroInput(counted.value);
+      if (!Number.isSafeInteger(cents) || cents < 0) { msg.textContent = 'Sisesta loetud sularaha, nt 52,50.'; counted.focus(); return; }
+      if (note.value.trim().length < 5) { msg.textContent = 'Kirjuta põhjus (vähemalt 5 tähte).'; note.focus(); return; }
+      go.disabled = true; msg.textContent = '';
+      try {
+        const { data } = await call(`/api/v1/admin/drawers/${d.id}/close`, { method: 'POST',
+          body: { counted_cents: cents, note: note.value.trim() } });
+        st.shiftClose = null; announce?.(`Vahetus suletud, vahe ${formatEuro(data.variance_cents)}.`);
+        await renderShifts(body);
+      } catch (e) { go.disabled = false; msg.textContent = errText(e); }
+    });
+    box.append(field('Loetud sularaha sahtlis (€)', counted), field('Põhjus', note), msg, go,
+      button('Loobu', 'secondary-btn', 'shift-close-cancel', () => { st.shiftClose = null; renderShifts(body); }));
+    return box;
   }
 
   // ------------------------------------------------ day closing (Z report)
@@ -427,7 +456,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     logout: 'Väljalogimine', 'session.revoked': 'Sessioon lõpetatud', 'device.enroll': 'Seade seotud',
     'device.revoke': 'Seade tühistatud', 'enroll_code.create': 'Sidumiskood loodud', 'staff.create': 'Töötaja lisatud',
     'staff.pin_set': 'PIN muudetud', 'staff.registers_set': 'Kassaõigused muudetud', 'staff.credentials_set': 'Kontori ligipääs antud',
-    'staff.deactivate': 'Töötaja deaktiveeritud', 'pos_settings.changed': 'Kassa seaded muudetud',
+    'staff.deactivate': 'Töötaja deaktiveeritud', 'drawer.closed_in_office': 'Vahetus suletud OFFICE-is', 'pos_settings.changed': 'Kassa seaded muudetud',
     'stock.item_created': 'Laokaup lisatud', 'stock.supplier_created': 'Tarnija lisatud', 'stock.recipe_saved': 'Retsept salvestatud',
     'stock.warehouse_created': 'Ladu lisatud', 'stock.warehouse_changed': 'Ladu muudetud', 'stock.transferred': 'Kaup liigutatud',
     'stock.produced': 'Partii toodetud', 'pricing.list_created': 'Hinnakiri lisatud',

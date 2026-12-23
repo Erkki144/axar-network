@@ -45,6 +45,7 @@ from . import __version__, auth, authority, availability, card_refunds, catalog,
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
+from .money import format_eur
 from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Refund, Register,
                      Sale, StockCount, Tenant)
 
@@ -297,6 +298,11 @@ class DrawerCloseIn(Strict):
     note: Annotated[str | None, Field(max_length=500)] = None
 
 
+class OfficeDrawerCloseIn(Strict):
+    counted_cents: Cents
+    note: Annotated[str, Field(min_length=5, max_length=300)]
+
+
 class DrawerCashMoveIn(Strict):
     direction: Literal["in", "out"]
     amount_cents: Annotated[int, Field(strict=True, ge=1, le=100_000_000)]
@@ -309,6 +315,10 @@ class DrawerCashMoveApprovalRequest(DrawerCashMoveIn):
 
 
 Identity = auth.Principal  # backwards-compatible name
+
+
+class ShiftHasTill(services.Conflict):
+    code = "shift_has_till"
 
 
 class EnrollIn(Strict):
@@ -2167,9 +2177,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return dict(s.execute(select(auth.Staff.id, auth.Staff.display_name)
                               .where(auth.Staff.tenant_id == tenant_id)).all())
 
-    def _shift_out(d: DrawerSession, names: dict[str, str]) -> dict:
+    def _shift_out(d: DrawerSession, names: dict[str, str], stranded: set[int] = frozenset()) -> dict:
         reg = d.register
-        return {**_drawer_out(d), "register": {"id": reg.id, "code": reg.code, "name": reg.name},
+        return {**_drawer_out(d), "stranded": d.id in stranded, "register": {"id": reg.id, "code": reg.code, "name": reg.name},
                 "location": {"id": reg.location.id, "name": reg.location.name},
                 "opened_by_name": names.get(d.opened_by, d.opened_by),
                 "closed_by_name": names.get(d.closed_by, d.closed_by) if d.closed_by else None}
@@ -2188,7 +2198,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not tenant_wide:
             rows = [d for d in rows if d.register.location_id in who.location_ids]
         names = _names(s, who.tenant_id)
-        return {"business_date": day.isoformat(), "drawers": [_shift_out(d, names) for d in rows]}
+        stranded = drawer_sync.stranded(s, who.tenant_id, [d.id for d in rows])
+        return {"business_date": day.isoformat(), "drawers": [_shift_out(d, names, stranded) for d in rows]}
+
+    @app.post("/api/v1/admin/drawers/{drawer_id}/close")
+    def admin_drawer_close(drawer_id: int, body: OfficeDrawerCloseIn, who: Who, s: Db):
+        """Close a shift whose till is gone (its device is revoked). A shift of a
+        working till is counted and closed on that till, never from here."""
+        d = services.get_drawer(s, who.tenant_id, drawer_id)
+        auth.require_admin(who, d.register.location_id)
+        note = body.note.strip()
+        if len(note) < 5:
+            raise services.DomainError("a reason (at least 5 characters) is required")
+        if d.status == "open" and d.id not in drawer_sync.stranded(s, who.tenant_id, [d.id]):
+            raise ShiftHasTill("this shift belongs to a till that is still in use; close it on the till, or revoke "
+                               "the device first if the till is gone")
+        now = settings.clock()
+
+        def log_it(sess: Session, row: DrawerSession) -> None:
+            auth.audit(sess, now, "drawer.closed_in_office", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+                       device_id=who.device_id, session_id=who.session_id,
+                       detail=f"vahetus #{row.id}, {row.register.name}: oodatud {format_eur(row.expected_cents)}, "
+                              f"loetud {format_eur(row.counted_cents)}, vahe {format_eur(row.variance_cents)}")
+        d = services.close_drawer(s, who.tenant_id, drawer_id, who.cashier_id, body.counted_cents, note, now,
+                                  before_commit=log_it)
+        return _shift_out(d, _names(s, who.tenant_id))
 
     @app.get("/api/v1/admin/drawers/{drawer_id}")
     def admin_drawer(drawer_id: int, who: Who, s: Db):

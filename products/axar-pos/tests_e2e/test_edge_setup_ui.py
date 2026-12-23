@@ -5,15 +5,17 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 
 import pytest
 from playwright.sync_api import expect
 
+from axar_pos import auth
 from axar_pos.models import DeviceInbox, DrawerSession, Sale
 from conftest import ROOT, Server
 from test_cashier_ui import add, drawer_action, open_drawer, pay
 from test_edge_login_ui import rows, until
-from test_server_auth import auth_server, login  # noqa: F401 - fixture
+from test_server_auth import OWNER_PW, auth_server, login  # noqa: F401 - fixture
 
 
 @pytest.fixture
@@ -113,3 +115,54 @@ def test_after_a_restart_only_the_pin_is_asked_also_without_the_centre(new_till,
     add(p, "Kohv")
     pay(p, "5,00")
     expect(p.locator("#change-due")).to_have_text("Tagasi 2,50 €")
+
+
+def test_a_lost_tills_shift_is_closed_in_office(new_till, auth_server):
+    """The till's database is gone with its shift open. The manager revokes the device and closes the shift in OFFICE."""
+    p = new_till
+    enter(p, auth_server.enroll_code())
+    login(p, "Kati", "4829")
+    open_drawer(p)
+    add(p, "Kohv")
+    pay(p, "5,00")
+    expect(p.locator("#change-due")).to_have_text("Tagasi 2,50 €")
+    until(lambda: [x.status for x in rows(auth_server, DeviceInbox)] == ["accepted"] * 2)
+    p.srv.stop()                                                            # the machine is gone for good
+    o = p.context.new_page()
+    errors = []
+    o.on("pageerror", lambda e: errors.append(str(e)))
+    o.goto(f"{auth_server.base}/office/")
+    o.fill("#login-tenant", "demo")
+    o.fill("#login-user", "owner")
+    o.fill("#login-password", OWNER_PW)
+    o.fill("#login-totp", auth.totp_at(auth_server.env["_TOTP"], int(time.time()) // 30 + 1))
+    o.click("#login-submit")
+    o.click("#office-tab-shifts")
+    expect(o.locator("#shift-list .recon-row")).to_have_count(1)
+    expect(o.locator(".shift-stranded")).to_have_count(0)                   # the device is still valid: nothing to press
+    o.click("#office-tab-devices")
+    o.click(".device-revoke")
+    o.click(".device-revoke-confirm")
+    expect(o.locator(".recon-row.warning[data-device]")).to_have_count(1)
+    o.click("#office-tab-shifts")
+    expect(o.locator(".shift-stranded")).to_contain_text("ei saa seda enam ise sulgeda")
+    o.click(".shift-stranded button")
+    o.click("#shift-close-confirm")
+    expect(o.locator(".shift-stranded .dialog-error")).to_contain_text("Sisesta loetud sularaha")
+    o.fill("#shift-close-counted", "52,00")
+    o.click("#shift-close-confirm")
+    expect(o.locator(".shift-stranded .dialog-error")).to_contain_text("Kirjuta põhjus")
+    assert [d.status for d in rows(auth_server, DrawerSession)] == ["open"]
+    o.fill("#shift-close-note", "kassa läks katki")
+    o.click("#shift-close-confirm")
+    expect(o.locator('#shift-list [data-fig="variance"]')).to_contain_text("0,50")
+    expect(o.locator(".shift-stranded")).to_have_count(0)
+    o.click("#office-tab-recon")
+    o.click("#office-tab-shifts")                                           # read again from the server
+    expect(o.locator('#shift-list [data-fig="counted"]')).to_contain_text("52,00")
+    [d] = rows(auth_server, DrawerSession)
+    assert (d.status, d.expected_cents, d.counted_cents, d.variance_cents, d.note) == \
+        ("closed", 5250, 5200, -50, "kassa läks katki")
+    o.set_viewport_size({"width": 360, "height": 740})
+    assert o.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    assert errors == [], errors

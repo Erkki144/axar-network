@@ -394,6 +394,10 @@
         {
           "node": "tests/test_drawer_sync.py::test_a_dismissed_cash_movement_stays_visible",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_office_shift_close.py::test_a_working_tills_shift_is_never_closed_in_office",
+          "minimum_cases": 3
         }
       ],
       "browser": [
