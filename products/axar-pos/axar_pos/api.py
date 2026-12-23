@@ -2003,6 +2003,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if body.device_token is not None:
             bind_tenant(s, dev.tenant_id)
             out["node"] = edge_setup.package(s, dev, settings)
+            s.commit()                       # the register's prefix, if it had none
         return out
 
     @app.get("/api/v1/auth/device")

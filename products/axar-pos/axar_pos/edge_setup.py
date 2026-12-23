@@ -41,7 +41,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from . import auth, authority, edge_sync, sync
+from . import auth, authority, edge_sync, journal, sync
 from .models import (Device, DeviceInbox, Location, PosSettings, PriceList, PriceVersion, Product, ProductBarcode,
                      ProductGroup, Register, Sale, TaxRate, Tenant)
 from .services import Conflict, DomainError
@@ -51,7 +51,6 @@ log = logging.getLogger("axar.edge_setup")
 TIMEOUT_S = 6.0                   # the till's page gives up after 8 s; trying again is safe
 MAX_ANSWER = 30_000_000
 FORMAT = 1
-MAX_RECEIPT_NO = 99_999_999       # as OFFICE allows for a series
 _ONE = threading.Lock()           # a double tap must not set the node up twice
 
 # (code, device token) -> (HTTP status, JSON); an exception = no answer
@@ -101,10 +100,20 @@ def _last_claimed_number(s: Session, tenant_id: str, register_id: int) -> int:
                 break
             before, expect = row.seq, sync.review_payload(row).get("expect")
             n = expect.get("register_receipt_no") if isinstance(expect, dict) else None
-            if type(n) is int and 1 <= n <= MAX_RECEIPT_NO:
+            if type(n) is int and 1 <= n <= journal.MAX_RECEIPT_NO:
                 last = max(last, n)
                 break
     return last
+
+
+def _give_prefix(s: Session, reg: Register) -> None:
+    """A till with its own database must print numbers that are unique in the whole company and go on
+    after a lost database. Without a prefix it would print a plain count that starts at 1 on every
+    till. The register gets "K<id>" (K1-000123) unless OFFICE chose one; it stays on the register."""
+    if reg.receipt_prefix is None:
+        taken = set(s.scalars(select(Register.receipt_prefix).where(Register.tenant_id == reg.tenant_id,
+                                                                    Register.receipt_prefix.is_not(None))))
+        reg.receipt_prefix = next(p for p in (f"{c}{reg.id}"[:8] for c in "KTRABCDEFGH") if p not in taken)
 
 
 def package(s: Session, device: Device, settings) -> dict:
@@ -115,6 +124,7 @@ def package(s: Session, device: Device, settings) -> dict:
     def rows(model, fields, *where):
         return [_out(r, fields) for r in s.scalars(select(model).where(model.tenant_id == tid, *where)
                                                    .order_by(model.id))]
+    _give_prefix(s, reg)
     last = s.scalar(select(func.max(Sale.register_receipt_no)).where(Sale.tenant_id == tid,
                                                                      Sale.register_id == reg.id)) or 0
     last = max(last, _last_claimed_number(s, tid, reg.id))
