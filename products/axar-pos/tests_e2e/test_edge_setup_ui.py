@@ -6,13 +6,12 @@ from __future__ import annotations
 import subprocess
 import sys
 
-import httpx
 import pytest
 from playwright.sync_api import expect
 
-from axar_pos.models import DeviceInbox, Sale
+from axar_pos.models import DeviceInbox, DrawerSession, Sale
 from conftest import ROOT, Server
-from test_cashier_ui import add, open_drawer, pay
+from test_cashier_ui import add, drawer_action, open_drawer, pay
 from test_edge_login_ui import rows, until
 from test_server_auth import auth_server, login  # noqa: F401 - fixture
 
@@ -42,17 +41,6 @@ def enter(page, code):
     page.keyboard.press("Enter")
 
 
-def open_central_drawer(srv):
-    """The same register's drawer at the centre; without it a sale is received but waits for a manager."""
-    api = f"{srv.base}/api/v1"
-    got = httpx.post(f"{api}/auth/devices/enroll", json={"code": srv.enroll_code()}).json()
-    h = {"X-Device-Token": got["device_token"]}
-    session = httpx.post(f"{api}/auth/pin-login", headers=h, json={"pin": "4829"}).json()
-    r = httpx.post(f"{api}/drawer/open", headers={**h, "Authorization": f"Bearer {session['token']}"},
-                   json={"register_id": got["device"]["register_id"], "opening_float_cents": 0})
-    assert r.status_code == 201, r.text
-
-
 def test_code_pin_sale_and_the_centre_has_it(new_till, auth_server):
     p = new_till
     enter(p, "AAAA-BBBB-CCCC-DDDD")
@@ -67,20 +55,29 @@ def test_code_pin_sale_and_the_centre_has_it(new_till, auth_server):
     expect(p.locator("#auth-title")).to_have_text("Sisselogimine")
     expect(p.locator("#device-where")).to_contain_text("Demo kohvik")
     expect(p.locator("#device-where")).to_contain_text("Kassa 1")
-    open_central_drawer(auth_server)
     login(p, "Kati", "4829")
     expect(p.locator("#cashier-name")).to_have_text("Kati")
     open_drawer(p)
     add(p, "Kohv")
     pay(p, "5,00")
     expect(p.locator("#change-due")).to_have_text("Tagasi 2,50 €")
-    until(lambda: rows(auth_server, DeviceInbox))
-    [got], [sale] = rows(auth_server, DeviceInbox), rows(p.srv, Sale)
-    assert (got.seq, got.entry_type, sale.total_cents, sale.cashier_id) == (1, "sale", 250, auth_server.staff["Kati"])
+    until(lambda: len(rows(auth_server, DeviceInbox)) == 2)                  # the shift, then the sale
+    [shift, got], [sale] = rows(auth_server, DeviceInbox), rows(p.srv, Sale)
+    assert (shift.seq, shift.entry_type, shift.status) == (1, "drawer_open", "accepted")
+    assert (got.seq, got.entry_type, sale.total_cents, sale.cashier_id) == (2, "sale", 250, auth_server.staff["Kati"])
     assert (got.status, got.reason) == ("accepted", None)                    # recorded, not only received
     [recorded] = rows(auth_server, Sale)
     assert (recorded.id, recorded.total_cents, recorded.vat_cents, recorded.cashier_id) == \
         (got.sale_id, 250, sale.vat_cents, auth_server.staff["Kati"])
+    p.keyboard.press("Escape")
+    drawer_action(p, "menu-close-drawer")                                   # counted and closed on the till only
+    p.fill("#counted-input", "52,50")
+    p.click("#close-next")
+    p.click("#confirm-close")
+    until(lambda: [d.status for d in rows(auth_server, DrawerSession)] == ["closed"])
+    [d] = rows(auth_server, DrawerSession)
+    assert (d.opening_float_cents, d.expected_cents, d.counted_cents, d.variance_cents, d.closed_by) == \
+        (5000, 5250, 5250, 0, auth_server.staff["Kati"])
 
 
 def test_a_code_of_another_register_is_explained(new_till, auth_server):

@@ -17,7 +17,7 @@ from axar_pos.api import create_app
 from axar_pos.config import Settings
 from axar_pos.models import DiningTable, Location, Product, Register, SyncOutbox, Tenant
 
-from conftest import Api
+from conftest import SalesOnlyTill
 from test_offline_sync import DEVICE, Net, agent, central, central_sales  # noqa: F401
 from test_payments import bill, open_bill, pay
 
@@ -40,7 +40,7 @@ def edge(tmp_path, clock):
     with app.state.session_factory() as s:
         offline.record_contact(s, tenant_id="t-a", device_id=DEVICE, now=clock(), limit_hours=72)
     with TestClient(app) as c:
-        api = Api(c, "t-a")
+        api = SalesOnlyTill(c, "t-a")
         api.app = app
         yield api
     app.state.engine.dispose()

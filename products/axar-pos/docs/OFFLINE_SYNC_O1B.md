@@ -106,9 +106,8 @@ UPDATE` (no `DELETE`) for the application role.
    Recording at the snapshot price comes with the signed price snapshot (O2).
 2. **Offline refunds** sync automatically since O3 (see below). Table bills paid
    offline (split/card/transfer) still go to the review queue.
-3. **Cash drawer** is per register on the central side; the till's drawer must
-   be open centrally, otherwise the sale is quarantined and can be retried after
-   the drawer is opened.
+3. **Cash drawer** — done, see "The till's shift". The till's own opening opens it at the
+   centre; a sale still waits if that opening waits.
 4. **72 h limit** — done in O1c, see below.
 5. The agent's HTTP transport — done, see "O2b, third slice". First set-up with an
    OFFICE code — done, see "Setting up a till". An installer for Windows/Android and
@@ -245,8 +244,33 @@ naming a person the signed permissions allow at that time. The centre's checks o
 unchanged. When a till is lost, revoke the device: its token stops working at once.
 
 **Not covered.** A real till, a slow or lossy network, a certificate behind a company proxy, several processes per
-node, and paying table bills offline (they still wait for review). The centre still needs its own open drawer for the
-till; without one the sales wait in the review queue.
+node, and paying table bills offline (they still wait for review).
+
+## The till's shift: opening, cash in / out, closing (#252)
+
+Code: `axar_pos/drawer_sync.py`; tests: `tests/test_drawer_sync.py`, `tests_e2e/test_edge_setup_ui.py`,
+`tests_e2e/test_edge_login_ui.py`. No schema change. **Update the centre before the tills**: an older centre does not
+know the new entries and puts them in the review queue.
+
+Three journal entries, `drawer_open`, `cash_move` and `drawer_close`, are written in the transaction that changes the
+till's drawer and travel in the same order as its sales. Later entries name the opening entry.
+
+| Rule | How |
+|---|---|
+| Nobody opens a drawer at the centre by hand | the till's opening opens it, at the till's own time and with its float |
+| One open drawer per register | another open drawer makes the opening wait (`drawer_already_open`); close it, then "Proovi uuesti". If it was opened by hand for this same shift (same float, nothing done in it, no other till's), the opening joins it |
+| Who may | signed permissions, as for sales. Cash out and a close with a difference need a manager, or one who approved it and is not the same person |
+| The centre does its own sums | expected cash comes from the centre's ledger. If the till expected another sum, the shift's note in OFFICE says both |
+| A day with a Z does not change | the entry waits (`day_closed`) |
+| A till past its offline limit | opens no new shift; cash in / out and closing still work, because that cash is real |
+
+**A sale of the shift waits for review when the shift is closed.** The shift closes all the same, with the difference
+and the note visible. If the sale is accepted later, it goes into the shift open at that time, whose expected cash is
+then too high by the same sum; the two differences cancel out. How such money should be booked is the owner's decision.
+
+**Not covered.** A till whose database was lost never closes its old shift, so the next opening waits until someone
+closes the old one with a till session at the centre; OFFICE has no button for it. Until then sales go into the old
+shift. A shift opened before this version has no opening entry: its sales sync as before, its close waits.
 
 ## Setting up a till with a code from OFFICE (#72, #81)
 

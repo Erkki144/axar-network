@@ -164,8 +164,9 @@ def refresh(s: Session, tenant_id: str, now: datetime) -> None:
 
 
 def problem(s: Session, *, tenant_id: str, device_id: str, seq: int, entry_at: datetime | None, payload: dict,
-            now: datetime, refund: bool) -> str | None:
-    """Why this journal entry of an ENROLLED device is not proven allowed."""
+            now: datetime, refund: bool, permission: str = "sale", manager: bool = False) -> str | None:
+    """Why this journal entry of an ENROLLED device is not proven allowed.
+    ``manager``: the person must be one here, or a different one approved it."""
     if entry_at is None:
         return "entry has no valid time"
     if entry_at > now + TOLERANCE:
@@ -196,9 +197,11 @@ def problem(s: Session, *, tenant_id: str, device_id: str, seq: int, entry_at: d
     in_force = s.scalar(mine.where(PermissionSnapshot.issued_at <= entry_at, PermissionSnapshot.version >= version)
                         .order_by(PermissionSnapshot.version.desc()).limit(1)) or snap
     for b, when in ((body, "in the till's permission version"), (json.loads(in_force.body), "when the entry was made")):
-        why = _denied(b, payload.get("cashier_id"), "refund.request" if refund else "sale")
+        why = _denied(b, payload.get("cashier_id"), "refund.request" if refund else permission)
         if why is None and refund:
             why = _approver_denied(b, payload.get("cashier_id"), payload.get("approved_by"), payload.get("role"))
+        if why is None and manager:
+            why = _manager_denied(b, payload.get("cashier_id"), payload.get("approved_by"))
         if why:
             return f"{why} {when}"
     return None
@@ -220,6 +223,14 @@ def _approver_denied(body: dict, staff_id, approver_id, role) -> str | None:
     if person is None or role not in REFUND_ROLES or role not in person["roles"]:
         return "refund approver was not a manager or owner here"
     return None
+
+
+def _manager_denied(body: dict, staff_id: str, approver_id) -> str | None:
+    def is_manager(who) -> bool:
+        return isinstance(who, str) and bool(set(body["staff"].get(who, {}).get("roles", ())) & set(auth.MANAGER_ROLES))
+    if is_manager(staff_id) or (approver_id != staff_id and is_manager(approver_id)):
+        return None
+    return "no manager or owner approved this"
 
 
 # ---------------------------------------------------------------------- edge

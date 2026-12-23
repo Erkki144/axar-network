@@ -244,7 +244,10 @@ def open_drawer(
     cashier_id: str,
     float_cents: int,
     now: datetime,
+    before_commit=None,
 ) -> DrawerSession:
+    """``before_commit(s, drawer)`` (here, in the close and in cash movements) runs in
+    the same transaction: the till's journal entry, or the centre's inbox row."""
     reg = get_register(s, tenant_id, register_id)
     if get_open_drawer(s, tenant_id, register_id) is not None:
         raise DrawerAlreadyOpen("this register already has an open drawer session")
@@ -265,6 +268,8 @@ def open_drawer(
             "drawer_id": d.id, "register_id": register_id, "opening_float_cents": float_cents},
             aggregate_type="drawer_session", aggregate_id=str(d.id), aggregate_version=1, now=now,
             location_id=reg.location_id)
+        if before_commit is not None:
+            before_commit(s, d)
         s.commit()
     except IntegrityError:  # concurrent open on the same register lost the race
         s.rollback()
@@ -353,7 +358,8 @@ def list_cash_movements(s: Session, tenant_id: str, drawer_id: int) -> list[Draw
 def record_cash_movement(s: Session, tenant_id: str, drawer_id: int, *,
                          direction: str, amount_cents: int, reason_code: str,
                          reason_text: str, actor: str, idempotency_key: str,
-                         now: datetime, approval_id: str | None = None) -> DrawerCashMovement:
+                         now: datetime, approval_id: str | None = None,
+                         before_commit=None) -> DrawerCashMovement:
     """Append a physical cash-custody movement, never revenue.
 
     Insertion and the guarded drawer counter update share one transaction.
@@ -417,6 +423,8 @@ def record_cash_movement(s: Session, tenant_id: str, drawer_id: int, *,
         "actor": actor, "approval_id": approval_id
     }, aggregate_type="drawer_cash_movement", aggregate_id=mid, aggregate_version=1, now=now,
        location_id=d.register.location_id)
+    if before_commit is not None:
+        before_commit(s, s.get(DrawerCashMovement, mid))
     s.commit()
     return s.get(DrawerCashMovement, mid)
 
@@ -466,6 +474,7 @@ def close_drawer(
     note: str | None,
     now: datetime,
     variance_allowed=None,
+    before_commit=None,
 ) -> DrawerSession:
     """``variance_allowed(s, drawer) -> bool`` is asked, inside the closing
     transaction, only when the counted cash differs from expected; False
@@ -539,6 +548,8 @@ def close_drawer(
         "counted_cents": d.counted_cents, "variance_cents": d.variance_cents},
         aggregate_type="drawer_session", aggregate_id=str(d.id), aggregate_version=2, now=now,
         location_id=d.register.location_id)
+    if before_commit is not None:
+        before_commit(s, d)
     s.commit()
     return d
 

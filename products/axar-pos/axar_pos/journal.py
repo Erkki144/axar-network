@@ -27,7 +27,8 @@ from datetime import datetime
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from .models import DeviceJournalEntry, Refund, Register, Sale, SyncOutbox, TenantCounter
+from .models import (DeviceJournalEntry, DrawerCashMovement, DrawerSession, Refund, Register, Sale, SyncOutbox,
+                     TenantCounter)
 from .services import DomainError
 
 
@@ -78,6 +79,20 @@ def refund_summary(refund: Refund, lines) -> dict:
             "total_cents": refund.total_cents, "vat_cents": refund.vat_cents,
             "cash_paid_cents": refund.cash_paid_cents,
             "lines": sorted([ln.line_no, ln.sku, ln.quantity, ln.gross_cents, ln.vat_cents] for ln in lines)}
+
+
+def drawer_summary(entry_type: str, row) -> dict:
+    """One step of a shift; only what that step fixed for good."""
+    out = {"type": entry_type, "id": str(row.id), "register_id": row.register_id}
+    if entry_type == "drawer_open":
+        return {**out, "opened_by": row.opened_by, "opened_at": row.opened_at.isoformat(),
+                "opening_float_cents": row.opening_float_cents}
+    if entry_type == "drawer_close":
+        return {**out, "closed_by": row.closed_by, "closed_at": row.closed_at.isoformat() if row.closed_at else None,
+                "expected_cents": row.expected_cents, "counted_cents": row.counted_cents,
+                "variance_cents": row.variance_cents}
+    return {**out, "drawer_id": row.drawer_session_id, "direction": row.direction, "amount_cents": row.amount_cents,
+            "reason_code": row.reason_code, "reason_text": row.reason_text, "actor": row.actor}
 
 
 def _entry_body(e: DeviceJournalEntry) -> dict:
@@ -134,13 +149,14 @@ def append(s: Session, *, tenant_id: str, stream_id: str, entry_type: str, entit
     return e
 
 
-def entry_id_for(s: Session, tenant_id: str, settings, entity_id: str) -> str | None:
+def entry_id_for(s: Session, tenant_id: str, settings, entity_id: str, entry_type: str = "sale") -> str | None:
     """The journal entry that recorded ``entity_id`` on THIS node's device
     stream (edge only; None centrally or if the document was not journaled here)."""
     if not settings.edge_device_id:
         return None
     return s.scalar(select(DeviceJournalEntry.id).where(
         DeviceJournalEntry.tenant_id == tenant_id, DeviceJournalEntry.entity_id == entity_id,
+        DeviceJournalEntry.entry_type == entry_type,
         DeviceJournalEntry.stream_id == f"device:{settings.edge_device_id}"))
 
 
@@ -212,4 +228,12 @@ def _current_summary(s: Session, tenant_id: str, e: DeviceJournalEntry) -> dict 
     if e.entry_type == "refund":
         rf = s.scalar(select(Refund).where(Refund.id == e.entity_id, Refund.tenant_id == tenant_id))
         return None if rf is None else refund_summary(rf, rf.lines)
+    if e.entry_type in ("drawer_open", "drawer_close"):
+        d = s.scalar(select(DrawerSession).where(DrawerSession.id == int(e.entity_id),
+                                                 DrawerSession.tenant_id == tenant_id))
+        return None if d is None else drawer_summary(e.entry_type, d)
+    if e.entry_type == "cash_move":
+        m = s.scalar(select(DrawerCashMovement).where(DrawerCashMovement.id == e.entity_id,
+                                                      DrawerCashMovement.tenant_id == tenant_id))
+        return None if m is None else drawer_summary(e.entry_type, m)
     return None
