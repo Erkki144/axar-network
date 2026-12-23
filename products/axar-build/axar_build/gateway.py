@@ -10,9 +10,9 @@ Rules enforced here, in this order, before anything leaves the machine:
    before the call; if it does not fit, the call is refused. Afterwards the reservation is replaced by the
    real cost. A failed call keeps its reservation charged (the provider may still bill it);
 5. the prompt is redacted first; only its hash is stored;
-6. a transport must be injected. This build ships NO network transport: provider adapters are proven
-   against recorded responses only. External calls stay off until the owner approves keys and a budget
-   and a live transport is added in its own reviewed PR.
+6. a transport must be injected. This gateway defaults to no network; the separately enabled
+   local patch worker injects only its loopback Ollama transport. External paid transports are not
+   shipped and remain off pending owner approval.
 """
 
 from __future__ import annotations
