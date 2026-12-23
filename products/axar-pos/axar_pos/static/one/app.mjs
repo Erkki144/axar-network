@@ -3255,6 +3255,7 @@ function showEnroll(note = '') {
         await showPinLogin();
       } catch (e) { msg.textContent = e.message; ok.disabled = false; }
     });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok.click(); });   // a disabled button ignores it
     c.append(input, msg, ok);
   });
 }

@@ -157,6 +157,7 @@
    "finantsid"
   ],
   "test_edge_login_ui.py": ["offline", "tootajad"],
+  "test_edge_setup_ui.py": ["offline", "tootajad"],
   "test_offline_banner.py": [
    "offline"
   ],

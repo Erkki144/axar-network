@@ -104,8 +104,8 @@ class Runner:
         self._agent: SyncAgent | None = None
 
     def agent(self) -> SyncAgent | None:
-        """None while this node has no device row yet (installation, #72)."""
-        if self._agent is None:
+        """None until this node has been set up (``edge_setup``)."""
+        if self._agent is None and self.settings.edge_device_id is not None:
             with self.factory() as s:
                 device = s.get(Device, self.settings.edge_device_id)
                 tenant_id = device.tenant_id if device else None
@@ -122,7 +122,11 @@ class Runner:
 
     def round(self) -> RoundResult:
         agent = self.agent()
-        return agent.run_until_idle()[-1] if agent else RoundResult("offline", detail="this node has no device yet")
+        if agent:
+            return agent.run_until_idle()[-1]
+        if self.settings.edge_device_id is None:
+            return RoundResult("not_set_up", detail="enter the code from OFFICE")
+        return RoundResult("offline", detail="this node has no device yet")
 
     def _loop(self) -> None:
         failures, before, pause = 0, None, 0.0
