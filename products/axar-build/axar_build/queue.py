@@ -194,14 +194,24 @@ def _expire(s: Session, now: datetime) -> None:
             audit(s, now, "system", "lease.expired", t.key, worker=owner, attempts=t.attempts, state=t.state)
 
 
-def lease_next(s: Session, now: datetime, worker_id: str, ttl: timedelta = LEASE) -> Task | None:
+def lease_next(s: Session, now: datetime, worker_id: str, ttl: timedelta = LEASE, *,
+               only_key: str | None = None, branch_prefix: str = "claude") -> Task | None:
+    # Opt-in local worker claims only the selected task; never hijack an existing Claude branch.
+    if branch_prefix not in ("claude", "aion") or (branch_prefix != "claude" and only_key is None):
+        raise BuildError("local worker requires an explicit task and known branch prefix")
     c = control(s)
     if c.stopped:
         raise Stopped(f"kill switch is on: {c.stop_reason}")
     _expire(s, now)
     # PostgreSQL: rows another worker is leasing right now are skipped, not waited for;
     # the version column still refuses a double lease if two sessions race anyway.
-    for tid in s.scalars(select(Task.id).where(Task.state == "READY").order_by(Task.id)).all():
+    candidates = select(Task.id).where(Task.state == "READY")
+    if only_key is not None:
+        candidates = candidates.where(Task.key == only_key)
+    elif branch_prefix == "claude":
+        # A failed local proposal stays assigned to the explicit local runner.
+        candidates = candidates.where((Task.branch.is_(None)) | (~Task.branch.like("aion/axb-%")))
+    for tid in s.scalars(candidates.order_by(Task.id)).all():
         t = s.get(Task, tid)
         if blocked_by(s, t):
             continue
@@ -209,8 +219,13 @@ def lease_next(s: Session, now: datetime, worker_id: str, ttl: timedelta = LEASE
                      .with_for_update(skip_locked=True).execution_options(populate_existing=True))
         if t is None:
             continue
+        branch = f"{branch_prefix}/{t.key.lower()}"
+        if only_key is not None and t.branch not in (None, branch):
+            continue                                # another runner owns this branch
+        if only_key is None and t.branch and t.branch.startswith("aion/axb-"):
+            continue                                # re-check after locking
         t.state, t.lease_owner, t.lease_until = "IMPLEMENTING", worker_id, now + ttl
-        t.branch = t.branch or f"claude/{t.key.lower()}"      # the branch the runner must push to
+        t.branch = t.branch or branch                # reserved branch name, not a push
         t.attempts += 1
         t.updated_at = now
         audit(s, now, worker_id, "task.leased", t.key, attempt=t.attempts)
