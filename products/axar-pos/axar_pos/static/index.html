@@ -169,7 +169,7 @@ $("refund").onclick = async () => {
     const rf = await api(`/api/v1/sales/${lastSaleId}/refunds`, { method: "POST",
       headers: { "Idempotency-Key": refundKey, "X-Role": "manager" },
       body: JSON.stringify({ register_id: registerId(), lines, reason: reason.trim() }) });
-    say(`Tagastus nr ${rf.refund_no} · sularahas välja ${eur(rf.cash_paid_cents)}`, true);
+    say(`Tagastus nr ${rf.refund_label || rf.refund_no} · sularahas välja ${eur(rf.cash_paid_cents)}`, true);
     const r = $("receipt"); r.textContent = await api(`/api/v1/refunds/${rf.id}/receipt.txt`); r.hidden = false;
     refundKey = null; $("refund").hidden = true;
     await renderDrawer();

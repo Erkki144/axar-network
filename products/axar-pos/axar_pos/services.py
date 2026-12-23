@@ -935,8 +935,9 @@ def find_sales_by_receipt(s: Session, tenant_id: str, text: str) -> list[Sale]:
     """#48: find a sale by the number printed on its receipt, on any business day.
 
     "123" / "#123" is the tenant-wide receipt number; anything else is a till's own label
-    (e.g. "K1-000123", case-insensitive). Unknown or malformed text finds nothing."""
-    text = (text or "").strip()
+    (e.g. "K1-000123", case-insensitive); a refund's number ("K1-000123/T1") finds its sale.
+    Unknown or malformed text finds nothing."""
+    text = sale_number(text or "")
     m = _RECEIPT_NO.fullmatch(text)
     q = select(Sale).where(Sale.tenant_id == tenant_id)
     if m:
@@ -1211,6 +1212,30 @@ def check_free_refund(s: Session, refund: Refund) -> None:
         raise ApprovalRequired(f"more than {per_staff} cents in 24 h without a manager needs an approval")
 
 
+REFUND_SUFFIX = re.compile(r"/T([1-9][0-9]{0,3})", re.IGNORECASE)
+
+
+def sale_number(text: str) -> str:
+    """What to look a sale up by: the number on a refund's paper names its sale too."""
+    text = text.strip()
+    m = REFUND_SUFFIX.search(text)
+    return text[:m.start()] if m and m.end() == len(text) else text
+
+
+def _next_refund_label(s: Session, tenant_id: str, sale: Sale) -> str | None:
+    """``K1-000123/T1``: the sale's label and which refund of it this is. No counter of its own, so a lost
+    database cannot start it again. The caller holds the sale's refund lock. A label kept from a till may
+    be higher than the number of refunds here (an earlier one still waits), hence the highest one."""
+    if not sale.receipt_label:
+        return None
+    last = 0
+    for label in s.scalars(select(Refund.refund_label).where(
+            Refund.tenant_id == tenant_id, Refund.original_sale_id == sale.id, Refund.refund_label.is_not(None))):
+        m = REFUND_SUFFIX.search(label)
+        last = max(last, int(m.group(1)) if m else 0)
+    return f"{sale.receipt_label}/T{last + 1}"
+
+
 def create_cash_refund(s: Session, **kw) -> tuple[Refund, bool]:
     """All-or-nothing wrapper: any domain error rolls back every counter
     already moved in this transaction (e.g. line 1 claimed, line 2 invalid)."""
@@ -1241,6 +1266,7 @@ def _create_cash_refund(
     method: str = "cash",
     card_cents: int | None = None,
     occurred_at: datetime | None = None,
+    printed_label: str | None = None,
 ) -> tuple[Refund, bool]:
     """Simulated cash refund against an existing sale. Returns ``(refund, replayed)``.
 
@@ -1259,6 +1285,8 @@ def _create_cash_refund(
 
     ``occurred_at``: when a till's offline refund was really made (see
     ``create_cash_sale``). VAT always follows the original sale.
+
+    ``printed_label``: the number that till already printed; kept as it is.
     """
     if role not in REFUND_ROLES and not (role == FREE_REFUND_ROLE and method in FREE_REFUND_METHODS):
         raise Forbidden("refunds require the manager or owner role")
@@ -1400,6 +1428,7 @@ def _create_cash_refund(
         id=refund_id,
         tenant_id=tenant_id,
         refund_no=refund_no,
+        refund_label=printed_label or _next_refund_label(s, tenant_id, sale),
         original_sale_id=sale.id,
         register_id=register_id,
         drawer_session_id=drawer.id,
@@ -1445,7 +1474,8 @@ def _create_cash_refund(
                                 "sale_lines": [[original_numbers[ln.sale_line_id], ln.quantity,
                                                 ln.disposition, ln.waste_reason] for ln in refund_lines],
                                 "lines": [[ln.sku, ln.quantity, ln.gross_cents] for ln in refund_lines],
-                                "expect": {"total_cents": total, "cash_paid_cents": cash_paid}})
+                                "expect": {"total_cents": total, "cash_paid_cents": cash_paid,
+                                           "refund_label": refund.refund_label}})
         s.commit()
     except IntegrityError:
         s.rollback()
@@ -1647,7 +1677,7 @@ def render_refund_receipt_text(refund: Refund, tenant_name: str, settings: Setti
         tenant_name.center(width),
         "TAGASTUS — SIMULEERITUD / DEMO".center(width),
         "-" * width,
-        f"Tagastus nr {refund.refund_no}",
+        f"Tagastus nr {refund.refund_label or refund.refund_no}",
         f"Algne tšekk nr {refund.original_sale.receipt_label or refund.original_sale.receipt_no}",
         f"{refund.register.location.name} · {refund.register.name}"[:width],
         f"Aeg {local:%d.%m.%Y %H:%M}",

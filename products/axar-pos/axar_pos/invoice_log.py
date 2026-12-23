@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, raiseload
 
+from . import services
 from .models import CustomerInvoice, Refund, RefundAllocation, Register, Sale, SaleLine
 
 MAX_DAYS = 366
@@ -51,7 +52,7 @@ def _filters(tenant_id: str, *, receipt: str | None, date_from: date, date_to: d
     ref_qty = select(func.coalesce(func.sum(RefundAllocation.refunded_quantity), 0)) \
         .where(RefundAllocation.sale_id == Sale.id).scalar_subquery()
     conds = [Sale.tenant_id == tenant_id]
-    text = (receipt or "").strip()
+    text = services.sale_number(receipt or "")
     if text:
         # A printed number finds an invoice on any day (like the till's receipt lookup):
         # digits match the tenant receipt number or a transfer invoice number, text matches
@@ -96,7 +97,8 @@ def _filters(tenant_id: str, *, receipt: str | None, date_from: date, date_to: d
 
 def _refund_out(r: Refund, names: dict[str, str]) -> dict:
     reg = r.register
-    return {"id": r.id, "refund_no": r.refund_no, "created_at": r.created_at.isoformat(),
+    return {"id": r.id, "refund_no": r.refund_no, "refund_label": r.refund_label,
+            "created_at": r.created_at.isoformat(),
             "business_date": r.business_date.isoformat(), "total_cents": r.total_cents,
             "vat_cents": r.vat_cents, "net_cents": r.net_cents, "payment_method": r.payment_method,
             "cash_paid_cents": r.cash_paid_cents, "card_refund_cents": r.card_refund_cents,
@@ -244,7 +246,7 @@ def invoice_log_csv(data: dict) -> str:
             PAYMENT_ET.get(x["payment_method"], x["payment_method"]),
             _euro(x["net_cents"]), _euro(x["vat_cents"]), _euro(x["total_cents"]),
             STATUS_ET.get(x["status"], x["status"]), _euro(x["refunded_cents"]),
-            ", ".join(str(r["refund_no"]) for r in refunds),
+            _csv_text(", ".join(r["refund_label"] or str(r["refund_no"]) for r in refunds)),
             _csv_text(", ".join(str(i["invoice_no"]) for i in invoices)),
             _csv_text(", ".join(i["reference_no"] for i in invoices)),
             ", ".join(i["status"] for i in invoices),

@@ -2929,7 +2929,7 @@ const refundNeedsManager = (r) => AUTH.mode === 'server'
 function renderRefund(c) {
   const r = S.refund;
   c.replaceChildren();
-  const title = el('h2', null, `Tagastus · tšekk #${r.sale.receipt_no}`); title.id = 'dialog-title';
+  const title = el('h2', null, `Tagastus · tšekk #${r.sale.receipt_label || r.sale.receipt_no}`); title.id = 'dialog-title';
   const kind = r.sale.payment_method === 'card'
     ? 'Raha läheb tagasi samale kaardile (simuleeritud terminal); kassast sularaha ei anta.'
     : r.sale.payment_method === 'transfer'

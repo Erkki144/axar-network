@@ -81,7 +81,7 @@ def test_office_invoice_log_lists_searches_refunds_and_exports(office):
     p.click(f"#invoice-open-{first['receipt_no']}")
     detail = p.locator(f'[data-detail="{first["id"]}"]')
     expect(detail).to_contain_text("2 × Kohv")
-    expect(detail).to_contain_text("Kreeditarve nr 1")
+    expect(detail).to_contain_text("Kreeditarve nr K1-000100/T1")
     expect(detail).to_contain_text("põhjus: klient tagastas")
     expect(detail).to_contain_text("2,50 €")
     p.click(f"#invoice-receipt-btn-{first['receipt_no']}")

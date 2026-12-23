@@ -282,11 +282,12 @@ def _numbering(s: Session, tenant_id: str) -> _Finding:
             f.wait(series="register", register_id=reg, first=nos[0], last=nos[-1], count=len(nos),
                    note="gap in the register series: a till's sale that waits for review or was dismissed, "
                         "or a change of the series floor")
-    for label, n in s.execute(select(Sale.receipt_label, func.count()).where(
-            Sale.tenant_id == tenant_id, Sale.receipt_label.is_not(None))
-            .group_by(Sale.receipt_label).having(func.count() > 1).order_by(Sale.receipt_label)):
-        f.wait(series="label", receipt_label=label, count=int(n),
-               note="two customers hold the same number: a till lost its database before it sent the first one")
+    for key, col, why in (
+            ("receipt_label", Sale.receipt_label, "a till lost its database before it sent the first one"),
+            ("refund_label", Refund.refund_label, "one sale was refunded in two places before they met")):
+        for label, n in s.execute(select(col, func.count()).where(col.class_.tenant_id == tenant_id, col.is_not(None))
+                                  .group_by(col).having(func.count() > 1).order_by(col)):
+            f.wait(series="label", **{key: label}, count=int(n), note=f"two customers hold the same number: {why}")
     return f
 
 
@@ -851,7 +852,8 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
                       "idempotency_key": p.idempotency_key} for p in pays],
         "receivables": [{"invoice_no": i.invoice_no, "reference_no": i.reference_no, "amount_cents": i.amount_cents,
                          "paid_cents": i.paid_cents, "status": i.status} for i in invoices],
-        "refunds": [{"id": r.id, "refund_no": r.refund_no, "total_cents": r.total_cents,
+        "refunds": [{"id": r.id, "refund_no": r.refund_no, "refund_label": r.refund_label,
+                     "total_cents": r.total_cents,
                      "cash_paid_cents": r.cash_paid_cents, "approved_by": r.approved_by,
                      "idempotency_key": r.idempotency_key,
                      "lines": [{"sale_line_id": ln.sale_line_id, "quantity": ln.quantity} for ln in r.lines]}

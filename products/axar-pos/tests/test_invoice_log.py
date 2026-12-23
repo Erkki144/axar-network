@@ -177,7 +177,7 @@ def test_csv_export_has_numbers_totals_and_credit_notes(a):
     assert cols[:3] == ["K1-000007", str(sale["receipt_no"]), "10.03.2026"]
     assert cols[4:8] == ["Kohvik A kesklinn", "Kassa 1", "kassa1", "Sularaha"]
     assert cols[8:13] == ["4,03", "0,97", "5,00", "Osaliselt tagastatud", "2,50"]
-    assert cols[13] == str(m.get(f"/api/v1/sales/{sale['id']}/refunds").json()[0]["refund_no"])
+    assert cols[13] == str(m.get(f"/api/v1/sales/{sale['id']}/refunds").json()[0]["refund_label"]) == "K1-000007/T1"
     assert len(lines) == 2
 
 

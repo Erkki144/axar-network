@@ -218,6 +218,18 @@ def _printed_receipt(payload: dict) -> tuple[int, str | None] | None:
     return number, label
 
 
+_REFUND_LABEL = re.compile(_LABEL.pattern + r"/T[1-9][0-9]{0,3}")
+
+
+def _printed_refund(payload: dict) -> str | None:
+    """The refund number the customer holds. None = the entry names none."""
+    expect = payload.get("expect")
+    label = expect.get("refund_label") if isinstance(expect, dict) else None
+    if label is not None and not (isinstance(label, str) and label.isascii() and _REFUND_LABEL.fullmatch(label)):
+        raise _Quarantine("invalid payload: malformed refund_label")
+    return label
+
+
 def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
            on_success) -> str:
     """Apply one entry; ``on_success(sess, sale_id)`` runs inside the same
@@ -314,6 +326,7 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
                 raise _Quarantine("invalid payload: invalid waste reason")
         lines.append(services.RefundLineRequest(no, qty, disposition, reason))
     expected, expected_cash = _expect_money(payload, "cash_paid_cents")
+    printed = _printed_refund(payload)
 
     def check_then_record(sess: Session, refund) -> None:
         if refund.total_cents != expected:
@@ -328,6 +341,7 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
             role=payload["role"], sale_id=orig.sale_id, idempotency_key=f"edge:{w['id']}", lines=lines,
             reason=str(payload.get("reason") or "offline refund")[:200], settings=settings, now=now, occurred_at=made_at,
             approved_by=str(payload.get("approved_by") or "")[:64] or None, before_commit=check_then_record,
+            printed_label=printed,
             actor_device_id=device_id if not settings.demo_identity else None)
     except services.DomainError as e:
         s.rollback()
