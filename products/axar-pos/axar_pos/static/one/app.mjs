@@ -3437,6 +3437,10 @@ async function refreshOfflineBanner() {
     kind = 'warn';
     text = 'Osa selle kassa müükidest pole üle tunni aja keskserverisse jõudnud. Müüa saab edasi, müügid on kassas alles. Kontrolli internetti. Kui see töötab, teata juhatajale.';
   }
+  if (!text && st.catalog_problem) {
+    kind = 'warn';
+    text = 'Uued hinnad ja tooted ei jõua sellesse kassasse. Müüa saab edasi, aga hind võib olla vana. Teata juhatajale.';
+  }
   if (!st.blocked && st.queue?.stopped) {   // selling goes on, but nothing reaches the centre until a person looks
     kind = 'blocked';
     text = 'Selle kassa müügid ei jõua enam keskserverisse. Müügid on alles kassas. Teata kohe juhatajale.';

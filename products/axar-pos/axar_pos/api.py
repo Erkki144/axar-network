@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, authority, availability, card_refunds, catalog, closing, drawer_sync, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
+from . import __version__, auth, authority, availability, card_refunds, catalog, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -238,6 +238,10 @@ class SyncPushIn(Strict):
     device_id: Annotated[str, Field(min_length=1, max_length=64)]
     # empty = heartbeat: confirms contact and fetches the current policy
     entries: Annotated[list[SyncEntryIn], Field(min_length=0, max_length=500)]
+
+
+class SyncCatalogIn(Strict):
+    have: Annotated[str, Field(max_length=64)] | None = None     # the version the till already has
 
 
 class PosSettingsIn(Strict):
@@ -2811,6 +2815,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                                 secret_key=settings.secret_key, now=settings.clock())
         return out
 
+    @app.post("/api/v1/sync/catalog")
+    def sync_catalog(body: SyncCatalogIn, caller: Annotated[tuple, Depends(sync_caller)], s: Db):
+        """A till asks whether its products, prices and limits are still the
+        centre's (P1-1d). Only for its own register; a POST because a register
+        without a receipt prefix gets one here (as at set-up)."""
+        tenant_id, device_id = caller
+        if device_id is None or not settings.secret_key:
+            raise services.Forbidden("only an enrolled till has a catalogue of its own")
+        out = edge_catalog.answer(s, s.get(auth.Device, device_id), body.have, settings.secret_key)
+        s.commit()
+        return out
+
     @app.get("/api/v1/sync/status")
     def sync_status(who: Seller, s: Db):
         """EDGE: may this till sell, and for how long without contact."""
@@ -2818,7 +2834,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return {"edge": False}   # the central server is never limited; a plain answer, no 404 noise
         mine = {"tenant_id": who.tenant_id, "device_id": settings.edge_device_id}
         now = settings.clock()
-        return {**offline.status(s, **mine, now=now), "queue": offline.queue(s, **mine, now=now)}
+        return {**offline.status(s, **mine, now=now), "queue": offline.queue(s, **mine, now=now),
+                "catalog_problem": edge_sender is not None and edge_sender.catalog.problem is not None}
 
     @app.get("/api/v1/admin/pos-settings")
     def pos_settings_get(who: Who, s: Db):

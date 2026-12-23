@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "axar://events/catalog.synced/1",
+  "title": "catalog.synced v1 payload",
+  "description": "EDGE only: a till's own node took products, prices or limits over from the centre (P1-1d). Tells the open till page to read them again; never sent to the centre.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["changed"],
+  "properties": {
+    "changed": {"type": "integer", "minimum": 1}
+  }
+}

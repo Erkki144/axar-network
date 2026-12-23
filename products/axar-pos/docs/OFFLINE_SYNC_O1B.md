@@ -294,7 +294,7 @@ servers, the till starts from an empty folder). No schema change.
 | A lost answer never uses up a code | the node makes and saves its device token before it asks; the same code with the same token gives the same device again |
 | Nothing half done | an answer that is incomplete, of another version or not the centre's leaves the database empty; the same code works again |
 | Receipt numbers are not repeated | the till's series starts after the highest number the centre knows for that register: its own sales and the numbers in the journals of that register's tills, also of entries that wait for review or were dismissed. **Not known:** receipts printed before the database was lost that never reached the centre; those numbers can be given out again |
-| The number on the paper is the number at the centre | setting up gives a register without a prefix one of its own (`K<id>`, e.g. `K1-000123`), so no two tills print the same number and the count goes on after a lost database. The centre keeps the number and label the till printed, also when an earlier sale still waits. If that number is already used there, the money is recorded with the printed label and R5 names both. A till set up before this keeps printing its plain local count until it is set up again or gets a prefix |
+| The number on the paper is the number at the centre | setting up gives a register without a prefix one of its own (`K<id>`, e.g. `K1-000123`), so no two tills print the same number and the count goes on after a lost database. The centre keeps the number and label the till printed, also when an earlier sale still waits. If that number is already used there, the money is recorded with the printed label and R5 names both. A till set up before this gets its prefix with the next catalogue (below) |
 | A refund's number names its sale | `K1-000123/T1` is the first refund of receipt `K1-000123`; there is no counter that a lost database could start again. The centre keeps the printed number and the receipt search accepts it. `refund_no` stays the centre's own gap-free count. A sale without a label keeps printing `refund_no` |
 | A code for another register is refused as such | a till already bound to a register gets a clear answer for a good code of another one, and that code stays unused. A used, expired or another company's code is only "wrong" |
 | A browser that lost its data gets in again | a new code for the same register; the till stays the same device. It needs the centre |
@@ -305,9 +305,29 @@ servers, the till starts from an empty folder). No schema change.
 Linux; on Windows this depends on the folder's permissions). The centre's public key is trusted because it comes over
 https at set-up. Disk encryption is #72.
 
-**Not covered.** Product and price changes made after the set-up do not reach the till yet (P1-1d): a price approved later is
-sold at the old price and that sale waits for review at the centre. Tables, kitchens, recipes and stocked items are not
-sent, so on such a till a refund cannot put goods back to stock, only return the money. No installer, no real device tried.
+**Not covered.** Tables, kitchens, recipes and stocked items are not sent, so on such a till a refund cannot put goods
+back to stock, only return the money. No installer, no real device tried.
+
+## Changes in OFFICE reach the till by themselves (P1-1d)
+
+Code: `axar_pos/edge_catalog.py`; tests: `tests/test_edge_catalog.py`, `tests_e2e/test_edge_setup_ui.py`. No schema
+change. **Update the centre before the tills**: with an older centre a till keeps what it got at set-up.
+
+| Rule | How |
+|---|---|
+| Nobody has to do anything at the till | the node's thread asks `POST /api/v1/sync/catalog` every 30 s with its device token; the open page reads products and prices again |
+| What comes | products, prices of this place (also future ones), barcodes, groups, VAT rates, POS limits, names, receipt prefix and start number. A register without a prefix gets one here too |
+| Only the centre can change a price | the set is signed for this till; another till's, a changed or an unsigned one is not used |
+| All or nothing | one transaction; if anything in the set is unusable the till keeps the old one and shows a warning. A product missing from the set is a fault, because OFFICE only hides products |
+| Selling never waits for it | no line = the till sells by what it has |
+| Receipt numbers never go back | the start number only grows |
+
+**Approve a price with a start time a few minutes ahead.** Then every connected till has it before it starts and all
+change at the same moment. A price that starts at once reaches a till up to about 30 s later (longer without a line);
+sales in between are at the old price and wait for review at the centre.
+
+**Not covered.** Time zone, day start and cash rounding are only taken at set-up. A till configured by hand (without
+`AXAR_POS_EDGE_STATE`) is left alone. "Sold out" marks are the till's own.
 
 ### Integrated test candidate (#237 + #238)
 

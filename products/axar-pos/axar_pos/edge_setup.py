@@ -116,8 +116,9 @@ def _give_prefix(s: Session, reg: Register) -> None:
         reg.receipt_prefix = next(p for p in (f"{c}{reg.id}"[:8] for c in "KTRABCDEFGH") if p not in taken)
 
 
-def package(s: Session, device: Device, settings) -> dict:
-    """CENTRAL: what the node of this device needs to sell. No people, no costs, no stock."""
+def goods(s: Session, device: Device) -> dict:
+    """CENTRAL: what the node of this device sells and by which limits. No people, no costs, no stock.
+    The same answer until something changes in OFFICE (``edge_catalog`` compares it)."""
     tid = device.tenant_id
     loc, reg = s.get(Location, device.location_id), s.get(Register, device.register_id)
 
@@ -125,20 +126,13 @@ def package(s: Session, device: Device, settings) -> dict:
         return [_out(r, fields) for r in s.scalars(select(model).where(model.tenant_id == tid, *where)
                                                    .order_by(model.id))]
     _give_prefix(s, reg)
-    last = s.scalar(select(func.max(Sale.register_receipt_no)).where(Sale.tenant_id == tid,
-                                                                     Sale.register_id == reg.id)) or 0
-    last = max(last, _last_claimed_number(s, tid, reg.id))
     limits = s.get(PosSettings, tid)
     # Every approved price, also future ones: they start at their own time without a connection.
     here = or_(PriceVersion.price_list_id.is_(None), PriceVersion.price_list_id == loc.price_list_id)
     return {
-        "format": FORMAT,
-        "public_key": authority.public_key(settings.secret_key),
-        "rules": {k: getattr(settings, k) for k in _RULES},
         "tenant": {"id": tid, "name": s.get(Tenant, tid).name},
         "location": _out(loc, ("id", "code", "name", "price_list_id", "kds_warn_min", "kds_late_min")),
-        "register": {**_out(reg, ("id", "code", "name", "receipt_prefix")),
-                     "receipt_floor": max(last + 1, reg.receipt_floor or 1)},
+        "register": _out(reg, ("id", "code", "name", "receipt_prefix", "receipt_floor")),
         "tax_rates": [_out(r, _TAX) for r in s.scalars(select(TaxRate).order_by(TaxRate.id))],
         "price_list": _out(s.get(PriceList, loc.price_list_id), ("id", "name", "active"))
         if loc.price_list_id else None,
@@ -148,6 +142,19 @@ def package(s: Session, device: Device, settings) -> dict:
         "prices": rows(PriceVersion, _PRICE, PriceVersion.status == "approved", here),
         "limits": _out(limits, _LIMITS) if limits else None,
     }
+
+
+def package(s: Session, device: Device, settings) -> dict:
+    """CENTRAL: everything a new node needs, with a receipt series that goes on after the last known number."""
+    out = goods(s, device)
+    reg = out["register"]
+    last = s.scalar(select(func.max(Sale.register_receipt_no)).where(Sale.tenant_id == device.tenant_id,
+                                                                     Sale.register_id == reg["id"])) or 0
+    last = max(last, _last_claimed_number(s, device.tenant_id, reg["id"]))
+    return {**out, "register": {**reg, "receipt_floor": max(last + 1, reg["receipt_floor"] or 1)},
+            "format": FORMAT,
+            "public_key": authority.public_key(settings.secret_key),
+            "rules": {k: getattr(settings, k) for k in _RULES}}
 
 
 # ------------------------------------------------------------- edge: the file
@@ -275,6 +282,13 @@ def _ask(settings, code: str) -> dict:
     raise CentreUnreachable("Keskserver ei vasta. Kontrolli internetiühendust ja proovi sama koodiga uuesti.")
 
 
+def price_row(tenant_id: str, r: dict) -> PriceVersion:
+    return PriceVersion(tenant_id=tenant_id, status="approved", created_by="central", decided_by="central",
+                        created_at=datetime.fromisoformat(r["decided_at"] or r["valid_from"]),
+                        **{**r, "valid_from": datetime.fromisoformat(r["valid_from"]),
+                           "decided_at": datetime.fromisoformat(r["decided_at"]) if r["decided_at"] else None})
+
+
 def _store(s: Session, *, device: dict, node: dict, token: str, now: datetime) -> None:
     """The whole setup in one transaction. Ids stay the centre's."""
     tid = node["tenant"]["id"]
@@ -304,11 +318,7 @@ def _store(s: Session, *, device: dict, node: dict, token: str, now: datetime) -
                 made[r["id"]].prep_station = None   # an insert would fill in the default kitchen
         s.flush()
     s.add_all(ProductBarcode(tenant_id=tid, **r) for r in node["barcodes"])
-    s.add_all(PriceVersion(tenant_id=tid, status="approved", created_by="central", decided_by="central",
-                           created_at=datetime.fromisoformat(r["decided_at"] or r["valid_from"]),
-                           **{**r, "valid_from": datetime.fromisoformat(r["valid_from"]),
-                              "decided_at": datetime.fromisoformat(r["decided_at"]) if r["decided_at"] else None})
-              for r in node["prices"])
+    s.add_all(price_row(tid, r) for r in node["prices"])
     if node["limits"]:
         s.add(PosSettings(tenant_id=tid, updated_at=now, updated_by="central", **node["limits"]))
     s.add(Device(id=device["id"], tenant_id=tid, location_id=node["location"]["id"], register_id=node["register"]["id"],
