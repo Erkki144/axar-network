@@ -3432,6 +3432,10 @@ async function refreshOfflineBanner() {
     kind = 'warn';
     text = `Keskserveriga pole ühendust. Kassa lukustub ${fmtLeft(st.remaining_s)} pärast (piirang ${st.limit_hours} h), kui ühendus ei taastu. Müügid on alles.`;
   }
+  if (!st.blocked && st.queue?.stopped) {   // selling goes on, but nothing reaches the centre until a person looks
+    kind = 'blocked';
+    text = 'Selle kassa müügid ei jõua enam keskserverisse. Müügid on alles kassas. Teata kohe juhatajale.';
+  }
   box.hidden = !text;
   box.className = `offline-banner ${kind}`;
   box.textContent = text;

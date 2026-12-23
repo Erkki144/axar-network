@@ -183,6 +183,18 @@
           "minimum_cases": 1
         },
         {
+          "node": "tests/test_edge_sync.py::test_the_thread_delivers_sales_once_with_nobody_signed_in",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_sync.py::test_the_device_token_opens_only_its_own_journal",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_sync.py::test_a_wifi_login_page_or_a_stranger_acks_nothing_and_renews_nothing",
+          "minimum_cases": 20
+        },
+        {
           "node": "tests/test_pin_identity.py::test_wrong_unknown_and_not_granted_pins_look_identical_and_lock_the_device",
           "minimum_cases": 1
         },
@@ -214,6 +226,10 @@
         },
         {
           "node": "tests_e2e/test_edge_login_ui.py::test_centre_lock_stays_locked_after_real_disconnect",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_login_ui.py::test_sales_made_while_the_centre_was_down_arrive_by_themselves_after_sign_out",
           "minimum_cases": 1
         },
         {

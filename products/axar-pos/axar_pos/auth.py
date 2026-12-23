@@ -370,6 +370,17 @@ def device_by_token(s: Session, raw: str | None) -> Device | None:
     return d if d is not None and d.revoked_at is None else None
 
 
+def device_seen(s: Session, device: Device, now: datetime) -> tuple[str, str]:
+    """(tenant, device) of a till's node that works without a person; keeps
+    "last seen" in OFFICE true for it (same throttle as a session's)."""
+    who = device.tenant_id, device.id
+    if device.last_seen_at is None or now - device.last_seen_at >= TOUCH_EVERY:
+        s.execute(update(Device).where(Device.id == device.id).values(last_seen_at=now)
+                  .execution_options(synchronize_session=False))
+        s.commit()
+    return who
+
+
 def _new_session(s: Session, *, staff: Staff, device: Device | None, kind: str, mfa: bool,
                  settings: Settings, now: datetime) -> tuple[AuthSession, str]:
     raw = token()

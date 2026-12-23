@@ -17,12 +17,12 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from . import auth
-from .models import EdgeSyncState, PosSettings
+from .models import EdgeSyncState, PosSettings, SyncOutbox
 from .services import DomainError
 
 MAX_OFFLINE_HOURS = 72
@@ -135,6 +135,17 @@ def status(s: Session, *, tenant_id: str, device_id: str, now: datetime) -> dict
     return {"connected_once": True, "blocked": reason is not None, "reason": reason,
             "last_contact_at": st.last_contact_at.isoformat(), "limit_hours": st.offline_limit_hours,
             "deadline": deadline.isoformat(), "remaining_s": max(0, int((deadline - now).total_seconds()))}
+
+
+def queue(s: Session, *, tenant_id: str, device_id: str) -> dict:
+    """What still has to reach the centre. ``stopped``: the centre refused an
+    entry (broken chain, conflict); nothing more is sent until a person looks."""
+    mine = (SyncOutbox.tenant_id == tenant_id, SyncOutbox.device_id == device_id)
+    pending, oldest = s.execute(select(func.count(), func.min(SyncOutbox.created_at))
+                                .where(*mine, SyncOutbox.status == "pending")).one()
+    stopped = s.scalar(select(SyncOutbox.entry_id).where(*mine, SyncOutbox.status == "rejected").limit(1))
+    return {"pending": pending, "oldest_pending_at": oldest.isoformat() if oldest else None,
+            "stopped": stopped is not None}
 
 
 def guard(s: Session, settings, tenant_id: str, now: datetime, *, staff_id: str, permission: str = "sale") -> None:
