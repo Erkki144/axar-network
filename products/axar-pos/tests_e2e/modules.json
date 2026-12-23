@@ -29,6 +29,7 @@
    "ladu",
    "kontor"
   ],
+  "test_late_invoice_variance_ui.py": ["ladu", "kontor", "finantsid"],
   "test_till_basket_reload_ui.py": [
    "kassa",
    "offline"

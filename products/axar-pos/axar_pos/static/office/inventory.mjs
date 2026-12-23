@@ -9,6 +9,7 @@ const KIND_ET = {
   receipt: 'Vastuvõtt', supplier_return: 'Tagastus tarnijale', sale_consumption: 'Müük',
   production_consumption: 'Tootmisse', production_output: 'Toodang',
   invoice_adjustment: 'Arve hinnavahe (laos)', cogs_adjustment: 'Arve hinnavahe (kulu)',
+  refund_late_cost: 'Tagastus: arve hinnavahe tagasi lattu',
   refund_restock: 'Tagastus lattu (müügikõlblik)',   // #48
   transfer_out: 'Liikumine välja', transfer_in: 'Liikumine sisse',   // #14
 };
@@ -269,7 +270,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
 
   async function renderStock(body) {
     const gen = ++stockGen;
-    const { data: rows } = await api('/api/v1/inventory/stock');
+    const [{ data: rows }, { data: variances }] = await Promise.all([
+      api('/api/v1/inventory/stock'), api('/api/v1/inventory/price-variances')]);
     if (gen !== stockGen) return;
     body.replaceChildren(el('div', 'section-label', 'Laoseis'),
       el('p', 'muted', 'Väärtus on liikuva kaalutud keskmise omahinnaga (km-ta). Müügid kantakse laost maha automaatselt.'));
@@ -292,6 +294,38 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     }
     table.append(th, tb);
     body.append(table, el('p', 'inv-total', `Laovaru kokku ${formatEuro(total)}`));
+    if (variances.length) body.append(varianceBox(variances));
+  }
+
+  /** Owner gate 18.12: a late invoice difference whose goods could not be followed is never
+   * booked as cost of goods sold; it is shown here, open, until finance decides. */
+  const VARIANCE_REASON = {
+    mixed_stock: 'Kaup oli segatud vanema varuga ja läks mitmes suunas',
+    supplier_return: 'Osa kaubast tagastati tarnijale',
+    unexplained: 'Koguse vähenemine pole laoliikumistest jälitatav',
+    too_deep: 'Liikumiste ahel on liiga pikk',
+    production_output: 'Tootmise väljund pole üheselt määratud',
+    no_inflow: 'Laosse saabumist ei leitud',
+    mixed_refund: 'Segatud varust müüdud kaup tuli tagastusega lattu tagasi – pole teada, kumb partii',
+  };
+  function varianceBox(rows) {
+    const box = el('section', 'inv-variances'); box.id = 'inv-variances';
+    const sum = rows.reduce((a, v) => a + v.amount_cents, 0);
+    box.append(el('div', 'section-label', 'Avatud hinnavahed'),
+      el('p', 'muted', `Hilinenud ostuarve hinnavahe ${formatEuro(sum)}, mida ei saanud kindlalt kaubaga siduda. `
+        + 'Seda ei ole kantud laoväärtusse ega müügikuluks – otsuse teeb raamatupidaja.'));
+    const table = el('table', 'sales-table'); const th = el('thead'); const hr = el('tr');
+    for (const h of ['Arve', 'Kaup', 'Ladu', 'Summa', 'Põhjus']) hr.append(el('th', null, h));
+    th.append(hr); const tb = el('tbody');
+    for (const v of rows) {
+      const tr = el('tr'); tr.dataset.variance = String(v.id);
+      tr.append(el('td', null, v.doc_no), el('td', null, item(v.item_id)?.name || `kaup ${v.item_id}`),
+        el('td', null, whName(v.warehouse_id)), el('td', 'num', formatEuro(v.amount_cents)),
+        el('td', null, VARIANCE_REASON[v.reason] || v.reason));
+      tb.append(tr);
+    }
+    table.append(th, tb); box.append(table);
+    return box;
   }
 
   async function renderCard(body) {
