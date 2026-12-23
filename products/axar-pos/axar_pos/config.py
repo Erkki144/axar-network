@@ -53,7 +53,7 @@ class Settings:
     # Edge node: pushes this till's journal to the centre (``edge_sync.over_http``
     # of AXAR_POS_CENTRAL_URL and AXAR_POS_EDGE_DEVICE_TOKEN) from a background
     # thread. None = nothing is sent from this process.
-    central_sync: Callable[[dict], tuple[int, dict | None]] | None = field(default=None, repr=False)
+    central_sync: Callable[[dict], tuple[int, dict | None]] | None = None
     till_idle_minutes: int = 15
     session_absolute_hours: int = 12
     admin_idle_minutes: int = 15

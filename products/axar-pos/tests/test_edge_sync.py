@@ -223,6 +223,23 @@ def test_a_wifi_login_page_or_a_stranger_acks_nothing_and_renews_nothing(edge, s
     assert len(edge.rows(PermissionSnapshot)) == 1
 
 
+@pytest.mark.parametrize("change", [{}, {"device_id": "someone-else"}, {"authority": None}, {"acked_through": True},
+                                    {"acked_through": None}, {"results": None}, {"results": [{"seq": "1", "status": "x"}]},
+                                    {"results": [{"seq": 1}]}])
+def test_the_wire_itself_refuses_an_incomplete_answer(change):
+    srv, _ = answering(200, json.dumps({**GOOD, **change}).encode())
+    send = edge_sync.over_http(f"http://127.0.0.1:{srv.server_port}", "token")
+    try:
+        if change:
+            with pytest.raises(edge_sync.NotTheCentre):
+                send({"device_id": "DEV", "entries": []})
+        else:
+            assert send({"device_id": "DEV", "entries": []}) == (200, GOOD)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 # -------------------------------------------------------------------------- TLS
 
 
@@ -268,7 +285,7 @@ def test_a_till_that_could_never_deliver_does_not_start(monkeypatch):
     monkeypatch.setenv("AXAR_POS_CENTRAL_URL", "https://keskus.example")
     assert Settings.from_env().central_sync is None                    # not a till's node: nothing to send
     monkeypatch.setenv("AXAR_POS_EDGE_DEVICE_ID", "d")
-    with pytest.raises(ValueError, match="AXAR_POS_EDGE_DEVICE_TOKEN"):
+    with pytest.raises(ValueError, match="needs AXAR_POS_EDGE_DEVICE_TOKEN"):
         Settings.from_env()
     monkeypatch.setenv("AXAR_POS_EDGE_DEVICE_TOKEN", "two\nlines")
     with pytest.raises(ValueError) as e:
