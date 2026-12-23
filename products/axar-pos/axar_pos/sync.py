@@ -350,6 +350,7 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
     except services.DomainError as exc:
         raise _Quarantine(f"{exc.code}: {exc}") from None
     modes = services.refund_stock_modes(s, tenant_id, original)
+    not_moved = []
     for row in _line_rows(payload, "sale_lines"):
         if not isinstance(row, list) or len(row) not in (2, 4):
             raise _Quarantine("invalid payload: malformed refund line")
@@ -367,6 +368,11 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
                 raise _Quarantine("invalid payload: unknown stock disposition")
             if reason is not None and (not isinstance(reason, str) or len(reason) > 200):
                 raise _Quarantine("invalid payload: invalid waste reason")
+            if disposition != "none" and modes.get(no) == "none":
+                # OFFICE unlinked the product before the sale arrived: it took nothing from stock here,
+                # so nothing can come back or be written off. The money is recorded all the same.
+                not_moved.append([no, qty, disposition])
+                disposition, reason = "none", None
         lines.append(services.RefundLineRequest(no, qty, disposition, reason))
     expected, expected_cash = _expect_money(payload, "cash_paid_cents")
     printed = _printed_refund(payload)
@@ -378,6 +384,9 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
         if expected_cash is not None and refund.cash_paid_cents != expected_cash:
             raise _RefundMismatch("till cash payout differs from central refund")
         on_success(sess, refund.id)
+        if not_moved:
+            auth.audit(sess, now, "sync.refund_without_stock", "ok", tenant_id=tenant_id, device_id=device_id,
+                       detail=json.dumps({"seq": int(w["seq"]), "refund": refund.id, "lines": not_moved})[:300])
 
     try:
         refund, replayed = services.create_cash_refund(

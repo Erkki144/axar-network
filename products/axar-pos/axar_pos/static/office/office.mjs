@@ -462,7 +462,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     'stock.produced': 'Partii toodetud', 'pricing.list_created': 'Hinnakiri lisatud',
     'stock.offer_linked': 'Toote laokaup muudetud', 'receipt_series.changed': 'Tšekiseeria muudetud', 'card.late_approval': 'Kaardimakse hiline kinnitus',
     'card.provider_mismatch': 'Kaardimakse lahknevus', 'sync.conflict': 'Võrguühenduseta kirje konflikt',
-    'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.added_to_closed_shift': 'Ootel kirje lisati oma suletud vahetusse', 'sync.older_price_accepted': 'Kassa müük võeti vastu varasema kinnitatud hinnaga', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
+    'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.added_to_closed_shift': 'Ootel kirje lisati oma suletud vahetusse', 'sync.older_price_accepted': 'Kassa müük võeti vastu varasema kinnitatud hinnaga', 'sync.refund_without_stock': 'Kassa tagastus: raha kirjas, laoseis ei muutunud (müük ei võtnud laost)', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
   };
   const APPROVAL_ET = { refund: 'tagastus', drawer_close: 'kassa sulgemine vahega', drawer_cash_out: 'sularaha väljamakse' };
   const OUTCOME_ET = { ok: 'korras', fail: 'ebaõnnestus', locked: 'lukustatud', denied: 'keelatud', refused: 'tagasi lükatud',

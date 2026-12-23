@@ -8,16 +8,18 @@ import sys
 import time
 from datetime import datetime, timezone
 
+import httpx
 import pytest
 from playwright.sync_api import expect
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from axar_pos import auth, catalog
-from axar_pos.models import DeviceInbox, DrawerSession, Product, Sale
+from axar_pos.models import DeviceInbox, DrawerSession, Product, RefundLine, Register, Sale, StockMovement, Warehouse
 from conftest import ROOT, Server
 from test_cashier_ui import add, drawer_action, open_drawer, pay
-from test_edge_login_ui import rows, until
+from test_edge_login_ui import lock, rows, until
+from test_refund_limit_ui import owner_token
 from test_server_auth import OWNER_PW, auth_server, login  # noqa: F401 - fixture
 
 
@@ -194,3 +196,51 @@ def test_a_new_price_from_office_reaches_the_open_till(new_till, auth_server):
     until(lambda: len(rows(auth_server, DeviceInbox)) == 2)
     assert [(x.status, x.reason) for x in rows(auth_server, DeviceInbox)] == [("accepted", None)] * 2
     assert [x.total_cents for x in rows(auth_server, Sale)] == [300]
+
+
+def test_goods_returned_while_the_centre_is_down_go_back_to_stock(new_till, auth_server):
+    """#48: the cashier says what became of the goods, also at a till that knows no warehouse."""
+    [coffee] = [x for x in rows(auth_server, Product) if x.name == "Kohv"]
+
+    def office(path, body):
+        r = httpx.post(f"{auth_server.base}/api/v1/inventory/{path}", json=body,
+                       headers={"Authorization": f"Bearer {owner_token(auth_server)}"})
+        assert r.status_code in (200, 201), r.text
+        return r.json()
+
+    location = rows(auth_server, Register)[0].location_id
+    if not [w for w in rows(auth_server, Warehouse) if w.location_id == location and w.is_default]:
+        office("warehouses", {"location_id": location, "code": "W1", "name": "Ladu", "is_default": True})
+    item = office("items", {"sku": "PAKK", "name": "Kohvipakk", "kind": "resale", "uom": "pcs"})["id"]
+    office("sell-item", {"product_id": coffee.id, "item_id": item})
+    p = new_till
+    enter(p, auth_server.enroll_code())
+    login(p, "Mart", "7351")                                                # known on this till from now on
+    expect(p.locator("#cashier-name")).to_have_text("Mart")
+    lock(p)
+    login(p, "Kati", "4829")
+    expect(p.locator("#cashier-name")).to_have_text("Kati")
+    open_drawer(p)
+    auth_server.stop()
+    add(p, "Kohv", 2)
+    pay(p, "10,00")
+    expect(p.locator("#change-due")).to_have_text("Tagasi 5,00 €")
+    p.click("#next-customer")
+    p.click('[data-mode="manager"]')
+    p.locator("#sales-list button", has_text="Tagasta").first.click()
+    p.locator('#modal-content button[aria-label^="Tagasta veel"]').first.click()
+    p.fill("#refund-reason", "avamata pakk")
+    p.fill("#approver-pin", "7351")
+    expect(p.locator("#confirm-refund")).to_be_disabled()                   # the choice is never made for the cashier
+    p.locator(".refund-disposition").select_option("restock")
+    p.click("#confirm-refund")
+    expect(p.locator("#refund-paid")).to_have_text("Välja 2,50 €")
+    auth_server.env["AXAR_POS_INPROCESS_WORKER"] = "1"                      # stock follows the sales, as in real use
+    auth_server.start()
+
+    def moved():
+        return [(m.kind, m.qty_micro) for m in rows(auth_server, StockMovement) if m.item_id == item]
+    until(lambda: len(moved()) == 2, 60)
+    assert moved() == [("sale_consumption", -2_000_000), ("refund_restock", 1_000_000)]
+    assert [x.disposition for x in rows(auth_server, RefundLine)] == ["restock"]
+    assert [x.status for x in rows(auth_server, DeviceInbox)] == ["accepted"] * 3
