@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import sqlite3
+import threading
+import time
+from collections import deque
 from datetime import date
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 from sqlalchemy import create_engine, event, inspect, null, select, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -18,6 +24,59 @@ EE_TAX_RATES = [
     ("reduced", 900, date(2024, 1, 1), None),
     ("zero", 0, date(2024, 1, 1), None),
 ]
+
+
+SQLITE_WAIT_S = 10.0
+_POLL_MS = 8
+
+
+class _WriterQueue:
+    """First come, first served for the threads of this process that want SQLite's
+    one write lock. SQLite itself keeps no order: whoever asks at the right moment
+    wins, so one till could lose again and again until its 10 s were over (#256 CI).
+
+    The turn covers only the BEGIN. It ends as soon as the lock is ours or refused,
+    so a forgotten transaction cannot leave the queue blocked."""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._waiting: deque[threading.Event] = deque()   # [0] has the turn
+
+    def enter(self, timeout: float) -> threading.Event:
+        me = threading.Event()
+        with self._guard:
+            self._waiting.append(me)
+            if self._waiting[0] is me:
+                me.set()
+        try:
+            if not me.wait(timeout):
+                raise SATimeoutError("SQLite is busy: no turn to write in time")
+        except BaseException:
+            self.leave(me)
+            raise
+        return me
+
+    def leave(self, me: threading.Event) -> None:
+        with self._guard:
+            self._waiting.remove(me)
+            if self._waiting:
+                self._waiting[0].set()
+
+
+# One queue per database file, shared by every engine of this process (app, worker, setup).
+_queues: WeakValueDictionary[str, _WriterQueue] = WeakValueDictionary()
+_queues_guard = threading.Lock()
+
+
+def _writer_queue(database: str | None) -> _WriterQueue:
+    if not database or database == ":memory:":
+        return _WriterQueue()
+    key = str(Path(database).resolve())
+    with _queues_guard:
+        q = _queues.get(key)
+        if q is None:
+            q = _queues[key] = _WriterQueue()
+        return q
 
 
 def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
@@ -44,12 +103,36 @@ def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
             dbapi_conn.isolation_level = None  # disable pysqlite's own BEGIN
             cur = dbapi_conn.cursor()
             cur.execute("PRAGMA foreign_keys=ON")
-            cur.execute("PRAGMA busy_timeout=10000")
+            cur.execute(f"PRAGMA busy_timeout={int(SQLITE_WAIT_S * 1000)}")
             cur.close()
+
+        queue = _writer_queue(engine.url.database)
 
         @event.listens_for(engine, "begin")
         def _sqlite_begin(conn):
-            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            """Wait for our turn, then for whoever holds the lock now (perhaps another
+            process): together at most SQLITE_WAIT_S. Nothing is written yet, so a
+            timeout is the same "busy, try again" (503) as a full connection pool."""
+            end = time.monotonic() + SQLITE_WAIT_S
+            turn = queue.enter(SQLITE_WAIT_S)
+            cur = conn.connection.driver_connection.cursor()
+            try:
+                while True:
+                    left = end - time.monotonic()
+                    # Short waits: SQLite sleeps longer and longer (up to 0.1 s) between its own tries.
+                    cur.execute(f"PRAGMA busy_timeout={_POLL_MS}")
+                    try:
+                        cur.execute("BEGIN IMMEDIATE")
+                        return
+                    except sqlite3.OperationalError as e:
+                        if (e.sqlite_errorcode & 0xFF) != sqlite3.SQLITE_BUSY:
+                            raise
+                        if left <= 0:
+                            raise SATimeoutError("SQLite is busy: another transaction holds the write lock") from e
+            finally:
+                cur.execute(f"PRAGMA busy_timeout={int(SQLITE_WAIT_S * 1000)}")
+                cur.close()
+                queue.leave(turn)
 
     return engine
 
