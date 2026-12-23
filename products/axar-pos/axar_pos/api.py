@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, authority, availability, card_refunds, catalog, closing, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
+from . import __version__, auth, authority, availability, card_refunds, catalog, closing, drawer_sync, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -1162,8 +1162,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         reg = services.get_register(s, who.tenant_id, body.register_id)
         if closing.is_closed(s, who.tenant_id, reg.location_id, services.business_date_for(now, settings)):
             raise closing.DayAlreadyClosed("today's business day is already closed (Z) for this place")
+        # A till that may not sell opens no shift. Closing one and cash in / out stay possible: that cash is real.
+        offline.guard(s, settings, who.tenant_id, now, staff_id=who.cashier_id, permission="drawer")
         d = services.open_drawer(s, who.tenant_id, body.register_id, who.cashier_id,
-                                 body.opening_float_cents, now)
+                                 body.opening_float_cents, now,
+                                 before_commit=drawer_sync.hook(settings, drawer_sync.OPEN, actor=who.cashier_id, now=now))
         return _drawer_out(d)
 
     @app.get("/api/v1/drawer/{drawer_id}/x-report")
@@ -1182,10 +1185,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         d0 = services.get_drawer(s, who.tenant_id, drawer_id)
         till_register(who, d0.register_id)
         now = settings.clock()
+        approver = None
 
         def variance_allowed(sess, _d) -> bool:
             # Managers may close with a variance; others need a step-up approval
             # bound to exactly this drawer and counted amount.
+            nonlocal approver
             if who.demo or who.roles & set(auth.MANAGER_ROLES):
                 return True
             if not x_approval_id:
@@ -1193,10 +1198,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             a = auth.peek_approval(sess, who, x_approval_id, "drawer_close",
                                    drawer_close_hash(drawer_id, body.counted_cents), now)
             auth.consume_approval(sess, a.id, now)
+            approver = a.approver_id
             return True
 
         d = services.close_drawer(s, who.tenant_id, drawer_id, who.cashier_id,
-                                  body.counted_cents, body.note, now, variance_allowed=variance_allowed)
+                                  body.counted_cents, body.note, now, variance_allowed=variance_allowed,
+                                  before_commit=drawer_sync.hook(settings, drawer_sync.CLOSE, actor=who.cashier_id,
+                                                                 now=now, approved_by=lambda: approver))
         return _drawer_out(d)
 
     @app.get("/api/v1/drawer/{drawer_id}/movements")
@@ -1234,11 +1242,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else:
             approval = None
 
+        now = settings.clock()
         m = services.record_cash_movement(s, who.tenant_id, drawer_id,
             direction=body.direction, amount_cents=body.amount_cents,
             reason_code=body.reason_code, reason_text=body.reason_text,
             actor=who.cashier_id, approval_id=approval.id if approval else None,
-            idempotency_key=idempotency_key, now=settings.clock())
+            idempotency_key=idempotency_key, now=now,
+            before_commit=drawer_sync.hook(settings, drawer_sync.MOVE, actor=who.cashier_id, now=now,
+                                           approved_by=lambda: approval.approver_id if approval else None))
         return _cash_movement_out(m)
 
     @app.put("/api/v1/registers/{register_id}/sold-out")

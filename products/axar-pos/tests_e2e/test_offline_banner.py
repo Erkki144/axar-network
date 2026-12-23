@@ -124,18 +124,26 @@ def test_a_person_without_permission_is_told_so_and_the_basket_stays(edge_page):
     """#81 O2b: the till itself refuses; after the permission arrives the same basket is paid once."""
     p = edge_page
     set_contact(p.srv, hours_ago=1)
-    set_staff(p.srv, 1, {"someone-else": {"roles": ["cashier"], "till": True}})
+    others = {"someone-else": {"roles": ["cashier"], "till": True}}
+    set_staff(p.srv, 1, others)
     open_till(p)
+    p.click("#open-drawer")
+    with p.expect_request("**/api/v1/drawer/open") as sent:                   # opening a shift is refused too (#252)
+        p.click("#confirm-open-drawer")
+    expect(p.locator("#modal .dialog-error")).to_contain_text("Sul pole selles kassas selleks õigust")
+    p.keyboard.press("Escape")
+    me = {sent.value.headers["x-cashier-id"]: {"roles": ["cashier"], "till": True}}
+    set_staff(p.srv, 2, me)
     open_drawer(p)
+    set_staff(p.srv, 3, others)
     add(p, "Kohv")
-    with p.expect_request(lambda r: r.method == "POST" and "/sales" in r.url) as sent:
-        pay(p, "10,00")
+    pay(p, "10,00")
     expect(p.locator("#modal-content")).to_contain_text("Makset ei salvestatud: Sul pole selles kassas selleks õigust")
     expect(p.locator("#modal-content")).not_to_contain_text("teadmata")
     assert sales(p.srv) == []
     expect(p.locator("#basket-count")).to_have_text("1")
 
-    set_staff(p.srv, 2, {sent.value.headers["x-cashier-id"]: {"roles": ["cashier"], "till": True}})
+    set_staff(p.srv, 4, me)
     p.reload()
     p.wait_for_selector("#product-grid .product")
     if p.locator("#basket-count").inner_text() == "0":

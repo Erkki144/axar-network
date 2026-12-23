@@ -355,7 +355,8 @@
         "F07",
         "F26",
         "F27",
-        "F31"
+        "F31",
+        "F38"
       ],
       "backend": [
         {
@@ -380,6 +381,18 @@
         },
         {
           "node": "tests/test_offline_cash_closing.py::test_cash_count_and_quarantined_claim_stay_distinct_through_z",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_drawer_sync.py::test_a_whole_offline_shift_is_the_same_at_the_centre",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_drawer_sync.py::test_a_shift_closes_although_one_of_its_sales_waits_and_says_so",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_drawer_sync.py::test_a_dismissed_cash_movement_stays_visible",
           "minimum_cases": 1
         }
       ],

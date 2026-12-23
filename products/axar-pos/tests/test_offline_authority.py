@@ -23,7 +23,7 @@ from axar_pos.edge_login import credential
 from axar_pos.models import (DeviceInbox, DeviceJournalEntry, EdgeSyncState, Location, PermissionSnapshot, Product,
                              Register, Sale, Staff, SyncOutbox, Tenant)
 from axar_pos.sync_agent import SyncAgent
-from conftest import Api
+from conftest import SalesOnlyTill
 
 PUBLIC = authority.public_key(TEST_KEY)
 
@@ -60,7 +60,9 @@ class Till:
         return self.agent.run_until_idle()
 
     def as_staff(self, staff_id):
-        return Api(self.http, "t-a", staff_id)
+        api = SalesOnlyTill(self.http, "t-a", staff_id)
+        api.app = self.app
+        return api
 
     def version(self):
         with self.f() as s:

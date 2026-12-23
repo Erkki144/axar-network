@@ -17,7 +17,7 @@ Guarantees (tested in tests/test_offline_sync.py):
   (``chain_broken``); a different entry for an already used seq is a
   ``conflict``. Neither is applied; both are audited;
 - nothing is dropped: an entry that cannot be applied (unknown register or
-  product, closed drawer, price differs from what the till charged, refund
+  product, shift not open here, price differs from what the till charged, bill
   sync not built yet) is acknowledged as ``quarantined`` so the stream moves
   on, and waits for a manager to ``retry`` (same idempotency key) or
   ``dismiss`` it with a note. Money taken at the till is never silently lost.
@@ -43,10 +43,11 @@ from sqlalchemy import or_, and_, func, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
-from . import auth, authority, services
+from . import auth, authority, drawer_sync, services
 from .journal import GENESIS, wire_hash_ok
 from .models import Device, DeviceCursor, DeviceInbox, Product, Register
 
+MONEY_TYPES = ("sale", "refund", "cash_move")      # entries that say cash or revenue moved
 TERMINAL_STOP = {"gap", "chain_broken", "conflict"}
 
 
@@ -146,7 +147,9 @@ def _require_authority(s: Session, tenant_id: str, device_id: str, w: dict, payl
                                                                     Device.id == device_id)) is None:
         return
     why = authority.problem(s, tenant_id=tenant_id, device_id=device_id, seq=int(w["seq"]), entry_at=_entry_at(w),
-                            payload=payload, now=now, refund=w["type"] == "refund")
+                            payload=payload, now=now, refund=w["type"] == "refund",
+                            permission="drawer" if w["type"] in drawer_sync.TYPES else "sale",
+                            manager=drawer_sync.needs_manager(w["type"], payload))
     if why:
         raise _Quarantine(f"authority: {why}")
 
@@ -206,6 +209,9 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
     if w["type"] == "refund":
         return _apply_refund(s, tenant_id=tenant_id, device_id=device_id, w=w, payload=payload, settings=settings, now=now,
                              on_success=on_success)
+    if w["type"] in drawer_sync.TYPES:
+        return drawer_sync.apply(s, tenant_id=tenant_id, device_id=device_id, w=w, payload=payload, settings=settings,
+                                 now=now, on_success=on_success)
     if w["type"] != "sale":
         raise _Quarantine(f"unknown entry type {w['type']!r}")
     if payload.get("kind") == "bill":
@@ -420,10 +426,16 @@ def review_payload(row: DeviceInbox) -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
+_DRAWER_CASH = {"drawer_open": "opening_float_cents", "cash_move": "amount_cents", "drawer_close": "counted_cents"}
+
+
 def money_claim(row: DeviceInbox) -> dict:
     """Device assertions only, never ledger evidence. Unknown is not zero.
     Bound the display to integers that retain precision in the browser."""
-    fields = review_payload(row).get("expect")
+    payload = review_payload(row)
+    fields = payload.get("expect")
+    if row.entry_type in _DRAWER_CASH:
+        fields = payload
     if not isinstance(fields, dict):
         fields = {}
 
@@ -431,13 +443,13 @@ def money_claim(row: DeviceInbox) -> dict:
         value = fields.get(key)
         return value if type(value) is int and 0 <= value <= 2**53 - 1 else None
 
-    cash_key = {"sale": "cash_due_cents", "refund": "cash_paid_cents"}.get(row.entry_type)
+    cash_key = {"sale": "cash_due_cents", "refund": "cash_paid_cents", **_DRAWER_CASH}.get(row.entry_type)
     return {"claimed_total_cents": cents("total_cents"),
             "claimed_cash_cents": cents(cash_key) if cash_key else None}
 
 
 def dismissed_money(row: DeviceInbox) -> bool:
-    return row.status == "dismissed" and row.entry_type in ("sale", "refund")
+    return row.status == "dismissed" and row.entry_type in MONEY_TYPES
 
 
 def current_money_review_counts(s: Session, tenant_id: str, location_id: int, *,
@@ -449,7 +461,7 @@ def current_money_review_counts(s: Session, tenant_id: str, location_id: int, *,
     Do not infer either the register or the business date from journal claims.
     """
     query = select(func.count()).select_from(DeviceInbox).where(
-        DeviceInbox.tenant_id == tenant_id, DeviceInbox.entry_type.in_(("sale", "refund")),
+        DeviceInbox.tenant_id == tenant_id, DeviceInbox.entry_type.in_(MONEY_TYPES),
         DeviceInbox.status.in_(("quarantined", "dismissed")))
     location_count = s.scalar(_review_scope(query, tenant_id, frozenset({location_id})))
     unassigned = None
@@ -465,7 +477,7 @@ def quarantine(s: Session, tenant_id: str, *,
     status = DeviceInbox.status == "quarantined"
     if include_dismissed:
         status = or_(status, and_(DeviceInbox.status == "dismissed",
-                                  DeviceInbox.entry_type.in_(("sale", "refund"))))
+                                  DeviceInbox.entry_type.in_(MONEY_TYPES)))
     q = select(DeviceInbox).where(DeviceInbox.tenant_id == tenant_id, status)
     return list(s.scalars(_review_scope(q, tenant_id, location_ids)
                           .order_by(DeviceInbox.device_id, DeviceInbox.seq)))

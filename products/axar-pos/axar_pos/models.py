@@ -1674,7 +1674,7 @@ class DeviceJournalEntry(Base):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     stream_id: Mapped[str] = mapped_column(String(64))
     seq: Mapped[int] = mapped_column(Integer)
-    entry_type: Mapped[str] = mapped_column(String(32))      # sale | refund
+    entry_type: Mapped[str] = mapped_column(String(32))      # sale | refund | drawer_open | cash_move | drawer_close
     entity_id: Mapped[str] = mapped_column(String(36))
     summary_hash: Mapped[str] = mapped_column(String(64))
     prev_hash: Mapped[str] = mapped_column(String(64))

@@ -158,6 +158,26 @@ class Api:
                          headers={"Idempotency-Key": key or str(uuid.uuid4())})
 
 
+def open_shift_without_entry(app, float_cents=0, register="R1", cashier="kassa1") -> int:
+    """A till's shift that was already open when shifts began to be journaled (#252): its sales sync,
+    the shift itself does not. For tests whose subject is the stream of sales; the shift's own
+    entries are tested in ``test_drawer_sync``."""
+    from sqlalchemy import select
+
+    from axar_pos import services
+
+    with app.state.session_factory() as s:
+        reg = s.scalar(select(Register).where(Register.tenant_id == "t-a", Register.code == register))
+        return services.open_drawer(s, "t-a", reg.id, cashier, float_cents, app.state.settings.clock()).id
+
+
+class SalesOnlyTill(Api):
+    app = None
+
+    def open_drawer(self, float_cents=5000, register="R1"):
+        return {"id": open_shift_without_entry(self.app, float_cents, register, self.h["X-Cashier-ID"])}
+
+
 @pytest.fixture
 def client(app):
     with TestClient(app) as c:

@@ -705,21 +705,24 @@ def _sync_inbox(s: Session, tenant_id: str) -> _Finding:
     f = _Finding("R13.offline_sync", "Kassade võrguühenduseta kirjed = keskserveri dokumendid")
     sales = set(s.scalars(select(Sale.id).where(Sale.tenant_id == tenant_id)))
     refunds = set(s.scalars(select(Refund.id).where(Refund.tenant_id == tenant_id)))
+    drawers = {str(x) for x in s.scalars(select(DrawerSession.id).where(DrawerSession.tenant_id == tenant_id))}
+    moves = set(s.scalars(select(DrawerCashMovement.id).where(DrawerCashMovement.tenant_id == tenant_id)))
+    pools = {"refund": refunds, "drawer_open": drawers, "drawer_close": drawers, "cash_move": moves}
     seen = Counter()
     for row in s.scalars(select(DeviceInbox).where(DeviceInbox.tenant_id == tenant_id)):
         f.checked += 1
         if row.status in ("accepted", "resolved"):
-            pool = refunds if row.entry_type == "refund" else sales
+            pool = pools.get(row.entry_type, sales)
             if row.sale_id is None or row.sale_id not in pool:
                 f.fail(device_id=row.device_id, seq=row.seq, entry_id=row.entry_id, document=row.sale_id,
                        reason="accepted entry without its document")
             else:
-                seen[row.sale_id] += 1
+                seen[row.entry_type, row.sale_id] += 1
         elif row.status == "quarantined" or sync.dismissed_money(row):
             f.wait(device_id=row.device_id, seq=row.seq, entry_id=row.entry_id,
                    status=row.status, entry_type=row.entry_type, **sync.money_claim(row),
                    reason=("dismissed money claim remains unverified" if sync.dismissed_money(row) else row.reason))
-    for doc, n in seen.items():
+    for (_, doc), n in seen.items():
         if n > 1:
             f.fail(document=doc, entries=n, reason="one document created by several till entries")
     return f

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from axar_pos import auth, authority
 from axar_pos.db import init_db, make_engine, seed_demo
-from axar_pos.models import Device, DeviceInbox, DeviceJournalEntry, Register, Sale, SyncOutbox
+from axar_pos.models import Device, DeviceInbox, DeviceJournalEntry, DrawerSession, Register, Sale, SyncOutbox
 from conftest import Server
 from test_cashier_ui import add, open_drawer, pay
 from test_server_auth import KEY, auth_server, login  # noqa: F401 - fixture
@@ -96,7 +96,8 @@ def test_pin_opens_the_till_and_sells_after_the_centre_has_gone(edge_till, auth_
     with Session(eng) as s:
         [sale] = s.scalars(select(Sale)).all()
         assert (sale.cashier_id, sale.total_cents) == (auth_server.staff["Kati"], 250)
-        assert len(s.scalars(select(DeviceJournalEntry)).all()) == 1
+        assert [e.entry_type for e in s.scalars(select(DeviceJournalEntry).order_by(DeviceJournalEntry.seq))] == \
+            ["drawer_open", "sale"]
     eng.dispose()
 
 
@@ -142,8 +143,8 @@ def test_sales_made_while_the_centre_was_down_arrive_by_themselves_after_sign_ou
     p = edge_till
     login(p, "Kati", "4829")
     expect(p.locator("#cashier-name")).to_have_text("Kati")
-    open_drawer(p)
     auth_server.stop()
+    open_drawer(p)
     for _ in range(2):
         add(p, "Kohv")
         pay(p, "5,00")
@@ -151,15 +152,18 @@ def test_sales_made_while_the_centre_was_down_arrive_by_themselves_after_sign_ou
         p.keyboard.press("Escape")
     lock(p)
     until(lambda: any(r.attempts for r in rows(p.srv, SyncOutbox)))          # really tried and failed
-    assert [r.status for r in rows(p.srv, SyncOutbox)] == ["pending", "pending"]
+    assert [r.status for r in rows(p.srv, SyncOutbox)] == ["pending"] * 3
     auth_server.start()
     until(lambda: all(r.status != "pending" for r in rows(p.srv, SyncOutbox)), 60)
-    # The centre has no open drawer for this till, so both wait there for a manager: received, not lost.
+    # The till's shift arrives before its sales, so nobody has to open a drawer at the centre (#252).
     got = rows(auth_server, DeviceInbox)
-    assert [(r.seq, r.status) for r in got] == [(1, "quarantined"), (2, "quarantined")]
-    assert all("drawer" in r.reason for r in got)
+    assert [(r.seq, r.entry_type, r.status, r.reason) for r in got] == \
+        [(1, "drawer_open", "accepted", None), (2, "sale", "accepted", None), (3, "sale", "accepted", None)]
+    [shift] = rows(auth_server, DrawerSession)
+    assert (shift.status, shift.opened_by, shift.opening_float_cents, shift.cash_sales_cents, shift.sale_count) == \
+        ("open", auth_server.staff["Kati"], 5000, 500, 2)
     time.sleep(3)                                                            # further rounds send nothing twice
-    assert len(rows(auth_server, DeviceInbox)) == 2
+    assert len(rows(auth_server, DeviceInbox)) == 3 and len(rows(auth_server, Sale)) == 2
 
 
 def test_a_till_whose_sync_was_stopped_says_so_and_still_sells(edge_till):
@@ -170,10 +174,10 @@ def test_a_till_whose_sync_was_stopped_says_so_and_still_sells(edge_till):
     expect(p.locator("#offline-banner")).to_be_hidden()
     add(p, "Kohv")
     pay(p, "5,00")
-    until(lambda: rows(p.srv, SyncOutbox) and rows(p.srv, SyncOutbox)[0].status != "pending")
+    until(lambda: [r.status != "pending" for r in rows(p.srv, SyncOutbox)] == [True, True])
     eng = create_engine(p.srv.env["AXAR_POS_DATABASE_URL"])
     with Session(eng) as s:
-        s.scalars(select(SyncOutbox)).one().status = "rejected"
+        s.scalars(select(SyncOutbox).where(SyncOutbox.entry_type == "sale")).one().status = "rejected"
         s.commit()
     eng.dispose()
     p.reload()
@@ -191,13 +195,13 @@ def test_sales_waiting_for_over_an_hour_are_reported_and_the_till_still_sells(ed
     auth_server.stop()
     add(p, "Kohv")
     pay(p, "5,00")
-    until(lambda: rows(p.srv, SyncOutbox))
+    until(lambda: any(r.entry_type == "sale" for r in rows(p.srv, SyncOutbox)))
     p.reload()
     p.wait_for_selector("#product-grid .product")
     expect(p.locator("#offline-banner")).to_be_hidden()                      # a short break is nobody's worry
     eng = create_engine(p.srv.env["AXAR_POS_DATABASE_URL"])
     with Session(eng) as s:
-        s.scalars(select(SyncOutbox)).one().created_at = datetime.now(timezone.utc) - timedelta(minutes=61)
+        s.scalars(select(SyncOutbox).where(SyncOutbox.entry_type == "sale")).one().created_at = datetime.now(timezone.utc) - timedelta(minutes=61)
         s.commit()
     eng.dispose()
     p.reload()

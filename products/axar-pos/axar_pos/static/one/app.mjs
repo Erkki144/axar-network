@@ -1998,7 +1998,7 @@ function openDrawerDialog() {
         announce('Kassa avatud');
       } catch (e) {
         msg.textContent = e instanceof ApiError && e.code === 'day_closed'
-          ? 'Selle koha tänane päev on juba suletud (Z). Uut vahetust täna avada ei saa.' : e.message;
+          ? 'Selle koha tänane päev on juba suletud (Z). Uut vahetust täna avada ei saa.' : OFFLINE_MSG[e.code] || e.message;
         ok.disabled = false;
         if (e instanceof ApiError && e.code === 'drawer_already_open') { await refreshDrawer(); closeModal(); }
       }

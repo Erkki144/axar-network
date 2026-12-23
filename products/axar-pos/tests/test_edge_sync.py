@@ -18,6 +18,8 @@ from test_auth import open_drawer, settings, shop, world  # noqa: F401 - fixture
 from test_edge_login import KATI, TILL_KEY, edge, office  # noqa: F401 - fixture
 from test_offline_device_binding import _documents
 
+from conftest import open_shift_without_entry
+
 from axar_pos import authority, edge_sync
 from axar_pos.config import Settings
 from axar_pos.models import Device, EdgeSyncState, OutboxEvent, PermissionSnapshot, SyncOutbox
@@ -64,7 +66,7 @@ def statuses(edge):
 
 def sell_offline(edge, shop, n=2):
     kati = edge.unlock(KATI)
-    open_drawer(kati, edge.reg, 10_000)
+    open_shift_without_entry(edge.app, 10_000, "L1R1", shop["cashier"])
     open_drawer(shop["till"], shop["reg"], 10_000)
     for _ in range(n):
         assert kati.sell(edge.reg).status_code == 201

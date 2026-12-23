@@ -17,6 +17,8 @@ from test_auth import Client, open_drawer, settings, shop, world  # noqa: F401 -
 from test_edge_login import KATI
 from test_offline_device_binding import _documents
 
+from conftest import open_shift_without_entry
+
 from axar_pos import auth, authority, edge_setup, edge_sync
 from axar_pos.api import create_app
 from axar_pos.config import Settings
@@ -134,14 +136,13 @@ def test_a_code_from_office_is_all_a_new_till_needs_to_sell(shop, till):
     kati = till.unlock(KATI)
     reg = shop["w"].ids[("t-a", "L1", "R1")]
     open_drawer(kati, reg, 10_000)
-    open_drawer(shop["till"], shop["reg"], 10_000)
     till.up = False
     sale = kati.sell(reg)
     assert sale.status_code == 201, sale.text
     till.up = True
     runner = edge_sync.Runner(till.app.state.request_factory, till.settings)
     assert runner.round().state == "idle"
-    assert [x.status for x in till.rows(SyncOutbox)] == ["acked"]
+    assert [x.status for x in till.rows(SyncOutbox)] == ["acked", "acked"]
     sales, _ = _documents(shop["w"])
     [got] = [x for x in sales if x.idempotency_key.startswith("edge:")]
     assert (got.cashier_id, got.total_cents, got.vat_cents, got.register_id, got.device_id) == \
@@ -234,7 +235,7 @@ def lose_the_database(till):
 
 def sell_and_send(till, shop, n=1):
     kati = till.unlock(KATI)
-    open_drawer(kati, shop["reg"], 0)
+    open_shift_without_entry(till.app, 0, "L1R1", shop["cashier"])      # the centre has no shift: its sales wait
     for _ in range(n):
         assert kati.sell(shop["reg"]).status_code == 201
     assert edge_sync.Runner(till.app.state.request_factory, till.settings).round().state == "idle"
@@ -247,7 +248,7 @@ def test_a_number_the_centre_only_has_in_the_journal_is_not_given_out_again(shop
     till.enroll(code_for(shop))
     if after == "accepted":                         # 1 waits, 2 is recorded: the centre calls it 1, the customer 2
         kati = till.unlock(KATI)
-        open_drawer(kati, shop["reg"], 0)
+        open_shift_without_entry(till.app, 0, "L1R1", shop["cashier"])
         kati.sell(shop["reg"])
         edge_sync.Runner(till.app.state.request_factory, till.settings).round()
         open_drawer(shop["till"], shop["reg"], 0)
@@ -562,7 +563,9 @@ def test_a_lost_database_starts_over_as_a_new_device_and_syncs(shop, till):
     assert r.status_code == 201 and r.json()["device"]["id"] != old
     sell()
     assert sorted((x.device_id == old, x.seq, x.status) for x in central(shop, DeviceInbox)) == \
-        [(False, 1, "accepted"), (True, 1, "accepted")]
+        [(False, 1, "quarantined"), (False, 2, "accepted"), (True, 1, "accepted"), (True, 2, "accepted")]
+    [lost] = central(shop, DeviceInbox, DeviceInbox.status == "quarantined")     # the old shift was never counted
+    assert (lost.entry_type, lost.reason.split(":")[0]) == ("drawer_open", "drawer_already_open")
 
 
 # ----------------------------------------------------------------- start-up settings

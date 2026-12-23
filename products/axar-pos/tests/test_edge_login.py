@@ -128,7 +128,8 @@ def test_unlock_online_then_sell_and_refund_offline_and_everything_arrives_once(
     edge.unlock(KATI)
     edge.contact()
     edge.contact()
-    assert [x.status for x in edge.rows(SyncOutbox)] == ["acked", "acked"]
+    assert [(x.entry_type, x.status) for x in edge.rows(SyncOutbox)] == \
+        [("drawer_open", "acked"), ("sale", "acked"), ("refund", "acked")]
     [s], [r] = _documents(edge.w)
     assert (s.cashier_id, s.total_cents) == (shop["cashier"], 500)
     assert (r.cashier_id, r.approved_by, r.total_cents) == (shop["cashier"], shop["manager"], 250)

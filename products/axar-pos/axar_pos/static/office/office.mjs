@@ -27,7 +27,8 @@ function recalled() {
   try { const t = localStorage.getItem(TAB_KEY); return TABS.some(([k]) => k === t) ? t : 'recon'; } catch { return 'recon'; }
 }
 function remember(tab) { try { localStorage.setItem(TAB_KEY, tab); } catch { /* private mode: fine */ } }
-const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus' };
+const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus', drawer_open: 'Vahetuse avamine', cash_move: 'Sularaha liikumine', drawer_close: 'Vahetuse sulgemine' };
+const DRAWER_CASH_ET = { drawer_open: 'algraha', cash_move: 'summa', drawer_close: 'loetud raha' };
 
 export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, me = () => null }) {
   const st = { tab: recalled(), token: null, report: null, trace: null, busy: false };
@@ -547,7 +548,10 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const cash = claim.claimed_cash_cents;
       const shown = (v) => Number.isSafeInteger(v) && v >= 0 ? formatEuro(v) : 'teadmata';
       li.append(el('div', 'recon-top'));
-      li.firstChild.append(el('strong', null, `${ENTRY_ET[r.entry_type] || r.entry_type} · väidetud kassa ${typeof p.register_code === 'string' ? p.register_code : '?'} · ${shown(total)} (kassa väide)`),
+      const kind = r.entry_type === 'cash_move' ? ({ in: 'Sularaha sisse', out: 'Sularaha välja' }[p.direction] || ENTRY_ET.cash_move)
+        : ENTRY_ET[r.entry_type] || r.entry_type;
+      const amount = DRAWER_CASH_ET[r.entry_type] ? `${DRAWER_CASH_ET[r.entry_type]} ${shown(cash)}` : shown(total);
+      li.firstChild.append(el('strong', null, `${kind} · väidetud kassa ${typeof p.register_code === 'string' ? p.register_code : '?'} · ${amount} (kassa väide)`),
         el('small', null, `${r.device_id} #${r.seq} · ${new Date(r.received_at).toLocaleString('et-EE')}`));
       li.append(el('p', 'muted', r.reason || ''));
       if (['sale', 'refund'].includes(r.entry_type)) {
