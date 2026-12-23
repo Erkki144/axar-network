@@ -609,7 +609,7 @@ def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: in
 
 def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: date,
                  sale_id: str | None, *, location_id: int | None = None,
-                 at: datetime | None = None) -> list[SaleLine]:
+                 at: datetime | None = None, prices_before: datetime | None = None) -> list[SaleLine]:
     """Server-side pricing: outlet price × quantity, VAT by business date.
 
     Single source of truth for both real sales and quotes. The unit price is
@@ -634,7 +634,7 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             raise NotFound(f"product {req.product_id} not found")
         rate = tax_rate_for(s, p.tax_category, bdate)
         typed = availability.check_open_price(s, tenant_id, p, req.unit_price_cents)
-        unit = typed if typed is not None else catalog.price_for(s, tenant_id, p, location_id, at)
+        unit = typed if typed is not None else catalog.price_for(s, tenant_id, p, location_id, at, before=prices_before)
         pct = req.discount_pct or None
         if pct is not None:
             if not (isinstance(pct, int) and 1 <= pct <= 100) or req.discount_reason not in DISCOUNT_REASONS:
@@ -728,6 +728,7 @@ def create_cash_sale(
     refuse_sold_out: bool = False,
     occurred_at: datetime | None = None,
     printed_receipt: tuple[int, str | None] | None = None,
+    prices_before: datetime | None = None,
 ) -> tuple[Sale, bool]:
     """Create a cash sale on one register. Returns ``(sale, replayed)``.
 
@@ -742,6 +743,8 @@ def create_cash_sale(
     ``now`` stays the time of recording. None = made now.
 
     ``printed_receipt``: (number, label) the till already gave the customer for such a sale.
+    ``prices_before``: price it as a till that knew only the prices approved before this moment
+    (only ``sync.accept_older_price``, after a manager confirmed it).
 
     A retry with the same key and identical body returns the original sale and
     creates nothing. The same key with a different body is a 409.
@@ -768,7 +771,8 @@ def create_cash_sale(
     sale_id = str(uuid.uuid4())
     correlation_id = str(uuid.uuid4())
 
-    sale_lines = _price_lines(s, tenant_id, lines, bdate, sale_id, location_id=register.location_id, at=made_at)
+    sale_lines = _price_lines(s, tenant_id, lines, bdate, sale_id, location_id=register.location_id, at=made_at,
+                              prices_before=prices_before)
     total = sum(ln.gross_cents for ln in sale_lines)
     vat_total = sum(ln.vat_cents for ln in sale_lines)
     cash_due = round_cash(total, settings.cash_rounding_step_cents)

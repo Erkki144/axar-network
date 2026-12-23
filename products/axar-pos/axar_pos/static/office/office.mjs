@@ -462,7 +462,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     'stock.produced': 'Partii toodetud', 'pricing.list_created': 'Hinnakiri lisatud',
     'stock.offer_linked': 'Toote laokaup muudetud', 'receipt_series.changed': 'Tšekiseeria muudetud', 'card.late_approval': 'Kaardimakse hiline kinnitus',
     'card.provider_mismatch': 'Kaardimakse lahknevus', 'sync.conflict': 'Võrguühenduseta kirje konflikt',
-    'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
+    'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.older_price_accepted': 'Kassa müük võeti vastu varasema kinnitatud hinnaga', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
   };
   const APPROVAL_ET = { refund: 'tagastus', drawer_close: 'kassa sulgemine vahega', drawer_cash_out: 'sularaha väljamakse' };
   const OUTCOME_ET = { ok: 'korras', fail: 'ebaõnnestus', locked: 'lukustatud', denied: 'keelatud', refused: 'tagasi lükatud',
@@ -582,8 +582,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const amount = DRAWER_CASH_ET[r.entry_type] ? `${DRAWER_CASH_ET[r.entry_type]} ${shown(cash)}` : shown(total);
       li.firstChild.append(el('strong', null, `${kind} · väidetud kassa ${typeof p.register_code === 'string' ? p.register_code : '?'} · ${amount} (kassa väide)`),
         el('small', null, `${r.device_id} #${r.seq} · ${new Date(r.received_at).toLocaleString('et-EE')}`));
-      li.append(el('p', 'muted', r.reason || ''));
-      if (['sale', 'refund'].includes(r.entry_type)) {
+      const old = r.older_price;
+      if (!old) li.append(el('p', 'muted', r.reason || ''));
+      if (!old && ['sale', 'refund'].includes(r.entry_type)) {
         li.append(el('p', 'muted', `Kassa väidetud ${r.entry_type === 'refund' ? 'väljamakse' : 'sularaha'}: ${shown(cash)} · kinnitamata`));
       }
       if (r.status === 'dismissed') {
@@ -592,6 +593,20 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
           el('p', 'muted', 'Võrdle kassa tegelikku rahaseisu ja algdokumente. Tagasilükkamine ise ei tee rahakannet.'));
         list.append(li);
         continue;
+      }
+      const accept = old && button(`Võta vastu ${formatEuro(old.charged_cents)}`, 'primary-btn q-older-price', null, async () => {
+        accept.disabled = true;
+        try { await call(`/api/v1/sync/quarantine/${r.id}/accept-older-price`, { method: 'POST', body: { replaced_at: old.replaced_at } }); st.report = null; announce('Müük võeti vastu kassa hinnaga'); await renderQuarantine(body); }
+        catch (e) { accept.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
+      });
+      if (old) {
+        li.append(el('p', 'q-older', `Kassa müüs varem kinnitatud hinnaga. Uus hind kinnitati ${new Date(old.replaced_at).toLocaleString('et-EE')}, aga polnud veel kassasse jõudnud.`));
+        const ul = el('ul', 'q-older-lines');
+        for (const x of old.lines) {
+          ul.append(el('li', null, `${x.quantity} × ${x.name}: ${formatEuro(x.charged_unit_cents)}`
+            + (x.central_unit_cents === x.charged_unit_cents ? '' : ` (uus hind ${x.central_unit_cents === null ? 'puudub' : formatEuro(x.central_unit_cents)})`)));
+        }
+        li.append(ul);
       }
       const note = el('input'); note.placeholder = 'tagasilükkamise põhjus (vähemalt 5 märki)'; note.className = 'q-note';
       const msg = el('div'); msg.setAttribute('role', 'status');
@@ -604,7 +619,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         try { await call(`/api/v1/sync/quarantine/${r.id}/dismiss`, { method: 'POST', body: { note: note.value.trim() } }); st.report = null; announce('Kirje tagasi lükatud; rahaline kontroll jääb avatuks'); await renderQuarantine(body); }
         catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
       });
-      const actions = el('div', 'q-actions'); actions.append(retry, note, dismiss);
+      const actions = el('div', 'q-actions'); actions.append(accept || retry, note, dismiss);
       li.append(actions, msg);
       list.append(li);
     }

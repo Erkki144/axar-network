@@ -27,9 +27,13 @@ business date, VAT rate, price, recipe and stock moment all follow it
 (``_made_at``). A business day that already has its Z report is never changed:
 an entry for it waits in quarantine.
 
-O1b limitation (documented): a sale is applied at the CENTRAL prices valid when
-it was made; if they differ from what the till charged, it is quarantined
-instead of recorded "as sold".
+A sale is applied at the CENTRAL prices valid when it was made; if they differ
+from what the till charged, it is quarantined, never recorded "as sold". When
+the total is exactly what the centre's own earlier approved prices give, the
+new price had not reached the till (``older_price``). Such a sale is accepted
+at those prices at once, in its own shift, if the change was no older than a
+till may work without a line; otherwise a manager may accept it
+(``accept_older_price``). Nobody can type an amount.
 """
 
 from __future__ import annotations
@@ -38,15 +42,15 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import or_, and_, func, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
-from . import auth, authority, drawer_sync, journal, services
+from . import auth, authority, catalog, drawer_sync, journal, offline, services
 from .journal import GENESIS, wire_hash_ok
-from .models import Device, DeviceCursor, DeviceInbox, Product, Register
+from .models import Device, DeviceCursor, DeviceInbox, Location, PriceVersion, Product, Register
 
 MONEY_TYPES = ("sale", "refund", "cash_move")      # entries that say cash or revenue moved
 TERMINAL_STOP = {"gap", "chain_broken", "conflict"}
@@ -173,7 +177,8 @@ def _made_at(s: Session, tenant_id: str, location_id: int, w: dict, settings, no
     return at
 
 
-def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now) -> tuple[Register, list, datetime]:
+def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
+               prices_before: datetime | None = None) -> tuple[Register, list, datetime, datetime | None]:
     reg = _entry_register(s, tenant_id, device_id, payload, settings)
     _require_authority(s, tenant_id, device_id, w, payload, settings, now)
     made_at = _made_at(s, tenant_id, reg.location_id, w, settings, now)
@@ -193,12 +198,17 @@ def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dic
     if not lines:
         raise _Quarantine("sale without lines")
     priced = services._price_lines(s, tenant_id, lines, services.business_date_for(made_at, settings), None,
-                                   location_id=reg.location_id, at=made_at)
+                                   location_id=reg.location_id, at=made_at, prices_before=prices_before)
     central_total = sum(x.gross_cents for x in priced)
     expected, _ = _expect_money(payload, "cash_due_cents")
     if central_total != expected:
-        raise _Quarantine(f"price_mismatch: till charged {expected}, central prices give {central_total}")
-    return reg, lines, made_at
+        proof = None if prices_before else older_price(s, DeviceInbox(
+            tenant_id=tenant_id, entry_type="sale", entry_at=made_at, received_at=now, payload=json.dumps(payload)))
+        limit = timedelta(hours=offline.offline_limit_hours(s, tenant_id))
+        if proof is None or made_at - proof["replaced_at"] > limit:
+            raise _Quarantine(f"price_mismatch: till charged {expected}, central prices give {central_total}")
+        prices_before = proof["replaced_at"]
+    return reg, lines, made_at, prices_before
 
 
 _LABEL = re.compile(r"[A-Z0-9]{1,8}-(\d{6,8})")
@@ -231,7 +241,7 @@ def _printed_refund(payload: dict) -> str | None:
 
 
 def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
-           on_success) -> str:
+           on_success, prices_before: datetime | None = None) -> str:
     """Apply one entry; ``on_success(sess, sale_id)`` runs inside the same
     transaction just before commit. Returns the sale id. Raises _Quarantine."""
     if not isinstance(payload, dict):
@@ -247,7 +257,7 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
     if payload.get("kind") == "bill":
         raise _Quarantine("table bill paid offline (split/card/transfer tenders) - automatic sync is not "
                           "supported yet; review and record manually")
-    reg, lines, made_at = _plan_sale(s, tenant_id, device_id, w, payload, settings, now)
+    reg, lines, made_at, prices_before = _plan_sale(s, tenant_id, device_id, w, payload, settings, now, prices_before)
     tendered = _integer(payload.get("tendered_cents"), "tendered_cents", minimum=0, maximum=100_000_000)
     expected_total, expected_cash = _expect_money(payload, "cash_due_cents")
     printed = _printed_receipt(payload)
@@ -260,13 +270,19 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
         if expected_cash is not None and sale.cash_due_cents != expected_cash:
             raise _Quarantine("cash_mismatch: till cash due differs from central sale")
         on_success(sess, sale.id)
+        if prices_before is not None:
+            note = f"older_price: {expected_total} at the prices before {prices_before.isoformat()}"
+            row = sess.scalar(select(DeviceInbox).where(DeviceInbox.tenant_id == tenant_id, DeviceInbox.entry_id == w["id"]))
+            row.reason = row.reason or note
+            auth.audit(sess, now, "sync.older_price_accepted", "ok", tenant_id=tenant_id, device_id=device_id,
+                       staff_id=row.resolved_by, detail=json.dumps({"seq": row.seq, "sale": sale.id, "note": note}))
 
     try:
         sale, replayed = services.create_cash_sale(
             s, tenant_id=tenant_id, register_id=reg.id, cashier_id=str(payload.get("cashier_id") or "edge")[:64],
             idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=tendered,
             settings=settings, now=now, occurred_at=made_at, before_commit=check_then_record,
-            printed_receipt=printed, hash_extra={"edge_device": device_id},
+            printed_receipt=printed, prices_before=prices_before, hash_extra={"edge_device": device_id},
             actor_device_id=device_id if not settings.demo_identity else None)
     except services.DomainError as e:
         s.rollback()
@@ -528,8 +544,78 @@ def _locked_row(s: Session, tenant_id: str, row_id: int,
     return row
 
 
+OLDER_PRICE_STEPS = 50       # how many past price changes of the sold products are tried, newest first
+
+
+def older_price(s: Session, row: DeviceInbox) -> dict | None:
+    """Proof, from the centre's own approved prices only, that the till charged
+    the prices it had before a change reached it. For each approval that applied
+    when the sale was made: what did a till sell at that had not heard of it?
+    None = the total is right, nothing gives it exactly, or two different sets
+    of prices do (then nobody can tell what the customer paid per product)."""
+    if row.entry_type != "sale" or row.entry_at is None:
+        return None
+    payload = review_payload(row)
+    lines, fields = payload.get("lines"), payload.get("expect")
+    charged = fields.get("total_cents") if isinstance(fields, dict) else None
+    if (payload.get("kind") == "bill" or type(charged) is not int or not isinstance(lines, list) or not 1 <= len(lines) <= 200
+            or not all(isinstance(x, list) and len(x) in (2, 3) and isinstance(x[0], str)
+                       and all(type(n) is int for n in x[1:]) for x in lines)):
+        return None
+    code = payload.get("register_code")
+    place = s.scalar(select(Location).join(Register, Register.location_id == Location.id).where(
+        Register.tenant_id == row.tenant_id, Register.code == code)) if isinstance(code, str) else None
+    goods = {p.sku: p for p in s.scalars(select(Product).where(
+        Product.tenant_id == row.tenant_id, Product.sku.in_({x[0] for x in lines})))}
+    if place is None or any(x[0] not in goods for x in lines):
+        return None
+    at = min(row.entry_at, row.received_at)
+    fixed = {x[0] for x in lines if len(x) == 2}
+
+    def units(before: datetime | None) -> list[int | None]:
+        now_at = {sku: catalog.resolve(s, row.tenant_id, goods[sku], place.id, at, before=before)[0] for sku in fixed}
+        return [x[2] if len(x) == 3 else now_at[x[0]] for x in lines]
+
+    def total(prices) -> int | None:
+        return None if None in prices else sum(u * x[1] for u, x in zip(prices, lines))
+
+    central = units(None)
+    if total(central) == charged:
+        return None
+    changes = s.scalars(select(PriceVersion.decided_at).where(
+        PriceVersion.tenant_id == row.tenant_id, PriceVersion.product_id.in_([goods[x].id for x in fixed]),
+        PriceVersion.status == "approved", PriceVersion.valid_from <= at, PriceVersion.valid_from != catalog.LEGACY_FROM,
+        or_(PriceVersion.price_list_id.is_(None), PriceVersion.price_list_id == place.price_list_id))
+        .distinct().order_by(PriceVersion.decided_at.desc()).limit(OLDER_PRICE_STEPS)).all()
+    found = None
+    for before in changes:
+        prices = units(before)
+        if total(prices) != charged:
+            continue
+        if found is not None and prices != found[1]:
+            return None
+        found = found or (before, prices)
+    if found is None:
+        return None
+    return {"replaced_at": found[0], "charged_cents": charged, "central_cents": total(central),
+            "lines": [{"sku": x[0], "name": goods[x[0]].name, "quantity": x[1], "charged_unit_cents": u, "central_unit_cents": c}
+                      for x, u, c in zip(lines, found[1], central)]}
+
+
+def accept_older_price(s: Session, *, tenant_id: str, row_id: int, actor: str, replaced_at: datetime, settings, now: datetime,
+                       location_ids: frozenset[int | None] | None = None) -> DeviceInbox:
+    """A manager confirms the proof shown to them (``replaced_at`` names it).
+    Every other check of a normal retry still applies."""
+    proof = older_price(s, _locked_row(s, tenant_id, row_id, location_ids))
+    if proof is None or proof["replaced_at"] != replaced_at:
+        s.rollback()
+        raise services.Conflict("the till's total is not proved by an earlier approved price; reload the list")
+    return retry(s, tenant_id=tenant_id, row_id=row_id, actor=actor, settings=settings, now=now, location_ids=location_ids,
+                 prices_before=replaced_at)
+
+
 def retry(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now: datetime,
-          location_ids: frozenset[int | None] | None = None) -> DeviceInbox:
+          location_ids: frozenset[int | None] | None = None, prices_before: datetime | None = None) -> DeviceInbox:
     """Apply a quarantined entry again (after fixing the cause, e.g. opening
     the drawer or adding the product). Same idempotency key: never sells twice."""
     row = _locked_row(s, tenant_id, row_id, location_ids)
@@ -539,11 +625,11 @@ def retry(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now:
     def done(sess: Session, sale_id: str) -> None:
         r = sess.get(DeviceInbox, row.id)
         r.status, r.sale_id, r.resolved_by, r.resolved_at, r.resolution_note = \
-            "resolved", sale_id, actor, now, "applied on retry"
+            "resolved", sale_id, actor, now, "applied on retry" if prices_before is None else "older price accepted"
 
     try:
         _apply(s, tenant_id=tenant_id, device_id=row.device_id, w=w, payload=json.loads(row.payload),
-               settings=settings, now=now, on_success=done)
+               settings=settings, now=now, on_success=done, prices_before=prices_before)
     except _Quarantine as e:
         s.rollback()
         raise services.Conflict(f"still cannot be applied: {e}") from None

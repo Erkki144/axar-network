@@ -625,7 +625,9 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
 
 def _sale_prices(s: Session, tenant_id: str) -> _Finding:
     """R14 (P1-1a): every sale line's unit price is the approved price that was
-    valid for that outlet at the moment of the sale; every approved price was
+    valid for that outlet at the moment of the sale (or, for a till's own sale,
+    the earlier approved price the till still had: proved again here from its
+    entry); every approved price was
     approved by someone other than its proposer (four eyes)."""
     from . import catalog
     from .models import PriceVersion
@@ -648,7 +650,7 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
             if key not in cache:
                 p = products.get(ln.product_id)
                 cache[key] = catalog.resolve(s, tenant_id, p, loc, sale.created_at)[0] if p else None
-            if cache[key] != ln.unit_price_cents:
+            if cache[key] != ln.unit_price_cents and ln.unit_price_cents != _older_unit(s, sale, ln):
                 f.fail(sale_id=sale.id, line_no=ln.line_no, product_id=ln.product_id, location_id=loc,
                        charged_cents=ln.unit_price_cents, valid_price_cents=cache[key],
                        at=sale.created_at.isoformat())
@@ -661,6 +663,16 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
             f.fail(price_version_id=v.id, product_id=v.product_id, reason="four eyes broken",
                    proposed_by=v.created_by, approved_by=v.decided_by)
     return f
+
+
+def _older_unit(s: Session, sale: Sale, ln) -> int | None:
+    from . import sync
+
+    row = s.scalar(select(DeviceInbox).where(DeviceInbox.tenant_id == sale.tenant_id, DeviceInbox.sale_id == sale.id,
+                                             DeviceInbox.entry_type == "sale", DeviceInbox.status.in_(("accepted", "resolved"))))
+    proof = sync.older_price(s, row) if row is not None else None
+    rows = proof["lines"] if proof else []
+    return rows[ln.line_no - 1]["charged_unit_cents"] if 0 < ln.line_no <= len(rows) else None
 
 
 def _order_total(s: Session, tenant_id: str, o: Order) -> int:

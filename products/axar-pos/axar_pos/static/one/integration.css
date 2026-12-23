@@ -131,6 +131,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .recon-detail{white-space:pre-wrap;word-break:break-word;font-size:.8rem;max-height:220px;overflow:auto}
 .recon-trace{margin-top:18px;display:grid;gap:8px;max-width:640px}
 .trace-list{margin:4px 0;padding-left:18px;display:grid;gap:4px}
+.q-older-lines{margin:0 0 12px;padding-left:20px}
 .q-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .q-actions input{flex:1 1 220px;min-height:44px}
 

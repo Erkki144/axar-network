@@ -54,7 +54,8 @@ audit (retention policy is O5).
 
 - unknown or inactive register / product,
 - drawer closed or another domain rule refused the sale,
-- `price_mismatch`: the till charged a total that central prices do not give,
+- `price_mismatch`: the till charged a total that neither the central prices nor the
+  prices it had before a recent change give (see "A sale at the price before a change"),
 - `day_closed`: the business day the entry was made on already has its Z report
   (see "Time of an offline document"),
 - refund made offline (see limitations),
@@ -102,8 +103,9 @@ UPDATE` (no `DELETE`) for the application role.
 
 1. **Central prices.** A sale is applied at the central prices valid when it was
    made (a price approved later does not matter). If they differ from
-   what the till charged, the sale is quarantined, not recorded "as sold".
-   Recording at the snapshot price comes with the signed price snapshot (O2).
+   what the till charged, the sale is quarantined, not recorded "as sold". The
+   one exception is a total proved by the centre's own earlier approved prices
+   (see "A sale at the price before a change").
 2. **Offline refunds** sync automatically since O3 (see below). Table bills paid
    offline (split/card/transfer) still go to the review queue.
 3. **Cash drawer** — done, see "The till's shift". The till's own opening opens it at the
@@ -324,7 +326,26 @@ change. **Update the centre before the tills**: with an older centre a till keep
 
 **Approve a price with a start time a few minutes ahead.** Then every connected till has it before it starts and all
 change at the same moment. A price that starts at once reaches a till up to about 30 s later (longer without a line);
-sales in between are at the old price and wait for review at the centre.
+sales in between are at the old price (next section).
+
+## A sale at the price before a change
+
+Before: such a sale could never be recorded. "Proovi uuesti" gave the same answer for ever, and dismissing it left the
+customer's money unexplained. Code: `sync.older_price`, `sync.accept_older_price`; tests: `tests/test_older_price.py`,
+`tests_e2e/test_office_admin.py`. No schema change; only the centre needs the update.
+
+| Rule | How |
+|---|---|
+| Only the centre's own approved prices count | for each approval in force when the sale was made: what did a till sell at that had not heard of it? The total must match to the cent. Nobody can type an amount |
+| A recent change is accepted at once | if it was approved no longer before the sale than the offline limit, the sale goes into its own shift. It has to be at once: a till sends the whole day in one go, its closing included |
+| An older change is for a manager | OFFICE → Võrguühenduseta kirjed shows each product with both prices and "Võta vastu" |
+| No guessing | if two different sets of prices give the total, it waits as `price_mismatch` |
+| Everything else is still checked | device, register, permissions, open drawer, day with a Z, stock, cash rounding |
+| It can be found later | log event `sync.older_price_accepted`, the reason `older_price: …` on the entry, and R14 proves the price again from the entry |
+
+**Not covered.** A till that got a new VAT category, a place moved to another price list, or a product hidden meanwhile
+still waits for review. A sale accepted by a manager after its shift was closed goes to the drawer open now, as every
+retry does.
 
 **Not covered.** Time zone, day start and cash rounding are only taken at set-up. A till configured by hand (without
 `AXAR_POS_EDGE_STATE`) is left alone. "Sold out" marks are the till's own.

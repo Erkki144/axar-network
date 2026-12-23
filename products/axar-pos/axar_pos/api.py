@@ -9,7 +9,7 @@ import mimetypes
 
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.exc import TimeoutError as SAPoolTimeout
@@ -260,6 +260,10 @@ class PosSettingsIn(Strict):
 
 class DismissIn(Strict):
     note: Annotated[str, Field(min_length=5, max_length=300)]
+
+
+class OlderPriceIn(Strict):
+    replaced_at: AwareDatetime      # which price change the manager was shown
 
 
 class ReceiptSeriesIn(Strict):
@@ -2883,13 +2887,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/sync/quarantine")
     def sync_quarantine(who: Reporter, s: Db, include_dismissed: bool = False):
-        return [inbox_out(r) for r in sync.quarantine(s, who.tenant_id, location_ids=review_scope(who),
-                                                     include_dismissed=include_dismissed)]
+        return [{**inbox_out(r), "older_price": sync.older_price(s, r) if r.status == "quarantined" else None}
+                for r in sync.quarantine(s, who.tenant_id, location_ids=review_scope(who),
+                                         include_dismissed=include_dismissed)]
 
     @app.post("/api/v1/sync/quarantine/{row_id}/retry")
     def sync_retry(row_id: int, who: Reporter, s: Db):
         return inbox_out(sync.retry(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
                                     settings=settings, now=settings.clock(), location_ids=review_scope(who)))
+
+    @app.post("/api/v1/sync/quarantine/{row_id}/accept-older-price")
+    def sync_accept_older_price(row_id: int, body: OlderPriceIn, who: Reporter, s: Db):
+        return inbox_out(sync.accept_older_price(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
+                                                 replaced_at=body.replaced_at, settings=settings,
+                                                 now=settings.clock(), location_ids=review_scope(who)))
 
     @app.post("/api/v1/sync/quarantine/{row_id}/dismiss")
     def sync_dismiss(row_id: int, body: DismissIn, who: Reporter, s: Db):
