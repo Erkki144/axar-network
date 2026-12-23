@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import base64
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -181,3 +181,34 @@ def test_a_till_whose_sync_was_stopped_says_so_and_still_sells(edge_till):
     add(p, "Kohv")
     pay(p, "5,00")
     until(lambda: len(rows(p.srv, Sale)) == 2)
+
+
+def test_sales_waiting_for_over_an_hour_are_reported_and_the_till_still_sells(edge_till, auth_server):
+    p = edge_till
+    login(p, "Kati", "4829")
+    expect(p.locator("#cashier-name")).to_have_text("Kati")
+    open_drawer(p)
+    auth_server.stop()
+    add(p, "Kohv")
+    pay(p, "5,00")
+    until(lambda: rows(p.srv, SyncOutbox))
+    p.reload()
+    p.wait_for_selector("#product-grid .product")
+    expect(p.locator("#offline-banner")).to_be_hidden()                      # a short break is nobody's worry
+    eng = create_engine(p.srv.env["AXAR_POS_DATABASE_URL"])
+    with Session(eng) as s:
+        s.scalars(select(SyncOutbox)).one().created_at = datetime.now(timezone.utc) - timedelta(minutes=61)
+        s.commit()
+    eng.dispose()
+    p.reload()
+    banner = p.locator("#offline-banner")
+    expect(banner).to_have_class("offline-banner warn")
+    expect(banner).to_contain_text("pole üle tunni aja keskserverisse jõudnud")
+    add(p, "Kohv")
+    pay(p, "5,00")
+    until(lambda: len(rows(p.srv, Sale)) == 2)
+    auth_server.start()
+    until(lambda: all(r.status != "pending" for r in rows(p.srv, SyncOutbox)), 90)
+    p.reload()
+    p.wait_for_selector("#product-grid .product")
+    expect(banner).to_be_hidden()

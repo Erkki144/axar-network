@@ -41,9 +41,9 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from . import auth, authority, edge_sync
-from .models import (Device, Location, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductGroup,
-                     Register, Sale, TaxRate, Tenant)
+from . import auth, authority, edge_sync, sync
+from .models import (Device, DeviceInbox, Location, PosSettings, PriceList, PriceVersion, Product, ProductBarcode,
+                     ProductGroup, Register, Sale, TaxRate, Tenant)
 from .services import Conflict, DomainError
 
 log = logging.getLogger("axar.edge_setup")
@@ -51,6 +51,7 @@ log = logging.getLogger("axar.edge_setup")
 TIMEOUT_S = 6.0                   # the till's page gives up after 8 s; trying again is safe
 MAX_ANSWER = 30_000_000
 FORMAT = 1
+MAX_RECEIPT_NO = 99_999_999       # as OFFICE allows for a series
 _ONE = threading.Lock()           # a double tap must not set the node up twice
 
 # (code, device token) -> (HTTP status, JSON); an exception = no answer
@@ -84,6 +85,28 @@ def _out(row, fields) -> dict:
     return {f: v.isoformat() if isinstance(v, date) else v for f, v in values}
 
 
+def _last_claimed_number(s: Session, tenant_id: str, register_id: int) -> int:
+    """The highest receipt number the tills of this register printed, by their own journals. An entry that
+    waits for review or was dismissed has no sale row here, and a recorded one may have another number here."""
+    last = 0
+    for device_id in s.scalars(select(Device.id).where(Device.tenant_id == tenant_id,
+                                                       Device.register_id == register_id)).all():
+        before = None
+        while True:                                 # a till's numbers only grow: its newest readable one is enough
+            q = select(DeviceInbox).where(DeviceInbox.tenant_id == tenant_id, DeviceInbox.device_id == device_id,
+                                          DeviceInbox.entry_type == "sale")
+            row = s.scalar((q if before is None else q.where(DeviceInbox.seq < before))
+                           .order_by(DeviceInbox.seq.desc()).limit(1))
+            if row is None:
+                break
+            before, expect = row.seq, sync.review_payload(row).get("expect")
+            n = expect.get("register_receipt_no") if isinstance(expect, dict) else None
+            if type(n) is int and 1 <= n <= MAX_RECEIPT_NO:
+                last = max(last, n)
+                break
+    return last
+
+
 def package(s: Session, device: Device, settings) -> dict:
     """CENTRAL: what the node of this device needs to sell. No people, no costs, no stock."""
     tid = device.tenant_id
@@ -94,6 +117,7 @@ def package(s: Session, device: Device, settings) -> dict:
                                                    .order_by(model.id))]
     last = s.scalar(select(func.max(Sale.register_receipt_no)).where(Sale.tenant_id == tid,
                                                                      Sale.register_id == reg.id)) or 0
+    last = max(last, _last_claimed_number(s, tid, reg.id))
     limits = s.get(PosSettings, tid)
     # Every approved price, also future ones: they start at their own time without a connection.
     here = or_(PriceVersion.price_list_id.is_(None), PriceVersion.price_list_id == loc.price_list_id)
@@ -230,6 +254,10 @@ def _ask(settings, code: str) -> dict:
         raise auth.Locked("Liiga palju katseid. Oota mõni minut ja proovi uuesti.")
     if error == "node_needs_register":
         raise SetupRefused("See kood ei ole seotud ühegi kassaga. Palu juhil teha OFFICE-is kood, kus kassa on valitud.")
+    if error == "node_other_register":
+        raise SetupRefused("See kood on teise kassa jaoks. See seade on OFFICE-is juba teise kassaga seotud. Küsi "
+                           "juhilt kood sellele kassale, millega seade on seotud. Kui seade peab minema teise kassasse, "
+                           "tuleb see OFFICE-is tühistada ja uuesti paigaldada.")
     if error == "device_revoked":
         raise SetupRefused("See kassa on OFFICE-is tühistatud. Kassa tuleb uuesti paigaldada.")
     if status == 422:

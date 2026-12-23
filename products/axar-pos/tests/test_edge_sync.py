@@ -332,7 +332,32 @@ def test_the_till_reports_what_has_not_reached_the_centre(edge, shop):
     assert (q["pending"], q["stopped"]) == (2, False) and q["oldest_pending_at"]
     edge.contact()
     kati = edge.unlock(KATI)
-    assert kati.get("/api/v1/sync/status").json()["queue"] == {"pending": 0, "oldest_pending_at": None, "stopped": False}
+    assert kati.get("/api/v1/sync/status").json()["queue"] == {"pending": 0, "oldest_pending_at": None, "stopped": False,
+                                                                  "overdue": False}
     with edge.f.begin() as s:
         s.scalars(select(SyncOutbox)).first().status = "rejected"
     assert kati.get("/api/v1/sync/status").json()["queue"]["stopped"] is True
+
+
+@pytest.mark.parametrize("answer", [422, 500])
+def test_sales_that_never_get_through_are_reported_although_signing_in_works(edge, shop, answer):
+    """Each PIN login renews the offline limit, so the limit alone would stay quiet for ever."""
+    sell_offline(edge, shop, 1)
+    r = runner(edge, lambda body: (answer, None))
+
+    def state():
+        return edge.unlock(KATI).get("/api/v1/sync/status").json()
+    assert r.round().state == "retry"
+    edge.clock.at += dt.timedelta(hours=1)
+    assert state()["queue"]["overdue"] is False                    # exactly an hour: not yet
+    edge.clock.at += dt.timedelta(seconds=1)
+    assert state()["queue"]["overdue"] is True
+    for _ in range(5):
+        edge.clock.at += dt.timedelta(days=1)
+        now = state()
+        assert r.round().state == "retry"
+        assert (now["blocked"], now["remaining_s"], now["queue"]["stopped"]) == (False, 72 * 3600, False)
+        assert (now["queue"]["pending"], now["queue"]["overdue"]) == (1, True)
+    edge.clock.at += dt.timedelta(minutes=6)
+    edge.contact()                                                 # the centre takes them again: the warning goes
+    assert state()["queue"] == {"pending": 0, "oldest_pending_at": None, "stopped": False, "overdue": False}

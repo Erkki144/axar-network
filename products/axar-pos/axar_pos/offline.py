@@ -28,6 +28,7 @@ from .services import DomainError
 MAX_OFFLINE_HOURS = 72
 DEFAULT_OFFLINE_HOURS = 72
 CLOCK_TOLERANCE = timedelta(minutes=5)
+OVERDUE_AFTER = timedelta(hours=1)           # a sale normally reaches the centre in seconds
 
 
 class OfflineLimitExceeded(DomainError):
@@ -137,15 +138,17 @@ def status(s: Session, *, tenant_id: str, device_id: str, now: datetime) -> dict
             "deadline": deadline.isoformat(), "remaining_s": max(0, int((deadline - now).total_seconds()))}
 
 
-def queue(s: Session, *, tenant_id: str, device_id: str) -> dict:
+def queue(s: Session, *, tenant_id: str, device_id: str, now: datetime) -> dict:
     """What still has to reach the centre. ``stopped``: the centre refused an
-    entry (broken chain, conflict); nothing more is sent until a person looks."""
+    entry (broken chain, conflict); nothing more is sent until a person looks.
+    ``overdue``: sales have waited too long. PIN logins renew the offline limit
+    by themselves, so the limit alone would never tell that only sales fail."""
     mine = (SyncOutbox.tenant_id == tenant_id, SyncOutbox.device_id == device_id)
     pending, oldest = s.execute(select(func.count(), func.min(SyncOutbox.created_at))
                                 .where(*mine, SyncOutbox.status == "pending")).one()
     stopped = s.scalar(select(SyncOutbox.entry_id).where(*mine, SyncOutbox.status == "rejected").limit(1))
     return {"pending": pending, "oldest_pending_at": oldest.isoformat() if oldest else None,
-            "stopped": stopped is not None}
+            "stopped": stopped is not None, "overdue": oldest is not None and now - oldest > OVERDUE_AFTER}
 
 
 def guard(s: Session, settings, tenant_id: str, now: datetime, *, staff_id: str, permission: str = "sale") -> None:

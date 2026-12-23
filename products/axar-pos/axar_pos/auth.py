@@ -485,6 +485,10 @@ class NodeNeedsRegister(Conflict):
     code = "node_needs_register"
 
 
+class NodeOtherRegister(Conflict):
+    code = "node_other_register"
+
+
 class DeviceRevoked(Conflict):
     code = "device_revoked"
 
@@ -500,10 +504,14 @@ def enroll_device(s: Session, *, code: str, ip: str | None, now: datetime,
     mine = None
     if ec is not None and node_token is not None:
         mine = s.scalar(select(Device).where(Device.token_hash == token_hash(node_token)))
-        if mine is not None and (mine.tenant_id, mine.register_id) != (ec.tenant_id, ec.register_id):
-            ec = mine = None                       # a code for another till: as good as no code
+        if mine is not None and mine.tenant_id != ec.tenant_id:
+            ec = mine = None                       # another company's code: as good as no code
         elif mine is not None and mine.revoked_at is not None:
             raise DeviceRevoked("this device was revoked")
+        elif mine is not None and mine.register_id != ec.register_id:
+            if ec.used_at is None and now < ec.expires_at:       # a good code, but not for this till; it stays unused
+                raise NodeOtherRegister("this code is for another register than the one this till is bound to")
+            mine = None
         elif mine is not None and ec.used_at is not None and ec.device_id == mine.id:
             return mine, node_token
     if ec is None or ec.used_at is not None or now >= ec.expires_at:

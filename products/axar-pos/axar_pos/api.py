@@ -2770,7 +2770,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not settings.edge_device_id:
             return {"edge": False}   # the central server is never limited; a plain answer, no 404 noise
         mine = {"tenant_id": who.tenant_id, "device_id": settings.edge_device_id}
-        return {**offline.status(s, **mine, now=settings.clock()), "queue": offline.queue(s, **mine)}
+        now = settings.clock()
+        return {**offline.status(s, **mine, now=now), "queue": offline.queue(s, **mine, now=now)}
 
     @app.get("/api/v1/admin/pos-settings")
     def pos_settings_get(who: Who, s: Db):

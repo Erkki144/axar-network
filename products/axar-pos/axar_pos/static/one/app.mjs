@@ -3433,6 +3433,10 @@ async function refreshOfflineBanner() {
     kind = 'warn';
     text = `Keskserveriga pole ühendust. Kassa lukustub ${fmtLeft(st.remaining_s)} pärast (piirang ${st.limit_hours} h), kui ühendus ei taastu. Müügid on alles.`;
   }
+  if (!text && st.queue?.overdue) {         // signing in may work while the sales do not get through
+    kind = 'warn';
+    text = 'Osa selle kassa müükidest pole üle tunni aja keskserverisse jõudnud. Müüa saab edasi, müügid on kassas alles. Kontrolli internetti. Kui see töötab, teata juhatajale.';
+  }
   if (!st.blocked && st.queue?.stopped) {   // selling goes on, but nothing reaches the centre until a person looks
     kind = 'blocked';
     text = 'Selle kassa müügid ei jõua enam keskserverisse. Müügid on alles kassas. Teata kohe juhatajale.';
