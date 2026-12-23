@@ -79,6 +79,8 @@ def refund_summary(refund: Refund, lines) -> dict:
             "original_sale_id": refund.original_sale_id, "register_id": refund.register_id,
             "total_cents": refund.total_cents, "vat_cents": refund.vat_cents,
             "cash_paid_cents": refund.cash_paid_cents,
+            # only when there is one: entries written before the label existed must still verify
+            **({"refund_label": refund.refund_label} if refund.refund_label else {}),
             "lines": sorted([ln.line_no, ln.sku, ln.quantity, ln.gross_cents, ln.vat_cents] for ln in lines)}
 
 

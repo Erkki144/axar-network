@@ -155,6 +155,9 @@ def migrate(engine: Engine) -> None:
             columns = {c["name"] for c in inspect(conn).get_columns("device_inbox")}
             if "entry_at" not in columns:
                 conn.exec_driver_sql("ALTER TABLE device_inbox ADD COLUMN entry_at DATETIME")
+            # 0048: refunds made before it keep NULL and go on showing refund_no.
+            if "refund_label" not in {c["name"] for c in inspect(conn).get_columns("refunds")}:
+                conn.exec_driver_sql("ALTER TABLE refunds ADD COLUMN refund_label VARCHAR(40)")
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)

@@ -484,6 +484,9 @@ class Refund(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     refund_no: Mapped[int] = mapped_column(Integer)
+    # The number on the customer's paper: the sale's label and which refund of it this is
+    # (K1-000123/T1). NULL = the sale has no label; the paper then shows refund_no.
+    refund_label: Mapped[str | None] = mapped_column(String(40), nullable=True)
     original_sale_id: Mapped[str] = mapped_column(ForeignKey("sales.id"), index=True)
     register_id: Mapped[int] = mapped_column(ForeignKey("registers.id"), index=True)
     drawer_session_id: Mapped[int] = mapped_column(ForeignKey("drawer_sessions.id"), index=True)

@@ -280,11 +280,11 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       const rl = el('ul', 'recon-list'); rl.id = `invoice-refunds-${x.receipt_no}`;
       for (const r of x.refunds) {
         const li = el('li', 'recon-row warning'); li.dataset.refund = String(r.refund_no);
-        const parts = [`Kreeditarve nr ${r.refund_no}`, stamp(r.created_at), formatEuro(r.total_cents),
+        const parts = [`Kreeditarve nr ${r.refund_label || r.refund_no}`, stamp(r.created_at), formatEuro(r.total_cents),
           PAYMENT_ET[r.payment_method] || r.payment_method, `kassa ${r.register.name}`,
           `põhjus: ${r.reason}`, `kinnitas ${r.approved_by_name}`];
         const top = el('div', 'recon-top');
-        top.append(el('strong', null, `Kreeditarve nr ${r.refund_no}`), el('small', null, parts.slice(1).join(' · ')));
+        top.append(el('strong', null, `Kreeditarve nr ${r.refund_label || r.refund_no}`), el('small', null, parts.slice(1).join(' · ')));
         li.append(top); rl.append(li);
       }
       box.append(rl);

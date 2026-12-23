@@ -804,6 +804,7 @@ def _refund_out(r: Refund) -> dict:
     return {
         "id": r.id,
         "refund_no": r.refund_no,
+        "refund_label": r.refund_label,
         "original_sale_id": r.original_sale_id,
         "original_receipt_no": r.original_sale.receipt_no,
         "register_id": r.register_id,
