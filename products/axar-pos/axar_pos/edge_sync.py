@@ -102,6 +102,8 @@ class Runner:
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="axar-edge-sync")
         self._agent: SyncAgent | None = None
+        from .edge_catalog import Refresher
+        self.catalog = Refresher(factory, settings)
 
     def agent(self) -> SyncAgent | None:
         """None until this node has been set up (``edge_setup``)."""
@@ -140,6 +142,8 @@ class Runner:
             if res.state != before and res.state != "waiting":        # a change, not a line every two seconds
                 (log.info if res.state in ("idle", "sent") else log.warning)("edge sync: %s %s", res.state, res.detail)
                 before = res.state
+            if res.state != "offline" and self.catalog.due():        # after the sales; it never raises
+                self.catalog.round()
             pause = pause_after(res.state, failures)
 
     def start(self) -> None:

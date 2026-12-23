@@ -47,7 +47,8 @@ class Till:
             edge_state=st, central_enroll=lambda code, token: self.net(ENROLL, {"code": code, "device_token": token}),
             central_pin_login=lambda pin, token: self.net("/api/v1/auth/pin-login", {"pin": pin, "with_authority": True},
                                                           token),
-            central_sync=self.sync(st.device_token), central_sync_for=self.sync)
+            central_sync=self.sync(st.device_token), central_sync_for=self.sync,
+            central_catalog=lambda token, have: self.net("/api/v1/sync/catalog", {"have": have}, token))
         self.app = create_app(self.settings)
         self.f = self.app.state.session_factory
         self.http = TestClient(self.app)            # no lifespan: the tests run the sender's rounds themselves

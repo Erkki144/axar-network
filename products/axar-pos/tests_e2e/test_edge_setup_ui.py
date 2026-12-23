@@ -6,12 +6,15 @@ from __future__ import annotations
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 
 import pytest
 from playwright.sync_api import expect
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
 
-from axar_pos import auth
-from axar_pos.models import DeviceInbox, DrawerSession, Sale
+from axar_pos import auth, catalog
+from axar_pos.models import DeviceInbox, DrawerSession, Product, Sale
 from conftest import ROOT, Server
 from test_cashier_ui import add, drawer_action, open_drawer, pay
 from test_edge_login_ui import rows, until
@@ -166,3 +169,28 @@ def test_a_lost_tills_shift_is_closed_in_office(new_till, auth_server):
     o.set_viewport_size({"width": 360, "height": 740})
     assert o.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     assert errors == [], errors
+
+
+def test_a_new_price_from_office_reaches_the_open_till(new_till, auth_server):
+    """P1-1d: nobody reloads or signs in again; the sale at the new price is accepted at the centre."""
+    p = new_till
+    enter(p, auth_server.enroll_code())
+    login(p, "Kati", "4829")
+    open_drawer(p)
+    add(p, "Kohv")
+    expect(p.locator("#total")).to_have_text("2,50 €")
+    eng = create_engine(auth_server.env["AXAR_POS_DATABASE_URL"])
+    now = datetime.now(timezone.utc)
+    with Session(eng) as s, s.begin():
+        coffee = s.scalar(select(Product).where(Product.name == "Kohv"))
+        v = catalog.propose_price(s, coffee.tenant_id, actor="a", now=now, product_id=coffee.id, price_list_id=None,
+                                  price_cents=300)
+        s.flush()
+        catalog.approve_price(s, coffee.tenant_id, v.id, approver="b", now=now)
+    eng.dispose()
+    expect(p.locator("#total")).to_have_text("3,00 €", timeout=60_000)
+    pay(p, "5,00")
+    expect(p.locator("#change-due")).to_have_text("Tagasi 2,00 €")
+    until(lambda: len(rows(auth_server, DeviceInbox)) == 2)
+    assert [(x.status, x.reason) for x in rows(auth_server, DeviceInbox)] == [("accepted", None)] * 2
+    assert [x.total_cents for x in rows(auth_server, Sale)] == [300]
