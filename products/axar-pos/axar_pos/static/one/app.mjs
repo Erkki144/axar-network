@@ -130,6 +130,7 @@ const S = {
   walkin: {},                 // registerId -> {productId: qty}; this tab's copy in SS_BASKET
   walkinPrice: {},            // registerId -> {productId: typed cents}, open-price products only
   walkinNote: {},             // registerId -> {productId: kitchen note} ("ilma sibulata")
+  soldOutMarks: 0,            // marks made on this till since it was opened (loadProducts)
   markSoldOut: false,         // "Märgi otsas" mode: a tap marks / unmarks a product sold out
   quote: null, quoteSig: '', quoteError: '', quoteSeq: 0, quoteTimer: null,
   payment: null,              // pending/last payment attempt
@@ -842,6 +843,10 @@ async function toggleSoldOut(p) {
   const want = !p.sold_out;
   try {
     const { data } = await api(`/api/v1/registers/${S.registerId}/sold-out`, { method: 'PUT', body: { product_id: p.id, sold_out: want } });
+    // The product list may have been read again meanwhile: mark the current entry, and let no
+    // answer that was read before this mark overwrite it (loadProducts).
+    S.soldOutMarks += 1;
+    p = product(p.id) || p;
     p.sold_out = data.sold_out;
     announce(`${p.name}: ${p.sold_out ? 'märgitud otsas' : 'jälle müügis'}`);
   } catch (e) {
@@ -3380,7 +3385,11 @@ async function afterLogin() {
  * register change and when the office publishes a price or product change. */
 async function loadProducts() {
   const q = S.registerId ? `?register_id=${S.registerId}` : '';
-  const { data } = await api(`/api/v1/products${q}`);
+  let marks, data;
+  do {              // a mark made here while the list was on its way is not in it: read again
+    marks = S.soldOutMarks;
+    ({ data } = await api(`/api/v1/products${q}`));
+  } while (marks !== S.soldOutMarks);
   S.products = data;
   S.quote = null; S.quoteSig = '';
 }
