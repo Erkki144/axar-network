@@ -139,7 +139,8 @@ def _join(s: Session, tenant_id: str, register_id: int, float_cents: int) -> Dra
     return d
 
 
-def apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now, on_success) -> str:
+def apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now, on_success,
+          late: bool = False) -> str:
     """Apply one entry; the inbox row is written in the same transaction."""
     from . import sync
 
@@ -166,11 +167,16 @@ def apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict,
             return done[0]
         drawer_id = _opened_by_entry(s, tenant_id, device_id, payload.get("drawer_entry_id"))
         if w["type"] == MOVE:
+            closed = services.get_drawer(s, tenant_id, drawer_id).status != "open"
+            if closed and not late:
+                raise sync._Quarantine(f"shift_closed: shift #{drawer_id} of this entry is already closed at the centre; "
+                                       "retry adds the entry to that shift")
             amount = sync._integer(payload.get("amount_cents"), "amount_cents", minimum=1, maximum=MAX_CENTS)
             row = services.record_cash_movement(
                 s, tenant_id, drawer_id, direction=payload.get("direction"), amount_cents=amount,
                 reason_code=_text(payload, "reason_code", 32), reason_text=_text(payload, "reason_text", 300),
-                actor=actor, idempotency_key=f"edge:{w['id']}", now=made_at, before_commit=commit_with)
+                actor=actor, idempotency_key=f"edge:{w['id']}", now=made_at, before_commit=commit_with,
+                closed_shift=closed)
             if not done:                    # already recorded earlier: only say so
                 commit_with(s, row)
                 s.commit()

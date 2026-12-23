@@ -64,6 +64,10 @@ class NoOpenDrawer(Conflict):
     code = "no_open_drawer"
 
 
+class ShiftFinal(Conflict):
+    code = "shift_final"
+
+
 class DrawerAlreadyOpen(Conflict):
     code = "drawer_already_open"
 
@@ -359,7 +363,7 @@ def record_cash_movement(s: Session, tenant_id: str, drawer_id: int, *,
                          direction: str, amount_cents: int, reason_code: str,
                          reason_text: str, actor: str, idempotency_key: str,
                          now: datetime, approval_id: str | None = None,
-                         before_commit=None) -> DrawerCashMovement:
+                         before_commit=None, closed_shift: bool = False) -> DrawerCashMovement:
     """Append a physical cash-custody movement, never revenue.
 
     Insertion and the guarded drawer counter update share one transaction.
@@ -407,9 +411,10 @@ def record_cash_movement(s: Session, tenant_id: str, drawer_id: int, *,
     values = ({"cash_in_cents": DrawerSession.cash_in_cents + amount_cents}
               if direction == "in" else
               {"cash_out_cents": DrawerSession.cash_out_cents + amount_cents})
-    count = s.execute(update(DrawerSession).where(*conditions).values(**values)
-                      .execution_options(synchronize_session=False)).rowcount
-    if count != 1:
+    if closed_shift:                # a till's own entry, see add_to_closed_shift
+        add_to_closed_shift(s, tenant_id, drawer_id, now, **{f"cash_{direction}_cents": amount_cents})
+    elif s.execute(update(DrawerSession).where(*conditions).values(**values)
+                   .execution_options(synchronize_session=False)).rowcount != 1:
         s.rollback()
         if direction == "out" and d.status == "open":
             raise InsufficientDrawerCash("not enough physical cash in the drawer")
@@ -463,6 +468,40 @@ def _claim_drawer(s: Session, tenant_id: str, drawer_id: int, cash_due: int) -> 
         .execution_options(synchronize_session=False)
     )
     return res.rowcount == 1
+
+
+LATE_NOTE = "Pärast sulgemist lisati selle vahetuse kassa kirjeid; oodatud summa ja vahe on uuendatud."
+
+
+def add_to_closed_shift(s: Session, tenant_id: str, drawer_id: int, now: datetime, **cents: int) -> None:
+    """A till's own entry that waited for review is recorded in the shift it was made in, although
+    that shift is closed (only ``sync.retry``, a manager's act). What was counted never changes; what
+    was expected, and so the difference, does. A shift that is in a Z report is final."""
+    from . import closing
+
+    d = get_drawer(s, tenant_id, drawer_id)
+    if closing.shift_in_z(s, tenant_id, d):
+        raise ShiftFinal(f"shift #{d.id} is in a Z report, which cannot change; review and decide how to record this entry")
+    delta = (cents.get("cash_sales_cents", 0) + cents.get("cash_in_cents", 0)
+             - cents.get("cash_refunds_cents", 0) - cents.get("cash_out_cents", 0))
+    res = s.execute(update(DrawerSession).where(
+        DrawerSession.id == drawer_id, DrawerSession.tenant_id == tenant_id, DrawerSession.status == "closed",
+        *([] if delta >= 0 else [DrawerSession.expected_cents + delta >= 0])).values(
+        expected_cents=DrawerSession.expected_cents + delta, variance_cents=DrawerSession.variance_cents - delta,
+        **{k: getattr(DrawerSession, k) + v for k, v in cents.items()}).execution_options(synchronize_session=False))
+    if res.rowcount != 1:
+        raise InsufficientDrawerCash("this shift did not hold that much cash; retry its waiting sales first")
+    d = s.scalar(select(DrawerSession).where(DrawerSession.id == drawer_id).execution_options(populate_existing=True))
+    if LATE_NOTE not in (d.note or ""):
+        d.note = f"{d.note} · {LATE_NOTE}" if d.note else LATE_NOTE
+    version = s.scalar(select(func.max(OutboxEvent.aggregate_version)).where(
+        OutboxEvent.tenant_id == tenant_id, OutboxEvent.aggregate_type == "drawer_session",
+        OutboxEvent.aggregate_id == str(d.id))) or 2
+    events.emit(s, tenant_id=tenant_id, type="drawer.closed", payload={
+        "drawer_id": d.id, "register_id": d.register_id, "expected_cents": d.expected_cents,
+        "counted_cents": d.counted_cents, "variance_cents": d.variance_cents},
+        aggregate_type="drawer_session", aggregate_id=str(d.id), aggregate_version=version + 1, now=now,
+        location_id=d.register.location_id)
 
 
 def close_drawer(
@@ -729,6 +768,7 @@ def create_cash_sale(
     occurred_at: datetime | None = None,
     printed_receipt: tuple[int, str | None] | None = None,
     prices_before: datetime | None = None,
+    closed_shift_id: int | None = None,
 ) -> tuple[Sale, bool]:
     """Create a cash sale on one register. Returns ``(sale, replayed)``.
 
@@ -744,7 +784,9 @@ def create_cash_sale(
 
     ``printed_receipt``: (number, label) the till already gave the customer for such a sale.
     ``prices_before``: price it as a till that knew only the prices approved before this moment
-    (only ``sync.accept_older_price``, after a manager confirmed it).
+    (only ``sync``, after it proved the total).
+
+    ``closed_shift_id``: record it in this closed shift (see ``add_to_closed_shift``).
 
     A retry with the same key and identical body returns the original sale and
     creates nothing. The same key with a different body is a 409.
@@ -762,7 +804,8 @@ def create_cash_sale(
     if refuse_sold_out:             # a new express sale; a bill already holding the product stays payable
         from . import availability
         availability.require_available(s, tenant_id, register.location_id, [ln.product_id for ln in lines], now)
-    drawer = get_open_drawer(s, tenant_id, register_id)
+    drawer = (get_open_drawer(s, tenant_id, register_id) if closed_shift_id is None
+              else get_drawer(s, tenant_id, closed_shift_id))
     if drawer is None:
         raise NoOpenDrawer("open this register's cash drawer before selling")
 
@@ -792,7 +835,9 @@ def create_cash_sale(
 
     # The read above may be stale (another request may have closed the drawer
     # since). The conditional UPDATE is authoritative.
-    if not _claim_drawer(s, tenant_id, drawer.id, cash_due):
+    if closed_shift_id is not None:
+        add_to_closed_shift(s, tenant_id, drawer.id, now, cash_sales_cents=cash_due, sale_count=1)
+    elif not _claim_drawer(s, tenant_id, drawer.id, cash_due):
         s.rollback()
         raise NoOpenDrawer("the cash drawer was closed; sale not recorded")
     # Lock order everywhere: drawer row, then counter rows (tenant receipt,
@@ -1271,6 +1316,7 @@ def _create_cash_refund(
     card_cents: int | None = None,
     occurred_at: datetime | None = None,
     printed_label: str | None = None,
+    closed_shift_id: int | None = None,
 ) -> tuple[Refund, bool]:
     """Simulated cash refund against an existing sale. Returns ``(refund, replayed)``.
 
@@ -1291,6 +1337,8 @@ def _create_cash_refund(
     ``create_cash_sale``). VAT always follows the original sale.
 
     ``printed_label``: the number that till already printed; kept as it is.
+
+    ``closed_shift_id``: record it in this closed shift (see ``add_to_closed_shift``).
     """
     if role not in REFUND_ROLES and not (role == FREE_REFUND_ROLE and method in FREE_REFUND_METHODS):
         raise Forbidden("refunds require the manager or owner role")
@@ -1319,7 +1367,8 @@ def _create_cash_refund(
     from . import offline
     offline.guard(s, settings, tenant_id, now, staff_id=cashier_id, permission="refund.request")
     register = get_register(s, tenant_id, register_id)
-    drawer = get_open_drawer(s, tenant_id, register_id)
+    drawer = (get_open_drawer(s, tenant_id, register_id) if closed_shift_id is None
+              else get_drawer(s, tenant_id, closed_shift_id))
     if drawer is None:
         raise NoOpenDrawer("open this register's cash drawer before refunding")
 
@@ -1409,7 +1458,9 @@ def _create_cash_refund(
     paid_in_cash = (dict(cash_refunds_cents=DrawerSession.cash_refunds_cents + cash_paid,
                          refund_count=DrawerSession.refund_count + 1) if method in CASH_REFUND_METHODS
                     else dict(status=DrawerSession.status))
-    res = s.execute(
+    if closed_shift_id is not None:
+        add_to_closed_shift(s, tenant_id, drawer.id, now, cash_refunds_cents=cash_paid, refund_count=1)
+    elif s.execute(
         update(DrawerSession)
         .where(
             DrawerSession.id == drawer.id,
@@ -1419,8 +1470,7 @@ def _create_cash_refund(
         )
         .values(**paid_in_cash)
         .execution_options(synchronize_session=False)
-    )
-    if res.rowcount != 1:
+    ).rowcount != 1:
         s.rollback()
         current = get_drawer(s, tenant_id, drawer.id)
         if current.status != "open":

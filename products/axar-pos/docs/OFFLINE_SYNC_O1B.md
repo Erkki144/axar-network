@@ -344,8 +344,25 @@ customer's money unexplained. Code: `sync.older_price`, `sync.accept_older_price
 | It can be found later | log event `sync.older_price_accepted`, the reason `older_price: …` on the entry, and R14 proves the price again from the entry |
 
 **Not covered.** A till that got a new VAT category, a place moved to another price list, or a product hidden meanwhile
-still waits for review. A sale accepted by a manager after its shift was closed goes to the drawer open now, as every
-retry does.
+still waits for review.
+
+## A late entry goes to its own shift
+
+Before: a retry put the sale in the drawer open at that moment, so the shift it was made in was over and the next one
+short by the same money. Code: `sync.own_shift`, `services.add_to_closed_shift`; tests: `tests/test_late_entry_own_shift.py`.
+No schema change; only the centre needs the update.
+
+| Rule | How |
+|---|---|
+| The shift is proved, not guessed | it is the last opening before the entry in the till's own hash-chained journal |
+| What was counted never changes | the sale, refund or cash movement changes what was expected, and so the difference; the shift's note says so and `drawer.closed` is sent again with the next version |
+| Only a manager changes a closed shift | an entry that arrives for a closed shift waits as `shift_closed`; "Proovi uuesti" or "Võta vastu" adds it. Log event `sync.added_to_closed_shift` |
+| A shift in a Z report is final | `shift_final`, also when the entry itself belongs to the next, still open day |
+| No more is paid out than the shift held | a refund whose sale still waits is refused until the sale is recorded |
+
+**Not covered.** If the centre has no accepted opening of the shift (it waits itself, or the till is from before shifts
+travelled), the entry goes to the register's open drawer as before. How to record money for a day that already has its Z
+is a decision for the owner and the accountant.
 
 **Not covered.** Time zone, day start and cash rounding are only taken at set-up. A till configured by hand (without
 `AXAR_POS_EDGE_STATE`) is left alone. "Sold out" marks are the till's own.
