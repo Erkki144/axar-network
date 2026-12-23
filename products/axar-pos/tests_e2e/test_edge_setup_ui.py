@@ -3,11 +3,15 @@ OFFICE code and a PIN. Two real servers; nothing is put into the till's database
 
 from __future__ import annotations
 
+import subprocess
+import sys
+
+import httpx
 import pytest
 from playwright.sync_api import expect
 
 from axar_pos.models import DeviceInbox, Sale
-from conftest import Server
+from conftest import ROOT, Server
 from test_cashier_ui import add, open_drawer, pay
 from test_edge_login_ui import rows, until
 from test_server_auth import auth_server, login  # noqa: F401 - fixture
@@ -38,6 +42,17 @@ def enter(page, code):
     page.keyboard.press("Enter")
 
 
+def open_central_drawer(srv):
+    """The same register's drawer at the centre; without it a sale is received but waits for a manager."""
+    api = f"{srv.base}/api/v1"
+    got = httpx.post(f"{api}/auth/devices/enroll", json={"code": srv.enroll_code()}).json()
+    h = {"X-Device-Token": got["device_token"]}
+    session = httpx.post(f"{api}/auth/pin-login", headers=h, json={"pin": "4829"}).json()
+    r = httpx.post(f"{api}/drawer/open", headers={**h, "Authorization": f"Bearer {session['token']}"},
+                   json={"register_id": got["device"]["register_id"], "opening_float_cents": 0})
+    assert r.status_code == 201, r.text
+
+
 def test_code_pin_sale_and_the_centre_has_it(new_till, auth_server):
     p = new_till
     enter(p, "AAAA-BBBB-CCCC-DDDD")
@@ -52,6 +67,7 @@ def test_code_pin_sale_and_the_centre_has_it(new_till, auth_server):
     expect(p.locator("#auth-title")).to_have_text("Sisselogimine")
     expect(p.locator("#device-where")).to_contain_text("Demo kohvik")
     expect(p.locator("#device-where")).to_contain_text("Kassa 1")
+    open_central_drawer(auth_server)
     login(p, "Kati", "4829")
     expect(p.locator("#cashier-name")).to_have_text("Kati")
     open_drawer(p)
@@ -61,6 +77,27 @@ def test_code_pin_sale_and_the_centre_has_it(new_till, auth_server):
     until(lambda: rows(auth_server, DeviceInbox))
     [got], [sale] = rows(auth_server, DeviceInbox), rows(p.srv, Sale)
     assert (got.seq, got.entry_type, sale.total_cents, sale.cashier_id) == (1, "sale", 250, auth_server.staff["Kati"])
+    assert (got.status, got.reason) == ("accepted", None)                    # recorded, not only received
+    [recorded] = rows(auth_server, Sale)
+    assert (recorded.id, recorded.total_cents, recorded.vat_cents, recorded.cashier_id) == \
+        (got.sale_id, 250, sale.vat_cents, auth_server.staff["Kati"])
+
+
+def test_a_code_of_another_register_is_explained(new_till, auth_server):
+    """This machine is already the till of KASSA1 at the centre; its browser forgot that."""
+    p = new_till
+    enter(p, auth_server.enroll_code())
+    expect(p.locator("#auth-title")).to_have_text("Sisselogimine")
+    p.evaluate("localStorage.clear()")
+    p.reload()
+    out = subprocess.run([sys.executable, "-m", "axar_pos.cli", "enroll-code", "--tenant", "demo", "--location", "POOD1",
+                          "--register", "KASSA2", "--name", "Kassa 2"], cwd=ROOT, env=auth_server.env, check=True,
+                         capture_output=True, text=True)
+    enter(p, out.stdout.strip().rsplit(" ", 1)[1])
+    expect(p.locator("#auth-content .dialog-error")).to_contain_text("See kood on teise kassa jaoks")
+    p.fill("#enroll-code", auth_server.enroll_code())
+    p.click("#enroll-submit")
+    expect(p.locator("#auth-title")).to_have_text("Sisselogimine")
 
 
 def test_after_a_restart_only_the_pin_is_asked_also_without_the_centre(new_till, auth_server):

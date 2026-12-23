@@ -225,6 +225,82 @@ def test_receipt_numbers_go_on_after_the_last_one_the_centre_knows(shop, till):
     assert [s.register_receipt_no for s in till.rows(Sale)] == [3]
 
 
+def lose_the_database(till):
+    till.stop()
+    for f in till.folder.glob("till.db*"):
+        f.unlink()
+    till.start()
+
+
+def sell_and_send(till, shop, n=1):
+    kati = till.unlock(KATI)
+    open_drawer(kati, shop["reg"], 0)
+    for _ in range(n):
+        assert kati.sell(shop["reg"]).status_code == 201
+    assert edge_sync.Runner(till.app.state.request_factory, till.settings).round().state == "idle"
+    return [s.register_receipt_no for s in till.rows(Sale)]
+
+
+@pytest.mark.parametrize("after", ["waiting", "dismissed", "accepted"])
+def test_a_number_the_centre_only_has_in_the_journal_is_not_given_out_again(shop, till, after):
+    """The customer holds receipts 1 and 2; at the centre no sale row carries those numbers."""
+    till.enroll(code_for(shop))
+    if after == "accepted":                         # 1 waits, 2 is recorded: the centre calls it 1, the customer 2
+        kati = till.unlock(KATI)
+        open_drawer(kati, shop["reg"], 0)
+        kati.sell(shop["reg"])
+        edge_sync.Runner(till.app.state.request_factory, till.settings).round()
+        open_drawer(shop["till"], shop["reg"], 0)
+        kati.sell(shop["reg"])
+        edge_sync.Runner(till.app.state.request_factory, till.settings).round()
+    else:
+        assert sell_and_send(till, shop, 2) == [1, 2]
+    inbox = central(shop, DeviceInbox)
+    assert [x.status for x in inbox] == (["quarantined", "accepted"] if after == "accepted" else ["quarantined"] * 2)
+    if after == "dismissed":
+        for x in inbox:
+            r = shop["w"].admin().post(f"/api/v1/sync/quarantine/{x.id}/dismiss", {"note": "loetud käsitsi"})
+            assert r.status_code == 200, r.text
+    lose_the_database(till)
+    assert till.enroll(code_for(shop)).status_code == 201
+    assert sell_and_send(till, shop) == [3]
+    lose_the_database(till)                         # the first device had 2, the second 3: the highest counts
+    assert till.enroll(code_for(shop)).status_code == 201
+    assert sell_and_send(till, shop) == [4]
+
+
+def test_only_real_numbers_of_the_same_register_count(shop, till, make_till):
+    """A journal is the till's own claim: nonsense in it neither stops a set-up nor moves the series."""
+    w = shop["w"]
+    till.enroll(code_for(shop))
+    assert sell_and_send(till, shop, 2) == [1, 2]
+    [first, last] = central(shop, DeviceInbox)
+    bad = ['[]', 'not json', '{"expect": 5}', '{"expect": {"register_receipt_no": "900"}}',
+           '{"expect": {"register_receipt_no": true}}', '{"expect": {"register_receipt_no": 100000000}}',
+           '{"expect": {"register_receipt_no": -4}}', '{"expect": {}}', '[' * 100_000]
+    with w.app.state.session_factory.begin() as s:
+        for i, payload in enumerate(bad):
+            s.add(DeviceInbox(tenant_id="t-a", device_id=last.device_id, seq=last.seq + 1 + i, entry_id=f"bad{i}",
+                              entry_type="sale", entry_hash="x", payload=payload, payload_hash="x",
+                              status="quarantined", received_at=w.clock()))
+    other = make_till("other")
+    other.enroll(code_for(shop, reg="R2"))
+    assert other.rows(Register)[0].receipt_floor == 1
+    lose_the_database(till)
+    assert till.enroll(code_for(shop)).status_code == 201
+    assert till.rows(Register)[0].receipt_floor == 3
+    with w.app.state.session_factory.begin() as s:                    # the highest one is neither first nor last
+        for name, n in (("a", 5), ("b", 9), ("c", 6)):
+            s.add(Device(id=name, tenant_id="t-a", location_id=w.ids[("t-a", "L1")], register_id=shop["reg"], name=name,
+                         token_hash=name, enrolled_by="x", created_at=w.clock()))
+            s.add(DeviceInbox(tenant_id="t-a", device_id=name, seq=1, entry_id=f"n-{name}", entry_type="sale",
+                              entry_hash="x", payload=json.dumps({"expect": {"register_receipt_no": n}}),
+                              payload_hash="x", status="quarantined", received_at=w.clock()))
+    lose_the_database(till)
+    assert till.enroll(code_for(shop)).status_code == 201
+    assert till.rows(Register)[0].receipt_floor == 10
+
+
 def test_the_vat_rates_are_the_centres(shop, till):
     with shop["w"].app.state.session_factory.begin() as s:
         s.scalar(select(TaxRate).where(TaxRate.category == "reduced")).rate_bp = 1300
@@ -360,17 +436,53 @@ def test_a_browser_that_forgot_the_till_gets_in_again_with_a_new_code(shop, till
     details = [e.detail for e in central(shop, AuthEvent, AuthEvent.event == "device.enroll",
                                          AuthEvent.device_id == first["device"]["id"])]
     assert sorted(details) == ["node=again", "node=new"]
-    refused(till.enroll(code_for(shop, reg="R2")), 401, "invalid_credentials")     # it stays the till it is
+    assert "teise kassa jaoks" in refused(till.enroll(code_for(shop, reg="R2")), 409, "edge_setup_refused")
+    assert till.enroll(code_for(shop)).json()["device"]["id"] == first["device"]["id"]     # it stays the till it is
     refused(till.enroll("AAAA-BBBB-CCCC-DDDD"), 401, "invalid_credentials")
     till.up = False
     refused(till.enroll(code_for(shop)), 503, "centre_unreachable")                # nobody gets in without the centre
     assert till.unlock(KATI).sell(shop["reg"]).status_code == 201
 
 
+def test_a_code_for_another_register_is_named_as_such_and_not_used_up(shop, till, make_till):
+    """The answer to the R1 code got lost, then somebody typed a code for R2."""
+    def lost():
+        raise TimeoutError("the answer never came")
+    till.after = lost
+    refused(till.enroll(code_for(shop)), 503, "centre_unreachable")
+    till.after = lambda: None
+    other, devices = code_for(shop, reg="R2"), len(central(shop, Device))
+    for _ in range(2):
+        said = refused(till.enroll(other), 409, "edge_setup_refused")
+        assert "teise kassa jaoks" in said and "vale" not in said
+    nothing_stored(till)
+    assert len(central(shop, Device)) == devices
+    assert make_till("second").enroll(other).status_code == 201                    # the code is still good for its own till
+    refused(till.enroll(other), 401, "invalid_credentials")                        # used now: nothing more is told
+    old = code_for(shop, reg="R2")
+    shop["w"].clock.at += timedelta(minutes=16)
+    refused(till.enroll(old), 401, "invalid_credentials")
+    assert till.enroll(code_for(shop)).status_code == 201
+
+
+def test_a_code_of_another_company_says_nothing(shop, till):
+    w = shop["w"]
+    till.enroll(code_for(shop))
+    foreign = "ABCDEFGHJKLMNPQR"
+    with w.app.state.session_factory.begin() as s:
+        loc = s.scalar(select(Location).where(Location.tenant_id == "t-b"))
+        reg = s.scalar(select(Register).where(Register.location_id == loc.id))
+        s.add(EnrollmentCode(id="foreign", tenant_id="t-b", code_hash=auth.token_hash(foreign), location_id=loc.id,
+                             register_id=reg.id, device_name="x", created_by="x", created_at=w.clock(),
+                             expires_at=w.clock() + timedelta(minutes=15)))
+    refused(till.enroll(foreign), 401, "invalid_credentials")
+
+
 def test_a_revoked_till_cannot_come_back_with_a_new_code(shop, till):
     device = till.enroll(code_for(shop)).json()["device"]["id"]
     assert shop["w"].admin().post(f"/api/v1/admin/devices/{device}/revoke").status_code == 200
-    assert "tühistatud" in refused(till.enroll(code_for(shop)), 409, "edge_setup_refused")
+    for reg in ("R1", "R2"):
+        assert "OFFICE-is tühistatud" in refused(till.enroll(code_for(shop, reg=reg)), 409, "edge_setup_refused")
 
 
 def test_a_node_token_must_be_a_real_token(shop):

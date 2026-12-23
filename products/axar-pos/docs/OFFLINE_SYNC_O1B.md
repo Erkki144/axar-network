@@ -234,7 +234,8 @@ Code: `axar_pos/edge_sync.py`; tests: `tests/test_edge_sync.py` (real sockets an
 | Only the centre's own answer counts | it must be JSON for this device with a signed permission snapshot; a Wi-Fi login page, redirect, 5xx or unsigned answer acknowledges nothing and does not renew the offline limit |
 | The line is encrypted | https with a trusted certificate; http only to the same machine |
 | A till that could never deliver does not start | `AXAR_POS_CENTRAL_URL` on a till without `AXAR_POS_EDGE_DEVICE_TOKEN` is a start-up error: PIN logins would keep renewing the limit while no sale leaves the till |
-| A stopped stream is visible | `GET /api/v1/sync/status` has `queue` (`pending`, `oldest_pending_at`, `stopped`); when the centre refused an entry the till shows a red banner. Selling goes on |
+| A stopped stream is visible | `GET /api/v1/sync/status` has `queue` (`pending`, `oldest_pending_at`, `stopped`, `overdue`); when the centre refused an entry the till shows a red banner. Selling goes on |
+| Sales that do not get through are visible | `overdue` = the oldest unsent sale is over 1 h old; the till shows a warning. The offline limit cannot tell this: every PIN login renews it, also when only the sales fail |
 
 **Setup.** On the till's node, besides the second slice's variables: `AXAR_POS_EDGE_DEVICE_TOKEN`, the token this device
 got when it was enrolled. It is a secret: keep it out of logs and backups that leave the till.
@@ -263,7 +264,8 @@ servers, the till starts from an empty folder). No schema change.
 | No more than a sale needs | no people, PIN data, costs, stock, other registers or places. People are learnt at their PIN login |
 | A lost answer never uses up a code | the node makes and saves its device token before it asks; the same code with the same token gives the same device again |
 | Nothing half done | an answer that is incomplete, of another version or not the centre's leaves the database empty; the same code works again |
-| Receipt numbers are not repeated | the till's series starts after the last number the centre has for that register |
+| Receipt numbers are not repeated | the till's series starts after the highest number the centre knows for that register: its own sales and the numbers in the journals of that register's tills, also of entries that wait for review or were dismissed. **Not known:** receipts printed before the database was lost that never reached the centre; those numbers can be given out again |
+| A code for another register is refused as such | a till already bound to a register gets a clear answer for a good code of another one, and that code stays unused. A used, expired or another company's code is only "wrong" |
 | A browser that lost its data gets in again | a new code for the same register; the till stays the same device. It needs the centre |
 | File lost, database there | refused: the database may hold sales that were not sent. Put the file back |
 | Database lost, file there | the till becomes a new device (a new journal under the old one would stop the sync); the old file is kept as `….lost-<time>`. Revoke the old device in OFFICE |
