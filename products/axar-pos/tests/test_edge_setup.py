@@ -3,9 +3,11 @@
 The centre (SQLite or PostgreSQL) and the node (SQLite) both run with real identity;
 the node starts from an empty folder. ``Till.net`` is the wire between them."""
 
+import contextlib
 import json
 import os
 import stat
+import threading
 from datetime import timedelta
 
 import pytest
@@ -478,10 +480,17 @@ def test_from_the_environment(tmp_path, monkeypatch):
                 Settings.from_env()
 
 
-def test_two_taps_set_up_one_till(shop, till):
+def test_two_taps_set_up_one_till(shop, till, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 
     code, before = code_for(shop), len(central(shop, Device))
+    both, store = threading.Barrier(2), edge_setup._store
+
+    def meet(*a, **k):                              # the first one waits here for the second, which must not come
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both.wait(2)
+        store(*a, **k)
+    monkeypatch.setattr(edge_setup, "_store", meet)
     with ThreadPoolExecutor(2) as pool:
         got = list(pool.map(lambda _i: till.enroll(code), range(2)))
     assert [r.status_code for r in got] == [201, 201], [r.text for r in got]
