@@ -81,7 +81,8 @@ def test_invoice_to_stock_to_recipe_to_sale(page):
     page.locator('[data-tab="recipes"]').click()
     page.locator("button.inv-offer[data-offer='Päevasupp']").click()
     rl = page.locator(".recipe-line").first
-    rl.locator("select").select_option(label="Kartul (kg)")
+    rl.locator(".inv-item").select_option(label="Kartul (kg)")
+    rl.locator(".recipe-unit").select_option("base")
     rl.locator("input").fill("0..2")                                  # typo: the row is named and marked
     expect(page.locator("#recipe-cost")).to_contain_text("Kartul: „0..2“ ei ole kogus")
     expect(rl.locator("input")).to_have_attribute("aria-invalid", "true")

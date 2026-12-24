@@ -103,7 +103,9 @@ def _recipe(office, offer, item_label, qty):
     office.locator('[data-tab="recipes"]').click()
     office.locator(f"button.inv-offer[data-offer='{offer}']").click()
     rl = office.locator(".recipe-line").first
-    rl.locator("select").select_option(label=item_label)
+    rl.locator(".inv-item").select_option(label=item_label)
+    if rl.locator(".recipe-unit").is_visible():                 # goods in pieces have no g / ml
+        rl.locator(".recipe-unit").select_option("base")
     rl.locator("input").fill(qty)
     office.click("#recipe-save")
     expect(office.locator("#recipe-editor")).to_contain_text("Kehtiv versioon 1")

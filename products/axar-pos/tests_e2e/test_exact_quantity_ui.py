@@ -42,14 +42,16 @@ def test_resaving_an_untouched_recipe_keeps_every_gram(page):  # noqa: F811
     p.locator('[data-tab="recipes"]').click()
     p.locator("button.inv-offer[data-offer='Cappuccino']").click()
     row = p.locator("#recipe-lines .recipe-line").first
-    row.locator("select").select_option(label="Kohvioad (kg)")
+    row.locator(".inv-item").select_option(label="Kohvioad (kg)")
+    row.locator(".recipe-unit").select_option("base")
     row.locator("input").fill("0,0075")
-    expect(p.locator("#recipe-cost")).to_contain_text("0,0075 kg")      # the preview shows it whole too
+    expect(p.locator("#recipe-cost")).to_contain_text("7,5 g")          # the preview shows it whole too
     offer = next(o["id"] for o in get(p.srv, "offers") if o["name"] == "Cappuccino")
     for version in (1, 2):                                              # 2 = saved again, nothing touched
         p.click("#recipe-save")
         expect(p.locator("#recipe-editor")).to_contain_text(f"Kehtiv versioon {version}")
-        expect(p.locator("#recipe-lines .recipe-line input").first).to_have_value("0,0075")
+        expect(p.locator("#recipe-lines .recipe-line input").first).to_have_value("7,5")
+        expect(p.locator("#recipe-lines .recipe-unit").first).to_have_value("small")
         assert [x["qty_micro"] for x in get(p.srv, f"recipes?product_id={offer}")["lines"]] == [7500]
 
 
@@ -63,7 +65,7 @@ def test_resaving_a_batch_recipe_keeps_ingredient_and_yield(page):  # noqa: F811
     p.select_option("#prod-new-uom", "l")
     p.click("#prod-new-save")
     row = p.locator("#prod-lines .recipe-line").first
-    row.locator("select").select_option(label="Kohvioad (kg)")
+    row.locator(".inv-item").select_option(label="Kohvioad (kg)")
     row.locator("input").fill("1,000001")                               # the smallest step there is
     p.fill("#prod-yield", "1234,5678")
     out = next(x["id"] for x in get(p.srv, "items") if x["name"] == "Kohvikontsentraat")
