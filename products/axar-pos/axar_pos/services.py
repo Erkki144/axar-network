@@ -1302,6 +1302,12 @@ def _next_refund_label(s: Session, tenant_id: str, sale: Sale) -> str | None:
     return f"{sale.receipt_label}/T{last + 1}"
 
 
+def lock_refunds(s: Session, tenant_id: str, sale_id: str) -> None:
+    """One refund of a sale at a time, until this transaction ends."""
+    s.execute(select(SaleRefundState.sale_id).where(
+        SaleRefundState.sale_id == sale_id, SaleRefundState.tenant_id == tenant_id).with_for_update())
+
+
 def create_cash_refund(s: Session, **kw) -> tuple[Refund, bool]:
     """All-or-nothing wrapper: any domain error rolls back every counter
     already moved in this transaction (e.g. line 1 claimed, line 2 invalid)."""
@@ -1344,7 +1350,7 @@ def _create_cash_refund(
       refunded line nets to zero VAT with no rounding drift;
     - cash is paid out of an *open* drawer that holds enough expected cash.
 
-    ``method="card"`` / ``"mixed"`` are used ONLY by ``card_refunds`` after the
+    ``method="card"`` / ``"mixed"`` are used ONLY by ``card_refunds`` and ``sync`` after the
     terminal approved the card part (``card_cents``): same lines, VAT and
     counters. A card refund moves no cash (it is still booked on this register's
     open drawer session); a mixed refund pays the rest (total − card_cents) in
@@ -1376,8 +1382,7 @@ def _create_cash_refund(
     # deadlock on line rows taken in different orders. Everything read after
     # this lock is fresh (READ COMMITTED + populate_existing). SQLite already
     # serializes writers, FOR UPDATE is a no-op there.
-    s.execute(select(SaleRefundState.sale_id).where(
-        SaleRefundState.sale_id == sale.id, SaleRefundState.tenant_id == tenant_id).with_for_update())
+    lock_refunds(s, tenant_id, sale.id)
     existing = _find_refund_by_key(s, tenant_id, idempotency_key)
     if existing is not None:  # a concurrent same-key request committed first
         return _refund_replay_or_conflict(existing, req_hash)
@@ -1476,7 +1481,8 @@ def _create_cash_refund(
                          refund_count=DrawerSession.refund_count + 1) if method in CASH_REFUND_METHODS
                     else dict(status=DrawerSession.status))
     if closed_shift_id is not None:
-        add_to_closed_shift(s, tenant_id, drawer.id, now, cash_refunds_cents=cash_paid, refund_count=1)
+        add_to_closed_shift(s, tenant_id, drawer.id, now, cash_refunds_cents=cash_paid,
+                            refund_count=1 if method in CASH_REFUND_METHODS else 0)
     elif s.execute(
         update(DrawerSession)
         .where(
@@ -1525,7 +1531,7 @@ def _create_cash_refund(
     s.add(refund)
     s.add_all(refund_lines)
     _refund_completed_event(s, refund, refund_lines, sale)
-    from . import journal
+    from . import card_refunds, journal
 
     if before_commit is not None:  # e.g. consume the step-up approval atomically
         before_commit(s, refund)  # a DomainError rolls back (create_cash_refund)
@@ -1545,6 +1551,7 @@ def _create_cash_refund(
                                 "sale_lines": [[original_numbers[ln.sale_line_id], ln.quantity,
                                                 ln.disposition, ln.waste_reason] for ln in refund_lines],
                                 "lines": [[ln.sku, ln.quantity, ln.gross_cents] for ln in refund_lines],
+                                **({"card": card_refunds.for_entry(s, refund)} if method in ("card", "mixed") else {}),
                                 "expect": {"total_cents": total, "cash_paid_cents": cash_paid,
                                            "refund_label": refund.refund_label}})
         s.commit()
