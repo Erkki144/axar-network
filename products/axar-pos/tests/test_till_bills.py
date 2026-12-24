@@ -133,6 +133,21 @@ def test_sending_it_again_records_nothing_twice(shop, till, kati):
     assert [len(central(shop, m)) for m in (Sale, Order, Payment)] == [1, 1, 1]
 
 
+def test_a_retry_of_a_recorded_bill_finds_it(shop, till, kati):
+    """The entry is marked as waiting although its bill is there (a restored inbox): it is linked, not recorded again."""
+    open_drawer(kati, reg(till), 1_000)
+    order = start_bill(kati, till)
+    tender(kati, till, order, "cash", 500, 500)
+    deliver(till)
+    [s] = central(shop, Sale)
+    with shop["w"].app.state.session_factory.begin() as x:
+        row = x.scalar(select(DeviceInbox).where(DeviceInbox.entry_type == "sale"))
+        row.status, row.sale_id = "quarantined", None
+    assert retry(shop, "sale")["sale_id"] == s.id
+    assert [len(central(shop, m)) for m in (Sale, Order, Payment)] == [1, 1, 1]
+    assert [(d.cash_sales_cents, d.sale_count) for d in drawers(shop)] == [(500, 1)]
+
+
 def test_a_second_bill_uses_the_same_hidden_table(shop, till, kati):
     open_drawer(kati, reg(till), 1_000)
     by_card(kati, till)
