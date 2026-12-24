@@ -582,6 +582,20 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
                                         .where(OrderLineMove.tenant_id == tenant_id)):
         ticket_qty[(holder(frm), int(pid))] -= int(sent)
         ticket_qty[(holder(to), int(pid))] += int(sent)
+    # F66: a bill passes on only units it holds, else the kitchen screen names a wrong table.
+    from .models import KitchenLineMove
+    units: dict[tuple, int] = defaultdict(int)
+    for lid, order_id, q in s.execute(select(KitchenTicketLine.id, KitchenTicket.order_id, KitchenTicketLine.quantity)
+                                      .join(KitchenTicket, KitchenTicket.id == KitchenTicketLine.ticket_id)
+                                      .where(KitchenTicket.tenant_id == tenant_id, KitchenTicketLine.id.in_(
+                                          select(KitchenLineMove.ticket_line_id).where(KitchenLineMove.tenant_id == tenant_id)))):
+        units[(lid, order_id)] += int(q)
+    for m in s.scalars(select(KitchenLineMove).where(KitchenLineMove.tenant_id == tenant_id).order_by(KitchenLineMove.id)):
+        f.checked += 1
+        units[(m.ticket_line_id, m.from_order_id)] -= m.quantity
+        units[(m.ticket_line_id, m.to_order_id)] += m.quantity
+        if units[(m.ticket_line_id, m.from_order_id)] < 0:
+            f.fail(kitchen_line_move_id=m.id, reason="more units left a bill than the kitchen made for it")
     for v in s.scalars(select(OrderVoid).where(OrderVoid.tenant_id == tenant_id)):
         f.checked += 1
         if void_qty.pop(v.ticket_id, None) != (v.order_id, v.product_id, v.quantity):

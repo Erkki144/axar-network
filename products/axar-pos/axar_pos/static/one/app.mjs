@@ -1652,6 +1652,7 @@ function renderTicketGrid() {
     if (started) name.append(el('span', 'ticket-kind started', 'TÖÖS'));
     if (tk.express) { const k = el('span', 'ticket-kind', 'LETT'); name.append(k, `Tellimus #${tk.ticket_no}`); }
     else name.append(`${tk.table_name} · #${tk.ticket_no}`);
+    if (tk.moved_from) name.append(el('span', 'ticket-moved', `enne ${tk.moved_from}`));   // F66: the bill moved
     head.append(name, age);
     const list = el('ul', 'ticket-list');
     for (const it of tk.lines) {
@@ -1660,6 +1661,7 @@ function renderTicketGrid() {
       if (it.kitchen && !S.kdsKitchen) li.append(el('span', 'station-tag kitchen-tag', it.kitchen.toUpperCase()));
       else if (it.station && !S.kdsKitchen) li.append(el('span', `station-tag ${it.station}`, it.station === 'bar' ? 'BAAR' : 'KÖÖK'));
       if (it.course) li.append(el('span', 'station-tag course-tag', `K${it.course}`));
+      if (it.to_table) li.append(el('span', 'station-tag to-table', `→ ${it.to_table}`));   // F66: these units moved
       if (it.ready && !done) li.classList.add('line-done');
       if (it.note) li.append(el('div', 'ticket-note', `↳ ${it.note}`));
       list.append(li);
