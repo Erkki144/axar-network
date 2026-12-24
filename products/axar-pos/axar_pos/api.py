@@ -231,7 +231,9 @@ class CashSaleIn(Strict):
 
 class SyncEntryIn(Strict):
     entry: dict
-    payload: Annotated[str, Field(max_length=20_000)]
+    # The longest bill a till may make (200 discounted lines with a text, 50 payments) is about 112 000
+    # characters. A refused entry blocks every later one of that till, so none it can make may be refused here.
+    payload: Annotated[str, Field(max_length=150_000)]
     payload_hash: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
@@ -265,6 +267,11 @@ class DismissIn(Strict):
 
 class OlderPriceIn(Strict):
     replaced_at: AwareDatetime      # which price change the manager was shown
+
+
+class DiscountsAcceptIn(Strict):
+    proof: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]      # exactly which discounts and limit the manager was shown
+    replaced_at: AwareDatetime | None = None      # the older price shown together with the discounts, if any
 
 
 class ReceiptSeriesIn(Strict):
@@ -2912,7 +2919,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/sync/quarantine")
     def sync_quarantine(who: Reporter, s: Db, include_dismissed: bool = False):
         return [{**inbox_out(r), "older_price": sync.older_price(s, r) if r.status == "quarantined" else None,
-                 "money_only": sync.money_only(s, r) if r.status == "quarantined" else None}
+                 "money_only": sync.money_only(s, r) if r.status == "quarantined" else None,
+                 "discounts": sync.open_discounts(s, r, settings) if r.status == "quarantined" else None}
                 for r in sync.quarantine(s, who.tenant_id, location_ids=review_scope(who),
                                          include_dismissed=include_dismissed)]
 
@@ -2926,6 +2934,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return inbox_out(sync.accept_older_price(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
                                                  replaced_at=body.replaced_at, settings=settings,
                                                  now=settings.clock(), location_ids=review_scope(who)))
+
+    @app.post("/api/v1/sync/quarantine/{row_id}/accept-discounts")
+    def sync_accept_discounts(row_id: int, body: DiscountsAcceptIn, who: Reporter, s: Db):
+        return inbox_out(sync.accept_discounts(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
+                                               proof=body.proof, replaced_at=body.replaced_at, settings=settings,
+                                               now=settings.clock(), location_ids=review_scope(who)))
 
     @app.post("/api/v1/sync/quarantine/{row_id}/accept-money-only")
     def sync_accept_money_only(row_id: int, who: Reporter, s: Db):

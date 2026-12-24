@@ -10,7 +10,8 @@
         "F03",
         "F04",
         "F28",
-        "F35"
+        "F35",
+        "F49"
       ],
       "backend": [
         {
@@ -35,6 +36,14 @@
         },
         {
           "node": "tests/test_offline_sale_time.py::test_vat_rate_is_the_one_of_the_sale_day",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_a_discounted_bill_made_without_the_centre_is_recorded_there",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_a_wrong_discount_hidden_by_the_same_total_is_not_taken",
           "minimum_cases": 1
         }
       ],
@@ -186,7 +195,9 @@
         "F32",
         "F33",
         "F34",
-        "F51"
+        "F49",
+        "F51",
+        "F64"
       ],
       "backend": [
         {
@@ -268,6 +279,22 @@
         {
           "node": "tests/test_pin_identity.py::test_server_generated_pin_is_unique_and_shown_once",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_above_the_limit_without_a_manager_it_waits_for_one",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_a_manager_the_centre_had_already_dismissed_does_not_count",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_an_approval_holds_only_for_the_lines_and_the_limit_that_were_shown",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_two_people_who_are_managers_by_turns_do_not_make_one_approval",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -289,6 +316,10 @@
         },
         {
           "node": "tests_e2e/test_server_auth.py::test_office_generates_a_pin_and_limits_tills_and_the_till_obeys",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_setup_ui.py::test_a_discount_above_the_limit_is_approved_in_office",
           "minimum_cases": 1
         }
       ]

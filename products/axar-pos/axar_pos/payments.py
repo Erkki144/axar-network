@@ -583,8 +583,8 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                             "table": {"kind": order.table.kind, "code": order.table.code, "name": order.table.name},
                             "payments": [_till_payment(s, settings, p) for p in st.payments
                                          if p.status in ("captured", "pending")],
-                            **({"discounts": [[ln.line_no, ln.discount_pct, ln.discount_reason] for ln in lines
-                                              if ln.discount_pct]} if any(ln.discount_pct for ln in lines) else {}),
+                            **({"discounts": [_till_discount(ln, ol) for ln, ol in zip(lines, order.lines) if ln.discount_pct]}
+                               if any(ln.discount_pct for ln in lines) else {}),
                             "expect": {"total_cents": total, "cash_due_cents": sale.cash_due_cents,
                                        "register_receipt_no": register_receipt_no,
                                        "receipt_label": receipt_label}})
@@ -628,6 +628,22 @@ def _till_payment(s: Session, settings: Settings, p: Payment) -> dict:
             if p.drawer_session_id is not None else None}
 
 
+def _till_discount(ln, ol: OrderLine) -> dict:
+    """EDGE: one discounted line as the centre needs it: how much, why, who gave it and who approved it."""
+    return {"line_no": ln.line_no, "pct": ln.discount_pct, "discount_cents": ln.discount_cents, "reason": ln.discount_reason,
+            "text": ol.discount_text, "by": ol.discount_by, "approved_by": ol.discount_approved_by}
+
+
+@dataclass
+class TillDiscount:
+    pct: int
+    cents: int                      # what the till took off; the centre computes it again
+    reason: str
+    text: str | None
+    by: str
+    approved_by: str | None
+
+
 @dataclass
 class TillTender:
     id: str
@@ -665,6 +681,7 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
                      lines: list[services.LineRequest], tenders: list[TillTender], total_cents: int, cashier_id: str,
                      idempotency_key: str, settings: Settings, now: datetime, made_at: datetime,
                      closed_shift_id: int | None, before_commit, printed_receipt=None,
+                     discounts: dict[int, TillDiscount] | None = None,       # by product
                      prices_before: datetime | None = None, actor_device_id: str | None = None) -> tuple[Sale, bool]:
     """CENTRAL (only ``sync``): a bill that a till already settled in cash and / or by card, recorded
     as one closed bill with its tenders and its receipt, in one transaction. Nothing is asked from a
@@ -674,12 +691,19 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
         return done, True
     drawer = (_open_drawer(s, tenant_id, register.id) if closed_shift_id is None
               else services.get_drawer(s, tenant_id, closed_shift_id))
+    off = discounts or {}
+
+    def given(product_id: int) -> dict:
+        d = off.get(product_id)
+        return {} if d is None else {"discount_pct": d.pct, "discount_reason": d.reason, "discount_text": d.text,
+                                     "discount_by": d.by, "discount_approved_by": d.approved_by}
+
     order = Order(id=order_id, tenant_id=tenant_id, location_id=register.location_id,
                   table_id=_till_table(s, tenant_id, register, table_code), status="paid", version=1,
                   opened_by=cashier_id, created_at=made_at, updated_at=made_at,
                   lines=[OrderLine(tenant_id=tenant_id, product_id=ln.product_id, quantity=ln.quantity,
                                    unit_price_cents=ln.unit_price_cents, held_price_cents=ln.held_price_cents,
-                                   priced_at=ln.priced_at) for ln in lines])
+                                   priced_at=ln.priced_at, **given(ln.product_id)) for ln in lines])
     s.add(order)
     s.flush()
     for d_id in sorted({drawer.id, *(t.drawer_id for t in tenders if t.method == "cash")}):

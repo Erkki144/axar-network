@@ -15,8 +15,9 @@ from playwright.sync_api import expect
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from axar_pos import auth, catalog, inventory, services
-from axar_pos.models import Device, DeviceInbox, DrawerSession, EdgeSyncState, Payment, Product, Refund, RefundLine, Register, Sale, Staff, StockMovement, Warehouse
+from axar_pos import auth, catalog, inventory, offline, services
+from axar_pos.models import (Device, DeviceInbox, DiningTable, DrawerSession, EdgeSyncState, OrderLine, Payment, Product, Refund,
+                             RefundLine, Register, Sale, Staff, StockMovement, Warehouse)
 from conftest import ROOT, Server
 from test_bill_payments_ui import tender
 from test_cashier_ui import add, drawer_action, open_drawer, pay, wait_quote
@@ -254,6 +255,23 @@ def test_goods_returned_while_the_centre_is_down_go_back_to_stock(new_till, auth
     assert [x.status for x in rows(auth_server, DeviceInbox)] == ["accepted"] * 3
 
 
+def office_queue(page, auth_server):
+    """OFFICE of the centre, at the entries that wait for a person."""
+    o = page.context.new_page()
+    errors = []
+    o.on("pageerror", lambda e: errors.append(str(e)))
+    o.goto(f"{auth_server.base}/office/")
+    o.fill("#login-tenant", "demo")
+    o.fill("#login-user", "owner")
+    o.fill("#login-password", OWNER_PW)
+    used = max(x.totp_last_step or 0 for x in rows(auth_server, Staff))      # one code logs in once; the set-up used the last one
+    until(lambda: int(time.time()) // 30 >= used, 60)
+    o.fill("#login-totp", auth.totp_at(auth_server.env["_TOTP"], max(used, int(time.time()) // 30) + 1))
+    o.click("#login-submit")
+    o.click("#office-tab-quarantine")
+    return o, errors
+
+
 def test_a_return_the_centre_cannot_put_back_is_accepted_as_money_in_office(new_till, auth_server):
     """#48: OFFICE made the product a recipe before the till's day arrived. "Proovi uuesti" could never help."""
     item = return_a_sealed_pack(new_till, auth_server)
@@ -268,18 +286,7 @@ def test_a_return_the_centre_cannot_put_back_is_accepted_as_money_in_office(new_
     auth_server.start()
     until(lambda: len(rows(auth_server, DeviceInbox)) == 3, 60)
     assert [x.status for x in rows(auth_server, DeviceInbox)] == ["accepted", "accepted", "quarantined"]
-    o = new_till.context.new_page()
-    errors = []
-    o.on("pageerror", lambda e: errors.append(str(e)))
-    o.goto(f"{auth_server.base}/office/")
-    o.fill("#login-tenant", "demo")
-    o.fill("#login-user", "owner")
-    o.fill("#login-password", OWNER_PW)
-    used = max(x.totp_last_step or 0 for x in rows(auth_server, Staff))      # one code logs in once; the set-up used the last one
-    until(lambda: int(time.time()) // 30 >= used, 60)
-    o.fill("#login-totp", auth.totp_at(auth_server.env["_TOTP"], max(used, int(time.time()) // 30) + 1))
-    o.click("#login-submit")
-    o.click("#office-tab-quarantine")
+    o, errors = office_queue(new_till, auth_server)
     row = o.locator("#quarantine-list .recon-row")
     expect(row).to_have_count(1)
     expect(row.locator(".q-money-lines")).to_have_text("1 × Kohv: kassas „Tagasi lattu“ (keskuses müüdud retseptitootena)")
@@ -369,6 +376,65 @@ def test_a_refund_to_the_card_while_the_centre_is_down_reaches_it(new_till, auth
     assert r.refund_label == rows(p.srv, Refund)[0].refund_label
     [d] = rows(auth_server, DrawerSession)
     assert (d.cash_refunds_cents, d.refund_count) == (0, 0)
+
+
+def test_a_discount_above_the_limit_is_approved_in_office(new_till, auth_server):
+    """#72: OFFICE lowered the limit while the centre could not be reached; the guest has paid. A till set up by a
+    code gets no tables yet and only a table's bill has the discount button, so the test gives this till one."""
+    p = new_till
+    enter(p, auth_server.enroll_code())
+    login(p, "Kati", "4829")
+    expect(p.locator("#cashier-name")).to_have_text("Kati")
+    open_drawer(p)                                                          # 50,00
+    auth_server.stop()
+    db = create_engine(p.srv.env["AXAR_POS_DATABASE_URL"])
+    with Session(db) as s, s.begin():
+        r = s.scalar(select(Register))
+        s.add(DiningTable(tenant_id=r.tenant_id, location_id=r.location_id, code="L1", name="Laud 01"))
+    with Session(db) as s:
+        offline.set_offline_limit(s, tenant_id="demo", hours=72, actor="office", now=datetime.now(timezone.utc), discount_free_pct=50)
+    db.dispose()
+    p.click('[data-mode="tables"]')
+    p.locator("#table-grid .table-card", has_text="Laud 01").click()
+    add(p, "Kohv", 2)
+    wait_quote(p)
+    p.locator("#basket-items .discount-btn").click()
+    p.locator('.discount-pcts [data-pct="50"]').click()
+    p.locator('.discount-reasons [data-reason="COMPLAINT"]').click()
+    p.click("#discount-save")
+    wait_quote(p)
+    expect(p.locator("#total")).to_have_text("2,50 €")
+    p.click("#card-button")
+    p.click("#bill-confirm")
+    expect(p.locator("#receipt")).to_contain_text("Soodustus 50% heastamine")
+    auth_server.start()
+    until(lambda: len(rows(auth_server, DeviceInbox)) == 2, 60)
+    assert [x.status for x in rows(auth_server, DeviceInbox)] == ["accepted", "quarantined"]
+    o, errors = office_queue(p, auth_server)
+    row = o.locator("#quarantine-list .recon-row")
+    expect(row).to_have_count(1)
+    expect(row.locator(".q-discount-lines")).to_have_text("2 × Kohv: −50 % (2,50 €), heastamine, andis Kati")
+    expect(row.locator(".q-retry")).to_have_count(0)                        # it could only fail again
+    if shot := os.environ.get("AXAR_SHOT"):
+        o.screenshot(path=shot)
+    o.set_viewport_size({"width": 360, "height": 740})
+    assert o.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    db = create_engine(auth_server.env["AXAR_POS_DATABASE_URL"])
+    with Session(db) as s:                                                  # another manager changes the limit; this list is still open
+        offline.set_offline_limit(s, tenant_id="demo", hours=72, actor="office", now=datetime.now(timezone.utc), discount_free_pct=5)
+    db.dispose()
+    row.locator(".q-discounts").click()
+    expect(o.get_by_text("Kinnitamist vajavad soodustused on vahepeal muutunud")).to_be_visible()
+    expect(row).to_contain_text("üle piiri (5 %)")                          # the list was read again; nothing is recorded
+    assert rows(auth_server, Sale) == []
+    row.locator(".q-discounts").click()
+    expect(o.locator("#quarantine-list")).to_have_count(0)
+    [sale] = rows(auth_server, Sale)
+    [line] = rows(auth_server, OrderLine)
+    assert (sale.total_cents, sale.payment_method, sale.receipt_label) == (250, "card", rows(p.srv, Sale)[0].receipt_label)
+    owner = next(x.id for x in rows(auth_server, Staff) if x.login == "owner")
+    assert (line.discount_pct, line.discount_approved_by) == (50, owner)
+    assert errors == [], errors
 
 
 def test_a_sale_of_one_till_is_not_paid_back_at_another(new_till, auth_server):
