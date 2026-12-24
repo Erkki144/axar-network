@@ -254,6 +254,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .cart-note{font-size:11px;font-weight:800;color:#7a4d06;margin-top:3px}
 .note-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
 .note-chips button{min-height:44px;padding:0 12px;border:1px solid #e7c98f;background:#fffaf0;border-radius:22px;font-weight:700;color:#7a4d06}
+.ticket-moved{display:block;font-size:12px;font-weight:600;color:#5b5140}
+.station-tag.to-table{background:#1f4f8a;color:#fff;font-size:12px;letter-spacing:0}
 .ticket-note{font-weight:800;color:#a53030;line-height:1.4;padding-left:16px}
 
 /* Owner 07.12: void of an item the kitchen already has */
@@ -270,6 +272,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 @media (prefers-color-scheme: dark) {
   .void-btn { background: transparent; color: #f1948a; border-color: #f1948a; }
   .ticket.void { background: #3b1a17; }
+  .ticket-moved { color: #d8ccb5; }
   .ticket-list li.voided { color: #f1948a; }
 }
 
