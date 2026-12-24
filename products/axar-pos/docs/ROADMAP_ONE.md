@@ -31,10 +31,10 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Baari vaade märkis valmis ka köögi toidu (F55) | korratud | mustand #277 |
 | Vastuseta müük märkusega või tagastus kauba käitlusega oli taastamisel „loetamatu“ (F56) | korratud | mustand #277 |
 | Kaarditšekil oli „Sularaha 0,00“ (F57) | korratud | mustand #277 |
-| Saatelehte ei saanud kontoris sisestada (F54) | korratud | mustand #276 |
-| Avatud arve hind arvutatakse uuesti praeguse hinnaga; hinna langus pärast osamakset võib jätta negatiivse jäägi | koodist | järgmine |
-| Asukoha juht ei pääse päeva sulgemise, töötajate ja seadmete vaatesse | koodist | järgmine |
-| Saalis jääb laud pärast toidu viimist olekusse „valmis“, kuni arve makstakse | koodist | järgmine |
+| Saatelehte ei saanud kontoris sisestada (F54) | koodist | mustand #276 |
+| Avatud arve hind arvutatakse uuesti praeguse hinnaga; hinna langus pärast osamakset jätab miinusjäägi ja arvet ei saa lõpuni maksta | korratud | järgmine |
+| Asukoha juht ei pääse päeva sulgemise, töötajate ja seadmete vaatesse | koodist | ootab omaniku luba (õiguste muudatus) |
+| Saalis jääb laud pärast toidu viimist olekusse „valmis“, kuni arve makstakse | koodist | |
 | Arvete ühendamine ja jagamine kaotab köögi oleku; tõstetud arve pilet kannab vana laua nime | agendi leid | |
 | Tühja lauda puudutades tekib arve, mida ei saa tühistada | agendi leid | |
 | Pärast südaööd (kui päeva lõpp on seatud hilisemaks) salvestatud esimene retsept võib peatada kogu lao mahakandmise | agendi leid | |
