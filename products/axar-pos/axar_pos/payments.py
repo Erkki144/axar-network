@@ -34,7 +34,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -785,16 +785,46 @@ def invoice_status(inv: CustomerInvoice) -> str:
     return "partially_paid" if inv.paid_cents else "issued"
 
 
-def invoices(s: Session, tenant_id: str) -> list[CustomerInvoice]:
-    return list(s.scalars(select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id)
-                          .order_by(CustomerInvoice.invoice_no.desc()).limit(200)))
+def _outstanding():
+    return CustomerInvoice.amount_cents - CustomerInvoice.paid_cents - CustomerInvoice.credited_cents
 
 
-def bank_transactions(s: Session, tenant_id: str, limit: int = 200) -> list[tuple[BankTransaction, str | None]]:
+def receivables_summary(s: Session, tenant_id: str, today: date) -> dict:
+    """Full tenant-wide read model, independent of any document page."""
+    due = _outstanding()
+    open_ = due > 0
+    overdue = open_ & (CustomerInvoice.due_date < today)
+    row = s.execute(select(
+        func.coalesce(func.sum(case((open_, due), else_=0)), 0),
+        func.count(case((open_, 1))),
+        func.coalesce(func.sum(case((overdue, due), else_=0)), 0),
+        func.count(case((overdue, 1))),
+        func.count(case((due <= 0, 1))),
+    ).where(CustomerInvoice.tenant_id == tenant_id)).one()
+    review = s.scalar(select(func.count()).select_from(BankTransaction).where(
+        BankTransaction.tenant_id == tenant_id, BankTransaction.status.in_(("overpaid", "unmatched"))))
+    return dict(zip(("open_cents", "open_count", "overdue_cents", "overdue_count", "closed_count"), row)) | {
+        "bank_review_count": review, "today": today.isoformat()}
+
+
+def invoices(s: Session, tenant_id: str, *, view: str = "all", before: int | None = None,
+             limit: int = 200) -> list[CustomerInvoice]:
+    q = select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id)
+    if view == "open":
+        q = q.where(_outstanding() > 0)
+    elif view == "closed":
+        q = q.where(_outstanding() <= 0)
+    if before is not None:
+        q = q.where(CustomerInvoice.invoice_no < before)
+    return list(s.scalars(q.order_by(CustomerInvoice.invoice_no.desc()).limit(limit)))
+
+
+def bank_transactions(s: Session, tenant_id: str, limit: int = 200, *, before: int | None = None) -> list[tuple[BankTransaction, str | None]]:
     """Imported statement lines, newest first, with the number of the invoice each one paid (if any)."""
     q = (select(BankTransaction, CustomerInvoice.invoice_no)
          .outerjoin(CustomerInvoice, (CustomerInvoice.id == BankTransaction.invoice_id)
                     & (CustomerInvoice.tenant_id == tenant_id))
-         .where(BankTransaction.tenant_id == tenant_id)
-         .order_by(BankTransaction.id.desc()).limit(limit))
-    return [(t, no) for t, no in s.execute(q)]
+         .where(BankTransaction.tenant_id == tenant_id))
+    if before is not None:
+        q = q.where(BankTransaction.id < before)
+    return [(t, no) for t, no in s.execute(q.order_by(BankTransaction.id.desc()).limit(limit))]
