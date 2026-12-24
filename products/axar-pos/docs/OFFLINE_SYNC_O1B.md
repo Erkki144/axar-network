@@ -490,7 +490,25 @@ how it was paid: each payment with its id, amount, rounding, change, person, tim
 | Same table | a bill of a real table is recorded at the table with that code; without one, at the register's hidden table |
 
 **Still waits for a person:** a bill with a bank transfer (`bill_transfer`; the invoice number and reference would have to
-come from the centre), with a discount (`bill_discount`), or from a till of an older version (`bill_not_described`).
+come from the centre), with a discount written by a till of an older version (`bill_discount`), or any bill of a till from
+before bills were described (`bill_not_described`).
+
+### Discounts on a bill
+
+The entry names for each discounted line the percentage, the cents taken off, the reason, who gave it and who approved it.
+Tests: `tests/test_till_bill_discounts.py`, `tests_e2e/test_edge_setup_ui.py`. No migration; update the centre first.
+
+| Rule | How |
+|---|---|
+| The centre works the discount out itself | same half-up rule; percentage and cents must fit on every line, not only in the total. Otherwise the bill waits (`price_mismatch`) |
+| Above the limit a manager stands behind it | the approver must be a manager here both in the till's permission version and in the one in force when the bill was paid; otherwise the bill waits (`discount_approval`) |
+| The guest has already paid, so there is a way out | OFFICE shows the lines and "Kinnita soodustus ja võta müük vastu" (`POST /api/v1/sync/quarantine/{id}/accept-discounts`). That manager becomes the approver; log event `sync.discount_accepted`. A plain retry approves nothing |
+| With an older price | one button accepts both, and only when both were shown |
+
+The limit is the centre's limit at the time of receiving, so a bill made before OFFICE lowered the limit may wait too.
+
+**Not covered.** A till set up by a code gets no tables, and only a table's bill has the discount button: there no discount can
+be given on the screen yet.
 
 **Risk to know.** That a card payment succeeded is the till's word; only comparing with the card provider's own report
 proves it, and there is no real provider yet (the terminal is simulated).
