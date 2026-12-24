@@ -111,3 +111,46 @@ def test_a_bad_statement_is_refused_before_anything_is_sent(office):
         expect(p.locator("#bank-import-msg")).to_contain_text(said)
     assert call(srv, "GET", "/api/v1/receivables/bank-transactions") == []
     expect(p.locator("#bank-line-list")).to_have_count(0)
+
+
+def test_old_unpaid_invoice_stays_visible_after_200_paid(office):
+    """The actual Office screen must not turn a paginated zero into a zero balance."""
+    import sqlite3
+    p, srv = office, office.srv
+    inv = transfer_invoice(srv, customer="Old outstanding")
+    # Synthetic historical documents, not real bank transactions. Copy the
+    # already-issued test invoice to exercise the exact production read model.
+    with sqlite3.connect(srv.env["AXAR_POS_DATABASE_URL"].removeprefix("sqlite:///")) as db:
+        db.executemany("""INSERT INTO customer_invoices
+            (id, tenant_id, invoice_no, reference_no, order_id, customer_name,
+             amount_cents, paid_cents, credited_cents, status, due_date, created_by, created_at)
+            SELECT ?, tenant_id, ?, ?, order_id, 'Synthetic paid', amount_cents,
+             amount_cents, 0, 'paid', due_date, created_by, created_at
+            FROM customer_invoices WHERE id = ?""",
+            [(str(uuid.uuid4()), inv["invoice_no"] + n, str(900000 + n), inv["id"])
+             for n in range(1, 201)])
+        db.executemany("""INSERT INTO bank_transactions
+            (tenant_id, bank_tx_id, booked_date, amount_cents, reference, payer,
+             allocated_cents, status, created_at)
+            VALUES ('demo', ?, '2026-03-10', 100, '', 'Synthetic', ?, ?, '2026-03-10 10:00:00')""",
+            [(f"synthetic-bank-{n}", 0 if n == 0 else 100,
+              "unmatched" if n == 0 else "matched") for n in range(201)])
+    open_tab(p)
+    expect(fig(p, "review")).to_have_text("1")
+    older_line = p.locator('#bank-line-list [data-bank-tx="synthetic-bank-0"]')
+    expect(older_line).to_have_count(0)
+    p.click("#bank-line-more")
+    expect(older_line).to_contain_text("Ei leidnud arvet")
+    row = p.locator(f'#invoice-list [data-invoice="{inv["invoice_no"]}"]')
+    expect(row).to_contain_text("Old outstanding")
+    expect(fig(p, "open")).to_have_text("10,00 € (1)")
+    p.click("#invoice-show-paid")
+    expect(p.locator("#invoice-list li")).to_have_count(200)
+    expect(row).to_have_count(0)
+    expect(fig(p, "open")).to_have_text("10,00 € (1)")
+    p.click("#invoice-more")
+    expect(p.locator("#invoice-list li")).to_have_count(201)
+    expect(row).to_contain_text("Old outstanding")
+    p.click("#invoice-show-paid")
+    expect(p.locator("#invoice-list li")).to_have_count(1)
+    expect(row).to_contain_text("Old outstanding")

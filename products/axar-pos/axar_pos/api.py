@@ -3,6 +3,7 @@
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Iterator, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 import mimetypes
@@ -1741,8 +1742,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return payments.bill_out(o, payments.bill_state(s, who.tenant_id, o, settings.clock(), settings))
 
     @app.get("/api/v1/receivables/invoices")
-    def receivable_invoices(who: Receivables, s: Db):
-        return [invoice_out(i) for i in payments.invoices(s, who.tenant_id)]
+    def receivable_invoices(who: Receivables, s: Db, view: Literal["all", "open", "closed"] = "all",
+                            before: Annotated[int | None, Query(ge=1)] = None,
+                            limit: Annotated[int, Query(ge=1, le=200)] = 200):
+        return [invoice_out(i) for i in payments.invoices(s, who.tenant_id, view=view, before=before, limit=limit)]
+
+    @app.get("/api/v1/receivables/summary")
+    def receivable_summary(who: Receivables, s: Db):
+        # Due dates are calendar dates, not the till's configurable business-day cutoff.
+        today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
+        return payments.receivables_summary(s, who.tenant_id, today)
 
     @app.post("/api/v1/receivables/bank-import")
     def bank_import(body: BankImportIn, who: Receivables, s: Db):
@@ -1753,7 +1762,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    for x in body.lines])
 
     @app.get("/api/v1/receivables/bank-transactions")
-    def bank_transactions(who: Receivables, s: Db):
+    def bank_transactions(who: Receivables, s: Db,
+                          before: Annotated[int | None, Query(ge=1)] = None,
+                          limit: Annotated[int, Query(ge=1, le=200)] = 200):
         """What each imported statement line did: paid an invoice, part of it, more than it (surplus kept for a
         person) or matched nothing. The office reads it back after an import (button audit G3)."""
         return [{"id": t.id, "bank_tx_id": t.bank_tx_id, "booked_date": t.booked_date.isoformat(),
@@ -1761,7 +1772,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                  "invoice_id": t.invoice_id, "invoice_no": no, "allocated_cents": t.allocated_cents,
                  "unallocated_cents": t.amount_cents - t.allocated_cents, "status": t.status,
                  "created_at": t.created_at.isoformat()}
-                for t, no in payments.bank_transactions(s, who.tenant_id)]
+                for t, no in payments.bank_transactions(s, who.tenant_id, limit=limit, before=before)]
 
     @app.get("/api/v1/kitchen/tickets")
     def kitchen_tickets(who: KitchenReader, s: Db, kitchen_id: int | None = None):
