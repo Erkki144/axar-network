@@ -177,7 +177,7 @@ def _bistro_day(browser, tmp_path, db):
         office.select_option("#prod-new-uom", "l")
         office.click("#prod-new-save")
         row = office.locator("#prod-lines .recipe-line").first
-        row.locator("select").select_option(label="Kartul (kg)")
+        row.locator(".inv-item").select_option(label="Kartul (kg)")
         row.locator("input").fill("4")
         office.click("#prod-recipe-save")
         office.fill("#prod-yield", "5")
@@ -192,8 +192,8 @@ def _bistro_day(browser, tmp_path, db):
         office.locator('[data-tab="recipes"]').click()
         office.locator("button.inv-offer[data-offer='Kartulisupp']").click()
         rl = office.locator(".recipe-line").first
-        rl.locator("select").select_option(label="Supipõhi (l)")
-        rl.locator("input").fill("0,25")
+        rl.locator(".inv-item").select_option(label="Supipõhi (l)")
+        rl.locator("input").fill("250")                                         # ml: the default in a portion
         office.click("#recipe-save")
         expect(office.locator("#recipe-editor")).to_contain_text("Kehtiv versioon 1")
         office.locator(".inv-offer[data-offer='Cola 0,5 l']").click()

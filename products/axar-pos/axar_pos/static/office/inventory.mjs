@@ -35,19 +35,42 @@ export function parseQty(text) {
   return micro > 0n ? Number(micro) : null;
 }
 
-/** micro units -> "9,6 kg" (up to 3 decimals, Estonian format). */
+/** micro units -> "9,6 kg" (up to 3 decimals, Estonian format). Under one kilo or litre, what three
+ * decimals cannot hold is written in g/ml ("7,5 g"), so a small dose never looks like another one. */
 export function formatQty(micro, uom) {
   const neg = micro < 0; const v = BigInt(Math.abs(micro));
+  if (SMALL_UNIT[uom] && v < SCALE && v % 1000n) return `${neg ? '−' : ''}${inputQty(v, true)} ${SMALL_UNIT[uom]}`;
   const whole = v / SCALE; const frac = (v % SCALE).toString().padStart(6, '0').slice(0, 3).replace(/0+$/, '');
   return `${neg ? '−' : ''}${whole.toLocaleString('et-EE')}${frac ? `,${frac}` : ''} ${UOM_ET[uom] || uom}`;
 }
 
-/** micro units -> the exact text for an input field ("0,0075"). An input is read back and saved, so it
- * must never be cut to three decimals as formatQty does for display; parseQty(inputQty(x)) === x. */
-export function inputQty(micro) {
-  const v = BigInt(micro); const frac = (v % SCALE).toString().padStart(6, '0').replace(/0+$/, '');
-  return `${v / SCALE}${frac ? `,${frac}` : ''}`;
+/** Kitchen units: a thousandth of the stock unit. The stock itself is always kept in kg / l. */
+const SMALL_UNIT = { kg: 'g', l: 'ml' };
+
+/** Like parseQty, but ``small`` reads grams / millilitres ("7,5" -> 7500 micro kg). Exact; finer than
+ * the ledger can hold (0,001 g) is refused, not rounded. */
+export function parseQtyIn(text, small) {
+  if (!small) return parseQty(text);
+  const m = /^(\d{1,9})(?:\.(\d{1,3}))?$/.exec(String(text).trim().replace(/\s/g, '').replace(',', '.'));
+  if (!m) return null;
+  const micro = BigInt(m[1]) * 1000n + BigInt((m[2] || '').padEnd(3, '0'));
+  return micro > 0n ? Number(micro) : null;
 }
+
+/** micro units -> the exact text for an input field ("0,0075", or "7,5" when ``small``). An input is
+ * read back and saved, so it is never cut as for display; parseQtyIn(inputQty(x, s), s) === x. */
+export function inputQty(micro, small = false) {
+  const v = BigInt(micro); const one = small ? 1000n : SCALE;
+  const frac = (v % one).toString().padStart(small ? 3 : 6, '0').replace(/0+$/, '');
+  return `${v / one}${frac ? `,${frac}` : ''}`;
+}
+
+/** Whether a saved quantity is easier to read in g / ml: anything under one kilo or litre. */
+const readsSmall = (micro, uom) => Boolean(SMALL_UNIT[uom]) && micro < Number(SCALE);
+
+/** The exact quantity with its unit, in g / ml when that reads better: "7,5 g", "1,25 kg". */
+const exactQty = (micro, uom) => (readsSmall(micro, uom) ? `${inputQty(micro, true)} ${SMALL_UNIT[uom]}`
+  : `${inputQty(micro)} ${UOM_ET[uom] || uom}`);
 
 /** cents per base unit scaled by 1e6 -> "5,00 €/kg". */
 const unitCost = (scaled, uom) => `${formatEuro(Math.round(scaled / 1e6))}/${UOM_ET[uom] || uom}`;
@@ -70,6 +93,19 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     : e instanceof ApiError && e.code === 'already_posted' ? 'See arve on juba kinnitatud.' : e.message);
 
   function option(value, text, selected) { const o = el('option', null, text); o.value = String(value); if (selected) o.selected = true; return o; }
+  /** "g / kg" (or "ml / l") beside a quantity. Changing it never rewrites the number a person typed.
+   * It disappears for goods counted in pieces. ``set(uom, small)`` follows the chosen item. */
+  function unitPick(cls, startSmall) {
+    const sel = el('select', cls); sel.setAttribute('aria-label', 'Ühik'); let small = startSmall;
+    sel.addEventListener('change', () => { small = sel.value === 'small'; });
+    sel.set = (uom, want = small) => {
+      small = want; sel.hidden = !SMALL_UNIT[uom];
+      sel.replaceChildren(...(sel.hidden ? [] : [option('small', SMALL_UNIT[uom], small), option('base', UOM_ET[uom], !small)]));
+    };
+    sel.isSmall = () => !sel.hidden && sel.value === 'small';
+    sel.set(null);
+    return sel;
+  }
   function field(label, input) { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; }
 
   async function render(container) {
@@ -647,6 +683,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const packName = el('input', 'inv-new-pack'); packName.placeholder = 'Pakendi nimi (nt Kott 25 kg)'; packName.hidden = true;
     packName.setAttribute('aria-label', 'Uue pakendi nimi');
     const packSize = el('input', 'inv-new-pack-size'); packSize.inputMode = 'decimal'; packSize.hidden = true;
+    const packUnit = unitPick('inv-new-pack-unit', false);
+    const newPackSize = () => parseQtyIn(packSize.value, packUnit.isSmall());
     const qty = el('input', 'inv-qty'); qty.inputMode = 'decimal'; qty.placeholder = 'Kogus'; qty.setAttribute('aria-label', 'Kogus');
     const hint = el('span', 'inv-qty-hint muted'); hint.setAttribute('aria-live', 'polite');
     const net = el('input', 'inv-net'); net.inputMode = 'decimal'; net.placeholder = 'Netosumma €'; net.setAttribute('aria-label', 'Rea netosumma');
@@ -661,10 +699,11 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     function showUnit() {
       const inPacks = unit.value !== 'base';
       packName.hidden = packSize.hidden = unit.value !== 'new-pack';
-      packSize.placeholder = `Mitu ${UOM_ET[uomNow()]} on pakis`; packSize.setAttribute('aria-label', packSize.placeholder);
+      packUnit.set(unit.value === 'new-pack' ? uomNow() : null);
+      packSize.placeholder = `Mitu ${packUnit.isSmall() ? SMALL_UNIT[uomNow()] : UOM_ET[uomNow()]} on pakis`; packSize.setAttribute('aria-label', packSize.placeholder);
       qty.placeholder = inPacks ? 'Pakke' : 'Kogus'; qty.setAttribute('aria-label', inPacks ? 'Pakkide arv' : 'Kogus');
       const n = /^\d{1,7}$/.test(qty.value.trim()) ? Number(qty.value.trim()) : 0;
-      const size = unit.value === 'new-pack' ? parseQty(packSize.value) : packNow()?.qty_micro;
+      const size = unit.value === 'new-pack' ? newPackSize() : packNow()?.qty_micro;
       hint.textContent = inPacks && n > 0 && size ? `= ${formatQty(size * n, uomNow())}` : '';
     }
     async function refreshUnits(selectPack) {
@@ -683,6 +722,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     newUom.addEventListener('change', () => refreshUnits());
     unit.addEventListener('change', () => { showUnit(); if (unit.value === 'new-pack') packName.focus(); });
     for (const x of [qty, packSize]) x.addEventListener('input', showUnit);
+    packUnit.addEventListener('change', showUnit);
     // PRODUCT CORE S1: the supplier's own wording. A known code/name fills the line; a similar
     // name is only offered (a click is the person's choice); nothing is learned unless ticked.
     const supName = el('input', 'inv-sup-name'); supName.placeholder = 'Tarnija nimetus arvel';
@@ -748,7 +788,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       if (e.target?.id === 'inv-supplier') invalidate();
     };
     document.addEventListener('change', onSupplier);
-    row.append(supName, itSel, newName, newKind, newUom, unit, packName, packSize, qty, hint, net, vat, nr, rem, del, sugg);
+    row.append(supName, itSel, newName, newKind, newUom, unit, packName, packSize, packUnit, qty, hint, net, vat, nr, rem, del, sugg);
     row.packId = () => packNow()?.id;
     row.isEmpty = () => !itSel.value && !qty.value.trim() && !net.value.trim() && !supName.value.trim();
     row.usePack = async (pk) => {                  // from a scan: item and pack chosen, one pack
@@ -778,7 +818,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       }
       if (!/^\d{1,7}$/.test(qty.value.trim()) || Number(qty.value.trim()) < 1) throw new Error('Pakkide arv peab olema täisarv (nt 4).');
       if (unit.value === 'new-pack') {
-        const size = parseQty(packSize.value);
+        const size = newPackSize();
         if (!packName.value.trim() || size === null) throw new Error('Sisesta uue pakendi nimi ja suurus (nt 25).');
         const { data } = await api(`/api/v1/inventory/items/${itemId}/packs`, { method: 'POST',
           body: { name: packName.value.trim(), qty_micro: size } });
@@ -992,15 +1032,17 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const sup = el('select'); sup.id = 'pack-supplier'; sup.append(option('', '– kõik tarnijad –'), ...st.suppliers.map((x) => option(x.id, x.name)));
     const sku = el('input'); sku.id = 'pack-sku'; sku.autocomplete = 'off';
     const err = el('div', 'dialog-error'); err.setAttribute('role', 'alert');
+    const sizeUnit = unitPick('pack-unit', false); sizeUnit.id = 'pack-unit'; sizeUnit.set(r.uom);
+    const sizeBox = el('span', 'qty-with-unit'); sizeBox.append(size, sizeUnit);
     const add = el('button', 'primary-btn', 'Lisa pakend'); add.type = 'submit'; add.id = 'pack-add';
-    f.append(field('Nimi', name), field(`Suurus (${UOM_ET[r.uom]})`, size), field('Ribakood (valikuline)', code),
+    f.append(field('Nimi', name), field('Suurus', sizeBox), field('Ribakood (valikuline)', code),
       field('Tarnija (valikuline)', sup), field('Tarnija tootekood (valikuline)', sku), err, add);
     f.addEventListener('submit', async (ev) => {
       ev.preventDefault(); err.textContent = '';
       try {
-        const q = parseQty(size.value);
+        const q = parseQtyIn(size.value, sizeUnit.isSmall());
         if (!name.value.trim()) throw new Error('Sisesta pakendi nimi.');
-        if (q === null) throw new Error(`Suurus on vigane (nt 25 või 0,5 ${UOM_ET[r.uom]}).`);
+        if (q === null) throw new Error(`Suurus on vigane (nt 25 või 0,5).`);
         if (code.value.trim() && !/^\d{1,32}$/.test(code.value.trim())) throw new Error('Ribakood koosneb ainult numbritest.');
         if (sku.value.trim() && !sup.value) throw new Error('Tarnija koodi jaoks vali tarnija.');
         await api(`/api/v1/inventory/items/${r.item_id}/packs`, { method: 'POST', body: {
@@ -1098,6 +1140,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     for (const o of st.offers.filter((o) => o.stock_mode !== 'none')) g2.append(option(`p${o.id}`, `${o.name} (portsjon)`));
     what.append(g1); if (g2.children.length) what.append(g2);
     const qty = el('input'); qty.id = 'wo-qty'; qty.inputMode = 'decimal'; qty.placeholder = 'nt 2 või 0,5';
+    const unit = unitPick('wo-unit', false); unit.id = 'wo-unit';
+    const showUnit = () => unit.set(what.value.startsWith('i') ? item(Number(what.value.slice(1)))?.uom : null);
+    what.addEventListener('change', showUnit); showUnit();
+    const qtyBox = el('span', 'qty-with-unit'); qtyBox.append(qty, unit);
     const reason = el('select'); reason.id = 'wo-reason';
     for (const [k, label] of Object.entries(REASON_ET)) reason.append(option(k, label, k === 'spoiled'));
     const note = el('input'); note.id = 'wo-note'; note.maxLength = 300; note.placeholder = 'selgitus (muu puhul kohustuslik)';
@@ -1111,7 +1157,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         if (!Number.isInteger(n) || n < 1) { msg.replaceChildren(stateBox('error', 'Portsjonite arv on täisarv (nt 2).')); return; }
         line = { product_id: id, quantity: n };
       } else {
-        const q = parseQty(qty.value);
+        const q = parseQtyIn(qty.value, unit.isSmall());
         if (q === null) { msg.replaceChildren(stateBox('error', 'Kogus on vigane (nt 2 või 0,5).')); return; }
         line = { item_id: id, qty_micro: q };
       }
@@ -1131,7 +1177,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       }
     });
     const form = el('div', 'inv-form transfer-form writeoff-form');
-    form.append(field('Ladu', wh), field('Kaup', what), field('Kogus', qty), field('Põhjus', reason), field('Selgitus', note), go, msg);
+    form.append(field('Ladu', wh), field('Kaup', what), field('Kogus', qtyBox), field('Põhjus', reason), field('Selgitus', note), go, msg);
     body.append(form);
     if (!done.length) { body.append(el('p', 'muted-p', 'Mahakandmisi pole veel tehtud.')); return; }
     const table = el('table', 'sales-table inv-writeoffs'); const th = el('thead'); const hr = el('tr');
@@ -1380,7 +1426,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         renderCost(result, data);
       } catch (e) { result.replaceChildren(el('p', 'dialog-error', e.message)); }
     }, 150); };
-    const addRow = rowAdder(rows, preview, st.items, 'Kogus portsjonis');
+    const addRow = rowAdder(rows, preview, st.items, 'Kogus portsjonis', true);
     for (const ln of current?.lines || []) addRow(ln.item_id, ln.qty_micro);
     if (!current) addRow();
     const add = el('button', 'secondary-btn', '+ koostisosa'); add.type = 'button'; add.id = 'recipe-add';
@@ -1512,17 +1558,21 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   }
 
   /** One ingredient row (select + quantity + remove) appended to ``rows``; ``onChange`` re-prices. */
-  function rowAdder(rows, onChange, choices, qtyLabel) {
+  function rowAdder(rows, onChange, choices, qtyLabel, startSmall) {
     return (itemId = '', qtyMicro = null) => {
       const row = el('div', 'inv-line recipe-line');
       const sel = el('select', 'inv-item'); sel.setAttribute('aria-label', 'Koostisosa');
       sel.append(option('', '– koostisosa –'), ...choices.map((x) => option(x.id, `${x.name} (${UOM_ET[x.uom] || x.uom})`, x.id === itemId)));
       const q = el('input', 'inv-qty'); q.inputMode = 'decimal'; q.placeholder = qtyLabel; q.setAttribute('aria-label', qtyLabel);
-      if (qtyMicro) q.value = inputQty(qtyMicro);
+      const unit = unitPick('recipe-unit', startSmall);
+      const uomNow = () => choices.find((x) => x.id === Number(sel.value))?.uom;
+      if (qtyMicro) { unit.set(uomNow(), readsSmall(qtyMicro, uomNow())); q.value = inputQty(qtyMicro, unit.isSmall()); }
+      row.readQty = () => parseQtyIn(q.value, unit.isSmall());
       const del = el('button', 'qty-btn', '×'); del.type = 'button'; del.setAttribute('aria-label', 'Eemalda koostisosa');
       del.addEventListener('click', () => { row.remove(); onChange(); });
-      sel.addEventListener('change', onChange); q.addEventListener('input', onChange);
-      row.append(sel, q, del); rows.append(row);
+      sel.addEventListener('change', () => { unit.set(uomNow()); onChange(); });
+      unit.addEventListener('change', onChange); q.addEventListener('input', onChange);
+      row.append(sel, q, unit, del); rows.append(row);
     };
   }
 
@@ -1598,7 +1648,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         if (data.lines.some((x) => x.no_cost_yet)) cost.append(el('p', 'muted', 'Osal koostisosadel pole veel ostuhinda – kinnita nende ostuarve.'));
       } catch (e) { cost.replaceChildren(el('p', 'dialog-error', e.message)); }
     }, 150); };
-    const addRow = rowAdder(rows, preview, st.items.filter((x) => x.id !== out.id), 'Kogus partiis');
+    const addRow = rowAdder(rows, preview, st.items.filter((x) => x.id !== out.id), 'Kogus partiis', false);
     for (const ln of current?.lines || []) addRow(ln.item_id, ln.qty_micro);
     if (!current) addRow();
     yieldIn.addEventListener('input', preview);
@@ -1681,14 +1731,14 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   function readRecipeLines(rows) {
     const lines = []; const problems = [];
     for (const row of rows.querySelectorAll('.recipe-line')) {
-      const sel = row.querySelector('select'); const input = row.querySelector('input');
+      const sel = row.querySelector('.inv-item'); const input = row.querySelector('input');
       const id = Number(sel.value); const raw = input.value.trim();
       input.classList.remove('invalid'); input.removeAttribute('aria-invalid');
       sel.classList.remove('invalid'); sel.removeAttribute('aria-invalid');
       if (!id && !raw) continue;
       const name = id ? (item(id)?.name || 'Koostisosa') : 'Koostisosa';
       if (!id) { problems.push(`Vali koostisosa kogusele „${raw}“.`); sel.classList.add('invalid'); sel.setAttribute('aria-invalid', 'true'); continue; }
-      const q = parseQty(raw);
+      const q = row.readQty();
       if (q === null) {
         problems.push(raw ? `${name}: „${raw}“ ei ole kogus. Kirjuta näiteks 0,5.` : `${name}: kogus puudub.`);
         input.classList.add('invalid'); input.setAttribute('aria-invalid', 'true'); continue;
@@ -1703,7 +1753,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const tbl = el('table', 'sales-table'); const tb = el('tbody');
     for (const ln of d.lines) {
       const tr = el('tr');
-      tr.append(el('td', null, ln.name), el('td', 'num', `${inputQty(ln.qty_micro)} ${UOM_ET[ln.uom] || ln.uom}`),
+      tr.append(el('td', null, ln.name), el('td', 'num', exactQty(ln.qty_micro, ln.uom)),
         el('td', 'num', ln.no_cost_yet ? 'hind puudub' : formatEuro(ln.cost_cents)));
       tb.append(tr);
     }
