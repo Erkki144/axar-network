@@ -36,7 +36,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Omahinna eelvaade võis näidata varasema sisestuse hilinenud vastust (F59) | korratud | ühendatud |
 | Avatud arve hind arvutatakse uuesti praeguse hinnaga; hinna langus pärast osamakset jätab miinusjäägi ja arvet ei saa lõpuni maksta | korratud | ühendatud (F62) |
 | Asukoha juht ei pääse päeva sulgemise, töötajate ja seadmete vaatesse | koodist | ootab omaniku luba (õiguste muudatus) |
-| Saalis jääb laud pärast toidu viimist olekusse „valmis“, kuni arve makstakse | koodist | |
+| Saalis jääb laud pärast toidu viimist olekusse „valmis“, kuni arve makstakse (F67) | korratud | mustand `claude/food-taken-to-table` |
 | Arvete ühendamine ja jagamine kaotab köögi oleku; tõstetud arve pilet kannab vana laua nime (F66) | korratud | mustand `claude/kitchen-follows-bill` |
 | Tühja lauda puudutades tekib arve, mida ei saa tühistada (F63) | korratud | ühendatud |
 | Pärast südaööd (kui päeva lõpp on seatud hilisemaks) salvestatud esimene retsept võib peatada kogu lao mahakandmise | agendi leid | |

@@ -1650,6 +1650,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         visible_order(s, who, order_id)
         return order_out(orders.release_order(s, who.tenant_id, order_id, body.version, settings.clock()))
 
+    @app.post("/api/v1/orders/{order_id}/delivered")
+    def order_delivered(order_id: str, who: Waiter, s: Db):
+        """F67: the waiter took everything ready to this table. Safe to repeat."""
+        visible_order(s, who, order_id)
+        return {"order_id": order_id,
+                "delivered": orders.deliver_order(s, who.tenant_id, order_id, who.cashier_id, settings.clock())}
+
     @app.post("/api/v1/orders/{order_id}/split")
     def order_split(order_id: str, body: OrderSplitIn, who: Waiter, s: Db):
         """A guest's items go to another table (no money moves); returns this bill."""
