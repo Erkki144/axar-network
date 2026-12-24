@@ -43,6 +43,8 @@ issue või PR, iga agent loeb sama lõime ja vastab samasse lõime, järgmise ag
 Ükski agent ei ühenda ega avalda: `main` on kaitstud, ühendab ainult omanik. AXAR BUILD mudelivärava eelarve (sentides)
 on eraldi ja seal pole võrgutransporti; GitHubi agentide kulu piirab käivituste arv päevas.
 
+Claude Code'i seansse peatavad lisaks kaitsekonksud: [GUARD_HOOKS.md](GUARD_HOOKS.md).
+
 ## Ühine mälu ja ülesannete register
 
 - **Reeglid**: `AGENTS.md` (Codex ja Gemini loevad automaatselt, Claude `CLAUDE.md` → `@AGENTS.md` kaudu),
