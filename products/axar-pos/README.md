@@ -87,6 +87,9 @@ AXAR_POS_DEMO_IDENTITY=1 AXAR_POS_SEED_DEMO=1 uvicorn axar_pos.main:app --host 1
 | `AXAR_POS_DEMO_IDENTITY` | off | enable unauthenticated header identity |
 | `AXAR_POS_SEED_DEMO` | off | seed tenant `demo` with sample products |
 
+The server writes its log to standard error: one line per request (`request_id`, route, status, ms; no bodies, tokens
+or PINs) and the program's own messages. `--log-level` applies to it too. To send it elsewhere use uvicorn's `--log-config`; the logger is `axar`.
+
 ## API (v1)
 
 | Method | Path | Notes |
