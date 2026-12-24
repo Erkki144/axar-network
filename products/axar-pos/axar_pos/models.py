@@ -1125,7 +1125,7 @@ class Supplier(Base):
 
 
 class SupplierDocument(Base):
-    """Delivery note (saateleht) or purchase invoice. draft -> posted.
+    """Delivery note (saateleht) or purchase invoice. draft -> posted, or draft -> cancelled.
     Unique per (tenant, supplier, type, number): a document cannot be posted twice."""
 
     __tablename__ = "supplier_documents"
@@ -1138,7 +1138,7 @@ class SupplierDocument(Base):
     doc_date: Mapped[date] = mapped_column(Date)
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
     matches_document_id: Mapped[str | None] = mapped_column(String(36), nullable=True)  # invoice -> delivery note
-    status: Mapped[str] = mapped_column(String(16), default="draft")  # draft|posted
+    status: Mapped[str] = mapped_column(String(16), default="draft")  # draft|posted|cancelled
     freight_cents: Mapped[int] = mapped_column(BigInteger, default=0)
     # PRODUCT CORE S2: received line by line; posting needs a check on every line
     review: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
