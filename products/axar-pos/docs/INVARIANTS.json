@@ -55,7 +55,8 @@
         "F08",
         "F09",
         "F11",
-        "F47"
+        "F47",
+        "F48"
       ],
       "backend": [
         {
@@ -81,6 +82,10 @@
         {
           "node": "tests/test_till_bills.py::test_a_payment_the_centre_already_has_is_not_taken_again",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_card_refund.py::test_a_card_refund_made_without_the_centre_is_recorded_there",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -104,7 +109,8 @@
         "F18",
         "F31",
         "F35",
-        "F47"
+        "F47",
+        "F48"
       ],
       "backend": [
         {
@@ -141,6 +147,10 @@
         },
         {
           "node": "tests/test_till_bills.py::test_cash_taken_in_an_earlier_shift_goes_to_that_shift",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_card_refund.py::test_in_a_closed_shift_it_changes_no_cash_and_no_count",
           "minimum_cases": 1
         }
       ],

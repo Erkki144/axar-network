@@ -490,11 +490,31 @@ how it was paid: each payment with its id, amount, rounding, change, person, tim
 | Same table | a bill of a real table is recorded at the table with that code; without one, at the register's hidden table |
 
 **Still waits for a person:** a bill with a bank transfer (`bill_transfer`; the invoice number and reference would have to
-come from the centre), with a discount (`bill_discount`), or from a till of an older version (`bill_not_described`). A
-refund **to a card** made on a till also waits: the centre has no record of the terminal's answer.
+come from the centre), with a discount (`bill_discount`), or from a till of an older version (`bill_not_described`).
 
 **Risk to know.** That a card payment succeeded is the till's word; only comparing with the card provider's own report
 proves it, and there is no real provider yet (the terminal is simulated).
+
+## Refunds to a card
+
+Code: `card_refunds.py` (`for_entry`, `till_attempt`), `sync.py` (`_refund_card`, `_check_card`); tests:
+`tests/test_till_card_refund.py`. No migration. **Update the centre before the tills**, as for bills.
+
+Before: the refund's entry did not say that the money went to a card, and the centre tried to pay it out in cash. Every
+such refund waited and no retry helped, so the centre's revenue and VAT stayed too high. The entry now names the card
+payment, the amount, and the terminal's attempt and reference.
+
+| Rule | How |
+|---|---|
+| The card is not refunded again | the centre writes the till's attempt as finished and asks the terminal nothing; the same attempt is taken once (`card_refund_duplicate`) |
+| Back to the charge it came from | the payment must be the sale's one card payment, otherwise `card_refund_mismatch` |
+| Card first, the rest in cash | the centre works the split out again; a refund that arrives before an earlier waiting one waits as well |
+| Only cash leaves the drawer | a card refund changes no drawer sum or refund count, also in a shift already closed |
+| Two refunds at the same time | while the centre itself is sending money of the sale to the card, the till's refund waits (`card_refund_open`) |
+
+**Still waits for a person:** a refund from a till of an older version (`card_refund_not_described`), and of a sale with
+several card payments (a till refuses that refund itself). That the terminal paid the money back is the till's word, as
+for card payments.
 
 ### Integrated authentication control (I04, F32–F33)
 

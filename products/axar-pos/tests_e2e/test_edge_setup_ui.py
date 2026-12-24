@@ -334,3 +334,37 @@ def test_card_and_split_sales_made_while_the_centre_is_down_reach_it(new_till, a
     until(lambda: [d.status for d in rows(auth_server, DrawerSession)] == ["closed"])
     [d] = rows(auth_server, DrawerSession)
     assert (d.expected_cents, d.counted_cents, d.variance_cents) == (5250, 5250, 0)
+
+
+def test_a_refund_to_the_card_while_the_centre_is_down_reaches_it(new_till, auth_server):
+    """#48: two coffees by card, one given back to the card; the drawer never moves."""
+    p = new_till
+    enter(p, auth_server.enroll_code())
+    login(p, "Mart", "7351")                                                # known on this till from now on
+    expect(p.locator("#cashier-name")).to_have_text("Mart")
+    lock(p)
+    login(p, "Kati", "4829")
+    expect(p.locator("#cashier-name")).to_have_text("Kati")
+    open_drawer(p)
+    auth_server.stop()
+    add(p, "Kohv", 2)
+    wait_quote(p)
+    p.click("#card-button")
+    p.click("#bill-confirm")
+    expect(p.locator("#receipt")).to_contain_text("5,00")
+    p.click("#next-customer")
+    p.click('[data-mode="manager"]')
+    p.locator("#sales-list button", has_text="Tagasta").first.click()
+    p.locator('#modal-content button[aria-label^="Tagasta veel"]').first.click()
+    p.fill("#refund-reason", "külm kohv")
+    p.fill("#approver-pin", "7351")
+    p.click("#confirm-refund")
+    until(lambda: len(rows(p.srv, Refund)) == 1)
+    auth_server.start()
+    until(lambda: len(rows(auth_server, DeviceInbox)) == 3, 60)
+    assert [(x.status, x.reason) for x in rows(auth_server, DeviceInbox)] == [("accepted", None)] * 3
+    [r] = rows(auth_server, Refund)
+    assert (r.payment_method, r.total_cents, r.card_refund_cents, r.cash_paid_cents) == ("card", 250, 250, 0)
+    assert r.refund_label == rows(p.srv, Refund)[0].refund_label
+    [d] = rows(auth_server, DrawerSession)
+    assert (d.cash_refunds_cents, d.refund_count) == (0, 0)

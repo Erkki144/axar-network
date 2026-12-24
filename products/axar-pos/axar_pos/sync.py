@@ -53,9 +53,9 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import auth, authority, catalog, drawer_sync, journal, offline, payments, services
+from . import auth, authority, card_refunds, catalog, drawer_sync, journal, offline, payments, services
 from .journal import GENESIS, wire_hash_ok
-from .models import Device, DeviceCursor, DeviceInbox, DrawerSession, Location, PriceVersion, Product, Register
+from .models import CardRefundAttempt, Device, DeviceCursor, DeviceInbox, DrawerSession, Location, PriceVersion, Product, Register
 from .money import round_cash
 
 MAX_CENTS = 100_000_000
@@ -506,6 +506,44 @@ def _refund_lines(payload: dict, modes: dict[int, str | None], money_only: bool)
     return lines, not_moved, given_up
 
 
+def _refund_card(payload: dict, original) -> dict | None:
+    """What the till says went back to the card. None = a sale paid without a card."""
+    card = payload.get("card")
+    if original.payment_method not in ("card", "mixed"):
+        if card is not None:
+            raise _Quarantine("card_refund_mismatch: the sale was not paid by card")
+        return None
+    if card is None:
+        raise _Quarantine("card_refund_not_described: this till's version did not say what went back to the card; "
+                          "review and record it manually")
+    if not isinstance(card, dict):
+        raise _Quarantine("invalid payload: card")
+    out = {"amount": _integer(card.get("amount_cents"), "card amount_cents", minimum=0, maximum=MAX_CENTS)}
+    if out["amount"]:
+        ref = card.get("provider_ref")
+        if ref is not None and (not isinstance(ref, str) or len(ref) > 64):
+            raise _Quarantine("invalid payload: provider_ref")
+        out |= {"attempt_id": _uuid(card.get("attempt_id"), "attempt_id"),
+                "payment_id": _uuid(card.get("payment_id"), "payment_id"), "provider_ref": ref}
+    return out
+
+
+def _check_card(s: Session, tenant_id: str, original, card: dict, total: int) -> None:
+    """The money went back to the very charge of this sale, once, and card first as the rule says."""
+    services.lock_refunds(s, tenant_id, original.id)
+    if card_refunds.open_attempt(s, tenant_id, original.id):
+        raise _Quarantine("card_refund_open: the centre is itself sending money of this sale back to the card; "
+                          "finish that refund first, then retry")
+    charge, amount = card_refunds.till_card_part(s, tenant_id, original, total)
+    if card["amount"] != amount:
+        raise _Quarantine(f"card_refund_mismatch: the till sent {card['amount']} to the card, by the centre's records "
+                          f"it should be {amount}; if an earlier refund of this sale waits, resolve that first")
+    if amount and card["payment_id"] != charge:
+        raise _Quarantine("card_refund_mismatch: the money went back to another card payment")
+    if amount and s.get(CardRefundAttempt, card["attempt_id"]) is not None:
+        raise _Quarantine("card_refund_duplicate: the centre already has this card refund")
+
+
 def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now, on_success,
                   late: bool = False, money_only: bool = False) -> str:
     """O3: a refund made on the till is applied to the CENTRAL copy of its
@@ -522,12 +560,20 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
     expected, expected_cash = _expect_money(payload, "cash_paid_cents")
     printed = _printed_refund(payload)
     closed_shift = _closed_shift(s, tenant_id, device_id, w, late)
+    card = _refund_card(payload, original)
+    key = f"edge:{w['id']}"
+    recorded = services._find_refund_by_key(s, tenant_id, key) is not None
 
     def check_then_record(sess: Session, refund) -> None:
         if refund.total_cents != expected:
             raise _RefundMismatch(f"till refunded {expected}, central sale gives {refund.total_cents}")
         if expected_cash is not None and refund.cash_paid_cents != expected_cash:
             raise _RefundMismatch("till cash payout differs from central refund")
+        if card is not None and refund.card_refund_cents != card["amount"]:
+            raise _RefundMismatch(f"till sent {card['amount']} to the card, central refund gives {refund.card_refund_cents}")
+        if card is not None and card["amount"] and not recorded:
+            card_refunds.till_attempt(sess, refund, attempt_id=card["attempt_id"], payment_id=card["payment_id"],
+                                      provider_ref=card["provider_ref"], now=now)
         on_success(sess, refund.id)
         if not_moved:
             auth.audit(sess, now, "sync.refund_without_stock", "ok", tenant_id=tenant_id, device_id=device_id,
@@ -538,9 +584,12 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
                        detail=json.dumps({"seq": int(w["seq"]), "refund": refund.id, "lines": given_up})[:300])
 
     try:
+        if card is not None and not recorded:
+            _check_card(s, tenant_id, original, card, expected)
         refund, replayed = services.create_cash_refund(
             s, tenant_id=tenant_id, register_id=reg.id, cashier_id=str(payload.get("cashier_id") or "edge")[:64],
-            role=payload["role"], sale_id=original.id, idempotency_key=f"edge:{w['id']}", lines=lines,
+            role=payload["role"], sale_id=original.id, idempotency_key=key, lines=lines,
+            method=original.payment_method if card is not None else "cash", card_cents=card["amount"] if card is not None else None,
             reason=str(payload.get("reason") or "offline refund")[:200], settings=settings, now=now, occurred_at=made_at,
             approved_by=str(payload.get("approved_by") or "")[:64] or None, before_commit=check_then_record,
             printed_label=printed, closed_shift_id=closed_shift,
