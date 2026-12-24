@@ -60,3 +60,15 @@ jobs:
       - run: python -m pip install pytest==8.3.4 pyyaml==6.0.2
       - run: python tools/deploy/check_policy.py
       - run: python -m pytest -q -p no:cacheprovider tools/deploy
+
+  guard-hooks:
+    # Claude Code hooks (.claude/, docs/agents/GUARD_HOOKS.md): no writes to main,
+    # no production deploys, no edits to merged migrations, no keys in commits.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test .claude/hooks/guard.test.mjs
