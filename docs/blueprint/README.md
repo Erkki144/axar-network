@@ -14,6 +14,7 @@ GitHub on kanoniline; Notion võib olla ainult lugemiseks peegel.
 | AI on ainult nõuandev | [ADR-0007](../../products/axar-one/architecture/adr/ADR-0007-ai-advisory-only.md); teostus `products/axar-pos/axar_pos/proposals.py` |
 | **Elupuu 2.0: mõõdetud nupu → õiguse → tabeli kaart, äriprotsess, puudujääkide register ja järjekord (#60)** | [`ELUPUU.md`](ELUPUU.md), andmed [`elupuu.json`](elupuu.json) (teeb `products/axar-pos/scripts/system_map.py`) |
 | **CORE protokoll: P0/P1/P2 lünkade maatriks koodi ja testide tõenditega (#60)** | [`CORE.md`](CORE.md) |
+| **Toitlustuse DNA: 9 geeni, põhiobjektid väljadega, 14 lüli (sammud, olekud, kanded, äärmusjuhud, seis), rakendamise lained (#60)** | [`DNA.md`](DNA.md) |
 
 ## 2. Arhitektuur
 
