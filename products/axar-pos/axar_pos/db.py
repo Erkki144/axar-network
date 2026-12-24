@@ -144,6 +144,17 @@ def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
 MIGRATIONS = Path(__file__).parent / "migrations"
 
 
+def _refuse_half_upgraded(conn) -> None:
+    """F73: a database older than the steps above would open, then fail at the first sale or stock movement.
+    Stop before that; the caller's transaction undoes what was begun, so the file stays as it was."""
+    found = inspect(conn)
+    missing = sorted(f"{t.name}.{c}" for t in Base.metadata.sorted_tables
+                     for c in {c.name for c in t.columns} - {c["name"] for c in found.get_columns(t.name)})
+    if missing:
+        raise RuntimeError("Andmebaas on liiga vanast versioonist ja seda ei saa automaatselt uuendada. Andmed on "
+                           "alles ja muutmata; ära kustuta faili. Puudu: " + ", ".join(missing))
+
+
 def migrate(engine: Engine) -> None:
     """PostgreSQL: Alembic ``upgrade head`` (owner connection). SQLite (local
     demo, fast tests): ``create_all`` — RLS and grants do not exist there."""
@@ -189,6 +200,7 @@ def migrate(engine: Engine) -> None:
                     raise RuntimeError("conflicting supplier invoice links; reconcile the historical documents before upgrading")
                 conn.exec_driver_sql("CREATE UNIQUE INDEX uq_supplier_document_note_link "
                                      "ON supplier_documents (tenant_id, matches_document_id)")
+            _refuse_half_upgraded(conn)
         return
     if engine.dialect.name != "postgresql":
         Base.metadata.create_all(engine)
