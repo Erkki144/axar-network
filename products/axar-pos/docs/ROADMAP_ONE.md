@@ -41,7 +41,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Tühja lauda puudutades tekib arve, mida ei saa tühistada (F63) | korratud | ühendatud |
 | Pärast südaööd (kui päeva lõpp on seatud hilisemaks) salvestatud esimene retsept võib peatada kogu lao mahakandmise; sama teeb võrguta müük enne esimest retsepti (F70) | korratud | ühendatud #292 |
 | Retsepti hinnaeelvaade võib võtta vale lao hinna (F71) | korratud | ühendatud #295 |
-| Kassa andmebaasi uuendus jätab uued veerud lisamata | agendi leid (proovis mälus) | |
+| Kassa andmebaasi uuendus jätab uued veerud lisamata (enne 0042 tehtud andmebaasid, F73) | korratud | mustand `claude/till-upgrade-columns` |
 | Üle südaöö kestnud vahetus võib olla kahes Z-aruandes | agendi leid | |
 | Võlgade kokkuvõte loeb ainult 200 viimast arvet | agendi leid | |
 | Perioodi CSV paneb tagastuse algse müügi perioodi | agendi leid | |
