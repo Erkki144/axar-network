@@ -3,10 +3,11 @@ OFFICE code and a PIN. Two real servers; nothing is put into the till's database
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import httpx
 import pytest
@@ -14,8 +15,8 @@ from playwright.sync_api import expect
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from axar_pos import auth, catalog
-from axar_pos.models import DeviceInbox, DrawerSession, Product, RefundLine, Register, Sale, StockMovement, Warehouse
+from axar_pos import auth, catalog, inventory, services
+from axar_pos.models import DeviceInbox, DrawerSession, Product, Refund, RefundLine, Register, Sale, Staff, StockMovement, Warehouse
 from conftest import ROOT, Server
 from test_cashier_ui import add, drawer_action, open_drawer, pay
 from test_edge_login_ui import lock, rows, until
@@ -198,8 +199,8 @@ def test_a_new_price_from_office_reaches_the_open_till(new_till, auth_server):
     assert [x.total_cents for x in rows(auth_server, Sale)] == [300]
 
 
-def test_goods_returned_while_the_centre_is_down_go_back_to_stock(new_till, auth_server):
-    """#48: the cashier says what became of the goods, also at a till that knows no warehouse."""
+def return_a_sealed_pack(p, auth_server):
+    """The centre is down: two packs sold, one put back to stock at the till. Returns the stock item."""
     [coffee] = [x for x in rows(auth_server, Product) if x.name == "Kohv"]
 
     def office(path, body):
@@ -213,7 +214,6 @@ def test_goods_returned_while_the_centre_is_down_go_back_to_stock(new_till, auth
         office("warehouses", {"location_id": location, "code": "W1", "name": "Ladu", "is_default": True})
     item = office("items", {"sku": "PAKK", "name": "Kohvipakk", "kind": "resale", "uom": "pcs"})["id"]
     office("sell-item", {"product_id": coffee.id, "item_id": item})
-    p = new_till
     enter(p, auth_server.enroll_code())
     login(p, "Mart", "7351")                                                # known on this till from now on
     expect(p.locator("#cashier-name")).to_have_text("Mart")
@@ -235,6 +235,12 @@ def test_goods_returned_while_the_centre_is_down_go_back_to_stock(new_till, auth
     p.locator(".refund-disposition").select_option("restock")
     p.click("#confirm-refund")
     expect(p.locator("#refund-paid")).to_have_text("Välja 2,50 €")
+    return item
+
+
+def test_goods_returned_while_the_centre_is_down_go_back_to_stock(new_till, auth_server):
+    """#48: the cashier says what became of the goods, also at a till that knows no warehouse."""
+    item = return_a_sealed_pack(new_till, auth_server)
     auth_server.env["AXAR_POS_INPROCESS_WORKER"] = "1"                      # stock follows the sales, as in real use
     auth_server.start()
 
@@ -244,3 +250,48 @@ def test_goods_returned_while_the_centre_is_down_go_back_to_stock(new_till, auth
     assert moved() == [("sale_consumption", -2_000_000), ("refund_restock", 1_000_000)]
     assert [x.disposition for x in rows(auth_server, RefundLine)] == ["restock"]
     assert [x.status for x in rows(auth_server, DeviceInbox)] == ["accepted"] * 3
+
+
+def test_a_return_the_centre_cannot_put_back_is_accepted_as_money_in_office(new_till, auth_server):
+    """#48: OFFICE made the product a recipe before the till's day arrived. "Proovi uuesti" could never help."""
+    item = return_a_sealed_pack(new_till, auth_server)
+    db = create_engine(auth_server.env["AXAR_POS_DATABASE_URL"])
+    with Session(db) as s, s.begin():
+        coffee = s.scalar(select(Product).where(Product.name == "Kohv"))
+        now = datetime.now(timezone.utc)
+        services.set_stock_mode(s, coffee.tenant_id, coffee, "none", None, now)
+        inventory.set_recipe(s, coffee.tenant_id, product_id=coffee.id, output_item_id=None, lines=[(item, 1_000_000)],
+                             yield_micro=1_000_000, valid_from=date(2026, 1, 1), now=now)
+    db.dispose()
+    auth_server.start()
+    until(lambda: len(rows(auth_server, DeviceInbox)) == 3, 60)
+    assert [x.status for x in rows(auth_server, DeviceInbox)] == ["accepted", "accepted", "quarantined"]
+    o = new_till.context.new_page()
+    errors = []
+    o.on("pageerror", lambda e: errors.append(str(e)))
+    o.goto(f"{auth_server.base}/office/")
+    o.fill("#login-tenant", "demo")
+    o.fill("#login-user", "owner")
+    o.fill("#login-password", OWNER_PW)
+    used = max(x.totp_last_step or 0 for x in rows(auth_server, Staff))      # one code logs in once; the set-up used the last one
+    until(lambda: int(time.time()) // 30 >= used, 60)
+    o.fill("#login-totp", auth.totp_at(auth_server.env["_TOTP"], max(used, int(time.time()) // 30) + 1))
+    o.click("#login-submit")
+    o.click("#office-tab-quarantine")
+    row = o.locator("#quarantine-list .recon-row")
+    expect(row).to_have_count(1)
+    expect(row.locator(".q-money-lines")).to_have_text("1 × Kohv: kassas „Tagasi lattu“ (keskuses müüdud retseptitootena)")
+    expect(row.locator(".q-retry")).to_have_count(0)                        # it could only fail again
+    expect(row.locator(".q-money-only")).to_have_text("Võta vastu ainult rahana 2,50 €")
+    if shot := os.environ.get("AXAR_SHOT"):
+        o.screenshot(path=shot)
+    o.set_viewport_size({"width": 360, "height": 740})
+    assert o.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    row.locator(".q-money-only").click()
+    expect(o.locator("#quarantine-list")).to_have_count(0)
+    assert [(x.total_cents, x.cash_paid_cents) for x in rows(auth_server, Refund)] == [(250, 250)]
+    assert [x.disposition for x in rows(auth_server, RefundLine)] == ["none"]
+    [d] = rows(auth_server, DrawerSession)
+    [there] = rows(new_till.srv, DrawerSession)
+    assert (d.cash_sales_cents, d.cash_refunds_cents) == (there.cash_sales_cents, there.cash_refunds_cents) == (500, 250)
+    assert errors == [], errors

@@ -339,11 +339,23 @@
         {
           "node": "tests/test_offline_sale_time_stock.py::test_enrolled_till_stock_moves_at_the_sale_and_a_later_count_is_not_charged_twice",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_refund_money_only.py::test_the_money_is_recorded_and_stock_stays_as_it_is",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_refund_money_only.py::test_a_refund_that_waits_for_another_reason_keeps_its_goods",
+          "minimum_cases": 1
         }
       ],
       "browser": [
         {
           "node": "tests_e2e/test_late_invoice_variance_ui.py::test_invoice_before_the_refund_the_office_sees_the_difference_back_in_stock",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_setup_ui.py::test_a_return_the_centre_cannot_put_back_is_accepted_as_money_in_office",
           "minimum_cases": 1
         }
       ]

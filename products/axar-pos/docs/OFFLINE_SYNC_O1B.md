@@ -454,12 +454,22 @@ warehouses, so it cannot freeze a consumption plan. Until now every refund of a 
   come back: the refund is recorded as money only, and the log says so (`sync.refund_without_stock`).
 - A sale made before this update has no note and stays "money only".
 
-**Not covered.** When the centre's plan disagrees in another way (the product became a recipe before the sale arrived,
-or the place has no sales warehouse), "back to stock" waits in the review queue and retry does not solve it.
-A product linked to stock in OFFICE after the till's last catalogue refresh is still refunded as money only.
+**Money only, by a manager.** When the centre's plan disagrees in another way (the product became a recipe before the
+sale arrived, or the place has no sales warehouse), or an old till did not say what became of the goods, the refund
+waits in the review queue and retry can never solve it. OFFICE then names the goods and offers "Võta vastu ainult
+rahana" (`sync.accept_money_only`, `POST /api/v1/sync/quarantine/{id}/accept-money-only`):
+
+| Rule | How |
+|---|---|
+| Only what cannot move is left out | decided from the centre's own fixed plan of the sale; other lines of the refund move as the till said. A refund that waits for another reason has no such button and the endpoint answers 409 |
+| Nobody types an amount | totals, cash, device, permissions, shift and Z are checked as in any retry |
+| It stays visible | log event `sync.refund_money_only` with the person and what the till said; the received entry is unchanged |
+| Stock is not guessed | nothing moves for these goods; the screen asks for a count (Ladu → Inventuur) |
+
+**Not covered.** A product linked to stock in OFFICE after the till's last catalogue refresh is still refunded as money only.
 
 Code: `services.py`, `journal.py`, `inventory.py`, `sync.py`; tests: `tests/test_till_refund_stock.py`,
-`tests_e2e/test_edge_setup_ui.py`. No migration. Centre and tills can be updated in either order.
+`tests/test_refund_money_only.py`, `tests_e2e/test_edge_setup_ui.py`. No migration. Centre and tills can be updated in either order.
 
 ### Integrated authentication control (I04, F32–F33)
 

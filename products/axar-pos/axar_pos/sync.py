@@ -34,6 +34,9 @@ new price had not reached the till (``older_price``). Such a sale is accepted
 at those prices at once, in its own shift, if the change was no older than a
 till may work without a line; otherwise a manager may accept it
 (``accept_older_price``). Nobody can type an amount.
+
+A refund whose goods the centre cannot move as the till said waits as well; a
+manager may record its money and leave stock as it is (``accept_money_only``).
 """
 
 from __future__ import annotations
@@ -265,7 +268,7 @@ def _printed_refund(payload: dict) -> str | None:
 
 
 def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
-           on_success, prices_before: datetime | None = None, late: bool = False) -> str:
+           on_success, prices_before: datetime | None = None, late: bool = False, money_only: bool = False) -> str:
     """Apply one entry; ``on_success(sess, sale_id)`` runs inside the same
     transaction just before commit. Returns the sale id. Raises _Quarantine.
     ``late``: a manager's retry, which may add to the entry's own closed shift."""
@@ -273,7 +276,7 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
         raise _Quarantine("invalid payload: expected object")
     if w["type"] == "refund":
         return _apply_refund(s, tenant_id=tenant_id, device_id=device_id, w=w, payload=payload, settings=settings, now=now,
-                             on_success=on_success, late=late)
+                             on_success=on_success, late=late, money_only=money_only)
     if w["type"] in drawer_sync.TYPES:
         return drawer_sync.apply(s, tenant_id=tenant_id, device_id=device_id, w=w, payload=payload, settings=settings,
                                  now=now, on_success=on_success, late=late)
@@ -323,14 +326,10 @@ class _RefundMismatch(services.DomainError):
     code = "price_mismatch"
 
 
-def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now, on_success,
-                  late: bool = False) -> str:
-    """O3: a refund made on the till is applied to the CENTRAL copy of its
-    original sale (found through the sale's journal entry), with idempotency
-    key ``edge:<refund entry id>``. Anything that does not match exactly goes
-    to the review queue. Returns the refund id."""
+def _original_sale(s: Session, tenant_id: str, device_id: str, payload: dict):
+    """The central copy of the sale a till's refund belongs to."""
     orig_entry = payload.get("original_entry_id")
-    if not orig_entry:
+    if not orig_entry or not isinstance(orig_entry, str):
         raise _Quarantine("refund of a sale that was not made on this till offline; review manually")
     orig = s.scalar(select(DeviceInbox).where(DeviceInbox.tenant_id == tenant_id, DeviceInbox.entry_id == orig_entry))
     if orig is None:
@@ -339,28 +338,30 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
         raise _Quarantine("device_binding: original sale belongs to another device or is not a sale")
     if orig.status not in ("accepted", "resolved") or not orig.sale_id:
         raise _Quarantine(f"the original sale is {orig.status} (resolve it first, then retry this refund)")
-    if payload.get("role") not in services.REFUND_ROLES:
-        raise _Quarantine(f"refund role {payload.get('role')!r} is not allowed to refund")
-    reg = _entry_register(s, tenant_id, device_id, payload, settings)
-    _require_authority(s, tenant_id, device_id, w, payload, settings, now)
-    made_at = _made_at(s, tenant_id, reg.location_id, w, settings, now)
-    lines = []
     try:
-        original = services.get_sale(s, tenant_id, orig.sale_id)
+        return services.get_sale(s, tenant_id, orig.sale_id)
     except services.DomainError as exc:
         raise _Quarantine(f"{exc.code}: {exc}") from None
-    modes = services.refund_stock_modes(s, tenant_id, original)
-    not_moved = []
+
+
+def _refund_lines(payload: dict, modes: dict[int, str | None], money_only: bool) -> tuple[list, list, list]:
+    """(lines to refund, not moved, given up). *Not moved*: the sale took nothing from stock here, so nothing
+    can come back. *Given up*: only with ``money_only`` - the centre's own plan of the sale rules out what the
+    till said (or the till did not say); without it such a line waits. Both are ``[line_no, quantity, said]``."""
+    lines, not_moved, given_up = [], [], []
     for row in _line_rows(payload, "sale_lines"):
         if not isinstance(row, list) or len(row) not in (2, 4):
             raise _Quarantine("invalid payload: malformed refund line")
         no = _integer(row[0], "line_no", minimum=1)
         qty = _integer(row[1], "quantity", minimum=1, maximum=999)
+        mode = modes.get(no)
         if len(row) == 2:
             # The legacy format did not say what happened to the item.
             # Only a proven non-stock line can safely be treated as money-only.
-            if modes.get(no) != "none":
-                raise _Quarantine("stock disposition missing from legacy refund; original sale needs review")
+            if mode != "none":
+                if not money_only:
+                    raise _Quarantine("stock disposition missing from legacy refund; original sale needs review")
+                given_up.append([no, qty, None])
             disposition, reason = "none", None
         else:
             disposition, reason = row[2], row[3]
@@ -368,12 +369,31 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
                 raise _Quarantine("invalid payload: unknown stock disposition")
             if reason is not None and (not isinstance(reason, str) or len(reason) > 200):
                 raise _Quarantine("invalid payload: invalid waste reason")
-            if disposition != "none" and modes.get(no) == "none":
+            if disposition != "none" and mode == "none":
                 # OFFICE unlinked the product before the sale arrived: it took nothing from stock here,
                 # so nothing can come back or be written off. The money is recorded all the same.
                 not_moved.append([no, qty, disposition])
                 disposition, reason = "none", None
+            elif money_only and disposition != "none" and (mode is None or (disposition == "restock" and mode != "item")):
+                given_up.append([no, qty, disposition])
+                disposition, reason = "none", None
         lines.append(services.RefundLineRequest(no, qty, disposition, reason))
+    return lines, not_moved, given_up
+
+
+def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now, on_success,
+                  late: bool = False, money_only: bool = False) -> str:
+    """O3: a refund made on the till is applied to the CENTRAL copy of its
+    original sale (found through the sale's journal entry), with idempotency
+    key ``edge:<refund entry id>``. Anything that does not match exactly goes
+    to the review queue. Returns the refund id."""
+    original = _original_sale(s, tenant_id, device_id, payload)
+    if payload.get("role") not in services.REFUND_ROLES:
+        raise _Quarantine(f"refund role {payload.get('role')!r} is not allowed to refund")
+    reg = _entry_register(s, tenant_id, device_id, payload, settings)
+    _require_authority(s, tenant_id, device_id, w, payload, settings, now)
+    made_at = _made_at(s, tenant_id, reg.location_id, w, settings, now)
+    lines, not_moved, given_up = _refund_lines(payload, services.refund_stock_modes(s, tenant_id, original), money_only)
     expected, expected_cash = _expect_money(payload, "cash_paid_cents")
     printed = _printed_refund(payload)
     closed_shift = _closed_shift(s, tenant_id, device_id, w, late)
@@ -387,11 +407,15 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
         if not_moved:
             auth.audit(sess, now, "sync.refund_without_stock", "ok", tenant_id=tenant_id, device_id=device_id,
                        detail=json.dumps({"seq": int(w["seq"]), "refund": refund.id, "lines": not_moved})[:300])
+        if given_up:
+            by = sess.scalar(select(DeviceInbox.resolved_by).where(DeviceInbox.tenant_id == tenant_id, DeviceInbox.entry_id == w["id"]))
+            auth.audit(sess, now, "sync.refund_money_only", "ok", tenant_id=tenant_id, device_id=device_id, staff_id=by,
+                       detail=json.dumps({"seq": int(w["seq"]), "refund": refund.id, "lines": given_up})[:300])
 
     try:
         refund, replayed = services.create_cash_refund(
             s, tenant_id=tenant_id, register_id=reg.id, cashier_id=str(payload.get("cashier_id") or "edge")[:64],
-            role=payload["role"], sale_id=orig.sale_id, idempotency_key=f"edge:{w['id']}", lines=lines,
+            role=payload["role"], sale_id=original.id, idempotency_key=f"edge:{w['id']}", lines=lines,
             reason=str(payload.get("reason") or "offline refund")[:200], settings=settings, now=now, occurred_at=made_at,
             approved_by=str(payload.get("approved_by") or "")[:64] or None, before_commit=check_then_record,
             printed_label=printed, closed_shift_id=closed_shift,
@@ -651,8 +675,40 @@ def accept_older_price(s: Session, *, tenant_id: str, row_id: int, actor: str, r
                  prices_before=replaced_at)
 
 
+def money_only(s: Session, row: DeviceInbox) -> dict | None:
+    """What a manager may accept as money only: a refund whose goods the centre can never move as the till
+    said, because its own plan of the sale is fixed and rules it out. None = nothing to give up: a normal
+    retry decides, and a disposition that is possible is never taken away."""
+    if row.entry_type != "refund":
+        return None
+    payload = review_payload(row)
+    try:
+        sale = _original_sale(s, row.tenant_id, row.device_id, payload)
+        modes = services.refund_stock_modes(s, row.tenant_id, sale)
+        given_up = _refund_lines(payload, modes, True)[2]
+    except _Quarantine:
+        return None
+    names = {ln.line_no: ln.name for ln in sale.lines}
+    if not given_up or any(no not in names for no, _, _ in given_up):
+        return None
+    return {"lines": [{"name": names[no], "quantity": qty, "said": said, "sold_as": modes.get(no)} for no, qty, said in given_up]}
+
+
+def accept_money_only(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now: datetime,
+                      location_ids: frozenset[int | None] | None = None) -> DeviceInbox:
+    """A manager records the refund's money; stock stays as it is for the lines shown (``money_only``), the
+    others move as the till said. The entry and the plan of the sale never change, so neither does what was
+    shown. Every other check of a normal retry still applies."""
+    if money_only(s, _locked_row(s, tenant_id, row_id, location_ids)) is None:
+        s.rollback()
+        raise services.Conflict("this entry has no goods to leave out of stock; reload the list")
+    return retry(s, tenant_id=tenant_id, row_id=row_id, actor=actor, settings=settings, now=now, location_ids=location_ids,
+                 without_goods=True)
+
+
 def retry(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now: datetime,
-          location_ids: frozenset[int | None] | None = None, prices_before: datetime | None = None) -> DeviceInbox:
+          location_ids: frozenset[int | None] | None = None, prices_before: datetime | None = None,
+          without_goods: bool = False) -> DeviceInbox:
     """Apply a quarantined entry again (after fixing the cause, e.g. opening
     the drawer or adding the product). Same idempotency key: never sells twice.
     It is recorded in the shift it was made in, also when that one is closed."""
@@ -663,17 +719,20 @@ def retry(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now:
     shift = own_shift(s, tenant_id, row.device_id, row.seq) if row.entry_type in MONEY_TYPES else None
     closed = shift.id if shift is not None and shift.status != "open" else None
 
+    note = "older price accepted" if prices_before else "accepted as money only" if without_goods else "applied on retry"
+
     def done(sess: Session, sale_id: str) -> None:
         if closed is not None:
             auth.audit(sess, now, "sync.added_to_closed_shift", "ok", tenant_id=tenant_id, staff_id=actor,
                        device_id=row.device_id, detail=json.dumps({"drawer": closed, "seq": row.seq, "type": row.entry_type}))
         r = sess.get(DeviceInbox, row.id)
         r.status, r.sale_id, r.resolved_by, r.resolved_at, r.resolution_note = \
-            "resolved", sale_id, actor, now, "applied on retry" if prices_before is None else "older price accepted"
+            "resolved", sale_id, actor, now, note
 
     try:
         _apply(s, tenant_id=tenant_id, device_id=row.device_id, w=w, payload=json.loads(row.payload),
-               settings=settings, now=now, on_success=done, prices_before=prices_before, late=True)
+               settings=settings, now=now, on_success=done, prices_before=prices_before, late=True,
+               money_only=without_goods)
     except _Quarantine as e:
         s.rollback()
         raise services.Conflict(f"still cannot be applied: {e}") from None
