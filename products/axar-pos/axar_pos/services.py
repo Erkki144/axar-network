@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 from sqlalchemy.orm.attributes import set_committed_value
 
 from . import events
@@ -24,6 +24,7 @@ from .models import (
     DrawerSession,
     DrawerCashMovement,
     OutboxEvent,
+    Payment,
     Product,
     Refund,
     RefundAllocation,
@@ -1750,9 +1751,23 @@ def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashie
         out.append(row(f"KM {pct} (neto {format_eur(net)})", vat))
     if sale.cash_rounding_cents:
         out.append(row("Ümardus", sale.cash_rounding_cents))
-        out.append(row("Tasuda", sale.cash_due_cents))
-    out.append(row("Sularaha", sale.tendered_cents))
-    out.append(row("Tagasi", sale.change_cents))
+        out.append(row("Tasuda" if sale.payment_method == "cash" else "Tasuda sularahas", sale.cash_due_cents))
+    # How it was paid. A bill has its tenders in ``payments``; a quick sale has none and is cash.
+    # A declined or unanswered card is not money and never printed.
+    paid: dict[str, int] = {}
+    if sale.payment_method != "cash":
+        for method, cents in object_session(sale).execute(
+                select(Payment.method, func.sum(Payment.amount_cents)).where(
+                    Payment.tenant_id == sale.tenant_id, Payment.sale_id == sale.id,
+                    Payment.status.in_(("captured", "pending"))).group_by(Payment.method)):
+            paid[method] = int(cents)
+    if paid.get("card"):
+        out.append(row("Kaart", paid["card"]))
+    if paid.get("transfer"):
+        out.append(row("Ülekanne (arvega)", paid["transfer"]))
+    if sale.payment_method == "cash" or "cash" in paid:
+        out.append(row("Sularaha", sale.tendered_cents))
+        out.append(row("Tagasi", sale.change_cents))
     out.append("-" * width)
     out.append(f"ID {sale.id}")
     return "\n".join(out)

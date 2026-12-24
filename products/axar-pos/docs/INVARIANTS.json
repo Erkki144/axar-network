@@ -57,7 +57,8 @@
         "F11",
         "F47",
         "F48",
-        "F50"
+        "F50",
+        "F56"
       ],
       "backend": [
         {
@@ -101,6 +102,10 @@
         {
           "node": "tests_e2e/test_bill_payments_ui.py::test_declined_card_and_lost_card_answer_reconciled",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_recovery_note_disposition_ui.py::test_an_unanswered_refund_with_goods_is_recovered",
+          "minimum_cases": 2
         }
       ]
     },
