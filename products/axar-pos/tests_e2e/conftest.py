@@ -6,6 +6,7 @@ bound to 127.0.0.1 only. Run with:  python -m pytest tests_e2e
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import socket
@@ -56,10 +57,19 @@ def pytest_collection_modifyitems(config, items):
 HEADERS = {"X-Tenant-ID": "demo", "X-Cashier-ID": "kassa1"}
 
 
+# A stopped server must find its own port free when it starts again, so ports come from below the range the
+# system hands out by itself (32768+), and each parallel test process (gw0, gw1, ...) has a range of its own.
+_PORTS = itertools.count(20_000 + 1_000 * int((os.environ.get("PYTEST_XDIST_WORKER") or "gw0")[2:]))
+
+
 def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    for port in _PORTS:
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                continue
 
 
 def _not_across_midnight(room: float = 60) -> None:

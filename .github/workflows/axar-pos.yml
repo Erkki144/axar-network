@@ -98,7 +98,8 @@ jobs:
           cache: pip
           cache-dependency-path: products/axar-pos/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -p no:cacheprovider --junitxml="$RUNNER_TEMP/axar-sqlite.xml"
+      # -n 4: the runner's four cores. Every test has its own database; worksteal keeps all four busy to the end.
+      - run: python -m pytest -n 4 --dist worksteal -p no:cacheprovider --junitxml="$RUNNER_TEMP/axar-sqlite.xml"
       - name: Product Core invariant evidence (SQLite)
         run: python scripts/check_invariant_evidence.py --lane sqlite --report "$RUNNER_TEMP/axar-sqlite.xml"
       - name: Money mutation guard (three independent counterexamples)
@@ -141,7 +142,18 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-16
           fi
           /usr/lib/postgresql/16/bin/pg_dump --version
-      - run: python -m pytest -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/axar-postgres.xml"
+      - name: Throwaway server - do not wait for the disk (only a power cut could show the difference)
+        run: |
+          python - <<'PY'
+          import os
+          import psycopg
+          url = os.environ["AXAR_TEST_PG"].replace("+psycopg", "") + "/postgres"
+          with psycopg.connect(url, autocommit=True) as c:
+              for name in ("fsync", "synchronous_commit", "full_page_writes"):
+                  c.execute(f"ALTER SYSTEM SET {name} = off")
+              c.execute("SELECT pg_reload_conf()")
+          PY
+      - run: python -m pytest -n 4 --dist worksteal -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/axar-postgres.xml"
       - name: Product Core invariant evidence (PostgreSQL)
         run: python scripts/check_invariant_evidence.py --lane postgres --report "$RUNNER_TEMP/axar-postgres.xml"
       - name: PostgreSQL-only tests must not be skipped (RLS/grants + backup/restore drill)
@@ -176,7 +188,7 @@ jobs:
           python -m playwright install --with-deps chromium
       # -v names each test as it runs, --durations=10 shows where the time goes, and --timeout fails one
       # stuck test with its stack instead of the job being cancelled with only dots in the log (14.12).
-      - run: python -m pytest tests_e2e -p no:cacheprovider -rA -v --durations=10 --timeout=420 --junitxml="$RUNNER_TEMP/axar-browser.xml"
+      - run: python -m pytest tests_e2e -n 2 --dist worksteal -p no:cacheprovider -rA -v --durations=10 --timeout=420 --junitxml="$RUNNER_TEMP/axar-browser.xml"
       - name: Product Core invariant evidence (browser)
         run: python scripts/check_invariant_evidence.py --lane browser --report "$RUNNER_TEMP/axar-browser.xml"
 
