@@ -152,3 +152,62 @@ def test_losing_the_window_during_a_press_does_not_stop_live_updates(stock):
     expect(moves).to_have_count(before)                           # still pressed: nothing is redrawn
     p.evaluate("window.dispatchEvent(new Event('blur'))")
     expect(moves).to_have_count(before + 1, timeout=10_000)
+
+
+def test_a_finger_opens_what_it_pressed(stock):
+    """A finger's click comes after it lifts, and on what is there by then: the redraw waits for the click."""
+    p = stock
+    open_card(p)
+    moves = p.locator("table.inv-card tbody tr")
+    before = moves.count()
+    redraw_under_way(p, CARD)
+    source = p.locator(".movement-receipt summary").first
+    source.scroll_into_view_if_needed()
+    box = source.bounding_box()
+    cdp = p.context.new_cdp_session(p)
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [
+        {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}]})
+    p.evaluate("window.letGo()")
+    p.wait_for_timeout(500)
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    expect(moves).to_have_count(before + 1, timeout=10_000)
+    expect(p.locator(".movement-receipt[open]")).to_contain_text("A-4001")
+
+
+def test_lifting_one_of_two_fingers_does_not_end_the_press(stock):
+    """AION's review of #291: two fingers down, one up - the other is still on a button."""
+    p = stock
+    open_card(p)
+    moves = p.locator("table.inv-card tbody tr")
+    before = moves.count()
+    redraw_under_way(p, CARD)
+    box = p.locator("#inv-packs").bounding_box()
+    one = {"x": box["x"] + 5, "y": box["y"] + 5, "id": 1}
+    two = {"x": box["x"] + 60, "y": box["y"] + 5, "id": 2}
+    p.evaluate("""() => { window.seen = [];
+        for (const t of ['pointerdown', 'pointerup', 'pointercancel'])
+            document.addEventListener(t, () => window.seen.push(t), true); }""")
+    cdp = p.context.new_cdp_session(p)
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [one]})
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [two]})
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": [two]})
+    p.wait_for_function("window.seen.length === 3")
+    assert p.evaluate("window.seen") == ["pointerdown", "pointerdown", "pointerup"]
+    p.evaluate("window.letGo()")
+    p.wait_for_timeout(1000)
+    expect(moves).to_have_count(before)                           # the first finger is still down
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    expect(moves).to_have_count(before + 1, timeout=10_000)
+
+
+def test_a_mouse_click_does_not_end_a_press_of_the_space_bar(stock):
+    p = stock
+    redraw_under_way(p, r"/inventory/stock$")
+    p.locator("tr[data-item^='KARTUL'] button").focus()
+    p.keyboard.down(" ")
+    p.locator("body").dispatch_event("pointerdown", {"button": 0, "pointerId": 1, "pointerType": "mouse"})
+    p.locator("body").dispatch_event("pointerup", {"button": 0, "pointerId": 1, "pointerType": "mouse"})
+    p.evaluate("window.letGo()")
+    p.wait_for_timeout(500)
+    p.keyboard.up(" ")
+    expect(p.locator("#inv-packs")).to_be_visible()

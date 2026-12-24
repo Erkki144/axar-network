@@ -2,6 +2,7 @@
 // recipe editor with live cost. All amounts and costs come from the server;
 // the browser only parses what the user typed and formats what it received.
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
+import { pressOver } from '../one/press.mjs';
 
 const SCALE = 1_000_000n;
 const UOM_ET = { kg: 'kg', l: 'l', pcs: 'tk' };
@@ -946,23 +947,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   // append their table to the same view).
   let stockGen = 0;
 
-  // F69: the browser sends no click when the pressed button leaves the page before it is let go. A redraw
-  // therefore waits for the press (mouse, finger, or Space on a button) to end. The end is one task late,
-  // so the click itself comes first; losing the window ends it too, or live updates would stop for good.
-  let pressing = null;
-  let letGo = null;
-  let ending = 0;
-  const pressStart = () => { clearTimeout(ending); pressing ||= new Promise((done) => { letGo = done; }); };
-  const pressEnd = () => {
-    clearTimeout(ending);
-    if (pressing) ending = setTimeout(() => { pressing = null; letGo(); }, 0);
-  };
-  document.addEventListener('pointerdown', (ev) => { if (ev.button === 0) pressStart(); }, true);
-  document.addEventListener('keydown', (ev) => { if (ev.key === ' ' && ev.target.closest?.('button, summary')) pressStart(); }, true);
-  document.addEventListener('keyup', (ev) => { if (ev.key === ' ') pressEnd(); }, true);
-  for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, pressEnd, true);
-  window.addEventListener('blur', pressEnd);
-  const pressOver = async () => { while (pressing) await pressing; };
+  // F69: both wait for a press to end before they touch the page (one/press.mjs).
 
   async function renderStock(body) {
     const gen = ++stockGen;

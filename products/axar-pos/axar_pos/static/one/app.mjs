@@ -13,6 +13,7 @@
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
+import { whenReleased } from './press.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
 // token (this enrolled till) and the staff session token from the PIN login.
@@ -391,7 +392,7 @@ function changeQuantity(id, delta) {
   if (apply(currentCart())) cartChanged();
 }
 
-function cartChanged() { renderBasket(); scheduleQuote(); }
+function cartChanged() { saveBasket(); drawBasket(); scheduleQuote(); }   // saved at once, drawn when no button is held
 
 // ------------------------------------------------- kitchen note per line
 // Owner 07.12: "ilma sibulata". Quick chips for the usual requests plus free text;
@@ -882,7 +883,7 @@ function scheduleQuote() {
       if (seq !== S.quoteSeq) return;
       S.quoteError = e.message;
     }
-    renderBasket(); // line amounts + totals from the server quote
+    drawBasket(); // line amounts + totals from the server quote
   }, 120);
 }
 
@@ -945,6 +946,11 @@ function restoreBasket() {
   S.walkin[S.registerId] = qty; S.walkinPrice[S.registerId] = price; S.walkinNote[S.registerId] = note;
   return Object.keys(qty).length;
 }
+
+// F75: while a finger or the mouse is on a button, the lists below are redrawn after it lifts (press.mjs).
+const drawBasket = () => whenReleased(renderBasket);
+const drawTables = () => whenReleased(renderTableGrid);
+const drawTickets = () => whenReleased(renderTicketGrid);
 
 function renderBasket() {
   saveBasket();
@@ -1335,6 +1341,7 @@ function renderExpress() { const root = $('view-root'); root.replaceChildren(); 
 
 /** Redraw the menu under the cashier's hands: keep the typed search, its focus and caret. */
 function redrawMenu() {
+  if (S.mode !== 'express') return;       // it waited for a press that opened another view
   const old = $('product-search');
   const typing = document.activeElement === old;
   renderExpress();
@@ -1397,7 +1404,7 @@ function renderTableGrid() {
 function setOrderMessage(text, cls = '') {
   S.orderMsg = { text, cls };
   if (text) announce(text);
-  renderTableGrid();
+  drawTables();
 }
 
 /** Keep the table card's item count in step with our own edits until the next poll. */
@@ -1409,8 +1416,8 @@ function syncTableSummary() {
 
 function refreshTableView() {
   syncTableSummary();
-  if (S.mode === 'tables') renderTableGrid();
-  renderBasket(); scheduleQuote();
+  if (S.mode === 'tables') drawTables();
+  drawBasket(); scheduleQuote();
 }
 
 async function loadTables() {
@@ -1451,8 +1458,8 @@ async function refreshTables() {
   }
   if (S.mode !== 'tables') return;
   syncTableSummary();
-  renderTableGrid(); renderDeliveredButton();
-  if (changed) { renderBasket(); scheduleQuote(); }
+  drawTables(); renderDeliveredButton();
+  if (changed) { drawBasket(); scheduleQuote(); }
 }
 
 /** Opening the bill goes through the same queue as edits, so taps made right
@@ -1498,7 +1505,7 @@ async function tableDelivered() {
     if (S.order?.id === o.id) setOrderMessage(`${o.table_name}: toit on lauas.`);
   } catch (e) {
     if (S.order?.id === o.id) setOrderMessage(`Ei saanud märkida: ${e.message}`, 'error');
-  } finally { S.deliverBusy = false; renderTableGrid(); renderDeliveredButton(); }
+  } finally { S.deliverBusy = false; drawTables(); renderDeliveredButton(); }
 }
 
 function releaseTable() {
@@ -1506,7 +1513,7 @@ function releaseTable() {
   S.orderQueue = S.orderQueue.then(async () => {
     const o = S.order;
     if (gen !== S.orderGen || !o || o.lines.length || paymentLocked()) return;
-    S.orderBusy = true; renderBasket();
+    S.orderBusy = true; drawBasket();
     try {
       await api(`/api/v1/orders/${o.id}/release`, { method: 'POST', body: { version: o.version } });
       S.orderGen++; S.order = null; S.tableId = null; saveView();
@@ -1520,7 +1527,7 @@ function releaseTable() {
         ? 'Arvet muudeti teises seadmes – näitan värsket arvet.' : `Lauda ei saanud vabastada: ${e.message}`, 'error');
     } finally { S.orderBusy = false; }
     refreshTableView();
-    loadTables().then(() => { if (S.mode === 'tables') renderTableGrid(); });
+    loadTables().then(drawTables);
   }).catch(() => { S.orderBusy = false; });
 }
 
@@ -1542,7 +1549,7 @@ function mutateOrder(apply, okMsg = '') {
     const lines = Object.entries(cart).filter(([, q]) => q > 0).map(([pid, q]) => ({
       ...withPrice(Number(pid), q, prices, notes), ...(courses[pid] ? { course: courses[pid] } : {}) }));
     const order = S.order;
-    S.orderBusy = true; renderBasket();
+    S.orderBusy = true; drawBasket();
     try {
       const { data } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines } });
       if (S.order?.id === data.id) S.order = data;
@@ -1598,7 +1605,7 @@ function renderKitchen() {
 // Owner 08.12: the office sets when a ticket turns yellow / red at this place.
 async function loadTimers() {
   try { S.kdsTimers = (await api('/api/v1/kitchen/timers')).data; } catch { /* keep the defaults */ }
-  if (S.mode === 'kitchen') renderTicketGrid();
+  drawTickets();
 }
 
 const KDS_KITCHEN_KEY = 'axar.kds.kitchen';
@@ -1633,7 +1640,7 @@ function renderKitchenPicker() {
 async function loadTickets() {
   const q = S.kdsKitchen ? `?kitchen_id=${S.kdsKitchen}` : '';
   try { S.tickets = (await api(`/api/v1/kitchen/tickets${q}`)).data; S.ticketsError = ''; } catch (e) { S.ticketsError = e.message; }
-  if (S.mode === 'kitchen') renderTicketGrid();
+  drawTickets();
 }
 
 function renderTicketGrid() {
@@ -1702,7 +1709,7 @@ function renderTicketGrid() {
         S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
         announce(`Pilet #${tk.ticket_no} valmis`);
       } catch (e) { S.ticketsError = e.message; }
-      renderTicketGrid();
+      drawTickets();
     });
     card.append(head, list);
     // Owner 08.12 ("töös"): the cook takes the ticket; the waiter and the pickup screen see it.
@@ -1717,7 +1724,7 @@ function renderTicketGrid() {
           S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
           announce(`Pilet #${tk.ticket_no} töös`);
         } catch (e) { S.ticketsError = e.message; }
-        renderTicketGrid();
+        drawTickets();
       });
       card.append(go);
     }
@@ -1734,7 +1741,7 @@ function renderTicketGrid() {
           S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
           announce(`Tellimus #${tk.ticket_no} välja antud`);
         } catch (e) { S.ticketsError = e.message; }
-        renderTicketGrid();
+        drawTickets();
       });
       card.append(give);
     }
@@ -1749,7 +1756,7 @@ function renderTicketGrid() {
           S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
           announce(`Pilet #${tk.ticket_no} on tagasi ekraanil`);
         } catch (e) { S.ticketsError = e.message; }
-        renderTicketGrid();
+        drawTickets();
       });
       card.append(back);
     }
@@ -1839,7 +1846,7 @@ async function applyLive() {
   if (all || p.has('catalog')) {
     try {
       await loadProducts();
-      if (S.mode === 'express' && !$('product-grid')?.contains(document.activeElement)) redrawMenu();
+      if (S.mode === 'express' && !$('product-grid')?.contains(document.activeElement)) whenReleased(redrawMenu);
       // loadProducts dropped the quote (prices may have changed): ask the server again, else the
       // basket waits on "Arvutan serveris…" with Pay disabled until the cashier changes it.
       if (S.mode === 'express' || S.mode === 'tables') cartChanged();
@@ -2793,7 +2800,7 @@ async function billPaid(orderId, data, note = '') {
   if (payment.status === 'declined') { b.state = 'error'; b.error = 'kaart keeldus – küsi teist makseviisi'; }
   if ($('modal').hidden) openModal(renderBill); else renderBill($('modal-content'));
   announce(b.note || 'Kaart keeldus');
-  refreshTables().then(() => renderBasket());   // bill status + table card (also without the live stream)
+  refreshTables().then(drawBasket);   // bill status + table card (also without the live stream)
 }
 
 async function reconcileCard(paymentId, btn) {
@@ -2863,14 +2870,14 @@ function clearPaidCart(key) {
     const id = key.slice('order:'.length);
     if (S.order?.id === id) { S.order = null; S.tableId = null; S.orderGen++; saveView(); }
     S.tables.forEach((tb) => { if (tb.open_order?.id === id) tb.open_order = null; });
-    loadTables().then(() => { if (S.mode === 'tables') renderTableGrid(); });
+    loadTables().then(drawTables);
   } else if (key.startsWith('walkin:')) {
     S.walkin[key.split(':')[1]] = {};
     S.walkinNote[key.split(':')[1]] = {};
   } // legacy 'table:' keys (device-local demo bills of PR #12): nothing left to clean
   S.quote = null; S.quoteSig = '';
-  if (S.mode === 'tables') renderTableGrid();
-  renderBasket();
+  if (S.mode === 'tables') drawTables();
+  saveBasket(); drawBasket();
   return true;
 }
 
@@ -2951,7 +2958,7 @@ function sendToKitchen(course = null) {
       S.kitchenPending = { orderId: o.id, version: o.version, course, key: newKey() };
     }
     const kp = S.kitchenPending;
-    S.orderBusy = true; renderBasket();
+    S.orderBusy = true; drawBasket();
     try {
       const { data } = await api(`/api/v1/orders/${o.id}/kitchen`, { method: 'POST', body: { version: kp.version, ...(kp.course ? { course: kp.course } : {}) }, headers: { 'Idempotency-Key': kp.key } });
       S.kitchenPending = null;
