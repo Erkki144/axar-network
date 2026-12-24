@@ -1,0 +1,75 @@
+# AXAR ONE: mis on restorani päris päevast puudu
+
+Seis 24.12.2026. Alus: viie lugemisagendi audit koodil `e2bee28` (saal ja köök; kassa, maksed ja
+võrguta töö; tooted, ladu ja ostud; kontor ja raamatupidamine; käitus ja turvalisus).
+
+**Kuidas seda lugeda.** Audit luges koodi, ta ei proovinud päris restoranis. Iga rida ütleb, kui
+kindel leid on:
+
+- **korratud** – viga tehti vanal koodil testiga järele
+- **koodist** – kood on teisest sessioonist üle loetud ja kinnitab leidu, testi veel pole
+- **agendi leid** – ainult auditi väide; enne tööd kontrolli üle
+
+Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähendab ühendatud koodi koos testidega.
+
+## 1. Ilma nendeta päris päeva teha ei saa
+
+| # | Puudu | Kindlus | Mida vaja | Kes otsustab |
+|---|---|---|---|---|
+| 1 | Päris kaardimakse; terminal on simuleeritud. Eraldi seisva pangaterminali makset ei saa ausalt kirja panna | agendi leid | eraldi makseviis „kaart, eraldi terminal“ (väike töö); siis päris liides | omanik: terminali leping |
+| 2 | Tšeki ja köögipileti trükk puudub | agendi leid | trükijärjekord ja printeri sild | omanik: printeri mudel |
+| 3 | Tšekil on „SIMULEERITUD / DEMO“, puuduvad registrikood, KMKR ja aadress | koodist | ettevõtte andmed ja päris tšeki vorm | raamatupidaja: sisu |
+| 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | agendi leid | eraldi read oma märkuse, käigu ja soodustusega | – |
+| 5 | Hinnaga lisandid ja kohustuslikud valikud puuduvad | agendi leid | lisandite rühmad hinna ja laomõjuga (vajab rida 4) | omanik: reeglid |
+| 6 | Paigaldus ja uuendamine puuduvad; varundus katkeb, kui andmebaas samal ajal muutub | koodist (varundus) | vaata mustandit #203, seejärel uuendus ja tagasipööramine | omanik: kus server asub |
+| 7 | Üksi töötav omanik ei saa hinda kinnitada ega kaardimüüki tagastada, sest vaja on teist inimest | agendi leid | ühe inimese režiim, mis jätab jälje | omanik: kas lubada |
+
+## 2. Vead, mis tuleb parandada
+
+| Viga | Kindlus | Olek |
+|---|---|---|
+| Baari vaade märkis valmis ka köögi toidu (F55) | korratud | mustand #277 |
+| Vastuseta müük märkusega või tagastus kauba käitlusega oli taastamisel „loetamatu“ (F56) | korratud | mustand #277 |
+| Kaarditšekil oli „Sularaha 0,00“ (F57) | korratud | mustand #277 |
+| Saatelehte ei saanud kontoris sisestada (F54) | korratud | mustand #276 |
+| Avatud arve hind arvutatakse uuesti praeguse hinnaga; hinna langus pärast osamakset võib jätta negatiivse jäägi | koodist | järgmine |
+| Asukoha juht ei pääse päeva sulgemise, töötajate ja seadmete vaatesse | koodist | järgmine |
+| Saalis jääb laud pärast toidu viimist olekusse „valmis“, kuni arve makstakse | koodist | järgmine |
+| Arvete ühendamine ja jagamine kaotab köögi oleku; tõstetud arve pilet kannab vana laua nime | agendi leid | |
+| Tühja lauda puudutades tekib arve, mida ei saa tühistada | agendi leid | |
+| Pärast südaööd (kui päeva lõpp on seatud hilisemaks) salvestatud esimene retsept võib peatada kogu lao mahakandmise | agendi leid | |
+| Retsepti hinnaeelvaade võib võtta vale lao hinna | agendi leid | |
+| Kassa andmebaasi uuendus jätab uued veerud lisamata | agendi leid (proovis mälus) | |
+| Üle südaöö kestnud vahetus võib olla kahes Z-aruandes | agendi leid | |
+| Võlgade kokkuvõte loeb ainult 200 viimast arvet | agendi leid | |
+| Perioodi CSV paneb tagastuse algse müügi perioodi | agendi leid | |
+| Tootekaardi triipkood ei tööta kassas | agendi leid | |
+
+## 3. Et igapäevane töö oleks mugav
+
+1. Toodete, retseptide ja hindade sisselugemine failist; hindade kinnitamine mitmekaupa.
+2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
+3. Retsepti kaoprotsent ja allergeenid (allergeenide sisu kinnitab omanik).
+4. E-arve faili lugemine: originaal jääb alles, inimene kinnitab read.
+5. Koondarve mitmele saatelehele, kreeditarve, taara ja teenuse read.
+6. Tellimus tarnijale ja miinimumkogused.
+7. Arve dokument firmakliendile (PDF, saatmine).
+8. Raamatupidamise väljund valitud programmi.
+9. Kaubakaardi ja tarnija andmete parandamine; vanade ostuarvete otsing.
+
+## 4. Suuremad otsused hiljemaks
+
+Laudade ja köögi töö ilma keskserverita (kohapealne arvuti), partiid ja kõlblikkusajad, kaalukaup,
+broneeringud, QR- ja veebitellimus, püsikliendid ja kinkekaardid, tööaeg, teised keeled.
+
+## 5. Mida vajame omanikult
+
+- printeri mudel, terminali pakkuja ja proovikoht
+- raamatupidamisprogramm ning raamatupidaja kinnitus tšeki ja kreeditarve sisule
+- kas üksi töötav omanik tohib oma hinna ja tagastuse ise kinnitada
+- kas mõni tarnija saadab e-arveid (päris arveid GitHubi ega vestlusesse mitte panna)
+
+## 6. Mida audit ei kontrollinud
+
+Päris seadmed, kiirus koormuse all, Eesti õiguse nõuded, teiste kassade praegused funktsioonid. Väidet
+„parem kui maailma parimad kassad“ saab tõendada ainult päris restoranis, mõõdetud proovipäevaga.
