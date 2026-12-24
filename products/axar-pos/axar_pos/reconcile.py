@@ -50,6 +50,7 @@ from .models import (
     LateCostShare,
     MockTerminalRefund,
     Order,
+    OrderLine,
     OutboxEvent,
     Payment,
     Product,
@@ -650,7 +651,8 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
             if key not in cache:
                 p = products.get(ln.product_id)
                 cache[key] = catalog.resolve(s, tenant_id, p, loc, sale.created_at)[0] if p else None
-            if cache[key] != ln.unit_price_cents and ln.unit_price_cents != _older_unit(s, sale, ln):
+            if (cache[key] != ln.unit_price_cents and not _held_unit(s, sale, ln, p)
+                    and ln.unit_price_cents != _older_unit(s, sale, ln)):
                 f.fail(sale_id=sale.id, line_no=ln.line_no, product_id=ln.product_id, location_id=loc,
                        charged_cents=ln.unit_price_cents, valid_price_cents=cache[key],
                        at=sale.created_at.isoformat())
@@ -663,6 +665,18 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
             f.fail(price_version_id=v.id, product_id=v.product_id, reason="four eyes broken",
                    proposed_by=v.created_by, approved_by=v.decided_by)
     return f
+
+
+def _held_unit(s: Session, sale: Sale, ln, product) -> bool:
+    """F61: the price the goods were put on the bill at, proved from the approved prices of that moment."""
+    from . import catalog, offline
+
+    row = s.execute(select(OrderLine.held_price_cents, OrderLine.priced_at).join(Order, Order.id == OrderLine.order_id).where(
+        Order.tenant_id == sale.tenant_id, Order.sale_id == sale.id, OrderLine.product_id == ln.product_id)).first()
+    if product is None or row is None or row.priced_at is None or row.held_price_cents != ln.unit_price_cents:
+        return False
+    return catalog.was_price(s, sale.tenant_id, product, sale.register.location_id, ln.unit_price_cents, row.priced_at,
+                             offline.offline_limit_hours(s, sale.tenant_id))
 
 
 def _older_unit(s: Session, sale: Sale, ln) -> int | None:

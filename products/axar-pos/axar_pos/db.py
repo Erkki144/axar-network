@@ -163,6 +163,11 @@ def migrate(engine: Engine) -> None:
             for col, size in (("cancelled_doc_no", 64), ("cancelled_matches_id", 36), ("replaced_by_id", 36)):
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE supplier_documents ADD COLUMN {col} VARCHAR({size})")
+            # 0050: lines of a bill that is open during the upgrade keep NULL: the price of the moment.
+            have = {c["name"] for c in inspect(conn).get_columns("order_lines")}
+            for col, kind in (("held_price_cents", "BIGINT"), ("priced_at", "DATETIME")):
+                if col not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE order_lines ADD COLUMN {col} {kind}")
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)

@@ -205,8 +205,12 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
     summa"), the fourth a kitchen note ("ilma sibulata"). A product marked sold
     out at this place may not be ADDED or increased; a line already on the bill
     stays payable. The note of a line the kitchen already has is locked: the
-    kitchen would never see the change."""
-    from . import availability
+    kitchen would never see the change.
+
+    F61: a product keeps the price it had when it was put on the bill, also when more of it is
+    added; taken off and put on again it gets the price of that moment. A counter basket is written
+    anew before it is paid, so it always takes the price of now."""
+    from . import availability, catalog
 
     order = get_order(s, tenant_id, order_id)
     wanted: dict[int, int] = {}
@@ -221,15 +225,19 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
         prices[pid] = item[2] if len(item) > 2 else None
         notes[pid] = (item[3].strip() or None) if len(item) > 3 and item[3] else None
         courses[pid] = item[4] if len(item) > 4 else None
+    goods: dict[int, Product] = {}
     for pid in wanted:
-        p = s.scalar(select(Product).where(Product.id == pid, Product.tenant_id == tenant_id,
-                                           Product.active.is_(True)))
+        goods[pid] = p = s.scalar(select(Product).where(Product.id == pid, Product.tenant_id == tenant_id,
+                                                        Product.active.is_(True)))
         if p is None:
             raise NotFound(f"product {pid} not found")
         availability.check_open_price(s, tenant_id, p, prices[pid])
     current = {ln.product_id: ln for ln in order.lines}
     more = [pid for pid, q in wanted.items() if q > (current[pid].quantity if pid in current else 0)]
     availability.require_available(s, tenant_id, order.location_id, more, now)
+    fresh = {pid for pid in wanted if pid not in current or order.table.kind == "express"}
+    held = {pid: None if prices[pid] is not None else catalog.resolve(s, tenant_id, goods[pid], order.location_id, now)[0]
+            for pid in fresh}
     _bump(s, tenant_id, order_id, expected_version, now)
     for pid, ln in current.items():
         if wanted.get(pid, 0) < ln.sent_quantity:
@@ -249,10 +257,13 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
             ln.unit_price_cents = prices[pid]
             ln.note = notes[pid]
             ln.course = courses[pid]
+            if pid in fresh:
+                ln.held_price_cents, ln.priced_at = held[pid], now
     for pid, qty in wanted.items():
         if pid not in current:
             s.add(OrderLine(order_id=order_id, tenant_id=tenant_id, product_id=pid, quantity=qty, sent_quantity=0,
-                            unit_price_cents=prices[pid], note=notes[pid], course=courses[pid]))
+                            unit_price_cents=prices[pid], note=notes[pid], course=courses[pid],
+                            held_price_cents=held[pid], priced_at=now))
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     s.commit()
     return get_order(s, tenant_id, order_id)
@@ -977,6 +988,8 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
                                       other.course)
                                   or ln.unit_price_cents is not None):
             raise LinesConflict("the same item differs on the two bills (note, discount, amount or course): align them first")
+        if other is not None and ln.held_price_cents != other.held_price_cents:   # F61: one line has one price
+            raise LinesConflict("merging would change the amount owed (an item has different prices): pay the bills separately")
     # Money invariant (AION #126): the merged bill owes exactly what the two bills owed.
     # A discount is rounded per line, so 2 × (1,99 at 50 %) = 1,98 apart but 1,99 as one
     # line: such a merge would change the customer's debt and is refused, not re-priced.
@@ -1063,6 +1076,8 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
                               != (b.note, b.discount_pct, b.discount_reason, b.unit_price_cents, b.course)
                               or a.unit_price_cents is not None):
             raise LinesConflict("the same item differs on the two bills (note, discount, amount or course): align them first")
+        if b is not None and a.held_price_cents != b.held_price_cents:
+            raise LinesConflict("splitting would change the amount owed (an item has different prices): pay the bills separately")
 
     # Money invariant (AION #126): a discount is rounded per line, so splitting a discounted
     # line could change what the table owes in total. Such a split is refused, not re-priced.
@@ -1106,7 +1121,8 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
                             sent_quantity=moved_sent, unit_price_cents=ln.unit_price_cents, note=ln.note, course=ln.course,
                             discount_pct=ln.discount_pct, discount_reason=ln.discount_reason,
                             discount_text=ln.discount_text, discount_by=ln.discount_by,
-                            discount_approved_by=ln.discount_approved_by))
+                            discount_approved_by=ln.discount_approved_by,
+                            held_price_cents=ln.held_price_cents, priced_at=ln.priced_at))
         if ln.quantity <= 0:
             s.delete(ln)
         s.add(OrderLineMove(tenant_id=tenant_id, from_order_id=order_id, to_order_id=dst.id, product_id=pid,

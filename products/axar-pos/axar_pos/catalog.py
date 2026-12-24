@@ -26,7 +26,7 @@ Every change emits an event in the same transaction:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, null, or_, select
 from sqlalchemy.orm import Session
@@ -120,6 +120,19 @@ def price_for(s: Session, tenant_id: str, product: Product, location_id: int | N
     if price is None:
         raise NotSoldHere(f"product {product.sku} is not sold here (no approved price)")
     return price
+
+
+def was_price(s: Session, tenant_id: str, product: Product, location_id: int | None, cents: int, at: datetime,
+              hours: int) -> bool:
+    """Was ``cents`` an approved price of this product here at ``at`` (F61, a bill line's held price)?
+    Also yes for the price before a change approved in the last ``hours``: a till may not have heard of it."""
+    if resolve(s, tenant_id, product, location_id, at, before=at + timedelta(microseconds=1))[0] == cents:
+        return True
+    changes = s.scalars(select(PriceVersion.decided_at).where(
+        PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == product.id, PriceVersion.status == "approved",
+        PriceVersion.valid_from != LEGACY_FROM, PriceVersion.decided_at <= at,
+        PriceVersion.decided_at >= at - timedelta(hours=hours)).order_by(PriceVersion.decided_at.desc()).limit(50))
+    return any(resolve(s, tenant_id, product, location_id, at, before=c)[0] == cents for c in changes)
 
 
 def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: datetime) -> list[dict]:

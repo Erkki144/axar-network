@@ -41,6 +41,7 @@ manager may record its money and leave stock as it is (``accept_money_only``).
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -184,6 +185,36 @@ def _made_at(s: Session, tenant_id: str, location_id: int, w: dict, settings, no
     return at
 
 
+def _held_prices(s: Session, tenant_id: str, location_id: int, payload: dict, made_at: datetime) -> dict:
+    """{line_no: (cents, when)} of a till bill whose goods were put on it before a price change (F61).
+    The till only claims it: each price must be one the centre itself had approved at that moment."""
+    rows = payload.get("held")
+    if rows is None:
+        return {}
+    lines, out = payload.get("lines"), {}
+    if payload.get("kind") != "bill" or not isinstance(rows, list) or not isinstance(lines, list):
+        raise _Quarantine("invalid payload: held prices")
+    hours = offline.offline_limit_hours(s, tenant_id)
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 3 or not isinstance(row[2], str):
+            raise _Quarantine("invalid payload: held prices")
+        no = _integer(row[0], "held line", minimum=1, maximum=len(lines))
+        cents = _integer(row[1], "held price", minimum=0, maximum=10_000_000)
+        try:
+            at = datetime.fromisoformat(row[2])
+        except ValueError:
+            at = None
+        if at is None or at.tzinfo is None or no in out or not isinstance(lines[no - 1], list) or len(lines[no - 1]) != 2:
+            raise _Quarantine("invalid payload: held prices")
+        at = min(at.astimezone(timezone.utc), made_at)      # a till clock slightly ahead, as in _made_at
+        p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == lines[no - 1][0]))
+        if (p is None or at < made_at - timedelta(hours=hours)
+                or not catalog.was_price(s, tenant_id, p, location_id, cents, at, hours)):
+            raise _Quarantine(f"price_mismatch: line {no} was charged {cents}, not an approved price when it was put on the bill")
+        out[no] = (cents, at)
+    return out
+
+
 def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
                prices_before: datetime | None = None) -> tuple[Register, list, datetime, datetime | None]:
     reg = _entry_register(s, tenant_id, device_id, payload, settings)
@@ -204,6 +235,9 @@ def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dic
         lines.append(services.LineRequest(pid, qty, typed))
     if not lines:
         raise _Quarantine("sale without lines")
+    held = _held_prices(s, tenant_id, reg.location_id, payload, made_at)
+    lines = [dataclasses.replace(ln, held_price_cents=held[i][0], priced_at=held[i][1]) if i in held else ln
+             for i, ln in enumerate(lines, start=1)]
     priced = services._price_lines(s, tenant_id, lines, services.business_date_for(made_at, settings), None,
                                    location_id=reg.location_id, at=made_at, prices_before=prices_before)
     central_total = sum(x.gross_cents for x in priced)
@@ -806,11 +840,15 @@ def older_price(s: Session, row: DeviceInbox) -> dict | None:
     if place is None or any(x[0] not in goods for x in lines):
         return None
     at = min(row.entry_at, row.received_at)
-    fixed = {x[0] for x in lines if len(x) == 2}
+    try:
+        held = _held_prices(s, row.tenant_id, place.id, payload, at)
+    except _Quarantine:
+        return None
+    fixed = {x[0] for i, x in enumerate(lines, start=1) if len(x) == 2 and i not in held}
 
     def units(before: datetime | None) -> list[int | None]:
         now_at = {sku: catalog.resolve(s, row.tenant_id, goods[sku], place.id, at, before=before)[0] for sku in fixed}
-        return [x[2] if len(x) == 3 else now_at[x[0]] for x in lines]
+        return [held[i][0] if i in held else x[2] if len(x) == 3 else now_at[x[0]] for i, x in enumerate(lines, start=1)]
 
     def total(prices) -> int | None:
         return None if None in prices else sum(u * x[1] for u, x in zip(prices, lines))
