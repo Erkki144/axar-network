@@ -260,3 +260,55 @@ def test_invoice_shows_100th_recipe_component_and_direct_line_separately(office)
     expect(row.locator(".invoice-stock")).to_contain_text("Müügirida 1 · koostisosa 100 ·")
     expect(row.locator(".invoice-stock")).to_contain_text("Müügirida 2 · otseladukaup ·")
     expect(row.locator(".invoice-stock-proof")).to_contain_text("Kontrollitud laokanded")
+
+
+def _pending_proof(office, answers):
+    """Open the stock panel of a sale whose trace first answers "pending" ``answers`` times (F60)."""
+    p, srv = office, office.srv
+    post(srv, "/api/v1/drawer/open", {"register_id": registers(srv)["KASSA1"], "opening_float_cents": 5000}, key=False)
+    sold = sale(srv, "KOHV", 1)
+    url = f"{srv.base}/api/v1/admin/trace/sales/{sold['id']}"
+    for _ in range(100):
+        done = httpx.get(url, headers=MANAGER, timeout=5).json()
+        if done["stock_cost_evidence"][0]["status"] == "verified_movements":
+            break
+        p.wait_for_timeout(100)
+    assert done["stock_cost_evidence"][0]["status"] == "verified_movements"
+    asked = []
+
+    def answer(route):
+        asked.append(1)
+        kind = answers[len(asked) - 1] if len(asked) <= len(answers) else "done"
+        if kind == "down":
+            route.abort()
+        elif kind == "done":
+            route.fulfill(json=done)
+        else:
+            ev = {**done["stock_cost_evidence"][0], "status": kind, "cogs_cents": None}
+            route.fulfill(json={**done, "stock_cost_evidence": [ev]})
+    p.route(url, answer)
+    open_tab(p)
+    p.click(f"#invoice-open-{sold['receipt_no']}")
+    row = p.locator(f'[data-detail="{sold["id"]}"]')
+    row.get_by_role("button", name="Näita laokandeid").click()
+    return p, row, asked
+
+
+def test_an_open_stock_panel_leaves_pending_by_itself(office):
+    p, row, asked = _pending_proof(office, ["pending", "down", "pending"])
+    proof = row.locator(".invoice-stock-proof")
+    expect(proof).to_contain_text("Laotöötlus ootel")
+    expect(proof).to_contain_text("Müük · Kontrollitud laokanded")     # nobody pressed anything
+    row.get_by_role("button", name="Peida laokanded").click()
+    expect(proof).to_be_hidden()
+    p.wait_for_timeout(1500)
+    assert len(asked) == 4, "a finished or hidden panel must not keep asking"
+
+
+def test_a_real_alarm_is_shown_and_not_asked_again(office):
+    p, row, asked = _pending_proof(office, ["held"])
+    expect(row.locator(".invoice-stock-proof")).to_contain_text("Kaubakulu vajab kontrolli")
+    p.wait_for_timeout(1500)
+    assert len(asked) == 1
+    row.get_by_role("button", name="Värskenda laokandeid").click()
+    expect(row.locator(".invoice-stock-proof")).to_contain_text("Kontrollitud laokanded")
