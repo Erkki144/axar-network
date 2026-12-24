@@ -32,6 +32,8 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Vastuseta müük märkusega või tagastus kauba käitlusega oli taastamisel „loetamatu“ (F56) | korratud | mustand #277 |
 | Kaarditšekil oli „Sularaha 0,00“ (F57) | korratud | mustand #277 |
 | Saatelehte ei saanud kontoris sisestada (F54) | koodist | mustand #276 |
+| Mustandi parandamine võis kaotada numbri või jätta arve kustutatud saatelehe külge (F58) | korratud | mustand `claude/draft-document-fixes` |
+| Omahinna eelvaade võis näidata varasema sisestuse hilinenud vastust (F59) | korratud | mustand `claude/draft-document-fixes` |
 | Avatud arve hind arvutatakse uuesti praeguse hinnaga; hinna langus pärast osamakset jätab miinusjäägi ja arvet ei saa lõpuni maksta | korratud | järgmine |
 | Asukoha juht ei pääse päeva sulgemise, töötajate ja seadmete vaatesse | koodist | ootab omaniku luba (õiguste muudatus) |
 | Saalis jääb laud pärast toidu viimist olekusse „valmis“, kuni arve makstakse | koodist | |

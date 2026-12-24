@@ -300,7 +300,8 @@
         "F22",
         "F26",
         "F53",
-        "F54"
+        "F54",
+        "F58"
       ],
       "backend": [
         {
@@ -322,6 +323,10 @@
         {
           "node": "tests/test_correct_draft_document.py::test_posting_and_correcting_at_once_never_books_both",
           "minimum_cases": 4
+        },
+        {
+          "node": "tests/test_draft_document_links.py::test_a_note_with_an_invoice_is_neither_cancelled_nor_corrected",
+          "minimum_cases": 1
         }
       ],
       "browser": [

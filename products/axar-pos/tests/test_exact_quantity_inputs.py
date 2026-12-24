@@ -15,3 +15,10 @@ def test_no_office_input_is_filled_with_a_shortened_quantity():
             for m in FILLED.finditer(f.read_text(encoding="utf-8"))]
     assert used.count(("inventory.mjs", "inputQty")) == 4      # ingredient, batch yield, stock count, draft invoice
     assert not [x for x in used if x[1] == "formatQty"]
+
+
+def test_a_cost_preview_goes_only_through_the_guard_against_late_answers():
+    """F59: ``costPreview`` drops an answer to an earlier input; a second, unguarded call would not.
+    The behaviour itself is proved in tests_e2e/test_kitchen_units_ui.py."""
+    source = (OFFICE / "inventory.mjs").read_text(encoding="utf-8")
+    assert source.count("/recipes/preview") == 1 and source.count("costPreview(") == 3   # defined, recipe, batch

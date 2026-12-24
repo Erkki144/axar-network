@@ -82,6 +82,54 @@ def test_recipe_in_grams_and_millilitres_takes_the_right_stock(page):  # noqa: F
     assert stock(p.srv) == {"Kohvioad": 9_964_000, "Piim": 9_600_000, "Tops": 98_000_000}
 
 
+# Hold every cost answer until the test lets it go, in the order it chooses.
+HOLD = """() => {
+  window.held = []; const real = window.fetch;
+  window.fetch = async (url, opts) => {
+    const res = await real(url, opts);
+    if (String(url).includes('/recipes/preview')) await new Promise((go) => window.held.push(go));
+    return res;
+  };
+}"""
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_a_slow_cost_answer_never_replaces_a_newer_one(page, batch):  # noqa: F811
+    """AION review 24.12 (F59): 18 g, then the unit becomes kg. The answer for 18 g arrives last."""
+    p = page
+    open_inventory(p)
+    buy(p, "G-4", [("Kohvioad", "kg", "10", "150,00")])
+    if batch:
+        p.locator('[data-tab="production"]').click()
+        p.select_option("#prod-item", "new")
+        p.fill("#prod-new-name", "Kohvisegu")
+        p.click("#prod-new-save")
+        rows, cost, old, new = "#prod-lines", "#prod-cost", "0,27", "270,00"
+        p.fill("#prod-yield", "1")
+    else:
+        p.locator('[data-tab="recipes"]').click()
+        p.locator("button.inv-offer[data-offer='Cappuccino']").click()
+        rows, cost, old, new = "#recipe-lines", "#recipe-cost", "0,27", "270,00"
+    row = p.locator(f"{rows} .recipe-line").first
+    row.locator(".inv-item").select_option(label="Kohvioad (kg)")
+    unit = row.locator(".recipe-unit")
+    unit.select_option("small")
+    row.locator("input").fill("18")
+    expect(p.locator(cost)).to_contain_text(f"{old} €")
+    p.evaluate(HOLD)
+    row.locator("input").fill("018")                      # the same 18 g, asked again
+    p.wait_for_function("window.held.length === 1")
+    unit.select_option("base")
+    expect(p.locator(cost)).to_have_text("Arvutan omahinda…")   # the old sum is not left standing
+    p.wait_for_function("window.held.length === 2")
+    p.evaluate("window.held[1]()")
+    expect(p.locator(cost)).to_contain_text(f"{new} €")
+    p.evaluate("window.held[0]()")
+    p.wait_for_timeout(300)
+    expect(p.locator(cost)).to_contain_text(f"{new} €")
+    expect(p.locator(cost)).not_to_contain_text(f" {old} €")
+
+
 def test_write_off_and_pack_size_in_grams(page):  # noqa: F811
     p = page
     open_inventory(p)
@@ -112,7 +160,9 @@ def test_write_off_and_pack_size_in_grams(page):  # noqa: F811
     f = p.locator("#inv-packs")
     f.locator("form input").nth(0).fill("Näidis")
     f.locator("form input").nth(1).fill("7,5")
+    expect(p.locator(".inv-pack-form .unit-echo")).to_have_text("= 7500 g")      # the slip is visible
     p.select_option("#pack-unit", "small")
+    expect(p.locator(".inv-pack-form .unit-echo")).to_have_text("= 0,0075 kg")
     p.click("#pack-add")
     expect(p.locator("#inv-packs li[data-pack='Näidis']")).to_contain_text("Näidis = 7,5 g")
     # 250 g spoiled
@@ -120,7 +170,9 @@ def test_write_off_and_pack_size_in_grams(page):  # noqa: F811
     p.select_option("#wo-item", label="Juust (kg)")
     expect(p.locator("#wo-unit")).to_have_value("base")
     p.fill("#wo-qty", "250")
+    expect(p.locator(".writeoff-form .unit-echo")).to_have_text("= 250000 g")
     p.select_option("#wo-unit", "small")
+    expect(p.locator(".writeoff-form .unit-echo")).to_have_text("= 0,25 kg")
     p.click("#wo-save")
     expect(p.locator("#inv-body")).to_contain_text("Maha kantud: Juust 0,25 kg (2,50 €)")
     assert stock(p.srv) == {"Juust": 3_250_000}
