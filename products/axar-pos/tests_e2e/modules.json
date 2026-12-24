@@ -192,6 +192,7 @@
   "test_stock_transfer_ui.py": [
    "ladu"
   ],
+  "test_release_table_ui.py": ["kassa"],
   "test_table_transfer_ui.py": [
    "kassa",
    "kook"
