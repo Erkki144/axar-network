@@ -2798,6 +2798,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             who = need("sale")(identity(request, s, authorization, x_device_token,
                                         *(request.headers.get(h) for h in ("x-tenant-id", "x-cashier-id", "x-role"))))
             return who.tenant_id, None if who.demo else who.device_id
+        if auth.is_revoked(s, x_device_token):
+            raise auth.TillRevoked("a manager revoked this till")       # it stops selling (``offline.record_revoked``)
         d = the_device(s, x_device_token)
         bind_tenant(s, d.tenant_id)
         if d.register_id is None:
