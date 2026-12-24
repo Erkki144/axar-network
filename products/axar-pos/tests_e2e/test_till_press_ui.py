@@ -133,7 +133,8 @@ def test_a_press_never_lands_on_another_tables_ticket(kitchen, server, hand):
 @HANDS
 def test_the_answer_to_one_ticket_does_not_eat_the_press_on_the_next(kitchen, server, hand):
     cook, h = kitchen, hand(kitchen)
-    hold(cook, r"/kitchen/tickets/[^/]+/ready$")
+    # Both the answer and the list that the live event asks for: else #2 may move before it is pressed.
+    hold(cook, r"/kitchen/tickets(/[^/]+/ready|\?.*)?$")
     h.down(card(cook, 1).locator(".ticket-ready"))
     h.up()
     cook.wait_for_function("window.held > 0")

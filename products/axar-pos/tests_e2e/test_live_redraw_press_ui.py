@@ -151,7 +151,7 @@ def test_losing_the_window_during_a_press_does_not_stop_live_updates(stock):
     p.wait_for_timeout(500)
     expect(moves).to_have_count(before)                           # still pressed: nothing is redrawn
     p.evaluate("window.dispatchEvent(new Event('blur'))")
-    expect(moves).to_have_count(before + 1, timeout=10_000)
+    expect(moves).to_have_count(before + 1, timeout=3_000)        # at once, not when the longest press runs out
 
 
 def test_a_finger_opens_what_it_pressed(stock):
