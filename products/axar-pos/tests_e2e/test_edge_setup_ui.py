@@ -16,9 +16,10 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from axar_pos import auth, catalog, inventory, services
-from axar_pos.models import DeviceInbox, DrawerSession, Product, Refund, RefundLine, Register, Sale, Staff, StockMovement, Warehouse
+from axar_pos.models import DeviceInbox, DrawerSession, Payment, Product, Refund, RefundLine, Register, Sale, Staff, StockMovement, Warehouse
 from conftest import ROOT, Server
-from test_cashier_ui import add, drawer_action, open_drawer, pay
+from test_bill_payments_ui import tender
+from test_cashier_ui import add, drawer_action, open_drawer, pay, wait_quote
 from test_edge_login_ui import lock, rows, until
 from test_refund_limit_ui import owner_token
 from test_server_auth import OWNER_PW, auth_server, login  # noqa: F401 - fixture
@@ -295,3 +296,41 @@ def test_a_return_the_centre_cannot_put_back_is_accepted_as_money_in_office(new_
     [there] = rows(new_till.srv, DrawerSession)
     assert (d.cash_sales_cents, d.cash_refunds_cents) == (there.cash_sales_cents, there.cash_refunds_cents) == (500, 250)
     assert errors == [], errors
+
+
+def test_card_and_split_sales_made_while_the_centre_is_down_reach_it(new_till, auth_server):
+    """2 coffees by card, then 2 more half by card and half in cash: nobody has to record anything by hand."""
+    p = new_till
+    enter(p, auth_server.enroll_code())
+    login(p, "Kati", "4829")
+    expect(p.locator("#cashier-name")).to_have_text("Kati")
+    open_drawer(p)                                                          # 50,00
+    auth_server.stop()
+    add(p, "Kohv", 2)
+    wait_quote(p)
+    p.click("#card-button")
+    p.click("#bill-confirm")
+    expect(p.locator("#receipt")).to_contain_text("5,00")
+    p.click("#next-customer")
+    add(p, "Kohv", 2)
+    wait_quote(p)
+    p.click("#split-button")
+    tender(p, "card", "2,50")
+    expect(p.locator("#bill-payments")).to_contain_text("Kaart 2,50 €")
+    tender(p, "cash", "2,50", tendered="5,00")
+    expect(p.locator("#receipt")).to_contain_text("5,00")
+    p.click("#next-customer")
+    auth_server.start()
+    until(lambda: len(rows(auth_server, DeviceInbox)) == 3, 60)
+    assert [(x.status, x.reason) for x in rows(auth_server, DeviceInbox)] == [("accepted", None)] * 3
+    assert sorted((x.payment_method, x.total_cents, x.cash_due_cents) for x in rows(auth_server, Sale)) == \
+        [("card", 500, 0), ("mixed", 500, 250)]
+    assert sorted((x.method, x.amount_cents) for x in rows(auth_server, Payment)) == [("card", 250), ("card", 500), ("cash", 250)]
+    assert sorted(x.receipt_label for x in rows(auth_server, Sale)) == sorted(x.receipt_label for x in rows(p.srv, Sale))
+    drawer_action(p, "menu-close-drawer")
+    p.fill("#counted-input", "52,50")
+    p.click("#close-next")
+    p.click("#confirm-close")
+    until(lambda: [d.status for d in rows(auth_server, DrawerSession)] == ["closed"])
+    [d] = rows(auth_server, DrawerSession)
+    assert (d.expected_cents, d.counted_cents, d.variance_cents) == (5250, 5250, 0)
