@@ -529,6 +529,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     stock_wh = services.sales_warehouse_id(s, tenant_id, services.get_register(s, tenant_id, register_id).location_id)
     consumption = resolve_consumption_plan(s, tenant_id, warehouse_id=stock_wh, business_date=bdate,
                                            register_id=register_id, lines=[(ln.sku, ln.quantity) for ln in lines])
+    stock_modes = services.entry_stock_modes(s, tenant_id, settings, consumption, stock_wh, [ln.sku for ln in lines])
     receipt_no = services.next_number(s, tenant_id, "receipt", Sale, Sale.receipt_no)
     from . import journal
 
@@ -560,6 +561,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                             "cashier_id": actor, "order_id": order.id, "local_time": now.isoformat(),
                             "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                               else []) for ln, rq in zip(lines, _lines(order))],
+                            **stock_modes,
                             "tenders": [[p.method, p.amount_cents] for p in st.payments
                                         if p.status in ("captured", "pending")],
                             "expect": {"total_cents": total, "register_receipt_no": register_receipt_no,

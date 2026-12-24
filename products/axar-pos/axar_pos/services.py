@@ -136,6 +136,17 @@ def stock_source(s: Session, tenant_id: str, p: Product) -> Product:
     return p
 
 
+def entry_stock_modes(s: Session, tenant_id: str, settings: Settings, plan: list | None, warehouse_id: int | None,
+                      skus: list[str]) -> dict:
+    """#48: a till's own node knows the products but not the warehouses, so it cannot fix a consumption plan.
+    It writes into the sale's entry what each line was, so that a refund can say what became of the goods.
+    Read before the drawer and counter locks, like the plan itself."""
+    if not settings.edge_device_id or plan is not None or warehouse_id is not None:
+        return {}
+    have = {p.sku: p for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.sku.in_(skus)))}
+    return {"stock": [stock_source(s, tenant_id, have[sku]).stock_mode for sku in skus]}
+
+
 def set_stock_mode(s: Session, tenant_id: str, p: Product, mode: str, item_id: int | None, now: datetime) -> None:
     """The only way a saved offer changes what a sale of it consumes; keeps ``stock_since`` true
     (a variant that so far followed its stocked base has been consuming since the base did)."""
@@ -832,6 +843,7 @@ def create_cash_sale(
     consumption = resolve_consumption_plan(s, tenant_id, warehouse_id=stock_wh, business_date=bdate,
                                            register_id=register_id,
                                            lines=[(ln.sku, ln.quantity) for ln in sale_lines])
+    stock_modes = entry_stock_modes(s, tenant_id, settings, consumption, stock_wh, [ln.sku for ln in sale_lines])
 
     # The read above may be stale (another request may have closed the drawer
     # since). The conditional UPDATE is authoritative.
@@ -889,6 +901,7 @@ def create_cash_sale(
                                 "tendered_cents": tendered_cents, "local_time": now.isoformat(),
                                 "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                                   else []) for ln, rq in zip(sale_lines, lines)],
+                                **stock_modes,
                                 "expect": {"total_cents": total, "cash_due_cents": cash_due,
                                            "register_receipt_no": register_receipt_no,
                                            "receipt_label": receipt_label}})
@@ -1034,8 +1047,12 @@ def refund_stock_modes(s: Session, tenant_id: str, sale: Sale) -> dict[int, str 
 
     quantities = {ln.line_no: ln.quantity for ln in sale.lines}
     unknown = dict.fromkeys(quantities, None)
-    if sale.tenant_id != tenant_id or not sale.consumption_planned:
+    if sale.tenant_id != tenant_id:
         return unknown
+    if not sale.consumption_planned:
+        from .journal import till_stock_modes
+
+        return till_stock_modes(s, sale) or unknown      # a till's node without a warehouse
     rows = list(s.scalars(select(SaleConsumptionPlan).where(
         SaleConsumptionPlan.tenant_id == tenant_id, SaleConsumptionPlan.sale_id == sale.id)))
     try:

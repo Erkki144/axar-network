@@ -439,6 +439,28 @@ to recipe; one sealed unit restocked, one damaged unit marked waste; replay
 and review: 8 units/€16 remaining stock, €4 sold COGS, two refund records,
 original warehouse and cost. No live payments or actual devices.
 
+### Returned goods at a till that knows no warehouse (#48, #72)
+
+A till set up with a code gets the products (and whether each is a stocked item, a recipe or neither) but no
+warehouses, so it cannot freeze a consumption plan. Until now every refund of a stocked product there could only be
+"money only": the goods never came back to stock, and the till's own stock consumer stopped at its first stocked sale.
+
+- The sale's journal entry now also says what each line was when it was sold: `"stock": ["item", "recipe", "none"]`,
+  in line order (`services.entry_stock_modes`). Only a till without a warehouse writes it. The refund dialog and the
+  till's own check read it (`journal.till_stock_modes`), so a later change in OFFICE does not change an old sale.
+- It is a note for the till only. The centre still fixes its own plan when the sale arrives and checks the
+  disposition against that plan. Stock moves at the centre only; the till's consumer skips such sales and refunds.
+- If the sale took nothing from stock at the centre (OFFICE unlinked the product before the sale arrived), nothing can
+  come back: the refund is recorded as money only, and the log says so (`sync.refund_without_stock`).
+- A sale made before this update has no note and stays "money only".
+
+**Not covered.** When the centre's plan disagrees in another way (the product became a recipe before the sale arrived,
+or the place has no sales warehouse), "back to stock" waits in the review queue and retry does not solve it.
+A product linked to stock in OFFICE after the till's last catalogue refresh is still refunded as money only.
+
+Code: `services.py`, `journal.py`, `inventory.py`, `sync.py`; tests: `tests/test_till_refund_stock.py`,
+`tests_e2e/test_edge_setup_ui.py`. No migration. Centre and tills can be updated in either order.
+
 ### Integrated authentication control (I04, F32–F33)
 
 Online invalid PIN decisions count against the same durable device counter as

@@ -184,6 +184,24 @@ def entry_id_for(s: Session, tenant_id: str, settings, entity_id: str, entry_typ
         DeviceJournalEntry.stream_id == f"device:{settings.edge_device_id}"))
 
 
+def till_stock_modes(s: Session, sale: Sale) -> dict[int, str] | None:
+    """#48 on a till's own node: what each line of ``sale`` was (item, recipe or none), as frozen in the
+    sale's own entry. None = the sale was not made on this node, or its entry does not say."""
+    body = s.scalar(select(SyncOutbox.payload).join(DeviceJournalEntry, DeviceJournalEntry.id == SyncOutbox.entry_id)
+                    .where(SyncOutbox.tenant_id == sale.tenant_id, DeviceJournalEntry.tenant_id == sale.tenant_id,
+                           DeviceJournalEntry.entry_type == "sale", DeviceJournalEntry.entity_id == sale.id))
+    modes = json.loads(body).get("stock") if body is not None else None
+    return dict(enumerate(modes, start=1)) if modes is not None else None
+
+
+def stock_kept_by_centre(s: Session, sale: Sale) -> bool:
+    """A sale of a till whose node has no warehouse: its stock moves at the centre, when the entry arrives."""
+    return sale.stock_warehouse_id is None and not sale.consumption_planned and s.scalar(
+        select(SyncOutbox.entry_id).join(DeviceJournalEntry, DeviceJournalEntry.id == SyncOutbox.entry_id)
+        .where(SyncOutbox.tenant_id == sale.tenant_id, DeviceJournalEntry.tenant_id == sale.tenant_id,
+               DeviceJournalEntry.entry_type == "sale", DeviceJournalEntry.entity_id == sale.id)) is not None
+
+
 def stream_for(settings, register_id: int) -> str:
     """Central server: one stream per register. Edge node: one per device."""
     return f"device:{settings.edge_device_id}" if settings.edge_device_id else stream_for_register(register_id)

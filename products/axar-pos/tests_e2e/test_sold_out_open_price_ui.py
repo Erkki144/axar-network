@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 
+import pytest
 from playwright.sync_api import expect
 
 from test_cashier_ui import add, open_drawer, pay, sales
@@ -48,6 +49,50 @@ def test_mark_sold_out_and_back(phone, server):
     phone.click("#sold-out-mode")
     add(phone, "Kohv")
     expect(phone.locator("#basket-count")).to_have_text("1")
+
+
+@pytest.mark.parametrize("lands", ["while the mark is being saved", "after the mark was saved"])
+def test_a_mark_survives_a_product_list_that_was_already_on_its_way(phone, lands):
+    """A list read before the mark arrives after the tap. Before: the tile said OTSAS, but a tap added the product
+    (or the mark vanished from the tile)."""
+    open_drawer(phone)
+    lists, marks = [], []
+
+    def hold(store):                                                # the server has answered; the answer is on its way
+        return lambda route: route.continue_() if store else store.append((route, route.fetch()))
+
+    def land(store, path):
+        route, answer = store[0]
+        with phone.expect_response(path):
+            route.fulfill(response=answer)
+        phone.wait_for_timeout(100)
+
+    def wait_for(store):
+        for _ in range(100):
+            if store:
+                return
+            phone.wait_for_timeout(50)
+        raise AssertionError("the till did not ask")
+    phone.route("**/api/v1/products?*", hold(lists))
+    phone.route("**/sold-out", hold(marks))
+    phone.click('[data-mode="manager"]')
+    phone.click('[data-mode="express"]')                            # reads the marks of the other tills
+    wait_for(lists)
+    phone.click("#sold-out-mode")
+    tile(phone, "Kohv").click()
+    wait_for(marks)
+    if lands.startswith("while"):
+        land(lists, "**/api/v1/products?*")
+        land(marks, "**/sold-out")
+    else:
+        land(marks, "**/sold-out")
+        land(lists, "**/api/v1/products?*")
+    expect(tile(phone, "Kohv")).to_have_class("product sold-out")
+    phone.click("#sold-out-mode")                                   # Valmis
+    tile(phone, "Kohv").click()
+    expect(phone.locator("#sold-out-note")).to_contain_text("Kohv on otsas")
+    expect(phone.locator("#basket-count")).to_have_text("0")
+    expect(tile(phone, "Kohv")).to_have_class("product sold-out")
 
 
 def test_free_amount_keypad_sale(phone, server):

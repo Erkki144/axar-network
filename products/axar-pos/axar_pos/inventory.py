@@ -61,6 +61,7 @@ from .models import (
     SupplierReturn,
     Warehouse,
 )
+from .journal import stock_kept_by_centre
 from .services import Conflict, DomainError, NotFound, set_stock_mode, stock_source
 from .stock_refs import component_ref, plan_modes, StockReferenceError
 
@@ -1657,6 +1658,8 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
         wh = s.scalar(select(Warehouse).where(Warehouse.tenant_id == tenant_id,
                                               Warehouse.location_id == reg.location_id,
                                               Warehouse.is_default.is_(True))) if reg else None
+        if wh is None and sale is not None and stock_kept_by_centre(s, sale):
+            return 0
     if sale is not None and sale.consumption_planned:
         # #69 part 2 (V03): the sale fixed item, quantity, recipe version and warehouse in its own
         # transaction. Apply exactly that; a later recipe, stock-mode or variant change does not count.
@@ -1771,6 +1774,8 @@ def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datet
     sale = s.scalar(select(Sale).where(Sale.tenant_id == tenant_id, Sale.id == refund.original_sale_id))
     if sale is None:
         raise InvalidInventory("restock: original sale missing")
+    if stock_kept_by_centre(s, sale):
+        return 0
     modes = refund_stock_modes(s, tenant_id, sale)
     refs = {component_ref(sl.line_no) for _, sl in rows}
     plans = {p.ref_line: p for p in s.scalars(select(SaleConsumptionPlan).where(
