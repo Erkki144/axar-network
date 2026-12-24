@@ -152,7 +152,8 @@ def test_a_revoked_or_unbound_till_delivers_nothing_and_keeps_its_sales(edge, sh
         with edge.w.app.state.session_factory.begin() as s:
             s.execute(update(Device).where(Device.id == edge.device).values(register_id=None))
     res = runner(edge, edge_sync.over_http(f"http://127.0.0.1:{centre.port}", shop["dev"])).round()
-    assert (res.state, res.detail) == ("retry", f"HTTP {status}")
+    assert (res.state, res.detail) == (("blocked", "a manager revoked this till at the centre") if change == "revoked"
+                                       else ("retry", f"HTTP {status}"))
     assert statuses(edge) == ["pending", "pending"] and _documents(edge.w)[0] == []
 
 

@@ -180,9 +180,14 @@
         "F27",
         "F32",
         "F33",
-        "F34"
+        "F34",
+        "F51"
       ],
       "backend": [
+        {
+          "node": "tests/test_revoked_till_stops.py::test_a_signed_in_cashier_can_neither_sell_nor_refund_any_more",
+          "minimum_cases": 1
+        },
         {
           "node": "tests/test_tenancy_and_identity.py::test_cannot_read_or_list_another_tenants_sales",
           "minimum_cases": 1

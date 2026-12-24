@@ -376,6 +376,13 @@ def device_by_token(s: Session, raw: str | None) -> Device | None:
     return d if d is not None and d.revoked_at is None else None
 
 
+def is_revoked(s: Session, raw: str | None) -> bool:
+    """Whoever asks holds the token of a device that a manager revoked."""
+    if not raw or len(raw) > 200:
+        return False
+    return s.scalar(select(Device.revoked_at).where(Device.token_hash == token_hash(raw))) is not None
+
+
 def device_seen(s: Session, device: Device, now: datetime) -> tuple[str, str]:
     """(tenant, device) of a till's node that works without a person; keeps
     "last seen" in OFFICE true for it (same throttle as a session's)."""
@@ -487,6 +494,11 @@ class NodeNeedsRegister(Conflict):
 
 class NodeOtherRegister(Conflict):
     code = "node_other_register"
+
+
+class TillRevoked(Unauthorized):
+    """The centre's answer to a till's own node: not "I do not know you" but "a manager ended this till"."""
+    code = "device_revoked"
 
 
 class DeviceRevoked(Conflict):

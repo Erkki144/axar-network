@@ -16,7 +16,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from axar_pos import auth, catalog, inventory, services
-from axar_pos.models import Device, DeviceInbox, DrawerSession, Payment, Product, Refund, RefundLine, Register, Sale, Staff, StockMovement, Warehouse
+from axar_pos.models import Device, DeviceInbox, DrawerSession, EdgeSyncState, Payment, Product, Refund, RefundLine, Register, Sale, Staff, StockMovement, Warehouse
 from conftest import ROOT, Server
 from test_bill_payments_ui import tender
 from test_cashier_ui import add, drawer_action, open_drawer, pay, wait_quote
@@ -408,3 +408,33 @@ def test_a_sale_of_one_till_is_not_paid_back_at_another(new_till, auth_server):
     expect(q.locator("#refund-elsewhere")).to_have_count(0)
     assert errors == [], errors
     ctx.close()
+
+
+def test_a_till_revoked_in_office_stops_selling_with_the_cashier_signed_in(new_till, auth_server):
+    p = new_till
+    enter(p, auth_server.enroll_code())
+    login(p, "Kati", "4829")
+    open_drawer(p)
+    add(p, "Kohv")
+    pay(p, "5,00")
+    expect(p.locator("#change-due")).to_have_text("Tagasi 2,50 €")
+    until(lambda: len(rows(auth_server, Sale)) == 1)
+    r = httpx.post(f"{auth_server.base}/api/v1/admin/devices/{rows(auth_server, Sale)[0].device_id}/revoke",
+                   headers={"Authorization": f"Bearer {owner_token(auth_server)}"})
+    assert r.status_code == 200, r.text
+    p.click("#next-customer")
+    add(p, "Kohv")
+    pay(p, "5,00")                                                          # the till has not heard yet: this one goes through
+    expect(p.locator("#change-due")).to_have_text("Tagasi 2,50 €")
+    until(lambda: rows(p.srv, EdgeSyncState)[0].offline_limit_hours < 0)
+    p.reload()
+    banner = p.locator("#offline-banner")
+    expect(banner).to_contain_text("Juht on selle kassa kontoris tühistanud")
+    expect(banner).to_contain_text("saatmata 1 kirjet")
+    p.set_viewport_size({"width": 360, "height": 740})
+    assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    p.set_viewport_size({"width": 1024, "height": 768})
+    add(p, "Kohv")
+    pay(p, "5,00")
+    expect(p.locator("#modal-content")).to_contain_text("Siin ei saa enam müüa")
+    assert len(rows(p.srv, Sale)) == 2 and len(rows(auth_server, Sale)) == 1
