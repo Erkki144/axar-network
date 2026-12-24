@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
+import roworder  # noqa: F401 - unordered rows come back reversed in every SQLite test
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 

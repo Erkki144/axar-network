@@ -59,7 +59,7 @@ def test_sold_out_blocks_new_sales_at_that_place_only_and_is_logged(a, b, app):
     assert mark(a, "KOHV", False).json()["sold_out"] is False
     assert a.sell([("KOHV", 1)], 500).status_code == 201
     with app.state.session_factory() as s:
-        events = list(s.scalars(select(AuthEvent.event).where(AuthEvent.event.like("product.%"))))
+        events = list(s.scalars(select(AuthEvent.event).where(AuthEvent.event.like("product.%")).order_by(AuthEvent.id)))
     assert events == ["product.sold_out", "product.available"]   # the repeat mark logs nothing
     reconcile_ok(app)
 
