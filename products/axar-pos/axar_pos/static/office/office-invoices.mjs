@@ -315,6 +315,8 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
   function stockDetail(sale) {
     const wrap = el('div', 'invoice-stock');
     const panel = el('div'); panel.id = `invoice-stock-${sale.receipt_no}`; panel.hidden = true;
+    const PENDING_MS = 1000, PENDING_TRIES = 30;
+    let seq = 0;
     const toggle = button('Näita laokandeid', 'secondary-btn', `invoice-stock-btn-${sale.receipt_no}`, async () => {
       if (!panel.hidden && panel.dataset.ready) {
         panel.hidden = true;
@@ -327,8 +329,15 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       toggle.disabled = true;
       toggle.setAttribute('aria-expanded', 'true');
       panel.replaceChildren(el('p', 'muted', 'Laadin laokandeid…'));
+      await load(PENDING_TRIES);
+    });
+    // The workers finish about a second after the sale: an open panel that says
+    // "ootel" asks again by itself (F60), for a limited time, then the button stays.
+    async function load(tries, quiet = false) {
+      const mine = ++seq;
       try {
         const { data } = await call(`/api/v1/admin/trace/sales/${encodeURIComponent(sale.id)}`);
+        if (mine !== seq) return;
         panel.replaceChildren();
         const moves = data.stock_movements;
         if (!moves.length) {
@@ -371,12 +380,19 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
           data.stock_cost_evidence.every(e => e.status === 'verified_movements');
         if (checked) panel.dataset.ready = '1';
         toggle.textContent = checked ? 'Peida laokanded' : 'Värskenda laokandeid';
+        if (data.stock_cost_evidence?.some(e => e.status === 'pending')) again(tries - 1);
       } catch (e) {
+        if (mine !== seq) return;
+        if (quiet) { again(tries - 1); return; }   // keep what is on the screen
         panel.replaceChildren(stateBox('error', e.status === 403
           ? 'Laokannete vaatamiseks on vaja ettevõtteülest kontoriõigust.' : errText(e)));
         toggle.textContent = 'Proovi uuesti';
-      } finally { toggle.disabled = false; }
-    });
+      } finally { if (mine === seq) toggle.disabled = false; }
+    }
+    function again(tries) {
+      const mine = seq;
+      if (tries > 0) setTimeout(() => { if (mine === seq && panel.isConnected && !panel.hidden) load(tries, true); }, PENDING_MS);
+    }
     toggle.setAttribute('aria-controls', panel.id);
     toggle.setAttribute('aria-expanded', 'false');
     wrap.append(toggle, panel);
