@@ -24,6 +24,7 @@
    "finantsid"
   ],
   "test_production_ui.py": ["ladu", "retseptuur"],
+  "test_exact_quantity_ui.py": ["ladu", "retseptuur"],
   "test_stocktake_ui.py": ["ladu"],
   "test_stocktake_pending_ui.py": ["ladu"],
   "test_item_packs_ui.py": ["ladu"],

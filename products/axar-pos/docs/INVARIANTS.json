@@ -325,7 +325,8 @@
       "rule": "Production and sale record exact original recipe/component references, not mutable present-day settings.",
       "failure_catalog_ids": [
         "F29",
-        "F30"
+        "F30",
+        "F52"
       ],
       "backend": [
         {
@@ -352,6 +353,18 @@
         },
         {
           "node": "tests_e2e/test_office_invoices_ui.py::test_invoice_shows_100th_recipe_component_and_direct_line_separately",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_exact_quantity_ui.py::test_resaving_an_untouched_recipe_keeps_every_gram",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_exact_quantity_ui.py::test_resaving_a_batch_recipe_keeps_ingredient_and_yield",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_exact_quantity_ui.py::test_resaving_a_stock_count_keeps_the_counted_quantity",
           "minimum_cases": 1
         }
       ]

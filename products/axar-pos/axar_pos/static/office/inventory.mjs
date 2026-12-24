@@ -42,6 +42,13 @@ export function formatQty(micro, uom) {
   return `${neg ? '−' : ''}${whole.toLocaleString('et-EE')}${frac ? `,${frac}` : ''} ${UOM_ET[uom] || uom}`;
 }
 
+/** micro units -> the exact text for an input field ("0,0075"). An input is read back and saved, so it
+ * must never be cut to three decimals as formatQty does for display; parseQty(inputQty(x)) === x. */
+export function inputQty(micro) {
+  const v = BigInt(micro); const frac = (v % SCALE).toString().padStart(6, '0').replace(/0+$/, '');
+  return `${v / SCALE}${frac ? `,${frac}` : ''}`;
+}
+
 /** cents per base unit scaled by 1e6 -> "5,00 €/kg". */
 const unitCost = (scaled, uom) => `${formatEuro(Math.round(scaled / 1e6))}/${UOM_ET[uom] || uom}`;
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(new Date());
@@ -1253,7 +1260,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       if (draft) {
         const inp = el('input'); inp.className = 'cnt-qty'; inp.inputMode = 'decimal'; inp.dataset.item = String(ln.item_id);
         inp.setAttribute('aria-label', `${ln.name} loetud kogus (${UOM_ET[ln.uom] || ln.uom})`);
-        if (ln.counted_qty_micro !== null) inp.value = formatQty(ln.counted_qty_micro, ln.uom).replace(/\s\S+$/, '').replace(/\s/g, '');
+        if (ln.counted_qty_micro !== null) inp.value = inputQty(ln.counted_qty_micro);
         const zl = el('label', 'cnt-zero'); const z = el('input'); z.type = 'checkbox'; z.className = 'cnt-zero-ok'; z.checked = ln.confirm_zero;
         zl.append(z, el('span', null, 'jah, 0'));
         const sync = () => { zl.hidden = parseCount(inp.value) !== 0; };
@@ -1511,7 +1518,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       const sel = el('select', 'inv-item'); sel.setAttribute('aria-label', 'Koostisosa');
       sel.append(option('', '– koostisosa –'), ...choices.map((x) => option(x.id, `${x.name} (${UOM_ET[x.uom] || x.uom})`, x.id === itemId)));
       const q = el('input', 'inv-qty'); q.inputMode = 'decimal'; q.placeholder = qtyLabel; q.setAttribute('aria-label', qtyLabel);
-      if (qtyMicro) q.value = formatQty(qtyMicro, '').trim();
+      if (qtyMicro) q.value = inputQty(qtyMicro);
       const del = el('button', 'qty-btn', '×'); del.type = 'button'; del.setAttribute('aria-label', 'Eemalda koostisosa');
       del.addEventListener('click', () => { row.remove(); onChange(); });
       sel.addEventListener('change', onChange); q.addEventListener('input', onChange);
@@ -1576,7 +1583,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         : 'Retsepti veel pole. Kirjuta, mis ühte partiisse kulub ja kui palju sellest valmib.'));
     const rows = el('div', 'inv-lines'); rows.id = 'prod-lines';
     const yieldIn = el('input'); yieldIn.id = 'prod-yield'; yieldIn.inputMode = 'decimal'; yieldIn.placeholder = `nt 10 (${u})`;
-    if (current) yieldIn.value = formatQty(current.yield_micro, '').trim();
+    if (current) yieldIn.value = inputQty(current.yield_micro);
     const cost = el('div', 'inv-cost'); cost.id = 'prod-cost'; cost.setAttribute('role', 'status');
     let timer = null;
     const preview = () => { clearTimeout(timer); timer = setTimeout(async () => {
@@ -1696,7 +1703,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const tbl = el('table', 'sales-table'); const tb = el('tbody');
     for (const ln of d.lines) {
       const tr = el('tr');
-      tr.append(el('td', null, ln.name), el('td', 'num', formatQty(ln.qty_micro, ln.uom)),
+      tr.append(el('td', null, ln.name), el('td', 'num', `${inputQty(ln.qty_micro)} ${UOM_ET[ln.uom] || ln.uom}`),
         el('td', 'num', ln.no_cost_yet ? 'hind puudub' : formatEuro(ln.cost_cents)));
       tb.append(tr);
     }
