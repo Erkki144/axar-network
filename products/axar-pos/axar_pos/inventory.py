@@ -1543,8 +1543,8 @@ def list_counts(s: Session, tenant_id: str, location_ids: set[int] | None = None
 
 
 def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_item_id: int | None,
-               lines: list[tuple[int, int]], yield_micro: int, valid_from: date, now: datetime) -> Recipe:
-    """New version of a menu-offer recipe (per portion) or a batch recipe."""
+               lines: list[tuple[int, int]], yield_micro: int, valid_from: date, now: datetime, today: date) -> Recipe:
+    """New version of a menu-offer recipe (per portion) or a batch recipe. ``today`` = the running business day."""
     if (product_id is None) == (output_item_id is None):
         raise InvalidInventory("a recipe is either for a menu offer or produces an item")
     if not lines or yield_micro <= 0 or any(q <= 0 for _, q in lines):
@@ -1559,6 +1559,9 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
             raise NotFound("product not found")
         if p.stock_mode == "item":
             raise InvalidInventory("this offer sells a stocked item; it cannot also consume a recipe")
+        if valid_from > today and recipe_for(s, tenant_id, product_id=product_id, on=today) is None:
+            # F70: until then its sales would have nothing to take, and the stock queue would stop at the first one.
+            raise InvalidInventory("esimene retsept peab kehtima juba täna; hilisema algusega saab lisada järgmise")
         if p.stock_mode != "recipe":
             set_stock_mode(s, tenant_id, p, "recipe", None, now)
         key = Recipe.product_id == product_id
@@ -1758,7 +1761,8 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
         plan = [(r.ref_line, r.item_id, r.qty_micro) for r in rows]
     else:
         plan = [(ref, item, q) for ref, item, q, _r in _resolve_consumption(
-            s, tenant_id, lines=lines, business_date=business_date, wh=wh, register_id=register_id)]
+            s, tenant_id, lines=lines, business_date=business_date, wh=wh, register_id=register_id,
+            sold_at=sale.created_at if sale is not None else now)]
     if not plan:
         return 0
     bals = _lock_balances(s, tenant_id, [(item_id, wh.id) for _, item_id, _ in plan])
@@ -1771,7 +1775,7 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
 
 
 def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, int]], business_date: date,
-                         wh, register_id: int) -> list[tuple[int, int, int, "Recipe | None"]]:
+                         wh, register_id: int, sold_at: datetime) -> list[tuple[int, int, int, "Recipe | None"]]:
     """What the sale lines take from stock: [(ref_line, item_id, qty_micro, recipe or None)].
     Component references are encoded canonically; direct and 1..99 stay compact.
     Raises InvalidInventory when stock source cannot be decided."""
@@ -1788,6 +1792,8 @@ def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, i
             plan.append((component_ref(line_no), p.stock_item_id, qty * QTY_SCALE, None))
         else:
             r = recipe_for(s, tenant_id, product_id=p.id, on=business_date)
+            if r is None and p.stock_since is not None and sold_at < p.stock_since:
+                continue       # F70: sold before its stock was kept at all (a till that was offline)
             if r is None:
                 raise InvalidInventory(f"no recipe valid on {business_date} for {sku}")
             for j, rl in enumerate(r.lines, start=1):
@@ -1796,7 +1802,7 @@ def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, i
 
 
 def resolve_consumption_plan(s: Session, tenant_id: str, *, warehouse_id: int | None, business_date: date,
-                             register_id: int, lines: list[tuple[str, int]]) -> list[tuple] | None:
+                             register_id: int, lines: list[tuple[str, int]], sold_at: datetime) -> list[tuple] | None:
     """#69 part 2 (V03), step 1 - READS ONLY, called by the sale BEFORE it takes the drawer and
     receipt-counter locks (#60 11.12: nothing is read inside that window).
 
@@ -1806,7 +1812,7 @@ def resolve_consumption_plan(s: Session, tenant_id: str, *, warehouse_id: int | 
     the sale is NOT blocked, it stays unplanned and the consumer resolves as before."""
     try:
         plan = _resolve_consumption(s, tenant_id, lines=lines, business_date=business_date,
-                                    wh=warehouse_id, register_id=register_id)
+                                    wh=warehouse_id, register_id=register_id, sold_at=sold_at)
     except InvalidInventory:
         return None
     return [(ref, item, q, r.id if r else None, r.version if r else None) for ref, item, q, r in plan]
