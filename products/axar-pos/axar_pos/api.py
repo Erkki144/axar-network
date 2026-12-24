@@ -1358,6 +1358,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         out["refund_free_left_cents"] = (
             services.free_refund_left(s, who.tenant_id, sale.id, who.staff_id, settings.clock())
             if sale.payment_method in services.FREE_REFUND_METHODS and not who.demo else 0)
+        out["refund_at"] = services.refund_till(s, who.tenant_id, sale)     # said before anyone counts out money
         return out
 
     @app.post("/api/v1/sales/{sale_id}/refunds")
@@ -1375,13 +1376,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = settings.clock()
         lines = [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in body.lines]
         role, approved_by, before_commit = who.role, None, None
-        sale_method = services.get_sale(s, who.tenant_id, sale_id).payment_method
+        sale = services.get_sale(s, who.tenant_id, sale_id)
+        sale_method = sale.payment_method
         card = sale_method in ("card", "mixed")
         if body.simulate is not None and not card:
             raise services.InvalidRefund("simulate applies to card and mixed refunds only")
+        existing = (services._find_refund_by_key(s, who.tenant_id, idempotency_key)
+                    or card_refunds.attempt_by_key(s, who.tenant_id, idempotency_key))
+        if existing is None:
+            services.require_refund_here(s, who.tenant_id, sale)
         if not who.demo:
-            existing = (services._find_refund_by_key(s, who.tenant_id, idempotency_key)
-                        or card_refunds.attempt_by_key(s, who.tenant_id, idempotency_key))
             if existing is not None:   # replay / retry: the approval was consumed by the original
                 role, approved_by = existing.approver_role, existing.approved_by
             elif (x_approval_id is None and sale_method in services.FREE_REFUND_METHODS
@@ -2087,6 +2091,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             r = RefundApprovalRequest.model_validate(body.request)
             if not who.can("refund.request"):
                 raise services.Forbidden("your role may not request refunds")
+            services.require_refund_here(s, who.tenant_id, visible_sale(s, who, r.sale_id))
             req_hash = services._refund_request_hash(
                 r.sale_id, r.register_id, [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in r.lines],
                 r.reason)

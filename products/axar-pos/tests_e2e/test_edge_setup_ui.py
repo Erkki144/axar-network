@@ -16,7 +16,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from axar_pos import auth, catalog, inventory, services
-from axar_pos.models import DeviceInbox, DrawerSession, Payment, Product, Refund, RefundLine, Register, Sale, Staff, StockMovement, Warehouse
+from axar_pos.models import Device, DeviceInbox, DrawerSession, Payment, Product, Refund, RefundLine, Register, Sale, Staff, StockMovement, Warehouse
 from conftest import ROOT, Server
 from test_bill_payments_ui import tender
 from test_cashier_ui import add, drawer_action, open_drawer, pay, wait_quote
@@ -149,6 +149,7 @@ def test_a_lost_tills_shift_is_closed_in_office(new_till, auth_server):
     expect(o.locator(".shift-stranded")).to_have_count(0)                   # the device is still valid: nothing to press
     o.click("#office-tab-devices")
     o.click(".device-revoke")
+    expect(o.locator(".device-revoke-note")).to_contain_text("lase tal enne saata kõik müügid ja tagastused")
     o.click(".device-revoke-confirm")
     expect(o.locator(".recon-row.warning[data-device]")).to_have_count(1)
     o.click("#office-tab-shifts")
@@ -368,3 +369,42 @@ def test_a_refund_to_the_card_while_the_centre_is_down_reaches_it(new_till, auth
     assert r.refund_label == rows(p.srv, Refund)[0].refund_label
     [d] = rows(auth_server, DrawerSession)
     assert (d.cash_refunds_cents, d.refund_count) == (0, 0)
+
+
+def test_a_sale_of_one_till_is_not_paid_back_at_another(new_till, auth_server):
+    """The other till says so before a line or a PIN is asked. After office revokes the first till it may refund."""
+    p = new_till
+    enter(p, auth_server.enroll_code())
+    login(p, "Kati", "4829")
+    open_drawer(p)
+    add(p, "Kohv")
+    pay(p, "5,00")
+    expect(p.locator("#change-due")).to_have_text("Tagasi 2,50 €")
+    until(lambda: len(rows(auth_server, Sale)) == 1)
+    out = subprocess.run([sys.executable, "-m", "axar_pos.cli", "enroll-code", "--tenant", "demo", "--location", "POOD1",
+                          "--register", "KASSA2", "--name", "Kassa 2"], cwd=ROOT, env=auth_server.env, check=True,
+                         capture_output=True, text=True)
+    ctx = p.context.browser.new_context(viewport={"width": 390, "height": 844})
+    q = ctx.new_page()
+    errors = []
+    q.on("pageerror", lambda e: errors.append(str(e)))
+    q.goto(f"{auth_server.base}/one/")
+    enter(q, out.stdout.strip().rsplit(" ", 1)[1])
+    login(q, "Mart", "7351")
+    expect(q.locator("#cashier-name")).to_have_text("Mart")
+    q.click('[data-mode="manager"]')
+    q.locator("#sales-list button", has_text="Tagasta").first.click()
+    expect(q.locator("#refund-elsewhere")).to_contain_text("tagastatakse samas kassas")
+    expect(q.locator("#confirm-refund")).to_have_count(0)
+    assert q.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    [first] = [d for d in rows(auth_server, Device) if d.id == rows(auth_server, Sale)[0].device_id]
+    r = httpx.post(f"{auth_server.base}/api/v1/admin/devices/{first.id}/revoke",
+                   headers={"Authorization": f"Bearer {owner_token(auth_server)}"})
+    assert r.status_code == 200, r.text
+    q.reload()
+    q.click('[data-mode="manager"]')
+    q.locator("#sales-list button", has_text="Tagasta").first.click()
+    expect(q.locator("#confirm-refund")).to_be_visible()
+    expect(q.locator("#refund-elsewhere")).to_have_count(0)
+    assert errors == [], errors
+    ctx.close()

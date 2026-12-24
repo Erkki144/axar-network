@@ -108,9 +108,10 @@ async function api(path, { method = 'GET', body, headers = {}, noLock = false } 
 // invoice_already_paid (409, #48): the refund looks its key up first; the invoice check comes after.
 // approval_required (403, #48 refund limit): same — the key is looked up first and the limit is
 // checked inside the refund's transaction, which is rolled back.
+// refund_at_its_till (409): same, the key is looked up first.
 const DEFINITIVE_CODES = new Set(['no_open_drawer', 'insufficient_tender', 'insufficient_drawer_cash',
   'over_refund', 'invalid_refund', 'not_found', 'order_changed', 'approval_invalid',
-  'offline_limit_exceeded', 'clock_moved_back', 'authority_denied', 'authority_missing', 'sold_out', 'invoice_already_paid', 'approval_required']);
+  'offline_limit_exceeded', 'clock_moved_back', 'authority_denied', 'authority_missing', 'sold_out', 'invoice_already_paid', 'approval_required', 'refund_at_its_till']);
 const isDefinitive = (e) => e instanceof ApiError && (e.status === 422 || (DEFINITIVE_CODES.has(e.code) && [403, 404, 409, 422, 423].includes(e.status)));
 const isUncertain = (e) => !isDefinitive(e);
 
@@ -2942,6 +2943,13 @@ function renderRefund(c) {
       : r.sale.payment_method === 'mixed'
         ? 'Segamakse: raha läheb esmalt samale kaardile (kuni kaardiga makstud summani), ülejäänu antakse sularahas.'
         : 'Simuleeritud sularaha tagastus.';
+  if (r.sale.refund_at) {
+    // That till refunds without asking the centre: refunding here as well would pay the customer twice.
+    const box = stateBox('error', `See ost tehti kassas „${r.sale.refund_at}“ ja tagastatakse samas kassas. Kui seda kassat enam ei ole, tühistab juht selle seadme kontoris; siis saab tagastada siin.`);
+    box.id = 'refund-elsewhere';
+    c.append(title, box);
+    return;
+  }
   const free = r.sale.refund_free_left_cents || 0;
   const how = el('p', 'muted', `${kind} ${AUTH.mode !== 'server'
     ? 'Juhi roll on DEMO (päis), mitte päris autentimine.'
