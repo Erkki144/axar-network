@@ -980,12 +980,16 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const [{ data: moves }, packs] = await Promise.all([api(`/api/v1/inventory/items/${r.item_id}/card`),
       reuse ? kept : packsPanel(r)]);
     if (gen !== stockGen) return;
+    // The panel may have been replaced while the card was being read (a pack was just saved): the one
+    // on screen now is the current one, putting ``kept`` back would hide the new pack.
+    const shown = body.querySelector('#inv-packs');
+    const panel = shown && shown.dataset.item === String(r.item_id) ? shown : packs;
     // Keep an open source document on a live stock refresh, like the pack editor.
     const opened = new Map(reuse ? [...body.querySelectorAll('.movement-receipt[open]')]
       .map(d => [d.dataset.movement, d]) : []);
     body.replaceChildren();
     const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.addEventListener('click', () => { st.card = null; renderStock(body); });
-    body.append(back, el('div', 'section-label', `Laokaart: ${r.name}`), packs);
+    body.append(back, el('div', 'section-label', `Laokaart: ${r.name}`), panel);
     const table = el('table', 'sales-table inv-card'); const th = el('thead'); const hr = el('tr');
     for (const h of ['Kuupäev', 'Liik', 'Ladu', 'Kogus', 'Väärtus', 'Omahinda (kulu)', 'Alusdokument']) hr.append(el('th', null, h));
     th.append(hr); const tb = el('tbody');
