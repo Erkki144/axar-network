@@ -13,6 +13,7 @@ const INVOICE_ET = { issued: 'Tasumata', partially_paid: 'Osaliselt tasutud', pa
 const LINE_ET = { matched: 'Tasus arve', partial: 'Osamakse', overpaid: 'Ülemakse – vaata üle',
   unmatched: 'Ei leidnud arvet – vaata üle', duplicate: 'Juba imporditud' };
 const MAX_LINES = 1000;
+const PAGE_SIZE = 200;
 
 /** "12,30" / "-12.30" / "1 234,50" -> cents; anything else -> null. */
 function cents(text) {
@@ -53,46 +54,52 @@ export function parseStatement(text) {
 }
 
 export function createReceivablesOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const st = { invoices: [], lines: [], result: null, showPaid: false, draft: '' };
+  const st = { invoices: [], lines: [], totals: null, result: null, showPaid: false, draft: '', moreLines: false };
   const day = (iso) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('et-EE') : '—');
-  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-
-  async function load() {
-    const [{ data: invoices }, { data: lines }] = await Promise.all([
-      call('/api/v1/receivables/invoices'), call('/api/v1/receivables/bank-transactions')]);
-    st.invoices = invoices; st.lines = lines;
-  }
+  const invoicePath = () => `/api/v1/receivables/invoices?view=${st.showPaid ? 'all' : 'open'}&limit=${PAGE_SIZE}`;
 
   async function render(body) {
-    body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
-    try { await load(); } catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
+    const loading = el('p', 'muted-p', 'Laadin…');
+    body.replaceChildren(loading);
+    try {
+      const [{ data: invoices }, { data: lines }, { data: totals }] = await Promise.all([
+        call(invoicePath()), call('/api/v1/receivables/bank-transactions'), call('/api/v1/receivables/summary')]);
+      if (!body.contains(loading)) return; // a newer render or another Office tab owns the body
+      st.invoices = invoices; st.lines = lines; st.totals = totals; st.moreLines = lines.length === PAGE_SIZE;
+    } catch (e) {
+      if (body.contains(loading)) body.replaceChildren(stateBox('error', errText(e)));
+      return;
+    }
     body.replaceChildren(el('div', 'section-label', 'Ülekandega arved'),
       el('p', 'muted', 'Kassas „Ülekandega“ tasutud arve on laekumata, kuni pangaväljavõttes tuleb sama viitenumbriga makse. ' +
         'Osamakse jätab ülejäänu võlgu; ülemakset ega viiteta makset ei arvestata vaikselt – need jäävad üle vaatamiseks.'));
-    body.append(summary(), invoiceList(body), importBox(body));
+    body.append(summary(), button('Värskenda', 'secondary-btn', 'receivables-refresh', () => render(body)), invoiceList(body), importBox(body));
     if (st.result) body.append(resultBox());
-    body.append(lineList());
+    body.append(lineList(body));
   }
 
   function summary() {
-    const open = st.invoices.filter((i) => i.outstanding_cents > 0);
-    const late = open.filter((i) => i.due_date < today());
+    const t = st.totals;
     const dl = el('dl', 'shift-figures'); dl.id = 'receivables-summary';
     const add = (key, label, text) => { const w = el('div', 'fig'); w.dataset.fig = key; w.append(el('dt', null, label), el('dd', null, text)); dl.append(w); };
-    add('open', 'Laekumata', `${formatEuro(open.reduce((n, i) => n + i.outstanding_cents, 0))} (${open.length})`);
-    add('late', 'Tähtaeg möödas', `${formatEuro(late.reduce((n, i) => n + i.outstanding_cents, 0))} (${late.length})`);
-    add('review', 'Pangaread üle vaadata', String(st.lines.filter((l) => l.status === 'overpaid' || l.status === 'unmatched').length));
+    add('open', 'Laekumata', `${formatEuro(t.open_cents)} (${t.open_count})`);
+    add('late', 'Tähtaeg möödas', `${formatEuro(t.overdue_cents)} (${t.overdue_count})`);
+    add('review', 'Pangaread üle vaadata', String(t.bank_review_count));
     return dl;
   }
 
   function invoiceList(body) {
     const wrap = el('div');
-    const shown = st.invoices.filter((i) => st.showPaid || i.outstanding_cents > 0);
-    if (!st.invoices.length) { wrap.append(stateBox('ok', 'Ülekandega arveid pole veel.')); return wrap; }
-    if (!shown.length) wrap.append(stateBox('ok', 'Kõik ülekandega arved on tasutud.'));
+    const shown = st.invoices;
+    const total = st.totals.open_count + (st.showPaid ? st.totals.closed_count : 0);
+    if (!st.totals.open_count && !st.totals.closed_count && !shown.length) {
+      wrap.append(stateBox('ok', 'Ülekandega arveid pole veel.')); return wrap;
+    }
+    if (!shown.length) wrap.append(stateBox(total ? 'unconfirmed' : 'ok',
+      total ? 'Arvete nimekiri muutus. Värskenda vaadet.' : 'Kõik ülekandega arved on tasutud.'));
     const list = el('ul', 'recon-list'); list.id = 'invoice-list';
     for (const i of shown) {
-      const late = i.outstanding_cents > 0 && i.due_date < today();
+      const late = i.outstanding_cents > 0 && i.due_date < st.totals.today;
       const li = el('li', `recon-row ${i.status === 'paid' || i.status === 'credited' ? 'ok' : late ? 'fail' : 'warning'}`); li.dataset.invoice = i.invoice_no;
       const top = el('div', 'recon-top');
       top.append(el('strong', null, `${i.invoice_no} · ${i.customer_name}`),
@@ -106,8 +113,22 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
       list.append(li);
     }
     if (shown.length) wrap.append(list);
-    const paid = st.invoices.length - st.invoices.filter((i) => i.outstanding_cents > 0).length;
-    if (paid) wrap.append(button(st.showPaid ? 'Peida tasutud arved' : `Näita ka tasutud arveid (${paid})`, 'secondary-btn', 'invoice-show-paid',
+    if (shown.length && shown.length < total) {
+      wrap.append(el('p', 'muted', `Kuvatud ${shown.length} / ${total} arvet`));
+      const more = button('Näita vanemaid arveid', 'secondary-btn', 'invoice-more', async () => {
+        more.disabled = true;
+        try {
+          const { data } = await call(`${invoicePath()}&before=${shown.at(-1).invoice_no}`);
+          if (!body.contains(wrap)) return;
+          if (!data.length) { await render(body); return; }
+          st.invoices = [...shown, ...data];
+          wrap.replaceWith(invoiceList(body));
+        } catch (e) { if (body.contains(wrap)) { wrap.append(stateBox('error', errText(e))); more.disabled = false; } }
+      });
+      wrap.append(more);
+    }
+    const paid = st.totals.closed_count;
+    if (paid || st.showPaid) wrap.append(button(st.showPaid ? 'Peida tasutud arved' : `Näita ka tasutud arveid (${paid})`, 'secondary-btn', 'invoice-show-paid',
       () => { st.showPaid = !st.showPaid; render(body); }));
     return wrap;
   }
@@ -153,7 +174,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
     return box;
   }
 
-  function lineList() {
+  function lineList(body) {
     const wrap = el('div');
     wrap.append(el('div', 'section-label', 'Pangaread'));
     if (!st.lines.length) { wrap.append(stateBox('ok', 'Ühtegi pangarida pole veel imporditud.')); return wrap; }
@@ -170,6 +191,18 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
       list.append(li);
     }
     wrap.append(list);
+    if (st.moreLines) {
+      const more = button('Näita vanemaid pangaridu', 'secondary-btn', 'bank-line-more', async () => {
+        more.disabled = true;
+        try {
+          const { data } = await call(`/api/v1/receivables/bank-transactions?before=${st.lines.at(-1).id}`);
+          if (!body.contains(wrap)) return;
+          st.lines = [...st.lines, ...data]; st.moreLines = data.length === PAGE_SIZE;
+          wrap.replaceWith(lineList(body));
+        } catch (e) { if (body.contains(wrap)) { wrap.append(stateBox('error', errText(e))); more.disabled = false; } }
+      });
+      wrap.append(more);
+    }
     return wrap;
   }
 

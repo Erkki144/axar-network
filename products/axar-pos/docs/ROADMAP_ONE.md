@@ -43,7 +43,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Retsepti hinnaeelvaade võib võtta vale lao hinna | agendi leid | |
 | Kassa andmebaasi uuendus jätab uued veerud lisamata | agendi leid (proovis mälus) | |
 | Üle südaöö kestnud vahetus võib olla kahes Z-aruandes | agendi leid | |
-| Võlgade kokkuvõte loeb ainult 200 viimast arvet | agendi leid | |
+| Võlgade kokkuvõte loeb ainult 200 viimast arvet (F61) | korratud | parandus testiharus: kogu ettevõtte saldo, vanemate arvete lehitsemine |
 | Perioodi CSV paneb tagastuse algse müügi perioodi | agendi leid | |
 | Tootekaardi triipkood ei tööta kassas | agendi leid | |
 
