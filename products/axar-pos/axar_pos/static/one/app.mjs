@@ -1037,6 +1037,7 @@ function renderBasket() {
     box.append(row);
   }
   $('send-button').hidden = !tableMode;
+  renderDeliveredButton();
   $('table-move-button').hidden = !tableMode || !S.order || !lines.length;
   $('table-move-button').disabled = S.orderBusy;
   $('table-release-button').hidden = !tableMode || S.order?.status !== 'open' || lines.length > 0;
@@ -1450,7 +1451,7 @@ async function refreshTables() {
   }
   if (S.mode !== 'tables') return;
   syncTableSummary();
-  renderTableGrid();
+  renderTableGrid(); renderDeliveredButton();
   if (changed) { renderBasket(); scheduleQuote(); }
 }
 
@@ -1479,6 +1480,27 @@ function selectTable(id) {
 }
 
 /** An empty bill (a table tapped by mistake) is closed; queued like every edit, so an item just tapped stays. */
+/** F67: shown only while the kitchen has something ready for this bill (the server says so). */
+function renderDeliveredButton() {
+  const b = $('table-delivered-button');
+  const mine = S.mode === 'tables' && S.order && S.tables.find((x) => x.id === S.order.table_id)?.open_order;
+  b.hidden = !(mine && mine.id === S.order.id && mine.state === 'ready');
+  b.disabled = Boolean(S.deliverBusy);
+}
+
+async function tableDelivered() {
+  const o = S.order;
+  if (!o || S.deliverBusy) return;
+  S.deliverBusy = true; renderDeliveredButton();
+  try {
+    await api(`/api/v1/orders/${o.id}/delivered`, { method: 'POST' });   // safe to repeat: takes only what is ready
+    await loadTables();
+    if (S.order?.id === o.id) setOrderMessage(`${o.table_name}: toit on lauas.`);
+  } catch (e) {
+    if (S.order?.id === o.id) setOrderMessage(`Ei saanud märkida: ${e.message}`, 'error');
+  } finally { S.deliverBusy = false; renderTableGrid(); renderDeliveredButton(); }
+}
+
 function releaseTable() {
   const gen = S.orderGen;
   S.orderQueue = S.orderQueue.then(async () => {
@@ -1652,6 +1674,7 @@ function renderTicketGrid() {
     if (started) name.append(el('span', 'ticket-kind started', 'TÖÖS'));
     if (tk.express) { const k = el('span', 'ticket-kind', 'LETT'); name.append(k, `Tellimus #${tk.ticket_no}`); }
     else name.append(`${tk.table_name} · #${tk.ticket_no}`);
+    if (tk.moved_from) name.append(el('span', 'ticket-moved', `enne ${tk.moved_from}`));   // F66: the bill moved
     head.append(name, age);
     const list = el('ul', 'ticket-list');
     for (const it of tk.lines) {
@@ -1660,6 +1683,7 @@ function renderTicketGrid() {
       if (it.kitchen && !S.kdsKitchen) li.append(el('span', 'station-tag kitchen-tag', it.kitchen.toUpperCase()));
       else if (it.station && !S.kdsKitchen) li.append(el('span', `station-tag ${it.station}`, it.station === 'bar' ? 'BAAR' : 'KÖÖK'));
       if (it.course) li.append(el('span', 'station-tag course-tag', `K${it.course}`));
+      if (it.to_table) li.append(el('span', 'station-tag to-table', `→ ${it.to_table}`));   // F66: these units moved
       if (it.ready && !done) li.classList.add('line-done');
       if (it.note) li.append(el('div', 'ticket-note', `↳ ${it.note}`));
       list.append(li);
@@ -3615,6 +3639,7 @@ $('mini-view').addEventListener('click', () => $('checkout-panel').scrollIntoVie
 $('send-button').addEventListener('click', sendToKitchen);
 $('fire-course-button').addEventListener('click', (e) => sendToKitchen(Number(e.currentTarget.dataset.course)));
 $('table-move-button').addEventListener('click', openTableMoveDialog);
+$('table-delivered-button').addEventListener('click', tableDelivered);
 $('table-release-button').addEventListener('click', releaseTable);
 $('close-modal').addEventListener('click', closeModal);
 $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });

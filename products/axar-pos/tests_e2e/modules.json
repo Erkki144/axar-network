@@ -116,7 +116,8 @@
   ],
   "test_floor_map_ui.py": [
    "kontor",
-   "kassa"
+   "kassa",
+   "kook"
   ],
   "test_golden_journey_ui.py": [
    "kontor",

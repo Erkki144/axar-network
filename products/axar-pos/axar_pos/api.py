@@ -1494,27 +1494,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "discount_free_pct": orders.discount_free_pct(object_session(o), o.tenant_id),
         }
 
-    def ticket_out(t, kitchen_id: int | None = None, kitchens: dict | None = None) -> dict:
+    def ticket_out(t, kitchen_id: int | None = None, kitchens: dict | None = None, places: dict | None = None) -> dict:
         """With ``kitchen_id`` (owner 08.12) only that kitchen's lines (and unrouted ones) and
         that kitchen's own status; ``ticket_status`` is the whole order's."""
         if kitchens is None:
             kitchens = {k.id: k for k in object_session(t).scalars(
                 select(Kitchen).where(Kitchen.tenant_id == t.tenant_id))}
+        if places is None:
+            places = orders.ticket_places(object_session(t), t.tenant_id, [t])
+        # F66: the tables the food goes to now. The ticket keeps its first table while anything is
+        # for it; units for another table are their own row.
+        at = {ln.id: places.get(ln.id) or [(t.table_name, ln.quantity)] for ln in t.lines}
+        names = [name for ln in t.lines for name, _q in at[ln.id]]
+        table_name = t.table_name if t.table_name in names or not names else names[0]
         lines = [ln for ln in t.lines if kitchen_id is None or ln.kitchen_id in (kitchen_id, None)]
         mine_done = bool(lines) and all(ln.ready_at is not None for ln in lines)
         mine_started = any(ln.started_at is not None and ln.ready_at is None for ln in lines)
         status = t.status if kitchen_id is None or t.status == "served" else (
             "ready" if t.status == "ready" or mine_done else "in_progress" if mine_started else "new")
-        return {"id": t.id, "ticket_no": t.ticket_no, "order_id": t.order_id, "table_name": t.table_name,
+        return {"id": t.id, "ticket_no": t.ticket_no, "order_id": t.order_id, "table_name": table_name,
+                "moved_from": t.table_name if table_name != t.table_name else None,
                 "status": status, "ticket_status": t.status, "created_at": t.created_at.isoformat(),
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
                 "express": t.kind == "counter", "void": t.kind == "void", "sale_id": t.sale_id,
-                "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": ln.quantity,
+                "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": quantity,
                            "station": ln.station, "note": ln.note, "kitchen_id": ln.kitchen_id, "course": ln.course,
                            "kitchen": kitchens[ln.kitchen_id].name if ln.kitchen_id in kitchens else None,
                            "printer": kitchens[ln.kitchen_id].printer_name if ln.kitchen_id in kitchens else None,
+                           "to_table": table if table != table_name else None,
                            "ready": ln.ready_at is not None,
-                           "started": ln.started_at is not None} for ln in lines]}
+                           "started": ln.started_at is not None} for ln in lines for table, quantity in at[ln.id]]}
 
     @app.get("/api/v1/tables")
     def tables(who: Waiter, s: Db):
@@ -1640,6 +1649,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """The table was opened by mistake: its empty bill is closed and the table is free."""
         visible_order(s, who, order_id)
         return order_out(orders.release_order(s, who.tenant_id, order_id, body.version, settings.clock()))
+
+    @app.post("/api/v1/orders/{order_id}/delivered")
+    def order_delivered(order_id: str, who: Waiter, s: Db):
+        """F67: the waiter took everything ready to this table. Safe to repeat."""
+        visible_order(s, who, order_id)
+        return {"order_id": order_id,
+                "delivered": orders.deliver_order(s, who.tenant_id, order_id, who.cashier_id, settings.clock())}
 
     @app.post("/api/v1/orders/{order_id}/split")
     def order_split(order_id: str, body: OrderSplitIn, who: Waiter, s: Db):
@@ -1786,8 +1802,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise services.NotFound("kitchen not found")
             same_location(who, k.location_id)
         names = {k.id: k for k in s.scalars(select(Kitchen).where(Kitchen.tenant_id == who.tenant_id))}
-        return [ticket_out(t, kitchen_id, names)
-                for t in orders.list_tickets(s, who.tenant_id, who.location_id, kitchen_id)]
+        shown = orders.list_tickets(s, who.tenant_id, who.location_id, kitchen_id)
+        places = orders.ticket_places(s, who.tenant_id, shown)
+        return [ticket_out(t, kitchen_id, names, places) for t in shown]
 
     @app.get("/api/v1/kitchen/kitchens")
     def kitchen_kitchens(who: KitchenReader, s: Db):
