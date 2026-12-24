@@ -370,7 +370,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const locationClaims = counts.location_count > 0;
       const unassignedClaims = counts.unassigned_count > 0;
       const variances = (p.closure?.report.shifts || p.shifts || []).filter(
-        (d) => Number.isSafeInteger(d.variance_cents) && d.variance_cents !== 0);
+        (d) => !d.cash_day && Number.isSafeInteger(d.variance_cents) && d.variance_cents !== 0);
       const reviewNeeded = locationClaims || unassignedClaims || variances.length > 0;
       if (p.closure) {
         item.classList.add(reviewNeeded ? 'warning' : 'ok');

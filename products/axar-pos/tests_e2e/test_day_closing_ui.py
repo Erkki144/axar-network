@@ -9,6 +9,7 @@ is shown and printable; the till can no longer open a shift for that day.
 from __future__ import annotations
 
 import os
+import re
 
 from playwright.sync_api import expect
 
@@ -81,3 +82,33 @@ def test_x_report_on_the_till_and_z_close_in_the_office(phone, server, browser):
     expect(phone.locator("#modal-content .dialog-error")).to_contain_text("päev on juba suletud (Z)")
     assert errors == [], errors
     office_ctx.close()
+
+
+def test_a_shift_counted_in_another_days_z_shows_where_and_raises_no_alarm(phone, server, browser):
+    """F74: the server marks a night shift of the day before; the office shows no sums for it and no warning."""
+    open_drawer(phone)
+    drawer = server.api(f"/api/v1/registers/{server.api('/api/v1/registers')[0]['id']}/drawer")["drawer"]
+    office = browser.new_context(viewport={"width": 1280, "height": 900}).new_page()
+    shift = {"drawer_id": drawer["id"], "register": "Kassa 1", "sale_count": 2, "expected_cents": 5750,
+             "counted_cents": 5650, "variance_cents": -100}
+    marked = {"value": True}
+
+    def answer(route):
+        body = route.fetch().json()
+        body.update(blockers=[], cash_count_complete=True, expected_cash_cents=0, counted_cents=0, variance_cents=0,
+                    shifts=[{**shift, "cash_day": "2026-03-10"} if marked["value"] else shift])
+        route.fulfill(json=body)
+    office.route("**/api/v1/admin/day-closures/preview*", answer)
+    office.goto(f"{server.base}/office/")
+    office.click("#office-tab-shifts")
+    place = office.locator("#z-section .z-place").first
+    expect(place).to_be_visible()
+    expect(place).not_to_have_class(re.compile("warning"))
+    place.locator("[id^=z-preview-]").click()
+    row = office.locator(f'[data-row="shift-{drawer["id"]}"]')
+    expect(row).to_contain_text("raha 10.03.2026 aruandes")
+    expect(row).not_to_contain_text("56,50")
+    marked["value"] = False                                     # the same shift, counted here: sums and a warning
+    office.reload()
+    office.click("#office-tab-shifts")
+    expect(office.locator("#z-section .z-place").first).to_have_class(re.compile("warning"))
