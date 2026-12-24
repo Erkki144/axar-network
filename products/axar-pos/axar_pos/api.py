@@ -3,6 +3,7 @@
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Iterator, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 import mimetypes
@@ -3242,9 +3243,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/inventory/recipes", status_code=201)
     def inv_recipe(body: RecipeIn, who: Stockkeeper, s: Db):
+        now = settings.clock()
+        today, valid_from = services.business_date_for(now, settings), body.valid_from
+        if valid_from == now.astimezone(ZoneInfo(settings.business_timezone)).date():
+            valid_from = today          # F70: "from today", after midnight, is the business day that still runs
         r = inventory.set_recipe(s, who.tenant_id, product_id=body.product_id, output_item_id=body.output_item_id,
                                  lines=[(x.item_id, x.qty_micro) for x in body.lines], yield_micro=body.yield_micro,
-                                 valid_from=body.valid_from, now=settings.clock())
+                                 valid_from=valid_from, now=now, today=today)
         changed_by(s, who, "stock.recipe_saved", {"recipe": r.id, "version": r.version, "product": r.product_id,
                                                   "output_item": r.output_item_id, "lines": len(r.lines)})
         s.commit()

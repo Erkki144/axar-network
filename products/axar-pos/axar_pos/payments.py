@@ -543,7 +543,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
 
     stock_wh = services.sales_warehouse_id(s, tenant_id, services.get_register(s, tenant_id, register_id).location_id)
     consumption = resolve_consumption_plan(s, tenant_id, warehouse_id=stock_wh, business_date=bdate,
-                                           register_id=register_id, lines=[(ln.sku, ln.quantity) for ln in lines])
+                                           register_id=register_id, lines=[(ln.sku, ln.quantity) for ln in lines], sold_at=now)
     stock_modes = services.entry_stock_modes(s, tenant_id, settings, consumption, stock_wh, [ln.sku for ln in lines])
     receipt_no = services.next_number(s, tenant_id, "receipt", Sale, Sale.receipt_no)
     from . import journal

@@ -41,7 +41,7 @@ number, so the history is one straight line.
 | 0026 | `products.variant_of_id/variant_label` (forced choice as variants) | PR #133 (owner 08.12) | released |
 | 0027 | `orders.fired_course`, `order_lines.course`, `kitchen_ticket_lines.course` (courses: hold / fire) | PR #135 (owner 08.12) | released |
 | 0028 | `dining_tables.seats/map_row/map_col` (floor map) | PR pos-floor-map (owner 09.12) | draft |
-| 0051 | `kitchen_line_moves` (which bill holds the units on a kitchen ticket now, F66) | `claude/kitchen-follows-bill` | draft |
-| 0052 | `kitchen_line_deliveries` (ready food a waiter took to the table, F67) | `claude/food-taken-to-table` | draft |
+| 0051 | `kitchen_line_moves` (which bill holds the units on a kitchen ticket now, F66) | `claude/kitchen-follows-bill` | merged into PRIME (24.12) |
+| 0052 | `kitchen_line_deliveries` (ready food a waiter took to the table, F67) | `claude/food-taken-to-table` | merged into PRIME (24.12) |
 
 When a PR merges, update this table in the same PR.
