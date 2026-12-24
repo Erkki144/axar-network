@@ -32,9 +32,12 @@ def let_go(page):
 
 
 def middle(target):
-    target.scroll_into_view_if_needed()
-    b = target.bounding_box()
-    return b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    """Found and measured in one step: a redraw may replace the button at any other moment."""
+    expect(target).to_be_visible()
+    spots = target.evaluate_all("""(all) => all.map((e) => { e.scrollIntoView({ block: 'nearest' });
+        const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })""")
+    assert len(spots) == 1, spots
+    return spots[0]
 
 
 class Mouse:
