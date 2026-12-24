@@ -2887,7 +2887,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/sync/quarantine")
     def sync_quarantine(who: Reporter, s: Db, include_dismissed: bool = False):
-        return [{**inbox_out(r), "older_price": sync.older_price(s, r) if r.status == "quarantined" else None}
+        return [{**inbox_out(r), "older_price": sync.older_price(s, r) if r.status == "quarantined" else None,
+                 "money_only": sync.money_only(s, r) if r.status == "quarantined" else None}
                 for r in sync.quarantine(s, who.tenant_id, location_ids=review_scope(who),
                                          include_dismissed=include_dismissed)]
 
@@ -2901,6 +2902,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return inbox_out(sync.accept_older_price(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
                                                  replaced_at=body.replaced_at, settings=settings,
                                                  now=settings.clock(), location_ids=review_scope(who)))
+
+    @app.post("/api/v1/sync/quarantine/{row_id}/accept-money-only")
+    def sync_accept_money_only(row_id: int, who: Reporter, s: Db):
+        return inbox_out(sync.accept_money_only(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
+                                                settings=settings, now=settings.clock(), location_ids=review_scope(who)))
 
     @app.post("/api/v1/sync/quarantine/{row_id}/dismiss")
     def sync_dismiss(row_id: int, body: DismissIn, who: Reporter, s: Db):
