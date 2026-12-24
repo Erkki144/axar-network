@@ -194,6 +194,28 @@ def test_a_discount_at_the_price_before_a_change_is_recorded_as_charged(shop, ti
     assert (ln.unit_price_cents, ln.discount_cents, ln.gross_cents) == (250, 50, 450)
 
 
+def test_an_older_price_proves_nothing_when_the_discount_does_not_fit_it(shop, till, kati):
+    """5,00 less 0,50 is the paid 4,50, but the till says it took 0,49 off."""
+    shop["w"].clock.at += timedelta(minutes=1)
+    publish(shop, 300)
+    shop["w"].clock.at += timedelta(minutes=1)
+    order = start_bill(kati, till)
+    give(kati, till, order, 10)
+    tender(kati, till, order, "card", 450, 450)
+    rewrite(till, lambda p: p["discounts"][0].update(discount_cents=49))
+    deliver(till)
+    assert waiting(shop) == [("sale", "price_mismatch")] and queue(shop)["older_price"] is None and nothing_recorded(shop)
+
+
+def test_a_name_nobody_had_to_check_is_not_kept_as_an_approver(shop, till, kati):
+    order = start_bill(kati, till)
+    give(kati, till, order, 10)
+    tender(kati, till, order, "card", 450, 450)
+    rewrite(till, lambda p: p["discounts"][0].update(approved_by="stranger"))
+    deliver(till)
+    assert waiting(shop) == [] and [x.discount_approved_by for x in central(shop, OrderLine)] == [None]
+
+
 def test_an_old_price_and_an_unapproved_discount_are_accepted_together(shop, till, kati):
     """The price change is older than the offline limit, so a person decides both; the older price alone is not enough."""
     till_limit(till, 100)
@@ -232,6 +254,7 @@ def test_a_wrong_discount_hidden_by_the_same_total_is_not_taken(shop, till, kati
     (lambda p: p.update(discounts=[[1, 10, "REGULAR"]]), "bill_discount"),
     (lambda p: p.update(discounts={"1": 10}), "invalid payload"),
     (lambda p: p.update(discounts=p["discounts"] * 2), "invalid payload"),
+    (lambda p: p.update(lines=[["KOHV", 1], ["KOHV", 1]], discounts=p["discounts"] * 2), "invalid payload"),
     (lambda p: p["discounts"][0].update(line_no=2), "invalid payload"),
     (lambda p: p["discounts"][0].update(pct=10.0), "invalid payload"),
     (lambda p: p["discounts"][0].update(pct=0), "invalid payload"),
@@ -243,7 +266,7 @@ def test_a_wrong_discount_hidden_by_the_same_total_is_not_taken(shop, till, kati
     (lambda p: p["discounts"][0].update(text="x" * 141), "invalid payload"),
     (lambda p: p["discounts"][0].update(by=None), "invalid payload"),
     (lambda p: p["discounts"][0].update(by="stranger"), "authority"),
-], ids=["removed", "old-till", "not-rows", "twice", "line", "float", "zero", "over-100", "other-pct", "negative", "reason",
+], ids=["removed", "old-till", "not-rows", "twice", "one-line-twice", "line", "float", "zero", "over-100", "other-pct", "negative", "reason",
         "no-text", "long-text", "nobody", "stranger"])
 def test_a_discount_that_does_not_add_up_waits_and_leaves_nothing(shop, till, kati, change, reason):
     order = start_bill(kati, till)
