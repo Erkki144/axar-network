@@ -622,6 +622,8 @@ class LineRequest:
     note: str | None = None               # kitchen note ("ilma sibulata"), not a price input
     discount_pct: int | None = None       # owner 07.12: % off this line (1..100), with a reason
     discount_reason: str | None = None
+    held_price_cents: int | None = None   # F62: a bill line's own price; set by the server, never by a client
+    priced_at: datetime | None = None
 
 
 DISCOUNT_REASONS = ("STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER")
@@ -644,7 +646,8 @@ def discount_cents(base_cents: int, pct: int | None) -> int:
 def line_request(ln) -> "LineRequest":
     """The pricing request for an order line (one place: payments, close, reconcile)."""
     return LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
-                       getattr(ln, "discount_pct", None), getattr(ln, "discount_reason", None))
+                       getattr(ln, "discount_pct", None), getattr(ln, "discount_reason", None),
+                       getattr(ln, "held_price_cents", None), getattr(ln, "priced_at", None))
 
 
 def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: int,
@@ -671,7 +674,8 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
 
     Single source of truth for both real sales and quotes. The unit price is
     the approved price valid at ``at`` for the outlet ``location_id``
-    (``catalog.price_for``, P1-1a); ``at`` None = now. Returns unsaved
+    (``catalog.price_for``, P1-1a); ``at`` None = now. A bill line that holds its
+    price (F62) is sold at that. Returns unsaved
     SaleLine snapshots (never added to the session here).
     """
     from . import availability, catalog  # local: both import this module
@@ -691,7 +695,8 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             raise NotFound(f"product {req.product_id} not found")
         rate = tax_rate_for(s, p.tax_category, bdate)
         typed = availability.check_open_price(s, tenant_id, p, req.unit_price_cents)
-        unit = typed if typed is not None else catalog.price_for(s, tenant_id, p, location_id, at, before=prices_before)
+        unit = (typed if typed is not None else req.held_price_cents if req.held_price_cents is not None
+                else catalog.price_for(s, tenant_id, p, location_id, at, before=prices_before))
         pct = req.discount_pct or None
         if pct is not None:
             if not (isinstance(pct, int) and 1 <= pct <= 100) or req.discount_reason not in DISCOUNT_REASONS:

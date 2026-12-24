@@ -145,6 +145,7 @@ class QuoteLineIn(SaleLineIn):
 class QuoteIn(Strict):
     lines: Annotated[list[QuoteLineIn], Field(min_length=1, max_length=200)]
     register_id: int | None = None  # outlet prices (P1-1a); till sessions use their own register
+    order_id: Annotated[str | None, Field(max_length=36)] = None   # an open bill: its lines keep their own price (F62)
 
 
 # ------------------------------------------------------------ catalog (P1-1a)
@@ -1288,11 +1289,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/sales/quote")
     def quote_sale(body: QuoteIn, who: Catalog, s: Db):
         """Non-binding server price preview for the basket. Writes nothing."""
+        held = {}
+        if body.order_id is not None:
+            held = {ln.product_id: ln.held_price_cents for ln in visible_order(s, who, body.order_id).lines}
         return services.quote_cash_sale(
             s,
             tenant_id=who.tenant_id,
             lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
-                                        ln.discount_pct, ln.discount_reason) for ln in body.lines],
+                                        ln.discount_pct, ln.discount_reason, held.get(ln.product_id)) for ln in body.lines],
             settings=settings,
             now=settings.clock(),
             location_id=outlet_of(who, s, body.register_id),
@@ -1477,7 +1481,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
             "fired_course": o.fired_course,
             "lines": [{"product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
-                       "unit_price_cents": ln.unit_price_cents, "note": ln.note,
+                       "unit_price_cents": ln.unit_price_cents, "held_price_cents": ln.held_price_cents, "note": ln.note,
                        "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
                        "discount_text": ln.discount_text, "course": ln.course, "held": orders.held(o, ln)}
                       for ln in o.lines],

@@ -97,6 +97,10 @@
    "kassa",
    "oigused"
   ],
+  "test_open_bill_price_ui.py": [
+   "kassa",
+   "finantsid"
+  ],
   "test_durability.py": [
    "offline",
    "kassa"

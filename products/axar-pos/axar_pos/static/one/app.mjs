@@ -653,7 +653,9 @@ function submitTableMove() {
         : m.kind === 'merge' ? `${from} arve liideti: ${data.table_name}.` : `${from} tõsteti: ${data.table_name}.`, 'ok');
     } catch (e) {
       m.state = 'error'; m.target = null;
-      m.error = e instanceof ApiError && e.code === 'lines_conflict' && /amount owed/.test(e.message)
+      m.error = e instanceof ApiError && e.code === 'lines_conflict' && /different prices/.test(e.message)
+        ? 'samal tootel on arvetel erinev hind (hind muutus vahepeal) – tasuge need arved eraldi'
+        : e instanceof ApiError && e.code === 'lines_conflict' && /amount owed/.test(e.message)
         ? (m.split ? 'jagamine muudaks makstavat summat (soodustuse ümardus) – tõsta kogu rida või maksa koos'
           : 'ühendamine muudaks makstavat summat (soodustuse ümardus) – tasuge need arved eraldi')
         : (e instanceof ApiError && MOVE_ERRORS[e.code]) || e.message;
@@ -872,7 +874,8 @@ function scheduleQuote() {
   const seq = ++S.quoteSeq;
   S.quoteTimer = setTimeout(async () => {
     try {
-      const { data } = await api('/api/v1/sales/quote', { method: 'POST', body: { lines: requestLines(lines), register_id: S.registerId } });
+      const { data } = await api('/api/v1/sales/quote', { method: 'POST', body: { lines: requestLines(lines), register_id: S.registerId,
+        ...(S.mode === 'tables' && S.order ? { order_id: S.order.id } : {}) } });   // an open bill keeps its own prices
       if (seq !== S.quoteSeq) return;
       S.quote = data; S.quoteSig = sig;
     } catch (e) {
@@ -1020,7 +1023,7 @@ function renderBasket() {
       acts.append(vb);
       if (minus.disabled) minus.title = 'Köök on selle juba saanud – kasuta „Tühista“';
     }
-    const detail = p.open_price ? `vaba summa ${formatEuro(linePrice(p.id))}` : `${formatEuro(p.price_cents)} / tk`;
+    const detail = p.open_price ? `vaba summa ${formatEuro(linePrice(p.id))}` : `${formatEuro(lineOf(p.id)?.held_price_cents ?? p.price_cents)} / tk`;
     body.append(el('div', 'cart-name', p.name));
     if (note) body.append(el('div', 'cart-note', `↳ ${note}`));
     if (disc) body.append(el('div', 'cart-discount', `Soodustus −${disc.discount_pct} % · ${discountLabel(disc)}`));
