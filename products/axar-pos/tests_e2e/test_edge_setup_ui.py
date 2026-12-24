@@ -263,7 +263,7 @@ def test_a_return_the_centre_cannot_put_back_is_accepted_as_money_in_office(new_
         now = datetime.now(timezone.utc)
         services.set_stock_mode(s, coffee.tenant_id, coffee, "none", None, now)
         inventory.set_recipe(s, coffee.tenant_id, product_id=coffee.id, output_item_id=None, lines=[(item, 1_000_000)],
-                             yield_micro=1_000_000, valid_from=date(2026, 1, 1), now=now)
+                             yield_micro=1_000_000, valid_from=date(2026, 1, 1), now=now, today=now.date())
     db.dispose()
     auth_server.start()
     until(lambda: len(rows(auth_server, DeviceInbox)) == 3, 60)
