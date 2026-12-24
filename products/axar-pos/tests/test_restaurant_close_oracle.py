@@ -101,9 +101,11 @@ def test_restaurant_close_balances_inventory_drawers_and_export(day, app, clock)
     def cents(value):
         return int(Decimal(value.replace(",", ".")) * 100)
 
-    assert len(rows) == 4
-    assert sum(cents(r["Kokku €"]) for r in rows) == 13456
-    assert sum(cents(r["Tagastatud €"]) for r in rows) == 2480
+    assert sum(r["Dokument"] == "Arve" for r in rows) == 4
+    assert sum(cents(r["Kokku €"]) for r in rows if r["Dokument"] == "Arve") == 13456
+    assert sum(cents(r["Kokku €"]) for r in rows if r["Dokument"] == "Kreeditarve") == -2480
+    assert sum(cents(r["Kokku €"]) for r in rows) == 10976
+    assert sum(cents(r["Käibemaks €"]) for r in rows) == 2125
 
     for register, drawer, counted in (("R1", day["d1"], 11700), ("R2", day["d2"], 4275)):
         assert a.drawer(register)["expected_cents"] == counted
