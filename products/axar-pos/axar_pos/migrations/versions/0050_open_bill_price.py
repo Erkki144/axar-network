@@ -1,4 +1,4 @@
-"""An open bill keeps the price its goods were put on it at (F61, 24.12).
+"""An open bill keeps the price its goods were put on it at (F62, 24.12).
 
 Additive: lines of bills open during the upgrade keep NULL and are priced as before.
 """

@@ -1,4 +1,4 @@
-"""F61 on a till without the centre: a bill opened before a price change and paid after it reaches the
+"""F62 on a till without the centre: a bill opened before a price change and paid after it reaches the
 centre at its own price, and only when the centre can prove that price from its own approvals."""
 
 from datetime import timedelta

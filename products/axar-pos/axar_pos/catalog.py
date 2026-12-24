@@ -124,7 +124,7 @@ def price_for(s: Session, tenant_id: str, product: Product, location_id: int | N
 
 def was_price(s: Session, tenant_id: str, product: Product, location_id: int | None, cents: int, at: datetime,
               hours: int) -> bool:
-    """Was ``cents`` an approved price of this product here at ``at`` (F61, a bill line's held price)?
+    """Was ``cents`` an approved price of this product here at ``at`` (F62, a bill line's held price)?
     Also yes for the price before a change approved in the last ``hours``: a till may not have heard of it."""
     if resolve(s, tenant_id, product, location_id, at, before=at + timedelta(microseconds=1))[0] == cents:
         return True

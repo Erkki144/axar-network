@@ -1,4 +1,4 @@
-"""F61: a waiter's open bill keeps its price on the screen, at payment and on the receipt when the office
+"""F62: a waiter's open bill keeps its price on the screen, at payment and on the receipt when the office
 changes the price meanwhile; the next bill has the new one."""
 
 from __future__ import annotations

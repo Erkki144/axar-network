@@ -525,7 +525,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     sale_id = str(uuid.uuid4())
     lines = services._price_lines(s, tenant_id, _lines(order), bdate, sale_id, location_id=order.location_id, at=made_at,
                                   prices_before=prices_before)
-    # F61: lines sold at an earlier price than today's; the centre proves each one from its own prices.
+    # F62: lines sold at an earlier price than today's; the centre proves each one from its own prices.
     from . import catalog
     held = [[ln.line_no, rq.held_price_cents, rq.priced_at.isoformat()] for ln, rq in zip(lines, _lines(order))
             if rq.held_price_cents is not None and rq.unit_price_cents is None and rq.priced_at is not None

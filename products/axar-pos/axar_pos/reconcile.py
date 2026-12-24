@@ -668,7 +668,7 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
 
 
 def _held_unit(s: Session, sale: Sale, ln, product) -> bool:
-    """F61: the price the goods were put on the bill at, proved from the approved prices of that moment."""
+    """F62: the price the goods were put on the bill at, proved from the approved prices of that moment."""
     from . import catalog, offline
 
     row = s.execute(select(OrderLine.held_price_cents, OrderLine.priced_at).join(Order, Order.id == OrderLine.order_id).where(

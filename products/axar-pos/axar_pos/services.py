@@ -622,7 +622,7 @@ class LineRequest:
     note: str | None = None               # kitchen note ("ilma sibulata"), not a price input
     discount_pct: int | None = None       # owner 07.12: % off this line (1..100), with a reason
     discount_reason: str | None = None
-    held_price_cents: int | None = None   # F61: a bill line's own price; set by the server, never by a client
+    held_price_cents: int | None = None   # F62: a bill line's own price; set by the server, never by a client
     priced_at: datetime | None = None
 
 
@@ -675,7 +675,7 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
     Single source of truth for both real sales and quotes. The unit price is
     the approved price valid at ``at`` for the outlet ``location_id``
     (``catalog.price_for``, P1-1a); ``at`` None = now. A bill line that holds its
-    price (F61) is sold at that. Returns unsaved
+    price (F62) is sold at that. Returns unsaved
     SaleLine snapshots (never added to the session here).
     """
     from . import availability, catalog  # local: both import this module

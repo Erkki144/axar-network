@@ -207,7 +207,7 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
     stays payable. The note of a line the kitchen already has is locked: the
     kitchen would never see the change.
 
-    F61: a product keeps the price it had when it was put on the bill, also when more of it is
+    F62: a product keeps the price it had when it was put on the bill, also when more of it is
     added; taken off and put on again it gets the price of that moment. A counter basket is written
     anew before it is paid, so it always takes the price of now."""
     from . import availability, catalog
@@ -988,7 +988,7 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
                                       other.course)
                                   or ln.unit_price_cents is not None):
             raise LinesConflict("the same item differs on the two bills (note, discount, amount or course): align them first")
-        if other is not None and ln.held_price_cents != other.held_price_cents:   # F61: one line has one price
+        if other is not None and ln.held_price_cents != other.held_price_cents:   # F62: one line has one price
             raise LinesConflict("merging would change the amount owed (an item has different prices): pay the bills separately")
     # Money invariant (AION #126): the merged bill owes exactly what the two bills owed.
     # A discount is rounded per line, so 2 × (1,99 at 50 %) = 1,98 apart but 1,99 as one

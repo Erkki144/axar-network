@@ -759,7 +759,7 @@ class OrderLine(Base):
     # Open-price product only ("vaba summa"): the amount the cashier typed,
     # checked against the POS limit by the server. NULL for priced products.
     unit_price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    # F61: the approved price when the product was put on the bill, and when that was. A later price
+    # F62: the approved price when the product was put on the bill, and when that was. A later price
     # change never alters an open bill. NULL (a bill from before 0050) = the price of the moment.
     held_price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     priced_at: Mapped[datetime | None] = mapped_column(nullable=True)

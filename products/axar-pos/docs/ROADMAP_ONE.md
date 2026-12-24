@@ -34,7 +34,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Saatelehte ei saanud kontoris sisestada (F54) | koodist | mustand #276 |
 | Mustandi parandamine võis kaotada numbri või jätta arve kustutatud saatelehe külge (F58) | korratud | mustand `claude/draft-document-fixes` |
 | Omahinna eelvaade võis näidata varasema sisestuse hilinenud vastust (F59) | korratud | mustand `claude/draft-document-fixes` |
-| Avatud arve hind arvutatakse uuesti praeguse hinnaga; hinna langus pärast osamakset jätab miinusjäägi ja arvet ei saa lõpuni maksta | korratud | mustand `claude/open-bill-price` (F61) |
+| Avatud arve hind arvutatakse uuesti praeguse hinnaga; hinna langus pärast osamakset jätab miinusjäägi ja arvet ei saa lõpuni maksta | korratud | mustand `claude/open-bill-price` (F62) |
 | Asukoha juht ei pääse päeva sulgemise, töötajate ja seadmete vaatesse | koodist | ootab omaniku luba (õiguste muudatus) |
 | Saalis jääb laud pärast toidu viimist olekusse „valmis“, kuni arve makstakse | koodist | |
 | Arvete ühendamine ja jagamine kaotab köögi oleku; tõstetud arve pilet kannab vana laua nime | agendi leid | |

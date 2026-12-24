@@ -145,7 +145,7 @@ class QuoteLineIn(SaleLineIn):
 class QuoteIn(Strict):
     lines: Annotated[list[QuoteLineIn], Field(min_length=1, max_length=200)]
     register_id: int | None = None  # outlet prices (P1-1a); till sessions use their own register
-    order_id: Annotated[str | None, Field(max_length=36)] = None   # an open bill: its lines keep their own price (F61)
+    order_id: Annotated[str | None, Field(max_length=36)] = None   # an open bill: its lines keep their own price (F62)
 
 
 # ------------------------------------------------------------ catalog (P1-1a)

@@ -186,7 +186,7 @@ def _made_at(s: Session, tenant_id: str, location_id: int, w: dict, settings, no
 
 
 def _held_prices(s: Session, tenant_id: str, location_id: int, payload: dict, made_at: datetime) -> dict:
-    """{line_no: (cents, when)} of a till bill whose goods were put on it before a price change (F61).
+    """{line_no: (cents, when)} of a till bill whose goods were put on it before a price change (F62).
     The till only claims it: each price must be one the centre itself had approved at that moment."""
     rows = payload.get("held")
     if rows is None:

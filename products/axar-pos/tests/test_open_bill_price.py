@@ -1,4 +1,4 @@
-"""F61: an open bill keeps the price its goods were put on it at.
+"""F62: an open bill keeps the price its goods were put on it at.
 
 Before: 2 x 2,50 on a table became 6,00 when the price rose to 3,00; after 4,00 was paid and the price fell to
 1,50 the bill was -1,00 and could not be closed. Every expected sum is written out here."""
