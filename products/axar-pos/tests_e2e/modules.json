@@ -27,6 +27,7 @@
   "test_exact_quantity_ui.py": ["ladu", "retseptuur"],
   "test_kitchen_units_ui.py": ["ladu", "retseptuur"],
   "test_correct_draft_ui.py": ["ladu"],
+  "test_delivery_note_ui.py": ["ladu"],
   "test_stocktake_ui.py": ["ladu"],
   "test_stocktake_pending_ui.py": ["ladu"],
   "test_item_packs_ui.py": ["ladu"],

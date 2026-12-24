@@ -294,7 +294,8 @@
       "failure_catalog_ids": [
         "F22",
         "F26",
-        "F53"
+        "F53",
+        "F54"
       ],
       "backend": [
         {
@@ -325,6 +326,10 @@
         },
         {
           "node": "tests_e2e/test_correct_draft_ui.py::test_a_wrong_draft_is_corrected_and_another_one_removed",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_delivery_note_ui.py::test_an_invoice_for_a_delivery_note_changes_the_cost_not_the_quantity",
           "minimum_cases": 1
         }
       ]
