@@ -194,30 +194,26 @@ def problem(s: Session, *, tenant_id: str, device_id: str, seq: int, entry_at: d
     body = json.loads(snap.body)
     if newer is not None and entry_at > newer.issued_at + timedelta(hours=body["offline_limit_hours"]) + TOLERANCE:
         return f"permission version {version} had expired"
-    in_force = _in_force(s, snap, entry_at)
-    for b, when in ((body, "in the till's permission version"), (json.loads(in_force.body), "when the entry was made")):
+    in_force = json.loads(_in_force(s, snap, entry_at).body)
+    for b, when in ((body, "in the till's permission version"), (in_force, "when the entry was made")):
         why = _denied(b, payload.get("cashier_id"), "refund.request" if refund else permission)
         if why is None and refund:
             why = _approver_denied(b, payload.get("cashier_id"), payload.get("approved_by"), payload.get("role"))
-        if why is None and manager:
-            why = _manager_denied(b, payload.get("cashier_id"), payload.get("approved_by"))
         if why:
             return f"{why} {when}"
+    if manager and _manager_in_all((body, in_force), payload.get("cashier_id"), payload.get("approved_by")) is None:
+        return "no manager or owner approved this in both the till's permission version and the one when the entry was made"
     return None
 
 
-def discount_problem(s: Session, *, tenant_id: str, device_id: str, version, entry_at: datetime | None, by: str,
+def discount_manager(s: Session, *, tenant_id: str, device_id: str, version, entry_at: datetime | None, by: str,
                      approved_by: str | None) -> str | None:
-    """Why a discount above the limit is not proven to be a manager's, by the same two versions as the
-    entry itself (``problem``, which checked the version and the time): the till's own and the one in force."""
+    """The one person proven to be the manager behind a discount above the limit, by the same two versions as
+    the entry itself (``problem``, which checked the version and the time): the till's own and the one in force."""
     snap = s.get(PermissionSnapshot, (tenant_id, version)) if type(version) is int and 0 < version < 2**31 else None
     if snap is None or snap.device_id != device_id or entry_at is None:
-        return "no permission version proves it"
-    for b, when in ((json.loads(snap.body), "in the till's permission version"),
-                    (json.loads(_in_force(s, snap, entry_at).body), "when the bill was paid")):
-        if why := _manager_denied(b, by, approved_by):
-            return f"{why} {when}"
-    return None
+        return None
+    return _manager_in_all((json.loads(snap.body), json.loads(_in_force(s, snap, entry_at).body)), by, approved_by)
 
 
 def _in_force(s: Session, snap: PermissionSnapshot, at: datetime) -> PermissionSnapshot:
@@ -252,12 +248,14 @@ def _approver_denied(body: dict, staff_id, approver_id, role) -> str | None:
     return None
 
 
-def _manager_denied(body: dict, staff_id: str, approver_id) -> str | None:
-    def is_manager(who) -> bool:
-        return isinstance(who, str) and bool(set(body["staff"].get(who, {}).get("roles", ())) & set(auth.MANAGER_ROLES))
-    if is_manager(staff_id) or (approver_id != staff_id and is_manager(approver_id)):
-        return None
-    return "no manager or owner approved this"
+def _manager_in_all(bodies: tuple[dict, ...], staff_id, approver_id) -> str | None:
+    """The approver, else the person who acted, who is a manager in EVERY version. One person must be:
+    two people who swapped roles between the versions do not add up to a manager."""
+    for who in (approver_id, staff_id):
+        if isinstance(who, str) and all(
+                set(b["staff"].get(who, {}).get("roles", ())) & set(auth.MANAGER_ROLES) for b in bodies):
+            return who
+    return None
 
 
 # ---------------------------------------------------------------------- edge

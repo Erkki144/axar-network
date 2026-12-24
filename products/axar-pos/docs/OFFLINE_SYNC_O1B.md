@@ -501,8 +501,10 @@ Tests: `tests/test_till_bill_discounts.py`, `tests_e2e/test_edge_setup_ui.py`. N
 | Rule | How |
 |---|---|
 | The centre works the discount out itself | same half-up rule; percentage and cents must fit on every line, not only in the total. Otherwise the bill waits (`price_mismatch`) |
-| Above the limit a manager stands behind it | the approver must be a manager here both in the till's permission version and in the one in force when the bill was paid; otherwise the bill waits (`discount_approval`) |
-| The guest has already paid, so there is a way out | OFFICE shows the lines and "Kinnita soodustus ja võta müük vastu" (`POST /api/v1/sync/quarantine/{id}/accept-discounts`). That manager becomes the approver; log event `sync.discount_accepted`. A plain retry approves nothing |
+| Above the limit a manager stands behind it | one and the same person must be a manager here both in the till's permission version and in the one in force when the bill was paid (the same holds for cash taken out and a drawer difference); that person is written down. Otherwise the bill waits (`discount_approval`) |
+| The guest has already paid, so there is a way out | OFFICE shows the lines and "Kinnita soodustus ja võta müük vastu" (`POST /api/v1/sync/quarantine/{id}/accept-discounts`). That manager becomes the approver; log event `sync.discount_accepted`, in several rows when more than 30 lines were approved, so none is cut off. A plain retry approves nothing |
+| The approval holds only for what was shown | the list gives a `proof` of the entry, the limit and the lines, and the button sends it back. If the limit or the set of lines has changed, also while the bill is being recorded, nothing is approved (`discounts_changed`) and OFFICE shows the new list |
+| The longest bill a till may make is received | an entry may be 120 000 characters (was 20 000: about 90 discounted lines were refused, and a refused entry blocks every later one of that till) |
 | With an older price | one button accepts both, and only when both were shown |
 
 The limit is the centre's limit at the time of receiving, so a bill made before OFFICE lowered the limit may wait too.

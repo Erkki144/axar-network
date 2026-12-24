@@ -186,7 +186,7 @@ def _made_at(s: Session, tenant_id: str, location_id: int, w: dict, settings, no
 
 def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
                prices_before: datetime | None = None, discounts: dict[int, payments.TillDiscount] | None = None,
-               accepted_by: str | None = None) -> tuple[Register, list, datetime, datetime | None, list[int]]:
+               accepted_by: tuple[str, frozenset[int]] | None = None) -> tuple[Register, list, datetime, datetime | None, list[int]]:
     reg = _entry_register(s, tenant_id, device_id, payload, settings)
     _require_authority(s, tenant_id, device_id, w, payload, settings, now)
     # Before the price: whoever then accepts an older price has seen the discount too.
@@ -222,6 +222,7 @@ def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dic
     return reg, lines, made_at, prices_before, accepted
 
 
+DISCOUNT_LOG_LINES = 30          # line numbers in one log row
 _LABEL = re.compile(r"[A-Z0-9]{1,8}-(\d{6,8})")
 
 
@@ -277,11 +278,11 @@ def _printed_refund(payload: dict) -> str | None:
 
 def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
            on_success, prices_before: datetime | None = None, late: bool = False, money_only: bool = False,
-           discounts_by: str | None = None) -> str:
+           discounts_by: tuple[str, frozenset[int]] | None = None) -> str:
     """Apply one entry; ``on_success(sess, sale_id)`` runs inside the same
     transaction just before commit. Returns the sale id. Raises _Quarantine.
     ``late``: a manager's retry, which may add to the entry's own closed shift.
-    ``discounts_by``: the manager who accepts the bill's unapproved discounts."""
+    ``discounts_by``: the manager who accepts the bill's unapproved discounts, and the lines they were shown."""
     if not isinstance(payload, dict):
         raise _Quarantine("invalid payload: expected object")
     if w["type"] == "refund":
@@ -312,8 +313,11 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
             raise _Quarantine("cash_mismatch: till cash due differs from central sale")
         on_success(sess, sale.id)
         if accepted:
-            auth.audit(sess, now, "sync.discount_accepted", "ok", tenant_id=tenant_id, device_id=device_id, staff_id=discounts_by,
-                       detail=json.dumps({"seq": int(w["seq"]), "sale": sale.id, "lines": accepted}))
+            # The log keeps 300 characters of a row: a long bill takes several, each whole, so no line is lost.
+            for i in range(0, len(accepted), DISCOUNT_LOG_LINES):
+                auth.audit(sess, now, "sync.discount_accepted", "ok", tenant_id=tenant_id, device_id=device_id, staff_id=discounts_by[0],
+                           detail=json.dumps({"seq": int(w["seq"]), "sale": sale.id, "of": len(accepted),
+                                              "lines": accepted[i:i + DISCOUNT_LOG_LINES]}))
         if prices_before is not None:
             note = f"older_price: {expected_total} at the prices before {prices_before.isoformat()}"
             row = sess.scalar(select(DeviceInbox).where(DeviceInbox.tenant_id == tenant_id, DeviceInbox.entry_id == w["id"]))
@@ -398,19 +402,21 @@ def _unapproved(s: Session, tenant_id: str, device_id: str, entry_at: datetime |
         return {}
     limit, out = orders.discount_free_pct(s, tenant_id), {}
     for no, d in discounts.items():
-        why = authority.discount_problem(s, tenant_id=tenant_id, device_id=device_id, version=payload.get("authority_version"),
+        who = authority.discount_manager(s, tenant_id=tenant_id, device_id=device_id, version=payload.get("authority_version"),
                                          entry_at=entry_at, by=d.by, approved_by=d.approved_by) if d.pct > limit else None
-        if why is not None:
-            out[no] = f"{d.pct} % off line {no} is above the limit of {limit} % and {why}"
-        elif d.pct <= limit:
-            d.approved_by = None            # nobody had to approve it: an unproved name is not kept
+        if d.pct > limit and who is None:
+            out[no] = f"{d.pct} % off line {no} is above the limit of {limit} % and no manager or owner is proven to have approved it"
+        else:
+            d.approved_by = who             # the proven one; None when nobody had to approve it
     return out
 
 
 def _check_discounts(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict,
-                     discounts: dict[int, payments.TillDiscount], settings, accepted_by: str | None) -> list[int]:
+                     discounts: dict[int, payments.TillDiscount], settings,
+                     accepted_by: tuple[str, frozenset[int]] | None) -> list[int]:
     """Every discount was given by somebody of this till, and above the limit a manager stands behind it:
-    the till's, or the one who accepts it in OFFICE (``accepted_by``). Returns the lines accepted there."""
+    the till's, or the one who accepts it in OFFICE (``accepted_by``: who, and the lines they were shown;
+    the limit is read again here, and any other set of lines waits). Returns the lines accepted there."""
     if not settings.demo_identity:
         for d in discounts.values():
             if d.by != payload.get("cashier_id") and not authority.ever_on_till(s, tenant_id, device_id, d.by):
@@ -418,8 +424,10 @@ def _check_discounts(s: Session, tenant_id: str, device_id: str, w: dict, payloa
     open_ = _unapproved(s, tenant_id, device_id, _entry_at(w), payload, discounts, settings)
     if open_ and accepted_by is None:
         raise _Quarantine("discount_approval: " + "; ".join(open_.values()))
+    if accepted_by is not None and set(open_) != accepted_by[1]:
+        raise _Quarantine("discount_approval: the discounts that need approval have changed; reload the list")
     for no in open_:
-        discounts[no].approved_by = accepted_by
+        discounts[no].approved_by = accepted_by[0]
     return sorted(open_)
 
 
@@ -969,7 +977,8 @@ def accept_money_only(s: Session, *, tenant_id: str, row_id: int, actor: str, se
 
 
 def open_discounts(s: Session, row: DeviceInbox, settings) -> dict | None:
-    """The discounts of a waiting bill that need a manager's word, as the till described them."""
+    """The discounts of a waiting bill that need a manager's word, as the till described them.
+    ``proof`` names exactly this entry, limit and set of lines: an approval holds for nothing else."""
     if row.entry_type != "sale" or row.entry_at is None:
         return None
     payload = review_payload(row)
@@ -988,28 +997,36 @@ def open_discounts(s: Session, row: DeviceInbox, settings) -> dict | None:
         Product.tenant_id == row.tenant_id, Product.sku.in_({x[0] for x in sold.values()}))).all())
     people = dict(s.execute(select(Staff.id, Staff.display_name).where(
         Staff.tenant_id == row.tenant_id, Staff.id.in_({given[no].by for no in waits}))).all())
-    return {"limit_pct": orders.discount_free_pct(s, row.tenant_id),
-            "lines": [{"name": goods.get(sold[no][0], sold[no][0]), "quantity": sold[no][1], "pct": given[no].pct,
+    limit = orders.discount_free_pct(s, row.tenant_id)
+    shown = [[no, given[no].pct, given[no].cents] for no in sorted(waits)]
+    proof = hashlib.sha256(json.dumps([row.entry_id, row.payload_hash, limit, shown]).encode()).hexdigest()
+    return {"limit_pct": limit, "proof": proof,
+            "lines": [{"line_no": no, "name": goods.get(sold[no][0], sold[no][0]), "quantity": sold[no][1], "pct": given[no].pct,
                        "discount_cents": given[no].cents, "reason_code": given[no].reason, "reason_text": given[no].text,
                        "given_by": people.get(given[no].by)} for no in sorted(waits)]}
 
 
-def accept_discounts(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now: datetime,
+class DiscountsChanged(services.Conflict):
+    code = "discounts_changed"
+
+
+def accept_discounts(s: Session, *, tenant_id: str, row_id: int, actor: str, proof: str, settings, now: datetime,
                      replaced_at: datetime | None = None, location_ids: frozenset[int | None] | None = None) -> DeviceInbox:
-    """A manager approves, afterwards and in their own name, the discounts shown to them. ``replaced_at``: the
-    older price shown with them (``older_price``). Every other check of a normal retry still applies."""
+    """A manager approves, afterwards and in their own name, the discounts shown to them (``proof``, from
+    ``open_discounts``) and no others. ``replaced_at``: the older price shown with them (``older_price``). Every other check of a normal retry still applies."""
     row = _locked_row(s, tenant_id, row_id, location_ids)
-    proof = older_price(s, row) if replaced_at is not None else None
-    if open_discounts(s, row, settings) is None or (proof["replaced_at"] if proof else None) != replaced_at:
+    older = older_price(s, row) if replaced_at is not None else None
+    waits = open_discounts(s, row, settings)
+    if waits is None or waits["proof"] != proof or (older["replaced_at"] if older else None) != replaced_at:
         s.rollback()
-        raise services.Conflict("this entry has no such discount to approve; reload the list")
+        raise DiscountsChanged("the discounts to approve are not the ones that were shown; reload the list")
     return retry(s, tenant_id=tenant_id, row_id=row_id, actor=actor, settings=settings, now=now, location_ids=location_ids,
-                 prices_before=replaced_at, with_discounts=True)
+                 prices_before=replaced_at, discount_lines=frozenset(x["line_no"] for x in waits["lines"]))
 
 
 def retry(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now: datetime,
           location_ids: frozenset[int | None] | None = None, prices_before: datetime | None = None,
-          without_goods: bool = False, with_discounts: bool = False) -> DeviceInbox:
+          without_goods: bool = False, discount_lines: frozenset[int] | None = None) -> DeviceInbox:
     """Apply a quarantined entry again (after fixing the cause, e.g. opening
     the drawer or adding the product). Same idempotency key: never sells twice.
     It is recorded in the shift it was made in, also when that one is closed."""
@@ -1020,7 +1037,7 @@ def retry(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now:
     shift = own_shift(s, tenant_id, row.device_id, row.seq) if row.entry_type in MONEY_TYPES else None
     closed = shift.id if shift is not None and shift.status != "open" else None
 
-    note = "discount accepted" if with_discounts else "older price accepted" if prices_before else "accepted as money only" if without_goods else "applied on retry"
+    note = "discount accepted" if discount_lines else "older price accepted" if prices_before else "accepted as money only" if without_goods else "applied on retry"
 
     def done(sess: Session, sale_id: str) -> None:
         if closed is not None:
@@ -1033,7 +1050,7 @@ def retry(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now:
     try:
         _apply(s, tenant_id=tenant_id, device_id=row.device_id, w=w, payload=json.loads(row.payload),
                settings=settings, now=now, on_success=done, prices_before=prices_before, late=True,
-               money_only=without_goods, discounts_by=actor if with_discounts else None)
+               money_only=without_goods, discounts_by=(actor, discount_lines) if discount_lines else None)
     except _Quarantine as e:
         s.rollback()
         raise services.Conflict(f"still cannot be applied: {e}") from None

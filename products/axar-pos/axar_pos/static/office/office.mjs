@@ -628,8 +628,13 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       }
       const asGiven = off && button('Kinnita soodustus ja võta müük vastu', 'primary-btn q-discounts', null, async () => {
         asGiven.disabled = true;
-        try { await call(`/api/v1/sync/quarantine/${r.id}/accept-discounts`, { method: 'POST', body: { replaced_at: old ? old.replaced_at : null } }); st.report = null; announce('Soodustus kinnitatud, müük võeti vastu'); await renderQuarantine(body); }
-        catch (e) { asGiven.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
+        try { await call(`/api/v1/sync/quarantine/${r.id}/accept-discounts`, { method: 'POST', body: { proof: off.proof, replaced_at: old ? old.replaced_at : null } }); st.report = null; announce('Soodustus kinnitatud, müük võeti vastu'); await renderQuarantine(body); }
+        catch (e) {
+          asGiven.disabled = false;
+          if (!(e instanceof ApiError && e.code === 'discounts_changed')) { msg.replaceChildren(stateBox('error', errText(e))); return; }
+          await renderQuarantine(body);
+          body.prepend(stateBox('error', 'Kinnitamist vajavad soodustused on vahepeal muutunud. Midagi ei kinnitatud; vaata uus nimekiri üle.'));
+        }
       });
       if (off) {
         li.append(el('p', 'q-older', `Kassas anti soodustus üle piiri (${off.limit_pct} %) ja juhi kinnitust ei saa tõendada. Klient on juba maksnud; kinnitus läheb kirja sinu nimele.`));

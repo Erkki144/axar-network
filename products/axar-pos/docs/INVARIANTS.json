@@ -191,7 +191,8 @@
         "F33",
         "F34",
         "F49",
-        "F51"
+        "F51",
+        "F64"
       ],
       "backend": [
         {
@@ -280,6 +281,14 @@
         },
         {
           "node": "tests/test_till_bill_discounts.py::test_a_manager_the_centre_had_already_dismissed_does_not_count",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_an_approval_holds_only_for_the_lines_and_the_limit_that_were_shown",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_two_people_who_are_managers_by_turns_do_not_make_one_approval",
           "minimum_cases": 1
         }
       ],

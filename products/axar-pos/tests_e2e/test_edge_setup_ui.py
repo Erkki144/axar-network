@@ -419,6 +419,14 @@ def test_a_discount_above_the_limit_is_approved_in_office(new_till, auth_server)
         o.screenshot(path=shot)
     o.set_viewport_size({"width": 360, "height": 740})
     assert o.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    db = create_engine(auth_server.env["AXAR_POS_DATABASE_URL"])
+    with Session(db) as s:                                                  # another manager changes the limit; this list is still open
+        offline.set_offline_limit(s, tenant_id="demo", hours=72, actor="office", now=datetime.now(timezone.utc), discount_free_pct=5)
+    db.dispose()
+    row.locator(".q-discounts").click()
+    expect(o.get_by_text("Kinnitamist vajavad soodustused on vahepeal muutunud")).to_be_visible()
+    expect(row).to_contain_text("üle piiri (5 %)")                          # the list was read again; nothing is recorded
+    assert rows(auth_server, Sale) == []
     row.locator(".q-discounts").click()
     expect(o.locator("#quarantine-list")).to_have_count(0)
     [sale] = rows(auth_server, Sale)
