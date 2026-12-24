@@ -946,10 +946,29 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   // append their table to the same view).
   let stockGen = 0;
 
+  // F69: the browser sends no click when the pressed button leaves the page before it is let go. A redraw
+  // therefore waits for the press (mouse, finger, or Space on a button) to end. The end is one task late,
+  // so the click itself comes first; losing the window ends it too, or live updates would stop for good.
+  let pressing = null;
+  let letGo = null;
+  let ending = 0;
+  const pressStart = () => { clearTimeout(ending); pressing ||= new Promise((done) => { letGo = done; }); };
+  const pressEnd = () => {
+    clearTimeout(ending);
+    if (pressing) ending = setTimeout(() => { pressing = null; letGo(); }, 0);
+  };
+  document.addEventListener('pointerdown', (ev) => { if (ev.button === 0) pressStart(); }, true);
+  document.addEventListener('keydown', (ev) => { if (ev.key === ' ' && ev.target.closest?.('button, summary')) pressStart(); }, true);
+  document.addEventListener('keyup', (ev) => { if (ev.key === ' ') pressEnd(); }, true);
+  for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, pressEnd, true);
+  window.addEventListener('blur', pressEnd);
+  const pressOver = async () => { while (pressing) await pressing; };
+
   async function renderStock(body) {
     const gen = ++stockGen;
     const [{ data: rows }, { data: variances }] = await Promise.all([
       api('/api/v1/inventory/stock'), api('/api/v1/inventory/price-variances')]);
+    await pressOver();
     if (gen !== stockGen) return;
     body.replaceChildren(el('div', 'section-label', 'Laoseis'),
       el('p', 'muted', 'Väärtus on liikuva kaalutud keskmise omahinnaga (km-ta). Müügid kantakse laost maha automaatselt.'));
@@ -1087,6 +1106,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const reuse = kept && kept.dataset.item === String(r.item_id);
     const [{ data: moves }, packs] = await Promise.all([api(`/api/v1/inventory/items/${r.item_id}/card`),
       reuse ? kept : packsPanel(r)]);
+    await pressOver();
     if (gen !== stockGen) return;
     // The panel may have been replaced while the card was being read (a pack was just saved): the one
     // on screen now is the current one, putting ``kept`` back would hide the new pack.
@@ -1095,9 +1115,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     // Keep an open source document on a live stock refresh, like the pack editor.
     const opened = new Map(reuse ? [...body.querySelectorAll('.movement-receipt[open]')]
       .map(d => [d.dataset.movement, d]) : []);
-    body.replaceChildren();
-    const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.addEventListener('click', () => { st.card = null; renderStock(body); });
-    body.append(back, el('div', 'section-label', `Laokaart: ${r.name}`), panel);
+    // The same item's panel is not even moved: taking it out and putting it back would drop the keyboard
+    // focus, and the rest of a half-typed name would go nowhere (F69). Only the table below is new.
+    if (panel === shown) while (panel.nextSibling) panel.nextSibling.remove();
+    else {
+      const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.addEventListener('click', () => { st.card = null; renderStock(body); });
+      body.replaceChildren(back, el('div', 'section-label', `Laokaart: ${r.name}`), panel);
+    }
     const table = el('table', 'sales-table inv-card'); const th = el('thead'); const hr = el('tr');
     for (const h of ['Kuupäev', 'Liik', 'Ladu', 'Kogus', 'Väärtus', 'Omahinda (kulu)', 'Alusdokument']) hr.append(el('th', null, h));
     th.append(hr); const tb = el('tbody');
