@@ -246,7 +246,8 @@ def test_invoice_shows_100th_recipe_component_and_direct_line_separately(office)
     # Wait for the real worker, then use the real invoice view rather than a mock API.
     for _ in range(50):
         trace=httpx.get(f"{srv.base}/api/v1/admin/trace/sales/{sold['id']}",headers=MANAGER,timeout=5).json()
-        if len(trace.get("stock_movements",[]))==101:
+        # both workers are done: the movements and the accounting export row (F60)
+        if len(trace.get("stock_movements",[]))==101 and trace["stock_cost_evidence"][0]["status"]!="pending":
             break
         p.wait_for_timeout(100)
     assert len(trace.get("stock_movements",[]))==101

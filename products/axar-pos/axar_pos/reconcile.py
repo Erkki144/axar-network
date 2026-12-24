@@ -816,7 +816,8 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
         evidence = {"document_id": doc.id, "type": typ, "status": "held", "cogs_cents": None}
         if len(candidates) == 1:
             ev = candidates[0]
-            if not any(a["consumer"] == "stock.consume" for a in applied.get(ev.id, [])):
+            # Two workers: the proof needs both the movements and the accounting export row.
+            if not {"stock.consume", "books.export"} <= {a["consumer"] for a in applied.get(ev.id, [])}:
                 evidence["status"] = "pending"
             else:
                 try:
