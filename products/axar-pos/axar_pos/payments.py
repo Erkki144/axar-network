@@ -43,9 +43,12 @@ from .config import Settings
 from .models import (
     BankTransaction,
     CustomerInvoice,
+    DiningTable,
     DrawerSession,
     Order,
+    OrderLine,
     Payment,
+    Register,
     Sale,
 )
 from .money import round_cash
@@ -510,12 +513,17 @@ def _after_change(s: Session, tenant_id: str, order: Order, now: datetime, setti
 
 
 def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, register_id: int, actor: str,
-                now: datetime, settings: Settings) -> Sale:
-    """The immutable receipt for the whole bill (VAT recognized here)."""
-    drawer = _open_drawer(s, tenant_id, register_id)
-    bdate = services.business_date_for(now, settings)
+                now: datetime, settings: Settings, *, made_at: datetime | None = None, drawer: DrawerSession | None = None,
+                printed_receipt: tuple[int, str | None] | None = None, prices_before: datetime | None = None,
+                key: str | None = None, device_id: str | None = None) -> Sale:
+    """The immutable receipt for the whole bill (VAT recognized here). The keywords are for a till's
+    own bill that arrives later (``record_till_bill``); see ``services.create_cash_sale``."""
+    drawer = drawer or _open_drawer(s, tenant_id, register_id)
+    made_at = made_at or now
+    bdate = services.business_date_for(made_at, settings)
     sale_id = str(uuid.uuid4())
-    lines = services._price_lines(s, tenant_id, _lines(order), bdate, sale_id, location_id=order.location_id, at=now)
+    lines = services._price_lines(s, tenant_id, _lines(order), bdate, sale_id, location_id=order.location_id, at=made_at,
+                                  prices_before=prices_before)
     total = sum(x.gross_cents for x in lines)
     if total != st.total:
         raise BillChanged("prices changed while settling; reload the bill")
@@ -536,12 +544,14 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     # Same numbering + journal as every other sale (O1a): per-register series,
     # hash-chained journal entry in this transaction.
     till = services.get_register(s, tenant_id, register_id)
-    register_receipt_no, receipt_label = journal.next_register_receipt(s, tenant_id, till)
+    register_receipt_no, receipt_label = (
+        journal.next_register_receipt(s, tenant_id, till) if printed_receipt is None
+        else journal.keep_register_receipt(s, tenant_id, till, *printed_receipt))
     sale = Sale(id=sale_id, tenant_id=tenant_id, receipt_no=receipt_no, register_id=register_id,
                 register_receipt_no=register_receipt_no, receipt_label=receipt_label,
                 stock_warehouse_id=stock_wh,  # #69
-                drawer_session_id=drawer.id, cashier_id=actor, idempotency_key=f"bill:{order.id}",
-                request_hash=_hash({"bill": order.id}), correlation_id=str(uuid.uuid4()), created_at=now,
+                drawer_session_id=drawer.id, cashier_id=actor, idempotency_key=key or f"bill:{order.id}", device_id=device_id,
+                request_hash=_hash({"bill": order.id}), correlation_id=str(uuid.uuid4()), created_at=made_at,
                 business_date=bdate, payment_method=tenders[0] if len(tenders) == 1 else "mixed",
                 net_cents=total - vat, vat_cents=vat, total_cents=total, cash_rounding_cents=st.rounding,
                 # cash part only (amount + rounding of cash legs); the drawer
@@ -552,9 +562,8 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     s.add(sale)
     s.add_all(lines)
     s.flush()
-    # Same path as cash sales (O1b): on an edge node this also queues the entry
-    # for sync. Central ingest does not re-create bill sales (split tenders,
-    # card, transfer) automatically yet: they go to the manager's review queue.
+    # Same path as cash sales (O1b): on an edge node this also queues the entry for
+    # sync. The centre records it from ``payments`` (``record_till_bill``).
     journal.record(s, settings, tenant_id=tenant_id, register_id=register_id, entry_type="sale",
                    entity_id=sale_id, summary=journal.sale_summary(sale, lines), now=now,
                    payload={"kind": "bill", "register_code": services.get_register(s, tenant_id, register_id).code,
@@ -564,7 +573,13 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                             **stock_modes,
                             "tenders": [[p.method, p.amount_cents] for p in st.payments
                                         if p.status in ("captured", "pending")],
-                            "expect": {"total_cents": total, "register_receipt_no": register_receipt_no,
+                            "table": {"kind": order.table.kind, "code": order.table.code, "name": order.table.name},
+                            "payments": [_till_payment(s, settings, p) for p in st.payments
+                                         if p.status in ("captured", "pending")],
+                            **({"discounts": [[ln.line_no, ln.discount_pct, ln.discount_reason] for ln in lines
+                                              if ln.discount_pct]} if any(ln.discount_pct for ln in lines) else {}),
+                            "expect": {"total_cents": total, "cash_due_cents": sale.cash_due_cents,
+                                       "register_receipt_no": register_receipt_no,
                                        "receipt_label": receipt_label}})
     from .models import RefundAllocation, SaleRefundState
 
@@ -585,9 +600,109 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                   for ln in lines],
     }
     events.emit(s, tenant_id=tenant_id, type="pos.sale.completed", version=2, payload=payload,
-                aggregate_type="sale", aggregate_id=sale.id, aggregate_version=1, now=now,
+                aggregate_type="sale", aggregate_id=sale.id, aggregate_version=1, now=made_at,
                 correlation_id=sale.correlation_id, location_id=order.location_id)
     return sale
+
+
+# ------------------------------------------------------- a bill settled on a till
+
+
+def _till_payment(s: Session, settings: Settings, p: Payment) -> dict:
+    """EDGE: one settling tender as the centre needs it. ``shift`` is the journal entry that
+    opened the drawer the cash went into: a bill may be paid over two shifts."""
+    from . import journal
+    from .drawer_sync import OPEN
+
+    return {"id": p.id, "method": p.method, "status": p.status, "amount_cents": p.amount_cents,
+            "rounding_cents": p.rounding_cents, "tendered_cents": p.tendered_cents, "change_cents": p.change_cents,
+            "provider_ref": p.provider_ref, "by": p.created_by, "at": _aware(p.created_at).isoformat(),
+            "shift": journal.entry_id_for(s, p.tenant_id, settings, str(p.drawer_session_id), OPEN)
+            if p.drawer_session_id is not None else None}
+
+
+@dataclass
+class TillTender:
+    id: str
+    method: str                     # cash | card, always captured
+    amount: int
+    rounding: int
+    tendered: int
+    change: int
+    drawer_id: int | None           # cash only
+    provider_ref: str | None
+    by: str
+    at: datetime
+
+
+def _till_table(s: Session, tenant_id: str, register: Register, code: str | None) -> int:
+    """The real table with this code in the register's place, else the register's hidden counter
+    table (made here if missing; no commit, unlike ``orders.express_table``)."""
+    from sqlalchemy.dialects import postgresql, sqlite
+
+    if code is not None:
+        found = s.scalar(select(DiningTable.id).where(
+            DiningTable.tenant_id == tenant_id, DiningTable.location_id == register.location_id,
+            DiningTable.kind == "table", DiningTable.code == code))
+        if found is not None:
+            return found
+    ins = (postgresql.insert if s.get_bind().dialect.name == "postgresql" else sqlite.insert)(DiningTable)
+    s.execute(ins.values(tenant_id=tenant_id, location_id=register.location_id, code=f"EXPRESS-{register.id}",
+                         name=f"Kiirmüük · {register.name}", kind="express", register_id=register.id, active=True)
+              .on_conflict_do_nothing())
+    return s.scalar(select(DiningTable.id).where(DiningTable.tenant_id == tenant_id, DiningTable.kind == "express",
+                                                 DiningTable.register_id == register.id))
+
+
+def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id: str, table_code: str | None,
+                     lines: list[services.LineRequest], tenders: list[TillTender], total_cents: int, cashier_id: str,
+                     idempotency_key: str, settings: Settings, now: datetime, made_at: datetime,
+                     closed_shift_id: int | None, before_commit, printed_receipt=None,
+                     prices_before: datetime | None = None, actor_device_id: str | None = None) -> tuple[Sale, bool]:
+    """CENTRAL (only ``sync``): a bill that a till already settled in cash and / or by card, recorded
+    as one closed bill with its tenders and its receipt, in one transaction. Nothing is asked from a
+    terminal. Each cash tender goes into the shift that took it; the receipt into ``closed_shift_id``
+    or the register's open drawer. A closed shift changes only as ``add_to_closed_shift`` allows."""
+    if (done := services._find_by_key(s, tenant_id, idempotency_key)) is not None:
+        return done, True
+    drawer = (_open_drawer(s, tenant_id, register.id) if closed_shift_id is None
+              else services.get_drawer(s, tenant_id, closed_shift_id))
+    order = Order(id=order_id, tenant_id=tenant_id, location_id=register.location_id,
+                  table_id=_till_table(s, tenant_id, register, table_code), status="paid", version=1,
+                  opened_by=cashier_id, created_at=made_at, updated_at=made_at,
+                  lines=[OrderLine(tenant_id=tenant_id, product_id=ln.product_id, quantity=ln.quantity,
+                                   unit_price_cents=ln.unit_price_cents) for ln in lines])
+    s.add(order)
+    s.flush()
+    for d_id in sorted({drawer.id, *(t.drawer_id for t in tenders if t.method == "cash")}):
+        cash = [t.amount + t.rounding for t in tenders if t.method == "cash" and t.drawer_id == d_id]
+        if services.get_drawer(s, tenant_id, d_id).status == "open":
+            for cents in cash:
+                _claim_cash(s, tenant_id, d_id, cents)
+        else:                       # also without cash: a shift in a Z report takes no receipt either
+            services.add_to_closed_shift(s, tenant_id, d_id, now, cash_sales_cents=sum(cash), sale_count=len(cash))
+    pays = [Payment(id=t.id, tenant_id=tenant_id, order_id=order.id, method=t.method, status="captured",
+                    amount_cents=t.amount, rounding_cents=t.rounding, tendered_cents=t.tendered, change_cents=t.change,
+                    register_id=register.id, drawer_session_id=t.drawer_id, provider_ref=t.provider_ref,
+                    idempotency_key=f"{idempotency_key}:{i}", request_hash=_hash([t.id, t.method, t.amount]),
+                    created_by=t.by, created_at=t.at, updated_at=t.at) for i, t in enumerate(tenders, start=1)]
+    paid, rounding = sum(t.amount for t in tenders), sum(t.rounding for t in tenders)
+    sale = _issue_sale(s, tenant_id, order, BillState(total_cents, paid, 0, 0, total_cents - paid, rounding, pays),
+                       register.id, cashier_id, now, settings, made_at=made_at, drawer=drawer,
+                       printed_receipt=printed_receipt, prices_before=prices_before, key=idempotency_key,
+                       device_id=actor_device_id)
+    order.sale_id = sale.id
+    for p in pays:
+        p.sale_id = sale.id
+    s.add_all(pays)
+    events.emit(s, tenant_id=tenant_id, type="order.closed", version=2,
+                payload={"order_id": order.id, "table_id": order.table_id, "status": "paid", "version": 1, "sale_id": sale.id},
+                aggregate_type="order", aggregate_id=order.id, aggregate_version=1, now=made_at,
+                location_id=order.location_id)
+    s.flush()
+    before_commit(s, sale)
+    s.commit()
+    return sale, False
 
 
 # ------------------------------------------------------------- bank matching

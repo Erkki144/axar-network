@@ -17,8 +17,8 @@ Guarantees (tested in tests/test_offline_sync.py):
   (``chain_broken``); a different entry for an already used seq is a
   ``conflict``. Neither is applied; both are audited;
 - nothing is dropped: an entry that cannot be applied (unknown register or
-  product, shift not open here, price differs from what the till charged, bill
-  sync not built yet) is acknowledged as ``quarantined`` so the stream moves
+  product, shift not open here, price differs from what the till charged, a bill
+  with a bank transfer or a discount) is acknowledged as ``quarantined`` so the stream moves
   on, and waits for a manager to ``retry`` (same idempotency key) or
   ``dismiss`` it with a note. Money taken at the till is never silently lost.
 
@@ -44,17 +44,21 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import or_, and_, func, select
 from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import auth, authority, catalog, drawer_sync, journal, offline, services
+from . import auth, authority, catalog, drawer_sync, journal, offline, payments, services
 from .journal import GENESIS, wire_hash_ok
 from .models import Device, DeviceCursor, DeviceInbox, DrawerSession, Location, PriceVersion, Product, Register
+from .money import round_cash
 
+MAX_CENTS = 100_000_000
 MONEY_TYPES = ("sale", "refund", "cash_move")      # entries that say cash or revenue moved
 TERMINAL_STOP = {"gap", "chain_broken", "conflict"}
 
@@ -282,11 +286,11 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
                                  now=now, on_success=on_success, late=late)
     if w["type"] != "sale":
         raise _Quarantine(f"unknown entry type {w['type']!r}")
-    if payload.get("kind") == "bill":
-        raise _Quarantine("table bill paid offline (split/card/transfer tenders) - automatic sync is not "
-                          "supported yet; review and record manually")
+    bill = payload.get("kind") == "bill"
+    if bill:
+        _bill_supported(payload)
     reg, lines, made_at, prices_before = _plan_sale(s, tenant_id, device_id, w, payload, settings, now, prices_before)
-    tendered = _integer(payload.get("tendered_cents"), "tendered_cents", minimum=0, maximum=100_000_000)
+    tendered = None if bill else _integer(payload.get("tendered_cents"), "tendered_cents", minimum=0, maximum=MAX_CENTS)
     expected_total, expected_cash = _expect_money(payload, "cash_due_cents")
     printed = _printed_receipt(payload)
     closed_shift = _closed_shift(s, tenant_id, device_id, w, late)
@@ -306,13 +310,21 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
             auth.audit(sess, now, "sync.older_price_accepted", "ok", tenant_id=tenant_id, device_id=device_id,
                        staff_id=row.resolved_by, detail=json.dumps({"seq": row.seq, "sale": sale.id, "note": note}))
 
+    cashier = str(payload.get("cashier_id") or "edge")[:64]
     try:
-        sale, replayed = services.create_cash_sale(
-            s, tenant_id=tenant_id, register_id=reg.id, cashier_id=str(payload.get("cashier_id") or "edge")[:64],
-            idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=tendered,
-            settings=settings, now=now, occurred_at=made_at, before_commit=check_then_record,
-            printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift, hash_extra={"edge_device": device_id},
-            actor_device_id=device_id if not settings.demo_identity else None)
+        if bill:
+            sale, replayed = _record_bill(
+                s, tenant_id, device_id, payload, reg, lines, late, idempotency_key=f"edge:{w['id']}", settings=settings, now=now,
+                made_at=made_at, total_cents=expected_total, cashier_id=cashier, before_commit=check_then_record,
+                printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift,
+                actor_device_id=device_id if not settings.demo_identity else None)
+        else:
+            sale, replayed = services.create_cash_sale(
+                s, tenant_id=tenant_id, register_id=reg.id, cashier_id=cashier,
+                idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=tendered,
+                settings=settings, now=now, occurred_at=made_at, before_commit=check_then_record,
+                printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift, hash_extra={"edge_device": device_id},
+                actor_device_id=device_id if not settings.demo_identity else None)
     except services.DomainError as e:
         s.rollback()
         raise _Quarantine(f"{e.code}: {e}") from None
@@ -320,6 +332,119 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
         check_then_record(s, sale)
         s.commit()
     return sale.id
+
+
+def _bill_supported(payload: dict) -> None:
+    """A bill settled in cash and / or by card is recorded. The rest waits, and says why."""
+    rows = payload.get("payments")
+    if rows is None:
+        raise _Quarantine("bill_not_described: this till's version did not say how the bill was paid; "
+                          "review and record it manually")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 50 or not all(isinstance(r, dict) for r in rows):
+        raise _Quarantine("invalid payload: payments must contain 1–50 rows")
+    if any(r.get("method") == "transfer" for r in rows):
+        raise _Quarantine("bill_transfer: part of this bill is an invoice for a bank transfer, which cannot be "
+                          "recorded from a till yet; review and record it manually")
+    if payload.get("discounts"):
+        raise _Quarantine("bill_discount: this bill has a discount, which cannot be recorded from a till yet; "
+                          "review and record it manually")
+
+
+def _uuid(value, field: str) -> str:
+    try:
+        ok = isinstance(value, str) and str(uuid.UUID(value)) == value
+    except ValueError:
+        ok = False
+    if not ok:
+        raise _Quarantine(f"invalid payload: {field}")
+    return value
+
+
+def _bill_tenders(s: Session, tenant_id: str, device_id: str, payload: dict, reg: Register, settings, made_at: datetime,
+                  total: int, own_drawer: int | None) -> list[payments.TillTender]:
+    """What the till says it took, held to the rules the till itself pays by: the tenders make up the
+    bill exactly, only cash is rounded and only as the rounding rule gives, change is what was handed
+    over minus what was due. The shift of a cash tender must be one the centre opened for this till."""
+    out = []
+    for r in payload["payments"]:
+        method, by = r.get("method"), r.get("by")
+        if method not in ("cash", "card") or r.get("status") != "captured":
+            raise _Quarantine("invalid payload: a bill payment must be captured cash or card")
+        amount = _integer(r.get("amount_cents"), "amount_cents", minimum=1, maximum=MAX_CENTS)
+        rounding = _integer(r.get("rounding_cents"), "rounding_cents", minimum=-MAX_CENTS, maximum=MAX_CENTS)
+        tendered, change = (_integer(r.get(k), k, minimum=0, maximum=MAX_CENTS) for k in ("tendered_cents", "change_cents"))
+        if not isinstance(by, str) or not 1 <= len(by) <= 64:
+            raise _Quarantine("invalid payload: payment without the person who took it")
+        if not settings.demo_identity and by != payload.get("cashier_id") \
+                and not authority.ever_on_till(s, tenant_id, device_id, by):
+            raise _Quarantine("authority: a payment names a person who was never allowed on this register")
+        ref = r.get("provider_ref")
+        if ref is not None and (not isinstance(ref, str) or len(ref) > 64):
+            raise _Quarantine("invalid payload: provider_ref")
+        at = _entry_at(r)
+        if at is None or at > made_at + authority.TOLERANCE:
+            raise _Quarantine("invalid payload: payment time")
+        drawer_id = None
+        if method == "cash":
+            due = round_cash(amount, settings.cash_rounding_step_cents)
+            if rounding != due - amount or tendered - change != due:
+                raise _Quarantine("cash_mismatch: rounding or change of a cash payment does not add up")
+            drawer_id = own_drawer
+            if r.get("shift") is not None:
+                drawer_id = drawer_sync._opened_by_entry(s, tenant_id, device_id, r["shift"])
+            if drawer_id is None:
+                raise services.NoOpenDrawer("open this register's cash drawer first")
+            if services.get_drawer(s, tenant_id, drawer_id).register_id != reg.id:
+                raise _Quarantine("device_binding: a payment belongs to another register's shift")
+        elif (rounding, tendered, change) != (0, 0, 0):
+            raise _Quarantine("cash_mismatch: a card payment has no rounding or change")
+        out.append(payments.TillTender(_uuid(r.get("id"), "payment id"), method, amount, rounding, tendered, change,
+                                       drawer_id, ref, by, min(at.astimezone(timezone.utc), made_at)))
+    if sum(t.amount for t in out) != total:
+        raise _Quarantine(f"payment_mismatch: the payments are {sum(t.amount for t in out)}, the bill is {total}")
+    if sum(1 for t in out if t.rounding) > 1:
+        raise _Quarantine("cash_mismatch: only the payment that finishes a bill is rounded")
+    return out
+
+
+def _record_bill(s: Session, tenant_id: str, device_id: str, payload: dict, reg: Register, lines: list, late: bool, *,
+                 now: datetime, made_at: datetime, settings, total_cents: int, closed_shift_id: int | None, before_commit, **kw):
+    """One bill of a till with its tenders. A shift that took part of the cash and is closed at the
+    centre changes only on a manager's retry, like every closed shift."""
+    if len({ln.product_id for ln in lines}) != len(lines):
+        raise _Quarantine("invalid payload: a bill has one row per product")
+    order_id = _uuid(payload.get("order_id"), "order_id")
+    table = payload.get("table")
+    code = table.get("code") if isinstance(table, dict) and table.get("kind") == "table" else None
+    if code is not None and not isinstance(code, str):
+        raise _Quarantine("invalid payload: table")
+    here = closed_shift_id
+    if here is None:
+        d = services.get_open_drawer(s, tenant_id, reg.id)
+        here = d.id if d is not None else None
+    tenders = _bill_tenders(s, tenant_id, device_id, payload, reg, settings, made_at, total_cents, here)
+    earlier = sorted({t.drawer_id for t in tenders if t.drawer_id not in (None, here)
+                      and services.get_drawer(s, tenant_id, t.drawer_id).status != "open"})
+    if earlier and not late:
+        raise _Quarantine(f"shift_closed: part of this bill was paid in shift #{earlier[0]}, which is already closed at "
+                          "the centre; retry adds the payment to that shift")
+
+    def done(sess: Session, sale) -> None:
+        before_commit(sess, sale)
+        for d_id in earlier:        # the bill's own shift is logged by ``retry``
+            by = sess.scalar(select(DeviceInbox.resolved_by).where(DeviceInbox.tenant_id == tenant_id,
+                                                                   DeviceInbox.sale_id == sale.id))
+            auth.audit(sess, now, "sync.added_to_closed_shift", "ok", tenant_id=tenant_id, staff_id=by, device_id=device_id,
+                       detail=json.dumps({"drawer": d_id, "sale": sale.id, "type": "bill_payment"}))
+
+    try:
+        return payments.record_till_bill(
+            s, tenant_id=tenant_id, register=reg, order_id=order_id, table_code=code, lines=lines, tenders=tenders,
+            total_cents=total_cents, settings=settings, now=now, made_at=made_at, closed_shift_id=closed_shift_id,
+            before_commit=done, **kw)
+    except IntegrityError:
+        s.rollback()
+        raise _Quarantine("bill_duplicate: the centre already has this bill or one of its payments") from None
 
 
 class _RefundMismatch(services.DomainError):
@@ -619,7 +744,8 @@ def older_price(s: Session, row: DeviceInbox) -> dict | None:
     payload = review_payload(row)
     lines, fields = payload.get("lines"), payload.get("expect")
     charged = fields.get("total_cents") if isinstance(fields, dict) else None
-    if (payload.get("kind") == "bill" or type(charged) is not int or not isinstance(lines, list) or not 1 <= len(lines) <= 200
+    if (payload.get("kind") == "bill" and (not isinstance(payload.get("payments"), list) or payload.get("discounts"))
+            or type(charged) is not int or not isinstance(lines, list) or not 1 <= len(lines) <= 200
             or not all(isinstance(x, list) and len(x) in (2, 3) and isinstance(x[0], str)
                        and all(type(n) is int for n in x[1:]) for x in lines)):
         return None

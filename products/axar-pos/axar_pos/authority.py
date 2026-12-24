@@ -207,6 +207,12 @@ def problem(s: Session, *, tenant_id: str, device_id: str, seq: int, entry_at: d
     return None
 
 
+def ever_on_till(s: Session, tenant_id: str, device_id: str, staff_id: str) -> bool:
+    """Did any version issued to this device let the person work on it?"""
+    return any(json.loads(b)["staff"].get(staff_id, {}).get("till") for b in s.scalars(select(PermissionSnapshot.body).where(
+        PermissionSnapshot.tenant_id == tenant_id, PermissionSnapshot.device_id == device_id)))
+
+
 def _denied(body: dict, staff_id, permission: str) -> str | None:
     person = body["staff"].get(staff_id) if isinstance(staff_id, str) else None
     if person is None or not person["till"]:

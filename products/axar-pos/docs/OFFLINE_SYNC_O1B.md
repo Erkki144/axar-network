@@ -106,8 +106,9 @@ UPDATE` (no `DELETE`) for the application role.
    what the till charged, the sale is quarantined, not recorded "as sold". The
    one exception is a total proved by the centre's own earlier approved prices
    (see "A sale at the price before a change").
-2. **Offline refunds** sync automatically since O3 (see below). Table bills paid
-   offline (split/card/transfer) still go to the review queue.
+2. **Offline refunds** sync automatically since O3 (see below). Bills paid in cash and / or
+   by card do too (see "Bills: card and split payments"); one with a bank transfer or a
+   discount still goes to the review queue.
 3. **Cash drawer** — done, see "The till's shift". The till's own opening opens it at the
    centre; a sale still waits if that opening waits.
 4. **72 h limit** — done in O1c, see below.
@@ -246,7 +247,7 @@ naming a person the signed permissions allow at that time. The centre's checks o
 unchanged. When a till is lost, revoke the device: its token stops working at once.
 
 **Not covered.** A real till, a slow or lossy network, a certificate behind a company proxy, several processes per
-node, and paying table bills offline (they still wait for review).
+node.
 
 ## The till's shift: opening, cash in / out, closing (#252)
 
@@ -470,6 +471,30 @@ rahana" (`sync.accept_money_only`, `POST /api/v1/sync/quarantine/{id}/accept-mon
 
 Code: `services.py`, `journal.py`, `inventory.py`, `sync.py`; tests: `tests/test_till_refund_stock.py`,
 `tests/test_refund_money_only.py`, `tests_e2e/test_edge_setup_ui.py`. No migration. Centre and tills can be updated in either order.
+
+## Bills: card and split payments
+
+Code: `payments.py` (`record_till_bill`), `sync.py` (`_record_bill`); tests: `tests/test_till_bills.py`,
+`tests_e2e/test_edge_setup_ui.py`. No migration. **Update the centre before the tills**: an older centre puts every bill
+in the review queue, as before. After the centre is updated such entries can be retried only if a new till wrote them.
+
+On a till every card or split payment is a bill, also at the counter (a hidden table). The bill's entry now also says
+how it was paid: each payment with its id, amount, rounding, change, person, time and the shift that took its cash.
+
+| Rule | How |
+|---|---|
+| One bill, one receipt, its own payments | bill, payments, receipt, stock plan and events are written in one transaction, once per entry; a payment id the centre already has makes the entry wait (`bill_duplicate`) |
+| The payments make up the bill exactly | sum = the centre's own total; cash rounding, change and the cash part are worked out again; anything else waits |
+| Only cash goes in the drawer | each cash payment into the shift that took it. If that shift is already closed at the centre, the bill waits and a manager's retry adds the cash to it; a shift in a Z never changes |
+| The card is not charged again | the centre keeps the till's payment id and the terminal's reference and asks the terminal nothing |
+| Same table | a bill of a real table is recorded at the table with that code; without one, at the register's hidden table |
+
+**Still waits for a person:** a bill with a bank transfer (`bill_transfer`; the invoice number and reference would have to
+come from the centre), with a discount (`bill_discount`), or from a till of an older version (`bill_not_described`). A
+refund **to a card** made on a till also waits: the centre has no record of the terminal's answer.
+
+**Risk to know.** That a card payment succeeded is the till's word; only comparing with the card provider's own report
+proves it, and there is no real provider yet (the terminal is simulated).
 
 ### Integrated authentication control (I04, F32–F33)
 

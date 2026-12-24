@@ -54,7 +54,8 @@
         "F07",
         "F08",
         "F09",
-        "F11"
+        "F11",
+        "F47"
       ],
       "backend": [
         {
@@ -71,6 +72,14 @@
         },
         {
           "node": "tests/test_offline_sync.py::test_lost_response_and_replayed_batches_never_duplicate",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bills.py::test_a_card_sale_made_without_the_centre_is_recorded_there",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bills.py::test_a_payment_the_centre_already_has_is_not_taken_again",
           "minimum_cases": 1
         }
       ],
@@ -94,7 +103,8 @@
         "F14",
         "F18",
         "F31",
-        "F35"
+        "F35",
+        "F47"
       ],
       "backend": [
         {
@@ -124,11 +134,23 @@
         {
           "node": "tests/test_offline_sale_time.py::test_z_waits_for_the_open_shift_that_took_in_the_late_sale",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bills.py::test_a_split_bill_puts_only_its_cash_in_the_drawer",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bills.py::test_cash_taken_in_an_earlier_shift_goes_to_that_shift",
+          "minimum_cases": 1
         }
       ],
       "browser": [
         {
           "node": "tests_e2e/test_day_closing_ui.py::test_x_report_on_the_till_and_z_close_in_the_office",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_setup_ui.py::test_card_and_split_sales_made_while_the_centre_is_down_reach_it",
           "minimum_cases": 1
         }
       ]
