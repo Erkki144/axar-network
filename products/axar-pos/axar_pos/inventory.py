@@ -2089,10 +2089,15 @@ def preview_recipe(s: Session, tenant_id: str, *, product_id: int | None, lines:
     food cost % of the NET selling price, and contribution margin."""
     if yield_micro <= 0:
         raise InvalidInventory("yield must be positive")
-    wh_costs = {}
-    for b in s.scalars(select(StockBalance).where(StockBalance.tenant_id == tenant_id)):
-        if b.last_unit_cost_micro:
-            wh_costs.setdefault(b.item_id, b.last_unit_cost_micro)  # first warehouse with a cost
+    # F71: what a sale would cost, so the warehouses sales take from decide; of several places the dearest
+    # one, not to overstate the margin. Goods lying only in a back store are valued there.
+    best: dict[int, tuple[bool, int]] = {}
+    for item, sells, unit_cost in s.execute(
+            select(StockBalance.item_id, Warehouse.is_default, StockBalance.last_unit_cost_micro)
+            .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
+            .where(StockBalance.tenant_id == tenant_id, StockBalance.last_unit_cost_micro > 0)):
+        best[item] = max(best.get(item, (False, 0)), (sells, unit_cost))
+    wh_costs = {item: unit_cost for item, (_sells, unit_cost) in best.items()}
     out_lines, total = [], 0
     for item_id, qty in lines:
         it = _item(s, tenant_id, item_id)
