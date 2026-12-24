@@ -143,3 +143,39 @@ def test_buy_in_packs_scan_and_retire(page):
     line = p.locator(".inv-line").first
     line.locator(".inv-item").select_option(label="Kartul (kg)")
     expect(line.locator(".inv-unit option")).to_have_text(["kg", "Võrk 10 kg (10 kg)", "+ uus pakend…"])
+
+
+def test_a_pack_saved_during_a_live_redraw_stays_on_the_screen(page):  # noqa: F811
+    """CI found it: the redraw had taken the old panel before the save and put it back afterwards. The pack
+    was saved, the screen showed a full form and no new pack, so a person would add it twice."""
+    p = page
+    open_inventory(p)
+    new_invoice(p, "A-3001")
+    p.select_option("#inv-supplier", "new")
+    p.fill("#inv-new-supplier", "Talu OÜ")
+    line = p.locator(".inv-line").first
+    line.locator(".inv-item").select_option("new")
+    line.locator(".inv-new-item").fill("Kartul")
+    line.locator(".inv-qty").fill("5")
+    line.locator(".inv-net").fill("10,00")
+    save_and_post(p, "A-3001")
+    p.locator('[data-tab="stock"]').click()
+    p.locator("tr[data-item^='KARTUL'] button").click()
+    p.locator("#inv-packs summary").click()
+    p.evaluate("""() => { const f = window.fetch; window.held = 0;
+        const gate = new Promise((r) => { window.letGo = r; });
+        window.fetch = async (u, o) => { const a = await f(u, o);
+            if (/\\/items\\/\\d+\\/card/.test(String(u))) { window.held += 1; await gate; } return a; }; }""")
+    moves = p.locator("table.inv-card tbody tr")
+    before = moves.count()
+    other_delivery(p.srv)
+    p.wait_for_function("window.held > 0")                                  # the redraw is under way
+    p.fill("#pack-name", "Kott 5 kg")
+    p.fill("#pack-size", "5")
+    p.click("#pack-add")
+    saved = p.locator("#inv-packs li[data-pack='Kott 5 kg']")
+    expect(saved).to_have_count(1)
+    p.evaluate("window.letGo()")
+    expect(moves).to_have_count(before + 1, timeout=10_000)                 # the redraw has finished
+    expect(saved).to_have_count(1)
+    expect(p.locator("#pack-name")).to_have_value("")
