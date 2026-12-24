@@ -19,7 +19,7 @@ from test_offline_device_binding import _wire
 from test_offline_refund_stock import setup_stock
 from test_till_refund_stock import pid, work
 
-from axar_pos import reconcile
+from axar_pos import reconcile, services
 from axar_pos.models import (AuthEvent, DeviceInbox, DiningTable, DrawerSession, Order, OutboxEvent, Payment, Product, Register,
                              Sale, SyncOutbox)
 
@@ -250,6 +250,37 @@ def test_a_card_receipt_of_a_closed_shift_waits_for_a_manager(shop, till, kati):
     assert [s.drawer_session_id for s in central(shop, Sale)] == [c.id] and failed_checks(shop) == []
 
 
+def test_a_card_receipt_does_not_enter_a_shift_that_is_in_a_z(shop, till, kati):
+    """No cash moves, but the Z lists the receipts of its shifts. The shift goes over midnight, the sale is of the next day."""
+    w = shop["w"]
+    w.clock.at = w.clock.at.replace(hour=21, minute=30)
+    k = till.unlock(KATI)
+    d = open_drawer(k, reg(till), 1_000)["id"]
+    opened = services.business_date_for(w.clock(), w.app.state.settings)
+    w.clock.at += timedelta(hours=8)
+    k = till.unlock(KATI)
+    by_card(k, till)
+    assert close(k, d, 1_000).status_code == 200
+    set_price(shop, 300)
+    deliver(till)
+    set_price(shop, 250)
+    z = w.admin().post("/api/v1/admin/day-closures", {"location_id": shop["loc"], "business_date": opened.isoformat()})
+    assert z.status_code == 201, z.text
+    assert "shift_final" in retry(shop, "sale", 409)["message"] and central(shop, Sale) == []
+
+
+def test_the_receipt_keeps_its_number_when_an_earlier_one_waits(shop, till, kati):
+    open_drawer(kati, reg(till), 1_000)
+    first = start_bill(kati, till)
+    tender(kati, till, first, "transfer", 500, 500, customer_name="OÜ Klient")
+    by_card(kati, till)
+    deliver(till)
+    assert waiting(shop) == [("sale", "bill_transfer")]
+    [s] = central(shop, Sale)
+    printed = next(x.receipt_label for x in till.rows(Sale) if x.payment_method == "card")
+    assert s.receipt_label == printed and printed.endswith("-000002") and s.register_receipt_no == 2
+
+
 def test_a_card_sale_at_the_price_before_a_change_is_recorded(shop, till, kati):
     open_drawer(kati, reg(till), 1_000)
     shop["w"].clock.at += timedelta(minutes=1)
@@ -276,6 +307,12 @@ def payment(p, which, **kw):
     next(x for x in p["payments"] if x["method"] == which).update(kw)
 
 
+def five_cents_less(p):
+    """Rounding, change and total agree with each other, but no rule rounds 3,00 to 2,95."""
+    payment(p, "cash", rounding_cents=-5, change_cents=5)
+    p["expect"]["cash_due_cents"] = 295
+
+
 def twice(p):
     p["payments"][1]["id"] = p["payments"][0]["id"]
 
@@ -292,6 +329,7 @@ def twice(p):
     (lambda p: payment(p, "card", rounding_cents=1), "cash_mismatch"),
     (lambda p: payment(p, "card", id="1"), "invalid payload"),
     (lambda p: payment(p, "cash", rounding_cents=-5), "cash_mismatch"),
+    (five_cents_less, "cash_mismatch"),
     (lambda p: payment(p, "cash", tendered_cents=299), "cash_mismatch"),
     (lambda p: payment(p, "cash", shift="nobody"), "shift_unknown"),
     (lambda p: payment(p, "cash", by="stranger"), "authority"),
@@ -301,7 +339,7 @@ def twice(p):
     (lambda p: p.update(order_id="1"), "invalid payload"),
     (twice, "bill_duplicate"),
 ], ids=["old-till", "none", "not-rows", "discount", "sum", "float", "unknown-card", "method", "card-rounding", "card-id",
-        "cash-rounding", "short", "shift", "person", "future", "cash-due", "same-product", "order-id", "one-id-twice"])
+        "cash-rounding", "five-cents-less", "short", "shift", "person", "future", "cash-due", "same-product", "order-id", "one-id-twice"])
 def test_a_bill_that_does_not_add_up_waits_and_leaves_nothing(shop, till, kati, change, reason):
     open_drawer(kati, reg(till), 1_000)
     order = start_bill(kati, till)
