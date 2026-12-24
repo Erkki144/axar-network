@@ -517,23 +517,39 @@ def get_ticket(s: Session, tenant_id: str, ticket_id: str) -> KitchenTicket:
     return t
 
 
+def _makes(ln: KitchenTicketLine, kitchen_id: int | None, station: str | None) -> bool:
+    """Does this screen (its kitchen and/or its station view) show the line? A line without a
+    kitchen is on every kitchen's screen; one without a station is the kitchen's."""
+    return ((kitchen_id is None or ln.kitchen_id in (kitchen_id, None))
+            and (station is None or (ln.station or "kitchen") == station))
+
+
+def _own_lines(stmt, kitchen_id: int | None, station: str | None):
+    """The same rule as ``_makes`` for a bulk update."""
+    if kitchen_id is not None:
+        stmt = stmt.where((KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None))
+    if station is not None:
+        stmt = stmt.where(func.coalesce(KitchenTicketLine.station, "kitchen") == station)
+    return stmt
+
+
 def mark_ready(s: Session, tenant_id: str, ticket_id: str, now: datetime,
-               kitchen_id: int | None = None) -> KitchenTicket:
+               kitchen_id: int | None = None, station: str | None = None) -> KitchenTicket:
     """A kitchen finished its part. With ``kitchen_id`` only that kitchen's lines (and unrouted
     ones) are marked; the ticket is READY only when every line is done (#68: the bar does not
-    finish the kitchen's food). Without it, the whole ticket (one-screen places, as before).
+    finish the kitchen's food); ``station`` does the same for a "Köök" / "Baar" view of a place
+    without named kitchens. Without either, the whole ticket (one-screen places, as before).
     Idempotent; exactly one "ready" event per ticket even if two screens tap at once."""
     t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id, KitchenTicket.tenant_id == tenant_id))
     if t is None:
         raise NotFound("ticket not found")
-    if kitchen_id is not None and not any(ln.kitchen_id in (kitchen_id, None) for ln in t.lines):
+    if not any(_makes(ln, kitchen_id, station) for ln in t.lines):
         raise NotFound("this ticket has nothing for this kitchen")
     if t.status in TICKET_DONE:
         return t
     lines = update(KitchenTicketLine).where(KitchenTicketLine.ticket_id == t.id,
                                             KitchenTicketLine.ready_at.is_(None))
-    if kitchen_id is not None:
-        lines = lines.where((KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None))
+    lines = _own_lines(lines, kitchen_id, station)
     s.execute(lines.values(ready_at=now).execution_options(synchronize_session=False))
     left = s.scalar(select(func.count()).select_from(KitchenTicketLine).where(
         KitchenTicketLine.ticket_id == t.id, KitchenTicketLine.ready_at.is_(None)))
@@ -554,7 +570,7 @@ class TicketDone(Conflict):
 
 
 def start_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
-                 kitchen_id: int | None = None) -> KitchenTicket:
+                 kitchen_id: int | None = None, station: str | None = None) -> KitchenTicket:
     """Owner 08.12 ("töös"): a cook started the ticket. Its (this kitchen's) open lines get
     ``started_at``; a new ticket becomes ``in_progress`` with ONE started event, so the waiter
     and the pickup screen see that the kitchen is on it. Idempotent. A finished, handed-over
@@ -562,7 +578,7 @@ def start_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
     t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id, KitchenTicket.tenant_id == tenant_id))
     if t is None:
         raise NotFound("ticket not found")
-    if kitchen_id is not None and not any(ln.kitchen_id in (kitchen_id, None) for ln in t.lines):
+    if not any(_makes(ln, kitchen_id, station) for ln in t.lines):
         raise NotFound("this ticket has nothing for this kitchen")
     if t.kind == "void":
         raise TicketDone("a void ticket is not cooked")
@@ -571,8 +587,7 @@ def start_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
     lines = update(KitchenTicketLine).where(KitchenTicketLine.ticket_id == t.id,
                                             KitchenTicketLine.ready_at.is_(None),
                                             KitchenTicketLine.started_at.is_(None))
-    if kitchen_id is not None:
-        lines = lines.where((KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None))
+    lines = _own_lines(lines, kitchen_id, station)
     s.execute(lines.values(started_at=now).execution_options(synchronize_session=False))
     res = s.execute(update(KitchenTicket).where(KitchenTicket.id == t.id, KitchenTicket.status == "new")
                     .values(status="in_progress").execution_options(synchronize_session=False))
@@ -594,7 +609,7 @@ def _ticket_version(s: Session, t: KitchenTicket) -> int:
 
 
 def recall_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
-                  kitchen_id: int | None = None) -> KitchenTicket:
+                  kitchen_id: int | None = None, station: str | None = None) -> KitchenTicket:
     """Owner 08.12 ("kutsu tagasi"): a cook tapped "valmis" by mistake. The kitchen's lines are
     open again and a finished ticket goes back on the screen ("new": the cook starts it again),
     with one recalled event.
@@ -603,16 +618,15 @@ def recall_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
     t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id, KitchenTicket.tenant_id == tenant_id))
     if t is None:
         raise NotFound("ticket not found")
-    if kitchen_id is not None and not any(ln.kitchen_id in (kitchen_id, None) for ln in t.lines):
+    if not any(_makes(ln, kitchen_id, station) for ln in t.lines):
         raise NotFound("this ticket has nothing for this kitchen")
     if t.status == "served":
         raise TicketServed("the order was already handed over; it is not recalled")
     lines = update(KitchenTicketLine).where(KitchenTicketLine.ticket_id == t.id,
                                             KitchenTicketLine.ready_at.is_not(None))
-    if kitchen_id is not None:
-        lines = lines.where((KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None))
+    lines = _own_lines(lines, kitchen_id, station)
     reopened = s.execute(lines.values(ready_at=None, started_at=None).execution_options(synchronize_session=False)).rowcount
-    if reopened or kitchen_id is None:
+    if reopened or (kitchen_id is None and station is None):
         res = s.execute(update(KitchenTicket).where(KitchenTicket.id == t.id, KitchenTicket.status == "ready")
                         .values(status="new", ready_at=None).execution_options(synchronize_session=False))
         if res.rowcount == 1:

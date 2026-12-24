@@ -484,6 +484,7 @@ class KitchenTimersIn(Strict):
 
 class KitchenReadyIn(Strict):
     kitchen_id: Id | None = None
+    station: Literal["kitchen", "bar"] | None = None   # the screen shows only this station's lines
 
 
 class OrderMoveIn(Strict):
@@ -1785,15 +1786,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/ready")
     def kitchen_ready(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
-        k = body.kitchen_id if body else None
-        return ticket_out(orders.mark_ready(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+        k, st = (body.kitchen_id, body.station) if body else (None, None)
+        return ticket_out(orders.mark_ready(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k, station=st), k)
 
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/start")
     def kitchen_start(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
         """Owner 08.12: "töös" – the kitchen started this ticket (its own lines)."""
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
-        k = body.kitchen_id if body else None
-        return ticket_out(orders.start_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+        k, st = (body.kitchen_id, body.station) if body else (None, None)
+        return ticket_out(orders.start_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k, station=st), k)
 
     @app.get("/api/v1/kitchen/timers")
     def kitchen_timers(who: KitchenReader, s: Db):
@@ -1810,8 +1811,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def kitchen_recall(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
         """Owner 08.12: "valmis" tapped by mistake – the ticket comes back on the screen."""
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
-        k = body.kitchen_id if body else None
-        return ticket_out(orders.recall_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+        k, st = (body.kitchen_id, body.station) if body else (None, None)
+        return ticket_out(orders.recall_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k, station=st), k)
 
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/served")
     def kitchen_served(ticket_id: str, who: KitchenUser, s: Db):

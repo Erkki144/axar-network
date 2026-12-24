@@ -28,6 +28,8 @@
   "test_kitchen_units_ui.py": ["ladu", "retseptuur"],
   "test_correct_draft_ui.py": ["ladu"],
   "test_delivery_note_ui.py": ["ladu"],
+  "test_station_screen_ui.py": ["kook"],
+  "test_recovery_note_disposition_ui.py": ["kassa", "ladu", "offline"],
   "test_stocktake_ui.py": ["ladu"],
   "test_stocktake_pending_ui.py": ["ladu"],
   "test_item_packs_ui.py": ["ladu"],
