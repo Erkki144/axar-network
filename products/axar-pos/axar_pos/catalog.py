@@ -28,7 +28,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import func, null, select
+from sqlalchemy import func, null, or_, select
 from sqlalchemy.orm import Session
 
 from . import events
@@ -66,12 +66,13 @@ class FourEyes(Forbidden):
 
 
 def _latest_approved(s: Session, tenant_id: str, product_id: int, price_list_id: int | None,
-                     at: datetime) -> PriceVersion | None:
+                     at: datetime, before: datetime | None = None) -> PriceVersion | None:
     q = select(PriceVersion).where(
         PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == product_id,
         PriceVersion.status == "approved", PriceVersion.valid_from <= at,
         PriceVersion.price_list_id.is_(None) if price_list_id is None
         else PriceVersion.price_list_id == price_list_id,
+        *([] if before is None else [or_(PriceVersion.decided_at < before, PriceVersion.valid_from == LEGACY_FROM)]),
     ).order_by(PriceVersion.valid_from.desc(), PriceVersion.decided_at.desc()).limit(1)
     return s.scalar(q)
 
@@ -95,15 +96,17 @@ def _outlet_list(s: Session, tenant_id: str, location_id: int | None) -> int | N
 
 
 def resolve(s: Session, tenant_id: str, product: Product, location_id: int | None,
-            at: datetime) -> tuple[int | None, str, str | None]:
+            at: datetime, *, before: datetime | None = None) -> tuple[int | None, str, str | None]:
     """``(price_cents | None, source, version_id)``; source = list | base | legacy | none.
-    ``None`` price = not sold at this outlet (or no approved price yet)."""
+    ``None`` price = not sold at this outlet (or no approved price yet).
+    ``before``: only prices approved before that moment, i.e. what a till that has not heard of
+    later approvals sells at ``at`` (sync.older_price)."""
     list_id = _outlet_list(s, tenant_id, location_id)
     if list_id is not None:
-        v = _latest_approved(s, tenant_id, product.id, list_id, at)
+        v = _latest_approved(s, tenant_id, product.id, list_id, at, before)
         if v is not None:
             return v.price_cents, "list", v.id
-    v = _latest_approved(s, tenant_id, product.id, None, at)
+    v = _latest_approved(s, tenant_id, product.id, None, at, before)
     if v is not None:
         return v.price_cents, "base", v.id
     if _legacy_applies(s, tenant_id, product):
@@ -111,8 +114,9 @@ def resolve(s: Session, tenant_id: str, product: Product, location_id: int | Non
     return None, "none", None
 
 
-def price_for(s: Session, tenant_id: str, product: Product, location_id: int | None, at: datetime) -> int:
-    price, _src, _vid = resolve(s, tenant_id, product, location_id, at)
+def price_for(s: Session, tenant_id: str, product: Product, location_id: int | None, at: datetime, *,
+              before: datetime | None = None) -> int:
+    price, _src, _vid = resolve(s, tenant_id, product, location_id, at, before=before)
     if price is None:
         raise NotSoldHere(f"product {product.sku} is not sold here (no approved price)")
     return price

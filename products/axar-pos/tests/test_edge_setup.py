@@ -319,9 +319,11 @@ def test_nothing_about_people_costs_or_other_companies_is_sent(shop, till):
     till.enroll(code_for(shop))
     text = json.dumps(seen)
     [person] = [p for p in central(shop, Staff, Staff.id == shop["cashier"])]
-    for secret in (shop["cashier"], shop["manager"], person.display_name, person.pin_hash, person.pin_index, "TEE", "t-b",
-                   "L1R2", "L2"):
+    for secret in (shop["cashier"], shop["manager"], person.pin_hash, person.pin_index):
         assert secret not in text
+    for value in (person.display_name, "TEE", "t-b", "L1R2", "L2"):      # quoted: a random token may contain "L2"
+        assert f'"{value}"' not in text
+    assert '"L1"' in text and '"KOHV"' in text                           # codes do look like this in the answer
     assert till.rows(Staff) == []
 
 
