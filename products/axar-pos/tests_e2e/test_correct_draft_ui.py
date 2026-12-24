@@ -83,7 +83,7 @@ def test_a_wrong_draft_is_corrected_and_another_one_removed(page):  # noqa: F811
     gone = p.locator("tr[data-doc^='V-2']")
     expect(gone).to_contain_text("Kustutatud")
     expect(gone.locator(".inv-post, .inv-edit, .inv-cancel")).to_have_count(0)
-    expect(p.locator("tr[data-doc^='V-1 (']")).to_have_count(2)           # both earlier versions are kept
+    expect(p.locator("tr[data-doc='V-1']")).to_have_count(2)           # both earlier versions are kept
 
 
 def test_a_draft_somebody_else_posted_meanwhile_is_not_overwritten(page):  # noqa: F811

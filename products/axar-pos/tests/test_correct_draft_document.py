@@ -46,7 +46,7 @@ def test_a_corrected_draft_keeps_its_number_and_only_the_new_one_reaches_stock(i
     new = r.json()["id"]
     assert list(listed(inv)) == [new]
     gone = listed(inv, "cancelled")[old]                       # still there, lines and all
-    assert gone["doc_no"].startswith("A-1 (") and gone["lines"][0]["qty_micro"] == 100 * KG
+    assert (gone["doc_no"], gone["replaced_by_id"]) == ("A-1", new) and gone["lines"][0]["qty_micro"] == 100 * KG
     r = inv["m"].post(f"{DOCS}/{old}/post")
     assert (r.status_code, r.json()["error"]) == (409, "not_a_draft")
     assert inv["m"].post(f"{DOCS}/{new}/post").status_code == 200
@@ -60,7 +60,7 @@ def test_a_cancelled_draft_frees_its_number_and_moves_nothing(inv):  # noqa: F81
     old = draft(inv, no=long_no)
     r = inv["m"].post(f"{DOCS}/{old}/cancel")
     assert r.status_code == 200 and r.json()["status"] == "cancelled"
-    assert listed(inv) == {} and len(listed(inv, "cancelled")[old]["doc_no"]) == 64
+    assert listed(inv) == {} and listed(inv, "cancelled")[old]["doc_no"] == long_no
     assert events(inv, "stock.document_cancelled")[0]["doc_no"] == long_no
     again = inv["m"].post(f"{DOCS}/{old}/cancel")
     assert (again.status_code, again.json()["error"]) == (409, "not_a_draft")
