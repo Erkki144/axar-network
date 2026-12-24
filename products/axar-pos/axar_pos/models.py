@@ -884,6 +884,41 @@ class OrderLineMove(Base):
     created_at: Mapped[datetime]
 
 
+class KitchenLineMove(Base):
+    """F66: units on a kitchen ticket line that another bill holds now (a merge or a split).
+
+    Append-only. A ticket line starts at its ticket's bill; these rows say where its units went,
+    so the floor map and the kitchen screen show the table the food goes to."""
+
+    __tablename__ = "kitchen_line_moves"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    ticket_line_id: Mapped[int] = mapped_column(ForeignKey("kitchen_ticket_lines.id"), index=True)
+    from_order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"))
+    to_order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
+    quantity: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime]
+
+    __table_args__ = (CheckConstraint("quantity > 0", name="ck_kitchen_line_move_quantity"),)
+
+
+class KitchenLineDelivery(Base):
+    """F67: ready units of a kitchen ticket line that a waiter took to this bill's table. Append-only."""
+
+    __tablename__ = "kitchen_line_deliveries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    ticket_line_id: Mapped[int] = mapped_column(ForeignKey("kitchen_ticket_lines.id"), index=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"))
+    quantity: Mapped[int] = mapped_column(Integer)
+    delivered_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (CheckConstraint("quantity > 0", name="ck_kitchen_line_delivery_quantity"),)
+
+
 class OrderVoid(Base):
     """A sent item taken off an open bill (owner 07.12, "tühistus").
 
@@ -1844,7 +1879,7 @@ class DayClosure(Base):
 
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
-               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, SaleConsumptionPlan,
+               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan,
                PriceVariance, LateCostShare, PermissionSnapshot)
 
 

@@ -134,6 +134,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`",  # 07.12: % off a line of an OPEN bill
         "`/api/v1/orders/${o.id}/move`", "`/api/v1/orders/${o.id}/merge`",  # 07.12: tables; no money moves
         "`/api/v1/orders/${o.id}/release`",  # F63: an EMPTY bill is closed; the server refuses goods or money
+        "`/api/v1/orders/${o.id}/delivered`",  # F67: ready food is at the table; repeatable, no money moves
         "`/api/v1/orders/${o.id}/split`",  # 08.12: some items to another table; no money moves
         "`/api/v1/sync/quarantine/${r.id}/retry`", "`/api/v1/sync/quarantine/${r.id}/dismiss`",
         "`/api/v1/sync/quarantine/${r.id}/accept-older-price`",      # the server proves the amount; only the change is named
