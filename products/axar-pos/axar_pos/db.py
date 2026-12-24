@@ -85,6 +85,10 @@ def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
         kwargs["connect_args"] = {"check_same_thread": False}
         if url in ("sqlite://", "sqlite:///:memory:"):
             kwargs["poolclass"] = StaticPool
+        else:
+            # F68: more connections than the server has request threads (40), so everyone waits in the one
+            # fair writer queue below. With the default 15 the 16th till was refused after pool_timeout.
+            kwargs["max_overflow"] = 45
     if pool_timeout is not None and "poolclass" not in kwargs:
         kwargs["pool_timeout"] = pool_timeout     # QueuePool: wait for a free connection, then TimeoutError
     engine = create_engine(url, **kwargs)
