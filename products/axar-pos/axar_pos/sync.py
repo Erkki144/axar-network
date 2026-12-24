@@ -50,7 +50,7 @@ from sqlalchemy.orm import Session
 
 from . import auth, authority, catalog, drawer_sync, journal, offline, services
 from .journal import GENESIS, wire_hash_ok
-from .models import Device, DeviceCursor, DeviceInbox, Location, PriceVersion, Product, Register
+from .models import Device, DeviceCursor, DeviceInbox, DrawerSession, Location, PriceVersion, Product, Register
 
 MONEY_TYPES = ("sale", "refund", "cash_move")      # entries that say cash or revenue moved
 TERMINAL_STOP = {"gap", "chain_broken", "conflict"}
@@ -214,6 +214,30 @@ def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dic
 _LABEL = re.compile(r"[A-Z0-9]{1,8}-(\d{6,8})")
 
 
+def own_shift(s: Session, tenant_id: str, device_id: str, seq: int) -> DrawerSession | None:
+    """The shift an entry was made in: the last opening before it in the till's
+    own chain. None = the centre has no such opening (a till from before shifts
+    travelled, or the opening itself waits): then the register's open drawer."""
+    row = s.scalar(select(DeviceInbox).where(
+        DeviceInbox.tenant_id == tenant_id, DeviceInbox.device_id == device_id, DeviceInbox.seq < seq,
+        DeviceInbox.entry_type == drawer_sync.OPEN).order_by(DeviceInbox.seq.desc()).limit(1))
+    if row is None or row.status not in ("accepted", "resolved") or not row.sale_id:
+        return None
+    return services.get_drawer(s, tenant_id, int(row.sale_id))
+
+
+def _closed_shift(s: Session, tenant_id: str, device_id: str, w: dict, late: bool) -> int | None:
+    """None = its shift is open (or not known). A closed one is changed only
+    when a manager retries the entry, never by the till's own sending."""
+    d = own_shift(s, tenant_id, device_id, int(w["seq"]))
+    if d is None or d.status == "open":
+        return None
+    if not late:
+        raise _Quarantine(f"shift_closed: shift #{d.id} of this entry is already closed at the centre; "
+                          "retry adds the entry to that shift")
+    return d.id
+
+
 def _printed_receipt(payload: dict) -> tuple[int, str | None] | None:
     """The receipt number the customer holds. None = the entry names none."""
     expect = payload.get("expect")
@@ -241,17 +265,18 @@ def _printed_refund(payload: dict) -> str | None:
 
 
 def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
-           on_success, prices_before: datetime | None = None) -> str:
+           on_success, prices_before: datetime | None = None, late: bool = False) -> str:
     """Apply one entry; ``on_success(sess, sale_id)`` runs inside the same
-    transaction just before commit. Returns the sale id. Raises _Quarantine."""
+    transaction just before commit. Returns the sale id. Raises _Quarantine.
+    ``late``: a manager's retry, which may add to the entry's own closed shift."""
     if not isinstance(payload, dict):
         raise _Quarantine("invalid payload: expected object")
     if w["type"] == "refund":
         return _apply_refund(s, tenant_id=tenant_id, device_id=device_id, w=w, payload=payload, settings=settings, now=now,
-                             on_success=on_success)
+                             on_success=on_success, late=late)
     if w["type"] in drawer_sync.TYPES:
         return drawer_sync.apply(s, tenant_id=tenant_id, device_id=device_id, w=w, payload=payload, settings=settings,
-                                 now=now, on_success=on_success)
+                                 now=now, on_success=on_success, late=late)
     if w["type"] != "sale":
         raise _Quarantine(f"unknown entry type {w['type']!r}")
     if payload.get("kind") == "bill":
@@ -261,6 +286,7 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
     tendered = _integer(payload.get("tendered_cents"), "tendered_cents", minimum=0, maximum=100_000_000)
     expected_total, expected_cash = _expect_money(payload, "cash_due_cents")
     printed = _printed_receipt(payload)
+    closed_shift = _closed_shift(s, tenant_id, device_id, w, late)
 
     def check_then_record(sess: Session, sale) -> None:
         # The preliminary quote is not proof: pricing is computed again when
@@ -282,7 +308,7 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
             s, tenant_id=tenant_id, register_id=reg.id, cashier_id=str(payload.get("cashier_id") or "edge")[:64],
             idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=tendered,
             settings=settings, now=now, occurred_at=made_at, before_commit=check_then_record,
-            printed_receipt=printed, prices_before=prices_before, hash_extra={"edge_device": device_id},
+            printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift, hash_extra={"edge_device": device_id},
             actor_device_id=device_id if not settings.demo_identity else None)
     except services.DomainError as e:
         s.rollback()
@@ -297,7 +323,8 @@ class _RefundMismatch(services.DomainError):
     code = "price_mismatch"
 
 
-def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now, on_success) -> str:
+def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now, on_success,
+                  late: bool = False) -> str:
     """O3: a refund made on the till is applied to the CENTRAL copy of its
     original sale (found through the sale's journal entry), with idempotency
     key ``edge:<refund entry id>``. Anything that does not match exactly goes
@@ -343,6 +370,7 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
         lines.append(services.RefundLineRequest(no, qty, disposition, reason))
     expected, expected_cash = _expect_money(payload, "cash_paid_cents")
     printed = _printed_refund(payload)
+    closed_shift = _closed_shift(s, tenant_id, device_id, w, late)
 
     def check_then_record(sess: Session, refund) -> None:
         if refund.total_cents != expected:
@@ -357,7 +385,7 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
             role=payload["role"], sale_id=orig.sale_id, idempotency_key=f"edge:{w['id']}", lines=lines,
             reason=str(payload.get("reason") or "offline refund")[:200], settings=settings, now=now, occurred_at=made_at,
             approved_by=str(payload.get("approved_by") or "")[:64] or None, before_commit=check_then_record,
-            printed_label=printed,
+            printed_label=printed, closed_shift_id=closed_shift,
             actor_device_id=device_id if not settings.demo_identity else None)
     except services.DomainError as e:
         s.rollback()
@@ -617,19 +645,26 @@ def accept_older_price(s: Session, *, tenant_id: str, row_id: int, actor: str, r
 def retry(s: Session, *, tenant_id: str, row_id: int, actor: str, settings, now: datetime,
           location_ids: frozenset[int | None] | None = None, prices_before: datetime | None = None) -> DeviceInbox:
     """Apply a quarantined entry again (after fixing the cause, e.g. opening
-    the drawer or adding the product). Same idempotency key: never sells twice."""
+    the drawer or adding the product). Same idempotency key: never sells twice.
+    It is recorded in the shift it was made in, also when that one is closed."""
     row = _locked_row(s, tenant_id, row_id, location_ids)
     w = {"id": row.entry_id, "type": row.entry_type, "seq": row.seq,
          "at": row.entry_at.isoformat() if row.entry_at else None}
 
+    shift = own_shift(s, tenant_id, row.device_id, row.seq) if row.entry_type in MONEY_TYPES else None
+    closed = shift.id if shift is not None and shift.status != "open" else None
+
     def done(sess: Session, sale_id: str) -> None:
+        if closed is not None:
+            auth.audit(sess, now, "sync.added_to_closed_shift", "ok", tenant_id=tenant_id, staff_id=actor,
+                       device_id=row.device_id, detail=json.dumps({"drawer": closed, "seq": row.seq, "type": row.entry_type}))
         r = sess.get(DeviceInbox, row.id)
         r.status, r.sale_id, r.resolved_by, r.resolved_at, r.resolution_note = \
             "resolved", sale_id, actor, now, "applied on retry" if prices_before is None else "older price accepted"
 
     try:
         _apply(s, tenant_id=tenant_id, device_id=row.device_id, w=w, payload=json.loads(row.payload),
-               settings=settings, now=now, on_success=done, prices_before=prices_before)
+               settings=settings, now=now, on_success=done, prices_before=prices_before, late=True)
     except _Quarantine as e:
         s.rollback()
         raise services.Conflict(f"still cannot be applied: {e}") from None

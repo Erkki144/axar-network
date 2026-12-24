@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -268,6 +268,16 @@ def lock_place(s: Session, tenant_id: str, location_id: int, *, shared: bool = F
 
 def is_closed(s: Session, tenant_id: str, location_id: int, day: date) -> bool:
     return get_for_day(s, tenant_id, location_id, day) is not None
+
+
+def shift_in_z(s: Session, tenant_id: str, d: DrawerSession) -> bool:
+    """Is this shift frozen in a Z of its place? A shift over midnight can be in the Z of
+    its first day although its later documents belong to a day still open. The caller
+    holds ``lock_place``."""
+    return any(d.id in {x["drawer_id"] for x in json.loads(text).get("shifts", [])}
+               for text in s.scalars(select(DayClosure.report_json).where(
+                   DayClosure.tenant_id == tenant_id, DayClosure.location_id == d.register.location_id,
+                   DayClosure.business_date >= d.opened_at.date() - timedelta(days=1))))
 
 
 def close_day(s: Session, tenant_id: str, location_id: int, day: date, actor: str, now: datetime,
