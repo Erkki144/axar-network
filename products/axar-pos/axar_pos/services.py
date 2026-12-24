@@ -362,8 +362,9 @@ def list_drawers_for_day(s: Session, tenant_id: str, day: date, settings: Settin
     from zoneinfo import ZoneInfo
 
     tz = ZoneInfo(settings.business_timezone)
-    start = datetime.combine(day, dtime.min, tzinfo=tz)
-    end = datetime.combine(day + timedelta(days=1), dtime.min, tzinfo=tz)
+    begins = dtime(settings.business_day_cutoff_hour)      # F74: as in business_date_for, not at midnight
+    start = datetime.combine(day, begins, tzinfo=tz)
+    end = datetime.combine(day + timedelta(days=1), begins, tzinfo=tz)
     return list(s.scalars(select(DrawerSession).where(
         DrawerSession.tenant_id == tenant_id, DrawerSession.opened_at >= start, DrawerSession.opened_at < end)
         .order_by(DrawerSession.register_id, DrawerSession.opened_at)))
