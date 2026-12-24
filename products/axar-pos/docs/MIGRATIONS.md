@@ -42,5 +42,6 @@ number, so the history is one straight line.
 | 0027 | `orders.fired_course`, `order_lines.course`, `kitchen_ticket_lines.course` (courses: hold / fire) | PR #135 (owner 08.12) | released |
 | 0028 | `dining_tables.seats/map_row/map_col` (floor map) | PR pos-floor-map (owner 09.12) | draft |
 | 0051 | `kitchen_line_moves` (which bill holds the units on a kitchen ticket now, F66) | `claude/kitchen-follows-bill` | draft |
+| 0052 | `kitchen_line_deliveries` (ready food a waiter took to the table, F67) | `claude/food-taken-to-table` | draft |
 
 When a PR merges, update this table in the same PR.

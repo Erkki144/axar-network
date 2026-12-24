@@ -217,6 +217,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .tender-buttons .tender-btn.card:hover:not(:disabled){background:#102c35}
 .tender-buttons .tender-btn[hidden]{display:none}
 .tender-buttons:has(> .tender-btn[hidden]){grid-template-columns:1fr}
+.delivered-btn{background:#1e6b45;border-color:#1e6b45;color:#fff;font-weight:800;min-height:48px}
 .send-btn{background:#fff7e8;border-color:#e7c98f;color:#7a4d06}
 .kitchen-hint{font-size:11px;color:#7a4d06;background:#fff7e8;border-radius:10px;padding:8px 10px;margin:0 0 10px;line-height:1.5}
 /* Bill payment screen */
