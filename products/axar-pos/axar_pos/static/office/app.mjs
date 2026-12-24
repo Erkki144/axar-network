@@ -71,19 +71,39 @@ function renderLogin(message) {
   const totp = el('input'); totp.id = 'login-totp'; totp.inputMode = 'numeric'; totp.maxLength = 6; totp.autocomplete = 'one-time-code';
   const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert'); if (message) msg.textContent = message;
   const go = el('button', 'primary-btn', 'Logi sisse'); go.type = 'submit'; go.id = 'login-submit';
-  form.append(field('Ettevõte', tenant), field('Kasutajanimi', login), field('Parool', pw), field('Kood (TOTP)', totp), go, msg);
+  // UX-4d (#60): the answer sits right above the button, so it is on screen at 1280x800 too
+  // (below the button it was off screen and a failed sign-in looked like nothing happened).
+  form.append(field('Ettevõte', tenant), field('Kasutajanimi', login), field('Parool', pw), field('Kood (TOTP)', totp), msg, go);
+  let busy = false;
   form.addEventListener('submit', async (ev) => {
-    ev.preventDefault(); msg.textContent = '';
+    ev.preventDefault();
+    if (busy) return;              // a double tap must not spend a second attempt (lock-out counter)
+    busy = true; go.disabled = true; msg.textContent = '';
     try {
       const { data } = await api('/api/v1/auth/login', { method: 'POST', body: {
         tenant_id: tenant.value.trim(), login: login.value.trim(), password: pw.value, totp: totp.value.trim() } });
       try { localStorage.setItem(LS_TENANT, tenant.value.trim()); } catch { /* ignore */ }
       S.token = data.token; pw.value = ''; totp.value = '';
       await signedIn();
-    } catch (e) { msg.textContent = e.message; pw.value = ''; totp.value = ''; }
+    } catch (e) {
+      // The code changes every 30 s and is the usual mistake: the person types a new code and
+      // keeps the password (the server still checks all three and counts every failure).
+      totp.value = '';
+      msg.textContent = loginError(e);
+      msg.scrollIntoView?.({ block: 'nearest' });
+      totp.focus();
+    } finally { busy = false; go.disabled = false; }
   });
   root.replaceChildren(form);
   login.focus();
+}
+
+function loginError(e) {
+  if (e instanceof ApiError && e.code === 'invalid_credentials') {
+    return 'Vale kasutajanimi, parool või kood. Kood vahetub iga 30 sekundi järel: sisesta rakendusest uus kood. Kui parool oli vale, kirjuta ka see uuesti.';
+  }
+  if (e instanceof ApiError && e.code === 'locked') return 'Liiga palju ebaõnnestunud katseid. Proovi mõne minuti pärast uuesti.';
+  return e.message;
 }
 
 async function signedIn() {
