@@ -93,6 +93,11 @@ class AlreadyPosted(Conflict):
     code = "already_posted"
 
 
+class NotADraft(Conflict):
+    """The document is no longer a draft: posted, or cancelled / corrected by somebody else."""
+    code = "not_a_draft"
+
+
 # ------------------------------------------------------------- master data
 
 
@@ -381,12 +386,41 @@ def _resolve_line_qty(s: Session, tenant_id: str, supplier_id: int, ln: DocLine)
     return qty
 
 
+def cancel_draft(s: Session, tenant_id: str, document_id: str) -> dict:
+    """draft -> cancelled exactly once (compare-and-swap, so it can never race a posting). The caller
+    commits, together with its audit row.
+
+    Nothing is deleted: the document and its lines stay as history (lines are INSERT-only for the app).
+    The number gets a mark, which frees it for the correct document; a claimed delivery note is freed
+    too. Returns what it was, for the audit row."""
+    doc = s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id,
+                                                  SupplierDocument.tenant_id == tenant_id))
+    if doc is None:
+        raise NotFound("document not found")
+    was = {"document": doc.id, "doc_no": doc.doc_no, "doc_type": doc.doc_type, "supplier_id": doc.supplier_id,
+           "matches_document_id": doc.matches_document_id}
+    mark = f" (tühistatud {doc.id[:8]})"
+    res = s.execute(update(SupplierDocument).where(SupplierDocument.id == document_id,
+                    SupplierDocument.tenant_id == tenant_id, SupplierDocument.status == "draft")
+                    .values(status="cancelled", doc_no=doc.doc_no[:64 - len(mark)] + mark, matches_document_id=None)
+                    .execution_options(synchronize_session=False))
+    if res.rowcount != 1:
+        s.rollback()
+        raise NotADraft("this document is no longer a draft")
+    s.expire(doc)
+    return was
+
+
 def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: str, doc_no: str, doc_date: date,
                     warehouse_id: int, lines: list[DocLine], freight_cents: int, actor: str, now: datetime,
                     matches_document_id: str | None = None,
-                    on_learned: Callable[[dict], None] | None = None, review: bool = False) -> SupplierDocument:
+                    on_learned: Callable[[dict], None] | None = None, review: bool = False,
+                    replaces_document_id: str | None = None,
+                    on_replaced: Callable[[dict, str], None] | None = None) -> SupplierDocument:
     """``on_learned`` is called for every supplier name a person confirmed on this document (new or
-    re-pointed), BEFORE the single commit, so the caller's audit row joins the same transaction."""
+    re-pointed), BEFORE the single commit, so the caller's audit row joins the same transaction.
+    ``replaces_document_id``: this is the corrected version of that draft. The old one is cancelled in
+    the same transaction, or - if this one is refused - stays exactly as it was."""
     from . import receiving
     if doc_type not in ("delivery_note", "invoice"):
         raise InvalidInventory("doc_type must be delivery_note or invoice")
@@ -408,6 +442,10 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         if ln.remember_name and not receiving.name_key(ln.supplier_name):
             raise InvalidInventory("to remember a supplier name, the line needs that name")
         qtys.append(qty)
+    replaced = cancel_draft(s, tenant_id, replaces_document_id) if replaces_document_id is not None else None
+    if replaced is not None and replaced["doc_type"] != doc_type:
+        s.rollback()
+        raise InvalidInventory("a corrected document stays of the same type")
     if review and matches_document_id is not None:
         raise InvalidInventory("an invoice for a received delivery note only adjusts prices; check the delivery note")
     if matches_document_id is not None:
@@ -461,6 +499,8 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
                                              item_id=ln.item_id, pack_id=ln.pack_id, actor=actor, now=now)
             if change is not None and on_learned is not None:
                 on_learned(change)
+    if replaced is not None and on_replaced is not None:
+        on_replaced(replaced, doc.id)
     s.commit()
     return doc
 
@@ -523,6 +563,8 @@ def check_line(s: Session, tenant_id: str, document_id: str, line_no: int, *, st
         raise NotFound("document not found")
     if not doc.review:
         raise InvalidInventory("this document is not received line by line")
+    if doc.status == "cancelled":
+        raise NotADraft("this document is no longer a draft")
     if doc.status != "draft":
         raise InvalidInventory("a posted document cannot be checked again")
     ln = next((x for x in doc.lines if x.line_no == line_no), None)
@@ -606,6 +648,10 @@ def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, n
                     .execution_options(synchronize_session=False))
     if res.rowcount != 1:
         s.rollback()
+        now_is = s.scalar(select(SupplierDocument.status).where(SupplierDocument.id == document_id,
+                                                                SupplierDocument.tenant_id == tenant_id))
+        if now_is == "cancelled":
+            raise NotADraft("this document is no longer a draft")
         raise AlreadyPosted("this document is already posted")
     bdate = doc.doc_date
     lines = received_lines(s, doc)
@@ -1980,9 +2026,12 @@ def document_total(doc: SupplierDocument) -> dict:
 
 
 def list_documents(s: Session, tenant_id: str, status: str | None = None) -> list[SupplierDocument]:
+    """Without ``status``: the live documents. Cancelled drafts are history, listed only when asked for."""
     q = select(SupplierDocument).where(SupplierDocument.tenant_id == tenant_id)
     if status:
         q = q.where(SupplierDocument.status == status)
+    else:
+        q = q.where(SupplierDocument.status != "cancelled")
     return list(s.scalars(q.order_by(SupplierDocument.status, SupplierDocument.created_at.desc()).limit(200)))
 
 

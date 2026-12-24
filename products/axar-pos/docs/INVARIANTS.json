@@ -65,9 +65,14 @@
         "F09",
         "F11",
         "F47",
-        "F48"
+        "F48",
+        "F50"
       ],
       "backend": [
+        {
+          "node": "tests/test_refund_at_its_till.py::test_the_centre_does_not_refund_a_tills_sale",
+          "minimum_cases": 2
+        },
         {
           "node": "tests/test_crash_recovery.py::test_lost_response_after_commit_never_sells_twice",
           "minimum_cases": 1
@@ -185,9 +190,14 @@
         "F32",
         "F33",
         "F34",
-        "F49"
+        "F49",
+        "F51"
       ],
       "backend": [
+        {
+          "node": "tests/test_revoked_till_stops.py::test_a_signed_in_cashier_can_neither_sell_nor_refund_any_more",
+          "minimum_cases": 1
+        },
         {
           "node": "tests/test_tenancy_and_identity.py::test_cannot_read_or_list_another_tenants_sales",
           "minimum_cases": 1
@@ -305,7 +315,8 @@
       "rule": "A receipt affects the correct warehouse once; draft and ambiguous cost evidence cannot become a posting.",
       "failure_catalog_ids": [
         "F22",
-        "F26"
+        "F26",
+        "F53"
       ],
       "backend": [
         {
@@ -323,11 +334,19 @@
         {
           "node": "tests/test_purchase_cost_evidence.py::test_opposing_open_variances_never_hide_each_other",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_correct_draft_document.py::test_posting_and_correcting_at_once_never_books_both",
+          "minimum_cases": 4
         }
       ],
       "browser": [
         {
           "node": "tests_e2e/test_inventory_ui.py::test_invoice_to_stock_to_recipe_to_sale",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_correct_draft_ui.py::test_a_wrong_draft_is_corrected_and_another_one_removed",
           "minimum_cases": 1
         }
       ]
@@ -337,7 +356,8 @@
       "rule": "Production and sale record exact original recipe/component references, not mutable present-day settings.",
       "failure_catalog_ids": [
         "F29",
-        "F30"
+        "F30",
+        "F52"
       ],
       "backend": [
         {
@@ -364,6 +384,18 @@
         },
         {
           "node": "tests_e2e/test_office_invoices_ui.py::test_invoice_shows_100th_recipe_component_and_direct_line_separately",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_exact_quantity_ui.py::test_resaving_an_untouched_recipe_keeps_every_gram",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_exact_quantity_ui.py::test_resaving_a_batch_recipe_keeps_ingredient_and_yield",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_exact_quantity_ui.py::test_resaving_a_stock_count_keeps_the_counted_quantity",
           "minimum_cases": 1
         }
       ]

@@ -92,6 +92,9 @@ export function createDevicesOffice({ call, el, stateBox, announce, button, fiel
     } else {
       actions.append(button('Tühista seade', 'secondary-btn device-revoke', null, () => { st.confirm = d.id; render(body); }));
     }
+    if (st.confirm === d.id) {
+      li.append(el('p', 'device-revoke-note', 'Pärast tühistamist ei võta keskserver sellelt seadmelt enam midagi vastu. Kui kassa veel töötab, lase tal enne saata kõik müügid ja tagastused. Selles kassas tehtud oste saab seejärel tagastada teises kassas.'));
+    }
     li.append(actions, msg);
     return li;
   }

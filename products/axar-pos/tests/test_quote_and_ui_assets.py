@@ -107,7 +107,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/inventory/items/${itemId}/packs`", "`/api/v1/inventory/items/${r.item_id}/packs`",
         "`/api/v1/inventory/packs/${x.id}`", "'/api/v1/inventory/receiving/match'",
         # PRODUCT CORE S2: what arrived per line (append-only, audited; the invoice posts only that)
-        "`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`",
+        "`/api/v1/inventory/documents/${d.id}/cancel`", "`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`",
         # PRODUCT CORE G1: stock item groups and moving items between them (master data, audited, no stock)
         "'/api/v1/inventory/item-groups'", "`/api/v1/inventory/item-groups/${g.id}`", "`/api/v1/inventory/item-groups/${g.id}`",
         "'/api/v1/inventory/items'", "'/api/v1/inventory/items/regroup'", "'/api/v1/inventory/items/regroup'",

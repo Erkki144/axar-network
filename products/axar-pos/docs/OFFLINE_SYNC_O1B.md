@@ -534,6 +534,42 @@ payment, the amount, and the terminal's attempt and reference.
 several card payments (a till refuses that refund itself). That the terminal paid the money back is the till's word, as
 for card payments.
 
+## One sale, one place to refund it
+
+Code: `services.refund_till`; tests: `tests/test_refund_at_its_till.py`, `tests_e2e/test_edge_setup_ui.py`. No migration.
+
+Before: a sale made on a till with its own database could be refunded there and, through the centre, at another till.
+Neither asked the other, so the customer was paid twice (5,00 sold, 10,00 paid out), also while the network was up.
+The till's entry then waited as `over_refund`, after the money was gone.
+
+| Rule | How |
+|---|---|
+| The till that made the sale refunds it | the centre answers `refund_at_its_till` (409) and writes nothing; the other till names the right one before a line or a PIN is asked |
+| The till is lost, broken or replaced | office revokes its device; from then on the centre refunds the sale, and only what is not already refunded |
+| Sales made directly at the centre | unchanged |
+
+**Limits:** a revoked till that cannot reach the centre does not know it (next section). A card sale made on a till is declined at the centre by the SIMULATED terminal, which
+does not know another node's charge; how a real provider answers is not checked.
+
+## A revoked till stops
+
+Code: `offline.record_revoked`, `sync_agent._revoked`, `auth.TillRevoked`; tests: `tests/test_revoked_till_stops.py`,
+`tests_e2e/test_edge_setup_ui.py`. No migration (`edge_sync_state.offline_limit_hours` = -1 means revoked).
+
+Before: the centre answered a revoked till only with a general 401. The till took it for a failed connection, so a
+signed-in cashier went on selling and refunding up to the offline limit (72 hours), and the centre took none of it.
+
+| Rule | How |
+|---|---|
+| It stops when the centre says so | with something to send at the next attempt, otherwise at the check-in every 5 minutes; also after a restart |
+| What stops | new sales, bill payments, refunds, opening a shift, signing in |
+| What goes on | reading, counting and closing the open drawer |
+| Unsent entries | stay on the till; the banner says how many. The centre does not take them any more |
+| Nothing else stops a till | a proxy's 401, a sign-in page, a centre that does not know the till |
+
+**Limits:** a till without a connection works on until its offline limit, as before. Update the centre and the tills in
+either order; both are needed for the rule to work.
+
 ### Integrated authentication control (I04, F32–F33)
 
 Online invalid PIN decisions count against the same durable device counter as

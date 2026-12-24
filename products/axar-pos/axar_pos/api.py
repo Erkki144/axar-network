@@ -722,6 +722,7 @@ class SupplierDocIn(Strict):
     freight_cents: Cents = 0
     matches_document_id: Annotated[str | None, Field(max_length=36)] = None
     review: bool = False   # PRODUCT CORE S2: received line by line, posted only when every line is checked
+    replaces_document_id: Annotated[str | None, Field(max_length=36)] = None   # the corrected version of this draft
 
 
 class LineCheckIn(Strict):
@@ -1362,6 +1363,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         out["refund_free_left_cents"] = (
             services.free_refund_left(s, who.tenant_id, sale.id, who.staff_id, settings.clock())
             if sale.payment_method in services.FREE_REFUND_METHODS and not who.demo else 0)
+        out["refund_at"] = services.refund_till(s, who.tenant_id, sale)     # said before anyone counts out money
         return out
 
     @app.post("/api/v1/sales/{sale_id}/refunds")
@@ -1379,13 +1381,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = settings.clock()
         lines = [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in body.lines]
         role, approved_by, before_commit = who.role, None, None
-        sale_method = services.get_sale(s, who.tenant_id, sale_id).payment_method
+        sale = services.get_sale(s, who.tenant_id, sale_id)
+        sale_method = sale.payment_method
         card = sale_method in ("card", "mixed")
         if body.simulate is not None and not card:
             raise services.InvalidRefund("simulate applies to card and mixed refunds only")
+        existing = (services._find_refund_by_key(s, who.tenant_id, idempotency_key)
+                    or card_refunds.attempt_by_key(s, who.tenant_id, idempotency_key))
+        if existing is None:
+            services.require_refund_here(s, who.tenant_id, sale)
         if not who.demo:
-            existing = (services._find_refund_by_key(s, who.tenant_id, idempotency_key)
-                        or card_refunds.attempt_by_key(s, who.tenant_id, idempotency_key))
             if existing is not None:   # replay / retry: the approval was consumed by the original
                 role, approved_by = existing.approver_role, existing.approved_by
             elif (x_approval_id is None and sale_method in services.FREE_REFUND_METHODS
@@ -2091,6 +2096,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             r = RefundApprovalRequest.model_validate(body.request)
             if not who.can("refund.request"):
                 raise services.Forbidden("your role may not request refunds")
+            services.require_refund_here(s, who.tenant_id, visible_sale(s, who, r.sale_id))
             req_hash = services._refund_request_hash(
                 r.sale_id, r.register_id, [services.RefundLineRequest(x.line_no, x.quantity, x.disposition, x.waste_reason) for x in r.lines],
                 r.reason)
@@ -2797,6 +2803,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             who = need("sale")(identity(request, s, authorization, x_device_token,
                                         *(request.headers.get(h) for h in ("x-tenant-id", "x-cashier-id", "x-role"))))
             return who.tenant_id, None if who.demo else who.device_id
+        if auth.is_revoked(s, x_device_token):
+            raise auth.TillRevoked("a manager revoked this till")       # it stops selling (``offline.record_revoked``)
         d = the_device(s, x_device_token)
         bind_tenant(s, d.tenant_id)
         if d.register_id is None:
@@ -3155,8 +3163,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                      supplier_code=x.supplier_code, remember_name=x.remember_name)
                    for x in body.lines],
             actor=who.staff_id, now=settings.clock(), matches_document_id=body.matches_document_id,
-            on_learned=lambda change: changed_by(s, who, "stock.supplier_name_learned", change), review=body.review)
+            on_learned=lambda change: changed_by(s, who, "stock.supplier_name_learned", change), review=body.review,
+            replaces_document_id=body.replaces_document_id,
+            on_replaced=lambda was, new_id: changed_by(s, who, "stock.document_corrected", {**was, "now": new_id}))
         return doc_out(d, {})
+
+    @app.post("/api/v1/inventory/documents/{document_id}/cancel")
+    def inv_doc_cancel(document_id: str, who: Stockkeeper, s: Db):
+        """A draft entered by mistake: never touched stock, stays readable, and its number is free again."""
+        was = inventory.cancel_draft(s, who.tenant_id, document_id)
+        changed_by(s, who, "stock.document_cancelled", was)
+        s.commit()
+        return {"id": document_id, "status": "cancelled"}
 
     @app.post("/api/v1/inventory/documents/{document_id}/lines/{line_no}/check")
     def inv_line_check(document_id: str, line_no: int, body: LineCheckIn, who: Stockkeeper, s: Db):
@@ -3440,7 +3458,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 for w in s.scalars(select(inventory.Warehouse).where(inventory.Warehouse.tenant_id == who.tenant_id))]
 
     @app.get("/api/v1/inventory/documents")
-    def inv_docs(who: Stockkeeper, s: Db, status: Literal["draft", "posted"] | None = None):
+    def inv_docs(who: Stockkeeper, s: Db, status: Literal["draft", "posted", "cancelled"] | None = None):
         back = inventory.supplier_returns(s, who.tenant_id)
         docs = inventory.list_documents(s, who.tenant_id, status)
         checks = inventory.latest_checks(s, who.tenant_id, [d.id for d in docs if d.review])

@@ -63,6 +63,12 @@ def over_http(url: str, device_token: str, timeout: float = TIMEOUT_S) -> Send:
             raw = r.read(MAX_ANSWER)
         finally:
             conn.close()
+        if r.status == 401:
+            try:
+                said = json.loads(raw)
+            except ValueError:
+                return 401, None
+            return 401, said if isinstance(said, dict) else None
         if r.status != 200:
             return r.status, None
         try:

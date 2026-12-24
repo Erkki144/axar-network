@@ -53,8 +53,10 @@ def database_urls(tmp_path):
     name = f"axar_t_{uuid.uuid4().hex[:12]}"
     admin = create_engine(f"{PG_BASE}/postgres", isolation_level="AUTOCOMMIT")
     with admin.connect() as c:
+        c.execute(text("SELECT pg_advisory_lock(8115)"))         # parallel test processes share the server and the role
         if c.scalar(text("SELECT 1 FROM pg_roles WHERE rolname = 'axar_app'")) is None:
             c.execute(text(f"CREATE ROLE axar_app LOGIN PASSWORD '{APP_ROLE_PASSWORD}'"))
+        c.execute(text("SELECT pg_advisory_unlock(8115)"))
         c.execute(text(f'CREATE DATABASE "{name}"'))
     try:
         yield app_role_url(f"{PG_BASE}/{name}"), f"{PG_BASE}/{name}"
@@ -239,8 +241,20 @@ def _recording_request(self, method, url, *args, **kwargs):
 TestClient.request = _recording_request
 
 
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """``pytest -n``: each process saw only its own tests; the main one adds them up."""
+    out = getattr(node, "workeroutput", {})
+    _CALLED.update(map(tuple, out.get("axar_called", ())))
+    _ALL_WRITES.update(map(tuple, out.get("axar_writes", ())))
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Enforced only on a full, unfiltered run of tests/ (not with -k or one file)."""
+    out = getattr(session.config, "workeroutput", None)
+    if out is not None:                      # one of several processes: hand over, the main one decides
+        out["axar_called"], out["axar_writes"] = sorted(map(list, _CALLED)), sorted(map(list, _ALL_WRITES))
+        return
     opt = session.config.option
     full = not opt.keyword and not opt.markexpr and not getattr(opt, "lf", False) \
         and all(os.path.basename(str(a).rstrip("/\\")) in ("tests", "") for a in (session.config.args or ["tests"]))

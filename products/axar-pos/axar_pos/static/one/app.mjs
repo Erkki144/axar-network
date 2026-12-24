@@ -101,16 +101,17 @@ async function api(path, { method = 'GET', body, headers = {}, noLock = false } 
 // approval_invalid: the server checks the key (replay) BEFORE the approval, so
 // it proves "no record with this key". A plain 403 (role) does NOT: the role
 // is checked first and the original may have been sent by another session.
-// offline_limit_exceeded / clock_moved_back (423): the till's offline guard runs
+// offline_limit_exceeded / clock_moved_back / till_revoked (423): the till's offline guard runs
 // AFTER the key lookup, so a same-key retry of a recorded sale would replay it;
 // a 423 therefore proves "nothing recorded with this key".
 // authority_denied (403) / authority_missing (423), #81 O2b: same guard, same place.
 // invoice_already_paid (409, #48): the refund looks its key up first; the invoice check comes after.
 // approval_required (403, #48 refund limit): same — the key is looked up first and the limit is
 // checked inside the refund's transaction, which is rolled back.
+// refund_at_its_till (409): same, the key is looked up first.
 const DEFINITIVE_CODES = new Set(['no_open_drawer', 'insufficient_tender', 'insufficient_drawer_cash',
   'over_refund', 'invalid_refund', 'not_found', 'order_changed', 'approval_invalid',
-  'offline_limit_exceeded', 'clock_moved_back', 'authority_denied', 'authority_missing', 'sold_out', 'invoice_already_paid', 'approval_required']);
+  'offline_limit_exceeded', 'clock_moved_back', 'authority_denied', 'authority_missing', 'sold_out', 'invoice_already_paid', 'approval_required', 'refund_at_its_till', 'till_revoked']);
 const isDefinitive = (e) => e instanceof ApiError && (e.status === 422 || (DEFINITIVE_CODES.has(e.code) && [403, 404, 409, 422, 423].includes(e.status)));
 const isUncertain = (e) => !isDefinitive(e);
 
@@ -2942,6 +2943,13 @@ function renderRefund(c) {
       : r.sale.payment_method === 'mixed'
         ? 'Segamakse: raha läheb esmalt samale kaardile (kuni kaardiga makstud summani), ülejäänu antakse sularahas.'
         : 'Simuleeritud sularaha tagastus.';
+  if (r.sale.refund_at) {
+    // That till refunds without asking the centre: refunding here as well would pay the customer twice.
+    const box = stateBox('error', `See ost tehti kassas „${r.sale.refund_at}“ ja tagastatakse samas kassas. Kui seda kassat enam ei ole, tühistab juht selle seadme kontoris; siis saab tagastada siin.`);
+    box.id = 'refund-elsewhere';
+    c.append(title, box);
+    return;
+  }
   const free = r.sale.refund_free_left_cents || 0;
   const how = el('p', 'muted', `${kind} ${AUTH.mode !== 'server'
     ? 'Juhi roll on DEMO (päis), mitte päris autentimine.'
@@ -3400,6 +3408,7 @@ async function loadProducts() {
 // made are never affected; they sync when the connection returns.
 
 const OFFLINE_MSG = {
+  till_revoked: 'Juht on selle kassa kontoris tühistanud. Siin ei saa enam müüa ega raha tagasi anda. Sahtli saab kokku lugeda ja sulgeda.',
   offline_limit_exceeded: 'Kassa on lukus: keskserveriga pole ühendust olnud lubatud aja jooksul. Senised müügid on alles ja sünkroonitakse, kui ühendus taastub.',
   clock_moved_back: 'Kassa kell on tagasi keeratud – müük on peatatud. Paranda kassa kell.',
   authority_denied: 'Sul pole selles kassas selleks õigust. Midagi ei salvestatud. Küsi juhatajalt õigust või lase teha see kolleegil, kellel õigus on.',
@@ -3407,6 +3416,7 @@ const OFFLINE_MSG = {
 };
 // The same refusals before anyone is signed in (#81 O2b: a till that asks its centre about the PIN).
 const PIN_LOGIN_MSG = {
+  till_revoked: 'Juht on selle kassa kontoris tühistanud. Siin ei saa enam sisse logida.',
   unauthorized: 'Keskserver ei luba seda kassat enam kasutada. Palu juhil seade AXAR OFFICE-is üle vaadata.',
   offline_limit_exceeded: 'Keskserveriga pole ühendust olnud lubatud aja jooksul. Sisse saab logida, kui ühendus taastub.',
   clock_moved_back: 'Kassa kell on tagasi keeratud. Paranda kassa kell, siis saab sisse logida.',
@@ -3438,6 +3448,9 @@ async function refreshOfflineBanner() {
     kind = 'blocked';
     text = st.reason === 'never_connected' ? 'Kassa pole veel keskserveriga ühendunud. Ühenda kassa korra internetti, siis saab müüa.'
       : OFFLINE_MSG[st.reason] || OFFLINE_MSG.offline_limit_exceeded;
+    if (st.reason === 'till_revoked' && st.queue?.pending) {
+      text += ` Keskserverisse jäi saatmata ${st.queue.pending} kirjet. Teata juhatajale, enne kui kassa andmed kustutatakse.`;
+    }
   } else if (st.remaining_s <= OFFLINE_WARN_S) {
     kind = 'warn';
     text = `Keskserveriga pole ühendust. Kassa lukustub ${fmtLeft(st.remaining_s)} pärast (piirang ${st.limit_hours} h), kui ühendus ei taastu. Müügid on alles.`;

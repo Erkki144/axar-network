@@ -82,6 +82,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .inv-line .inv-item{flex:2 1 180px}.inv-line .inv-qty,.inv-line .inv-net{flex:1 1 110px;min-width:0}
 .inv-line [hidden]{display:none}
 .inv-line .inv-unit{flex:1 1 140px;min-width:0}.inv-line .inv-new-pack{flex:2 1 160px;min-width:0}.inv-line .inv-new-pack-size{flex:1 1 120px;min-width:0}
+.recipe-line .recipe-unit,.inv-line .inv-new-pack-unit{flex:0 0 76px}@media (max-width:480px){.recipe-line .inv-item{flex:1 1 100%}}
+.qty-with-unit{display:flex;gap:8px}.qty-with-unit input{flex:1 1 0;min-width:0;width:0}.qty-with-unit select{flex:0 0 76px}.qty-with-unit [hidden]{display:none}
 .inv-line .inv-qty-hint{flex:0 0 auto;font-weight:600;color:#0f5132}.inv-line .inv-qty-hint:empty{display:none}
 .inv-nonrec{display:flex;gap:6px;align-items:center;font-size:12px;color:#5f7772}
 .inv-lines{display:flex;flex-direction:column;gap:8px}
@@ -466,3 +468,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .grp-path { color: #4a5a60; }
 .grp-plan-list { margin: 6px 0 10px; padding-left: 18px; }
 @media (max-width: 720px) { .grp-wrap { grid-template-columns: minmax(0, 1fr); } .grp-tree { position: static; flex-direction: row; flex-wrap: wrap; } }
+
+/* Draft invoice actions: side by side where there is room, never stretched across the row. */
+.inv-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.inv-draft-actions .secondary-btn, #inv-cancelled { width: auto; margin: 0; }
