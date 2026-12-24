@@ -19,6 +19,8 @@ from sqlalchemy.orm.attributes import set_committed_value
 from . import events
 from .config import Settings
 from .models import (
+    Device,
+    DeviceInbox,
     DrawerSession,
     DrawerCashMovement,
     OutboxEvent,
@@ -103,6 +105,10 @@ class InvalidRefund(DomainError):
 
 class OverRefund(Conflict):
     code = "over_refund"
+
+
+class RefundAtItsTill(Conflict):
+    code = "refund_at_its_till"
 
 
 class InsufficientDrawerCash(Conflict):
@@ -1131,6 +1137,27 @@ def refund_cash_due(s: Session, tenant_id: str, sale: Sale, cash_part: int, sett
     if cash_part == 0:
         return 0
     return round_cash(cash_gross_before + cash_part, settings.cash_rounding_step_cents) - state.refunded_cash_cents
+
+
+def refund_till(s: Session, tenant_id: str, sale: Sale) -> str | None:
+    """The till that alone may refund this sale, or None = it may be refunded here.
+
+    A till that keeps its own database refunds its sales without asking the centre and is not told what the
+    centre refunded. If both could refund, the customer would be paid twice for the same goods. When office
+    revokes the device (lost, broken, replaced), nobody can refund there any more and the centre takes over."""
+    device_id = s.scalar(select(DeviceInbox.device_id).where(DeviceInbox.tenant_id == tenant_id,
+                                                             DeviceInbox.sale_id == sale.id, DeviceInbox.entry_type == "sale"))
+    if device_id is None:
+        return None
+    revoked = s.scalar(select(Device.revoked_at).where(Device.tenant_id == tenant_id, Device.id == device_id))
+    return None if revoked is not None else sale.register.name
+
+
+def require_refund_here(s: Session, tenant_id: str, sale: Sale) -> None:
+    till = refund_till(s, tenant_id, sale)
+    if till is not None:
+        raise RefundAtItsTill(f"this sale is refunded at the till that made it ({till}); if that till is gone, "
+                              "revoke its device in office first")
 
 
 def refund_plan(s: Session, tenant_id: str, sale: Sale, lines: list[RefundLineRequest]) -> list[tuple]:

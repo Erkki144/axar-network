@@ -56,9 +56,14 @@
         "F09",
         "F11",
         "F47",
-        "F48"
+        "F48",
+        "F50"
       ],
       "backend": [
+        {
+          "node": "tests/test_refund_at_its_till.py::test_the_centre_does_not_refund_a_tills_sale",
+          "minimum_cases": 2
+        },
         {
           "node": "tests/test_crash_recovery.py::test_lost_response_after_commit_never_sells_twice",
           "minimum_cases": 1
