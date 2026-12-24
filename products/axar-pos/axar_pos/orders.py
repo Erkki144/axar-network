@@ -26,8 +26,8 @@ from sqlalchemy.orm import Session
 
 from . import events, services
 from .config import Settings
-from .models import (DiningTable, Kitchen, KitchenRoute, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderLineMove, OrderVoid, Product, Refund,
-                     Register, Sale, SaleLine)
+from .models import (DiningTable, Kitchen, KitchenRoute, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderLineMove, OrderVoid, Payment, Product,
+                     Refund, Register, Sale, SaleLine)
 from .services import Conflict, DomainError, IdempotencyConflict, NotFound
 
 
@@ -745,7 +745,7 @@ def operation_status(s: Session, tenant_id: str, idempotency_key: str) -> dict:
     refund = s.scalar(select(Refund).where(Refund.tenant_id == tenant_id, Refund.idempotency_key == idempotency_key))
     if refund is not None:
         return {"status": "recorded", "kind": "refund", "id": refund.id}
-    from .models import DrawerCashMovement, Payment
+    from .models import DrawerCashMovement
 
     cash = s.scalar(select(DrawerCashMovement).where(DrawerCashMovement.tenant_id == tenant_id,
                                                      DrawerCashMovement.idempotency_key == idempotency_key))
@@ -961,6 +961,29 @@ def move_order(s: Session, tenant_id: str, order_id: str, expected_version: int,
     except IntegrityError:   # another device opened a bill at that table at the same moment
         s.rollback()
         raise TableOccupied(f"{target.name} already has a bill: merge them instead")
+    return get_order(s, tenant_id, order_id)
+
+
+def release_order(s: Session, tenant_id: str, order_id: str, expected_version: int, now: datetime) -> Order:
+    """F63: a bill with nothing on it (a table tapped by mistake, or everything voided) is closed
+    as ``voided`` and its table is free again. Its kitchen tickets and void records stay. A bill
+    with goods or with money, also money whose answer is still open, is never closed this way."""
+    order = get_order(s, tenant_id, order_id)
+    _bump(s, tenant_id, order_id, expected_version, now)   # an item added at the same moment wins or loses here
+    if s.scalar(select(OrderLine.id).where(OrderLine.order_id == order_id, OrderLine.tenant_id == tenant_id).limit(1)):
+        s.rollback()
+        raise InvalidOrder("the bill has items: pay, move or merge it")
+    if s.scalar(select(Payment.id).where(Payment.order_id == order_id, Payment.tenant_id == tenant_id,
+                                         Payment.status != "declined").limit(1)):
+        s.rollback()
+        raise InvalidOrder("the bill has a payment: finish it first")
+    s.execute(update(Order).where(Order.id == order_id, Order.tenant_id == tenant_id)
+              .values(status="voided").execution_options(synchronize_session=False))
+    events.emit(s, tenant_id=tenant_id, type="order.changed", payload={
+        "order_id": order_id, "table_id": order.table_id, "status": "voided", "version": expected_version + 1},
+        aggregate_type="order", aggregate_id=order_id, aggregate_version=expected_version + 1, now=now,
+        location_id=order.location_id)
+    s.commit()
     return get_order(s, tenant_id, order_id)
 
 

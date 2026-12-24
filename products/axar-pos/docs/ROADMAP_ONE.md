@@ -38,7 +38,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Asukoha juht ei pääse päeva sulgemise, töötajate ja seadmete vaatesse | koodist | ootab omaniku luba (õiguste muudatus) |
 | Saalis jääb laud pärast toidu viimist olekusse „valmis“, kuni arve makstakse | koodist | |
 | Arvete ühendamine ja jagamine kaotab köögi oleku; tõstetud arve pilet kannab vana laua nime | agendi leid | |
-| Tühja lauda puudutades tekib arve, mida ei saa tühistada | agendi leid | |
+| Tühja lauda puudutades tekib arve, mida ei saa tühistada (F63) | korratud | mustand `claude/release-empty-table` |
 | Pärast südaööd (kui päeva lõpp on seatud hilisemaks) salvestatud esimene retsept võib peatada kogu lao mahakandmise | agendi leid | |
 | Retsepti hinnaeelvaade võib võtta vale lao hinna | agendi leid | |
 | Kassa andmebaasi uuendus jätab uued veerud lisamata | agendi leid (proovis mälus) | |

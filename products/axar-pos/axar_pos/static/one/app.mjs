@@ -1039,6 +1039,8 @@ function renderBasket() {
   $('send-button').hidden = !tableMode;
   $('table-move-button').hidden = !tableMode || !S.order || !lines.length;
   $('table-move-button').disabled = S.orderBusy;
+  $('table-release-button').hidden = !tableMode || S.order?.status !== 'open' || lines.length > 0;
+  $('table-release-button').disabled = S.orderBusy;
   if (tableMode) {
     // Only items a station makes go to the kitchen / bar (bottled drinks, retail do not).
     const unsent = unsentStationLines(lines);
@@ -1424,6 +1426,7 @@ async function reloadOrder() {
     if (!['open', 'partially_paid'].includes(data.status)) {
       S.order = null; S.tableId = null; S.orderGen++; saveView();
       setOrderMessage(data.status === 'merged' ? `${data.table_name}: arve liideti teise laua arvega (teises seadmes).`
+        : data.status === 'voided' ? `${data.table_name}: tühi arve on suletud ja laud vaba.`
         : `${data.table_name}: arve on tasutud (teises seadmes või aknas).`);
       return;
     }
@@ -1473,6 +1476,30 @@ function selectTable(id) {
     }
     refreshTableView();
   }).catch(() => {});
+}
+
+/** An empty bill (a table tapped by mistake) is closed; queued like every edit, so an item just tapped stays. */
+function releaseTable() {
+  const gen = S.orderGen;
+  S.orderQueue = S.orderQueue.then(async () => {
+    const o = S.order;
+    if (gen !== S.orderGen || !o || o.lines.length || paymentLocked()) return;
+    S.orderBusy = true; renderBasket();
+    try {
+      await api(`/api/v1/orders/${o.id}/release`, { method: 'POST', body: { version: o.version } });
+      S.orderGen++; S.order = null; S.tableId = null; saveView();
+      const tb = S.tables.find((x) => x.id === o.table_id);
+      if (tb) tb.open_order = null;
+      setOrderMessage(`${o.table_name} on vaba.`);
+    } catch (e) {
+      S.orderGen++;
+      await reloadOrder();   // the answer may be lost although the table is free
+      if (S.order) setOrderMessage(e instanceof ApiError && e.code === 'order_changed'
+        ? 'Arvet muudeti teises seadmes – näitan värsket arvet.' : `Lauda ei saanud vabastada: ${e.message}`, 'error');
+    } finally { S.orderBusy = false; }
+    refreshTableView();
+    loadTables().then(() => { if (S.mode === 'tables') renderTableGrid(); });
+  }).catch(() => { S.orderBusy = false; });
 }
 
 /**
@@ -3588,6 +3615,7 @@ $('mini-view').addEventListener('click', () => $('checkout-panel').scrollIntoVie
 $('send-button').addEventListener('click', sendToKitchen);
 $('fire-course-button').addEventListener('click', (e) => sendToKitchen(Number(e.currentTarget.dataset.course)));
 $('table-move-button').addEventListener('click', openTableMoveDialog);
+$('table-release-button').addEventListener('click', releaseTable);
 $('close-modal').addEventListener('click', closeModal);
 $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
 document.addEventListener('keydown', (e) => {

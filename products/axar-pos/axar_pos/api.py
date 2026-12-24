@@ -488,6 +488,11 @@ class KitchenReadyIn(Strict):
     station: Literal["kitchen", "bar"] | None = None   # the screen shows only this station's lines
 
 
+class OrderReleaseIn(Strict):
+    """F63: free a table whose bill has nothing on it."""
+    version: Version
+
+
 class OrderMoveIn(Strict):
     """Owner 07.12: the whole bill to a free table of the same place."""
     version: Version
@@ -1629,6 +1634,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         orders.get_table(s, who.tenant_id, body.table_id)
         return order_out(orders.move_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
                                            now=settings.clock()))
+
+    @app.post("/api/v1/orders/{order_id}/release")
+    def order_release(order_id: str, body: OrderReleaseIn, who: Waiter, s: Db):
+        """The table was opened by mistake: its empty bill is closed and the table is free."""
+        visible_order(s, who, order_id)
+        return order_out(orders.release_order(s, who.tenant_id, order_id, body.version, settings.clock()))
 
     @app.post("/api/v1/orders/{order_id}/split")
     def order_split(order_id: str, body: OrderSplitIn, who: Waiter, s: Db):
