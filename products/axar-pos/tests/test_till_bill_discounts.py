@@ -1,0 +1,268 @@
+"""#72 / #81: a bill with a discount, settled on a till without the centre, is recorded at the centre.
+
+Before: every such bill waited for review and nobody could accept it. Two real nodes with real identity;
+every expected sum is written out here. A coffee is 2,50; two are 5,00."""
+
+import json
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import select
+from test_auth import open_drawer, settings, shop, world  # noqa: F401 - fixtures
+from test_drawer_sync import approve, deliver, retry, set_price, waiting
+from test_edge_catalog import publish
+from test_edge_login import KATI, MART
+from test_edge_setup import central, code_for, make_till, till  # noqa: F401 - fixtures
+from test_till_bills import drawers, failed_checks, reg, start_bill, tender
+
+from axar_pos import journal, offline, sync
+from axar_pos.models import (AuthEvent, DeviceInbox, Order, OrderLine, Payment, Product, Sale, SaleLine,
+                             SyncOutbox)
+
+URL = "/api/v1/sync/quarantine"
+
+
+@pytest.fixture
+def kati(shop, till):
+    assert till.enroll(code_for(shop)).status_code == 201
+    till.unlock(MART)
+    k = till.unlock(KATI)
+    open_drawer(k, reg(till), 1_000)
+    return k
+
+
+def give(cl, till, order, pct, reason="REGULAR", text=None, headers=None):
+    o = cl.get(f"/api/v1/orders/{order}").json()
+    p = o["lines"][0]["product_id"]
+    r = cl.c.put(f"/api/v1/orders/{order}/lines/{p}/discount", json={
+        "version": o["version"], "pct": pct, "reason_code": reason, "reason_text": text}, headers={**cl.h, **(headers or {})})
+    assert r.status_code == 200, r.text
+
+
+def approved(cl, till, order, pct, reason="REGULAR"):
+    p = cl.get(f"/api/v1/orders/{order}").json()["lines"][0]["product_id"]
+    return approve(cl, "discount", {"order_id": order, "product_id": p, "pct": pct, "reason_code": reason})
+
+
+def till_limit(till, pct):
+    """A till with a higher limit than the centre's: OFFICE lowered it and the till had not heard yet."""
+    with till.f() as s:
+        offline.set_offline_limit(s, tenant_id="t-a", hours=72, actor="office", now=till.app.state.settings.clock(), discount_free_pct=pct)
+
+
+def queue(shop):
+    [q] = [x for x in shop["w"].admin().get(URL).json() if x["status"] == "quarantined"]
+    return q
+
+
+def accept(shop, q, replaced_at=None):
+    return shop["w"].admin().post(f"{URL}/{q['id']}/accept-discounts", {"replaced_at": replaced_at})
+
+
+def nothing_recorded(shop):
+    return [len(central(shop, m)) for m in (Sale, Order, Payment)] == [0, 0, 0] and [d.cash_sales_cents for d in drawers(shop)] == [0]
+
+
+def rewrite(till, change):
+    [row] = [x for x in till.rows(SyncOutbox) if x.entry_type == "sale"]
+    p = json.loads(row.payload)
+    change(p)
+    with till.f.begin() as s:
+        r = s.get(SyncOutbox, row.entry_id)
+        r.payload = journal._canonical(p)
+        r.payload_hash = journal._sha(r.payload)
+
+
+def test_a_discounted_bill_made_without_the_centre_is_recorded_there(shop, till, kati):
+    """3 coffees at 2,51 = 7,53; 10 % is 0,753, half-up 0,75: the guest owes 6,78 and pays 6,80 in cash."""
+    set_price(shop, 251)
+    with till.f.begin() as s:
+        s.scalar(select(Product).where(Product.sku == "KOHV")).price_cents = 251
+    till.up = False
+    order = start_bill(kati, till, 3)
+    give(kati, till, order, 10, "OTHER", "ootas kaua")
+    tender(kati, till, order, "cash", 678, 678, tendered_cents=1_000)
+    [there] = till.rows(Sale)
+    till.up = True
+    deliver(till)
+    assert waiting(shop) == []
+    [s] = central(shop, Sale)
+    assert (s.total_cents, s.cash_rounding_cents, s.cash_due_cents, s.change_cents) == (678, 2, 680, 320)
+    assert (s.vat_cents, s.receipt_label) == (there.vat_cents, there.receipt_label)
+    [ln] = central(shop, SaleLine)
+    assert (ln.unit_price_cents, ln.quantity, ln.discount_pct, ln.discount_cents, ln.discount_reason, ln.gross_cents) == \
+        (251, 3, 10, 75, "OTHER", 678)
+    [ol] = central(shop, OrderLine)
+    assert (ol.discount_pct, ol.discount_text, ol.discount_by, ol.discount_approved_by) == (10, "ootas kaua", shop["cashier"], None)
+    assert [(d.cash_sales_cents, d.sale_count) for d in drawers(shop)] == [(680, 1)]
+    assert failed_checks(shop) == []
+    with till.f.begin() as x:                                   # the till never heard the answer
+        for row in x.scalars(select(SyncOutbox)):
+            row.status = "pending"
+    deliver(till)
+    assert [len(central(shop, m)) for m in (Sale, Order, Payment)] == [1, 1, 1]
+
+
+def test_a_managers_approval_on_the_till_counts_at_the_centre(shop, till, kati):
+    order = start_bill(kati, till)
+    till.up = False
+    give(kati, till, order, 50, headers=approved(kati, till, order, 50))
+    tender(kati, till, order, "card", 250, 250)
+    till.up = True
+    deliver(till)
+    assert waiting(shop) == [] and [s.total_cents for s in central(shop, Sale)] == [250]
+    [ol] = central(shop, OrderLine)
+    assert (ol.discount_by, ol.discount_approved_by) == (shop["cashier"], shop["manager"])
+    assert central(shop, AuthEvent, AuthEvent.event == "sync.discount_accepted") == [] and failed_checks(shop) == []
+
+
+def test_a_refund_of_a_discounted_bill_gives_back_what_was_paid(shop, till, kati):
+    order = start_bill(kati, till)
+    give(kati, till, order, 10)
+    sale = tender(kati, till, order, "cash", 450, 450)["bill"]["sale_id"]
+    body = {"register_id": reg(till), "lines": [{"line_no": 1, "quantity": 1, "disposition": "none"}], "reason": "külm kohv"}
+    r = kati.post(f"/api/v1/sales/{sale}/refunds", body,
+                  {"Idempotency-Key": "refund-disc-1", **approve(kati, "refund", {"sale_id": sale, **body})})
+    assert r.status_code == 201, r.text
+    deliver(till)
+    [d] = drawers(shop)
+    assert waiting(shop) == [] and (d.cash_sales_cents, d.cash_refunds_cents) == (450, 225) and failed_checks(shop) == []
+
+
+def test_above_the_limit_without_a_manager_it_waits_for_one(shop, till, kati):
+    till_limit(till, 100)
+    order = start_bill(kati, till)
+    give(kati, till, order, 40, "STAFF")
+    tender(kati, till, order, "cash", 300, 300)
+    deliver(till)
+    assert waiting(shop) == [("sale", "discount_approval")] and nothing_recorded(shop)
+    assert "discount_approval" in retry(shop, "sale", 409)["message"]          # a plain retry approves nothing
+    q = queue(shop)
+    name = q["discounts"]["lines"][0].pop("given_by")
+    assert name and q["discounts"] == {"limit_pct": 10, "lines": [
+        {"name": "Kohv", "quantity": 2, "pct": 40, "discount_cents": 200, "reason_code": "STAFF", "reason_text": None}]}
+    assert shop["w"].admin().post(f"{URL}/{q['id']}/accept-discounts", {"replaced_at": "2026-01-01T00:00:00Z"}).status_code == 409
+    assert nothing_recorded(shop)
+    r = accept(shop, q)
+    assert r.status_code == 200, r.text
+    [s] = central(shop, Sale)
+    [ol] = central(shop, OrderLine)
+    [log] = central(shop, AuthEvent, AuthEvent.event == "sync.discount_accepted")
+    assert (s.total_cents, ol.discount_by) == (300, shop["cashier"])
+    assert ol.discount_approved_by == log.staff_id == r.json()["resolved_by"] != shop["cashier"]
+    assert json.loads(log.detail)["lines"] == [1] and accept(shop, q).status_code == 409
+    assert [(d.cash_sales_cents, d.sale_count) for d in drawers(shop)] == [(300, 1)] and failed_checks(shop) == []
+
+
+@pytest.mark.parametrize("who", ["cashier", "stranger"])
+def test_the_name_of_somebody_who_is_not_a_manager_proves_nothing(shop, till, kati, who):
+    till_limit(till, 100)
+    order = start_bill(kati, till)
+    give(kati, till, order, 40)
+    tender(kati, till, order, "cash", 300, 300)
+    rewrite(till, lambda p: p["discounts"][0].update(approved_by=shop["cashier"] if who == "cashier" else "stranger"))
+    deliver(till)
+    assert waiting(shop) == [("sale", "discount_approval")] and nothing_recorded(shop)
+
+
+def test_a_manager_the_centre_had_already_dismissed_does_not_count(shop, till, kati):
+    """The till has not heard of it; the centre knows it from its own permission versions."""
+    till.up = False
+    shop["w"].clock.at += timedelta(minutes=10)
+    r = shop["w"].admin().post(f"/api/v1/admin/staff/{shop['manager']}/deactivate")
+    assert r.status_code in (200, 204), r.text
+    shop["w"].clock.at += timedelta(minutes=10)
+    k = till.unlock(KATI)
+    order = start_bill(k, till)
+    give(k, till, order, 50, headers=approved(k, till, order, 50))
+    tender(k, till, order, "cash", 250, 250)
+    till.up = True
+    deliver(till)
+    assert waiting(shop) == [("sale", "discount_approval")] and nothing_recorded(shop)
+
+
+def test_a_discount_at_the_price_before_a_change_is_recorded_as_charged(shop, till, kati):
+    shop["w"].clock.at += timedelta(minutes=1)
+    publish(shop, 300)
+    shop["w"].clock.at += timedelta(minutes=1)
+    order = start_bill(kati, till)
+    give(kati, till, order, 10)
+    tender(kati, till, order, "card", 450, 450)                 # the till still sells at 2,50
+    deliver(till)
+    assert waiting(shop) == [] and failed_checks(shop) == []
+    [ln] = central(shop, SaleLine)
+    assert (ln.unit_price_cents, ln.discount_cents, ln.gross_cents) == (250, 50, 450)
+
+
+def test_an_old_price_and_an_unapproved_discount_are_accepted_together(shop, till, kati):
+    """The price change is older than the offline limit, so a person decides both; the older price alone is not enough."""
+    till_limit(till, 100)
+    shop["w"].clock.at += timedelta(minutes=1)
+    publish(shop, 300)
+    with shop["w"].app.state.session_factory() as s:
+        offline.set_offline_limit(s, tenant_id="t-a", hours=1, actor="office", now=shop["w"].clock())
+    shop["w"].clock.at += timedelta(hours=3)
+    k = till.unlock(KATI)
+    order = start_bill(k, till)
+    give(k, till, order, 40)
+    tender(k, till, order, "card", 300, 300)
+    deliver(till)
+    q = queue(shop)
+    assert q["older_price"]["charged_cents"] == 300 and q["older_price"]["central_cents"] == 360 and q["discounts"]
+    at = q["older_price"]["replaced_at"]
+    r = shop["w"].admin().post(f"{URL}/{q['id']}/accept-older-price", {"replaced_at": at})
+    assert r.status_code == 409 and "discount_approval" in r.json()["message"]
+    assert accept(shop, q).status_code == 409 and nothing_recorded(shop)       # the price was shown too, so it is named
+    assert accept(shop, q, at).status_code == 200
+    assert [(x.unit_price_cents, x.gross_cents) for x in central(shop, SaleLine)] == [(250, 300)] and failed_checks(shop) == []
+
+
+def test_a_wrong_discount_hidden_by_the_same_total_is_not_taken(shop, till, kati):
+    """9 % of 5,00 is 0,45. The till says 0,50 off and a total of 4,55: the total fits, the line does not."""
+    order = start_bill(kati, till)
+    give(kati, till, order, 9)
+    tender(kati, till, order, "card", 455, 455)
+    rewrite(till, lambda p: p["discounts"][0].update(discount_cents=50))
+    deliver(till)
+    assert waiting(shop) == [("sale", "price_mismatch")] and nothing_recorded(shop)
+
+
+@pytest.mark.parametrize("change, reason", [
+    (lambda p: p.pop("discounts"), "price_mismatch"),
+    (lambda p: p.update(discounts=[[1, 10, "REGULAR"]]), "bill_discount"),
+    (lambda p: p.update(discounts={"1": 10}), "invalid payload"),
+    (lambda p: p.update(discounts=p["discounts"] * 2), "invalid payload"),
+    (lambda p: p["discounts"][0].update(line_no=2), "invalid payload"),
+    (lambda p: p["discounts"][0].update(pct=10.0), "invalid payload"),
+    (lambda p: p["discounts"][0].update(pct=0), "invalid payload"),
+    (lambda p: p["discounts"][0].update(pct=101), "invalid payload"),
+    (lambda p: p["discounts"][0].update(pct=9), "price_mismatch"),
+    (lambda p: p["discounts"][0].update(discount_cents=-50), "invalid payload"),
+    (lambda p: p["discounts"][0].update(reason="FRIEND"), "invalid payload"),
+    (lambda p: p["discounts"][0].update(reason="OTHER"), "invalid payload"),
+    (lambda p: p["discounts"][0].update(text="x" * 141), "invalid payload"),
+    (lambda p: p["discounts"][0].update(by=None), "invalid payload"),
+    (lambda p: p["discounts"][0].update(by="stranger"), "authority"),
+], ids=["removed", "old-till", "not-rows", "twice", "line", "float", "zero", "over-100", "other-pct", "negative", "reason",
+        "no-text", "long-text", "nobody", "stranger"])
+def test_a_discount_that_does_not_add_up_waits_and_leaves_nothing(shop, till, kati, change, reason):
+    order = start_bill(kati, till)
+    give(kati, till, order, 10)
+    tender(kati, till, order, "card", 200, 450)
+    tender(kati, till, order, "cash", 250, 450)
+    rewrite(till, change)
+    deliver(till)
+    assert waiting(shop) == [("sale", reason)] and nothing_recorded(shop)
+    assert queue(shop)["discounts"] is None                     # nothing a manager could approve
+
+
+def test_the_waiting_list_survives_any_discount_rows(shop, till, kati):
+    """The list is read from what the till sent: whatever it holds, OFFICE must still open."""
+    order = start_bill(kati, till)
+    give(kati, till, order, 10)
+    tender(kati, till, order, "card", 450, 450)
+    rewrite(till, lambda p: (p["discounts"][0].update(pct=90, approved_by=None), p.update(lines=["KOHV"])))
+    deliver(till)
+    assert [x[0] for x in waiting(shop)] == ["sale"] and queue(shop)["discounts"] is None
+    with shop["w"].app.state.session_factory() as s:
+        assert sync.older_price(s, s.scalar(select(DeviceInbox).where(DeviceInbox.status == "quarantined"))) is None

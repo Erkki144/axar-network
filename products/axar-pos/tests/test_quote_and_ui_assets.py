@@ -137,6 +137,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/orders/${o.id}/split`",  # 08.12: some items to another table; no money moves
         "`/api/v1/sync/quarantine/${r.id}/retry`", "`/api/v1/sync/quarantine/${r.id}/dismiss`",
         "`/api/v1/sync/quarantine/${r.id}/accept-older-price`",      # the server proves the amount; only the change is named
+        "`/api/v1/sync/quarantine/${r.id}/accept-discounts`",        # approves only what the till already gave
         "`/api/v1/sync/quarantine/${r.id}/accept-money-only`",       # the till's own amount; only what cannot move is left out
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`", "'/api/v1/catalog/groups'",

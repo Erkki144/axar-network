@@ -194,8 +194,7 @@ def problem(s: Session, *, tenant_id: str, device_id: str, seq: int, entry_at: d
     body = json.loads(snap.body)
     if newer is not None and entry_at > newer.issued_at + timedelta(hours=body["offline_limit_hours"]) + TOLERANCE:
         return f"permission version {version} had expired"
-    in_force = s.scalar(mine.where(PermissionSnapshot.issued_at <= entry_at, PermissionSnapshot.version >= version)
-                        .order_by(PermissionSnapshot.version.desc()).limit(1)) or snap
+    in_force = _in_force(s, snap, entry_at)
     for b, when in ((body, "in the till's permission version"), (json.loads(in_force.body), "when the entry was made")):
         why = _denied(b, payload.get("cashier_id"), "refund.request" if refund else permission)
         if why is None and refund:
@@ -205,6 +204,28 @@ def problem(s: Session, *, tenant_id: str, device_id: str, seq: int, entry_at: d
         if why:
             return f"{why} {when}"
     return None
+
+
+def discount_problem(s: Session, *, tenant_id: str, device_id: str, version, entry_at: datetime | None, by: str,
+                     approved_by: str | None) -> str | None:
+    """Why a discount above the limit is not proven to be a manager's, by the same two versions as the
+    entry itself (``problem``, which checked the version and the time): the till's own and the one in force."""
+    snap = s.get(PermissionSnapshot, (tenant_id, version)) if type(version) is int and 0 < version < 2**31 else None
+    if snap is None or snap.device_id != device_id or entry_at is None:
+        return "no permission version proves it"
+    for b, when in ((json.loads(snap.body), "in the till's permission version"),
+                    (json.loads(_in_force(s, snap, entry_at).body), "when the bill was paid")):
+        if why := _manager_denied(b, by, approved_by):
+            return f"{why} {when}"
+    return None
+
+
+def _in_force(s: Session, snap: PermissionSnapshot, at: datetime) -> PermissionSnapshot:
+    """The newest version issued to the device by ``at``, at least ``snap``."""
+    return s.scalar(select(PermissionSnapshot).where(
+        PermissionSnapshot.tenant_id == snap.tenant_id, PermissionSnapshot.device_id == snap.device_id,
+        PermissionSnapshot.issued_at <= at, PermissionSnapshot.version >= snap.version)
+        .order_by(PermissionSnapshot.version.desc()).limit(1)) or snap
 
 
 def ever_on_till(s: Session, tenant_id: str, device_id: str, staff_id: str) -> bool:
