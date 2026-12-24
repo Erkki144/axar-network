@@ -66,7 +66,8 @@
         "F11",
         "F47",
         "F48",
-        "F50"
+        "F50",
+        "F56"
       ],
       "backend": [
         {
@@ -110,6 +111,10 @@
         {
           "node": "tests_e2e/test_bill_payments_ui.py::test_declined_card_and_lost_card_answer_reconciled",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_recovery_note_disposition_ui.py::test_an_unanswered_refund_with_goods_is_recovered",
+          "minimum_cases": 2
         }
       ]
     },
@@ -325,7 +330,9 @@
       "failure_catalog_ids": [
         "F22",
         "F26",
-        "F53"
+        "F53",
+        "F54",
+        "F58"
       ],
       "backend": [
         {
@@ -347,6 +354,10 @@
         {
           "node": "tests/test_correct_draft_document.py::test_posting_and_correcting_at_once_never_books_both",
           "minimum_cases": 4
+        },
+        {
+          "node": "tests/test_draft_document_links.py::test_a_note_with_an_invoice_is_neither_cancelled_nor_corrected",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -356,6 +367,10 @@
         },
         {
           "node": "tests_e2e/test_correct_draft_ui.py::test_a_wrong_draft_is_corrected_and_another_one_removed",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_delivery_note_ui.py::test_an_invoice_for_a_delivery_note_changes_the_cost_not_the_quantity",
           "minimum_cases": 1
         }
       ]

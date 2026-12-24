@@ -48,6 +48,7 @@ from .models import (
     Order,
     OrderLine,
     Payment,
+    Product,
     Register,
     Sale,
 )
@@ -524,6 +525,12 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     sale_id = str(uuid.uuid4())
     lines = services._price_lines(s, tenant_id, _lines(order), bdate, sale_id, location_id=order.location_id, at=made_at,
                                   prices_before=prices_before)
+    # F62: lines sold at an earlier price than today's; the centre proves each one from its own prices.
+    from . import catalog
+    held = [[ln.line_no, rq.held_price_cents, rq.priced_at.isoformat()] for ln, rq in zip(lines, _lines(order))
+            if rq.held_price_cents is not None and rq.unit_price_cents is None and rq.priced_at is not None
+            and catalog.resolve(s, tenant_id, s.get(Product, ln.product_id), order.location_id, made_at,
+                                before=prices_before)[0] != rq.held_price_cents]
     total = sum(x.gross_cents for x in lines)
     if total != st.total:
         raise BillChanged("prices changed while settling; reload the bill")
@@ -570,7 +577,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                             "cashier_id": actor, "order_id": order.id, "local_time": now.isoformat(),
                             "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                               else []) for ln, rq in zip(lines, _lines(order))],
-                            **stock_modes,
+                            **stock_modes, **({"held": held} if held else {}),
                             "tenders": [[p.method, p.amount_cents] for p in st.payments
                                         if p.status in ("captured", "pending")],
                             "table": {"kind": order.table.kind, "code": order.table.code, "name": order.table.name},
@@ -695,7 +702,8 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
                   table_id=_till_table(s, tenant_id, register, table_code), status="paid", version=1,
                   opened_by=cashier_id, created_at=made_at, updated_at=made_at,
                   lines=[OrderLine(tenant_id=tenant_id, product_id=ln.product_id, quantity=ln.quantity,
-                                   unit_price_cents=ln.unit_price_cents, **given(ln.product_id)) for ln in lines])
+                                   unit_price_cents=ln.unit_price_cents, held_price_cents=ln.held_price_cents,
+                                   priced_at=ln.priced_at, **given(ln.product_id)) for ln in lines])
     s.add(order)
     s.flush()
     for d_id in sorted({drawer.id, *(t.drawer_id for t in tenders if t.method == "cash")}):

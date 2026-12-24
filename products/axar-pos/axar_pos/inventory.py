@@ -98,6 +98,11 @@ class NotADraft(Conflict):
     code = "not_a_draft"
 
 
+class NoteHasInvoice(Conflict):
+    """The delivery note is not cancelled or corrected while an invoice stands on it."""
+    code = "note_has_invoice"
+
+
 # ------------------------------------------------------------- master data
 
 
@@ -386,27 +391,38 @@ def _resolve_line_qty(s: Session, tenant_id: str, supplier_id: int, ln: DocLine)
     return qty
 
 
+# A cancelled draft's live number; nobody may type it on a real document.
+CANCELLED_KEY = "tühistatud:"
+
+
 def cancel_draft(s: Session, tenant_id: str, document_id: str) -> dict:
     """draft -> cancelled exactly once (compare-and-swap, so it can never race a posting). The caller
     commits, together with its audit row.
 
     Nothing is deleted: the document and its lines stay as history (lines are INSERT-only for the app).
-    The number gets a mark, which frees it for the correct document; a claimed delivery note is freed
-    too. Returns what it was, for the audit row."""
+    Its number, link and replacement are kept whole in their own columns; the live number becomes a
+    reserved key, which frees the number and a claimed delivery note for the correct document.
+    A note that has an invoice is not cancelled: the invoice could then never be posted. The update
+    below holds the note's row, and linking an invoice locks the same row, so the two cannot cross.
+    Returns what it was, for the audit row."""
     doc = s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id,
                                                   SupplierDocument.tenant_id == tenant_id))
     if doc is None:
         raise NotFound("document not found")
-    was = {"document": doc.id, "doc_no": doc.doc_no, "doc_type": doc.doc_type, "supplier_id": doc.supplier_id,
-           "matches_document_id": doc.matches_document_id}
-    mark = f" (tühistatud {doc.id[:8]})"
+    was = {"document": doc.id, "doc_no": doc.doc_no, "doc_type": doc.doc_type}
     res = s.execute(update(SupplierDocument).where(SupplierDocument.id == document_id,
                     SupplierDocument.tenant_id == tenant_id, SupplierDocument.status == "draft")
-                    .values(status="cancelled", doc_no=doc.doc_no[:64 - len(mark)] + mark, matches_document_id=None)
+                    .values(status="cancelled", doc_no=CANCELLED_KEY + doc.id, matches_document_id=None,
+                            cancelled_doc_no=SupplierDocument.doc_no,
+                            cancelled_matches_id=SupplierDocument.matches_document_id)
                     .execution_options(synchronize_session=False))
     if res.rowcount != 1:
         s.rollback()
         raise NotADraft("this document is no longer a draft")
+    if doc.doc_type == "delivery_note" and s.scalar(select(SupplierDocument.id).where(
+            SupplierDocument.tenant_id == tenant_id, SupplierDocument.matches_document_id == document_id).limit(1)):
+        s.rollback()
+        raise NoteHasInvoice("this delivery note has an invoice: remove the invoice draft first")
     s.expire(doc)
     return was
 
@@ -429,6 +445,8 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     _warehouse(s, tenant_id, warehouse_id)
     if not lines or freight_cents < 0:
         raise InvalidInventory("a document needs lines; freight cannot be negative")
+    if doc_no.strip().startswith(CANCELLED_KEY):
+        raise InvalidInventory("this document number is reserved")
     qtys = []
     for ln in lines:
         _item(s, tenant_id, ln.item_id)
@@ -455,9 +473,13 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         # duplicate-number constraint cannot protect this link. SQLite starts with
         # BEGIN IMMEDIATE; PostgreSQL holds the note row until the insert commits.
         base = s.scalar(select(SupplierDocument).where(SupplierDocument.id == matches_document_id,
-                                                       SupplierDocument.tenant_id == tenant_id).with_for_update())
+                                                       SupplierDocument.tenant_id == tenant_id).with_for_update()
+                        .execution_options(populate_existing=True))
         if base is None or base.doc_type != "delivery_note" or base.supplier_id != supplier_id:
             raise InvalidInventory("an invoice can only match a delivery note of the same supplier")
+        if base.status == "cancelled":
+            s.rollback()
+            raise NotADraft("this delivery note was cancelled")
         if s.scalar(select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
                                                       SupplierDocument.matches_document_id == matches_document_id)):
             raise DuplicateDocument("this delivery note already has an invoice")
@@ -499,8 +521,12 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
                                              item_id=ln.item_id, pack_id=ln.pack_id, actor=actor, now=now)
             if change is not None and on_learned is not None:
                 on_learned(change)
-    if replaced is not None and on_replaced is not None:
-        on_replaced(replaced, doc.id)
+    if replaced is not None:
+        s.execute(update(SupplierDocument).where(SupplierDocument.id == replaces_document_id,
+                                                 SupplierDocument.tenant_id == tenant_id)
+                  .values(replaced_by_id=doc.id).execution_options(synchronize_session=False))
+        if on_replaced is not None:
+            on_replaced(replaced, doc.id)
     s.commit()
     return doc
 
@@ -556,9 +582,13 @@ def check_line(s: Session, tenant_id: str, document_id: str, line_no: int, *, st
     - extra: more than the paper.
     Without an explicit value the received value is the paper value at the paper unit price,
     ``half_up(net x received / paper qty)`` - one deterministic rule, shown back to the person.
-    Returns (new check, previous check or None)."""
+    Returns (new check, previous check or None).
+
+    The document row is held until the caller commits: posting and cancelling change the same row, so a
+    check is either seen by the posting or refused after it, never written beside what was booked."""
     doc = s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id,
-                                                  SupplierDocument.tenant_id == tenant_id))
+                                                  SupplierDocument.tenant_id == tenant_id).with_for_update()
+                   .execution_options(populate_existing=True))
     if doc is None:
         raise NotFound("document not found")
     if not doc.review:

@@ -759,6 +759,10 @@ class OrderLine(Base):
     # Open-price product only ("vaba summa"): the amount the cashier typed,
     # checked against the POS limit by the server. NULL for priced products.
     unit_price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # F62: the approved price when the product was put on the bill, and when that was. A later price
+    # change never alters an open bill. NULL (a bill from before 0050) = the price of the moment.
+    held_price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    priced_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # Owner 07.12: a note for the kitchen ("ilma sibulata"). Locked once the line was sent.
     note: Mapped[str | None] = mapped_column(String(140), nullable=True)
     # Owner 07.12 ("allahindlus"): percentage off this line with a reason; above the POS
@@ -1139,6 +1143,11 @@ class SupplierDocument(Base):
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
     matches_document_id: Mapped[str | None] = mapped_column(String(36), nullable=True)  # invoice -> delivery note
     status: Mapped[str] = mapped_column(String(16), default="draft")  # draft|posted|cancelled
+    # Cancelled draft only: what its paper said, kept whole. Its live ``doc_no`` then holds a reserved
+    # internal key and its link is NULL, so both unique rules cover living documents only.
+    cancelled_doc_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cancelled_matches_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    replaced_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)   # the corrected version
     freight_cents: Mapped[int] = mapped_column(BigInteger, default=0)
     # PRODUCT CORE S2: received line by line; posting needs a check on every line
     review: Mapped[bool] = mapped_column(default=False, server_default=text("false"))

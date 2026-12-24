@@ -472,3 +472,6 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 /* Draft invoice actions: side by side where there is room, never stretched across the row. */
 .inv-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .inv-draft-actions .secondary-btn, #inv-cancelled { width: auto; margin: 0; }
+.inv-head { flex-wrap: wrap; gap: 8px; }
+.inv-head .inv-add { width: auto; margin: 0; }
+.inv-kind { font-size: 13px; }

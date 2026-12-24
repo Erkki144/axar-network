@@ -27,6 +27,9 @@
   "test_exact_quantity_ui.py": ["ladu", "retseptuur"],
   "test_kitchen_units_ui.py": ["ladu", "retseptuur"],
   "test_correct_draft_ui.py": ["ladu"],
+  "test_delivery_note_ui.py": ["ladu"],
+  "test_station_screen_ui.py": ["kook"],
+  "test_recovery_note_disposition_ui.py": ["kassa", "ladu", "offline"],
   "test_stocktake_ui.py": ["ladu"],
   "test_stocktake_pending_ui.py": ["ladu"],
   "test_item_packs_ui.py": ["ladu"],
@@ -93,6 +96,10 @@
   "test_discount_ui.py": [
    "kassa",
    "oigused"
+  ],
+  "test_open_bill_price_ui.py": [
+   "kassa",
+   "finantsid"
   ],
   "test_durability.py": [
    "offline",
@@ -185,6 +192,7 @@
   "test_stock_transfer_ui.py": [
    "ladu"
   ],
+  "test_release_table_ui.py": ["kassa"],
   "test_table_transfer_ui.py": [
    "kassa",
    "kook"

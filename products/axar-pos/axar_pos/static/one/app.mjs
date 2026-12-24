@@ -244,6 +244,8 @@ function storageWorks() {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isInt = (v, min, max) => Number.isSafeInteger(v) && v >= min && v <= max;
+const isText = (v, min, max) => typeof v === 'string' && v.trim().length >= min && [...v].length <= max;
+const WASTE_REASON_MAX = 200;   // the server's limit for one line; the refund's own reason may be longer
 const onlyKeys = (o, keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every((k) => keys.includes(k));
 
 /** Full schema + op/path consistency check of a journal record. */
@@ -261,8 +263,9 @@ function validRecord(rec) {
       // 'table:r:i' = device-local demo bill of PR #12; accepted so an old
       // pending record can still be resolved after an upgrade.
       return onlyKeys(b, ['register_id', 'lines', 'tendered_cents']) && okLines()
-        && b.lines.every((l) => onlyKeys(l, ['product_id', 'quantity', 'unit_price_cents']) && isInt(l.product_id, 1, Number.MAX_SAFE_INTEGER) && isInt(l.quantity, 1, 999)
-          && (l.unit_price_cents === undefined || isInt(l.unit_price_cents, 1, 10_000_000)))
+        && b.lines.every((l) => onlyKeys(l, ['product_id', 'quantity', 'unit_price_cents', 'note']) && isInt(l.product_id, 1, Number.MAX_SAFE_INTEGER) && isInt(l.quantity, 1, 999)
+          && (l.unit_price_cents === undefined || isInt(l.unit_price_cents, 1, 10_000_000))
+          && (l.note === undefined || isText(l.note, 1, 140)))
         && typeof rec.cartKey === 'string' && /^(walkin:\d+|table:\d+:\d+)$/.test(rec.cartKey);
     }
     const m = /^\/api\/v1\/orders\/([0-9a-f-]{36})\/pay-cash$/.exec(rec.path);
@@ -276,7 +279,7 @@ function validRecord(rec) {
       && onlyKeys(b, ['method', 'register_id', 'expected_total_cents', 'amount_cents', 'tendered_cents', 'simulate', 'customer_name'])
       && ['cash', 'card', 'transfer'].includes(b.method) && isInt(b.expected_total_cents, 0, 100_000_000)
       && isInt(b.amount_cents, 1, 100_000_000) && (b.tendered_cents === undefined || isInt(b.tendered_cents, 0, 100_000_000))
-      && (b.simulate === undefined || ['approved', 'declined', 'timeout'].includes(b.simulate))
+      && (b.simulate === undefined || ['approved', 'declined', 'timeout', 'offline'].includes(b.simulate))
       && (b.customer_name === undefined || (typeof b.customer_name === 'string' && b.customer_name.length <= 200));
   }
   if (rec.op === 'cashmove') {
@@ -295,7 +298,9 @@ function validRecord(rec) {
     return typeof rec.saleId === 'string' && UUID_RE.test(rec.saleId)
       && rec.path === `/api/v1/sales/${rec.saleId}/refunds` && onlyKeys(b, ['register_id', 'lines', 'reason'])
       && typeof b.reason === 'string' && b.reason.length >= 3 && b.reason.length <= 500
-      && b.lines.every((l) => onlyKeys(l, ['line_no', 'quantity']) && isInt(l.line_no, 1, 10_000) && isInt(l.quantity, 1, 999))
+      && b.lines.every((l) => onlyKeys(l, ['line_no', 'quantity', 'disposition', 'waste_reason']) && isInt(l.line_no, 1, 10_000) && isInt(l.quantity, 1, 999)
+        && (l.disposition === undefined || ['restock', 'waste'].includes(l.disposition))
+        && (l.waste_reason === undefined || (l.disposition === 'waste' && isText(l.waste_reason, 1, WASTE_REASON_MAX))))
       && onlyKeys(rec.headers || {}, ['X-Role', 'X-Approval-Id'])
       && (rec.headers?.['X-Role'] === undefined || rec.headers['X-Role'] === 'manager')
       && (rec.headers?.['X-Approval-Id'] === undefined || UUID_RE.test(rec.headers['X-Approval-Id']));
@@ -648,7 +653,9 @@ function submitTableMove() {
         : m.kind === 'merge' ? `${from} arve liideti: ${data.table_name}.` : `${from} tõsteti: ${data.table_name}.`, 'ok');
     } catch (e) {
       m.state = 'error'; m.target = null;
-      m.error = e instanceof ApiError && e.code === 'lines_conflict' && /amount owed/.test(e.message)
+      m.error = e instanceof ApiError && e.code === 'lines_conflict' && /different prices/.test(e.message)
+        ? 'samal tootel on arvetel erinev hind (hind muutus vahepeal) – tasuge need arved eraldi'
+        : e instanceof ApiError && e.code === 'lines_conflict' && /amount owed/.test(e.message)
         ? (m.split ? 'jagamine muudaks makstavat summat (soodustuse ümardus) – tõsta kogu rida või maksa koos'
           : 'ühendamine muudaks makstavat summat (soodustuse ümardus) – tasuge need arved eraldi')
         : (e instanceof ApiError && MOVE_ERRORS[e.code]) || e.message;
@@ -867,7 +874,8 @@ function scheduleQuote() {
   const seq = ++S.quoteSeq;
   S.quoteTimer = setTimeout(async () => {
     try {
-      const { data } = await api('/api/v1/sales/quote', { method: 'POST', body: { lines: requestLines(lines), register_id: S.registerId } });
+      const { data } = await api('/api/v1/sales/quote', { method: 'POST', body: { lines: requestLines(lines), register_id: S.registerId,
+        ...(S.mode === 'tables' && S.order ? { order_id: S.order.id } : {}) } });   // an open bill keeps its own prices
       if (seq !== S.quoteSeq) return;
       S.quote = data; S.quoteSig = sig;
     } catch (e) {
@@ -1015,7 +1023,7 @@ function renderBasket() {
       acts.append(vb);
       if (minus.disabled) minus.title = 'Köök on selle juba saanud – kasuta „Tühista“';
     }
-    const detail = p.open_price ? `vaba summa ${formatEuro(linePrice(p.id))}` : `${formatEuro(p.price_cents)} / tk`;
+    const detail = p.open_price ? `vaba summa ${formatEuro(linePrice(p.id))}` : `${formatEuro(lineOf(p.id)?.held_price_cents ?? p.price_cents)} / tk`;
     body.append(el('div', 'cart-name', p.name));
     if (note) body.append(el('div', 'cart-note', `↳ ${note}`));
     if (disc) body.append(el('div', 'cart-discount', `Soodustus −${disc.discount_pct} % · ${discountLabel(disc)}`));
@@ -1031,6 +1039,8 @@ function renderBasket() {
   $('send-button').hidden = !tableMode;
   $('table-move-button').hidden = !tableMode || !S.order || !lines.length;
   $('table-move-button').disabled = S.orderBusy;
+  $('table-release-button').hidden = !tableMode || S.order?.status !== 'open' || lines.length > 0;
+  $('table-release-button').disabled = S.orderBusy;
   if (tableMode) {
     // Only items a station makes go to the kitchen / bar (bottled drinks, retail do not).
     const unsent = unsentStationLines(lines);
@@ -1416,6 +1426,7 @@ async function reloadOrder() {
     if (!['open', 'partially_paid'].includes(data.status)) {
       S.order = null; S.tableId = null; S.orderGen++; saveView();
       setOrderMessage(data.status === 'merged' ? `${data.table_name}: arve liideti teise laua arvega (teises seadmes).`
+        : data.status === 'voided' ? `${data.table_name}: tühi arve on suletud ja laud vaba.`
         : `${data.table_name}: arve on tasutud (teises seadmes või aknas).`);
       return;
     }
@@ -1465,6 +1476,30 @@ function selectTable(id) {
     }
     refreshTableView();
   }).catch(() => {});
+}
+
+/** An empty bill (a table tapped by mistake) is closed; queued like every edit, so an item just tapped stays. */
+function releaseTable() {
+  const gen = S.orderGen;
+  S.orderQueue = S.orderQueue.then(async () => {
+    const o = S.order;
+    if (gen !== S.orderGen || !o || o.lines.length || paymentLocked()) return;
+    S.orderBusy = true; renderBasket();
+    try {
+      await api(`/api/v1/orders/${o.id}/release`, { method: 'POST', body: { version: o.version } });
+      S.orderGen++; S.order = null; S.tableId = null; saveView();
+      const tb = S.tables.find((x) => x.id === o.table_id);
+      if (tb) tb.open_order = null;
+      setOrderMessage(`${o.table_name} on vaba.`);
+    } catch (e) {
+      S.orderGen++;
+      await reloadOrder();   // the answer may be lost although the table is free
+      if (S.order) setOrderMessage(e instanceof ApiError && e.code === 'order_changed'
+        ? 'Arvet muudeti teises seadmes – näitan värsket arvet.' : `Lauda ei saanud vabastada: ${e.message}`, 'error');
+    } finally { S.orderBusy = false; }
+    refreshTableView();
+    loadTables().then(() => { if (S.mode === 'tables') renderTableGrid(); });
+  }).catch(() => { S.orderBusy = false; });
 }
 
 /**
@@ -1586,17 +1621,27 @@ function renderTicketGrid() {
   if (S.ticketsError) grid.append(stateBox('error', `Pileteid ei saanud serverist laadida: ${S.ticketsError}`));
   // Open tickets oldest first (cook in order), then the most recent ready ones.
   const st = S.kdsKitchen ? 'all' : S.kdsStation || 'all';   // a chosen kitchen already filters on the server
-  const mine = (tk) => st === 'all' || tk.lines.some((l) => (l.station || 'kitchen') === st);
-  const isDone = (x) => x.status === 'ready' || x.status === 'served';
+  const shows = (l) => st === 'all' || (l.station || 'kitchen') === st;
+  const mine = (tk) => tk.lines.some(shows);
+  // What this screen finishes is exactly what it shows: the bar never marks the kitchen's food.
+  const ownPart = S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : st === 'all' ? {} : { body: { station: st } };
+  // A station view has its own state, as a named kitchen has from the server.
+  const statusOf = (tk) => {
+    if (st === 'all' || ['ready', 'served'].includes(tk.status)) return tk.status;
+    const own = tk.lines.filter(shows);
+    return own.every((l) => l.ready) ? 'ready' : own.some((l) => l.started && !l.ready) ? 'in_progress' : 'new';
+  };
+  const isDone = (x) => ['ready', 'served'].includes(statusOf(x));
   const open = S.tickets.filter((x) => !isDone(x) && mine(x)).sort((a, b) => a.ticket_no - b.ticket_no);
   const ready = S.tickets.filter((x) => isDone(x) && mine(x)).slice(0, 12);
   if (!open.length && !ready.length && !S.ticketsError) grid.append(el('p', 'muted-p', st === 'bar' ? 'Baaril tellimusi pole.' : 'Köögipileteid pole.'));
   for (const tk of [...open, ...ready]) {
-    const done = tk.status === 'ready' || tk.status === 'served';
-    const served = tk.status === 'served';
-    const started = tk.status === 'in_progress';
+    const status = statusOf(tk);
+    const done = status === 'ready' || status === 'served';
+    const served = status === 'served';
+    const started = status === 'in_progress';
     const card = el('article', `ticket${done ? ' done' : ''}${started ? ' started' : ''}${tk.express ? ' counter' : ''}${tk.void ? ' void' : ''}`); card.dataset.ticket = String(tk.ticket_no);
-    card.dataset.status = tk.status;
+    card.dataset.status = status;
     const mins = Math.max(0, Math.floor((Date.now() - Date.parse(tk.created_at)) / 60000));
     // Ticket timer colours like a kitchen display; the office sets the minutes (default 8 / 15).
     const { warn_min: warnMin = 8, late_min: lateMin = 15 } = S.kdsTimers || {};
@@ -1610,7 +1655,7 @@ function renderTicketGrid() {
     head.append(name, age);
     const list = el('ul', 'ticket-list');
     for (const it of tk.lines) {
-      if (st !== 'all' && (it.station || 'kitchen') !== st) continue;
+      if (!shows(it)) continue;
       const li = el('li', tk.void ? 'voided' : null, `${it.quantity} × ${it.name}`);
       if (it.kitchen && !S.kdsKitchen) li.append(el('span', 'station-tag kitchen-tag', it.kitchen.toUpperCase()));
       else if (it.station && !S.kdsKitchen) li.append(el('span', `station-tag ${it.station}`, it.station === 'bar' ? 'BAAR' : 'KÖÖK'));
@@ -1629,7 +1674,7 @@ function renderTicketGrid() {
       b.disabled = true;
       try {
         const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/ready`, { method: 'POST', // idempotent
-          ...(S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {}) });
+          ...ownPart });
         S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
         announce(`Pilet #${tk.ticket_no} valmis`);
       } catch (e) { S.ticketsError = e.message; }
@@ -1637,14 +1682,14 @@ function renderTicketGrid() {
     });
     card.append(head, list);
     // Owner 08.12 ("töös"): the cook takes the ticket; the waiter and the pickup screen see it.
-    if (tk.status === 'new' && !tk.void && can('kitchen.update')) {
+    if (status === 'new' && !tk.void && can('kitchen.update')) {
       const go = el('button', 'secondary-btn ticket-start', 'Alusta'); go.type = 'button';
       go.setAttribute('aria-label', `Alusta: pilet #${tk.ticket_no}`);
       go.addEventListener('click', async () => {
         go.disabled = true;
         try {
           const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/start`, { method: 'POST', // idempotent
-            ...(S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {}) });
+            ...ownPart });
           S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
           announce(`Pilet #${tk.ticket_no} töös`);
         } catch (e) { S.ticketsError = e.message; }
@@ -1655,7 +1700,7 @@ function renderTicketGrid() {
     card.append(b);
     // Owner 08.12: "valmis" tapped by mistake – bring the ticket back (this kitchen's lines only).
     // Owner 08.12: a ready counter order handed to the customer leaves the pickup screen.
-    if (done && !served && tk.express && can('kitchen.update')) {
+    if (done && !served && tk.express && tk.ticket_status === 'ready' && can('kitchen.update')) {
       const give = el('button', 'primary-btn ticket-served', 'Välja antud'); give.type = 'button';
       give.setAttribute('aria-label', `Välja antud: tellimus #${tk.ticket_no}`);
       give.addEventListener('click', async () => {
@@ -1676,7 +1721,7 @@ function renderTicketGrid() {
         back.disabled = true;
         try {
           const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/recall`, { method: 'POST', // idempotent
-            ...(S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {}) });
+            ...ownPart });
           S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
           announce(`Pilet #${tk.ticket_no} on tagasi ekraanil`);
         } catch (e) { S.ticketsError = e.message; }
@@ -3012,7 +3057,7 @@ async function submitRefund() {
   const lines = Object.entries(r.qty).filter(([, q]) => q > 0).map(([n, q]) => {
     const d = r.disp[n] || 'none';
     return { line_no: Number(n), quantity: q, ...(d === 'none' ? {} : { disposition: d }),
-      ...(d === 'waste' ? { waste_reason: r.reason.trim() } : {}) };
+      ...(d === 'waste' ? { waste_reason: [...r.reason.trim()].slice(0, WASTE_REASON_MAX).join('') } : {}) };
   });
   const body = { register_id: S.registerId, lines, reason: r.reason.trim() };
   const bodySig = JSON.stringify(body);
@@ -3570,6 +3615,7 @@ $('mini-view').addEventListener('click', () => $('checkout-panel').scrollIntoVie
 $('send-button').addEventListener('click', sendToKitchen);
 $('fire-course-button').addEventListener('click', (e) => sendToKitchen(Number(e.currentTarget.dataset.course)));
 $('table-move-button').addEventListener('click', openTableMoveDialog);
+$('table-release-button').addEventListener('click', releaseTable);
 $('close-modal').addEventListener('click', closeModal);
 $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
 document.addEventListener('keydown', (e) => {

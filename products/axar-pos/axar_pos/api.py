@@ -145,6 +145,7 @@ class QuoteLineIn(SaleLineIn):
 class QuoteIn(Strict):
     lines: Annotated[list[QuoteLineIn], Field(min_length=1, max_length=200)]
     register_id: int | None = None  # outlet prices (P1-1a); till sessions use their own register
+    order_id: Annotated[str | None, Field(max_length=36)] = None   # an open bill: its lines keep their own price (F62)
 
 
 # ------------------------------------------------------------ catalog (P1-1a)
@@ -230,9 +231,9 @@ class CashSaleIn(Strict):
 
 class SyncEntryIn(Strict):
     entry: dict
-    # The longest bill a till may make (200 discounted lines with a text, 50 payments) is about 103 000
+    # The longest bill a till may make (200 discounted lines with a text, 50 payments) is about 112 000
     # characters. A refused entry blocks every later one of that till, so none it can make may be refused here.
-    payload: Annotated[str, Field(max_length=120_000)]
+    payload: Annotated[str, Field(max_length=150_000)]
     payload_hash: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
@@ -491,6 +492,12 @@ class KitchenTimersIn(Strict):
 
 class KitchenReadyIn(Strict):
     kitchen_id: Id | None = None
+    station: Literal["kitchen", "bar"] | None = None   # the screen shows only this station's lines
+
+
+class OrderReleaseIn(Strict):
+    """F63: free a table whose bill has nothing on it."""
+    version: Version
 
 
 class OrderMoveIn(Strict):
@@ -1294,11 +1301,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/sales/quote")
     def quote_sale(body: QuoteIn, who: Catalog, s: Db):
         """Non-binding server price preview for the basket. Writes nothing."""
+        held = {}
+        if body.order_id is not None:
+            held = {ln.product_id: ln.held_price_cents for ln in visible_order(s, who, body.order_id).lines}
         return services.quote_cash_sale(
             s,
             tenant_id=who.tenant_id,
             lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
-                                        ln.discount_pct, ln.discount_reason) for ln in body.lines],
+                                        ln.discount_pct, ln.discount_reason, held.get(ln.product_id)) for ln in body.lines],
             settings=settings,
             now=settings.clock(),
             location_id=outlet_of(who, s, body.register_id),
@@ -1483,7 +1493,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
             "fired_course": o.fired_course,
             "lines": [{"product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
-                       "unit_price_cents": ln.unit_price_cents, "note": ln.note,
+                       "unit_price_cents": ln.unit_price_cents, "held_price_cents": ln.held_price_cents, "note": ln.note,
                        "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
                        "discount_text": ln.discount_text, "course": ln.course, "held": orders.held(o, ln)}
                       for ln in o.lines],
@@ -1631,6 +1641,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         orders.get_table(s, who.tenant_id, body.table_id)
         return order_out(orders.move_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
                                            now=settings.clock()))
+
+    @app.post("/api/v1/orders/{order_id}/release")
+    def order_release(order_id: str, body: OrderReleaseIn, who: Waiter, s: Db):
+        """The table was opened by mistake: its empty bill is closed and the table is free."""
+        visible_order(s, who, order_id)
+        return order_out(orders.release_order(s, who.tenant_id, order_id, body.version, settings.clock()))
 
     @app.post("/api/v1/orders/{order_id}/split")
     def order_split(order_id: str, body: OrderSplitIn, who: Waiter, s: Db):
@@ -1792,15 +1808,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/ready")
     def kitchen_ready(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
-        k = body.kitchen_id if body else None
-        return ticket_out(orders.mark_ready(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+        k, st = (body.kitchen_id, body.station) if body else (None, None)
+        return ticket_out(orders.mark_ready(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k, station=st), k)
 
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/start")
     def kitchen_start(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
         """Owner 08.12: "töös" – the kitchen started this ticket (its own lines)."""
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
-        k = body.kitchen_id if body else None
-        return ticket_out(orders.start_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+        k, st = (body.kitchen_id, body.station) if body else (None, None)
+        return ticket_out(orders.start_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k, station=st), k)
 
     @app.get("/api/v1/kitchen/timers")
     def kitchen_timers(who: KitchenReader, s: Db):
@@ -1817,8 +1833,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def kitchen_recall(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
         """Owner 08.12: "valmis" tapped by mistake – the ticket comes back on the screen."""
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
-        k = body.kitchen_id if body else None
-        return ticket_out(orders.recall_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k), k)
+        k, st = (body.kitchen_id, body.station) if body else (None, None)
+        return ticket_out(orders.recall_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k, station=st), k)
 
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/served")
     def kitchen_served(ticket_id: str, who: KitchenUser, s: Db):
@@ -3016,10 +3032,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 out["difference"] = None if c is None or c.status == "ok" else {
                     "qty_micro": c.received_qty_micro - ln.qty_micro, "net_cents": c.received_net_cents - ln.net_cents}
             lines.append(out)
-        res = {"id": d.id, "supplier_id": d.supplier_id, "doc_type": d.doc_type, "doc_no": d.doc_no,
+        res = {"id": d.id, "supplier_id": d.supplier_id, "doc_type": d.doc_type, "doc_no": d.cancelled_doc_no or d.doc_no,
                "doc_date": d.doc_date.isoformat(), "warehouse_id": d.warehouse_id, "status": d.status,
-               "freight_cents": d.freight_cents, "matches_document_id": d.matches_document_id,
-               "review": d.review, "lines": lines}
+               "freight_cents": d.freight_cents, "matches_document_id": d.cancelled_matches_id or d.matches_document_id,
+               "replaced_by_id": d.replaced_by_id, "review": d.review, "lines": lines}
         if d.review:
             res["checked"] = sum(1 for ln in d.lines if ln.line_no in checks)
         return res
@@ -3030,7 +3046,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def changed_by(s: Session, who: auth.Principal, event: str, detail: dict, now: datetime | None = None) -> None:
         """Who did it, in the SAME transaction as the change (AION 17.12): call before the commit."""
         auth.audit(s, now or settings.clock(), event, "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
-                   device_id=who.device_id, session_id=who.session_id, detail=json.dumps(detail))
+                   device_id=who.device_id, session_id=who.session_id, detail=json.dumps(detail, ensure_ascii=False))
 
     @app.post("/api/v1/inventory/items", status_code=201)
     def inv_item(body: ItemIn, who: Stockkeeper, s: Db):

@@ -15,7 +15,7 @@ from test_edge_login import KATI, MART
 from test_edge_setup import central, code_for, make_till, till  # noqa: F401 - fixtures
 from test_till_bills import drawers, failed_checks, reg, start_bill, tender
 
-from axar_pos import authority, journal, offline, sync
+from axar_pos import authority, edge_catalog, journal, offline, sync
 from axar_pos.models import (AuthEvent, DeviceInbox, DrawerSession, Order, OrderLine, Payment, PosSettings, Product, Sale, SaleLine,
                              Staff, SyncOutbox)
 
@@ -415,3 +415,27 @@ def test_the_approver_kept_is_the_manager_who_is_proven(shop, till, kati):
     deliver(till)
     assert waiting(shop) == []
     assert [(x.discount_by, x.discount_approved_by) for x in central(shop, OrderLine)] == [(shop["manager"], shop["manager"])]
+
+
+@pytest.mark.parametrize("pct, paid", [(10, 450), (40, 300)])
+def test_a_discount_on_a_bill_that_keeps_its_own_price(shop, till, kati, pct, paid):
+    """F62 with F49: opened at 2,50, the price goes to 3,00 and the till hears of it before the bill is paid."""
+    till_limit(till, 100)
+    news = edge_catalog.Refresher(till.app.state.request_factory, till.settings, lambda: 0.0)
+    order = start_bill(kati, till)
+    shop["w"].clock.at += timedelta(minutes=5)
+    publish(shop, 300)
+    shop["w"].clock.at += timedelta(minutes=5)
+    assert news.round() > 0
+    till_limit(till, 100)
+    give(kati, till, order, pct)
+    tender(kati, till, order, "card", paid, paid)
+    deliver(till)
+    if pct > 10:
+        assert waiting(shop) == [("sale", "discount_approval")] and queue(shop)["older_price"] is None
+        assert accept(shop, queue(shop)).status_code == 200
+    assert waiting(shop) == [] and failed_checks(shop) == []
+    [ol] = central(shop, OrderLine)
+    [ln] = central(shop, SaleLine)
+    assert (ol.held_price_cents, ol.discount_pct, ln.unit_price_cents, ln.discount_cents, ln.gross_cents) == \
+        (250, pct, 250, 500 - paid, paid)

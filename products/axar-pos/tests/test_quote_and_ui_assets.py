@@ -115,7 +115,6 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/inventory/items'", "'/api/v1/inventory/recipes'", "'/api/v1/inventory/recipes/preview'",
         # G8 Laod: add a warehouse; rename it / make it the one the place's sales take stock from (audited)
         "'/api/v1/inventory/warehouses'", "`/api/v1/inventory/warehouses/${w.id}`",
-        "'/api/v1/inventory/recipes/preview'",
         "'/api/v1/inventory/recipes'",
         "'/api/v1/inventory/sell-item'",  # G8: which stock item an offer takes (no money moves)
         "'/api/v1/inventory/transfers'",  # #14 goods between warehouses (keyed, no money moves)
@@ -134,6 +133,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/orders/${o.id}/void`",  # 07.12: void a sent item on an OPEN bill (no money moves)
         "`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`",  # 07.12: % off a line of an OPEN bill
         "`/api/v1/orders/${o.id}/move`", "`/api/v1/orders/${o.id}/merge`",  # 07.12: tables; no money moves
+        "`/api/v1/orders/${o.id}/release`",  # F63: an EMPTY bill is closed; the server refuses goods or money
         "`/api/v1/orders/${o.id}/split`",  # 08.12: some items to another table; no money moves
         "`/api/v1/sync/quarantine/${r.id}/retry`", "`/api/v1/sync/quarantine/${r.id}/dismiss`",
         "`/api/v1/sync/quarantine/${r.id}/accept-older-price`",      # the server proves the amount; only the change is named

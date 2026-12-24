@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 from sqlalchemy.orm.attributes import set_committed_value
 
 from . import events
@@ -24,6 +24,7 @@ from .models import (
     DrawerSession,
     DrawerCashMovement,
     OutboxEvent,
+    Payment,
     Product,
     Refund,
     RefundAllocation,
@@ -621,6 +622,8 @@ class LineRequest:
     note: str | None = None               # kitchen note ("ilma sibulata"), not a price input
     discount_pct: int | None = None       # owner 07.12: % off this line (1..100), with a reason
     discount_reason: str | None = None
+    held_price_cents: int | None = None   # F62: a bill line's own price; set by the server, never by a client
+    priced_at: datetime | None = None
 
 
 DISCOUNT_REASONS = ("STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER")
@@ -643,7 +646,8 @@ def discount_cents(base_cents: int, pct: int | None) -> int:
 def line_request(ln) -> "LineRequest":
     """The pricing request for an order line (one place: payments, close, reconcile)."""
     return LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
-                       getattr(ln, "discount_pct", None), getattr(ln, "discount_reason", None))
+                       getattr(ln, "discount_pct", None), getattr(ln, "discount_reason", None),
+                       getattr(ln, "held_price_cents", None), getattr(ln, "priced_at", None))
 
 
 def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: int,
@@ -670,7 +674,8 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
 
     Single source of truth for both real sales and quotes. The unit price is
     the approved price valid at ``at`` for the outlet ``location_id``
-    (``catalog.price_for``, P1-1a); ``at`` None = now. Returns unsaved
+    (``catalog.price_for``, P1-1a); ``at`` None = now. A bill line that holds its
+    price (F62) is sold at that. Returns unsaved
     SaleLine snapshots (never added to the session here).
     """
     from . import availability, catalog  # local: both import this module
@@ -690,7 +695,8 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             raise NotFound(f"product {req.product_id} not found")
         rate = tax_rate_for(s, p.tax_category, bdate)
         typed = availability.check_open_price(s, tenant_id, p, req.unit_price_cents)
-        unit = typed if typed is not None else catalog.price_for(s, tenant_id, p, location_id, at, before=prices_before)
+        unit = (typed if typed is not None else req.held_price_cents if req.held_price_cents is not None
+                else catalog.price_for(s, tenant_id, p, location_id, at, before=prices_before))
         pct = req.discount_pct or None
         if pct is not None:
             if not (isinstance(pct, int) and 1 <= pct <= 100) or req.discount_reason not in DISCOUNT_REASONS:
@@ -1750,9 +1756,23 @@ def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashie
         out.append(row(f"KM {pct} (neto {format_eur(net)})", vat))
     if sale.cash_rounding_cents:
         out.append(row("Ümardus", sale.cash_rounding_cents))
-        out.append(row("Tasuda", sale.cash_due_cents))
-    out.append(row("Sularaha", sale.tendered_cents))
-    out.append(row("Tagasi", sale.change_cents))
+        out.append(row("Tasuda" if sale.payment_method == "cash" else "Tasuda sularahas", sale.cash_due_cents))
+    # How it was paid. A bill has its tenders in ``payments``; a quick sale has none and is cash.
+    # A declined or unanswered card is not money and never printed.
+    paid: dict[str, int] = {}
+    if sale.payment_method != "cash":
+        for method, cents in object_session(sale).execute(
+                select(Payment.method, func.sum(Payment.amount_cents)).where(
+                    Payment.tenant_id == sale.tenant_id, Payment.sale_id == sale.id,
+                    Payment.status.in_(("captured", "pending"))).group_by(Payment.method)):
+            paid[method] = int(cents)
+    if paid.get("card"):
+        out.append(row("Kaart", paid["card"]))
+    if paid.get("transfer"):
+        out.append(row("Ülekanne (arvega)", paid["transfer"]))
+    if sale.payment_method == "cash" or "cash" in paid:
+        out.append(row("Sularaha", sale.tendered_cents))
+        out.append(row("Tagasi", sale.change_cents))
     out.append("-" * width)
     out.append(f"ID {sale.id}")
     return "\n".join(out)
