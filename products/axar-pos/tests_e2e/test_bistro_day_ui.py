@@ -158,10 +158,9 @@ def _bistro_day(browser, tmp_path, db):
         mart.click("#office-tab-catalog")
         pending = mart.locator("#cat-pending li[data-version]")
         expect(pending).to_have_count(2)
-        for _ in range(2):
+        for left in (1, 0):                       # the next click must not meet the row just approved
             pending.first.locator(".cat-approve").click()
-            time.sleep(0.3)
-        expect(pending).to_have_count(0)
+            expect(pending).to_have_count(left)
 
         # ------------------------------------------------------------ morning: goods arrive in packs
         office.click("#area-inventory")
