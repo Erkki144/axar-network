@@ -1,0 +1,2 @@
+# The core uses only the Python standard library.
+pytest==9.2.0
