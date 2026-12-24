@@ -854,7 +854,7 @@ def create_cash_sale(
     stock_wh = sales_warehouse_id(s, tenant_id, register.location_id)
     consumption = resolve_consumption_plan(s, tenant_id, warehouse_id=stock_wh, business_date=bdate,
                                            register_id=register_id,
-                                           lines=[(ln.sku, ln.quantity) for ln in sale_lines])
+                                           lines=[(ln.sku, ln.quantity) for ln in sale_lines], sold_at=now)
     stock_modes = entry_stock_modes(s, tenant_id, settings, consumption, stock_wh, [ln.sku for ln in sale_lines])
 
     # The read above may be stale (another request may have closed the drawer
