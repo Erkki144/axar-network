@@ -718,6 +718,7 @@ class SupplierDocIn(Strict):
     freight_cents: Cents = 0
     matches_document_id: Annotated[str | None, Field(max_length=36)] = None
     review: bool = False   # PRODUCT CORE S2: received line by line, posted only when every line is checked
+    replaces_document_id: Annotated[str | None, Field(max_length=36)] = None   # the corrected version of this draft
 
 
 class LineCheckIn(Strict):
@@ -3151,8 +3152,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                      supplier_code=x.supplier_code, remember_name=x.remember_name)
                    for x in body.lines],
             actor=who.staff_id, now=settings.clock(), matches_document_id=body.matches_document_id,
-            on_learned=lambda change: changed_by(s, who, "stock.supplier_name_learned", change), review=body.review)
+            on_learned=lambda change: changed_by(s, who, "stock.supplier_name_learned", change), review=body.review,
+            replaces_document_id=body.replaces_document_id,
+            on_replaced=lambda was, new_id: changed_by(s, who, "stock.document_corrected", {**was, "now": new_id}))
         return doc_out(d, {})
+
+    @app.post("/api/v1/inventory/documents/{document_id}/cancel")
+    def inv_doc_cancel(document_id: str, who: Stockkeeper, s: Db):
+        """A draft entered by mistake: never touched stock, stays readable, and its number is free again."""
+        was = inventory.cancel_draft(s, who.tenant_id, document_id)
+        changed_by(s, who, "stock.document_cancelled", was)
+        s.commit()
+        return {"id": document_id, "status": "cancelled"}
 
     @app.post("/api/v1/inventory/documents/{document_id}/lines/{line_no}/check")
     def inv_line_check(document_id: str, line_no: int, body: LineCheckIn, who: Stockkeeper, s: Db):
@@ -3436,7 +3447,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 for w in s.scalars(select(inventory.Warehouse).where(inventory.Warehouse.tenant_id == who.tenant_id))]
 
     @app.get("/api/v1/inventory/documents")
-    def inv_docs(who: Stockkeeper, s: Db, status: Literal["draft", "posted"] | None = None):
+    def inv_docs(who: Stockkeeper, s: Db, status: Literal["draft", "posted", "cancelled"] | None = None):
         back = inventory.supplier_returns(s, who.tenant_id)
         docs = inventory.list_documents(s, who.tenant_id, status)
         checks = inventory.latest_checks(s, who.tenant_id, [d.id for d in docs if d.review])

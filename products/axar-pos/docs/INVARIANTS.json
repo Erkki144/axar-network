@@ -293,7 +293,8 @@
       "rule": "A receipt affects the correct warehouse once; draft and ambiguous cost evidence cannot become a posting.",
       "failure_catalog_ids": [
         "F22",
-        "F26"
+        "F26",
+        "F53"
       ],
       "backend": [
         {
@@ -311,11 +312,19 @@
         {
           "node": "tests/test_purchase_cost_evidence.py::test_opposing_open_variances_never_hide_each_other",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_correct_draft_document.py::test_posting_and_correcting_at_once_never_books_both",
+          "minimum_cases": 4
         }
       ],
       "browser": [
         {
           "node": "tests_e2e/test_inventory_ui.py::test_invoice_to_stock_to_recipe_to_sale",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_correct_draft_ui.py::test_a_wrong_draft_is_corrected_and_another_one_removed",
           "minimum_cases": 1
         }
       ]

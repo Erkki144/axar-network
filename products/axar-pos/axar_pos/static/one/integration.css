@@ -468,3 +468,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .grp-path { color: #4a5a60; }
 .grp-plan-list { margin: 6px 0 10px; padding-left: 18px; }
 @media (max-width: 720px) { .grp-wrap { grid-template-columns: minmax(0, 1fr); } .grp-tree { position: static; flex-direction: row; flex-wrap: wrap; } }
+
+/* Draft invoice actions: side by side where there is room, never stretched across the row. */
+.inv-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.inv-draft-actions .secondary-btn, #inv-cancelled { width: auto; margin: 0; }

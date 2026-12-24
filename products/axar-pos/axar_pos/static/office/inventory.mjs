@@ -65,6 +65,9 @@ export function inputQty(micro, small = false) {
   return `${v / one}${frac ? `,${frac}` : ''}`;
 }
 
+/** cents -> the exact text for an amount field: 12345 -> "123,45". */
+const euroInput = (cents) => `${Math.trunc(cents / 100)},${String(cents % 100).padStart(2, '0')}`;
+
 /** Whether a saved quantity is easier to read in g / ml: anything under one kilo or litre. */
 const readsSmall = (micro, uom) => Boolean(SMALL_UNIT[uom]) && micro < Number(SCALE);
 
@@ -90,6 +93,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   const item = (id) => st.items.find((x) => x.id === id);
   const whName = (id) => st.warehouses.find((w) => w.id === id)?.name || `ladu ${id}`;
   const errText = (e) => (e instanceof ApiError && e.code === 'duplicate_document' ? 'Selle tarnija sama numbriga arve on juba olemas.'
+    : e instanceof ApiError && e.code === 'not_a_draft' ? 'Seda mustandit on vahepeal muudetud või see on tühistatud. Ava arvete nimekiri uuesti.'
     : e instanceof ApiError && e.code === 'already_posted' ? 'See arve on juba kinnitatud.' : e.message);
 
   function option(value, text, selected) { const o = el('option', null, text); o.value = String(value); if (selected) o.selected = true; return o; }
@@ -294,15 +298,18 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
 
   // ---------------------------------------------------------------- invoices
 
-  async function renderInvoices(body, openCheck) {
+  async function renderInvoices(body, openCheck, cancelled = false) {
     body.replaceChildren();
     const head = el('div', 'inv-head');
     const add = el('button', 'primary-btn inv-add', 'Uus ostuarve'); add.type = 'button'; add.id = 'new-invoice';
     add.addEventListener('click', () => renderInvoiceForm(body));
     head.append(el('div', 'section-label', 'Ostuarved'), add);
     body.append(head, el('p', 'muted', 'Kaup võetakse lattu ostuarve alusel. Mustand ei muuda laoseisu; „Kinnita“ võtab kauba lattu.'));
-    const { data: docs } = await api('/api/v1/inventory/documents');
-    if (!docs.length) { body.append(el('p', 'muted-p', 'Arveid veel pole.')); return; }
+    const { data: docs } = await api(`/api/v1/inventory/documents${cancelled ? '?status=cancelled' : ''}`);
+    const other = el('button', 'secondary-btn', cancelled ? '← Kõik arved' : 'Kustutatud mustandid'); other.type = 'button'; other.id = 'inv-cancelled';
+    other.addEventListener('click', () => renderInvoices(body, null, !cancelled));
+    head.append(other);
+    if (!docs.length) { body.append(el('p', 'muted-p', cancelled ? 'Kustutatud mustandeid pole.' : 'Arveid veel pole.')); return; }
     const table = el('table', 'sales-table inv-docs'); const tb = el('tbody');
     const hr = el('tr'); for (const h of ['Tarnija', 'Nr', 'Kuupäev', 'Netto', 'Kokku', 'Olek', '']) hr.append(el('th', null, h));
     const th = el('thead'); th.append(hr);
@@ -330,7 +337,18 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
           post.disabled = true;
           try { await api(`/api/v1/inventory/documents/${d.id}/post`, { method: 'POST' }); announce(`Arve ${d.doc_no} kinnitatud`); renderInvoices(body); } catch (e) { post.disabled = false; td.append(stateBox('error', errText(e))); }
         });
-        td.append(post);
+        const edit = el('button', 'secondary-btn inv-edit', 'Muuda'); edit.type = 'button';
+        edit.addEventListener('click', async () => {
+          edit.disabled = true;
+          try { await renderInvoiceForm(body, d); } catch (e) { edit.disabled = false; td.append(stateBox('error', errText(e))); }
+        });
+        const drop = el('button', 'secondary-btn inv-cancel', 'Kustuta mustand'); drop.type = 'button';
+        drop.addEventListener('click', async () => {
+          if (!window.confirm(`Kustutada mustand ${d.doc_no}? Laoseis ei muutu. Kirje jääb kustutatud mustandite alla.`)) return;
+          drop.disabled = true;
+          try { await api(`/api/v1/inventory/documents/${d.id}/cancel`, { method: 'POST' }); announce(`Mustand ${d.doc_no} kustutatud`); renderInvoices(body); } catch (e) { drop.disabled = false; td.append(stateBox('error', errText(e))); }
+        });
+        const acts = el('div', 'inv-draft-actions'); acts.append(post, edit, drop); td.append(acts);
       }
       td.append(documentMovements(d));
       if (d.review && d.status === 'posted') {          // the claim: what the supplier owes back
@@ -359,7 +377,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       }
       tr.append(el('td', null, sup ? sup.name : '?'), el('td', null, d.doc_no), el('td', null, d.doc_date),
         el('td', 'num', formatEuro(d.net_cents)), el('td', 'num', formatEuro(d.gross_cents)),
-        el('td', null, (d.status === 'draft' ? 'Mustand' : 'Kinnitatud') + (d.review && d.status === 'draft' ? ` · kontrollitud ${d.checked}/${d.lines.length}` : '')), td);
+        el('td', null, ({ draft: 'Mustand', cancelled: 'Kustutatud' }[d.status] || 'Kinnitatud') + (d.review && d.status === 'draft' ? ` · kontrollitud ${d.checked}/${d.lines.length}` : '')), td);
       tb.append(tr, ...extra);
     }
     table.append(th, tb); body.append(table);
@@ -567,10 +585,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     return row;
   }
 
-  function renderInvoiceForm(body) {
+  /** ``draft``: correct a saved draft. The server cancels it and stores the corrected one in one step. */
+  async function renderInvoiceForm(body, draft) {
+    const filled = [];                             // read the packs first: a failure leaves the list in place
+    for (const l of draft?.lines || []) { const r = lineRow(); await r.fill(l); filled.push(r); }
     body.replaceChildren();
     const form = el('form', 'inv-form'); form.noValidate = true;
-    const title = el('div', 'section-label', 'Uus ostuarve');
+    const title = el('div', 'section-label', draft ? `Muuda mustandit ${draft.doc_no}` : 'Uus ostuarve');
     const supSel = el('select'); supSel.id = 'inv-supplier';
     supSel.append(option('', '– vali tarnija –'), ...st.suppliers.map((x) => option(x.id, x.name)), option('new', '+ uus tarnija…'));
     const newSup = el('input'); newSup.id = 'inv-new-supplier'; newSup.placeholder = 'Tarnija nimi'; newSup.hidden = true;
@@ -630,8 +651,14 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       field('Ladu', whSel), field('Transport (€, jagatakse ridadele)', freight), review);
     newSup.parentElement.hidden = true;
     supSel.addEventListener('change', () => { newSup.parentElement.hidden = supSel.value !== 'new'; });
+    if (draft) {
+      supSel.value = String(draft.supplier_id); no.value = draft.doc_no; dt.value = draft.doc_date;
+      whSel.value = String(draft.warehouse_id); freight.value = draft.freight_cents ? euroInput(draft.freight_cents) : '';
+      reviewc.checked = draft.review;
+      if (draft.checked) grid.append(el('p', 'inv-recheck', 'Kauba kontroll algab pärast muutmist otsast peale.'));
+    }
     form.append(title, grid, el('div', 'section-label', 'Read'), field('Skanner', scan), scanMsg, lines, addLine, msg, save, cancel);
-    lines.append(lineRow());
+    lines.append(...(filled.length ? filled : [lineRow()]));
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault(); msg.textContent = '';
       try {
@@ -650,7 +677,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         const fc = freight.value.trim() ? parseEuroInput(freight.value) : 0;
         if (fc === null) throw new Error('Transpordi summa on vigane.');
         const body2 = { supplier_id: supplierId, doc_type: 'invoice', doc_no: no.value.trim(), doc_date: dt.value,
-          warehouse_id: Number(whSel.value), freight_cents: fc, lines: [], ...(reviewc.checked ? { review: true } : {}) };
+          warehouse_id: Number(whSel.value), freight_cents: fc, lines: [], ...(reviewc.checked ? { review: true } : {}),
+          ...(draft ? { replaces_document_id: draft.id, matches_document_id: draft.matches_document_id } : {}) };
         for (const row of lines.querySelectorAll('.inv-line')) body2.lines.push(await row.read());
         if (!body2.lines.length) throw new Error('Lisa vähemalt üks rida.');
         save.disabled = true;
@@ -694,7 +722,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const del = el('button', 'qty-btn', '×'); del.type = 'button'; del.setAttribute('aria-label', 'Eemalda rida');
     del.addEventListener('click', () => row.remove());
     const uomNow = () => (itSel.value === 'new' ? newUom.value : item(Number(itSel.value))?.uom) || 'kg';
-    let packs = [];
+    let packs = []; let supplierCode = null;
     const packNow = () => packs.find((x) => String(x.id) === unit.value);
     function showUnit() {
       const inPacks = unit.value !== 'base';
@@ -777,7 +805,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         sugg.append(el('span', 'muted', 'Tundmatu – vali kaup või loo uus.'));
       }
     }
-    supName.addEventListener('input', invalidate);
+    supName.addEventListener('input', () => { supplierCode = null; invalidate(); });   // the code belonged to the old wording
     supName.addEventListener('change', () => {
       pending = matchName().catch((e) => { sugg.textContent = errText(e); });
     });
@@ -785,7 +813,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     unit.addEventListener('change', invalidate);
     const onSupplier = (e) => {
       if (!row.isConnected) { document.removeEventListener('change', onSupplier); return; }
-      if (e.target?.id === 'inv-supplier') invalidate();
+      if (e.target?.id === 'inv-supplier') { supplierCode = null; invalidate(); }
     };
     document.addEventListener('change', onSupplier);
     row.append(supName, itSel, newName, newKind, newUom, unit, packName, packSize, packUnit, qty, hint, net, vat, nr, rem, del, sugg);
@@ -794,6 +822,20 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     row.usePack = async (pk) => {                  // from a scan: item and pack chosen, one pack
       itSel.value = String(pk.item_id); newName.hidden = newUom.hidden = newKind.hidden = true;
       await refreshUnits(pk.id); unit.value = String(pk.id); qty.value = '1'; showUnit();
+    };
+    row.fill = async (l) => {                      // a saved line, exactly as it was entered
+      itSel.value = String(l.item_id); newName.hidden = newUom.hidden = newKind.hidden = true;
+      await refreshUnits(l.pack_id ?? undefined);
+      if (l.pack_id && !packNow()) {               // a pack no longer in use still belongs to this line
+        packs.push((await api(`/api/v1/inventory/items/${l.item_id}/packs?include_inactive=true`)).data.find((x) => x.id === l.pack_id));
+        unit.insertBefore(option(l.pack_id, packs.at(-1).name), unit.lastElementChild);
+      }
+      unit.value = l.pack_id ? String(l.pack_id) : 'base';
+      qty.value = l.pack_id ? String(l.pack_count) : inputQty(l.qty_micro);
+      net.value = euroInput(l.net_cents);
+      if (![...vat.options].some((o) => Number(o.value) === l.vat_rate_bp)) vat.append(option(l.vat_rate_bp, `${l.vat_rate_bp / 100} %`));
+      vat.value = String(l.vat_rate_bp); nrc.checked = !l.vat_recoverable;
+      supName.value = l.supplier_name || ''; supplierCode = l.supplier_code; showUnit();
     };
     row.read = async () => {
       if (pending) await pending;                  // a save waits for the answer it may depend on
@@ -810,6 +852,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       if (!itemId) throw new Error('Vali igale reale kaup.');
       const c = parseEuroInput(net.value); if (c === null) throw new Error('Rea netosumma on vigane (nt 50,00).');
       const out = { item_id: itemId, net_cents: c, vat_rate_bp: Number(vat.value), vat_recoverable: !nrc.checked };
+      if (supplierCode) out.supplier_code = supplierCode;
       if (supName.value.trim()) Object.assign(out, { supplier_name: supName.value.trim(), remember_name: remc.checked });
       else if (remc.checked) throw new Error('Meelde jätmiseks kirjuta tarnija nimetus arvelt.');
       if (unit.value === 'base') {
