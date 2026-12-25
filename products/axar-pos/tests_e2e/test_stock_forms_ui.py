@@ -104,6 +104,9 @@ def test_a_half_written_invoice_waits_and_learns_the_goods_added_meanwhile(page)
     focused(p, ".inv-line:nth-child(2) .inv-qty")
     assert api(p, "/api/v1/inventory/suppliers")[1] == []                          # a mistake leaves nothing half made
     line.nth(1).locator(".inv-qty").fill("5")
+    p.click("#area-office")                                                       # straight from the half-written page
+    p.click("#area-inventory")
+    expect(line.nth(1).locator(".inv-qty")).to_have_value("5")
     line.nth(1).locator(".inv-net").fill("3,00")
     line.nth(1).locator(".inv-net").press("Enter")
     expect(line).to_have_count(3)
