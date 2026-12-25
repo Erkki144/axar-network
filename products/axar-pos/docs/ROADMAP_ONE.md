@@ -46,7 +46,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Kassa menüü näitas vana hinda, kuni viimati puudutatud toode oli valitud, ja laua juures alati; teise kassa märge „OTSAS“ jõudis kohale alles vaate vahetamisel (F79) | korratud | mustand #303 |
 | Võlgade kokkuvõte loeb ainult 200 viimast arvet | agendi leid | |
 | Perioodi CSV paneb tagastuse algse müügi perioodi | agendi leid | |
-| Tootekaardi triipkood ei tööta kassas | agendi leid | |
+| Tootekaardi triipkood ei tööta kassas; skanneri Enter vajutas viimati puudutatud nuppu ja lisas vale toote (F80) | korratud | mustand, haru `claude/nice-cray-su0fhu` |
 
 ## 3. Et igapäevane töö oleks mugav
 
