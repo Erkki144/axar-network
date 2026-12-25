@@ -5,7 +5,7 @@ spreadsheet, ``plan`` shows what the file would change and ``apply`` does exactl
 
 - Nothing is guessed: one bad row and the whole file is refused, every problem named by its line.
 - An empty cell of an existing product means "leave as it is". A new product needs a name, a price
-  and a VAT class.
+  and a VAT class; the VAT class and the station may come from its group (catalog.group_defaults).
 - A price is only PROPOSED here; a second person approves it (catalog.approve_price). A waiting
   proposal of somebody else is never overwritten; the person's own is replaced, and the plan says so.
 - ``apply`` gets the hash of the plan the person saw and refuses when the outcome would now differ.
@@ -198,6 +198,12 @@ class _Groups:
                 self.new.append(part)
         return parts
 
+    def defaults(self, group: int | tuple[str, ...] | None) -> dict:
+        """catalog.group_defaults, also for a group the file would add: it starts with what stands above it."""
+        while isinstance(group, tuple):
+            group = self.existing(group) or group[:-1] or None
+        return catalog.group_defaults(self.by_id, group)
+
     @staticmethod
     def _low(path: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(p.lower() for p in path)
@@ -291,6 +297,11 @@ def _work_out(s: Session, tenant_id: str, text: str, *, actor: str, now: datetim
             return " > ".join(g) if isinstance(g, tuple) else groups.text(g)
 
         if p is None:
+            given = groups.defaults(got["group"])
+            for key, text in (("tax", TAX_ET), ("station", STATION_ET)):
+                if got[key] is None and key not in unread and given[key] is not None:
+                    got[key] = given[key]
+                    notes.append(f"{COLUMNS[key].lower()} „{text[given[key]]}“ rühmalt {groups.text(given[f'{key}_from'])}")
             for key in ("name", "price", "tax"):
                 if got[key] is None and key not in unread:
                     errors.append(f"uuel tootel puudub {COLUMNS[key].split()[0].lower()}")

@@ -108,3 +108,23 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .new-item[open] > * + * { margin-top: 10px; }
 .new-item input, .new-item select { min-height: 44px; }
 .grp-choice { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+/* Forms to fill quickly: two or three columns where there is room, one on a phone. */
+.cat-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px 16px; align-items: end; margin: 8px 0; }
+.cat-form .inv-field { margin: 0; min-width: 0; }
+.office-app .inv-field input[aria-invalid="true"], .office-app input[aria-invalid="true"] { border-color: #b3261e; box-shadow: 0 0 0 2px #f6d5d2; }
+#cat-card, #cat-new { scroll-margin-top: 84px; }
+.group-list li[data-depth="1"] { padding-left: 20px; } .group-list li[data-depth="2"] { padding-left: 40px; }
+.group-list li[data-depth="3"] { padding-left: 60px; } .group-list li[data-depth="4"] { padding-left: 80px; }
+#gedit-form { padding: 4px 0 12px; }
+.cat-prices, .cat-variants { margin-top: 22px; }
+.cat-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; }
+.cat-head .inv-field { flex: 1 1 260px; max-width: 420px; margin: 0; }
+.office-app .cat-head .secondary-btn { width: auto; margin: 0; padding: 0 20px; }
+.office-app .cat-new-price { width: 130px; padding: 0 12px; border: 1px solid #c5d8d1; border-radius: 10px; font: inherit; font-weight: 600; }
+.office-app .cat-new-price:disabled { background: #eef2f0; color: #5a6e6a; }
+.cat-prices .cat-table th { text-align: left; font-size: 13px; color: #4a5a60; }
+.cat-prices .cat-table td, .cat-prices .cat-table th { padding: 4px 16px 4px 0; }
+.office-app #cat-new .q-actions { align-items: center; }
+.office-app #cat-new .q-actions button { margin: 0; min-height: 48px; }
+@media (min-width: 641px) { .office-app #card-save, .office-app #price-submit, .office-app #variant-add { width: auto; padding: 0 28px; } }
+.office-app #cat-new .q-actions button, .office-app #gedit-submit, .office-app #group-submit, .office-app #card-take-group { width: auto; padding: 0 20px; }

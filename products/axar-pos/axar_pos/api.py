@@ -158,6 +158,12 @@ class GroupIn(Strict):
     parent_id: int | None = None
     sort: int = 0
     active: bool = True
+    # what a new product of the group starts with; null = as the group above, left out = as it was
+    default_tax: Literal["standard", "reduced", "zero"] | None = None
+    default_station: Literal["kitchen", "bar", "none"] | None = None
+
+    def fields(self) -> dict:
+        return {k: v for k, v in self.model_dump().items() if not k.startswith("default_") or k in self.model_fields_set}
 
 
 class VariantCreateIn(Strict):
@@ -168,11 +174,11 @@ class VariantCreateIn(Strict):
 
 
 class ProductCreateIn(Strict):
-    sku: Annotated[str, Field(min_length=1, max_length=64)]
+    sku: Annotated[str | None, Field(min_length=1, max_length=64)] = None       # none = the next free number
     name: Annotated[str, Field(min_length=1, max_length=200)]
     base_price_cents: PriceCents
     group_id: int | None = None
-    tax_category: Literal["standard", "reduced", "zero"] = "standard"
+    tax_category: Literal["standard", "reduced", "zero"] | None = None          # none = the group's
     kind: Literal["standard", "system", "gift_card", "open_price"] = "standard"
     short_name: Annotated[str | None, Field(max_length=40)] = None
     description: Annotated[str | None, Field(max_length=500)] = None
@@ -180,7 +186,7 @@ class ProductCreateIn(Strict):
     stock_mode: Literal["none", "item", "recipe"] = "none"
     barcodes: Annotated[list[str], Field(max_length=20)] = []
     reason: Annotated[str | None, Field(max_length=200)] = None
-    prep_station: Literal["kitchen", "bar", "none"] = "kitchen"
+    prep_station: Literal["kitchen", "bar", "none"] | None = None               # none = the group's
 
 
 class ProductUpdateIn(Strict):
@@ -3615,26 +3621,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if who.visible_locations() is not None:
             raise services.Forbidden("catalog and prices are managed tenant-wide (owner or tenant-wide manager)")
 
-    def group_out(g) -> dict:
-        return {"id": g.id, "name": g.name, "parent_id": g.parent_id, "sort": g.sort, "active": g.active}
-
     @app.get("/api/v1/catalog/groups")
     def cat_groups(who: Catalog, s: Db):
         return catalog.list_groups(s, who.tenant_id)
 
+    @app.get("/api/v1/catalog/tax-rates")
+    def cat_tax_rates(who: Catalog, s: Db):
+        """Today's rate of each VAT class, in basis points: the forms name the class with its rate."""
+        today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
+        return {k: services.tax_rate_for(s, k, today) for k in catalog.TAX_CATEGORIES}
+
     @app.post("/api/v1/catalog/groups", status_code=201)
     def cat_group_new(body: GroupIn, who: CatalogWriter, s: Db):
         tenant_wide(who)
-        g = catalog.save_group(s, who.tenant_id, now=settings.clock(), **body.model_dump())
+        g = catalog.save_group(s, who.tenant_id, now=settings.clock(), **body.fields())
+        changed_by(s, who, "catalog.group_saved", {"group": g.id, "was": None, "now": catalog.group_out(g)})
         s.commit()
-        return group_out(g)
+        return catalog.group_out(g)
 
     @app.put("/api/v1/catalog/groups/{group_id}")
     def cat_group_save(group_id: int, body: GroupIn, who: CatalogWriter, s: Db):
         tenant_wide(who)
-        g = catalog.save_group(s, who.tenant_id, now=settings.clock(), group_id=group_id, **body.model_dump())
+        old = catalog.groups_by_id(s, who.tenant_id).get(group_id)
+        was = catalog.group_out(old) if old else None
+        g = catalog.save_group(s, who.tenant_id, now=settings.clock(), group_id=group_id, **body.fields())
+        changed_by(s, who, "catalog.group_saved", {"group": g.id, "was": was, "now": catalog.group_out(g)})
         s.commit()
-        return group_out(g)
+        return catalog.group_out(g)
 
     @app.get("/api/v1/catalog/products")
     def cat_products(who: CatalogWriter, s: Db, group_id: Annotated[int | None, Query()] = None,
