@@ -19,7 +19,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | 1 | Päris kaardimakse; terminal on simuleeritud. Eraldi seisva pangaterminali makset ei saa ausalt kirja panna | agendi leid | eraldi makseviis „kaart, eraldi terminal“ (väike töö); siis päris liides | omanik: terminali leping |
 | 2 | Tšeki ja köögipileti trükk puudub | agendi leid | trükijärjekord ja printeri sild | omanik: printeri mudel |
 | 3 | Tšekil on „SIMULEERITUD / DEMO“, puuduvad registrikood, KMKR ja aadress | koodist | ettevõtte andmed ja päris tšeki vorm | raamatupidaja: sisu |
-| 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | koodist | eraldi read oma märkuse, käigu ja soodustusega | – |
+| 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | koodist | eraldi read oma märkuse, käigu ja soodustusega. **Osa 1 (server) mustandis `claude/nice-cray-wdobe1`**; osa 2 on kassa ekraan, kuni selleni kassas midagi ei muutu | – |
 | 5 | Hinnaga lisandid ja kohustuslikud valikud puuduvad | agendi leid | lisandite rühmad hinna ja laomõjuga (vajab rida 4) | omanik: reeglid |
 | 6 | Paigaldus ja uuendamine puuduvad; varundus katkes, kui andmebaas samal ajal muutus (F87) | varundus korratud ja parandatud, mustand `claude/backup-while-selling` | vaata mustandit #203, seejärel uuendus ja tagasipööramine | omanik: kus server asub |
 | 7 | Üksi töötav omanik ei saa hinda kinnitada ega kaardimüüki tagastada, sest vaja on teist inimest | agendi leid | ühe inimese režiim, mis jätab jälje | omanik: kas lubada |
