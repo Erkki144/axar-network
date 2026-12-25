@@ -1267,6 +1267,7 @@ function renderProductGrid(root) {
   wrapper.append(toolbar, note, cats, grid);
   root.append(wrapper);
   const categories = ['Kõik', ...new Set(S.products.map((p) => p.category))];
+  if (!categories.includes(S.category)) S.category = 'Kõik';      // its last product is gone: no empty menu
   for (const c of categories) {
     const b = el('button', `category-btn${c === S.category ? ' active' : ''}`, c); b.type = 'button';
     b.addEventListener('click', () => { S.category = c; cats.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x.textContent === c)); filterProducts(); });
@@ -1339,17 +1340,28 @@ function filterProducts() {
 
 function renderExpress() { const root = $('view-root'); root.replaceChildren(); renderProductGrid(root); }
 
-/** Redraw the menu under the cashier's hands: keep the typed search, its focus and caret. */
+/** Redraw the menu under the cashier's hands: only the products change. The typed search, the message, the
+ * scrolling and the button or field in use stay (F79: also right after a tap, and also at a table). */
 function redrawMenu() {
-  if (S.mode !== 'express') return;       // it waited for a press that opened another view
-  const old = $('product-search');
-  const typing = document.activeElement === old;
-  renderExpress();
-  if (!old?.value && !typing) return;
-  const input = $('product-search');
-  input.value = old.value;
+  const old = $('product-module');        // none: it waited for a press that opened another view
+  if (!old) return;
+  const typed = $('product-search'); const said = $('sold-out-note'); const cats = $('category-bar').scrollLeft;
+  const used = old.contains(document.activeElement) ? document.activeElement : null;
+  const fresh = document.createDocumentFragment();
+  renderProductGrid(fresh);
+  old.replaceWith(fresh);
+  const input = $('product-search'); const note = $('sold-out-note');
+  input.value = typed.value;
+  note.textContent = said.textContent; note.hidden = said.hidden;
+  $('category-bar').scrollLeft = cats;
   filterProducts();
-  if (typing) { input.focus({ preventScroll: true }); input.setSelectionRange(old.selectionStart, old.selectionEnd); }
+  if (!used) return;
+  const now = $('product-module');
+  const same = used.id ? $(used.id)
+    : used.dataset.product ? now.querySelector(`.product[data-product="${used.dataset.product}"]`)
+      : [...now.querySelectorAll('.category-btn')].find((b) => b.textContent === used.textContent);
+  same?.focus({ preventScroll: true });
+  if (same === input) input.setSelectionRange(typed.selectionStart, typed.selectionEnd);
 }
 
 const identityNote = () => (AUTH.mode === 'server' ? '' : 'Ettevõte ja kassapidaja on DEMO päised, mitte sisselogimine (RFC-0002).');
@@ -1846,7 +1858,7 @@ async function applyLive() {
   if (all || p.has('catalog')) {
     try {
       await loadProducts();
-      if (S.mode === 'express' && !$('product-grid')?.contains(document.activeElement)) whenReleased(redrawMenu);
+      whenReleased(redrawMenu);
       // loadProducts dropped the quote (prices may have changed): ask the server again, else the
       // basket waits on "Arvutan serveris…" with Pay disabled until the cashier changes it.
       if (S.mode === 'express' || S.mode === 'tables') cartChanged();
