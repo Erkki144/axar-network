@@ -44,6 +44,9 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Kassa andmebaasi uuendus jätab uued veerud lisamata (enne 0042 tehtud andmebaasid, F73) | korratud | ühendatud #297 |
 | Üle päevapiiri kestnud vahetuse sahtliraha loeti kahes Z-aruandes; pärast südaööd avatud vahetus oli vale päeva Z-s (F74) | korratud | ühendatud #298 |
 | Brauseril puudus keeld käivitada kassa lehel võõrast koodi või näidata kassat teise saidi sees (F78) | korratud | ühendatud #302 |
+| Mitme protsessiga serveris oli igal protsessil oma seadistuskood, ja pärast seadistamist suunas osa neist ikka seadistuse lehele (F81) | korratud | mustand `claude/pilot-start-safe` |
+| Pilootrežiim luges simuleeritud kaardimakse pärisrahaks (F82) | korratud | mustand `claude/pilot-start-safe` |
+| Kassa jäi lukku, kui teine seade samal hetkel sama arvet muutis või maksis (F83) | korratud | mustand `claude/pilot-start-safe` |
 | Võlgade kokkuvõte loeb ainult 200 viimast arvet | agendi leid | |
 | Perioodi CSV ja arvete kokkuvõte panid tagastuse algse müügi perioodi (F76) | korratud | ühendatud #300 |
 | Tootekaardi triipkood ei tööta kassas | agendi leid | |
