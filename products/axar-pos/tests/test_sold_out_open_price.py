@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from axar_pos import reconcile
 from axar_pos.models import AuthEvent, OutboxEvent, Product, Register
+from test_event_contracts import validator
 from test_payments import bill, open_bill, pay
 
 
@@ -75,6 +76,8 @@ def test_a_mark_tells_the_other_tills_of_that_place_once(a, app):
                              .order_by(OutboxEvent.recorded_seq)))
         place = s.scalar(select(Register.location_id).where(Register.id == reg))
         assert [json.loads(e.payload)["sold_out"] for e in evs] == [True, False]
+        for e in evs:
+            validator("catalog.availability.changed.v1.schema.json").validate(json.loads(e.payload))
         assert {(e.tenant_id, e.location_id, e.aggregate_id) for e in evs} == {
             ("t-a", place, str(kohv))}                # the stream sends it to this place only
     reconcile_ok(app)
