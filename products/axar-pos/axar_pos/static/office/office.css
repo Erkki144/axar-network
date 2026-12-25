@@ -94,3 +94,8 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .report-table small { display: block; font-weight: 400; color: #4a5a60; }
 .report-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .report-table progress { display: block; width: 100%; height: 6px; margin-top: 6px; accent-color: #2e7d6b; }
+.report-table .plan-error { background: #fdecea; }
+.report-table td div { overflow-wrap: break-word; }
+#cat-file-plan td:last-child { width: 55%; }
+.office-app #cat-file .primary-btn, .office-app #cat-file .secondary-btn, .office-app #cat-approve-many { width: auto; padding: 0 20px; }
+.office-app #cat-file input[type=file] { padding: 10px 12px; }

@@ -91,9 +91,14 @@ def _write_pending_events(s: Session) -> None:
         return
     from .services import next_number  # local import: services imports this module
 
-    for ev, _txn in pending:  # one counter row per tenant; taken last, held until commit
-        ev.recorded_seq = next_number(s, ev.tenant_id, "event", OutboxEvent, OutboxEvent.recorded_seq)
-        s.add(ev)
+    # One counter row per tenant; taken last, held until commit. All numbers of a tenant at once: every
+    # sale of the company waits for this row, and a file of products has a thousand events.
+    for tenant_id in dict.fromkeys(ev.tenant_id for ev, _txn in pending):
+        mine = [ev for ev, _txn in pending if ev.tenant_id == tenant_id]
+        last = next_number(s, tenant_id, "event", OutboxEvent, OutboxEvent.recorded_seq, len(mine))
+        for seq, ev in enumerate(mine, last - len(mine) + 1):
+            ev.recorded_seq = seq
+    s.add_all(ev for ev, _txn in pending)
     s.flush()
 
 

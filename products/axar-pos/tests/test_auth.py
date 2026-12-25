@@ -738,6 +738,21 @@ def test_losses_report_is_back_office_only(shop):
     assert shop["adm"].get("/api/v1/admin/losses").status_code == 200                    # owner back office
 
 
+def test_loading_products_from_a_file_needs_the_whole_company(shop, world):
+    """Prices and products reach every place: no till session and no manager of one place."""
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                             {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)                      # manager of L1 only
+    body = {"text": "Tootenumber;Nimi;Hind;Käibemaks\nTEE;Tee;1,00;Tavamäär\n"}
+    seen = shop["adm"].post("/api/v1/catalog/import/preview", body).json()["hash"]
+    for who in (shop["till"], mgr):
+        assert who.post("/api/v1/catalog/import/preview", body).status_code == 403
+        assert who.post("/api/v1/catalog/import", {**body, "hash": seen}).status_code == 403
+        assert who.post("/api/v1/pricing/prices/approve", {"version_ids": ["x"]}).status_code == 403
+    assert shop["till"].get("/api/v1/catalog/export").status_code == 403
+    assert shop["adm"].post("/api/v1/catalog/import", {**body, "hash": seen}).status_code == 200
+
+
 def test_sales_report_is_back_office_only_and_a_place_manager_sees_only_their_place(shop, world):
     path, l2 = "/api/v1/admin/sales-report", world.ids[("t-a", "L2")]
     assert shop["till"].get(path).status_code == 403                                     # cashier till
