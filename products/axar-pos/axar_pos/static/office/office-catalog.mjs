@@ -15,7 +15,7 @@ const MANY = 500;                                  // the server approves so man
 const TAX_ET = { standard: 'Tavamäär', reduced: 'Vähendatud määr', zero: '0 %' };
 const STATION_OPTIONS = [['kitchen', 'Köök'], ['bar', 'Baar'], ['none', 'Ei kuhugi (valmis toode, nt pudelijook)']];
 
-export function createCatalogOffice({ call, el, stateBox, announce, button, field, errText }) {
+export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, button, field, errText }) {
   const st = { q: '', product: null, groups: [], lists: [], approved: null };
   const file = createCatalogFile({ call, el, stateBox, announce, button, field, errText });
 
@@ -149,6 +149,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
         for (const p of data) {
           const li = el('li');
           li.append(button(`${p.sku} · ${p.name}${p.active ? '' : ' (mitteaktiivne)'}`, 'link-btn cat-open', null, () => openProduct(body, p.id)));
+          li.append(el('small', 'muted cat-stock-mode', stockText(p)));
           ul.append(li);
         }
         out.replaceChildren(data.length ? ul : el('p', 'muted-p', 'Tooteid ei leitud.'));
@@ -196,7 +197,18 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
     const lab = (input, text) => { const l = el('label', 'cat-check'); l.append(input, el('span', null, text)); return l; };
     flags.append(lab(active, 'Aktiivne'), lab(hidden, 'Peida kassast'));
     card.replaceChildren(head, field('Nimi', name), field('Lühinimi', short), field('Rühm', group),
-      field('Käibemaks', tax), field('Valmistatakse (kuhu tellimus läheb)', station), field('Vöötkoodid (komaga)', codes), flags, save, msg, pricesBox(body, p), variantsBox(body, p));
+      field('Käibemaks', tax), field('Valmistatakse (kuhu tellimus läheb)', station), field('Vöötkoodid (komaga)', codes), flags, save, msg, stockBox(p), pricesBox(body, p), variantsBox(body, p));
+  }
+
+  const stockText = (p) => (p.stock_mode === 'recipe' ? 'retsept' : p.stock_mode === 'item' ? 'laokaup' : p.variant_of_id ? 'ladu nagu põhitootel' : 'laoga sidumata');
+
+  // Owner 25.12: what a sale takes from stock is set here too, not only in the stock area. The editors are the
+  // stock area's own. A change there moves the product's version by one: this card then follows it, so what the
+  // person has typed above stays and can be saved; anything more means somebody else changed the product.
+  function stockBox(p) {
+    const box = el('section', 'cat-stock'); box.id = 'cat-stock';
+    stockPanel(box, p, (version) => { if (version === p.version + 1) p.version = version; });
+    return box;
   }
 
   // Owner 08.12: forced choices ("kaerapiim", "medium") are variants – products of their own

@@ -99,3 +99,12 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 #cat-file-plan td:last-child { width: 55%; }
 .office-app #cat-file .primary-btn, .office-app #cat-file .secondary-btn, .office-app #cat-approve-many { width: auto; padding: 0 20px; }
 .office-app #cat-file input[type=file] { padding: 10px 12px; }
+.cat-stock { margin-top: 18px; display: flex; flex-direction: column; gap: 12px; }
+.stock-ways { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.stock-ways [aria-pressed="true"] { background: #1a5c54; color: #fff; }
+.cat-stock-mode { margin-left: 8px; }
+.new-item summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; color: #1a5c54; }
+.new-item[open] { border: 1px solid #c9d3d6; border-radius: 12px; padding: 0 12px 12px; }
+.new-item[open] > * + * { margin-top: 10px; }
+.new-item input, .new-item select { min-height: 44px; }
+.grp-choice { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }

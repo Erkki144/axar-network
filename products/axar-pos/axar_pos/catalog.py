@@ -41,6 +41,7 @@ from .models import (
     Product,
     ProductBarcode,
     ProductGroup,
+    Recipe,
 )
 from .services import Conflict, DomainError, Forbidden, NotFound, set_stock_mode, tax_rate_for
 
@@ -481,6 +482,10 @@ def update_product(s: Session, tenant_id: str, product_id: int, *, now: datetime
     if (mode := fields.pop("stock_mode", None)) is not None and mode != p.stock_mode:
         if mode == "item" and p.stock_item_id is None:
             raise InvalidCatalog("link the product to a stock item first (inventory, sell-item)")
+        if mode == "recipe" and s.scalar(select(Recipe.id).where(Recipe.tenant_id == tenant_id,
+                                                                 Recipe.product_id == p.id).limit(1)) is None:
+            # its sales would have nothing to take, and the stock queue would stop at the first one (like F70)
+            raise InvalidCatalog("write the recipe first (inventory, recipes)")
         set_stock_mode(s, tenant_id, p, mode, p.stock_item_id, now)
     for k, v in fields.items():
         if k == "name":

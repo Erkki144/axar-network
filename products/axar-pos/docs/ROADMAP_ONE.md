@@ -60,8 +60,10 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 ## 3. Et igapäevane töö oleks mugav
 
 1. Toodete, retseptide ja hindade sisselugemine failist; hindade kinnitamine mitmekaupa.
-   Mustand `claude/product-import`: tooted ja põhihinnad CSV-failist eelvaatega ja tagasi, mitme hinna kinnitamine
-   korraga. Retseptid ja müügikoha hinnakirjad failist on veel puudu.
+   Ühendatud #314: tooted ja põhihinnad CSV-failist eelvaatega ja tagasi, mitme hinna kinnitamine
+   korraga. Retseptid, laokaubad, lao rühmad ja müügikoha hinnakirjad failist on veel puudu.
+   Mustand `claude/product-card-stock`: tootekaardil valitakse, mida müük laost võtab, ja lisatakse sealsamas uus
+   laokaup koos lao rühmaga (F90). Järgmisena rühma vaikeväärtused uuele tootele (käibemaks, köök või baar).
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
    Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.
 3. Retsepti kaoprotsent ja allergeenid (allergeenide sisu kinnitab omanik).
