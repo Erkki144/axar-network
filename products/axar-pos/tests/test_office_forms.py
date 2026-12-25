@@ -68,3 +68,55 @@ def test_a_stock_form_never_shows_the_raw_refusal_and_never_loses_its_key():
     # F94: a refused form set its key to null and every later press sent the word "null" ("Viga 422").
     assert not re.search(r"refused\(e\)\) \w+Key = null", form)
     assert len(re.findall(r"if \(refused\(e\)\) \w+Key = crypto\.randomUUID\(\)", form)) == 3
+
+
+def _said_in(name, functions):
+    """Refusals raised or returned inside these functions: (line, words, class)."""
+    import ast
+    out, found = [], set()
+    for fn in ast.walk(ast.parse((ROOT / name).read_text(encoding="utf-8"))):
+        if not isinstance(fn, ast.FunctionDef) or fn.name not in functions:
+            continue
+        found.add(fn.name)
+        for node in ast.walk(fn):
+            if not (isinstance(node, ast.Call) and node.args):
+                continue
+            kind = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if kind not in ("Conflict", "NotFound", "Forbidden", "InvalidGrant", "InvalidCredentials", "Locked", "WeakSecret",
+                            "BadMapCell", "InvalidRoute", "TableBusy"):
+                continue
+            arms = [node.args[0].body, node.args[0].orelse] if isinstance(node.args[0], ast.IfExp) else [node.args[0]]
+            for a in arms:
+                parts = a.values if isinstance(a, ast.JoinedStr) else [a]
+                out.append((node.lineno, "".join(p.value if isinstance(p, ast.Constant) else "7" for p in parts), kind))
+    assert found == set(functions), f"renamed or gone: {set(functions) - found}"
+    return out
+
+
+SETUP = {
+    "auth.py": ["password_login", "create_enrollment_code", "revoke_device", "require_admin", "_check_roles", "check_password",
+                "create_staff_ready", "_managed_staff", "generate_pin", "set_register_grants", "set_back_office_credentials",
+                "deactivate_staff"],
+    "api.py": ["admin_location_create", "admin_location_update", "admin_register_create", "admin_register_update", "_admin_kitchen",
+               "admin_kitchen_create", "admin_kitchen_update", "_cell_conflict", "_table_race", "admin_table_create",
+               "admin_table_update", "admin_kitchen_timers", "admin_kitchen_routes", "pos_settings_put"],
+    "orders.py": ["set_table_active"],
+}
+
+
+def test_every_refusal_of_the_set_up_and_of_the_sign_in_is_said_in_estonian():
+    words = (ROOT / "static/office/office-words.mjs").read_text(encoding="utf-8")
+    said = re.findall(r"^  \[/(.+?)/, \(", words, re.M)
+    server = [(f, *x) for f, fns in SETUP.items() for x in _said_in(f, fns)]
+    assert len(server) > 35
+    english = [x for x in server if not any(re.search(r, x[2]) for r in said)]
+    assert not english, english
+    lost = [r for r in said if r != "^Viga 422$" and not any(re.search(r, x[2]) for x in server)]
+    assert not lost, f"the server no longer says: {lost}"
+
+
+def test_nothing_of_one_person_is_left_in_the_office_for_the_next():
+    """F95: a PIN, an authenticator key and an enrolment code live in the office module. It starts anew for another person."""
+    app = (ROOT / "static/office/app.mjs").read_text(encoding="utf-8")
+    assert "function forgetPerson() { inventoryUi.forget(); officeUi = newOffice(); }" in app
+    assert app.count("forgetPerson();") == 2

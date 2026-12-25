@@ -131,4 +131,5 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 #goods-file, #recipe-file { margin-top: 28px; }
 #goods-file > .secondary-btn, #recipe-file > .secondary-btn, #goods-file .primary-btn, #recipe-file .primary-btn { width: auto; }
 .inv-kept { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 14px; margin-bottom: 14px; border-radius: 12px; background: #fff4d6; color: #5a4100; }
+.unsaved-mark { display: inline-block; margin: 0 10px; padding: 4px 10px; border-radius: 999px; background: #fff4d6; color: #5a4100; font-size: 13px; }
 .inv-kept .secondary-btn { width: auto; }
