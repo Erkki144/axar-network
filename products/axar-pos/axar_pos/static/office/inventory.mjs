@@ -1401,9 +1401,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     note.textContent = 'Mõni müük pole ikka veel laoseisu jõudnud. Näidatud vahed ei ole lõplikud.';
   }
 
+  let countGen = 0;
+
   async function renderCount(body, flash) {
-    const blind = st.count.blind;
-    const { data: c } = await api(`/api/v1/inventory/counts/${st.count.id}${blind ? '?blind=true' : ''}`);
+    const gen = ++countGen; const opened = st.count;
+    const blind = opened.blind;
+    const { data: c } = await api(`/api/v1/inventory/counts/${opened.id}${blind ? '?blind=true' : ''}`);
+    if (gen !== countGen || st.count !== opened) return;           // F85: a newer view was opened meanwhile
     const draft = c.status === 'draft';
     body.replaceChildren();
     const back = el('button', 'secondary-btn', '← Kõik inventuurid'); back.type = 'button'; back.id = 'cnt-back';

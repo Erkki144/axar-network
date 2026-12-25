@@ -151,6 +151,7 @@ def test_a_narrow_line_wraps_the_action_under(browser, srv):
     under as before (container query), instead of overflowing the basket."""
     ctx, p = _till(browser, srv, 1024, 768)
     p.locator('#product-grid button[aria-label^="Lisa ostukorvi: Kohv,"]').click()
+    expect(p.locator("#basket-items .cart-row")).to_have_count(1)    # drawn when the press is over (F75)
     p.evaluate("""() => { const s = new CSSStyleSheet();          // a <style> tag is refused by the page itself (F78)
       s.replaceSync('.checkout{width:260px;max-width:260px}.app-shell{grid-template-columns:96px minmax(0,1fr) 260px}');
       document.adoptedStyleSheets = [s]; }""")

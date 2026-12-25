@@ -38,3 +38,11 @@ def test_the_till_draws_its_lists_only_when_nothing_is_pressed():
         assert direct == allowed[name], f"{name}() is called directly {direct} times: use {wrap}()"
         assert f"{wrap}" in TILL.replace(f"const {wrap} =", ""), f"{wrap} is not used"
     assert "whenReleased(redrawMenu)" in TILL and "redrawMenu();" not in TILL
+
+
+def test_a_late_stocktake_answer_is_dropped_before_the_page_changes():
+    """F85, tests_e2e/test_stocktake_pending_ui.py."""
+    code = body_of("renderCount")
+    check = code.index("if (gen !== countGen || st.count !== opened) return;")
+    assert code.index("await api(") < check < code.index("body.replaceChildren(")
+    assert code[:check].count("await") == 1
