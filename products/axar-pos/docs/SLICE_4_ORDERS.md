@@ -16,9 +16,19 @@ bill, and a bill was lost if the device was replaced. Now the server owns them.
 | --- | --- | --- |
 | `dining_tables` | tables of a location | unique `(tenant, code)` |
 | `orders` | one bill | `status open\|paid`, `version`, `sale_id` unique; partial unique index: **one open order per table** |
-| `order_lines` | product + quantity on a bill | unique `(order, product)`; `sent_quantity` ≤ `quantity` |
+| `order_lines` | product + quantity on a bill | a product may be on several lines, each different in note, course or typed amount; `id` names the line (0054); `sent_quantity` ≤ `quantity` |
 | `kitchen_tickets` | one "send to kitchen" | unique `(tenant, idempotency_key)`, `(tenant, ticket_no)` |
 | `kitchen_ticket_lines` | what was sent | append-only (ORM guard) |
+
+## Sama toode mitmel real (kassa)
+
+* **Puudutus menüüs või skaneering** lisab tavalise toote. Märkusega rida kasvab ainult oma „+“ nupust.
+* **Märkus:** kui real on mitu tükki, saab valida „Märkus kõigile“ või „Ainult ühele (1 tk)“; üks tükk läheb siis
+  oma reale. Tükid, mis on juba köögis, jäävad nii ja märkus läheb ainult lisatud tükkidele.
+* **Täpselt samasugused read** (märkus, käik, summa) lähevad ise kokku üheks.
+* **Soodustusega rida** ei jagata ega liideta, sest see muudaks summat. Eemalda enne soodustus.
+* Käik, soodustus, tühistus ja teise lauda tõstmine käivad selle rea kohta, mida vajutati.
+* **Veel ei saa:** ühendada või jagada lauda, kus sama toode on teise märkusega.
 
 ## API
 
@@ -27,7 +37,7 @@ bill, and a bill was lost if the device was replaced. Now the server owns them.
 | `GET /api/v1/tables` | tables + summary of the open bill (`id`, `version`, `item_count`) |
 | `POST /api/v1/tables/{id}/order` | get-or-create the open bill (safe from many devices at once) |
 | `GET /api/v1/orders/{id}` | the bill |
-| `PUT /api/v1/orders/{id}/lines` `{version, lines}` | replace lines; **409 `order_changed`** if `version` is not current; 422 below sent quantity |
+| `PUT /api/v1/orders/{id}/lines` `{version, lines}` | replace lines; **409 `order_changed`** if `version` is not current; 422 below sent quantity. A row's `line_id` keeps an existing line; without it the row is the product's only line, or a new line when another row names one of its lines. Void, discount and split also take `line_id`; without it an item on several lines is refused (422), never guessed |
 | `POST /api/v1/orders/{id}/kitchen` `{version}` + `Idempotency-Key` | ticket with only the unsent quantities; same key → same ticket (200) |
 | `GET /api/v1/kitchen/tickets`, `POST /api/v1/kitchen/tickets/{id}/ready` | kitchen view; ready is idempotent |
 | `POST /api/v1/orders/{id}/pay-cash` `{version, register_id, tendered_cents}` + `Idempotency-Key` | sale from the bill's lines **and** bill → `paid` in ONE transaction |

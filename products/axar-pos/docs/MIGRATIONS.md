@@ -43,6 +43,8 @@ number, so the history is one straight line.
 | 0028 | `dining_tables.seats/map_row/map_col` (floor map) | PR pos-floor-map (owner 09.12) | draft |
 | 0051 | `kitchen_line_moves` (which bill holds the units on a kitchen ticket now, F66) | `claude/kitchen-follows-bill` | merged into PRIME (24.12) |
 | 0052 | `kitchen_line_deliveries` (ready food a waiter took to the table, F67) | `claude/food-taken-to-table` | merged into PRIME (24.12) |
-| 0055 | `product_groups.default_tax/default_station` (what a new product takes from its group) | `claude/group-defaults` (owner 25.12) | draft; 0053 = #294, 0054 = #315 |
+| 0053 | legal receipt profile (#294) | reserved by AION | not published yet; its `down_revision` must be the head at that time |
+| 0055 | `product_groups.default_tax/default_station` (what a new product takes from its group) | `claude/group-defaults` (owner 25.12) | merged into PRIME (25.12); `down_revision` is 0052 |
+| 0054 | `order_lines` without "one line per product" (ROADMAP_ONE 1.4) | #323 (with #315) | draft; comes after 0055 (`down_revision` 0055), so 0054 is the head |
 
 When a PR merges, update this table in the same PR.

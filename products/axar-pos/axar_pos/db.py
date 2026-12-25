@@ -8,7 +8,8 @@ from datetime import date
 from pathlib import Path
 from weakref import WeakValueDictionary
 
-from sqlalchemy import create_engine, event, inspect, null, select, text
+from sqlalchemy import column, create_engine, event, inspect, null, select, text
+from sqlalchemy import table as sql_table
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.orm import Session, sessionmaker
@@ -204,6 +205,24 @@ def _refuse_half_upgraded(conn) -> None:
                            "alles ja muutmata; ära kustuta faili. Puudu: " + ", ".join(missing))
 
 
+def _allow_a_product_on_several_lines(conn) -> None:
+    """0054 on SQLite, which cannot drop a rule: the bill lines move, with their ids, into a table
+    without "one line per product". Part of the caller's transaction."""
+    table, old = Base.metadata.tables["order_lines"], "order_lines_before_0054"
+    found = inspect(conn)
+    if not any(u["column_names"] == ["order_id", "product_id"] for u in found.get_unique_constraints(table.name)):
+        return
+    cols = [c["name"] for c in found.get_columns(table.name) if c["name"] in table.columns]
+    for index in found.get_indexes(table.name):
+        conn.exec_driver_sql(f'DROP INDEX "{index["name"]}"')
+    conn.exec_driver_sql(f"ALTER TABLE {table.name} RENAME TO {old}")
+    table.create(conn)
+    # The same column types on both sides, so every value is copied as it is.
+    rows = sql_table(old, *(column(c, table.columns[c].type) for c in cols))
+    conn.execute(table.insert().from_select(cols, select(rows).order_by(rows.c.id)))
+    conn.exec_driver_sql(f"DROP TABLE {old}")
+
+
 def migrate(engine: Engine) -> None:
     """PostgreSQL: Alembic ``upgrade head`` (owner connection). SQLite (local
     demo, fast tests): ``create_all`` — RLS and grants do not exist there."""
@@ -237,6 +256,7 @@ def migrate(engine: Engine) -> None:
             for col, size in (("default_tax", 32), ("default_station", 16)):
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE product_groups ADD COLUMN {col} VARCHAR({size})")
+            _allow_a_product_on_several_lines(conn)
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)

@@ -235,6 +235,11 @@
    "kook",
    "oigused"
   ],
+  "test_same_item_two_lines_ui.py": [
+   "kassa",
+   "kook",
+   "oigused"
+  ],
   "test_scout_self_scan.py": [
    "kassa",
    "kontor",
