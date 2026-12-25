@@ -30,6 +30,7 @@ POS, OFFICE, READ, AUTH = "pos", "office", "read", "auth"
 ROUTE_REALMS: dict[str, str] = {
     # --- till: selling, tables, kitchen, drawer, payments, sync from edge tills
     "/api/v1/products": POS,
+    "/api/v1/menu": POS,
     "/api/v1/registers": POS,
     "/api/v1/registers/{register_id}/drawer": POS,
     "/api/v1/registers/{register_id}/express-order": POS,

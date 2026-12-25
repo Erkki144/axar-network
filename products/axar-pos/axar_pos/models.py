@@ -210,6 +210,35 @@ class ProductGroup(Base):
     default_station: Mapped[str | None] = mapped_column(String(16), nullable=True)     # kitchen | bar | none
 
 
+class MenuDraft(Base):
+    """One editable POS menu workspace per outlet; only its layout is mutable."""
+
+    __tablename__ = "menu_drafts"
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    layout: Mapped[str] = mapped_column(Text)  # canonical, validated presentation-only JSON
+    updated_by: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime]
+    __table_args__ = (CheckConstraint("version > 0", name="ck_menu_draft_version"),)
+
+
+class MenuPublication(Base):
+    """Append-only menu revision: publication never edits a product, price or sale."""
+
+    __tablename__ = "menu_publications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    layout: Mapped[str] = mapped_column(Text)
+    layout_hash: Mapped[str] = mapped_column(String(64))
+    published_by: Mapped[str] = mapped_column(String(64))
+    published_at: Mapped[datetime]
+    __table_args__ = (UniqueConstraint("tenant_id", "location_id", "revision", name="uq_menu_publication_revision"),
+                      CheckConstraint("revision > 0", name="ck_menu_publication_revision"))
+
+
 class ProductBarcode(Base):
     __tablename__ = "product_barcodes"
 
@@ -1883,7 +1912,7 @@ class DayClosure(Base):
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan,
-               PriceVariance, LateCostShare, PermissionSnapshot)
+               PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication)
 
 
 class AppendOnlyViolation(RuntimeError):

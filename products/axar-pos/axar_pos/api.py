@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, stock_import, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, menu_studio, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, stock_import, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -1204,6 +1204,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def products(who: Catalog, s: Db, register_id: Annotated[int | None, Query()] = None):
         """What this till may sell, at this outlet's approved prices (P1-1a)."""
         return catalog.till_catalog(s, who.tenant_id, outlet_of(who, s, register_id), settings.clock())
+
+    @app.get("/api/v1/menu")
+    def till_menu(who: Catalog, s: Db, register_id: Annotated[int | None, Query()] = None):
+        location_id = outlet_of(who, s, register_id)
+        if location_id is None:
+            raise catalog.InvalidCatalog("Vali müügikoht.")
+        menu_studio.ensure_location(s, who.tenant_id, location_id)
+        return menu_studio.till_state(s, who.tenant_id, location_id, settings.clock())
 
     @app.get("/api/v1/registers")
     def registers(who: Catalog, s: Db):
@@ -3666,6 +3674,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Base prices, price lists and the product card affect every outlet."""
         if who.visible_locations() is not None:
             raise services.Forbidden("catalog and prices are managed tenant-wide (owner or tenant-wide manager)")
+
+    @app.get("/api/v1/catalog/menu/{location_id}")
+    def menu_office(location_id: int, who: CatalogWriter, s: Db):
+        _admin_location(s, who, location_id)
+        return menu_studio.office_state(s, who.tenant_id, location_id, settings.clock())
+
+    @app.put("/api/v1/catalog/menu/{location_id}")
+    def menu_save(location_id: int, body: menu_studio.SaveIn, who: CatalogWriter, s: Db):
+        _admin_location(s, who, location_id)
+        saved, changed = menu_studio.save(s, who.tenant_id, location_id, body, who.staff_id, settings.clock())
+        if changed:
+            changed_by(s, who, "menu.draft_saved", {"location_id": location_id, "version": saved["version"]})
+        s.commit()
+        return saved
+
+    @app.post("/api/v1/catalog/menu/{location_id}/publish")
+    def menu_publish(location_id: int, body: menu_studio.PublishIn, who: CatalogWriter, s: Db):
+        _admin_location(s, who, location_id)
+        published, changed = menu_studio.publish(s, who.tenant_id, location_id, body.version, who.staff_id, settings.clock())
+        if changed:
+            changed_by(s, who, "menu.published", {"location_id": location_id, "revision": published["revision"],
+                                                   "layout_hash": published["layout_hash"]})
+        s.commit()
+        return published
+
+    @app.get("/api/v1/catalog/menu/{location_id}/versions/{revision}")
+    def menu_version(location_id: int, revision: int, who: CatalogWriter, s: Db):
+        _admin_location(s, who, location_id)
+        return menu_studio.publication_version(s, who.tenant_id, location_id, revision)
 
     @app.get("/api/v1/catalog/groups")
     def cat_groups(who: Catalog, s: Db):

@@ -1,0 +1,209 @@
+"""G2 / #40 slice 1: a versioned outlet-specific presentation tree.
+
+One canonical product may appear in many display groups. No menu creates a
+price, stock source, sale, or reporting classification. Drafts are optimistic;
+publications are append-only and exact retries have no side effects. An
+unavailable product in a historical publication is not offered for sale.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import catalog
+from .models import Location, MenuDraft, MenuPublication, Product
+from .services import Conflict, NotFound
+
+Key = Annotated[str, Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')]
+Label = Annotated[str, Field(min_length=1, max_length=100, pattern=r'^[^\x00-\x1f\x7f]*\S[^\x00-\x1f\x7f]*$')]
+Id = Annotated[int, Field(strict=True, ge=1)]
+Version = Annotated[int, Field(strict=True, ge=0)]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class GroupIn(Strict):
+    key: Key
+    parent_key: Key | None = None
+    label: Label
+
+
+class PlacementIn(Strict):
+    key: Key
+    group_key: Key
+    product_id: Id
+    label: Label
+
+
+class LayoutIn(Strict):
+    groups: Annotated[list[GroupIn], Field(max_length=300)]
+    placements: Annotated[list[PlacementIn], Field(max_length=3000)]
+
+
+class SaveIn(Strict):
+    expected_version: Version
+    layout: LayoutIn
+
+
+class PublishIn(Strict):
+    version: Annotated[int, Field(strict=True, ge=1)]
+
+
+def canonical(layout: LayoutIn) -> str:
+    # Preserve list order: it is the user's intended display order. Keys
+    # survive label edits. Comparison ignores JSON object key order only.
+    raw = layout.model_dump()
+    known = {}
+    sibling_names = set()
+    for g in raw['groups']:
+        g['label'] = g['label'].strip()
+        name = (g['parent_key'], ' '.join(g['label'].casefold().split()))
+        if g['key'] in known or name in sibling_names:
+            raise catalog.InvalidCatalog('Menüürühma tunnus või nimi kordub samal tasandil.')
+        known[g['key']] = g
+        sibling_names.add(name)
+    for key in known:
+        seen = set()
+        node = key
+        while node is not None:
+            if node in seen or node not in known or len(seen) >= 6:
+                raise catalog.InvalidCatalog('Menüürühma ülemrühm puudub, tekib ring või sügavus ületab kuut tasandit.')
+            seen.add(node)
+            node = known[node]['parent_key']
+    placements, pairs = set(), set()
+    for p in raw['placements']:
+        p['label'] = p['label'].strip()
+        pair = p['group_key'], p['product_id']
+        if p['group_key'] not in known or p['key'] in placements or pair in pairs:
+            raise catalog.InvalidCatalog('Menüünupu rühm puudub või sama toode/nupp kordub ühes rühmas.')
+        placements.add(p['key'])
+        pairs.add(pair)
+    return json.dumps(raw, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+
+
+def _ids(raw: str) -> set[int]:
+    return {p['product_id'] for p in json.loads(raw)['placements']}
+
+
+def _products(s: Session, tenant_id: str, raw: str) -> None:
+    ids = _ids(raw)
+    if not ids:
+        return
+    products = list(s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.id.in_(ids))))
+    if {p.id for p in products} != ids:
+        raise NotFound('Toodet ei leitud.')
+    if any(not p.active or p.hidden_at_till for p in products):
+        raise catalog.InvalidCatalog('Menüüsse saab lisada ainult aktiivse kassas nähtava toote.')
+
+
+def _draft(s: Session, tenant_id: str, location_id: int) -> MenuDraft | None:
+    return s.scalar(select(MenuDraft).where(MenuDraft.tenant_id == tenant_id, MenuDraft.location_id == location_id)
+                    .execution_options(populate_existing=True))
+
+
+def _publication(s: Session, tenant_id: str, location_id: int, revision: int | None = None) -> MenuPublication | None:
+    q = select(MenuPublication).where(MenuPublication.tenant_id == tenant_id, MenuPublication.location_id == location_id)
+    if revision is not None:
+        q = q.where(MenuPublication.revision == revision)
+    return s.scalar(q.order_by(MenuPublication.revision.desc()).limit(1))
+
+
+def _draft_out(d: MenuDraft | None) -> dict:
+    if d is None:
+        return {'version': 0, 'layout': {'groups': [], 'placements': []}}
+    return {'version': d.version, 'layout': json.loads(d.layout)}
+
+
+def _publication_out(p: MenuPublication | None) -> dict | None:
+    if p is None:
+        return None
+    return {'id': p.id, 'revision': p.revision, 'layout': json.loads(p.layout), 'layout_hash': p.layout_hash,
+            'published_by': p.published_by, 'published_at': p.published_at}
+
+
+def ensure_location(s: Session, tenant_id: str, location_id: int) -> None:
+    if s.scalar(select(Location.id).where(Location.tenant_id == tenant_id, Location.id == location_id)) is None:
+        raise NotFound('Müügikohta ei leitud.')
+
+
+def save(s: Session, tenant_id: str, location_id: int, body: SaveIn, actor: str, now: datetime) -> tuple[dict, bool]:
+    ensure_location(s, tenant_id, location_id)
+    raw = canonical(body.layout)
+    catalog._turn(s, tenant_id, f'menu:{location_id}')  # same per-outlet lock in publish; SQLite BEGIN IMMEDIATE
+    _products(s, tenant_id, raw)
+    d = _draft(s, tenant_id, location_id)
+    current = d.version if d else 0
+    if d and d.layout == raw and body.expected_version in (current, current - 1):
+        return _draft_out(d), False  # lost save response or exact no-op
+    if body.expected_version != current:
+        raise Conflict('Menüü mustand on vahepeal muutunud. Ava uuesti ja võrdle.')
+    if d is None:
+        d = MenuDraft(tenant_id=tenant_id, location_id=location_id, version=1, layout=raw,
+                      updated_by=actor, updated_at=now)
+        s.add(d)
+    else:
+        d.version += 1
+        d.layout, d.updated_by, d.updated_at = raw, actor, now
+    s.flush()
+    return _draft_out(d), True
+
+
+def publish(s: Session, tenant_id: str, location_id: int, revision: int, actor: str, now: datetime) -> tuple[dict, bool]:
+    ensure_location(s, tenant_id, location_id)
+    catalog._turn(s, tenant_id, f'menu:{location_id}')
+    already = _publication(s, tenant_id, location_id, revision)
+    if already:
+        return _publication_out(already), False  # old retry must never roll back a newer publication
+    d = _draft(s, tenant_id, location_id)
+    if d is None or d.version != revision:
+        raise Conflict('Mustandi versioon ei ole enam kehtiv.')
+    _products(s, tenant_id, d.layout)
+    if not _ids(d.layout):
+        raise catalog.InvalidCatalog('Tühja menüüd ei avaldata. Lisa vähemalt üks toode.')
+    sellable = {p['id'] for p in catalog.till_catalog(s, tenant_id, location_id, now)}
+    if _ids(d.layout) - sellable:
+        raise catalog.InvalidCatalog('Mõnel menüütootel puudub selles müügikohas kinnitatud hind.')
+    p = MenuPublication(tenant_id=tenant_id, location_id=location_id, revision=revision, layout=d.layout,
+                        layout_hash=hashlib.sha256(d.layout.encode()).hexdigest(), published_by=actor, published_at=now)
+    s.add(p)
+    s.flush()
+    return _publication_out(p), True
+
+
+def publication_version(s: Session, tenant_id: str, location_id: int, revision: int) -> dict:
+    p = _publication(s, tenant_id, location_id, revision)
+    if p is None:
+        raise NotFound("Menüüversiooni ei leitud.")
+    return _publication_out(p)
+
+
+def office_state(s: Session, tenant_id: str, location_id: int, now: datetime) -> dict:
+    history = s.execute(select(MenuPublication.revision, MenuPublication.published_at).where(
+        MenuPublication.tenant_id == tenant_id, MenuPublication.location_id == location_id)
+        .order_by(MenuPublication.revision.desc()).limit(30))
+    return {'history': [{'revision': rev, 'published_at': at} for rev, at in history],
+            'draft': _draft_out(_draft(s, tenant_id, location_id)),
+            'published': _publication_out(_publication(s, tenant_id, location_id)),
+            'products': catalog.till_catalog(s, tenant_id, location_id, now)}
+
+
+def till_state(s: Session, tenant_id: str, location_id: int, now: datetime) -> dict:
+    p = _publication(s, tenant_id, location_id)
+    if not p:
+        return {'published': None, 'products': [], 'unavailable_product_ids': []}
+    ids = _ids(p.layout)
+    # Product identity, price and availability come from the authoritative catalog,
+    # never from group names or menu revision. One canonical row per product.
+    # Include eligible variants for placed base choosers (choices use same IDs).
+    available = catalog.till_catalog(s, tenant_id, location_id, now)
+    products = [x for x in available if x['id'] in ids or x['variant_of_id'] in ids]
+    return {'published': _publication_out(p), 'products': products,
+            'unavailable_product_ids': sorted(ids - {x['id'] for x in products})}

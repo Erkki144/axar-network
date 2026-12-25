@@ -153,3 +153,34 @@ def test_office_adds_variants_and_the_till_asks_which_one(shop):
     till.locator('.variant-option[data-variant="kaerapiim"]').click()
     expect(till.locator("body")).to_contain_text("Latte · kaerapiim")
     expect(till.locator("#modal")).to_be_hidden()
+
+
+def test_menu_studio_one_product_many_groups_and_rollback(shop):
+    p,srv=shop,shop.srv
+    p.goto(f'{srv.base}/office/'); p.click('#office-tab-menu')
+    expect(p.locator('#menu-version')).to_contain_text('Mustand 0')
+    pid=next(x['id'] for x in srv.api('/api/v1/products') if x['sku']=='KOHV')
+    for i,name in enumerate(('Joogid','Hommik'),1):
+        p.fill('#menu-group-label',name); p.click('#menu-add-group')
+        expect(p.locator('#menu-version')).to_contain_text(f'Mustand {i}')
+    for i,(name,label) in enumerate((('Joogid','Kuum kohv'),('Hommik','<img src=x onerror=alert(1)>')),3):
+        p.select_option('#menu-placement-group',label=name); p.select_option('#menu-product',str(pid))
+        p.fill('#menu-label',label); p.click('#menu-add-product')
+        expect(p.locator('#menu-version')).to_contain_text(f'Mustand {i}')
+    expect(p.locator('#menu-published')).to_be_empty()
+    p.click('#menu-publish'); expect(p.locator('#menu-version')).to_contain_text('avaldatud 4')
+    expect(p.locator('#menu-published')).to_contain_text('Kuum kohv')
+    expect(p.locator('#menu-published')).to_contain_text('<img src=x onerror=alert(1)>')
+    expect(p.locator('#menu-published img')).to_have_count(0)
+    loc=int(p.locator('#menu-outlet').input_value()); original=second(srv,'GET',f'/api/v1/catalog/menu/{loc}')['published']
+    p.locator('#menu-tree li',has_text='Kuum kohv').locator('button',has_text='Eemalda nupp').first.click()
+    expect(p.locator('#menu-version')).to_contain_text('Mustand 5')
+    expect(p.locator('#menu-published')).to_contain_text('Kuum kohv')
+    p.click('#menu-publish'); expect(p.locator('#menu-version')).to_contain_text('avaldatud 5')
+    p.select_option('#menu-history','4'); p.click('#menu-restore')
+    expect(p.locator('#menu-version')).to_contain_text('Mustand 6')
+    p.click('#menu-publish'); expect(p.locator('#menu-version')).to_contain_text('avaldatud 6')
+    current=second(srv,'GET',f'/api/v1/catalog/menu/{loc}')['published']
+    assert current['layout']==original['layout'] and current['id']!=original['id']
+    assert len({x['product_id'] for x in current['layout']['placements']})==1
+    p.reload(); p.click('#office-tab-menu'); expect(p.locator('#menu-version')).to_contain_text('avaldatud 6')
