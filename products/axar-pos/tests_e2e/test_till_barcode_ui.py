@@ -177,6 +177,16 @@ def test_a_variant_code_adds_the_variant_and_the_base_code_asks(till, coded):
     expect(till.locator(".variant-option")).to_have_count(1)
 
 
+def test_a_short_code_of_our_own_works_in_the_search_field_too(till, coded):
+    give(coded, "Päevasupp", SOUP, "471")
+    reprice(coded, "Päevasupp", 700)
+    expect(tile(till, "Päevasupp")).to_contain_text("7,00 €")
+    till.locator("#product-search").focus()
+    scan(till, "471")
+    expect(till.locator("#basket-count")).to_have_text("1")
+    assert basket(till) == {"Päevasupp": 1}
+
+
 def test_a_code_moved_in_the_office_reaches_the_open_till(till, coded):
     give(coded, "Kohv")
     give(coded, "Päevasupp", SOUP, COFFEE)
