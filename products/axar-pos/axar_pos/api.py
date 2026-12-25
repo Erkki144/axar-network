@@ -609,7 +609,7 @@ class EnrollCodeIn(Strict):
 
 
 class ItemIn(Strict):
-    sku: Annotated[str, Field(min_length=1, max_length=64)]
+    sku: Annotated[str | None, Field(min_length=1, max_length=64)] = None      # none: the next free number
     name: Annotated[str, Field(min_length=1, max_length=200)]
     kind: Literal["ingredient", "finished", "resale", "packaging"]
     uom: Literal["kg", "l", "pcs"]
@@ -3137,7 +3137,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom, "group_id": it.group_id}
 
-    # G1: the stock classification tree. Master data only: no stock movement, audited (was/now).
     # Goods, stock groups and recipes from a file (owner 25.12). A file reaches every outlet: tenant-wide only.
     @app.get("/api/v1/inventory/items/export")
     def inv_items_export(who: Stockkeeper, s: Db):
@@ -3184,6 +3183,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return done
 
+    # G1: the stock classification tree. Master data only: no stock movement, audited (was/now).
     @app.get("/api/v1/inventory/item-groups")
     def inv_item_groups(who: Stockkeeper, s: Db):
         return item_groups.list_groups(s, who.tenant_id)

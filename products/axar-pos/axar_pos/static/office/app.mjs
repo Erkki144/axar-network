@@ -91,6 +91,10 @@ async function signedIn() {
   const { data } = await api('/api/v1/auth/me');
   if (S.mode === 'server' && data.kind !== 'admin') { await logout('See ei ole kontori sessioon.'); return; }
   S.me = data;
+  // Signed out by time: the same person finds the unsaved work again. Anybody else finds nothing of it.
+  const person = `${data.tenant_id}/${data.staff_id}`;
+  if (S.person !== person) inventoryUi.forget();
+  S.person = person;
   $('office-nav').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
   announce('Kontori sisselogimine õnnestus');
@@ -113,6 +117,7 @@ function signedOut(message) {
 async function logout(message) {
   const token = S.token;
   if (token) await api('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
+  S.person = null; inventoryUi.forget();
   signedOut(message || 'Oled välja logitud.');
 }
 
