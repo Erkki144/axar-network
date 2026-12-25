@@ -406,7 +406,11 @@ def test_snapshots_are_tenant_isolated_append_only_and_the_migration_goes_both_w
     url = database_urls[1]
     version, tables = _migrate(url, "head")
     old, before = _migrate(url, "0046", down=True)
-    assert (old, tables - before, before - tables) == ("0046", {"permission_snapshots", "kitchen_line_moves", "kitchen_line_deliveries"}, set())
+    # The complete head-to-0046 downgrade must remove exactly the new tables,
+    # including the independent 0056 menu configuration, never a historic ledger.
+    assert (old, tables - before, before - tables) == (
+        "0046", {"permission_snapshots", "kitchen_line_moves", "kitchen_line_deliveries",
+                 "menu_drafts", "menu_publications"}, set())
     assert _migrate(url, "head") == (version, tables)
     [row] = inbox(shop)
     assert row.status == "accepted" and row.entry_at is None    # the entry survives; only the new column was reset

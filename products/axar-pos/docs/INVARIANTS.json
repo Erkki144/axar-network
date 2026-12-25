@@ -186,7 +186,8 @@
         "F32",
         "F33",
         "F34",
-        "F51"
+        "F51",
+        "F99"
       ],
       "backend": [
         {
@@ -267,6 +268,10 @@
         },
         {
           "node": "tests/test_pin_identity.py::test_server_generated_pin_is_unique_and_shown_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio_auth.py::test_menu_realm_and_location_boundaries",
           "minimum_cases": 1
         }
       ],
@@ -364,7 +369,8 @@
         "F29",
         "F30",
         "F52",
-        "F93"
+        "F93",
+        "F99"
       ],
       "backend": [
         {
@@ -394,6 +400,18 @@
         {
           "node": "tests/test_stock_import.py::test_a_product_number_and_name_that_disagree_are_refused",
           "minimum_cases": 3
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_configuration_is_not_a_sales_group_or_money_record",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_live_product_status_is_not_frozen_as_a_price",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_publication_and_group_archive_do_not_touch_real_sale_cost",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -541,7 +559,8 @@
         "F26",
         "F27",
         "F29",
-        "F95"
+        "F95",
+        "F99"
       ],
       "backend": [
         {
@@ -567,6 +586,38 @@
         {
           "node": "tests/test_product_group_lifecycle.py::test_parallel_group_archive_and_product_creation_cannot_both_succeed",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_rejects_bad_tree_wrong_tenant_and_stale_changes",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_parallel_publication_is_one_revision",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_concurrent_edits_fail_closed",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_rollback_is_a_new_revision_and_never_rewrites_history",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_schema_rejects_price_injection_and_overdeep_tree",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_publication_orm_is_append_only",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_draft_can_prepare_product_without_price_but_cannot_publish",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_empty_draft_cannot_accidentally_replace_working_publication",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -576,6 +627,10 @@
         },
         {
           "node": "tests_e2e/test_fill_product_ui.py::test_product_group_archive_keeps_active_children_visible",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_menu_studio_one_product_many_groups_and_rollback",
           "minimum_cases": 1
         }
       ]

@@ -1,0 +1,102 @@
+// G2 #40 first slice. Layout only: prices, stock and product identity remain authoritative in the catalog.
+export function createMenuStudio({ call, el, stateBox, button, field, errText }) {
+  const box = el('section', 'cat-box'); box.id = 'menu-studio';
+  const header = el('div', 'section-label', 'Kassamenüü eraldi kuvamisrühmad');
+  const note = el('p', 'muted', 'Siin saad ühe toote panna eri menüürühmadesse. Hind, ladu ja müügirühm ei muutu. Esimene versioon avaldab menüü konfiguratsiooni; kassavaate ja võrguühenduseta kasutamine lisanduvad järgmises etapis.');
+  const screen = el('div'); const message = el('div'); message.setAttribute('role', 'status');
+  const outlet = el('select'); outlet.id = 'menu-outlet';
+  const choice = (select, items, selected) => {
+    select.replaceChildren(...items.map(([v, name]) => { const o=el('option',null,name); o.value=String(v); return o; }));
+    if (selected !== undefined) select.value=String(selected);
+  };
+  let model = null, loc = null, busy = false, epoch = 0;
+  function path() { return `/api/v1/catalog/menu/${loc}`; }
+  function report(kind, text) { message.replaceChildren(stateBox(kind,text)); }
+  async function load() {
+    const turn=++epoch; busy=true; model=null; screen.replaceChildren(el('p','muted','Laadin…'));
+    try { const r=await call(path()); if(turn!==epoch) return; model=r.data; draw(); }
+    catch(e) { if(turn===epoch) report('error',errText(e)); }
+    finally { if(turn===epoch) busy=false; }
+  }
+  // Each edit is a persisted draft, not a local-only form. An exact retry is safe.
+  async function edit(layout, expected=model?.draft.version) {
+    if (busy || !model) return; busy=true; const turn=epoch;
+    try {
+      const r=await call(path(),{method:'PUT',body:{expected_version:expected,layout}});
+      if(turn!==epoch) return; model.draft=r.data; draw(); report('ok','Mustand salvestatud. Avaldatud menüü ei muutunud.');
+    } catch(e) { if(turn===epoch) report('error',errText(e)); }
+    finally { if(turn===epoch) busy=false; }
+  }
+  function draw() {
+    const d=model.draft, layout=d.layout;
+    const status=el('p',null,`Mustand ${d.version} · ${model.published ? `avaldatud ${model.published.revision}` : 'veel avaldamata'}`); status.id='menu-version';
+    const tree=el('ul','group-list'); tree.id='menu-tree';
+    function branch(parent, host) {
+      for(const g of layout.groups.filter(x=>(x.parent_key??null)===parent)) {
+        const li=el('li'); li.dataset.menuGroup=g.key;
+        li.append(el('strong',null,g.label),button('Muuda rühma','secondary-btn',null,()=>{
+          const rename=el('input'); rename.value=g.label; rename.maxLength=100;
+          const move=el('select'); choice(move,[['','— juurrühm —'],...layout.groups.filter(x=>x.key!==g.key).map(x=>[x.key,x.label])],g.parent_key||'');
+          li.append(field('Rühma nimi',rename),field('Ülemrühm',move),button('Salvesta rühm','secondary-btn',null,()=>edit({...layout,groups:layout.groups.map(x=>x.key===g.key?{...x,label:rename.value,parent_key:move.value||null}:x)})));
+          rename.focus();
+        }));
+        const placements=el('ul');
+        for(const p of layout.placements.filter(x=>x.group_key===g.key)) {
+          const row=el('li'); row.append(el('span',null,p.label));
+          const product=model.products.find(x=>x.id===p.product_id);
+          row.append(el('span','muted',product ? ` · ${product.name} (${product.sku})` : ' · pole praegu müüdav'));
+          row.append(button('Muuda nimetust','secondary-btn',null,()=>{
+            const change=el('input'); change.value=p.label; change.maxLength=100;
+            const send=button('Salvesta','secondary-btn',null,()=>edit({...layout,placements:layout.placements.map(x=>x.key===p.key?{...x,label:change.value}:x)}));
+            row.append(field('Nupu tekst',change),send); change.focus();
+          }),button('Eemalda nupp','secondary-btn',null,()=>edit({...layout,placements:layout.placements.filter(x=>x.key!==p.key)})));
+          placements.append(row);
+        }
+        li.append(placements);
+        const children=el('ul'); branch(g.key,children); li.append(children);
+        if(!layout.placements.some(x=>x.group_key===g.key) && !layout.groups.some(x=>x.parent_key===g.key))
+          li.append(button('Eemalda tühi rühm','secondary-btn',null,()=>edit({...layout,groups:layout.groups.filter(x=>x.key!==g.key)})));
+        host.append(li);
+      }
+    }
+    branch(null,tree);
+    const name=el('input'); name.id='menu-group-label'; name.maxLength=100;
+    const parent=el('select'); parent.id='menu-parent'; choice(parent,[['','— juurrühm —'],...layout.groups.map(x=>[x.key,x.label])]);
+    const group=el('select'); group.id='menu-placement-group'; choice(group,layout.groups.map(x=>[x.key,x.label]));
+    const product=el('select'); product.id='menu-product'; choice(product,model.products.map(x=>[x.id,`${x.name} (${x.sku})`]));
+    const label=el('input'); label.id='menu-label'; label.maxLength=100;
+    function defaultLabel() { label.value=model.products.find(x=>x.id===Number(product.value))?.short_name || model.products.find(x=>x.id===Number(product.value))?.name || ''; }
+    defaultLabel(); product.addEventListener('change',defaultLabel);
+    const addGroup=button('Lisa menüürühm','secondary-btn','menu-add-group',()=>edit({...layout,groups:[...layout.groups,{key:crypto.randomUUID(),parent_key:parent.value||null,label:name.value}]}));
+    const addProduct=button('Lisa toode rühma','secondary-btn','menu-add-product',()=>edit({...layout,placements:[...layout.placements,{key:crypto.randomUUID(),group_key:group.value,product_id:Number(product.value),label:label.value}]}));
+    addProduct.disabled=!layout.groups.length||!model.products.length;
+    const publish=button('Avalda see menüüversioon','primary-btn','menu-publish',async()=>{
+      if(busy) return; busy=true; const turn=epoch;
+      try {const r=await call(path()+'/publish',{method:'POST',body:{version:d.version}}); if(turn!==epoch)return;
+        model.published=r.data; model.history=[{revision:r.data.revision,published_at:r.data.published_at},...model.history.filter(x=>x.revision!==r.data.revision)].slice(0,30); draw(); report('ok',`Menüü konfiguratsioon ${r.data.revision} avaldatud.`);
+      } catch(e) { if(turn===epoch)report('error',errText(e)); } finally { if(turn===epoch)busy=false; }
+    });
+    publish.disabled=!d.version||!layout.placements.length||model.published?.revision===d.version;
+    const preview=el('ul'); preview.id='menu-published';
+    for(const g of model.published?.layout.groups||[]) {
+      const row=el('li',null,g.label); for(const p of model.published.layout.placements.filter(x=>x.group_key===g.key)) row.append(el('span',null,` · ${p.label}`)); preview.append(row);
+    }
+    const older=el('select'); older.id='menu-history'; choice(older,(model.history||[]).map(x=>[x.revision,`Versioon ${x.revision}`]));
+    const restore=button('Taasta valitud versioon mustandiks','secondary-btn','menu-restore',async()=>{
+      if(busy||!older.value)return; const turn=epoch, expected=model.draft.version; busy=true;
+      try {const r=await call(path()+`/versions/${older.value}`); if(turn===epoch) {busy=false; await edit(r.data.layout,expected);}}
+      catch(e) {if(turn===epoch)report('error',errText(e));} finally {if(turn===epoch)busy=false;}
+    }); restore.disabled=!(model.history||[]).length;
+    screen.replaceChildren(status,tree,field('Menüürühma nimi',name),field('Ülemrühm',parent),addGroup,
+      field('Kuvamisrühm',group),field('Toode',product),field('Nupu tekst',label),addProduct,publish,el('h3',null,'Avaldatud konfiguratsioon'),preview,field('Varasem versioon',older),restore);
+  }
+  outlet.addEventListener('change',()=>{loc=Number(outlet.value); load();});
+  async function render(body) {
+    const turn=++epoch; model=null; busy=true; screen.replaceChildren(el('p','muted','Laadin…')); message.replaceChildren(); outlet.replaceChildren();
+    body.replaceChildren(box); box.replaceChildren(header,note,field('Müügikoht',outlet),message,screen);
+    try { const r=await call('/api/v1/admin/locations'); if(turn!==epoch)return; const rows=r.data.locations; choice(outlet,rows.map(x=>[x.id,x.name]),loc);
+      if(!outlet.value && rows.length)outlet.value=String(rows[0].id); loc=Number(outlet.value); if(loc) await load(); else report('error','Müügikohta ei ole.'); }
+    catch(e) {if(turn===epoch)report('error',errText(e));}
+  }
+  return {render};
+}

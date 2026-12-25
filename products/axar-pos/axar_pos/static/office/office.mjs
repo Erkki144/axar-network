@@ -9,6 +9,7 @@
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 import { previewMeta, printReport, reportView, zMeta } from '../one/closing-report.mjs';
 import { createCatalogOffice } from './office-catalog.mjs';
+import { createMenuStudio } from './menu-studio.mjs';
 import { createStaffOffice } from './office-staff.mjs';
 import { createDevicesOffice } from './office-devices.mjs';
 import { createKitchensOffice } from './office-kitchens.mjs';
@@ -21,7 +22,7 @@ import { createInvoicesOffice } from './office-invoices.mjs';
 import { press } from './once.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
-const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['losses', 'Kaod'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
+const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['losses', 'Kaod'], ['catalog', 'Tooted ja hinnad'], ['menu', 'Kassamenüü'], ['staff', 'Töötajad'],
   ['places', 'Kohad ja kassad'], ['devices', 'Seadmed'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['settings', 'Kassa seaded'], ['log', 'Tegevuste logi'], ['quarantine', 'Võrguühenduseta kirjed']];
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
 const TAB_KEY = 'axar.office.tab';
@@ -53,6 +54,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   function field(label, input) { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; }
   const catalogUi = createCatalogOffice({ call: (...a) => call(...a), stockPanel, el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
+  const menuUi = createMenuStudio({ call: (...a) => call(...a), el, stateBox, button, field, errText });
   const staffUi = createStaffOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const devicesUi = createDevicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
@@ -93,6 +95,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     if (needsLogin()) { renderLogin(body); return; }
     if (st.tab === 'recon') renderRecon(body);
     else if (st.tab === 'catalog') await catalogUi.render(body);
+    else if (st.tab === 'menu') await menuUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
     else if (st.tab === 'places') await placesUi.render(body);
     else if (st.tab === 'devices') await devicesUi.render(body);

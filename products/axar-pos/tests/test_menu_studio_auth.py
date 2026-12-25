@@ -1,0 +1,29 @@
+"""Published menu and Office draft are different realms and location scopes."""
+from sqlalchemy import select
+from test_auth import settings, world, shop, MGR_PW  # noqa: F401
+from test_menu_studio import layout
+from axar_pos.models import Product
+
+
+def test_menu_realm_and_location_boundaries(shop,world):
+    office=shop['adm']; till=shop['till']; loc=shop['loc']; loc2=world.ids[('t-a','L2')]; other=world.ids[('t-b','L1')]
+    path=f'/api/v1/catalog/menu/{loc}'
+    with world.app.state.session_factory() as s:
+        pid=s.scalar(select(Product.id).where(Product.tenant_id=='t-a'))
+    body={'expected_version':0,'layout':layout(pid)}
+    assert till.put(path,body).status_code==403
+    assert till.get(path).status_code==403
+    assert office.get('/api/v1/menu').status_code==403
+    assert office.get(f'/api/v1/catalog/menu/{other}').status_code==404
+    secret=office.put(f"/api/v1/admin/staff/{shop['manager']}/credentials",{'login':'mart','password':MGR_PW}).json()['totp_secret']
+    scoped=world.admin(login='mart',password=MGR_PW,secret=secret)
+    assert scoped.get(f'/api/v1/catalog/menu/{loc2}').status_code==403
+    assert scoped.put(f'/api/v1/catalog/menu/{loc2}',body).status_code==403
+    assert scoped.put(path,body).status_code==200
+    assert scoped.post(path+'/publish',{'version':1}).status_code==200
+    assert office.put(f'/api/v1/catalog/menu/{loc2}',{'expected_version':0,'layout':layout(pid,label='Teine koht')}).status_code==200
+    assert office.post(f'/api/v1/catalog/menu/{loc2}/publish',{'version':1}).status_code==200
+    # Supplying another register cannot change this device's outlet.
+    reg2=world.ids[('t-a','L2','R1')]
+    actual=till.get(f'/api/v1/menu?register_id={reg2}').json()['published']
+    assert actual['layout']['placements'][0]['label']=='Kohv'
