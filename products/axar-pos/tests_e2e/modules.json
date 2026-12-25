@@ -166,6 +166,12 @@
    "kontor",
    "finantsid"
   ],
+  "test_product_card_stock_ui.py": [
+   "kontor",
+   "ladu",
+   "retseptuur",
+   "kassa"
+  ],
   "test_office_catalog_file_ui.py": [
    "kontor"
   ],

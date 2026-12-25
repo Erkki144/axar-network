@@ -1578,6 +1578,17 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
     return r
 
 
+def new_sold_item(s: Session, tenant_id: str, *, product_id: int, name: str, group_id: int | None) -> Item:
+    """The stock item of an offer sold as it is bought (a bottle): counted in pieces, under the offer's own
+    number. So the same request sent twice, or two people at once, make one item: the second gets a 409."""
+    sku = s.scalar(select(Product.sku).where(Product.id == product_id, Product.tenant_id == tenant_id).with_for_update())
+    if sku is None:
+        raise NotFound("product not found")
+    if not name.strip():
+        raise InvalidInventory("the item needs a name")
+    return create_item(s, tenant_id, sku=sku, name=name.strip(), kind="resale", uom="pcs", group_id=group_id)
+
+
 def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | None, now: datetime,
               as_resale: bool = False) -> tuple[Product, dict | None]:
     """The offer consumes ONE piece of a finished/resale item per sale unit.

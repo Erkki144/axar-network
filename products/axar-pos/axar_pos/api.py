@@ -46,7 +46,7 @@ from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
-from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Refund, Register,
+from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Product, Refund, Register,
                      Sale, StockCount, Tenant)
 
 STATIC = Path(__file__).parent / "static"
@@ -768,10 +768,22 @@ class RecipeIn(Strict):
     valid_from: date
 
 
+class NewSoldItemIn(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    group_id: Id | None = None
+
+
 class SellItemIn(Strict):
     product_id: Id
     item_id: Id | None            # None removes the link
     as_resale: bool = False       # the item was entered as an ingredient: make it resale goods
+    new_item: NewSoldItemIn | None = None      # make the stock item too (pieces, resale), in the same step
+
+    @model_validator(mode="after")
+    def _one_item(self):
+        if self.new_item is not None and self.item_id is not None:
+            raise ValueError("either an existing item or a new one")
+        return self
 
 
 class ProduceIn(Strict):
@@ -3317,13 +3329,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inv_sell_item(body: SellItemIn, who: Stockkeeper, s: Db):
         tenant_wide(who)              # like the product card: the link affects every outlet
         now = settings.clock()
-        p, change = inventory.sell_item(s, who.tenant_id, product_id=body.product_id, item_id=body.item_id, now=now,
+        item_id = body.item_id
+        if body.new_item is not None:
+            it = inventory.new_sold_item(s, who.tenant_id, product_id=body.product_id, name=body.new_item.name,
+                                         group_id=body.new_item.group_id)
+            changed_by(s, who, "stock.item_created", {"item": it.id, "sku": it.sku, "kind": it.kind, "uom": it.uom,
+                                                      "group": it.group_id}, now)
+            item_id = it.id
+        p, change = inventory.sell_item(s, who.tenant_id, product_id=body.product_id, item_id=item_id, now=now,
                                         as_resale=body.as_resale)
         if change:
             auth.audit(s, now, "stock.offer_linked", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
                        device_id=who.device_id, session_id=who.session_id, detail=json.dumps(change))
         s.commit()
-        return {"product_id": p.id, "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id}
+        return {"product_id": p.id, "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id, "version": p.version}
 
     @app.post("/api/v1/inventory/transfers", status_code=201)
     def inv_transfer(body: TransferIn, who: Stockkeeper, s: Db, response: Response,
@@ -3678,8 +3697,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version = data.pop("version")
         barcodes = data.pop("barcodes", None)
         now = settings.clock()
-        catalog.update_product(s, who.tenant_id, product_id, now=now, expected_version=version, fields=data,
-                               barcodes=barcodes)
+        mode = s.scalar(select(Product.stock_mode).where(Product.tenant_id == who.tenant_id, Product.id == product_id))
+        p = catalog.update_product(s, who.tenant_id, product_id, now=now, expected_version=version, fields=data,
+                                   barcodes=barcodes)
+        if p.stock_mode != mode:         # what a sale takes from stock: always known who changed it
+            changed_by(s, who, "stock.offer_linked", {"product_id": p.id, "before": {"mode": mode},
+                                                      "after": {"mode": p.stock_mode}}, now)
         s.commit()
         return catalog.product_card(s, who.tenant_id, product_id, now)
 
