@@ -52,10 +52,10 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
 
 // --------------------------------------------------------------- screens
 
-const officeUi = createOffice({ api, el, stateBox, announce, ApiError,
+const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError });
+const officeUi = createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
-const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError });
 
 function renderLogin(message) {
   $('office-nav').hidden = true; $('office-logout').hidden = true; $('office-who').hidden = true;
@@ -143,7 +143,9 @@ async function startLive() {
           else if (type === 'hello' && line.startsWith('data:')) { try { S.cursor ??= JSON.parse(line.slice(5)).seq; } catch { /* ignore */ } }
         }
         if (id) S.cursor = Number(id);
-        if (type.startsWith('stock.') && S.area === 'inventory') inventoryUi.refresh();
+        // hello = the channel is open now: re-read what is on screen, as the till does. What was booked after
+        // the screen was read but before this came to neither of them (F91).
+        if ((type === 'hello' || type.startsWith('stock.')) && S.area === 'inventory') inventoryUi.refresh();
       }
     }
   } catch { if (ctl.signal.aborted) return; }

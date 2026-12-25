@@ -117,6 +117,9 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/inventory/warehouses'", "`/api/v1/inventory/warehouses/${w.id}`",
         "'/api/v1/inventory/recipes'",
         "'/api/v1/inventory/sell-item'",  # G8: which stock item an offer takes (no money moves)
+        # the product card's stock part: a new ingredient or a ready item, its group, "takes nothing from stock"
+        "'/api/v1/inventory/items'", "'/api/v1/inventory/item-groups'", "'/api/v1/inventory/sell-item'",
+        "`/api/v1/catalog/products/${product.id}`",
         "'/api/v1/inventory/transfers'",  # #14 goods between warehouses (keyed, no money moves)
         # #60 S1: write-off (keyed; own place's warehouse; audited) and stocktake draft/lines/post/cancel
         "'/api/v1/inventory/write-offs'", "'/api/v1/inventory/counts'", "`/api/v1/inventory/counts/${c.id}/lines`",
@@ -140,9 +143,12 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/sync/quarantine/${r.id}/accept-older-price`",      # the server proves the amount; only the change is named
         "`/api/v1/sync/quarantine/${r.id}/accept-money-only`",       # the till's own amount; only what cannot move is left out
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
-        "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`", "'/api/v1/catalog/groups'",
+        "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`",
+        "'/api/v1/catalog/groups'", "'/api/v1/catalog/groups'", "`/api/v1/catalog/groups/${g.id}`",   # its own form, and beside a new product
         # products from a file: a look (writes nothing), then exactly what was seen; prices stay proposals
         "'/api/v1/catalog/import/preview'", "'/api/v1/catalog/import'",
+        "'/api/v1/inventory/items/import/preview'", "'/api/v1/inventory/items/import'",
+        "'/api/v1/inventory/recipes/import/preview'", "'/api/v1/inventory/recipes/import'",
         "'/api/v1/pricing/prices/approve'",  # several proposals of somebody else at once (four eyes)
         "'/api/v1/pricing/prices'", "`/api/v1/pricing/prices/${v.id}/approve`",
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",

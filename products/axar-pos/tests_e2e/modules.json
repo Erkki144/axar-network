@@ -136,6 +136,10 @@
    "retseptuur",
    "finantsid"
   ],
+  "test_stock_file_ui.py": [
+   "ladu",
+   "retseptuur"
+  ],
   "test_inventory_ui.py": [
    "ladu",
    "retseptuur",
@@ -165,6 +169,19 @@
   "test_office_invoices_ui.py": [
    "kontor",
    "finantsid"
+  ],
+  "test_product_card_stock_ui.py": [
+   "kontor",
+   "ladu",
+   "retseptuur",
+   "kassa"
+  ],
+  "test_fill_product_ui.py": [
+   "kontor"
+  ],
+  "test_office_live_stock_ui.py": [
+   "kontor",
+   "ladu"
   ],
   "test_office_catalog_file_ui.py": [
    "kontor"
@@ -214,6 +231,11 @@
    "kook"
   ],
   "test_void_ui.py": [
+   "kassa",
+   "kook",
+   "oigused"
+  ],
+  "test_same_item_two_lines_ui.py": [
    "kassa",
    "kook",
    "oigused"

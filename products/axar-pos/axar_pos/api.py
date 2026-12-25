@@ -41,12 +41,12 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, stock_import, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
-from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Refund, Register,
+from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Product, Refund, Register,
                      Sale, StockCount, Tenant)
 
 STATIC = Path(__file__).parent / "static"
@@ -159,6 +159,12 @@ class GroupIn(Strict):
     parent_id: int | None = None
     sort: int = 0
     active: bool = True
+    # what a new product of the group starts with; null = as the group above, left out = as it was
+    default_tax: Literal["standard", "reduced", "zero"] | None = None
+    default_station: Literal["kitchen", "bar", "none"] | None = None
+
+    def fields(self) -> dict:
+        return {k: v for k, v in self.model_dump().items() if not k.startswith("default_") or k in self.model_fields_set}
 
 
 class VariantCreateIn(Strict):
@@ -169,11 +175,11 @@ class VariantCreateIn(Strict):
 
 
 class ProductCreateIn(Strict):
-    sku: Annotated[str, Field(min_length=1, max_length=64)]
+    sku: Annotated[str | None, Field(min_length=1, max_length=64)] = None       # none = the next free number
     name: Annotated[str, Field(min_length=1, max_length=200)]
     base_price_cents: PriceCents
     group_id: int | None = None
-    tax_category: Literal["standard", "reduced", "zero"] = "standard"
+    tax_category: Literal["standard", "reduced", "zero"] | None = None          # none = the group's
     kind: Literal["standard", "system", "gift_card", "open_price"] = "standard"
     short_name: Annotated[str | None, Field(max_length=40)] = None
     description: Annotated[str | None, Field(max_length=500)] = None
@@ -181,7 +187,7 @@ class ProductCreateIn(Strict):
     stock_mode: Literal["none", "item", "recipe"] = "none"
     barcodes: Annotated[list[str], Field(max_length=20)] = []
     reason: Annotated[str | None, Field(max_length=200)] = None
-    prep_station: Literal["kitchen", "bar", "none"] = "kitchen"
+    prep_station: Literal["kitchen", "bar", "none"] | None = None               # none = the group's
 
 
 class ProductUpdateIn(Strict):
@@ -774,10 +780,22 @@ class RecipeIn(Strict):
     valid_from: date
 
 
+class NewSoldItemIn(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    group_id: Id | None = None
+
+
 class SellItemIn(Strict):
     product_id: Id
     item_id: Id | None            # None removes the link
     as_resale: bool = False       # the item was entered as an ingredient: make it resale goods
+    new_item: NewSoldItemIn | None = None      # make the stock item too (pieces, resale), in the same step
+
+    @model_validator(mode="after")
+    def _one_item(self):
+        if self.new_item is not None and self.item_id is not None:
+            raise ValueError("either an existing item or a new one")
+        return self
 
 
 class ProduceIn(Strict):
@@ -3126,6 +3144,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom, "group_id": it.group_id}
 
     # G1: the stock classification tree. Master data only: no stock movement, audited (was/now).
+    # Goods, stock groups and recipes from a file (owner 25.12). A file reaches every outlet: tenant-wide only.
+    @app.get("/api/v1/inventory/items/export")
+    def inv_items_export(who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        return Response(content=stock_import.export_goods(s, who.tenant_id), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="laokaubad.csv"'})
+
+    @app.post("/api/v1/inventory/items/import/preview")
+    def inv_items_import_preview(body: CatalogFileIn, who: Stockkeeper, s: Db):
+        """What the file would change. Writes nothing."""
+        tenant_wide(who)
+        return stock_import.plan_goods(s, who.tenant_id, body.text)
+
+    @app.post("/api/v1/inventory/items/import")
+    def inv_items_import(body: CatalogFileApplyIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        done = stock_import.apply_goods(s, who.tenant_id, body.text, seen_hash=body.hash, actor=who.staff_id, now=settings.clock())
+        changed_by(s, who, "stock.items_imported", {**done["counts"], "new_groups": len(done["new_groups"])})
+        for r in done.pop("renamed"):              # one row each: an audit row holds 300 characters
+            changed_by(s, who, "stock.item_renamed", {"item": r["item"], "was": r["was"][:100], "now": r["now"][:100]})
+        s.commit()
+        return done
+
+    @app.get("/api/v1/inventory/recipes/export")
+    def inv_recipes_export(who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        text = stock_import.export_recipes(s, who.tenant_id, today=services.business_date_for(settings.clock(), settings))
+        return Response(content=text, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="retseptid.csv"'})
+
+    @app.post("/api/v1/inventory/recipes/import/preview")
+    def inv_recipes_import_preview(body: CatalogFileIn, who: Stockkeeper, s: Db):
+        """What the file would change. Writes nothing."""
+        tenant_wide(who)
+        return stock_import.plan_recipes(s, who.tenant_id, body.text, today=services.business_date_for(settings.clock(), settings))
+
+    @app.post("/api/v1/inventory/recipes/import")
+    def inv_recipes_import(body: CatalogFileApplyIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        now = settings.clock()
+        done = stock_import.apply_recipes(s, who.tenant_id, body.text, seen_hash=body.hash, now=now,
+                                          today=services.business_date_for(now, settings))
+        changed_by(s, who, "stock.recipes_imported", done["counts"], now)
+        s.commit()
+        return done
+
     @app.get("/api/v1/inventory/item-groups")
     def inv_item_groups(who: Stockkeeper, s: Db):
         return item_groups.list_groups(s, who.tenant_id)
@@ -3323,13 +3387,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inv_sell_item(body: SellItemIn, who: Stockkeeper, s: Db):
         tenant_wide(who)              # like the product card: the link affects every outlet
         now = settings.clock()
-        p, change = inventory.sell_item(s, who.tenant_id, product_id=body.product_id, item_id=body.item_id, now=now,
+        item_id = body.item_id
+        if body.new_item is not None:
+            it = inventory.new_sold_item(s, who.tenant_id, product_id=body.product_id, name=body.new_item.name,
+                                         group_id=body.new_item.group_id)
+            changed_by(s, who, "stock.item_created", {"item": it.id, "sku": it.sku, "kind": it.kind, "uom": it.uom,
+                                                      "group": it.group_id}, now)
+            item_id = it.id
+        p, change = inventory.sell_item(s, who.tenant_id, product_id=body.product_id, item_id=item_id, now=now,
                                         as_resale=body.as_resale)
         if change:
             auth.audit(s, now, "stock.offer_linked", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
                        device_id=who.device_id, session_id=who.session_id, detail=json.dumps(change))
         s.commit()
-        return {"product_id": p.id, "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id}
+        return {"product_id": p.id, "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id, "version": p.version}
 
     @app.post("/api/v1/inventory/transfers", status_code=201)
     def inv_transfer(body: TransferIn, who: Stockkeeper, s: Db, response: Response,
@@ -3602,26 +3673,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if who.visible_locations() is not None:
             raise services.Forbidden("catalog and prices are managed tenant-wide (owner or tenant-wide manager)")
 
-    def group_out(g) -> dict:
-        return {"id": g.id, "name": g.name, "parent_id": g.parent_id, "sort": g.sort, "active": g.active}
-
     @app.get("/api/v1/catalog/groups")
     def cat_groups(who: Catalog, s: Db):
         return catalog.list_groups(s, who.tenant_id)
 
+    @app.get("/api/v1/catalog/tax-rates")
+    def cat_tax_rates(who: Catalog, s: Db):
+        """Today's rate of each VAT class, in basis points: the forms name the class with its rate."""
+        today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
+        return {k: services.tax_rate_for(s, k, today) for k in catalog.TAX_CATEGORIES}
+
     @app.post("/api/v1/catalog/groups", status_code=201)
     def cat_group_new(body: GroupIn, who: CatalogWriter, s: Db):
         tenant_wide(who)
-        g = catalog.save_group(s, who.tenant_id, now=settings.clock(), **body.model_dump())
+        g = catalog.save_group(s, who.tenant_id, now=settings.clock(), **body.fields())
+        changed_by(s, who, "catalog.group_saved", {"group": g.id, "was": None, "now": catalog.group_out(g)})
         s.commit()
-        return group_out(g)
+        return catalog.group_out(g)
 
     @app.put("/api/v1/catalog/groups/{group_id}")
     def cat_group_save(group_id: int, body: GroupIn, who: CatalogWriter, s: Db):
         tenant_wide(who)
-        g = catalog.save_group(s, who.tenant_id, now=settings.clock(), group_id=group_id, **body.model_dump())
+        old = catalog.groups_by_id(s, who.tenant_id).get(group_id)
+        was = catalog.group_out(old) if old else None
+        g = catalog.save_group(s, who.tenant_id, now=settings.clock(), group_id=group_id, **body.fields())
+        changed_by(s, who, "catalog.group_saved", {"group": g.id, "was": was, "now": catalog.group_out(g)})
         s.commit()
-        return group_out(g)
+        return catalog.group_out(g)
 
     @app.get("/api/v1/catalog/products")
     def cat_products(who: CatalogWriter, s: Db, group_id: Annotated[int | None, Query()] = None,
@@ -3684,8 +3762,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version = data.pop("version")
         barcodes = data.pop("barcodes", None)
         now = settings.clock()
-        catalog.update_product(s, who.tenant_id, product_id, now=now, expected_version=version, fields=data,
-                               barcodes=barcodes)
+        mode = s.scalar(select(Product.stock_mode).where(Product.tenant_id == who.tenant_id, Product.id == product_id))
+        p = catalog.update_product(s, who.tenant_id, product_id, now=now, expected_version=version, fields=data,
+                                   barcodes=barcodes)
+        if p.stock_mode != mode:         # what a sale takes from stock: always known who changed it
+            changed_by(s, who, "stock.offer_linked", {"product_id": p.id, "before": {"mode": mode},
+                                                      "after": {"mode": p.stock_mode}}, now)
         s.commit()
         return catalog.product_card(s, who.tenant_id, product_id, now)
 

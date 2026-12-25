@@ -20,6 +20,16 @@ bill, and a bill was lost if the device was replaced. Now the server owns them.
 | `kitchen_tickets` | one "send to kitchen" | unique `(tenant, idempotency_key)`, `(tenant, ticket_no)` |
 | `kitchen_ticket_lines` | what was sent | append-only (ORM guard) |
 
+## Sama toode mitmel real (kassa)
+
+* **Puudutus menüüs või skaneering** lisab tavalise toote. Märkusega rida kasvab ainult oma „+“ nupust.
+* **Märkus:** kui real on mitu tükki, saab valida „Märkus kõigile“ või „Ainult ühele (1 tk)“; üks tükk läheb siis
+  oma reale. Tükid, mis on juba köögis, jäävad nii ja märkus läheb ainult lisatud tükkidele.
+* **Täpselt samasugused read** (märkus, käik, summa) lähevad ise kokku üheks.
+* **Soodustusega rida** ei jagata ega liideta, sest see muudaks summat. Eemalda enne soodustus.
+* Käik, soodustus, tühistus ja teise lauda tõstmine käivad selle rea kohta, mida vajutati.
+* **Veel ei saa:** ühendada või jagada lauda, kus sama toode on teise märkusega.
+
 ## API
 
 | Call | Behaviour |

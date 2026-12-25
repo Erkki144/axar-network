@@ -19,7 +19,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | 1 | Päris kaardimakse; terminal on simuleeritud. Eraldi seisva pangaterminali makset ei saa ausalt kirja panna | agendi leid | eraldi makseviis „kaart, eraldi terminal“ (väike töö); siis päris liides | omanik: terminali leping |
 | 2 | Tšeki ja köögipileti trükk puudub | agendi leid | trükijärjekord ja printeri sild | omanik: printeri mudel |
 | 3 | Tšekil on „SIMULEERITUD / DEMO“, puuduvad registrikood, KMKR ja aadress | koodist | ettevõtte andmed ja päris tšeki vorm | raamatupidaja: sisu |
-| 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | koodist | eraldi read oma märkuse, käigu ja soodustusega. **Osa 1 (server) mustandis `claude/nice-cray-wdobe1`**; osa 2 on kassa ekraan, kuni selleni kassas midagi ei muutu | – |
+| 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | koodist | eraldi read oma märkuse, käigu ja soodustusega. **Mustandis harul `claude/nice-cray-8d92vd`** (server #315 ja kassa ekraan koos). Lahti: ühendamine ja jagamine lauda, kus sama toode on teise märkusega | – |
 | 5 | Hinnaga lisandid ja kohustuslikud valikud puuduvad | agendi leid | lisandite rühmad hinna ja laomõjuga (vajab rida 4) | omanik: reeglid |
 | 6 | Paigaldus ja uuendamine puuduvad; varundus katkes, kui andmebaas samal ajal muutus (F87) | varundus korratud ja parandatud, ühendatud #310 | vaata mustandit #203, seejärel uuendus ja tagasipööramine | omanik: kus server asub |
 | 7 | Üksi töötav omanik ei saa hinda kinnitada ega kaardimüüki tagastada, sest vaja on teist inimest | agendi leid | ühe inimese režiim, mis jätab jälje | omanik: kas lubada |
@@ -60,8 +60,14 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 ## 3. Et igapäevane töö oleks mugav
 
 1. Toodete, retseptide ja hindade sisselugemine failist; hindade kinnitamine mitmekaupa.
-   Mustand `claude/product-import`: tooted ja põhihinnad CSV-failist eelvaatega ja tagasi, mitme hinna kinnitamine
-   korraga. Retseptid ja müügikoha hinnakirjad failist on veel puudu.
+   Ühendatud #314: tooted ja põhihinnad CSV-failist eelvaatega ja tagasi, mitme hinna kinnitamine
+   korraga. Retseptid, laokaubad, lao rühmad ja müügikoha hinnakirjad failist on veel puudu.
+   Mustand `claude/product-card-stock`: tootekaardil valitakse, mida müük laost võtab, ja lisatakse sealsamas uus
+   laokaup koos lao rühmaga (F90). 
+   Mustand `claude/group-defaults`: uus toode saab käibemaksu ja köögi või baari oma rühmalt, tootenumber tuleb ise,
+   Enter ja skanner töötavad, trükitu ei kao (F92).
+   Mustand `claude/stock-import`: laokaubad, lao rühmad ja menüütoodete retseptid failist ja tagasi, sama eelvaatega.
+   Veel puudu: partii retseptid ja müügikoha hinnakirjad failist.
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
    Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.
 3. Retsepti kaoprotsent ja allergeenid (allergeenide sisu kinnitab omanik).

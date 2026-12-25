@@ -3,8 +3,8 @@
 "One burger without onion, one plain": each line keeps its own note, course and discount, and
 ``order_lines.id`` names it. Only the rule "one line per product" goes; no row changes.
 
-0053 is reserved for the legal receipt profile (#294). Whichever of the two is merged second
-points its ``down_revision`` at the other.
+0055 was merged first, so this one comes after it. 0053 is reserved for the legal receipt
+profile (#294), which points its ``down_revision`` at the head it meets.
 
 Downgrade refuses while a bill holds a product on two lines: it never joins or drops lines.
 """
@@ -12,7 +12,7 @@ Downgrade refuses while a bill holds a product on two lines: it never joins or d
 from alembic import op
 
 revision = "0054"
-down_revision = "0052"
+down_revision = "0055"
 branch_labels = None
 depends_on = None
 

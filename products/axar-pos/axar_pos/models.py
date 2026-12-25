@@ -195,7 +195,8 @@ class ProductAvailability(Base):
 
 
 class ProductGroup(Base):
-    """Product group tree (P1-1a). Names a branch; carries defaults later."""
+    """Product group tree (P1-1a). ``default_*``: what a NEW product takes from its group (owner 25.12);
+    NULL = ask the group above. A change here never changes a product (catalog.group_defaults)."""
 
     __tablename__ = "product_groups"
 
@@ -205,6 +206,8 @@ class ProductGroup(Base):
     name: Mapped[str] = mapped_column(String(100))
     sort: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(default=True)
+    default_tax: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    default_station: Mapped[str | None] = mapped_column(String(16), nullable=True)     # kitchen | bar | none
 
 
 class ProductBarcode(Base):
