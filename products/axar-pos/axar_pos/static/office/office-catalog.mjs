@@ -73,19 +73,25 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
   /** What the group gives a new product, in words: "Vähendatud määr · Baar". */
   const givenText = (f) => [f?.tax && taxText(f.tax), f?.station && stationText(f.station)].filter(Boolean).join(' · ');
 
+  let drawn = 0; let page = null;                    // the newest redraw wins; ``page`` is where it goes
   async function render(body) {
-    body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
+    const turn = ++drawn; page = body;
+    // A redraw leaves the page in place until the new one is ready: somebody may be typing the next product.
+    if (!newForm?.box.isConnected) body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     try {
       const [groups, lists, pending, outlets, rates] = await Promise.all([
         call('/api/v1/catalog/groups'), call('/api/v1/pricing/lists'),
         call('/api/v1/pricing/prices/pending'), call('/api/v1/pricing/outlets'),
         call('/api/v1/catalog/tax-rates')]);
       st.rates = rates.data;
+      if (turn !== drawn) return;
       st.groups = groups.data; st.lists = lists.data;
-      body.replaceChildren(pendingBox(body, pending.data), productsBox(body), newProduct(body),
+      const at = document.activeElement;
+      body.replaceChildren(pendingBox(body, pending.data), productsBox(body), newProduct(),
         file.box(() => render(body)), groupsBox(body), listsBox(body, outlets.data));
+      if (newForm.box.contains(at)) at.focus({ preventScroll: true });     // the same fields, put back: the cursor too
       if (st.product) await openProduct(body, st.product, { keep: true });
-    } catch (e) { body.replaceChildren(stateBox('error', errText(e))); }
+    } catch (e) { if (turn === drawn) body.replaceChildren(stateBox('error', errText(e))); }
   }
 
   // ------------------------------------------------------- approvals (four eyes)
@@ -399,12 +405,12 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
 
   // The form is made once and kept: a price approved or a group added meanwhile redraws the page, never what is typed.
   let newForm = null;
-  function newProduct(body) {
-    newForm ??= newProductBox(body);
+  function newProduct() {
+    newForm ??= newProductBox();             // outlives the page it was made on: it draws on ``page``, not on ``body``
     newForm.groups(); return newForm.box;
   }
 
-  function newProductBox(body) {
+  function newProductBox() {
     const box = el('section', 'cat-box'); box.id = 'cat-new';
     const name = el('input'); name.id = 'new-name'; name.maxLength = 200; name.autocomplete = 'off';
     const price = el('input'); price.id = 'new-price'; price.placeholder = '0,00'; price.inputMode = 'decimal'; price.autocomplete = 'off';
@@ -468,11 +474,12 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
         open.checked = false; price.disabled = false;
         announce('Toode lisati');
         if (next) {
-          msg.replaceChildren(stateBox('ok', text)); await render(body); name.focus();
+          msg.replaceChildren(stateBox('ok', text)); name.focus(); render(page);
         } else {
-          msg.replaceChildren(); chosen.clear(); st.product = p.id; st.notice = text; await render(body);
-          body.querySelector('#cat-card')?.scrollIntoView({ block: 'start' });
-        }
+          msg.replaceChildren(); chosen.clear(); st.product = p.id; st.notice = text;
+          document.activeElement?.blur();
+          render(page).then(() => { if (!box.contains(document.activeElement)) page.querySelector('#cat-card')?.scrollIntoView({ block: 'start' }); });
+        }                                       // not awaited: the product is saved, the next one may be added at once
       } catch (e) {
         const text = errText(e);
         refuse(text, /tootenumber/i.test(text) ? sku : /riipkood/.test(text) ? codes : /^Rühm/.test(text) ? newGroup : null);

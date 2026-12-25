@@ -23,7 +23,7 @@ def test_every_refusal_the_product_form_translates_is_one_the_server_says():
 
 def test_a_redraw_never_starts_the_forms_over():
     """F92: a price approved or a group added redraws the page; what the person had typed was gone."""
-    assert "newForm ??= newProductBox(body);" in FORM and FORM.count("newProductBox(body)") == 2
+    assert "newForm ??= newProductBox();" in FORM and FORM.count("newProductBox()") == 2
     calls = re.findall(r"openProduct\(body, [\w.]+(.*?)\);", FORM)
     redraws = [c for c in calls if "keep: true" in c]
     assert len(redraws) == 2, "render() and a new variant only redraw the card"

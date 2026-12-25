@@ -447,7 +447,8 @@ def create_product(s: Session, tenant_id: str, *, actor: str, now: datetime, nam
         sku = _next_sku(s, tenant_id)
         # The number used to stop the same product from being added twice (a repeated request, a second person).
         twin = s.scalar(select(Product.sku).where(Product.tenant_id == tenant_id, Product.active.is_(True),
-                                                  Product.name == (name or "").strip()[:200]).limit(1))
+                                                  Product.name == (name or "").strip()[:200])
+                        .order_by(Product.id).limit(1))
         if twin is not None:
             raise Conflict(f"a product with this name exists already: {twin}")
     if len(sku) > 64:

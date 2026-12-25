@@ -179,3 +179,35 @@ def test_a_product_at_the_end_of_a_long_list_opens_in_sight(shop):  # noqa: F811
     p.click("#cat-to-new")
     expect(p.locator("#new-name")).to_be_in_viewport()
     expect(p.locator("#new-name")).to_be_focused()
+
+
+def test_a_fast_typist_loses_no_key_and_no_product(shop):  # noqa: F811
+    """The page redraws after each product; on a slow connection the next one is typed meanwhile."""
+    p, srv = shop, shop.srv
+    catalog(p)
+    p.evaluate("""() => { const f = window.fetch; window.fetch = async (u, o) => {      // every redraw is slow
+        if (String(u).includes('/pricing/lists')) await new Promise((r) => setTimeout(r, 300)); return f(u, o); }; }""")
+    p.focus("#new-name")
+    names = ["Esimene", "Teine", "Kolmas"]
+    for n in names:
+        p.keyboard.type(n, delay=15)
+        p.keyboard.press("Tab")
+        p.keyboard.type("1,50", delay=15)
+        with p.expect_response(lambda r: r.url.endswith("/catalog/products") and r.request.method == "POST"):
+            p.click("#new-submit-next")
+        expect(p.locator("#new-name")).to_be_focused()
+        expect(p.locator("#new-name")).to_have_value("")
+    assert set(names) <= set(by_name(srv))
+
+
+def test_a_half_filled_product_survives_a_look_at_another_tab(shop):  # noqa: F811
+    p, srv = shop, shop.srv
+    catalog(p)
+    p.fill("#new-name", "Pooleli")
+    p.click("#office-tab-staff")
+    p.click("#office-tab-catalog")
+    expect(p.locator("#new-name")).to_have_value("Pooleli")
+    p.fill("#new-price", "2,00")
+    p.click("#new-submit")
+    expect(p.locator("#cat-pending")).to_contain_text("Pooleli · Põhihind: 2,00 €")   # drawn on the page in sight
+    expect(p.locator("#card-name")).to_have_value("Pooleli")

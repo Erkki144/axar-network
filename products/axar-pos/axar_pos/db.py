@@ -232,6 +232,11 @@ def migrate(engine: Engine) -> None:
             for col, kind in (("held_price_cents", "BIGINT"), ("priced_at", "DATETIME")):
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE order_lines ADD COLUMN {col} {kind}")
+            # 0055: groups made before it say nothing about VAT or station; new products then get the usual ones.
+            have = {c["name"] for c in inspect(conn).get_columns("product_groups")}
+            for col, size in (("default_tax", 32), ("default_station", 16)):
+                if col not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE product_groups ADD COLUMN {col} VARCHAR({size})")
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)
