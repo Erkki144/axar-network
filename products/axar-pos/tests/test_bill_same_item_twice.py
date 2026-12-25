@@ -302,18 +302,20 @@ def test_an_approval_is_for_one_line_only(shop, world):  # noqa: F811
 # ------------------------------------------------------------------ split and merge
 
 
-def test_a_split_moves_the_line_it_names_also_in_the_kitchen(a, app):
-    o = two_sent(a)
+@pytest.mark.parametrize("note", [PLAIN, NO_ONION])
+def test_a_split_moves_the_line_it_names_also_in_the_kitchen(a, app, note):
+    o = two_sent(a, plain=2, special=2)
     pid = a.product_id("SAI")
     assert split(a, o, "A2", [{"product_id": pid, "quantity": 1}]).status_code == 422
-    src = ok(split(a, o, "A2", [{"product_id": pid, "line_id": ids(o)[PLAIN], "quantity": 1}]))
-    assert on(src) == [(1, 1, PLAIN), (1, 1, NO_ONION)]
+    src = ok(split(a, o, "A2", [{"product_id": pid, "line_id": ids(o)[note], "quantity": 1}]))
+    stays = {PLAIN: 2, NO_ONION: 2, note: 1}
+    assert on(src) == [(stays[n], stays[n], n) for n in (PLAIN, NO_ONION)]
     there = order(a, open_order(a, "A2")["id"])
-    assert on(there) == [(1, 1, PLAIN)]
+    assert on(there) == [(1, 1, note)]
     [t] = ok(a.get("/api/v1/kitchen/tickets"))
-    assert sorted((ln["note"] or "", ln["to_table"] or t["table_name"], ln["quantity"]) for ln in t["lines"]) == [
-        ("", "Laud A1", 1), ("", "Laud A2", 1), (NO_ONION, "Laud A1", 1)]
-    assert bill(a, src["id"])["total_cents"] + bill(a, there["id"])["total_cents"] == 597
+    assert sorted((ln["note"] or "", ln["to_table"] or t["table_name"], ln["quantity"]) for ln in t["lines"]) == sorted(
+        [(n or "", "Laud A1", stays[n]) for n in (PLAIN, NO_ONION)] + [(note or "", "Laud A2", 1)])
+    assert bill(a, src["id"])["total_cents"] + bill(a, there["id"])["total_cents"] == 4 * 199
     assert r11(app)["status"] == "ok", r11(app)
 
 
