@@ -55,6 +55,7 @@
   ],
   "test_pay_tap_ui.py": ["kassa"],
   "test_search_kept_ui.py": ["kassa"],
+  "test_menu_stays_current_ui.py": ["kassa"],
   "test_cash_suggestions_ui.py": ["kassa", "finantsid"],
   "test_invoice_credit_ui.py": ["kassa", "finantsid"],
   "test_receipt_lookup_ui.py": ["kassa"],

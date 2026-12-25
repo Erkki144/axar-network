@@ -19,7 +19,7 @@ from datetime import datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from . import auth
+from . import auth, events
 from .models import PosSettings, Product, ProductAvailability
 from .services import Conflict, DomainError, NotFound
 
@@ -118,6 +118,11 @@ def set_sold_out(s: Session, *, tenant_id: str, location_id: int, product_id: in
     auth.audit(s, now, "product.sold_out" if sold_out else "product.available", "ok", tenant_id=tenant_id,
                staff_id=actor, device_id=device_id, session_id=session_id,
                detail=json.dumps({"product_id": p.id, "sku": p.sku, "location_id": location_id}))
+    # The other tills of the place read their menu again (F79). There is no row version: the time orders the marks.
+    events.emit(s, tenant_id=tenant_id, type="catalog.availability.changed",
+                payload={"product_id": p.id, "location_id": location_id, "sold_out": sold_out},
+                aggregate_type="product", aggregate_id=str(p.id), aggregate_version=int(now.timestamp()), now=now,
+                location_id=location_id)
     try:
         s.commit()
     except Exception:                       # a concurrent identical mark: the result is the same
