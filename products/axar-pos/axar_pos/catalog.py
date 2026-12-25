@@ -157,6 +157,10 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
             sellable.setdefault(p.variant_of_id, []).append(prices[p.id])
     has_variants = set(sellable)
     by_id = {p.id: p for p in rows}
+    codes: dict[int, list[str]] = {}
+    for pid, code in s.execute(select(ProductBarcode.product_id, ProductBarcode.code)
+                               .where(ProductBarcode.tenant_id == tenant_id).order_by(ProductBarcode.id)):
+        codes.setdefault(pid, []).append(code)
 
     def stock_mode_of(p: Product) -> str:
         """A variant without stock settings of its own follows its base (services.stock_source)."""
@@ -175,7 +179,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
                     "variants": chooser, "variant_of_id": p.variant_of_id, "variant_label": p.variant_label,
                     "open_price": open_price, "sold_out": p.id in gone,
                     "open_price_max_cents": limit if open_price else None,
-                    "price_cents": price, "tax_category": p.tax_category,
+                    "price_cents": price, "tax_category": p.tax_category, "barcodes": codes.get(p.id, []),
                     "category": groups.get(p.group_id) or p.category, "version": p.version,
                     "stock_mode": stock_mode_of(p), "prep_station": p.prep_station})   # #48: the refund dialog offers only allowed dispositions
     return out
@@ -325,7 +329,7 @@ def _set_barcodes(s: Session, tenant_id: str, product_id: int, codes: list[str])
         c = (c or "").strip()
         if not c:
             continue
-        if not c.isdigit() or len(c) > 32:
+        if not (c.isdigit() and c.isascii()) or len(c) > 32:   # a scanner types plain digits
             raise InvalidCatalog(f"barcode {c!r} must be digits only (max 32)")
         if c not in clean:
             clean.append(c)

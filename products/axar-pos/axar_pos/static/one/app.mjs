@@ -13,6 +13,8 @@
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
+import { whenReleased } from './press.mjs';
+import { listenForScans } from './scan.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
 // token (this enrolled till) and the staff session token from the PIN login.
@@ -372,6 +374,34 @@ function addProduct(id) {
   announce(`${p.name} lisatud`);
 }
 
+/** F80: the product a scanned code belongs to is added as if it had been tapped, whatever category is shown.
+ * A code that fits nothing here, or two products, sells nothing; the cashier is told on the screen. */
+function addScanned(code) {
+  const p = S.products.find((x) => x.barcodes.includes(code));
+  const no = (why) => soldOutNotice(why);
+  if (S.markSoldOut) { no('Vajuta enne „Valmis“, siis skaneeri. Otsas toote märgi puudutusega.'); return; }
+  if (paymentLocked()) { no('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
+  if (S.mode === 'tables' && !S.tableId) { no('Vali enne laud, siis skaneeri.'); return; }
+  if (!p) { no(`Triipkoodi ${code.slice(0, 40)} ei ole selle kassa menüüs. Midagi ei lisatud.`); return; }
+  if (S.products.some((x) => x !== p && x.sku === code)) { no(`Kood ${code} sobib mitmele tootele. Vali toode loendist.`); return; }
+  const note = $('sold-out-note'); if (note) note.hidden = true;     // what the last scan was told
+  addProduct(p.id);
+}
+
+listenForScans((code) => {
+  if (!$('auth-screen').hidden) return;
+  if (!$('modal').hidden) { announce('Sulge enne aken, siis skaneeri.'); return; }
+  if (S.mode === 'express' || S.mode === 'tables') addScanned(code);
+  else announce('Skaneeri kiirmüügi või laudade vaates.');
+}, (code, input) => {
+  // F84: the code went into a sum and was taken out again; say so next to that sum until it is typed in.
+  $('scan-note')?.remove();
+  const note = el('div', 'dialog-error', `Skaneeriti kood ${code.slice(0, 40)}. Summa jäi samaks ja midagi ei lisatud.`);
+  note.id = 'scan-note'; note.setAttribute('role', 'alert');
+  input.after(note);
+  input.addEventListener('input', () => note.remove(), { once: true });
+});
+
 function changeQuantity(id, delta) {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
   const p = product(id);
@@ -395,7 +425,7 @@ function changeQuantity(id, delta) {
   if (apply(currentCart())) cartChanged();
 }
 
-function cartChanged() { renderBasket(); scheduleQuote(); }
+function cartChanged() { saveBasket(); drawBasket(); scheduleQuote(); }   // saved at once, drawn when no button is held
 
 // ------------------------------------------------- kitchen note per line
 // Owner 07.12: "ilma sibulata". Quick chips for the usual requests plus free text;
@@ -886,7 +916,7 @@ function scheduleQuote() {
       if (seq !== S.quoteSeq) return;
       S.quoteError = e.message;
     }
-    renderBasket(); // line amounts + totals from the server quote
+    drawBasket(); // line amounts + totals from the server quote
   }, 120);
 }
 
@@ -949,6 +979,11 @@ function restoreBasket() {
   S.walkin[S.registerId] = qty; S.walkinPrice[S.registerId] = price; S.walkinNote[S.registerId] = note;
   return Object.keys(qty).length;
 }
+
+// F75: while a finger or the mouse is on a button, the lists below are redrawn after it lifts (press.mjs).
+const drawBasket = () => whenReleased(renderBasket);
+const drawTables = () => whenReleased(renderTableGrid);
+const drawTickets = () => whenReleased(renderTicketGrid);
 
 function renderBasket() {
   saveBasket();
@@ -1250,7 +1285,7 @@ function renderProductGrid(root) {
   const toolbar = el('div', 'toolbar');
   const head = el('div'); head.append(el('div', 'section-label', 'Menüü'), el('div', 'section-caption', 'Vali toode ühe puudutusega'));
   const search = el('label', 'search-wrap');
-  const input = el('input'); input.id = 'product-search'; input.type = 'search'; input.placeholder = 'Nimi või SKU (/)'; input.enterKeyHint = 'go';
+  const input = el('input'); input.id = 'product-search'; input.type = 'search'; input.placeholder = 'Nimi, SKU või triipkood (/)'; input.enterKeyHint = 'go';
   input.setAttribute('aria-label', 'Otsi toodet'); input.autocomplete = 'off';
   search.append(el('span', null, '⌕'), input);
   const mark = el('button', `outline-button sold-out-toggle${S.markSoldOut ? ' active' : ''}`, S.markSoldOut ? 'Valmis' : 'Märgi otsas');
@@ -1265,6 +1300,7 @@ function renderProductGrid(root) {
   wrapper.append(toolbar, note, cats, grid);
   root.append(wrapper);
   const categories = ['Kõik', ...new Set(S.products.map((p) => p.category))];
+  if (!categories.includes(S.category)) S.category = 'Kõik';      // its last product is gone: no empty menu
   for (const c of categories) {
     const b = el('button', `category-btn${c === S.category ? ' active' : ''}`, c); b.type = 'button';
     b.addEventListener('click', () => { S.category = c; cats.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x.textContent === c)); filterProducts(); });
@@ -1277,6 +1313,7 @@ function renderProductGrid(root) {
     const b = el('button', 'product'); b.type = 'button';
     b.dataset.product = String(p.id); b.dataset.category = p.category; b.dataset.name = p.name.toLocaleLowerCase('et');
     b.dataset.sku = (p.sku || '').toLocaleLowerCase('et');
+    b.dataset.codes = [p, ...(p.variants ? variantsOf(p) : [])].flatMap((x) => x.barcodes).join(' ');
     const media = el('div', `product-media ${tone}`, icon); media.setAttribute('aria-hidden', 'true');
     b.append(media, el('span', 'product-name', p.name), el('span', 'product-price'));
     b.addEventListener('click', () => addProduct(p.id));
@@ -1288,12 +1325,18 @@ function renderProductGrid(root) {
     if (event.key !== 'Enter' || event.isComposing || event.repeat) return;
     event.preventDefault();
     const q = input.value.trim().toLocaleLowerCase('et');
+    const named = () => S.products.some((p) => p.name.toLocaleLowerCase('et') === q || (p.sku || '').toLocaleLowerCase('et') === q);
+    if (S.products.some((p) => p.barcodes.includes(q)) || (/^\d{6,}$/.test(q) && !named())) {
+      addScanned(q);
+      if (document.activeElement === input) input.select();          // the next scan replaces this one
+      return;
+    }
     if (!q || S.markSoldOut || paymentLocked() || !$('modal').hidden || S.orderBusy ||
         (S.mode === 'tables' && !S.order)) return;
     // Never infer a sale from a partial match or an ambiguous name/code.
     const matches = [...grid.querySelectorAll('.product:not([hidden])')].filter((b) =>
       b.dataset.name === q || b.dataset.sku === q);
-    if (matches.length !== 1) { announce('Vali toode loendist või sisesta täpne nimi või SKU.'); return; }
+    if (matches.length !== 1) { announce('Vali toode loendist või sisesta täpne nimi, SKU või triipkood.'); return; }
     const tile = matches[0];
     const p = product(Number(tile.dataset.product));
     if (!p || p.sold_out) { announce('Toode ei ole müügis.'); return; }
@@ -1327,7 +1370,8 @@ function filterProducts() {
   const q = input.value.toLocaleLowerCase('et').trim();
   let visible = 0;
   document.querySelectorAll('#product-grid .product').forEach((b) => {
-    const ok = (S.category === 'Kõik' || S.category === b.dataset.category) && (b.dataset.name.includes(q) || b.dataset.sku.includes(q));
+    const ok = (S.category === 'Kõik' || S.category === b.dataset.category) && (b.dataset.name.includes(q) || b.dataset.sku.includes(q)
+      || (q.length >= 4 && b.dataset.codes.split(' ').some((c) => c.startsWith(q))));
     b.hidden = !ok; if (ok) visible++;
   });
   let empty = $('no-products');
@@ -1337,16 +1381,28 @@ function filterProducts() {
 
 function renderExpress() { const root = $('view-root'); root.replaceChildren(); renderProductGrid(root); }
 
-/** Redraw the menu under the cashier's hands: keep the typed search, its focus and caret. */
+/** Redraw the menu under the cashier's hands: only the products change. The typed search, the message, the
+ * scrolling and the button or field in use stay (F79: also right after a tap, and also at a table). */
 function redrawMenu() {
-  const old = $('product-search');
-  const typing = document.activeElement === old;
-  renderExpress();
-  if (!old?.value && !typing) return;
-  const input = $('product-search');
-  input.value = old.value;
+  const old = $('product-module');        // none: it waited for a press that opened another view
+  if (!old) return;
+  const typed = $('product-search'); const said = $('sold-out-note'); const cats = $('category-bar').scrollLeft;
+  const used = old.contains(document.activeElement) ? document.activeElement : null;
+  const fresh = document.createDocumentFragment();
+  renderProductGrid(fresh);
+  old.replaceWith(fresh);
+  const input = $('product-search'); const note = $('sold-out-note');
+  input.value = typed.value;
+  note.textContent = said.textContent; note.hidden = said.hidden;
+  $('category-bar').scrollLeft = cats;
   filterProducts();
-  if (typing) { input.focus({ preventScroll: true }); input.setSelectionRange(old.selectionStart, old.selectionEnd); }
+  if (!used) return;
+  const now = $('product-module');
+  const same = used.id ? $(used.id)
+    : used.dataset.product ? now.querySelector(`.product[data-product="${used.dataset.product}"]`)
+      : [...now.querySelectorAll('.category-btn')].find((b) => b.textContent === used.textContent);
+  same?.focus({ preventScroll: true });
+  if (same === input) input.setSelectionRange(typed.selectionStart, typed.selectionEnd);
 }
 
 const identityNote = () => (AUTH.mode === 'server' ? '' : 'Ettevõte ja kassapidaja on DEMO päised, mitte sisselogimine (RFC-0002).');
@@ -1401,7 +1457,7 @@ function renderTableGrid() {
 function setOrderMessage(text, cls = '') {
   S.orderMsg = { text, cls };
   if (text) announce(text);
-  renderTableGrid();
+  drawTables();
 }
 
 /** Keep the table card's item count in step with our own edits until the next poll. */
@@ -1413,8 +1469,8 @@ function syncTableSummary() {
 
 function refreshTableView() {
   syncTableSummary();
-  if (S.mode === 'tables') renderTableGrid();
-  renderBasket(); scheduleQuote();
+  if (S.mode === 'tables') drawTables();
+  drawBasket(); scheduleQuote();
 }
 
 async function loadTables() {
@@ -1455,8 +1511,8 @@ async function refreshTables() {
   }
   if (S.mode !== 'tables') return;
   syncTableSummary();
-  renderTableGrid(); renderDeliveredButton();
-  if (changed) { renderBasket(); scheduleQuote(); }
+  drawTables(); renderDeliveredButton();
+  if (changed) { drawBasket(); scheduleQuote(); }
 }
 
 /** Opening the bill goes through the same queue as edits, so taps made right
@@ -1502,7 +1558,7 @@ async function tableDelivered() {
     if (S.order?.id === o.id) setOrderMessage(`${o.table_name}: toit on lauas.`);
   } catch (e) {
     if (S.order?.id === o.id) setOrderMessage(`Ei saanud märkida: ${e.message}`, 'error');
-  } finally { S.deliverBusy = false; renderTableGrid(); renderDeliveredButton(); }
+  } finally { S.deliverBusy = false; drawTables(); renderDeliveredButton(); }
 }
 
 function releaseTable() {
@@ -1510,7 +1566,7 @@ function releaseTable() {
   S.orderQueue = S.orderQueue.then(async () => {
     const o = S.order;
     if (gen !== S.orderGen || !o || o.lines.length || paymentLocked()) return;
-    S.orderBusy = true; renderBasket();
+    S.orderBusy = true; drawBasket();
     try {
       await api(`/api/v1/orders/${o.id}/release`, { method: 'POST', body: { version: o.version } });
       S.orderGen++; S.order = null; S.tableId = null; saveView();
@@ -1524,7 +1580,7 @@ function releaseTable() {
         ? 'Arvet muudeti teises seadmes – näitan värsket arvet.' : `Lauda ei saanud vabastada: ${e.message}`, 'error');
     } finally { S.orderBusy = false; }
     refreshTableView();
-    loadTables().then(() => { if (S.mode === 'tables') renderTableGrid(); });
+    loadTables().then(drawTables);
   }).catch(() => { S.orderBusy = false; });
 }
 
@@ -1546,7 +1602,7 @@ function mutateOrder(apply, okMsg = '') {
     const lines = Object.entries(cart).filter(([, q]) => q > 0).map(([pid, q]) => ({
       ...withPrice(Number(pid), q, prices, notes), ...(courses[pid] ? { course: courses[pid] } : {}) }));
     const order = S.order;
-    S.orderBusy = true; renderBasket();
+    S.orderBusy = true; drawBasket();
     try {
       const { data } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines } });
       if (S.order?.id === data.id) S.order = data;
@@ -1602,7 +1658,7 @@ function renderKitchen() {
 // Owner 08.12: the office sets when a ticket turns yellow / red at this place.
 async function loadTimers() {
   try { S.kdsTimers = (await api('/api/v1/kitchen/timers')).data; } catch { /* keep the defaults */ }
-  if (S.mode === 'kitchen') renderTicketGrid();
+  drawTickets();
 }
 
 const KDS_KITCHEN_KEY = 'axar.kds.kitchen';
@@ -1637,7 +1693,7 @@ function renderKitchenPicker() {
 async function loadTickets() {
   const q = S.kdsKitchen ? `?kitchen_id=${S.kdsKitchen}` : '';
   try { S.tickets = (await api(`/api/v1/kitchen/tickets${q}`)).data; S.ticketsError = ''; } catch (e) { S.ticketsError = e.message; }
-  if (S.mode === 'kitchen') renderTicketGrid();
+  drawTickets();
 }
 
 function renderTicketGrid() {
@@ -1706,7 +1762,7 @@ function renderTicketGrid() {
         S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
         announce(`Pilet #${tk.ticket_no} valmis`);
       } catch (e) { S.ticketsError = e.message; }
-      renderTicketGrid();
+      drawTickets();
     });
     card.append(head, list);
     // Owner 08.12 ("töös"): the cook takes the ticket; the waiter and the pickup screen see it.
@@ -1721,7 +1777,7 @@ function renderTicketGrid() {
           S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
           announce(`Pilet #${tk.ticket_no} töös`);
         } catch (e) { S.ticketsError = e.message; }
-        renderTicketGrid();
+        drawTickets();
       });
       card.append(go);
     }
@@ -1738,7 +1794,7 @@ function renderTicketGrid() {
           S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
           announce(`Tellimus #${tk.ticket_no} välja antud`);
         } catch (e) { S.ticketsError = e.message; }
-        renderTicketGrid();
+        drawTickets();
       });
       card.append(give);
     }
@@ -1753,7 +1809,7 @@ function renderTicketGrid() {
           S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
           announce(`Pilet #${tk.ticket_no} on tagasi ekraanil`);
         } catch (e) { S.ticketsError = e.message; }
-        renderTicketGrid();
+        drawTickets();
       });
       card.append(back);
     }
@@ -1843,7 +1899,7 @@ async function applyLive() {
   if (all || p.has('catalog')) {
     try {
       await loadProducts();
-      if (S.mode === 'express' && !$('product-grid')?.contains(document.activeElement)) redrawMenu();
+      whenReleased(redrawMenu);
       // loadProducts dropped the quote (prices may have changed): ask the server again, else the
       // basket waits on "Arvutan serveris…" with Pay disabled until the cashier changes it.
       if (S.mode === 'express' || S.mode === 'tables') cartChanged();
@@ -2797,7 +2853,7 @@ async function billPaid(orderId, data, note = '') {
   if (payment.status === 'declined') { b.state = 'error'; b.error = 'kaart keeldus – küsi teist makseviisi'; }
   if ($('modal').hidden) openModal(renderBill); else renderBill($('modal-content'));
   announce(b.note || 'Kaart keeldus');
-  refreshTables().then(() => renderBasket());   // bill status + table card (also without the live stream)
+  refreshTables().then(drawBasket);   // bill status + table card (also without the live stream)
 }
 
 async function reconcileCard(paymentId, btn) {
@@ -2867,14 +2923,14 @@ function clearPaidCart(key) {
     const id = key.slice('order:'.length);
     if (S.order?.id === id) { S.order = null; S.tableId = null; S.orderGen++; saveView(); }
     S.tables.forEach((tb) => { if (tb.open_order?.id === id) tb.open_order = null; });
-    loadTables().then(() => { if (S.mode === 'tables') renderTableGrid(); });
+    loadTables().then(drawTables);
   } else if (key.startsWith('walkin:')) {
     S.walkin[key.split(':')[1]] = {};
     S.walkinNote[key.split(':')[1]] = {};
   } // legacy 'table:' keys (device-local demo bills of PR #12): nothing left to clean
   S.quote = null; S.quoteSig = '';
-  if (S.mode === 'tables') renderTableGrid();
-  renderBasket();
+  if (S.mode === 'tables') drawTables();
+  saveBasket(); drawBasket();
   return true;
 }
 
@@ -2955,7 +3011,7 @@ function sendToKitchen(course = null) {
       S.kitchenPending = { orderId: o.id, version: o.version, course, key: newKey() };
     }
     const kp = S.kitchenPending;
-    S.orderBusy = true; renderBasket();
+    S.orderBusy = true; drawBasket();
     try {
       const { data } = await api(`/api/v1/orders/${o.id}/kitchen`, { method: 'POST', body: { version: kp.version, ...(kp.course ? { course: kp.course } : {}) }, headers: { 'Idempotency-Key': kp.key } });
       S.kitchenPending = null;

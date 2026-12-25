@@ -19,7 +19,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | 1 | Päris kaardimakse; terminal on simuleeritud. Eraldi seisva pangaterminali makset ei saa ausalt kirja panna | agendi leid | eraldi makseviis „kaart, eraldi terminal“ (väike töö); siis päris liides | omanik: terminali leping |
 | 2 | Tšeki ja köögipileti trükk puudub | agendi leid | trükijärjekord ja printeri sild | omanik: printeri mudel |
 | 3 | Tšekil on „SIMULEERITUD / DEMO“, puuduvad registrikood, KMKR ja aadress | koodist | ettevõtte andmed ja päris tšeki vorm | raamatupidaja: sisu |
-| 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | agendi leid | eraldi read oma märkuse, käigu ja soodustusega | – |
+| 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | koodist | eraldi read oma märkuse, käigu ja soodustusega | – |
 | 5 | Hinnaga lisandid ja kohustuslikud valikud puuduvad | agendi leid | lisandite rühmad hinna ja laomõjuga (vajab rida 4) | omanik: reeglid |
 | 6 | Paigaldus ja uuendamine puuduvad; varundus katkeb, kui andmebaas samal ajal muutub | koodist (varundus) | vaata mustandit #203, seejärel uuendus ja tagasipööramine | omanik: kus server asub |
 | 7 | Üksi töötav omanik ei saa hinda kinnitada ega kaardimüüki tagastada, sest vaja on teist inimest | agendi leid | ühe inimese režiim, mis jätab jälje | omanik: kas lubada |
@@ -44,13 +44,16 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Kassa andmebaasi uuendus jätab uued veerud lisamata (enne 0042 tehtud andmebaasid, F73) | korratud | ühendatud #297 |
 | Üle päevapiiri kestnud vahetuse sahtliraha loeti kahes Z-aruandes; pärast südaööd avatud vahetus oli vale päeva Z-s (F74) | korratud | ühendatud #298 |
 | Brauseril puudus keeld käivitada kassa lehel võõrast koodi või näidata kassat teise saidi sees (F78) | korratud | ühendatud #302 |
+| Kassa menüü näitas vana hinda, kuni viimati puudutatud toode oli valitud, ja laua juures alati; teise kassa märge „OTSAS“ jõudis kohale alles vaate vahetamisel (F79) | korratud | mustand #308 |
 | Mitme protsessiga serveris oli igal protsessil oma seadistuskood, ja pärast seadistamist suunas osa neist ikka seadistuse lehele (F81) | korratud | ühendatud #305 |
 | Pilootrežiim luges simuleeritud kaardimakse pärisrahaks (F82) | korratud | ühendatud #305 |
 | Kassa jäi lukku, kui teine seade samal hetkel sama arvet muutis või maksis (F83) | korratud | ühendatud #305 |
-| Kontoris tegi teine vajutus aeglase võrguga laokauba, tooterühma või PIN-i kaks korda (F86) | korratud | mustand `claude/office-double-press` |
+| Kontoris tegi teine vajutus aeglase võrguga laokauba, tooterühma või PIN-i kaks korda (F86) | korratud | ühendatud #307 |
 | Võlgade kokkuvõte loeb ainult 200 viimast arvet | agendi leid | |
 | Perioodi CSV ja arvete kokkuvõte panid tagastuse algse müügi perioodi (F76) | korratud | ühendatud #300 |
-| Tootekaardi triipkood ei tööta kassas | agendi leid | |
+| Tootekaardi triipkood ei tööta kassas; skanneri Enter vajutas viimati puudutatud nuppu ja lisas vale toote (F80) | korratud | mustand #308 |
+| Makseaknas või muul summa väljal skaneeritud kood muutis summat: lühike kood sai saadud rahaks või lisas vaba summana 471,00 €, pikk kood jättis välja vigaseks (F84) | korratud | mustand #308, sisaldab #299, #303, #304 ja #306 |
+| Inventuuris tõi hilinenud vastus vana vaate tagasi (laoseis jälle peidus või loendus nimekirja asemel, F85) | korratud | mustand #308 |
 
 ## 3. Et igapäevane töö oleks mugav
 

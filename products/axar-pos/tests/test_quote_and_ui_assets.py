@@ -190,8 +190,9 @@ def test_till_and_office_are_separate_applications():
                       "/api/v1/auth/pin-login", "/api/v1/tables"):
         assert forbidden not in office_js, forbidden
     imports = [l for l in office_js.splitlines() if l.startswith("import ")]
-    # shared display-only helpers: money formatting and the X/Z report view
-    assert all("'./" in l or "'../one/format.mjs'" in l or "'../one/closing-report.mjs'" in l for l in imports), imports
+    # shared helpers that only draw: money formatting, the X/Z report view, waiting for a press to end
+    shared = ("'../one/format.mjs'", "'../one/closing-report.mjs'", "'../one/press.mjs'")
+    assert all("'./" in l or any(s in l for s in shared) for l in imports), imports
 
 
 def test_office_and_pos_urls(client):

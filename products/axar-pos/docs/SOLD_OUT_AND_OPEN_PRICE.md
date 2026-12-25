@@ -12,8 +12,9 @@ Teine punkt Odoo ja Squarei õppetundide nimekirjast (07.12.2026).
   ostukorvi midagi ei lisata ja kassa annab teate.
 * **Server:** server ei luba otsas toodet uude kiirmüüki lisada ega arvel
   selle kogust suurendada (`409 sold_out`). Kui toode on arvel juba olemas,
-  saab arve siiski tasuda. Teised kassad näevad märget siis, kui vahetavad
-  vaadet või kui müük lükatakse tagasi.
+  saab arve siiski tasuda. Sama koha teised kassad näevad märget kohe
+  (sündmus `catalog.availability.changed`, F79); kui reaalajas ühendus on maas,
+  siis ühenduse taastumisel või vaate vahetamisel.
 * **Andmed:** tabelis `product_availability` on rida seni, kuni toode on
   otsas. Rahaga see ei ole seotud. Tegevuste logisse kirjutatakse
   `product.sold_out` ja `product.available`.

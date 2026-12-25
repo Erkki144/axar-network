@@ -290,3 +290,21 @@ def test_sale_line_snapshot_is_what_the_customer_paid(a, app):
     approve(a, propose(a, a.product_id("RAAMAT"), 1799)["id"])
     with app.state.session_factory() as s:
         assert s.scalar(select(SaleLine.unit_price_cents).where(SaleLine.sale_id == sid)) == 1599
+
+
+def test_the_till_gets_the_codes_of_what_it_sells_here(a, b):
+    """F80: the till finds a scanned product by these codes; another company's codes never come along."""
+    p = new_product(a, barcodes=["4740000000017", "47400"])["product"]
+    assert "SELJ" not in till(a)                                        # no approved price: not sold, no code to scan
+    approve(a, p["pending"][0]["id"])
+    assert till(a)["SELJ"]["barcodes"] == ["4740000000017", "47400"]
+    assert till(a)["KOHV"]["barcodes"] == []
+    assert all(x["barcodes"] == [] for x in b.get("/api/v1/products").json())
+    m = mgr(a, MARI)
+    card = m.get(f"/api/v1/catalog/products/{p['id']}").json()
+    r = m.put(f"/api/v1/catalog/products/{p['id']}", {"version": card["version"], "barcodes": ["4740000000024"]})
+    assert r.status_code == 200, r.text
+    assert till(a)["SELJ"]["barcodes"] == ["4740000000024"]
+    r = m.put(f"/api/v1/catalog/products/{p['id']}", {"version": card["version"] + 1, "barcodes": ["４７"]})
+    assert r.status_code == 422                                         # full-width digits: no scanner types them
+    assert till(a)["SELJ"]["barcodes"] == ["4740000000024"]

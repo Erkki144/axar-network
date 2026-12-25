@@ -3,6 +3,7 @@
 // the browser only parses what the user typed and formats what it received.
 import { press } from './once.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
+import { pressOver } from '../one/press.mjs';
 
 const SCALE = 1_000_000n;
 const UOM_ET = { kg: 'kg', l: 'l', pcs: 'tk' };
@@ -947,10 +948,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   // append their table to the same view).
   let stockGen = 0;
 
+  // F69: both wait for a press to end before they touch the page (one/press.mjs).
+
   async function renderStock(body) {
     const gen = ++stockGen;
     const [{ data: rows }, { data: variances }] = await Promise.all([
       api('/api/v1/inventory/stock'), api('/api/v1/inventory/price-variances')]);
+    await pressOver();
     if (gen !== stockGen) return;
     body.replaceChildren(el('div', 'section-label', 'Laoseis'),
       el('p', 'muted', 'Väärtus on liikuva kaalutud keskmise omahinnaga (km-ta). Müügid kantakse laost maha automaatselt.'));
@@ -1088,6 +1092,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const reuse = kept && kept.dataset.item === String(r.item_id);
     const [{ data: moves }, packs] = await Promise.all([api(`/api/v1/inventory/items/${r.item_id}/card`),
       reuse ? kept : packsPanel(r)]);
+    await pressOver();
     if (gen !== stockGen) return;
     // The panel may have been replaced while the card was being read (a pack was just saved): the one
     // on screen now is the current one, putting ``kept`` back would hide the new pack.
@@ -1096,9 +1101,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     // Keep an open source document on a live stock refresh, like the pack editor.
     const opened = new Map(reuse ? [...body.querySelectorAll('.movement-receipt[open]')]
       .map(d => [d.dataset.movement, d]) : []);
-    body.replaceChildren();
-    const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.addEventListener('click', () => { st.card = null; renderStock(body); });
-    body.append(back, el('div', 'section-label', `Laokaart: ${r.name}`), panel);
+    // The same item's panel is not even moved: taking it out and putting it back would drop the keyboard
+    // focus, and the rest of a half-typed name would go nowhere (F69). Only the table below is new.
+    if (panel === shown) while (panel.nextSibling) panel.nextSibling.remove();
+    else {
+      const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.addEventListener('click', () => { st.card = null; renderStock(body); });
+      body.replaceChildren(back, el('div', 'section-label', `Laokaart: ${r.name}`), panel);
+    }
     const table = el('table', 'sales-table inv-card'); const th = el('thead'); const hr = el('tr');
     for (const h of ['Kuupäev', 'Liik', 'Ladu', 'Kogus', 'Väärtus', 'Omahinda (kulu)', 'Alusdokument']) hr.append(el('th', null, h));
     th.append(hr); const tb = el('tbody');
@@ -1393,9 +1402,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     note.textContent = 'Mõni müük pole ikka veel laoseisu jõudnud. Näidatud vahed ei ole lõplikud.';
   }
 
+  let countGen = 0;
+
   async function renderCount(body, flash) {
-    const blind = st.count.blind;
-    const { data: c } = await api(`/api/v1/inventory/counts/${st.count.id}${blind ? '?blind=true' : ''}`);
+    const gen = ++countGen; const opened = st.count;
+    const blind = opened.blind;
+    const { data: c } = await api(`/api/v1/inventory/counts/${opened.id}${blind ? '?blind=true' : ''}`);
+    if (gen !== countGen || st.count !== opened) return;           // F85: a newer view was opened meanwhile
     const draft = c.status === 'draft';
     body.replaceChildren();
     const back = el('button', 'secondary-btn', '← Kõik inventuurid'); back.type = 'button'; back.id = 'cnt-back';
