@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 import mimetypes
 
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, func, select
@@ -39,10 +39,9 @@ class NoCacheStatic(StaticFiles):
     async def get_response(self, path, scope):
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-from . import __version__, auth, authority, availability, card_refunds, catalog, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -973,7 +972,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if t:
                     t.join(timeout=5)
 
-    app = FastAPI(title="AXAR POS (simulated cash)", version=__version__, lifespan=lifespan)
+    # No /docs or /redoc page: they run a script from another site at the till's own address (F78).
+    app = FastAPI(title="AXAR POS (simulated cash)", version=__version__, lifespan=lifespan,
+                  docs_url=None, redoc_url=None)
     app.state.settings = settings
     # session_factory: owner/maintenance sessions (seeding, tests, admin CLI);
     # NOT subject to RLS. request_factory: what API requests use.
@@ -1013,6 +1014,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             status = response.status_code
             response.headers["X-Request-ID"] = rid
+            for name, value in browser_guard.HEADERS.items():
+                response.headers.setdefault(name, value)
             return response
         finally:
             route = request.scope.get("route")
@@ -1119,9 +1122,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def ui_root():
         return RedirectResponse("/setup/" if setup_state["code"] is not None else "/one/", status_code=307)
 
+    classic = (STATIC / "index.html").read_text(encoding="utf-8")
+    classic_policy = {"Content-Security-Policy": browser_guard.policy_for_inline(classic)}
+
     @app.get("/classic", include_in_schema=False)
     def ui_classic():
-        return FileResponse(STATIC / "index.html", media_type="text/html; charset=utf-8")
+        return HTMLResponse(classic, headers=classic_policy)
 
     # AXAR ONE cashier UI (issue #11), served same-origin so it can call the API.
     app.mount("/one", NoCacheStatic(directory=STATIC / "one", html=True), name="one")
@@ -2352,7 +2358,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             limit=limit, offset=offset, names=_names(s, who.tenant_id), export=fmt == "csv")
         if fmt == "csv":
             if data["has_more"]:
-                raise HTTPException(413, f"CSV piir on {invoice_log.EXPORT_MAX} arvet. Kitsenda perioodi või filtreid.")
+                raise HTTPException(413, f"CSV piir on {invoice_log.EXPORT_MAX} arvet ja sama palju kreeditarveid. Kitsenda perioodi või filtreid.")
             name = (f"arved-{first.isoformat()}-{last.isoformat()}.csv"
                     if not (receipt or "").strip() else "arved-otsing.csv")
             return Response(content=invoice_log.invoice_log_csv(data), media_type="text/csv; charset=utf-8",

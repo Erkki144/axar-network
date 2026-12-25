@@ -22,6 +22,7 @@
   "test_till_contrast_ui.py": ["kassa"],
   "test_till_barcode_ui.py": ["kassa"],
   "test_views_contrast_ui.py": ["kassa", "kontor"],
+  "test_browser_guard_ui.py": ["kassa", "kontor", "oigused"],
   "test_cash_drawer_ui.py": [
    "finantsid"
   ],

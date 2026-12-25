@@ -39,6 +39,16 @@ demo catalog, and the UI served at `/one/` (`/` redirects there; the earlier
 simple UI stays at `/classic`). Static files are sent with
 `Cache-Control: no-store`, `nosniff`, and `.mjs` as JavaScript.
 
+**Browser guard (F78, `axar_pos/browser_guard.py`).** Every answer carries a
+Content-Security-Policy: scripts, styles, pictures and requests only from this
+server, no script or style written into a page, no showing the UI in a frame.
+So in `static/` do not use `style="…"`, `onclick="…"`, `innerHTML`, `eval`, data:
+pictures or files of another site: the browser refuses them without a word to
+the cashier. `tests/test_browser_guard.py` fails if one appears. Setting
+`node.style.x` and `node.onclick` from a module is fine. `/classic` is allowed its
+own inline script by hash. FastAPI's `/docs` and `/redoc` are off, because they
+run a script from a CDN at the till's address; `/openapi.json` stays.
+
 ## Payment state machine (client)
 
 `input → sending → done` on server success (201 new / 200 replay).
