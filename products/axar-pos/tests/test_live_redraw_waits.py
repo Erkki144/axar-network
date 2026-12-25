@@ -46,3 +46,14 @@ def test_a_late_stocktake_answer_is_dropped_before_the_page_changes():
     check = code.index("if (gen !== countGen || st.count !== opened) return;")
     assert code.index("await api(") < check < code.index("body.replaceChildren(")
     assert code[:check].count("await") == 1
+
+
+def test_every_live_channel_rereads_the_screen_when_it_opens():
+    """F91: a screen is read first and its live channel opens after it. What is booked in between comes to
+    neither, so each program with a live channel must answer its „hello“ with a new read."""
+    static = Path(__file__).resolve().parents[1] / "axar_pos" / "static"
+    programs = [p for p in static.rglob("*.mjs") if "/events/stream" in p.read_text(encoding="utf-8")]
+    assert sorted(p.parent.name for p in programs) == ["office", "one"]
+    for p in programs:
+        text = p.read_text(encoding="utf-8")
+        assert re.search(r"type === 'hello'[^\n]*(?:refresh\(\)|\{\n(?:[^\n}]*\n){1,3}[^\n]*pending\.add\('snapshot'\))", text), p

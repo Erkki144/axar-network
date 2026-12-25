@@ -63,7 +63,7 @@ def test_a_new_drink_is_entered_once_and_sold_from_stock(page):  # noqa: F811
     pay(p, "20,00")
     open_inventory(p)
     p.locator('[data-tab="stock"]').click()
-    expect(p.locator("tr[data-item='MORSS']")).to_contain_text("−2 tk")
+    expect(p.locator("tr[data-item='MORSS']")).to_contain_text("−2 tk", timeout=10_000)   # booked by the worker
 
 
 def test_a_recipe_with_a_new_ingredient_is_written_on_the_card(page):  # noqa: F811
