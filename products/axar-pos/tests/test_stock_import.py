@@ -283,3 +283,59 @@ def test_a_name_without_a_number_never_becomes_a_second_item(inv, rows, line):
     assert [r["line"] for r in bad] == [line] and "kirjuta siia ka kaubakood" in bad[0]["errors"][0]
     load(m, "items", GOODS + rows + "\n", expect=422)
     assert size(app) == before
+
+
+@pytest.mark.parametrize("rows", [
+    "SUPP;Supp (partii);POTATO;Kartul;300;g\n",
+    "SUPP;Kartulisupp;POTATO;Kartul;300;g\nSUPP;Supp (partii);MUNA;Muna;1;tk\n",
+])
+def test_recipe_product_code_and_name_must_identify_the_same_product(inv, rows):
+    m, app = inv["m"], inv["app"]
+    load(m, "items", START)
+    deliver(inv)
+    recipe(inv)
+    before = size(app)
+    original = current(m, inv["supp"])
+    p = look(m, "recipes", RECIPES + rows)
+    assert p["counts"]["error"] == 1
+    assert "number SUPP" in errors(p) and "Supp (partii)" in errors(p)
+    load(m, "recipes", RECIPES + rows, expect=422)
+    assert size(app) == before
+    assert current(m, inv["supp"]) == original
+
+
+def test_imported_recipe_changes_only_future_sales_even_before_worker_runs(inv, a):
+    from axar_pos.models import StockMovement
+    from test_inventory import stock_of, recon
+    m, app = inv["m"], inv["app"]
+    deliver(inv)
+    recipe(inv)
+    a.open_drawer()
+    first = a.sell([("SUPP", 2)], 5000)
+    assert first.status_code == 201
+    text = RECIPES + "SUPP;Kartulisupp;POTATO;Kartul;300;g\n"
+    preview = look(m, "recipes", text)
+    assert preview["rows"][0]["changes"][0]["before"] == "200 g"
+    load(m, "recipes", text, seen=preview["hash"])
+    second = a.sell([("SUPP", 1)], 5000)
+    assert second.status_code == 201
+    for _ in range(3):
+        worker.run_once(app.state.request_factory, inv["settings"], "test-worker")
+    st = stock_of(inv, inv["potato"])
+    assert (st["qty_micro"], st["value_cents"]) == (9_300_000, 4650)
+    with app.state.session_factory() as s:
+        rows = list(s.scalars(select(StockMovement).where(StockMovement.kind == "sale_consumption")))
+        assert {r.ref_id: (r.qty_micro, r.cogs_cents, r.warehouse_id) for r in rows} == {
+            first.json()["id"]: (-400_000, 200, inv["wh"]),
+            second.json()["id"]: (-300_000, 150, inv["wh"]),
+        }
+    r = recon(inv)
+    assert (r["stock_value_cents"], r["cogs_cents"]) == (4650, 350)
+
+
+def test_same_goods_name_with_two_explicit_codes_is_not_a_guessed_duplicate(inv):
+    m = inv["m"]
+    file = GOODS + "X42;Maitseaine;;kg;\nX43;Maitseaine;;kg;\n"
+    assert look(m, "items", file)["counts"]["new"] == 2
+    load(m, "items", file)
+    assert {x["sku"] for x in m.get("/api/v1/inventory/items").json() if x["name"] == "Maitseaine"} == {"X42", "X43"}

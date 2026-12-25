@@ -301,7 +301,8 @@
         "F26",
         "F53",
         "F54",
-        "F58"
+        "F58",
+        "F93"
       ],
       "backend": [
         {
@@ -327,6 +328,14 @@
         {
           "node": "tests/test_draft_document_links.py::test_a_note_with_an_invoice_is_neither_cancelled_nor_corrected",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_stock_import.py::test_a_name_without_a_number_never_becomes_a_second_item",
+          "minimum_cases": 4
+        },
+        {
+          "node": "tests/test_stock_import.py::test_same_goods_name_with_two_explicit_codes_is_not_a_guessed_duplicate",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -341,6 +350,10 @@
         {
           "node": "tests_e2e/test_delivery_note_ui.py::test_an_invoice_for_a_delivery_note_changes_the_cost_not_the_quantity",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_stock_file_ui.py::test_goods_import_asks_for_code_when_name_is_repeated",
+          "minimum_cases": 1
         }
       ]
     },
@@ -350,7 +363,8 @@
       "failure_catalog_ids": [
         "F29",
         "F30",
-        "F52"
+        "F52",
+        "F93"
       ],
       "backend": [
         {
@@ -368,6 +382,18 @@
         {
           "node": "tests/test_offline_refund_stock.py::test_offline_restock_and_waste_follow_original_sale_and_late_invoice",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_stock_import.py::test_recipe_product_code_and_name_must_identify_the_same_product",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_stock_import.py::test_imported_recipe_changes_only_future_sales_even_before_worker_runs",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_stock_import.py::test_a_product_number_and_name_that_disagree_are_refused",
+          "minimum_cases": 3
         }
       ],
       "browser": [
@@ -389,6 +415,10 @@
         },
         {
           "node": "tests_e2e/test_exact_quantity_ui.py::test_resaving_a_stock_count_keeps_the_counted_quantity",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_stock_file_ui.py::test_recipe_file_refuses_conflicting_product_name_and_code",
           "minimum_cases": 1
         }
       ]
