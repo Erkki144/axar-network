@@ -619,11 +619,20 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
         if o.status == "merged" and (o.lines or o.merged_into is None):
             f.fail(order_id=o.id, merged_into=o.merged_into, lines=len(o.lines),
                    reason="a merged bill keeps no lines and names the bill that holds them")
+        # A product may be on several lines (0054). Tickets, voids and moves name the product, so
+        # the kitchen's units are compared with all its lines together.
+        per_product: dict[int, list[int]] = defaultdict(lambda: [0, 0])
         for ln in o.lines:
-            on_lines.add((o.id, ln.product_id))
-            if ticket_qty.get((o.id, ln.product_id), 0) != ln.sent_quantity or ln.sent_quantity > ln.quantity:
-                f.fail(order_id=o.id, product_id=ln.product_id, ordered=ln.quantity, sent=ln.sent_quantity,
-                       on_tickets=ticket_qty.get((o.id, ln.product_id), 0))
+            per_product[ln.product_id][0] += ln.quantity
+            per_product[ln.product_id][1] += ln.sent_quantity
+            if not 0 <= ln.sent_quantity <= ln.quantity:
+                f.fail(order_id=o.id, line_id=ln.id, product_id=ln.product_id, ordered=ln.quantity,
+                       sent=ln.sent_quantity, reason="more of a line was sent than is on it")
+        for pid, (ordered, sent) in per_product.items():
+            on_lines.add((o.id, pid))
+            if ticket_qty.get((o.id, pid), 0) != sent:
+                f.fail(order_id=o.id, product_id=pid, ordered=ordered, sent=sent,
+                       on_tickets=ticket_qty.get((o.id, pid), 0))
         if o.status in ("paid", "invoiced", "closed") and o.sale_id is None:
             f.fail(order_id=o.id, status=o.status, reason="settled order without a sale")
         bill_total = s.get(Sale, o.sale_id).total_cents if o.sale_id else _order_total(s, tenant_id, o)
@@ -692,12 +701,14 @@ def _held_unit(s: Session, sale: Sale, ln, product) -> bool:
     """F62: the price the goods were put on the bill at, proved from the approved prices of that moment."""
     from . import catalog, offline
 
-    row = s.execute(select(OrderLine.held_price_cents, OrderLine.priced_at).join(Order, Order.id == OrderLine.order_id).where(
-        Order.tenant_id == sale.tenant_id, Order.sale_id == sale.id, OrderLine.product_id == ln.product_id)).first()
-    if product is None or row is None or row.priced_at is None or row.held_price_cents != ln.unit_price_cents:
+    if product is None:
         return False
-    return catalog.was_price(s, sale.tenant_id, product, sale.register.location_id, ln.unit_price_cents, row.priced_at,
-                             offline.offline_limit_hours(s, sale.tenant_id))
+    held_since = s.scalars(select(OrderLine.priced_at).join(Order, Order.id == OrderLine.order_id).where(
+        Order.tenant_id == sale.tenant_id, Order.sale_id == sale.id, OrderLine.product_id == ln.product_id,
+        OrderLine.held_price_cents == ln.unit_price_cents, OrderLine.priced_at.is_not(None))
+        .distinct().order_by(OrderLine.priced_at)).all()
+    return any(catalog.was_price(s, sale.tenant_id, product, sale.register.location_id, ln.unit_price_cents, at,
+                                 offline.offline_limit_hours(s, sale.tenant_id)) for at in held_since)
 
 
 def _older_unit(s: Session, sale: Sale, ln) -> int | None:

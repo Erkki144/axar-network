@@ -776,7 +776,9 @@ class OrderLine(Base):
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
-    __table_args__ = (UniqueConstraint("order_id", "product_id"),)
+    # 0054: a bill may hold a product on several lines ("one burger without onion, one plain"), so
+    # ``id`` is what names a line. SQLite must never give a removed line's id to another line.
+    __table_args__ = ({"sqlite_autoincrement": True},)
 
 
 class KitchenTicket(Base):

@@ -20,7 +20,7 @@ from test_offline_refund_stock import setup_stock
 from test_till_refund_stock import pid, work
 
 from axar_pos import reconcile, services
-from axar_pos.models import (AuthEvent, DeviceInbox, DiningTable, DrawerSession, Order, OutboxEvent, Payment, Product, Register,
+from axar_pos.models import (AuthEvent, DeviceInbox, DiningTable, DrawerSession, Order, OrderLine, OutboxEvent, Payment, Product, Register,
                              Sale, SyncOutbox)
 
 
@@ -190,6 +190,25 @@ def test_a_cash_refund_of_a_split_cash_bill_follows_it(shop, till, kati):
     assert failed_checks(shop) == []
 
 
+def test_one_item_on_two_lines_is_recorded_as_it_was_paid(shop, till, kati):
+    """0054: "one plain, one in a big cup". An older centre sent such a bill to review."""
+    open_drawer(kati, reg(till), 1_000)
+    till.up = False
+    coffee = next(p.id for p in till.rows(Product) if p.sku == "KOHV")
+    o = kati.post(f"/api/v1/registers/{reg(till)}/express-order", {}).json()
+    r = kati.put(f"/api/v1/orders/{o['id']}/lines", {"version": o["version"], "lines": [
+        {"product_id": coffee, "quantity": 2}, {"product_id": coffee, "quantity": 1, "note": "suur tass"}]})
+    assert r.status_code == 200, r.text
+    assert tender(kati, till, o["id"], "card", 750, 750)["bill"]["status"] == "paid"
+    till.up = True
+    deliver(till)
+    assert waiting(shop) == []
+    [s] = central(shop, Sale)
+    assert (s.total_cents, [(ln.line_no, ln.quantity, ln.gross_cents) for ln in s.lines]) == (750, [(1, 2, 500), (2, 1, 250)])
+    assert sorted(ln.quantity for ln in central(shop, OrderLine)) == [1, 2]
+    assert failed_checks(shop) == []
+
+
 def test_goods_sold_by_card_leave_the_centres_stock_once(shop, till, settings):  # noqa: F811
     stocked = setup_stock(shop["adm"], shop["loc"], pid(shop))[0]               # 10 kg; a coffee takes one
     assert till.enroll(code_for(shop)).status_code == 201
@@ -350,11 +369,11 @@ def twice(p):
     (lambda p: payment(p, "cash", by="stranger"), "authority"),
     (lambda p: payment(p, "cash", at="2099-01-01T00:00:00+00:00"), "invalid payload"),
     (lambda p: p["expect"].update(cash_due_cents=295), "cash_mismatch"),
-    (lambda p: p.update(lines=[["KOHV", 1], ["KOHV", 1]]), "invalid payload"),
+    (lambda p: p.update(lines=[["KOHV", 1], ["KOHV", 2]]), "price_mismatch"),
     (lambda p: p.update(order_id="1"), "invalid payload"),
     (twice, "bill_duplicate"),
 ], ids=["old-till", "none", "not-rows", "discount", "sum", "float", "unknown-card", "method", "card-rounding", "card-id",
-        "cash-rounding", "five-cents-less", "short", "shift", "person", "future", "cash-due", "same-product", "order-id", "one-id-twice"])
+        "cash-rounding", "five-cents-less", "short", "shift", "person", "future", "cash-due", "one-too-many", "order-id", "one-id-twice"])
 def test_a_bill_that_does_not_add_up_waits_and_leaves_nothing(shop, till, kati, change, reason):
     open_drawer(kati, reg(till), 1_000)
     order = start_bill(kati, till)

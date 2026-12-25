@@ -15,7 +15,6 @@ ONE_ROW = {
     ("drawer_sync.py", "_join"): "asks only if the drawer is already claimed",
     ("inventory.py", "_restocked_sale_line"): "one line number of one refund",
     ("offline.py", "queue"): "asks only if anything was refused",
-    ("reconcile.py", "_held_unit"): "a product is once on a bill (unique), and a bill becomes one sale",
     ("services.py", "check_free_refund"): "one person by id",
 }
 FRESH = (ast.List, ast.Dict, ast.Set, ast.Call, ast.Constant, ast.ListComp, ast.DictComp)

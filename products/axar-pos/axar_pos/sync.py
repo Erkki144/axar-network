@@ -445,8 +445,6 @@ def _record_bill(s: Session, tenant_id: str, device_id: str, payload: dict, reg:
                  now: datetime, made_at: datetime, settings, total_cents: int, closed_shift_id: int | None, before_commit, **kw):
     """One bill of a till with its tenders. A shift that took part of the cash and is closed at the
     centre changes only on a manager's retry, like every closed shift."""
-    if len({ln.product_id for ln in lines}) != len(lines):
-        raise _Quarantine("invalid payload: a bill has one row per product")
     order_id = _uuid(payload.get("order_id"), "order_id")
     table = payload.get("table")
     code = table.get("code") if isinstance(table, dict) and table.get("kind") == "table" else None

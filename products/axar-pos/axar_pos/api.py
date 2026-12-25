@@ -83,6 +83,7 @@ class OrderLineIn(Strict):
     unit_price_cents: Annotated[int, Field(strict=True, ge=1, le=10_000_000)] | None = None
     note: Note = None
     course: Annotated[int, Field(strict=True, ge=1, le=4)] | None = None   # owner 08.12: käik; None = at once
+    line_id: Id | None = None   # an existing line of the bill; see ``orders.set_lines``
 
 
 class SoldOutIn(Strict):
@@ -383,6 +384,7 @@ class OrderVoidIn(Strict):
     """Owner 07.12: take an item the kitchen already has off an open bill."""
     version: Version
     product_id: Id
+    line_id: Id | None = None   # the bill line; needed only when the product is on several lines
     quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
     reason_code: Literal["CUSTOMER_CHANGED", "KITCHEN_ERROR", "WRONG_ITEM", "OTHER"]
     reason_text: Annotated[str, Field(max_length=300)] | None = None
@@ -395,6 +397,7 @@ Pct = Annotated[int, Field(strict=True, ge=1, le=100)]
 class OrderDiscountIn(Strict):
     """Owner 07.12: % off one line of an open bill (null pct removes the discount)."""
     version: Version
+    line_id: Id | None = None   # the bill line; needed only when the product is on several lines
     pct: Pct | None
     reason_code: DiscountReason | None = None
     reason_text: Annotated[str, Field(max_length=140)] | None = None
@@ -514,6 +517,7 @@ class OrderMoveIn(Strict):
 
 class SplitLineIn(Strict):
     product_id: Id
+    line_id: Id | None = None   # the bill line; needed only when the product is on several lines
     quantity: Annotated[int, Field(ge=1, le=9999)]
 
 
@@ -534,6 +538,7 @@ class OrderMergeIn(Strict):
 class DiscountApprovalRequest(Strict):
     order_id: Annotated[str, Field(min_length=1, max_length=36)]
     product_id: Id
+    line_id: Id | None = None   # the bill line; needed only when the product is on several lines
     pct: Pct
     reason_code: DiscountReason
     reason_text: Annotated[str, Field(max_length=140)] | None = None
@@ -542,6 +547,7 @@ class DiscountApprovalRequest(Strict):
 class OrderVoidApprovalRequest(Strict):
     order_id: Annotated[str, Field(min_length=1, max_length=36)]
     product_id: Id
+    line_id: Id | None = None   # the bill line; needed only when the product is on several lines
     quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
     reason_code: Literal["CUSTOMER_CHANGED", "KITCHEN_ERROR", "WRONG_ITEM", "OTHER"]
     reason_text: Annotated[str, Field(max_length=300)] | None = None
@@ -1514,7 +1520,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id, "merged_into": o.merged_into,
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
             "fired_course": o.fired_course,
-            "lines": [{"product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
+            "lines": [{"line_id": ln.id, "product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
                        "unit_price_cents": ln.unit_price_cents, "held_price_cents": ln.held_price_cents, "note": ln.note,
                        "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
                        "discount_text": ln.discount_text, "course": ln.course, "held": orders.held(o, ln)}
@@ -1599,7 +1605,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def order_lines(order_id: str, body: OrderLinesIn, who: Waiter, s: Db):
         visible_order(s, who, order_id)
         o = orders.set_lines(s, who.tenant_id, order_id, body.version,
-                             [(x.product_id, x.quantity, x.unit_price_cents, x.note, x.course) for x in body.lines],
+                             [(x.product_id, x.quantity, x.unit_price_cents, x.note, x.course, x.line_id) for x in body.lines],
                              settings.clock())
         return order_out(o)
 
@@ -1620,13 +1626,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if replay is None:   # a replay was approved (and the approval consumed) the first time
                 a = auth.peek_approval(s, who, x_approval_id, "order_void",
                                        orders.void_request_hash(order_id, body.product_id, body.quantity,
-                                                                body.reason_code, body.reason_text), now)
+                                                                body.reason_code, body.reason_text, body.line_id), now)
                 approved_by, approval_id = a.approver_id, a.id
 
                 def before_commit(sess, approval_id=a.id):
                     auth.consume_approval(sess, approval_id, now)
         v, ticket, replayed = orders.void_sent(
-            s, who.tenant_id, order_id, body.version, product_id=body.product_id, quantity=body.quantity,
+            s, who.tenant_id, order_id, body.version, product_id=body.product_id, line_id=body.line_id, quantity=body.quantity,
             reason_code=body.reason_code, reason_text=body.reason_text, actor=who.staff_id or who.cashier_id,
             approved_by=approved_by, approval_id=approval_id, idempotency_key=idempotency_key, now=now,
             before_commit=before_commit)
@@ -1654,12 +1660,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 approved_by = who.staff_id or who.cashier_id
             else:
                 a = auth.peek_approval(s, who, x_approval_id, "discount", orders.discount_request_hash(
-                    order_id, product_id, body.pct, body.reason_code, body.reason_text), now)
+                    order_id, product_id, body.pct, body.reason_code, body.reason_text, body.line_id), now)
                 approved_by = a.approver_id
 
                 def before_commit(sess, approval_id=a.id):
                     auth.consume_approval(sess, approval_id, now)
-        o = orders.set_discount(s, who.tenant_id, order_id, body.version, product_id=product_id, pct=body.pct,
+        o = orders.set_discount(s, who.tenant_id, order_id, body.version, product_id=product_id, line_id=body.line_id, pct=body.pct,
                                 reason_code=body.reason_code, reason_text=body.reason_text,
                                 actor=who.staff_id or who.cashier_id, approved_by=approved_by, now=now,
                                 before_commit=before_commit)
@@ -1692,7 +1698,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         visible_order(s, who, order_id)
         orders.get_table(s, who.tenant_id, body.table_id)
         return order_out(orders.split_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
-                                            lines=[(x.product_id, x.quantity) for x in body.lines],
+                                            lines=[(x.product_id, x.quantity, x.line_id) for x in body.lines],
                                             actor=who.cashier_id, now=settings.clock()))
 
     @app.post("/api/v1/orders/{order_id}/merge")
@@ -2159,11 +2165,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif body.action == "order_void":
             r = OrderVoidApprovalRequest.model_validate(body.request)
             visible_order(s, who, r.order_id)
-            req_hash = orders.void_request_hash(r.order_id, r.product_id, r.quantity, r.reason_code, r.reason_text)
+            req_hash = orders.void_request_hash(r.order_id, r.product_id, r.quantity, r.reason_code, r.reason_text, r.line_id)
         elif body.action == "discount":
             r = DiscountApprovalRequest.model_validate(body.request)
             visible_order(s, who, r.order_id)
-            req_hash = orders.discount_request_hash(r.order_id, r.product_id, r.pct, r.reason_code, r.reason_text)
+            req_hash = orders.discount_request_hash(r.order_id, r.product_id, r.pct, r.reason_code, r.reason_text, r.line_id)
         elif body.action == "drawer_close":
             r = DrawerCloseApprovalRequest.model_validate(body.request)
             req_hash = drawer_close_hash(r.drawer_id, r.counted_cents)
