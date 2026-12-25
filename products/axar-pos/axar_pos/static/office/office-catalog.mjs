@@ -44,6 +44,15 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
     after: (r) => (r.prices ? ` Teise inimese kinnitust ootab ${r.prices} hinda.` : ''),
   });
 
+  const listFile = createFileBox({ el, stateBox, announce, button, field, errText }, {
+    id: 'cat-listfile', title: 'Müügikohtade hinnad failist', what: 'toote hinnad', column: 'Toode', noNumber: 'tootenumber puudub', said: 'Hinnad loetud sisse',
+    help: 'Laadi hinnad alla: iga hinnakiri on omas veerus. Kirjuta lahtrisse hind koos käibemaksuga või „ei müüda“; tühi lahter jääb nagu on. Enne sisselugemist näed kõiki muudatusi. Hinnad vajavad teise inimese kinnitust.',
+    download: ['Laadi hinnakirjad alla (CSV)', 'hinnakirjad.csv', () => call('/api/v1/pricing/lists/export')],
+    look: (body) => call('/api/v1/pricing/lists/import/preview', { method: 'POST', body }),
+    load: (body) => call('/api/v1/pricing/lists/import', { method: 'POST', body }),
+    after: (r) => (r.prices ? ` Teise inimese kinnitust ootab ${r.prices} hinda.` : ''),
+  });
+
   const priceText = (c) => (c == null ? 'ei müüda' : formatEuro(c));
   const when = (iso) => new Date(iso).toLocaleString('et-EE');
   function select(id, options, value) {
@@ -95,7 +104,8 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
       st.groups = groups.data; st.lists = lists.data;
       const at = document.activeElement;
       body.replaceChildren(pendingBox(body, pending.data), productsBox(body), newProduct(),
-        file.box(() => render(body)), groupsBox(body), listsBox(body, outlets.data));
+        file.box(() => render(body)), groupsBox(body), listsBox(body, outlets.data),
+        ...(st.lists.length ? [listFile.box(() => render(body))] : []));
       if (newForm.box.contains(at)) at.focus({ preventScroll: true });     // the same fields, put back: the cursor too
       if (st.product) await openProduct(body, st.product, { keep: true });
     } catch (e) { if (turn === drawn) body.replaceChildren(stateBox('error', errText(e))); }

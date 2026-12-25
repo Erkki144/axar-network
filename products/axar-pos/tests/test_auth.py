@@ -751,6 +751,13 @@ def test_loading_products_from_a_file_needs_the_whole_company(shop, world):
         assert who.post("/api/v1/pricing/prices/approve", {"version_ids": ["x"]}).status_code == 403
     assert shop["till"].get("/api/v1/catalog/export").status_code == 403
     assert shop["adm"].post("/api/v1/catalog/import", {**body, "hash": seen}).status_code == 200
+    shop["adm"].post("/api/v1/pricing/lists", {"name": "Sadam"})
+    prices = {"text": "Tootenumber;Sadam\nTEE;1,20\n"}
+    for who in (shop["till"], mgr):
+        assert who.post("/api/v1/pricing/lists/import/preview", prices).status_code == 403
+        assert who.post("/api/v1/pricing/lists/import", {**prices, "hash": seen}).status_code == 403
+    assert shop["till"].get("/api/v1/pricing/lists/export").status_code == 403
+    assert shop["adm"].post("/api/v1/pricing/lists/import/preview", prices).json()["counts"]["change"] == 1
     # the same for goods and recipes: a file reaches every outlet
     for what, text in (("items", "Nimi;Ühik\nSool;kg\n"), ("recipes", "Toode;Koostisosa;Kogus;Ühik\nSai;Sool;1;g\n")):
         for who in (shop["till"], mgr):

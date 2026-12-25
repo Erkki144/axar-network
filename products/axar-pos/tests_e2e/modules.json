@@ -183,6 +183,9 @@
    "kontor",
    "ladu"
   ],
+  "test_price_file_ui.py": [
+   "kontor"
+  ],
   "test_office_catalog_file_ui.py": [
    "kontor"
   ],
