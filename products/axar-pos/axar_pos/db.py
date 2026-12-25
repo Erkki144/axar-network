@@ -12,7 +12,8 @@ from sqlalchemy import create_engine, event, inspect, null, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import QueuePool, StaticPool
+from sqlalchemy.util import queue as sqla_queue
 
 from .models import Base, DiningTable, Location, Product, Register, TaxRate, Tenant, Warehouse
 
@@ -79,6 +80,52 @@ def _writer_queue(database: str | None) -> _WriterQueue:
         return q
 
 
+class _FairQueue(sqla_queue.Queue):
+    """F88: a returned connection goes straight to whoever has waited longest. SQLAlchemy only wakes a waiter:
+    the thread that has just given its connection back asks again, takes it first, and the waiter starts over at
+    the end. One of 21 tills on 15 connections could wait until its time was over while the others kept selling."""
+
+    def __init__(self, maxsize: int = 0, use_lifo: bool = False) -> None:
+        super().__init__(maxsize, use_lifo)
+        self._waiting: deque[tuple[threading.Event, list]] = deque()      # each: "it is yours", [the connection]
+
+    def get(self, block: bool = True, timeout: float | None = None):
+        with self.mutex:                                # a free connection lies here only when nobody waits
+            if not self._empty():
+                return self._get()
+            if not block:
+                raise sqla_queue.Empty
+            me: tuple[threading.Event, list] = (threading.Event(), [])
+            self._waiting.append(me)
+        try:
+            me[0].wait(timeout)
+        except BaseException:
+            with self.mutex:
+                if me[1]:
+                    self.put(me[1].pop(), False)
+                else:
+                    self._waiting.remove(me)
+            raise
+        with self.mutex:
+            if me[1]:                                   # also when it came in the very last moment
+                return me[1].pop()
+            self._waiting.remove(me)
+            raise sqla_queue.Empty
+
+    def put(self, item, block: bool = True, timeout: float | None = None) -> None:
+        with self.mutex:
+            if self._waiting:
+                turn, box = self._waiting.popleft()
+                box.append(item)
+                turn.set()
+            else:
+                super().put(item, block, timeout)
+
+
+class _FairPool(QueuePool):
+    _queue_class = _FairQueue
+
+
 def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
     kwargs: dict = {}
     if url.startswith("sqlite"):
@@ -89,8 +136,10 @@ def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
             # F68: more connections than the server has request threads (40), so everyone waits in the one
             # fair writer queue below. With the default 15 the 16th till was refused after pool_timeout.
             kwargs["max_overflow"] = 45
-    if pool_timeout is not None and "poolclass" not in kwargs:
-        kwargs["pool_timeout"] = pool_timeout     # QueuePool: wait for a free connection, then TimeoutError
+    if "poolclass" not in kwargs:
+        kwargs["poolclass"] = _FairPool
+        if pool_timeout is not None:
+            kwargs["pool_timeout"] = pool_timeout     # wait for a free connection, then TimeoutError
     engine = create_engine(url, **kwargs)
 
     if url.startswith("sqlite"):
