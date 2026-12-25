@@ -339,13 +339,13 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
             office.click("#invoices-csv")
         with open(downloaded.value.path(), encoding="utf-8-sig", newline="") as file:
             csv_rows = list(csv.DictReader(file, delimiter=";"))
-        assert len(csv_rows) == 2
+        assert [row["Dokument"] for row in csv_rows].count("Arve") == 2 and len(csv_rows) == 3
 
         def cents(value):
             return int(Decimal(value.replace(",", ".")) * 100)
 
-        assert sum(cents(row["Kokku €"]) for row in csv_rows) == 2070
-        assert sum(cents(row["Tagastatud €"]) for row in csv_rows) == 590
+        assert sum(cents(row["Kokku €"]) for row in csv_rows if row["Dokument"] == "Arve") == 2070
+        assert sum(cents(row["Kokku €"]) for row in csv_rows if row["Dokument"] == "Kreeditarve") == -590
 
         # ---------------------------------------------------------------- 11. independent check
         tok = httpx.post(f"{srv.base}/api/v1/auth/login", json={
@@ -355,6 +355,7 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         day = httpx.get(f"{srv.base}/api/v1/reports/daily", headers=h).json()
         assert (day["sale_count"], day["total_cents"], day["refund_total_cents"]) == (2, 2070, 590), day
         assert (day["net_total_cents"], day["net_vat_cents"], day["net_cash_cents"]) == (1480, 286, 890), day
+        assert [sum(cents(row[k]) for row in csv_rows) for k in ("Kokku €", "Käibemaks €")] == [1480, 286]   # F76
         stock = {x["name"]: (x["qty_micro"], x["value_cents"])
                  for x in httpx.get(f"{srv.base}/api/v1/inventory/stock", headers=h).json()}
         assert stock["Kartul"] == (8_000_000, 4000), stock

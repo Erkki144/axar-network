@@ -62,16 +62,19 @@ def test_independent_financial_oracle(day):
     assert export.status_code == 200, export.text
     assert export.headers["content-type"].startswith("text/csv")
     rows = list(csv.DictReader(io.StringIO(export.text.lstrip("\ufeff")), delimiter=";"))
-    assert len(rows) == 3
+    assert len(rows) == 4                                       # 3 invoices and 1 credit note
     def cents(value):
         return int(Decimal(value.replace(",", ".")) * 100)
 
     assert {r["Makseviis"]: tuple(cents(r[k]) for k in
-            ("Kokku €", "Käibemaks €", "Neto €", "Tagastatud €")) for r in rows} == {
-        "Sularaha": (4220, 817, 3403, 1240),
-        "Segamakse": (3276, 634, 2642, 0),
-        "Ülekanne": (1000, 194, 806, 0),
+            ("Kokku €", "Käibemaks €", "Neto €")) for r in rows if r["Dokument"] == "Arve"} == {
+        "Sularaha": (4220, 817, 3403),
+        "Segamakse": (3276, 634, 2642),
+        "Ülekanne": (1000, 194, 806),
     }
+    assert [tuple(cents(r[k]) for k in ("Kokku €", "Käibemaks €", "Neto €"))
+            for r in rows if r["Dokument"] == "Kreeditarve"] == [(-1240, -240, -1000)]
+    assert (sum(cents(r["Kokku €"]) for r in rows), sum(cents(r["Käibemaks €"]) for r in rows)) == (7256, 1405)
 
     invoices = m.get("/api/v1/receivables/invoices")
     assert invoices.status_code == 200, invoices.text

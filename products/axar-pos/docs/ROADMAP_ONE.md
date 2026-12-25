@@ -44,7 +44,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Kassa andmebaasi uuendus jätab uued veerud lisamata (enne 0042 tehtud andmebaasid, F73) | korratud | ühendatud #297 |
 | Üle päevapiiri kestnud vahetuse sahtliraha loeti kahes Z-aruandes; pärast südaööd avatud vahetus oli vale päeva Z-s (F74) | korratud | ühendatud #298 |
 | Võlgade kokkuvõte loeb ainult 200 viimast arvet | agendi leid | |
-| Perioodi CSV paneb tagastuse algse müügi perioodi | agendi leid | |
+| Perioodi CSV ja arvete kokkuvõte panid tagastuse algse müügi perioodi (F76) | korratud | mustand `claude/period-csv-refunds` |
 | Tootekaardi triipkood ei tööta kassas | agendi leid | |
 
 ## 3. Et igapäevane töö oleks mugav
