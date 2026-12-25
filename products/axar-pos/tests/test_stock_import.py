@@ -256,3 +256,30 @@ def test_another_companys_goods_are_not_found(inv, b):
     other = b.as_role("manager")
     assert other.post("/api/v1/catalog/products", {"sku": "OMA", "name": "Oma", "base_price_cents": 100}).status_code == 201
     assert "laokaupade seas ei ole" in errors(look(other, "recipes", RECIPES + "OMA;;POTATO;;1;g\n"))
+
+
+@pytest.mark.parametrize("rows", [
+    "SUPP;Supp (partii);;Kartul;200;g", "SUPP;Kartulisupp;;Kartul;200;g\nSUPP;Supp (partii);;MUNA;1;tk",
+    "SUPP;Hernesupp;;Kartul;200;g"])
+def test_a_product_number_and_name_that_disagree_are_refused(inv, rows):
+    """PRIME review 25.12: the number won silently, so the recipe could go to a product nobody meant."""
+    m, app = inv["m"], inv["app"]
+    before = size(app)
+    text = RECIPES + rows + "\n"
+    assert "number SUPP on „Kartulisupp“, aga failis on nimi" in errors(look(m, "recipes", text))
+    load(m, "recipes", text, expect=422)
+    assert size(app) == before
+    assert look(m, "recipes", RECIPES + "SUPP;  kartulisupp ;;Kartul;200;g\n")["counts"]["new"] == 1    # case and spaces do not matter
+
+
+@pytest.mark.parametrize("rows,line", [
+    ("S1;Sool;;kg;\n;sool;;kg;", 3), (";Sool;;kg;\nS1;SOOL;;kg;", 2), ("POTATO;Sool;;;\n;Sool;;kg;", 3), (";Kartul;;;X\nK2;Kartul;;kg;", 2)])
+def test_a_name_without_a_number_never_becomes_a_second_item(inv, rows, line):
+    """PRIME review 25.12: „S1;Sool“ and „;Sool“ in one file made two goods called Sool."""
+    m, app = inv["m"], inv["app"]
+    before = size(app)
+    p = look(m, "items", GOODS + rows + "\n")
+    bad = [r for r in p["rows"] if r["action"] == "error"]
+    assert [r["line"] for r in bad] == [line] and "kirjuta siia ka kaubakood" in bad[0]["errors"][0]
+    load(m, "items", GOODS + rows + "\n", expect=422)
+    assert size(app) == before

@@ -80,6 +80,10 @@ def _counts(rows: list[dict]) -> dict[str, int]:
     return {k: sum(r["action"] == k for r in rows) for k in ("new", "change", "same", "error")}
 
 
+def _low(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
 class _Named:
     """Things with a number and a name (products, stock goods), found the way people write them."""
 
@@ -89,7 +93,7 @@ class _Named:
         self.by_name: dict[str, list] = {}
         for x in rows:
             self.by_sku.setdefault(x.sku.casefold(), []).append(x)
-            self.by_name.setdefault(" ".join(x.name.casefold().split()), []).append(x)
+            self.by_name.setdefault(_low(x.name), []).append(x)
 
     def number(self, sku: str):
         hits = self.by_sku.get(sku.casefold(), [])
@@ -99,7 +103,7 @@ class _Named:
         return (exact or hits or [None])[0]
 
     def name(self, name: str):
-        hits = self.by_name.get(" ".join(name.casefold().split()), [])
+        hits = self.by_name.get(_low(name), [])
         hits = [x for x in hits if x.active] or hits
         if len(hits) > 1:
             raise _Bad(f"{self.one} nimega „{name[:60]}“ on mitu; kirjuta ka number: " + ", ".join(x.sku for x in hits[:5]))
@@ -123,7 +127,7 @@ def _goods(s: Session, tenant_id: str, text: str) -> tuple[dict, list[dict], _Gr
     groups = _Groups(list(s.scalars(select(ItemGroup).where(ItemGroup.tenant_id == tenant_id).order_by(ItemGroup.id))))
     used = {x.sku for x in items} | set(s.scalars(select(Product.sku).where(Product.tenant_id == tenant_id)))
     seen_at: dict[object, int] = {}
-    shown, todo = [], []
+    shown, todo, named = [], [], []
     for line, cells, where in rows:
         errors: list[str] = []
         notes: list[str] = []
@@ -177,7 +181,7 @@ def _goods(s: Session, tenant_id: str, text: str) -> tuple[dict, list[dict], _Gr
             if got["kind"] is None and "kind" not in unread:
                 got["kind"] = "ingredient"
                 notes.append("liik puudub failis; lisatakse toorainena")
-            if got["sku"] and got["name"] and " ".join(got["name"].casefold().split()) in known.by_name:
+            if got["sku"] and got["name"] and _low(got["name"]) in known.by_name:
                 notes.append("sellise nimega kaup on teise koodiga juba olemas")
             fields = {"sku": got["sku"], "name": got["name"], "kind": got["kind"], "uom": got["uom"], "group_id": got["group"]}
             if not errors:
@@ -201,6 +205,14 @@ def _goods(s: Session, tenant_id: str, text: str) -> tuple[dict, list[dict], _Gr
         shown.append({"line": line, "sku": it.sku if it else got["sku"] or "", "name": got["name"] or (it.name if it else ""),
                       "action": action, "changes": changes, "errors": errors, "notes": notes})
         todo.append({"item": it, "fields": fields, "action": action})
+        named.append((None if got["sku"] or not got["name"] else _low(got["name"]), _low(got["name"] or "")))
+    # A row without a number stands for its name: the same name on another row leaves open which one is meant.
+    for i, (alone, _name) in enumerate(named):
+        other = next((j for j, (_alone, n) in enumerate(named) if alone and j != i and n == alone), None)
+        if other is not None and shown[i]["action"] != "error":
+            shown[i].update(action="error", changes=[], errors=[
+                f"sama nimi on ka real {shown[other]['line']}; kirjuta siia ka kaubakood"])
+            todo[i]["action"] = "error"
     used |= {r["fields"]["sku"] for r in todo if r["item"] is None and r["fields"].get("sku")}
     for row, r in zip(shown, todo):                       # numbers last: none may meet one written further down
         if r["action"] == "new" and not r["fields"]["sku"]:
@@ -298,6 +310,8 @@ def _recipes(s: Session, tenant_id: str, text: str, today: date) -> tuple[dict, 
                     p = products.number(sku) if sku else products.name(name)
                     if p is None:
                         why = f"toodet „{(sku or name)[:60]}“ ei ole; lisa see enne"
+                    elif sku and name and _low(name) != _low(p.name):     # which one was meant is not ours to guess
+                        why = f"number {p.sku} on „{p.name}“, aga failis on nimi „{name[:60]}“"
                 except _Bad as e:
                     why = str(e)
                 same = block is not None and (p is not None and block["product"] is p
@@ -310,8 +324,8 @@ def _recipes(s: Session, tenant_id: str, text: str, today: date) -> tuple[dict, 
                     blocks.append(block)
                     if p:
                         block_of[p.id] = block
-                    if why:
-                        problem(why)
+                if why:
+                    problem(why)
             elif block is None:
                 block = {"line": line, "product": None, "sku": "", "name": "", "lines": {}, "at": {}, "errors": [], "notes": []}
                 blocks.append(block)
@@ -322,7 +336,7 @@ def _recipes(s: Session, tenant_id: str, text: str, today: date) -> tuple[dict, 
             it = goods.number(code) if code else goods.name(item_name)
             if it is None:
                 raise _Bad(f"kaupa „{(code or item_name)[:60]}“ laokaupade seas ei ole; lisa see enne")
-            if code and item_name and " ".join(item_name.casefold().split()) != " ".join(it.name.casefold().split()):
+            if code and item_name and _low(item_name) != _low(it.name):
                 raise _Bad(f"kood {code} on „{it.name}“, aga failis on nimi „{item_name[:60]}“")
             if not it.active:
                 raise _Bad(f"kaup „{it.name}“ ei ole kasutusel")
