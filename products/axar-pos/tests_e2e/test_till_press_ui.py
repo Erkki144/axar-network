@@ -32,12 +32,16 @@ def let_go(page):
 
 
 def middle(target):
-    """Found and measured in one step: a redraw may replace the button at any other moment."""
-    expect(target).to_be_visible()
-    spots = target.evaluate_all("""(all) => all.map((e) => { e.scrollIntoView({ block: 'nearest' });
-        const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })""")
-    assert len(spots) == 1, spots
-    return spots[0]
+    """Where to press. Playwright finds the button and measures it in two steps, and a redraw may come between:
+    a button that is off the page measures 0,0, and the press went to the corner of the screen (CI 25.12)."""
+    for _ in range(20):
+        expect(target).to_be_visible()
+        spots = target.evaluate_all("""(all) => all.map((e) => { e.scrollIntoView({ block: 'nearest' });
+            const b = e.getBoundingClientRect(); return e.isConnected && [b.x + b.width / 2, b.y + b.height / 2]; })""")
+        assert len(spots) <= 1, spots
+        if spots and spots[0]:
+            return spots[0]
+    raise AssertionError("the button is redrawn all the time")
 
 
 class Mouse:
@@ -96,6 +100,17 @@ def kitchen(device):  # noqa: F811
     expect(cook.locator(".ticket")).to_have_count(2)
     cook.waiter = waiter
     return cook
+
+
+def test_a_button_redrawn_while_it_is_measured_is_measured_again(kitchen):
+    """The helper above, not the till: the first button found is taken away before it is measured."""
+    b = card(kitchen, 1).locator(".ticket-ready")
+    want = middle(b)
+    kitchen.evaluate("""() => { const f = Element.prototype.scrollIntoView; let once = true;
+        Element.prototype.scrollIntoView = function (o) {
+            if (once) { once = false; const c = this.closest('.ticket'); c.replaceWith(c.cloneNode(true)); }
+            return f.call(this, o); }; }""")
+    assert middle(b) == want and want != [0, 0]
 
 
 @HANDS
