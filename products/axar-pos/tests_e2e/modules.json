@@ -172,6 +172,9 @@
    "retseptuur",
    "kassa"
   ],
+  "test_fill_product_ui.py": [
+   "kontor"
+  ],
   "test_office_live_stock_ui.py": [
    "kontor",
    "ladu"
