@@ -6,11 +6,13 @@ the Enter pressed whatever was in use: after a tap on coffee, scanning a pastry 
 
 from __future__ import annotations
 
+import time
+
 import httpx
 import pytest
 from playwright.sync_api import expect
 
-from test_cashier_ui import add, open_drawer, sales, wait_quote
+from test_cashier_ui import add, drawer_action, open_drawer, sales, wait_quote
 from test_catalog_ui import second
 from test_menu_stays_current_ui import at, mark_sold_out
 from test_open_bill_price_ui import MANAGER, reprice
@@ -50,10 +52,22 @@ def till(coded, phone):
     return phone
 
 
+def keys(page, text, gap_ms):
+    """Types ``text`` and Enter with exactly this much time between the keys, however busy the test computer is."""
+    cdp = page.context.new_cdp_session(page)
+    at_s = time.time()
+    for k in [*text, "Enter"]:
+        char = "\r" if k == "Enter" else k
+        code = {"windowsVirtualKeyCode": 13 if k == "Enter" else ord(k)} if k == "Enter" or k.isdigit() else {}
+        cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": k, "text": char, "timestamp": at_s, **code})
+        cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": k, "timestamp": at_s + 0.001, **code})
+        at_s += gap_ms / 1000
+    cdp.detach()
+
+
 def scan(page, code):
-    """As a scanner does: no pause between the keys, Enter last."""
-    page.keyboard.type(code)
-    page.keyboard.press("Enter")
+    """As a scanner does: hardly a pause between the keys, Enter last."""
+    keys(page, code, 10)
 
 
 def basket(page):
@@ -207,3 +221,107 @@ def test_a_code_that_is_also_another_products_sku_is_refused(till, coded):
     till.keyboard.press("Enter")
     till.wait_for_timeout(300)
     expect(till.locator("#basket-count")).to_have_text("0")
+
+
+# F84: a scan while a sum is being typed. Before: a short code became the sum, a long one left a field nobody can pay with.
+OWN = "471"                                                         # our own short code: also a possible sum
+
+
+def test_a_scan_does_not_change_the_cash_received(till, coded):
+    add(till, "Kohv")
+    wait_quote(till)
+    till.click("#pay-button")
+    till.fill("#tender-input", "10,00")
+    change = till.locator("#change-preview").text_content()
+    for code in (OWN, COFFEE):
+        till.locator("#tender-input").select_text()
+        scan(till, code)
+        expect(till.locator("#tender-input")).to_have_value("10,00")
+        expect(till.locator("#scan-note")).to_contain_text(code)
+        expect(till.locator("#scan-note")).to_be_visible()
+        expect(till.locator("#change-preview")).to_have_text(change)
+        expect(till.locator("#confirm-payment")).to_be_enabled()
+    till.locator("#tender-input").press("End")                      # behind what is already there
+    scan(till, COFFEE)
+    expect(till.locator("#tender-input")).to_have_value("10,00")
+    assert sales(coded) == []
+    till.click("#confirm-payment")
+    expect(till.locator("#receipt")).to_be_visible()
+    (sale,) = sales(coded)
+    assert sale["tendered_cents"] == 1000
+    assert sum(line["quantity"] for line in sale["lines"]) == 1
+
+
+def test_a_scan_changes_neither_sum_of_a_split_bill(till, coded):
+    at(till, "tables")
+    add(till, "Kohv", 4)
+    expect(till.locator("#basket-count")).to_have_text("4")
+    wait_quote(till)
+    till.click("#split-button")
+    till.fill("#bill-amount", "5,00")
+    till.fill("#bill-tendered", "20,00")
+    expect(till.locator("#bill-change")).to_have_text("15,00 €")
+    for field in ("#bill-amount", "#bill-tendered"):
+        for code in (COFFEE, OWN):
+            till.locator(field).select_text()
+            scan(till, code)
+            expect(till.locator("#scan-note")).to_contain_text(code)
+            expect(till.locator("#bill-amount")).to_have_value("5,00")
+            expect(till.locator("#bill-tendered")).to_have_value("20,00")   # the bill resets it when the amount changes
+            expect(till.locator("#bill-change")).to_have_text("15,00 €")
+    till.click("#bill-confirm")
+    expect(till.locator("#bill-paid")).to_have_text("5,00 €")
+    expect(till.locator("#bill-remaining")).to_have_text("5,00 €")
+
+
+def test_a_scan_is_not_a_free_amount(till):
+    """Its Enter would add 471,00 € to the basket."""
+    tile(till, "Vaba summa").click()
+    till.fill("#free-amount", "12,40")
+    till.locator("#free-amount").select_text()
+    scan(till, OWN)
+    expect(till.locator("#scan-note")).to_contain_text(OWN)
+    expect(till.locator("#free-amount")).to_have_value("12,40")
+    expect(till.locator("#modal")).to_be_visible()
+    expect(till.locator("#basket-count")).to_have_text("0")
+    till.locator("#free-amount").press("Enter")                     # a person's Enter still adds it
+    expect(till.locator("#modal")).to_be_hidden()
+    wait_quote(till)
+    expect(till.locator("#mini-total")).to_have_text("12,40 €")
+
+
+def test_a_scan_is_not_counted_cash_nor_a_cash_movement(till):
+    drawer_action(till, "cash-in")
+    till.fill("#cash-move-amount", "30,00")
+    till.locator("#cash-move-amount").select_text()
+    scan(till, OWN)
+    expect(till.locator("#scan-note")).to_contain_text(OWN)
+    expect(till.locator("#cash-move-amount")).to_have_value("30,00")
+    till.click("#close-modal")
+    drawer_action(till, "menu-close-drawer")
+    till.locator("#counted-input").focus()
+    scan(till, COFFEE)
+    expect(till.locator("#counted-input")).to_have_value("")
+    till.fill("#counted-input", "50,00")
+    expect(till.locator("#scan-note")).to_have_count(0)             # the message goes when a sum is typed
+    till.click("#close-next")
+    expect(till.locator("#confirm-close")).to_be_visible()
+
+
+def test_a_sum_typed_by_hand_is_kept(till):
+    """A quick typist: 80 ms between the keys, Enter included."""
+    tile(till, "Vaba summa").click()
+    till.locator("#free-amount").focus()
+    keys(till, "12,40", 80)
+    expect(till.locator("#modal")).to_be_hidden()
+    wait_quote(till)
+    expect(till.locator("#mini-total")).to_have_text("12,40 €")
+
+
+def test_a_slow_scanner_is_still_known_by_the_length_of_the_code(till):
+    tile(till, "Vaba summa").click()
+    till.fill("#free-amount", "12,40")
+    till.locator("#free-amount").select_text()
+    keys(till, SOUP, 90)
+    expect(till.locator("#scan-note")).to_contain_text(SOUP)
+    expect(till.locator("#free-amount")).to_have_value("12,40")

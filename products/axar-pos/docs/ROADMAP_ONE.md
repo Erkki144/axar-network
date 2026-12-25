@@ -48,6 +48,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Võlgade kokkuvõte loeb ainult 200 viimast arvet | agendi leid | |
 | Perioodi CSV ja arvete kokkuvõte panid tagastuse algse müügi perioodi (F76) | korratud | ühendatud #300 |
 | Tootekaardi triipkood ei tööta kassas; skanneri Enter vajutas viimati puudutatud nuppu ja lisas vale toote (F80) | korratud | mustand #304 |
+| Makseaknas või muul summa väljal skaneeritud kood muutis summat: lühike kood sai saadud rahaks või lisas vaba summana 471,00 €, pikk kood jättis välja vigaseks (F84) | korratud | mustand, sisaldab #299, #303 ja #304 |
 
 ## 3. Et igapäevane töö oleks mugav
 

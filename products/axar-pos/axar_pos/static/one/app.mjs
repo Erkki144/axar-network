@@ -389,6 +389,13 @@ listenForScans((code) => {
   if (!$('modal').hidden) { announce('Sulge enne aken, siis skaneeri.'); return; }
   if (S.mode === 'express' || S.mode === 'tables') addScanned(code);
   else announce('Skaneeri kiirmüügi või laudade vaates.');
+}, (code, input) => {
+  // F84: the code went into a sum and was taken out again; say so next to that sum until it is typed in.
+  $('scan-note')?.remove();
+  const note = el('div', 'dialog-error', `Skaneeriti kood ${code.slice(0, 40)}. Summa jäi samaks ja midagi ei lisatud.`);
+  note.id = 'scan-note'; note.setAttribute('role', 'alert');
+  input.after(note);
+  input.addEventListener('input', () => note.remove(), { once: true });
 });
 
 function changeQuantity(id, delta) {
