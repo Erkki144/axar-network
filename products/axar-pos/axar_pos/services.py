@@ -173,9 +173,15 @@ def next_number(s: Session, tenant_id: str, name: str, model, column) -> int:
 
     The first use seeds the counter from the existing documents, so databases
     created before counters existed continue their numbering.
+
+    F89: on PostgreSQL the tills first queue for the counter in an advisory lock, held until commit like the
+    row itself. A row alone keeps no order: when it is freed, whoever comes by takes it, and one till could
+    wait for seconds while the others went past again and again.
     """
     from sqlalchemy.dialects import postgresql, sqlite
 
+    if s.get_bind().dialect.name == "postgresql":
+        s.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"counter:{tenant_id}:{name}", 0))))
     ins = (postgresql.insert if s.get_bind().dialect.name == "postgresql" else sqlite.insert)(TenantCounter)
     seed = (select(func.coalesce(func.max(column), 0) + 1).where(model.tenant_id == tenant_id)
             .scalar_subquery())
