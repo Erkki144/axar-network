@@ -151,7 +151,9 @@ def test_a_narrow_line_wraps_the_action_under(browser, srv):
     under as before (container query), instead of overflowing the basket."""
     ctx, p = _till(browser, srv, 1024, 768)
     p.locator('#product-grid button[aria-label^="Lisa ostukorvi: Kohv,"]').click()
-    p.add_style_tag(content=".checkout{width:260px;max-width:260px}.app-shell{grid-template-columns:96px minmax(0,1fr) 260px}")
+    p.evaluate("""() => { const s = new CSSStyleSheet();          // a <style> tag is refused by the page itself (F78)
+      s.replaceSync('.checkout{width:260px;max-width:260px}.app-shell{grid-template-columns:96px minmax(0,1fr) 260px}');
+      document.adoptedStyleSheets = [s]; }""")
     (g,) = p.evaluate(GEOM)
     assert g["body"]["right"] - g["body"]["left"] < 214, g   # really narrower than the side-by-side need
     assert g["one"] and g["acts"]["top"] >= g["ctr"]["bottom"], g
