@@ -916,14 +916,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if box is not None and not settings.demo_identity:
         with admin_factory() as s0:
             if settings.edge_state is None and first_run.setup_needed(s0):
-                import secrets as _secrets
-
-                setup_state["code"] = settings.setup_code or _secrets.token_hex(4).upper()
+                setup_state["code"] = settings.setup_code or first_run.generated_code(settings.secret_key)
                 banner = (f"AXAR ONE first-run setup: open /setup/ and enter the setup code "
                           f"{setup_state['code']}")
                 log.warning(banner)
                 print(banner, flush=True)
     setup_lock = __import__("threading").Lock()
+
+    def setup_open() -> bool:
+        """Asks the database: another process may have created the company (F81)."""
+        if setup_state["code"] is None:
+            return False
+        with admin_factory() as s0:
+            if first_run.setup_needed(s0):
+                return True
+        setup_state["code"] = None  # closed for good
+        return False
+
     pepper = auth.pin_pepper(settings.secret_key)  # #81 blind PIN index; None = PIN-only login off
     # #81 O2b: this process is a till's own node with real sign-in; PINs belong to the centre.
     # With ``edge_state`` it is one from the first start, also before anybody has entered the code (#72).
@@ -1120,7 +1129,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/", include_in_schema=False)
     def ui_root():
-        return RedirectResponse("/setup/" if setup_state["code"] is not None else "/one/", status_code=307)
+        return RedirectResponse("/setup/" if setup_open() else "/one/", status_code=307)
 
     classic = (STATIC / "index.html").read_text(encoding="utf-8")
     classic_policy = {"Content-Security-Policy": browser_guard.policy_for_inline(classic)}
@@ -2016,9 +2025,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def setup_status():
         """Whether this installation still needs its first company (owner
         connection: the app role cannot count other tenants)."""
-        with admin_factory() as s:
-            needed = setup_state["code"] is not None and first_run.setup_needed(s)
-        return {"needed": needed,
+        return {"needed": setup_open(),
                 "available": box is not None and not settings.demo_identity}
 
     @app.post("/api/v1/setup", status_code=201)

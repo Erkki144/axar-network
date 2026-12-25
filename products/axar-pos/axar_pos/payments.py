@@ -272,6 +272,17 @@ def card_terminal(s: Session, tenant_id: str, simulate: str = "approved"):
     return RecordedSandboxTerminal(s.get_bind(), tenant_id, SIMULATE_TO_SCRIPT[simulate])
 
 
+class CardTerminalMissing(Conflict):
+    code = "card_terminal_missing"
+
+
+def require_card_terminal(settings: Settings) -> None:
+    """F82: only the simulated terminal exists so far. With real customers its "approved" would close a
+    bill nobody paid, so the pilot profile takes no new card payment or card refund until a real one is here."""
+    if settings.profile == "pilot":
+        raise CardTerminalMissing("Kaarditerminali ei ole veel ühendatud. Võta sularaha või tee ülekandearve.")
+
+
 DISPATCH_LEASE = timedelta(minutes=2)          # how long a dispatcher owns a "sending" attempt
 IN_FLIGHT = ("sending", "pending", "unknown")   # card states that reserve their amount on the bill
 
@@ -305,6 +316,7 @@ def pay_card(s: Session, *, tenant_id: str, order_id: str, register_id: int, exp
                  "amount": amount_cents, "simulate": simulate})
     if (p := _existing(s, tenant_id, idempotency_key, req)) is not None:
         return p, True
+    require_card_terminal(settings)
     order, st, again = _common(s, tenant_id, order_id, expected_total_cents, amount_cents, now, settings,
                                idempotency_key, req, actor)
     if again is not None:
