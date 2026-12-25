@@ -14,6 +14,7 @@ import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
 import { whenReleased } from './press.mjs';
+import { listenForScans } from './scan.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
 // token (this enrolled till) and the staff session token from the PIN login.
@@ -368,6 +369,27 @@ function addProduct(id) {
   cartChanged();
   announce(`${p.name} lisatud`);
 }
+
+/** F80: the product a scanned code belongs to is added as if it had been tapped, whatever category is shown.
+ * A code that fits nothing here, or two products, sells nothing; the cashier is told on the screen. */
+function addScanned(code) {
+  const p = S.products.find((x) => x.barcodes.includes(code));
+  const no = (why) => soldOutNotice(why);
+  if (S.markSoldOut) { no('Vajuta enne „Valmis“, siis skaneeri. Otsas toote märgi puudutusega.'); return; }
+  if (paymentLocked()) { no('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
+  if (S.mode === 'tables' && !S.tableId) { no('Vali enne laud, siis skaneeri.'); return; }
+  if (!p) { no(`Triipkoodi ${code.slice(0, 40)} ei ole selle kassa menüüs. Midagi ei lisatud.`); return; }
+  if (S.products.some((x) => x !== p && x.sku === code)) { no(`Kood ${code} sobib mitmele tootele. Vali toode loendist.`); return; }
+  const note = $('sold-out-note'); if (note) note.hidden = true;     // what the last scan was told
+  addProduct(p.id);
+}
+
+listenForScans((code) => {
+  if (!$('auth-screen').hidden) return;
+  if (!$('modal').hidden) { announce('Sulge enne aken, siis skaneeri.'); return; }
+  if (S.mode === 'express' || S.mode === 'tables') addScanned(code);
+  else announce('Skaneeri kiirmüügi või laudade vaates.');
+});
 
 function changeQuantity(id, delta) {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
@@ -1252,7 +1274,7 @@ function renderProductGrid(root) {
   const toolbar = el('div', 'toolbar');
   const head = el('div'); head.append(el('div', 'section-label', 'Menüü'), el('div', 'section-caption', 'Vali toode ühe puudutusega'));
   const search = el('label', 'search-wrap');
-  const input = el('input'); input.id = 'product-search'; input.type = 'search'; input.placeholder = 'Nimi või SKU (/)'; input.enterKeyHint = 'go';
+  const input = el('input'); input.id = 'product-search'; input.type = 'search'; input.placeholder = 'Nimi, SKU või triipkood (/)'; input.enterKeyHint = 'go';
   input.setAttribute('aria-label', 'Otsi toodet'); input.autocomplete = 'off';
   search.append(el('span', null, '⌕'), input);
   const mark = el('button', `outline-button sold-out-toggle${S.markSoldOut ? ' active' : ''}`, S.markSoldOut ? 'Valmis' : 'Märgi otsas');
@@ -1280,6 +1302,7 @@ function renderProductGrid(root) {
     const b = el('button', 'product'); b.type = 'button';
     b.dataset.product = String(p.id); b.dataset.category = p.category; b.dataset.name = p.name.toLocaleLowerCase('et');
     b.dataset.sku = (p.sku || '').toLocaleLowerCase('et');
+    b.dataset.codes = [p, ...(p.variants ? variantsOf(p) : [])].flatMap((x) => x.barcodes).join(' ');
     const media = el('div', `product-media ${tone}`, icon); media.setAttribute('aria-hidden', 'true');
     b.append(media, el('span', 'product-name', p.name), el('span', 'product-price'));
     b.addEventListener('click', () => addProduct(p.id));
@@ -1291,12 +1314,18 @@ function renderProductGrid(root) {
     if (event.key !== 'Enter' || event.isComposing || event.repeat) return;
     event.preventDefault();
     const q = input.value.trim().toLocaleLowerCase('et');
+    const named = () => S.products.some((p) => p.name.toLocaleLowerCase('et') === q || (p.sku || '').toLocaleLowerCase('et') === q);
+    if (S.products.some((p) => p.barcodes.includes(q)) || (/^\d{6,}$/.test(q) && !named())) {
+      addScanned(q);
+      if (document.activeElement === input) input.select();          // the next scan replaces this one
+      return;
+    }
     if (!q || S.markSoldOut || paymentLocked() || !$('modal').hidden || S.orderBusy ||
         (S.mode === 'tables' && !S.order)) return;
     // Never infer a sale from a partial match or an ambiguous name/code.
     const matches = [...grid.querySelectorAll('.product:not([hidden])')].filter((b) =>
       b.dataset.name === q || b.dataset.sku === q);
-    if (matches.length !== 1) { announce('Vali toode loendist või sisesta täpne nimi või SKU.'); return; }
+    if (matches.length !== 1) { announce('Vali toode loendist või sisesta täpne nimi, SKU või triipkood.'); return; }
     const tile = matches[0];
     const p = product(Number(tile.dataset.product));
     if (!p || p.sold_out) { announce('Toode ei ole müügis.'); return; }
@@ -1330,7 +1359,8 @@ function filterProducts() {
   const q = input.value.toLocaleLowerCase('et').trim();
   let visible = 0;
   document.querySelectorAll('#product-grid .product').forEach((b) => {
-    const ok = (S.category === 'Kõik' || S.category === b.dataset.category) && (b.dataset.name.includes(q) || b.dataset.sku.includes(q));
+    const ok = (S.category === 'Kõik' || S.category === b.dataset.category) && (b.dataset.name.includes(q) || b.dataset.sku.includes(q)
+      || (q.length >= 4 && b.dataset.codes.split(' ').some((c) => c.startsWith(q))));
     b.hidden = !ok; if (ok) visible++;
   });
   let empty = $('no-products');
