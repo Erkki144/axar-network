@@ -8,7 +8,8 @@ from datetime import date
 from pathlib import Path
 from weakref import WeakValueDictionary
 
-from sqlalchemy import create_engine, event, inspect, null, select, text
+from sqlalchemy import column, create_engine, event, inspect, null, select, text
+from sqlalchemy import table as sql_table
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.orm import Session, sessionmaker
@@ -211,12 +212,14 @@ def _allow_a_product_on_several_lines(conn) -> None:
     found = inspect(conn)
     if not any(u["column_names"] == ["order_id", "product_id"] for u in found.get_unique_constraints(table.name)):
         return
-    cols = ", ".join(c["name"] for c in found.get_columns(table.name) if c["name"] in table.columns)
+    cols = [c["name"] for c in found.get_columns(table.name) if c["name"] in table.columns]
     for index in found.get_indexes(table.name):
         conn.exec_driver_sql(f'DROP INDEX "{index["name"]}"')
     conn.exec_driver_sql(f"ALTER TABLE {table.name} RENAME TO {old}")
     table.create(conn)
-    conn.exec_driver_sql(f"INSERT INTO {table.name} ({cols}) SELECT {cols} FROM {old} ORDER BY id")
+    # The same column types on both sides, so every value is copied as it is.
+    rows = sql_table(old, *(column(c, table.columns[c].type) for c in cols))
+    conn.execute(table.insert().from_select(cols, select(rows).order_by(rows.c.id)))
     conn.exec_driver_sql(f"DROP TABLE {old}")
 
 
