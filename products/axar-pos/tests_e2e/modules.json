@@ -166,6 +166,9 @@
    "kontor",
    "finantsid"
   ],
+  "test_office_catalog_file_ui.py": [
+   "kontor"
+  ],
   "test_office_sales_ui.py": [
    "kontor",
    "finantsid"

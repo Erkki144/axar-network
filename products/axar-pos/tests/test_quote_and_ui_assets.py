@@ -141,6 +141,9 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/sync/quarantine/${r.id}/accept-money-only`",       # the till's own amount; only what cannot move is left out
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`", "'/api/v1/catalog/groups'",
+        # products from a file: a look (writes nothing), then exactly what was seen; prices stay proposals
+        "'/api/v1/catalog/import/preview'", "'/api/v1/catalog/import'",
+        "'/api/v1/pricing/prices/approve'",  # several proposals of somebody else at once (four eyes)
         "'/api/v1/pricing/prices'", "`/api/v1/pricing/prices/${v.id}/approve`",
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",
         "'/api/v1/pricing/lists'", "`/api/v1/pricing/outlets/${o.id}`",

@@ -168,8 +168,8 @@ def business_date_for(moment: datetime, settings: Settings) -> date:
     return (local - timedelta(hours=settings.business_day_cutoff_hour)).date()
 
 
-def next_number(s: Session, tenant_id: str, name: str, model, column) -> int:
-    """Next per-tenant document number (see ``TenantCounter``).
+def next_number(s: Session, tenant_id: str, name: str, model, column, count: int = 1) -> int:
+    """Next per-tenant document number (see ``TenantCounter``); with ``count`` the last of that many in a row.
 
     The first use seeds the counter from the existing documents, so databases
     created before counters existed continue their numbering.
@@ -183,11 +183,11 @@ def next_number(s: Session, tenant_id: str, name: str, model, column) -> int:
     if s.get_bind().dialect.name == "postgresql":
         s.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"counter:{tenant_id}:{name}", 0))))
     ins = (postgresql.insert if s.get_bind().dialect.name == "postgresql" else sqlite.insert)(TenantCounter)
-    seed = (select(func.coalesce(func.max(column), 0) + 1).where(model.tenant_id == tenant_id)
+    seed = (select(func.coalesce(func.max(column), 0) + count).where(model.tenant_id == tenant_id)
             .scalar_subquery())
     stmt = ins.values(tenant_id=tenant_id, name=name, value=seed).on_conflict_do_update(
         index_elements=[TenantCounter.tenant_id, TenantCounter.name],
-        set_={"value": TenantCounter.value + 1},
+        set_={"value": TenantCounter.value + count},
     ).returning(TenantCounter.value)
     return s.execute(stmt).scalar_one()
 

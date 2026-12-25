@@ -114,6 +114,24 @@ def resolve(s: Session, tenant_id: str, product: Product, location_id: int | Non
     return None, "none", None
 
 
+def current_prices(s: Session, tenant_id: str, at: datetime, price_list_id: int | None = None) -> dict[int, int | None]:
+    """``{product_id: price}`` of the whole base (or of one price list) at ``at``: ``product_card`` for
+    all products at once. A product without a price there is not in the answer."""
+    out: dict[int, int | None] = {}
+    if price_list_id is None:
+        decided = select(PriceVersion.product_id).where(
+            PriceVersion.tenant_id == tenant_id, PriceVersion.price_list_id.is_(None), PriceVersion.status == "approved")
+        out = dict(s.execute(select(Product.id, Product.price_cents).where(      # _legacy_applies
+            Product.tenant_id == tenant_id, Product.price_cents > 0, Product.id.not_in(decided))).all())
+    for pid, cents in s.execute(select(PriceVersion.product_id, PriceVersion.price_cents).where(
+            PriceVersion.tenant_id == tenant_id, PriceVersion.status == "approved", PriceVersion.valid_from <= at,
+            PriceVersion.price_list_id.is_(None) if price_list_id is None
+            else PriceVersion.price_list_id == price_list_id)
+            .order_by(PriceVersion.valid_from, PriceVersion.decided_at)):
+        out[pid] = cents                                                        # the latest one stays
+    return out
+
+
 def price_for(s: Session, tenant_id: str, product: Product, location_id: int | None, at: datetime, *,
               before: datetime | None = None) -> int:
     price, _src, _vid = resolve(s, tenant_id, product, location_id, at, before=before)
@@ -606,6 +624,17 @@ def approve_price(s: Session, tenant_id: str, version_id: str, *, approver: str,
     return v
 
 
+def approve_prices(s: Session, tenant_id: str, version_ids: list[str], *, approver: str, now: datetime,
+                   note: str | None = None) -> list[PriceVersion]:
+    """Several proposals at once, all or none: each by the rules of ``approve_price``."""
+    ids = sorted(set(version_ids))                       # one order for everybody: no deadlock
+    rows = s.execute(select(PriceVersion.product_id, PriceVersion.price_list_id).where(
+        PriceVersion.tenant_id == tenant_id, PriceVersion.id.in_(ids))).all()
+    if len(set(rows)) != len(rows):
+        raise Conflict("two proposals for the price of the same product: decide them one by one")
+    return [approve_price(s, tenant_id, i, approver=approver, now=now, note=note) for i in ids]
+
+
 def reject_price(s: Session, tenant_id: str, version_id: str, *, actor: str, now: datetime,
                  note: str | None = None, withdraw: bool = False) -> PriceVersion:
     """Reject (a reviewer) or withdraw (the proposer). Nothing is published."""
@@ -617,18 +646,22 @@ def reject_price(s: Session, tenant_id: str, version_id: str, *, actor: str, now
     return v
 
 
-def pending_prices(s: Session, tenant_id: str) -> list[dict]:
+def pending_prices(s: Session, tenant_id: str, *, now: datetime, viewer: str) -> list[dict]:
+    """``current_cents``: what the same list charges now (None: nothing). ``own``: the viewer may not approve it."""
     names = dict(s.execute(select(Product.id, Product.name).where(Product.tenant_id == tenant_id)).all())
     lists = dict(s.execute(select(PriceList.id, PriceList.name).where(PriceList.tenant_id == tenant_id)).all())
     from .models import Staff   # who proposed it, by name (the approver must know who the other person is)
 
     people = dict(s.execute(select(Staff.id, Staff.display_name).where(Staff.tenant_id == tenant_id)).all())
-    return [{**version_out(v), "product_name": names.get(v.product_id),
+    drafts = sorted(s.scalars(select(PriceVersion).where(PriceVersion.tenant_id == tenant_id,
+                                                         PriceVersion.status == "draft")),
+                    key=lambda v: (v.created_at, names.get(v.product_id, "").lower(), v.id))   # a file: all at one moment
+    prices = {i: current_prices(s, tenant_id, now, i) for i in {v.price_list_id for v in drafts}}
+    return [{**version_out(v), "product_name": names.get(v.product_id), "own": v.created_by == viewer,
+             "current_cents": prices[v.price_list_id].get(v.product_id),
              "created_by_name": people.get(v.created_by, v.created_by),
              "price_list_name": lists.get(v.price_list_id) if v.price_list_id else "Põhihind"}
-            for v in s.scalars(select(PriceVersion).where(PriceVersion.tenant_id == tenant_id,
-                                                          PriceVersion.status == "draft")
-                               .order_by(PriceVersion.created_at))]
+            for v in drafts]
 
 
 def list_outlets(s: Session, tenant_id: str) -> list[dict]:
