@@ -154,3 +154,12 @@ def test_a_group_changed_after_the_look_stops_the_file(a, drinks):
 
 def test_the_forms_get_todays_rates(a):
     assert mgr(a, MARI).get("/api/v1/catalog/tax-rates").json() == {"standard": 2400, "reduced": 900, "zero": 0}
+
+
+def test_the_same_product_or_group_added_twice_at_once_is_made_once(a):
+    def codes(path, body):
+        with ThreadPoolExecutor(6) as pool:
+            return sorted(r.status_code for r in pool.map(lambda _: mgr(a, MARI).post(path, body), range(6)))
+
+    assert codes("/api/v1/catalog/products", {"name": "Sama", "base_price_cents": 100}) == [201] + [409] * 5
+    assert codes("/api/v1/catalog/groups", {"name": "Sama"}) == [201] + [409] * 5
