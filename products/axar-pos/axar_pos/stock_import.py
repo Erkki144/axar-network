@@ -200,7 +200,22 @@ def _goods(s: Session, tenant_id: str, text: str) -> tuple[dict, list[dict], _Gr
         action = "error" if errors else "new" if it is None else "change" if fields else "same"
         shown.append({"line": line, "sku": it.sku if it else got["sku"] or "", "name": got["name"] or (it.name if it else ""),
                       "action": action, "changes": changes, "errors": errors, "notes": notes})
-        todo.append({"item": it, "fields": fields, "action": action})
+        todo.append({"item": it, "fields": fields, "action": action,
+                     "name_only": bool(got["name"]) and not got["sku"] and "sku" not in unread})
+    # A name alone may identify an existing/new item, but not when the file
+    # itself also supplies that name on another row. Never invent a second
+    # code for a name-only row next to an explicitly numbered good. Two
+    # separate goods with the same name are allowed when both have codes.
+    names: dict[str, list[int]] = {}
+    for row in shown:
+        if row["name"]:
+            names.setdefault(" ".join(row["name"].casefold().split()), []).append(row["line"])
+    for row, r in zip(shown, todo):
+        matches = names.get(" ".join(row["name"].casefold().split()), [])
+        if r["name_only"] and len(matches) > 1 and r["action"] != "error":
+            others = ", ".join(str(n) for n in matches if n != row["line"])
+            row["errors"].append(f"kaup „{row['name']}“ on failis ka real {others}; kirjuta kaubakood")
+            row["action"] = r["action"] = "error"
     used |= {r["fields"]["sku"] for r in todo if r["item"] is None and r["fields"].get("sku")}
     for row, r in zip(shown, todo):                       # numbers last: none may meet one written further down
         if r["action"] == "new" and not r["fields"]["sku"]:
@@ -312,6 +327,12 @@ def _recipes(s: Session, tenant_id: str, text: str, today: date) -> tuple[dict, 
                         block_of[p.id] = block
                     if why:
                         problem(why)
+                # A recipe file does not rename products. A supplied code and
+                # name must identify the same product on EVERY explicit row,
+                # including a later row of the same block.
+                if p is not None and sku and name and (
+                        " ".join(name.casefold().split()) != " ".join(p.name.casefold().split())):
+                    problem(f"tootenumber {sku} on „{p.name}“, aga failis on nimi „{name[:60]}“")
             elif block is None:
                 block = {"line": line, "product": None, "sku": "", "name": "", "lines": {}, "at": {}, "errors": [], "notes": []}
                 blocks.append(block)
