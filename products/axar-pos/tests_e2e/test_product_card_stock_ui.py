@@ -61,6 +61,7 @@ def test_a_new_drink_is_entered_once_and_sold_from_stock(page):  # noqa: F811
     open_drawer(p)
     add(p, "Jõhvikamorss", 2)
     pay(p, "20,00")
+    expect(p.locator("#change-due")).to_be_visible()                     # paid; leaving earlier drops the payment
     open_inventory(p)
     p.locator('[data-tab="stock"]').click()
     expect(p.locator("tr[data-item='MORSS']")).to_contain_text("−2 tk", timeout=10_000)   # booked by the worker
