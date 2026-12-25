@@ -8,12 +8,22 @@ Prices of the demo menu: Päevasupp 5,90, Võileib 4,99.
 from __future__ import annotations
 
 import httpx
+import pytest
 from playwright.sync_api import expect
 
-from conftest import HEADERS
+from conftest import HEADERS, Server
 from test_cashier_ui import add, no_horizontal_scroll, open_drawer, wait_quote
 from test_line_notes_ui import note
 from test_server_auth import auth_server, login, till  # noqa: F401  (fixtures)
+
+
+@pytest.fixture
+def server(tmp_path):
+    """The live event stream needs the event worker (another device's changes reach this one)."""
+    srv = Server(tmp_path, {"AXAR_POS_INPROCESS_WORKER": "1"})
+    yield srv
+    srv.stop()
+
 
 SOUP = "Päevasupp"
 FREE = "gluteenivaba"
@@ -254,6 +264,25 @@ def test_a_line_another_device_removed_is_not_noted_on_the_wrong_one(phone, serv
     expect(p.locator("#order-message")).to_be_visible()
     expect_rows(p, [[1, FREE]])
     assert state(server) == [(1, 0, FREE)]
+
+
+def test_the_kitchen_got_it_while_the_note_was_being_typed(phone, server):
+    p = phone
+    open_drawer(p)
+    open_table(p)
+    add(p, SOUP, 2)
+    expect_rows(p, [[2, ""]])
+    plain(p).locator(".note-btn").click()
+    o = bill(server)
+    r = httpx.post(f"{server.base}/api/v1/orders/{o['id']}/kitchen", json={"version": o["version"]}, timeout=5,
+                   headers={**HEADERS, "Idempotency-Key": "other-device-1"})
+    assert r.status_code == 201, r.text
+    expect(p.locator("#send-button")).to_contain_text("kööki saadetud", timeout=10_000)   # heard here, behind the dialog
+    p.fill("#note-input", FREE)
+    p.click("#note-save")
+    expect(p.locator("#order-message")).to_contain_text("Rida on vahepeal muutunud")
+    expect_rows(p, [[2, ""]])
+    assert state(server) == [(2, 2, "")]
 
 
 def test_a_managers_pin_approves_the_line_it_was_asked_for(till, auth_server):  # noqa: F811
