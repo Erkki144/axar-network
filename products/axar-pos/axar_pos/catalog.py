@@ -422,6 +422,11 @@ def _next_sku(s: Session, tenant_id: str) -> str:
     Longer digit strings are barcodes somebody used as a number, not a count."""
     _turn(s, tenant_id, "sku")
     used = {x for m in (Product, Item) for x in s.scalars(select(m.sku).where(m.tenant_id == tenant_id))}
+    return next_number(used)
+
+
+def next_number(used: set[str]) -> str:
+    """The highest plain number of up to six digits, plus one; the first is 1001."""
     n = max((int(x) for x in used if x.isascii() and x.isdigit() and len(x) <= 6), default=1000) + 1
     while str(n) in used:
         n += 1

@@ -136,6 +136,10 @@
    "retseptuur",
    "finantsid"
   ],
+  "test_stock_file_ui.py": [
+   "ladu",
+   "retseptuur"
+  ],
   "test_inventory_ui.py": [
    "ladu",
    "retseptuur",

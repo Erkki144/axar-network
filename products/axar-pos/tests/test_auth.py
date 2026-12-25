@@ -751,6 +751,13 @@ def test_loading_products_from_a_file_needs_the_whole_company(shop, world):
         assert who.post("/api/v1/pricing/prices/approve", {"version_ids": ["x"]}).status_code == 403
     assert shop["till"].get("/api/v1/catalog/export").status_code == 403
     assert shop["adm"].post("/api/v1/catalog/import", {**body, "hash": seen}).status_code == 200
+    # the same for goods and recipes: a file reaches every outlet
+    for what, text in (("items", "Nimi;Ühik\nSool;kg\n"), ("recipes", "Toode;Koostisosa;Kogus;Ühik\nSai;Sool;1;g\n")):
+        for who in (shop["till"], mgr):
+            assert who.post(f"/api/v1/inventory/{what}/import/preview", {"text": text}).status_code == 403
+            assert who.post(f"/api/v1/inventory/{what}/import", {"text": text, "hash": seen}).status_code == 403
+            assert who.get(f"/api/v1/inventory/{what}/export").status_code == 403
+        assert shop["adm"].post(f"/api/v1/inventory/{what}/import/preview", {"text": text}).status_code == 200
 
 
 def test_sales_report_is_back_office_only_and_a_place_manager_sees_only_their_place(shop, world):
