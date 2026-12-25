@@ -22,6 +22,7 @@
   "test_views_contrast_ui.py": ["kassa", "kontor"],
   "test_browser_guard_ui.py": ["kassa", "kontor", "oigused"],
   "test_pilot_card_ui.py": ["kassa", "finantsid"],
+  "test_office_double_press_ui.py": ["kontor", "ladu"],
   "test_refused_money_ui.py": ["kassa", "finantsid"],
   "test_cash_drawer_ui.py": [
    "finantsid"

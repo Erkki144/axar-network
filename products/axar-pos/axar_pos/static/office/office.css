@@ -83,3 +83,5 @@ body.office-app { display: block; min-height: 100vh; }
 .office-app .cat-check { display: flex; align-items: center; gap: 12px; min-height: 48px; cursor: pointer; }
 .office-app .cat-check input[type=checkbox] { width: 24px; height: 24px; flex: none; margin: 0; }
 @media (max-width: 640px) { .office-nav .category-btn { min-height: 48px; } }
+/* F86: the press was taken and its work is on the way */
+button[aria-busy="true"] { opacity: .55; cursor: progress; }

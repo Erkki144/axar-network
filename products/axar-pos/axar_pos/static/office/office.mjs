@@ -17,6 +17,7 @@ import { createTablesOffice } from './office-tables.mjs';
 import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
 import { createInvoicesOffice } from './office-invoices.mjs';
+import { press } from './once.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
 const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['losses', 'Kaod'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
@@ -46,7 +47,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     return e.message;
   };
   function button(text, cls, id, onClick) {
-    const b = el('button', cls, text); b.type = 'button'; if (id) b.id = id; b.addEventListener('click', onClick); return b;
+    const b = el('button', cls, text); b.type = 'button'; if (id) b.id = id; press(b, 'click', onClick); return b;
   }
   function field(label, input) { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; }
   const catalogUi = createCatalogOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,

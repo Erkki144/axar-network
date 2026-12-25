@@ -1,6 +1,7 @@
 // AXAR ONE — inventory screens (#14): invoice inbox, stock & stock card,
 // recipe editor with live cost. All amounts and costs come from the server;
 // the browser only parses what the user typed and formats what it received.
+import { press } from './once.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
 
 const SCALE = 1_000_000n;
@@ -221,7 +222,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const gName = el('input'); gName.id = 'grp-new-name'; gName.placeholder = g ? `Uus alamrühm: ${g.name} › …` : 'Uus rühm'; gName.maxLength = 100;
     gName.setAttribute('aria-label', gName.placeholder);
     const gAdd = el('button', 'secondary-btn', g ? '+ Alamrühm' : '+ Rühm'); gAdd.type = 'button'; gAdd.id = 'grp-add';
-    gAdd.addEventListener('click', async () => {
+    press(gAdd, 'click', async () => {
       if (!gName.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta rühma nimi.')); return; }
       try {
         const { data } = await api('/api/v1/inventory/item-groups', { method: 'POST', body: { name: gName.value.trim(), parent_id: g ? g.id : null } });
@@ -231,13 +232,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     tools.append(gName, gAdd);
     if (g) {
       const ren = el('button', 'secondary-btn', 'Nimeta ümber'); ren.type = 'button'; ren.id = 'grp-rename';
-      ren.addEventListener('click', async () => {
+      press(ren, 'click', async () => {
         if (!gName.value.trim()) { msg.replaceChildren(stateBox('error', 'Kirjuta uus nimi lahtrisse.')); return; }
         try { await api(`/api/v1/inventory/item-groups/${g.id}`, { method: 'PUT', body: { name: gName.value.trim(), parent_id: g.parent_id, sort: g.sort, active: g.active } }); renderItems(body, { sel: g.id }); }
         catch (e) { fail(e); }
       });
       const arc = el('button', 'secondary-btn', g.active ? 'Arhiveeri rühm' : 'Taasta rühm'); arc.type = 'button'; arc.id = 'grp-archive';
-      arc.addEventListener('click', async () => {
+      press(arc, 'click', async () => {
         try { await api(`/api/v1/inventory/item-groups/${g.id}`, { method: 'PUT', body: { name: g.name, parent_id: g.parent_id, sort: g.sort, active: !g.active } }); renderItems(body, { sel: g.id }); }
         catch (e) { fail(e); }
       });
@@ -251,7 +252,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const nUom = el('select'); nUom.id = 'item-new-uom'; nUom.setAttribute('aria-label', 'Ühik'); nUom.append(option('kg', 'kg'), option('l', 'l'), option('pcs', 'tk'));
     const nGo = el('button', 'primary-btn', 'Lisa kaup'); nGo.type = 'submit'; nGo.id = 'item-new-add';
     nf.append(nName, nKind, nUom, nGo);
-    nf.addEventListener('submit', async (ev) => {
+    press(nf, 'submit', async (ev) => {
       ev.preventDefault();
       if (!nName.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta kauba nimi.')); return; }
       if (g && !g.active) { msg.replaceChildren(stateBox('error', 'Arhiveeritud rühma ei saa kaupa lisada.')); return; }
@@ -296,7 +297,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     to.append(option('', '– vali sihtrühm –'), option('none', '– rühmata –'), ...groups.filter((x) => x.active).map((x) => option(x.id, x.path)));
     const pv = el('button', 'secondary-btn', 'Tõsta valitud…'); pv.type = 'button'; pv.id = 'move-preview';
     const plan = el('div', 'grp-plan'); plan.id = 'move-plan';
-    pv.addEventListener('click', async () => {
+    press(pv, 'click', async () => {
       plan.replaceChildren(); msg.replaceChildren();
       const ids = [...tb.querySelectorAll('.item-pick:checked')].map((x) => Number(x.value));
       if (!ids.length) { msg.replaceChildren(stateBox('error', 'Vali enne kaubad.')); return; }
@@ -308,7 +309,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         const ul = el('ul', 'grp-plan-list');
         for (const c of data.changes) ul.append(el('li', null, `${c.name}: ${path(c.from)} → ${path(c.to)}`));
         const ok = el('button', 'primary-btn', `Kinnita (${data.changes.length})`); ok.type = 'button'; ok.id = 'move-confirm';
-        ok.addEventListener('click', async () => {
+        press(ok, 'click', async () => {
           ok.disabled = true;
           try {
             await api('/api/v1/inventory/items/regroup', { method: 'POST', body: { item_ids: data.changes.map((c) => c.item), group_id: target } });
@@ -365,17 +366,17 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         const post = el('button', 'secondary-btn inv-post', d.matches_document_id ? 'Kinnita arve' : 'Kinnita ja võta lattu'); post.type = 'button';
         post.disabled = !allChecked;
         if (!allChecked) post.title = 'Kontrolli enne iga rida';
-        post.addEventListener('click', async () => {
+        press(post, 'click', async () => {
           post.disabled = true;
           try { await api(`/api/v1/inventory/documents/${d.id}/post`, { method: 'POST' }); announce(`${d.doc_type === 'invoice' ? 'Arve' : 'Saateleht'} ${d.doc_no} kinnitatud`); renderInvoices(body); } catch (e) { post.disabled = false; td.append(stateBox('error', errText(e))); }
         });
         const edit = el('button', 'secondary-btn inv-edit', 'Muuda'); edit.type = 'button';
-        edit.addEventListener('click', async () => {
+        press(edit, 'click', async () => {
           edit.disabled = true;
           try { await renderInvoiceForm(body, d, { type: d.doc_type }); } catch (e) { edit.disabled = false; td.append(stateBox('error', errText(e))); }
         });
         const drop = el('button', 'secondary-btn inv-cancel', 'Kustuta mustand'); drop.type = 'button';
-        drop.addEventListener('click', async () => {
+        press(drop, 'click', async () => {
           if (!window.confirm(`Kustutada mustand ${d.doc_no}? Laoseis ei muutu. Kirje jääb kustutatud mustandite alla.`)) return;
           drop.disabled = true;
           try { await api(`/api/v1/inventory/documents/${d.id}/cancel`, { method: 'POST' }); announce(`Mustand ${d.doc_no} kustutatud`); renderInvoices(body); } catch (e) { drop.disabled = false; td.append(stateBox('error', errText(e))); }
@@ -404,7 +405,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       }
       if (d.status === 'posted' && d.doc_type === 'delivery_note' && !invoiceOf.has(d.id)) {
         const inv = el('button', 'secondary-btn inv-from-note', 'Lisa arve'); inv.type = 'button';
-        inv.addEventListener('click', async () => {
+        press(inv, 'click', async () => {
           inv.disabled = true;
           try { await renderInvoiceForm(body, null, { type: 'invoice', note: d }); } catch (e) { inv.disabled = false; td.append(stateBox('error', errText(e))); }
         });
@@ -547,7 +548,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       const btns = ['ok', 'short', 'damaged', 'extra'].map((k) => {
         const b = el('button', `secondary-btn chk-${k}`, CHECK_ET[k] === 'OK' ? 'OK' : CHECK_ET[k][0].toUpperCase() + CHECK_ET[k].slice(1));
         b.type = 'button';
-        b.addEventListener('click', async () => {
+        press(b, 'click', async () => {
           msg.replaceChildren();
           if (k === 'ok') {
             b.disabled = true;
@@ -559,7 +560,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         });
         return b;
       });
-      save.addEventListener('click', async () => {
+      press(save, 'click', async () => {
         const payload = { status };
         if (l.pack_id) {
           if (!/^\d{1,7}$/.test(qty.value.trim())) { msg.replaceChildren(stateBox('error', 'Pakkide arv peab olema täisarv (nt 3 või 0).')); return; }
@@ -580,7 +581,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     }
     const allOk = el('button', 'secondary-btn chk-all-ok', 'Kõik ülejäänud OK'); allOk.type = 'button';
     allOk.hidden = d.lines.every((l) => l.check);
-    allOk.addEventListener('click', async () => {
+    press(allOk, 'click', async () => {
       allOk.disabled = true;
       try {
         for (const l of d.lines) if (!l.check) await send(l.line_no, { status: 'ok' });
@@ -608,7 +609,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const no = el('input'); no.id = 'ret-no'; no.autocomplete = 'off'; no.placeholder = 'tagastuslehe nr';
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'ret-msg';
     const go = el('button', 'primary-btn', 'Kinnita tagastus'); go.type = 'button'; go.id = 'ret-save';
-    go.addEventListener('click', async () => {
+    press(go, 'click', async () => {
       const q = parseQty(qty.value);
       if (q === null) { msg.replaceChildren(stateBox('error', 'Kogus on vigane (nt 2 või 0,5).')); return; }
       if (!no.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta tagastuslehe number.')); return; }
@@ -723,7 +724,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     }
     form.append(title, grid, el('div', 'section-label', 'Read'), ...(matches ? [lines] : [field('Skanner', scan), scanMsg, lines, addLine]), msg, save, cancel);
     lines.append(...(filled.length ? filled : [lineRow()]));
-    form.addEventListener('submit', async (ev) => {
+    press(form, 'submit', async (ev) => {
       ev.preventDefault(); msg.textContent = '';
       try {
         let supplierId = Number(supSel.value);
@@ -857,7 +858,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
             b.classList.add('inv-differs');
             b.textContent = `${c.label} ⚠ ${c.differs.map((d) => `${d.line} ≠ ${d.ours}`).join(', ')}`;
           }
-          b.addEventListener('click', async () => {
+          press(b, 'click', async () => {
             const g = matchGen;                    // a choice is not consent to learn: the person ticks it
             if (!(await choose(c.item_id, c.pack_id, g))) return;
             remc.checked = false; sugg.replaceChildren(
@@ -1130,7 +1131,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         .filter(Boolean).join(' · ');
       li.append(el('span', x.active ? null : 'muted', `${x.name} = ${formatQty(x.qty_micro, r.uom)}${codes ? ` · ${codes}` : ''}${x.active ? '' : ' (ei kasutata)'}`));
       const tog = el('button', 'secondary-btn', x.active ? 'Lõpeta kasutus' : 'Võta uuesti kasutusse'); tog.type = 'button';
-      tog.addEventListener('click', async () => {
+      press(tog, 'click', async () => {
         await api(`/api/v1/inventory/packs/${x.id}`, { method: 'PUT', body: { active: !x.active } });
         packCache.delete(r.item_id); box.replaceWith(await packsPanel(r)); document.getElementById('inv-packs').open = true;
       });
@@ -1149,7 +1150,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const add = el('button', 'primary-btn', 'Lisa pakend'); add.type = 'submit'; add.id = 'pack-add';
     f.append(field('Nimi', name), field('Suurus', sizeBox), field('Ribakood (valikuline)', code),
       field('Tarnija (valikuline)', sup), field('Tarnija tootekood (valikuline)', sku), err, add);
-    f.addEventListener('submit', async (ev) => {
+    press(f, 'submit', async (ev) => {
       ev.preventDefault(); err.textContent = '';
       try {
         const q = parseQtyIn(size.value, sizeUnit.isSmall());
@@ -1193,7 +1194,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const qty = el('input'); qty.id = 'tr-qty'; qty.inputMode = 'decimal'; qty.placeholder = 'nt 4 või 0,5';
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'tr-msg';
     const go = el('button', 'primary-btn', 'Liiguta'); go.type = 'button'; go.id = 'tr-save';
-    go.addEventListener('click', async () => {
+    press(go, 'click', async () => {
       const q = parseQty(qty.value);
       if (from.value === to.value) { msg.replaceChildren(stateBox('error', 'Vali kaks erinevat ladu.')); return; }
       if (q === null) { msg.replaceChildren(stateBox('error', 'Kogus on vigane (nt 4 või 0,5).')); return; }
@@ -1263,7 +1264,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const note = el('input'); note.id = 'wo-note'; note.maxLength = 300; note.placeholder = 'selgitus (muu puhul kohustuslik)';
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'wo-msg';
     const go = el('button', 'primary-btn', 'Kanna maha'); go.type = 'button'; go.id = 'wo-save';
-    go.addEventListener('click', async () => {
+    press(go, 'click', async () => {
       const offer = what.value.startsWith('p'); const id = Number(what.value.slice(1));
       let line;
       if (offer) {
@@ -1327,7 +1328,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const note = el('input'); note.id = 'cnt-note'; note.maxLength = 300; note.placeholder = 'nt kuu lõpp';
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'cnt-msg';
     const go = el('button', 'primary-btn', 'Alusta inventuuri'); go.type = 'button'; go.id = 'cnt-new';
-    go.addEventListener('click', async () => {
+    press(go, 'click', async () => {
       go.disabled = true;
       try {
         const { data } = await api('/api/v1/inventory/counts', { method: 'POST', body: { warehouse_id: Number(wh.value), note: note.value.trim() || null } });
@@ -1460,13 +1461,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       return true;
     }
     const saveBtn = el('button', 'secondary-btn', 'Salvesta loendus'); saveBtn.type = 'button'; saveBtn.id = 'cnt-save';
-    saveBtn.addEventListener('click', async () => {
+    press(saveBtn, 'click', async () => {
       saveBtn.disabled = true;
       try { if (await save()) { announce('Loendus salvestatud'); await renderCount(body, 'Salvestatud. Laoseisu see veel ei muuda.'); } }
       catch (e) { saveBtn.disabled = false; msg.replaceChildren(stateBox('error', e.message)); }
     });
     const postBtn = el('button', 'primary-btn', 'Kinnita inventuur'); postBtn.type = 'button'; postBtn.id = 'cnt-post';
-    postBtn.addEventListener('click', async () => {
+    press(postBtn, 'click', async () => {
       if (!window.confirm('Kinnitada inventuur? Vahed kantakse lattu ja seda enam muuta ei saa.')) return;
       // What was confirmed is what gets posted: nothing may be typed while the request is on its way.
       const { out, bad } = readLines();
@@ -1500,7 +1501,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       }
     });
     const cancelBtn = el('button', 'secondary-btn', 'Tühista inventuur'); cancelBtn.type = 'button'; cancelBtn.id = 'cnt-cancel';
-    cancelBtn.addEventListener('click', async () => {
+    press(cancelBtn, 'click', async () => {
       if (!window.confirm('Tühistada see inventuur? Laoseis ei muutu.')) return;
       cancelBtn.disabled = true;
       try { await api(`/api/v1/inventory/counts/${c.id}/cancel`, { method: 'POST' }); st.count = null; announce('Inventuur tühistatud'); await renderCounts(body, 'Inventuur tühistatud. Laoseis ei muutunud.'); }
@@ -1541,7 +1542,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     add.addEventListener('click', () => addRow());
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const save = el('button', 'primary-btn', 'Salvesta uus versioon'); save.type = 'button'; save.id = 'recipe-save';
-    save.addEventListener('click', async () => {
+    press(save, 'click', async () => {
       const { lines, problems } = readRecipeLines(rows);
       if (problems.length) { msg.textContent = `Salvestamata: ${problems.join(' ')}`; return; }
       if (!lines.length) { msg.textContent = 'Lisa vähemalt üks koostisosa koos kogusega.'; return; }
@@ -1576,9 +1577,9 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         await loadMasters(); renderRecipes(body);
       } catch (e) { button.disabled = false; msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seos kehtib kõigis müügikohtades: seda saab muuta omanik või kogu ettevõtte juht.' : e.message)); }
     };
-    go.addEventListener('click', () => {
+    press(go, 'click', async () => {
       if (!sel.value) { msg.replaceChildren(stateBox('error', 'Vali laokaup.')); return; }
-      send(go, Number(sel.value));
+      await send(go, Number(sel.value));
     });
     box.append(el('p', 'muted', linked ? `Iga müük võtab laost 1 tk: ${linked.name}. Avamata kauba saab tagastusel lattu tagasi panna.`
       : `Iga müük võtab laost 1 tk valitud kaupa.${offer.stock_mode === 'recipe' ? ' Retsept jääb alles, aga müük seda enam ei kasuta.' : ''}`));
@@ -1586,7 +1587,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     box.append(field('Laokaup', sel), go);
     if (linked) {
       const off = el('button', 'secondary-btn', 'Eemalda seos'); off.type = 'button'; off.id = 'link-remove';
-      off.addEventListener('click', () => send(off, null));
+      press(off, 'click', () => send(off, null));
       box.append(off);
     }
     box.append(msg);
@@ -1620,7 +1621,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       if (mine && st.whEdit === w.id) {
         const name = el('input'); name.className = 'wh-edit-name'; name.value = w.name; name.maxLength = 100;
         const save = el('button', 'primary-btn wh-rename-save', 'Salvesta'); save.type = 'button';
-        save.addEventListener('click', () => { const n = name.value.trim(); if (!n) { msg.replaceChildren(stateBox('error', 'Nimi puudub.')); return; } st.whEdit = null; put({ name: n }, `Ladu ${n} salvestatud`); });
+        press(save, 'click', async () => { const n = name.value.trim(); if (!n) { msg.replaceChildren(stateBox('error', 'Nimi puudub.')); return; } st.whEdit = null; await put({ name: n }, `Ladu ${n} salvestatud`); });
         const cancel = el('button', 'secondary-btn', 'Loobu'); cancel.type = 'button';
         cancel.addEventListener('click', () => { st.whEdit = null; renderWarehouses(body); });
         act.append(name, save, cancel);
@@ -1630,7 +1631,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         act.append(ren);
         if (!w.is_default) {
           const def = el('button', 'secondary-btn wh-make-default', 'Müük võtab siit'); def.type = 'button';
-          def.addEventListener('click', () => put({ is_default: true }, `${placeName(w.location_id)}: müük võtab nüüd laost ${w.name}`));
+          press(def, 'click', () => put({ is_default: true }, `${placeName(w.location_id)}: müük võtab nüüd laost ${w.name}`));
           act.append(def);
         }
       }
@@ -1649,7 +1650,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const defL = el('label', 'inv-field'); defL.append(def, el('span', null, ' Müük võtab siit'));
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'wh-msg';
     const save = el('button', 'primary-btn', 'Lisa ladu'); save.type = 'button'; save.id = 'wh-save';
-    save.addEventListener('click', async () => {
+    press(save, 'click', async () => {
       const n = name.value.trim();
       if (!n) { msg.replaceChildren(stateBox('error', 'Kirjuta lao nimi.')); return; }
       save.disabled = true;
@@ -1718,7 +1719,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     for (const [v, t] of [['pcs', 'tk (portsjon)'], ['kg', 'kg'], ['l', 'l']]) uom.append(option(v, t));
     const msg = el('div'); msg.setAttribute('role', 'status');
     const save = el('button', 'primary-btn', 'Lisa valmistoode'); save.type = 'button'; save.id = 'prod-new-save';
-    save.addEventListener('click', async () => {
+    press(save, 'click', async () => {
       const n = name.value.trim();
       if (!n) { msg.replaceChildren(stateBox('error', 'Kirjuta valmistoote nimi.')); return; }
       save.disabled = true;
@@ -1760,7 +1761,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     add.addEventListener('click', () => addRow());
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const save = el('button', 'secondary-btn', 'Salvesta retsept'); save.type = 'button'; save.id = 'prod-recipe-save';
-    save.addEventListener('click', async () => {
+    press(save, 'click', async () => {
       const { lines, problems } = readRecipeLines(rows); const y = parseQty(yieldIn.value);
       if (problems.length) { msg.textContent = `Salvestamata: ${problems.join(' ')}`; return; }
       if (!lines.length) { msg.textContent = 'Lisa vähemalt üks koostisosa koos kogusega.'; return; }
@@ -1783,7 +1784,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const n = el('input'); n.id = 'prod-batches'; n.inputMode = 'numeric'; n.value = '1';
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'prod-msg';
     const go = el('button', 'primary-btn', 'Toota'); go.type = 'button'; go.id = 'prod-go';
-    go.addEventListener('click', async () => {
+    press(go, 'click', async () => {
       const batches = /^\d{1,5}$/.test(n.value.trim()) ? Number(n.value.trim()) : 0;
       if (batches < 1 || batches > 10000) { msg.replaceChildren(stateBox('error', 'Partiide arv on täisarv 1…10 000.')); return; }
       go.disabled = true;

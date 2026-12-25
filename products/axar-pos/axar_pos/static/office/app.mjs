@@ -7,6 +7,7 @@
 // session; nothing is shared with a till running in another tab.
 import { createInventory } from './inventory.mjs';
 import { createOffice } from './office.mjs';
+import { press } from './once.mjs';
 
 const TIMEOUT_MS = 15000;
 const LS_TENANT = 'axar.office.tenant';                       // not secret: which company to sign in to
@@ -72,7 +73,7 @@ function renderLogin(message) {
   const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert'); if (message) msg.textContent = message;
   const go = el('button', 'primary-btn', 'Logi sisse'); go.type = 'submit'; go.id = 'login-submit';
   form.append(field('Ettevõte', tenant), field('Kasutajanimi', login), field('Parool', pw), field('Kood (TOTP)', totp), go, msg);
-  form.addEventListener('submit', async (ev) => {
+  press(form, 'submit', async (ev) => {
     ev.preventDefault(); msg.textContent = '';
     try {
       const { data } = await api('/api/v1/auth/login', { method: 'POST', body: {
