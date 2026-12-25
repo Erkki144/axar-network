@@ -94,3 +94,10 @@ broneeringud, QR- ja veebitellimus, püsikliendid ja kinkekaardid, tööaeg, tei
 
 Päris seadmed, kiirus koormuse all, Eesti õiguse nõuded, teiste kassade praegused funktsioonid. Väidet
 „parem kui maailma parimad kassad“ saab tõendada ainult päris restoranis, mõõdetud proovipäevaga.
+
+### G2 eristus – 25.12 PRIME sõltumatu kontroll
+- Laorühm (`item_groups`) klassifitseerib füüsilist kaupa; retsept ja laoarvestus viitavad kauba ID-le.
+- Müügitoodete rühm (`product_groups`) on põhiklassifikatsioon ja uue toote soovituslike maksu-/jaamaväärtuste allikas. Olemasolevat maksu ega valmistuskohta rühma muutus ei kirjuta üle. Arhiveerimise kaitsed peavad vastama laorühmadele.
+- Kassamenüü kolmas puu on seni **LÜNK**: `catalog.py` annab kassale `groups.get(p.group_id) or p.category`; `app.mjs` filtreerib üht category väärtust. Müügi põhirühma muutus muudab täna menüüd. #40 on olemasolev töö, mitte uus dubleeriv moodul.
+- #40 vastuvõtt: toote üks püsiv ID, kaks kuvamisrühma samal kassal ja kaks müügikohta (nt Illu Kuumad joogid, Vihmametsa Hommik), eraldi nuputekst/järjekord, avaldatud menüü versioon, offline viimane kinnitatud versioon. Rühma ümbertõstmine ei muuda kassamenüüd ega ajaloolist aruannet/laoväärtust; asukohale määratud menüü ei anna müügiõigust teise asukoha eest. Eelvaade enne avaldamist. Kassa sorteerimine ja otsing jäävad lihtsaks. Ei uut migratsiooni enne ühise 0053/0054/0055 järjekorra kontrolli.
+- Võrdlus: [Odoo 19 POS categories](https://www.odoo.com/documentation/19.0/applications/sales/point_of_sale/products.html) eraldi POS-kategooriad ja kassaspetsiifiline piirang. AXARi ärireeglid ja lojaalne tehinguajalugu jäävad eraldatuks; konkurendi koodi ei kopeerita.
