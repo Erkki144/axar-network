@@ -211,3 +211,17 @@ def test_a_half_filled_product_survives_a_look_at_another_tab(shop):  # noqa: F8
     p.click("#new-submit")
     expect(p.locator("#cat-pending")).to_contain_text("Pooleli · Põhihind: 2,00 €")   # drawn on the page in sight
     expect(p.locator("#card-name")).to_have_value("Pooleli")
+
+
+def test_product_group_archive_keeps_active_children_visible(shop):
+    p = shop
+    catalog(p)
+    add_group(p, "Joogid")
+    add_group(p, "Kuumad", parent="Joogid")
+    parent = p.locator('.group-list li[data-group="Joogid"]')
+    parent.locator(".cat-open").click()
+    p.uncheck("#gedit-active")
+    p.click("#gedit-submit")
+    expect(p.locator("#gedit-msg")).to_contain_text("Rühmas on kasutusel alamrühmi")
+    expect(p.locator('.group-list li[data-group="Kuumad"]')).to_be_visible()
+    expect(p.locator('#new-group option', has_text="Joogid › Kuumad")).to_have_count(1)

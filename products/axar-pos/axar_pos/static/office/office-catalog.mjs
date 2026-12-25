@@ -27,6 +27,8 @@ const SAID = [
   [/already a group (.+) here/, (m) => `Rühm „${m[1]}“ on siin juba olemas.`],
   [/still has (\d+) active products/, (m) => `Rühmas on veel ${m[1]} toodet. Vii need enne teise rühma.`],
   [/cannot be moved under itself/, () => 'Rühma ei saa panna iseenda alla.'],
+  [/still has active subgroups/, () => 'Rühmas on kasutusel alamrühmi. Tõsta või arhiveeri need enne.'],
+  [/the product group is archived/, () => 'Rühm või selle ülemrühm on arhiveeritud. Vali aktiivne rühm.'],
 ];
 
 export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, button, field, errText: plainErr }) {

@@ -237,7 +237,24 @@ def group_defaults(groups: dict[int, ProductGroup], group_id: int | None) -> dic
 
 
 def groups_by_id(s: Session, tenant_id: str) -> dict[int, ProductGroup]:
-    return {g.id: g for g in s.scalars(select(ProductGroup).where(ProductGroup.tenant_id == tenant_id))}
+    return {g.id: g for g in s.scalars(select(ProductGroup).where(ProductGroup.tenant_id == tenant_id)
+                                      .execution_options(populate_existing=True))}
+
+
+def _active_group_path(known: dict[int, ProductGroup], group_id: int) -> None:
+    """An active product or child needs an active, tenant-scoped ancestor chain."""
+    seen: set[int] = set()
+    gid: int | None = group_id
+    while gid is not None:
+        if gid in seen:
+            raise InvalidCatalog("a group cannot be moved under itself")
+        seen.add(gid)
+        g = known.get(gid)
+        if g is None:
+            raise NotFound("product group not found")
+        if not g.active:
+            raise InvalidCatalog("the product group is archived")
+        gid = g.parent_id
 
 
 def group_out(g: ProductGroup) -> dict:
@@ -278,13 +295,18 @@ def save_group(s: Session, tenant_id: str, *, now: datetime, name: str, parent_i
         if any(g.name.lower() == name.lower() and g.parent_id == parent_id and g.id != group_id for g in known.values()):
             raise Conflict(f"there is already a group {name[:100]} here")
     if parent_id is not None:
-        parent = _group(s, tenant_id, parent_id)
-        # No cycles: walk up from the new parent; the group itself must not appear.
-        node = parent
-        while node is not None:
-            if group_id is not None and node.id == group_id:
+        if active:
+            _active_group_path(known, parent_id)
+        # No cycles; every ancestor must belong to this tenant.
+        gid, seen = parent_id, set()
+        while gid is not None:
+            if gid == group_id or gid in seen:
                 raise InvalidCatalog("a group cannot be moved under itself")
-            node = s.get(ProductGroup, node.parent_id) if node.parent_id else None
+            seen.add(gid)
+            node = known.get(gid)
+            if node is None:
+                raise NotFound("product group not found")
+            gid = node.parent_id
     if group_id is None:
         g = ProductGroup(tenant_id=tenant_id, name=name[:100], parent_id=parent_id, sort=sort, active=active, **defaults)
         s.add(g)
@@ -297,6 +319,19 @@ def save_group(s: Session, tenant_id: str, *, now: datetime, name: str, parent_i
                                                               Product.group_id == g.id, Product.active.is_(True)))
             if n:
                 raise Conflict(f"the group still has {n} active products; move or deactivate them first")
+            # Refuse archived parents with active children, including an
+            # inconsistent legacy branch. Do not silently hide any child.
+            descendants, visited = [g.id], set()
+            while descendants:
+                parent = descendants.pop()
+                if parent in visited:
+                    continue
+                visited.add(parent)
+                for child in known.values():
+                    if child.parent_id == parent:
+                        if child.active:
+                            raise Conflict("the group still has active subgroups; archive or move them first")
+                        descendants.append(child.id)
         g.name, g.parent_id, g.sort, g.active = name[:100], parent_id, sort, active
         for k, v in defaults.items():
             setattr(g, k, v)
@@ -441,12 +476,6 @@ def create_product(s: Session, tenant_id: str, *, actor: str, now: datetime, nam
     """A new product starts with a base-price DRAFT: it is sold nowhere until a
     second person approves that price. No number given = the next free one. No VAT class or station
     given = the group's (group_defaults), else the standard rate and the kitchen."""
-    if group_id is not None:
-        _group(s, tenant_id, group_id)
-    if tax_category is None or prep_station is None:
-        given = group_defaults(groups_by_id(s, tenant_id) if group_id is not None else {}, group_id)
-        tax_category = tax_category or given["tax"] or "standard"
-        prep_station = prep_station or given["station"] or "kitchen"
     sku = (sku or "").strip().upper()
     if not sku:
         sku = _next_sku(s, tenant_id)
@@ -456,6 +485,17 @@ def create_product(s: Session, tenant_id: str, *, actor: str, now: datetime, nam
                         .order_by(Product.id).limit(1))
         if twin is not None:
             raise Conflict(f"a product with this name exists already: {twin}")
+    known = {}
+    if group_id is not None:
+        # SKU first, group second: same order as automatic number issuance.
+        # Group archive and assignment serialize in PostgreSQL.
+        _turn(s, tenant_id, "groups")
+        known = groups_by_id(s, tenant_id)
+        _active_group_path(known, group_id)
+    if tax_category is None or prep_station is None:
+        given = group_defaults(known, group_id)
+        tax_category = tax_category or given["tax"] or "standard"
+        prep_station = prep_station or given["station"] or "kitchen"
     if len(sku) > 64:
         raise InvalidCatalog("product number (sku) is max 64 characters")
     _validate({"name": name, "kind": kind, "tax_category": tax_category, "stock_mode": stock_mode,
@@ -534,6 +574,8 @@ def update_product(s: Session, tenant_id: str, product_id: int, *, now: datetime
                    fields: dict, barcodes: list[str] | None = None) -> Product:
     """Card fields only; prices never change here (propose_price). Optimistic
     lock on ``version``. Deactivating never touches stock (discovery L2)."""
+    if "group_id" in fields or "active" in fields:
+        _turn(s, tenant_id, "groups")
     p = _product(s, tenant_id, product_id)
     if p.version != expected_version:
         raise Conflict("someone else changed this product; reload it")
@@ -543,8 +585,9 @@ def update_product(s: Session, tenant_id: str, product_id: int, *, now: datetime
     if unknown:
         raise InvalidCatalog(f"unknown fields: {sorted(unknown)}")
     _validate(fields)
-    if fields.get("group_id") is not None:
-        _group(s, tenant_id, fields["group_id"])
+    target = fields.get("group_id", p.group_id)
+    if target is not None and ("group_id" in fields or fields.get("active") is True):
+        _active_group_path(groups_by_id(s, tenant_id), target)
     if "kind" in fields and (fields["kind"] == "open_price") != (p.kind == "open_price"):
         from .models import SaleLine
         if s.scalar(select(SaleLine.id).where(SaleLine.tenant_id == tenant_id, SaleLine.product_id == p.id).limit(1)):
