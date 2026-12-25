@@ -16,11 +16,12 @@ import { createPlacesOffice } from './office-places.mjs';
 import { createTablesOffice } from './office-tables.mjs';
 import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
+import { createSalesOffice } from './office-sales.mjs';
 import { createInvoicesOffice } from './office-invoices.mjs';
 import { press } from './once.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
-const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['losses', 'Kaod'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
+const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['losses', 'Kaod'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
   ['places', 'Kohad ja kassad'], ['devices', 'Seadmed'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['settings', 'Kassa seaded'], ['log', 'Tegevuste logi'], ['quarantine', 'Võrguühenduseta kirjed']];
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
 const TAB_KEY = 'axar.office.tab';
@@ -66,6 +67,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const lossesUi = createLossesOffice({ call: (...a) => call(...a), el, stateBox, button, field,
     errText: (e) => errText(e) });
+  const salesUi = createSalesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
+    errText: (e) => errText(e) });
   const invoicesUi = createInvoicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
 
@@ -96,6 +99,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'tables') await tablesUi.render(body);
     else if (st.tab === 'kitchens') await kitchensUi.render(body);
     else if (st.tab === 'shifts') await renderShifts(body);
+    else if (st.tab === 'sales') await salesUi.render(body);
     else if (st.tab === 'invoices') await invoicesUi.render(body);
     else if (st.tab === 'receivables') await receivablesUi.render(body);
     else if (st.tab === 'losses') await lossesUi.render(body);

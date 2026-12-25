@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, services, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -2322,6 +2322,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if (last - first).days >= losses.MAX_DAYS:
             raise HTTPException(422, f"at most {losses.MAX_DAYS} days at a time")
         return losses.losses(s, who.tenant_id, first, last, settings, scope, _names(s, who.tenant_id))
+
+    @app.get("/api/v1/admin/sales-report")
+    def admin_sales_report(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,
+                           location_id: int | None = None, by: str = "product",
+                           fmt: Annotated[str | None, Query(alias="format")] = None):
+        """Sales of business days date_from..date_to by product, hour, person and place, with the same
+        weekdays before. ``format=csv&by=…`` gives one split as a file. A location manager sees only
+        their own places. Read-only."""
+        if fmt is not None and fmt != "csv":
+            raise HTTPException(422, "format must be csv")
+        if by not in sales_report.SPLITS:
+            raise HTTPException(422, "by must be product, hour, person or place")
+        scope = _z_scope(who)
+        today = services.business_date_for(settings.clock(), settings)
+        first, last = date_from or date_to or today, date_to or date_from or today
+        if last < first:
+            raise HTTPException(422, "date_to is before date_from")
+        if (last - first).days >= sales_report.MAX_DAYS:
+            raise HTTPException(422, f"at most {sales_report.MAX_DAYS} days at a time")
+        if location_id is not None:
+            if s.scalar(select(Location.id).where(Location.id == location_id,
+                                                  Location.tenant_id == who.tenant_id)) is None:
+                raise services.NotFound("location not found")
+            if scope is not None and location_id not in scope:
+                raise services.Forbidden("managers may view only their own locations")
+            scope = {location_id}
+        data = sales_report.sales_report(s, who.tenant_id, first, last, settings, scope, _names(s, who.tenant_id))
+        if fmt == "csv":
+            return Response(content=sales_report.sales_report_csv(data, by), media_type="text/csv; charset=utf-8",
+                            headers={"Content-Disposition":
+                                     f'attachment; filename="myyk-{by}-{first.isoformat()}-{last.isoformat()}.csv"'})
+        return {**data, "complete": last < today}
 
     # ------------------------------------------------ invoice log (office, read-only)
 

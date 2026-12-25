@@ -738,6 +738,25 @@ def test_losses_report_is_back_office_only(shop):
     assert shop["adm"].get("/api/v1/admin/losses").status_code == 200                    # owner back office
 
 
+def test_sales_report_is_back_office_only_and_a_place_manager_sees_only_their_place(shop, world):
+    path, l2 = "/api/v1/admin/sales-report", world.ids[("t-a", "L2")]
+    assert shop["till"].get(path).status_code == 403                                     # cashier till
+    cash2 = world.staff(shop["adm"], "Liis", [("cashier", l2)], "6183")
+    till2 = world.till(world.device(shop["adm"], loc="L2"), cash2, "6183")
+    for till, reg, qty in ((shop["till"], shop["reg"], 1), (till2, world.ids[("t-a", "L2", "R1")], 2)):
+        open_drawer(till, reg)
+        assert till.sell(reg, qty=qty).status_code == 201
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                             {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)                      # manager of L1 only
+    everything, own = shop["adm"].get(path).json(), mgr.get(path).json()
+    assert {p["location_id"] for p in everything["by_place"]} == {shop["loc"], l2}
+    assert {p["location_id"] for p in own["by_place"]} == {shop["loc"]}
+    assert own["totals"]["sale_count"] == 1 and everything["totals"]["sale_count"] == 2
+    assert mgr.get(f"{path}?location_id={l2}").status_code == 403
+    assert "Liis" in [p["name"] for p in everything["by_person"]]                        # a name, not an id
+
+
 def test_offline_limit_setting_needs_an_owner_or_tenant_wide_manager(shop, world):
     """POS settings apply to every location: a cashier till and a manager of one
     location may read nothing / change nothing; the owner may (audited)."""

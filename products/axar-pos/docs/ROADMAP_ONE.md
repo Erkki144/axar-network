@@ -61,6 +61,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 
 1. Toodete, retseptide ja hindade sisselugemine failist; hindade kinnitamine mitmekaupa.
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
+   Mustand `claude/sales-report`: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.
 3. Retsepti kaoprotsent ja allergeenid (allergeenide sisu kinnitab omanik).
 4. E-arve faili lugemine: originaal jääb alles, inimene kinnitab read.
 5. Koondarve mitmele saatelehele, kreeditarve, taara ja teenuse read.
