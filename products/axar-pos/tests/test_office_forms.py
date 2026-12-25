@@ -116,7 +116,21 @@ def test_every_refusal_of_the_set_up_and_of_the_sign_in_is_said_in_estonian():
 
 
 def test_nothing_of_one_person_is_left_in_the_office_for_the_next():
-    """F95: a PIN, an authenticator key and an enrolment code live in the office module. It starts anew for another person."""
+    """F97: a PIN, an authenticator key and an enrolment code live in the office module. It starts anew for another person."""
     app = (ROOT / "static/office/app.mjs").read_text(encoding="utf-8")
     assert "function forgetPerson() { inventoryUi.forget(); officeUi = newOffice(); }" in app
     assert app.count("forgetPerson();") == 2
+
+
+def test_every_field_of_the_set_up_forms_keeps_what_is_typed_when_the_page_is_drawn_again():
+    """F98: saving one place wiped the unsaved routes, timer and names of another. A new field must be held as well."""
+    lost, seen = [], 0
+    for name in ("places", "kitchens", "tables", "devices", "staff"):
+        src = (ROOT / f"static/office/office-{name}.mjs").read_text(encoding="utf-8")
+        held = set(re.findall(r"drafts\.hold\((\w+),", src)) | set(re.findall(r"(\w+) = drafts\.hold\(", src))
+        held |= {v.split(":")[-1].strip() for m in re.findall(r"Object\.entries\(\{ (.+?) \}\)\) drafts\.hold", src) for v in m.split(",")}
+        for f in re.findall(r"\bfield\((?:'[^']*'|`[^`]*`), (\w+)\)", src):
+            seen += 1
+            if f not in held and (name, f) not in {("staff", "login"), ("staff", "pw"), ("staff", "pw2")}:      # never a password
+                lost.append((name, f))
+    assert seen >= 20 and not lost, (seen, lost)

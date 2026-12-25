@@ -70,7 +70,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    Mustand `claude/stock-form-comfort`: laovormides viib Enter edasi, viga on oma lahtri juures ja eesti keeles, pooleli töö ei kao
    vahelehe vahetamisel ja uue kauba kood tuleb ise (F94).
    Mustand `claude/office-form-comfort`: sama mugavus töötajate, kohtade, kassade, seadmete, laudade, köökide ja kassa seadete
-   vormides (F96); väljalogimine ei jäta järgmisele inimesele PIN-i ega võtit nähtavale (F95).
+   vormides (F98); väljalogimine ei jäta järgmisele inimesele PIN-i ega võtit nähtavale (F97).
    Veel puudu: partii retseptid ja müügikoha hinnakirjad failist.
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
    Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.

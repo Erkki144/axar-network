@@ -538,7 +538,7 @@ def test_unsaved_stock_work_waits_for_its_own_person_only(browser, auth_server):
 
 
 def test_a_pin_shown_once_is_not_there_for_the_next_person(browser, auth_server):
-    """F95: the PIN, the authenticator key and the device code of one manager stood in the office after they had signed
+    """F97: the PIN, the authenticator key and the device code of one manager stood in the office after they had signed
     out, for whoever signed in next at the same open page. Unsaved text of the forms went the same way."""
     ctx = browser.new_context()
     page = ctx.new_page()

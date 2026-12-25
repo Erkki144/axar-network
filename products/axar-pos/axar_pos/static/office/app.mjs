@@ -58,7 +58,7 @@ const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.of
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
 let officeUi = newOffice();
-/** Nothing of one person is left for the next: no unsaved work, no PIN, key or code that was shown once (F95). */
+/** Nothing of one person is left for the next: no unsaved work, no PIN, key or code that was shown once (F97). */
 function forgetPerson() { inventoryUi.forget(); officeUi = newOffice(); }
 
 function renderLogin(message) {
