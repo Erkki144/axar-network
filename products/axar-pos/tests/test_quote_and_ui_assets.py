@@ -147,6 +147,8 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/catalog/groups'", "'/api/v1/catalog/groups'", "`/api/v1/catalog/groups/${g.id}`",   # its own form, and beside a new product
         # products from a file: a look (writes nothing), then exactly what was seen; prices stay proposals
         "'/api/v1/catalog/import/preview'", "'/api/v1/catalog/import'",
+        "'/api/v1/inventory/items/import/preview'", "'/api/v1/inventory/items/import'",
+        "'/api/v1/inventory/recipes/import/preview'", "'/api/v1/inventory/recipes/import'",
         "'/api/v1/pricing/prices/approve'",  # several proposals of somebody else at once (four eyes)
         "'/api/v1/pricing/prices'", "`/api/v1/pricing/prices/${v.id}/approve`",
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",

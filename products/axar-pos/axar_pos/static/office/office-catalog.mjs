@@ -7,7 +7,7 @@
 //   means the product is not sold at those outlets.
 // - Deactivating a product never changes stock.
 // This module only shows server answers and sends the manager's choices.
-import { createCatalogFile } from './office-catalog-file.mjs';
+import { createFileBox } from './file-box.mjs';
 import { codesOf, enterPresses, scanCodes, wrongField } from './fill.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 
@@ -35,7 +35,14 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
     for (const [re, say] of SAID) { const m = re.exec(e.message || ''); if (m) return say(m); }
     return plainErr(e);
   };
-  const file = createCatalogFile({ call, el, stateBox, announce, button, field, errText });
+  const file = createFileBox({ el, stateBox, announce, button, field, errText }, {
+    id: 'cat-file', title: 'Tooted ja hinnad failist', what: 'toodet', column: 'Toode', noNumber: 'tootenumber puudub', said: 'Tooted loetud sisse',
+    help: 'Laadi tooted alla, muuda tabelis ja vali fail siin. Enne sisselugemist näed kõiki muudatusi. Tühi lahter jätab olemasoleva toote välja muutmata. Hinnad on põhihinnad koos käibemaksuga ja vajavad teise inimese kinnitust.',
+    download: ['Laadi tooted alla (CSV)', 'tooted.csv', () => call('/api/v1/catalog/export')],
+    look: (body) => call('/api/v1/catalog/import/preview', { method: 'POST', body }),
+    load: (body) => call('/api/v1/catalog/import', { method: 'POST', body }),
+    after: (r) => (r.prices ? ` Teise inimese kinnitust ootab ${r.prices} hinda.` : ''),
+  });
 
   const priceText = (c) => (c == null ? 'ei müüda' : formatEuro(c));
   const when = (iso) => new Date(iso).toLocaleString('et-EE');

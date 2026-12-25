@@ -69,7 +69,9 @@ def _cell(value: str | None) -> str:
     return text
 
 
-def _read(text: str) -> tuple[list[tuple[int, list[str], dict[str, int]]], list[str]]:
+def _read(text: str, *, columns: dict[str, str] = COLUMNS, header: dict[str, str] = _HEADER, need: tuple[str, ...] = ("sku",),
+          max_rows: int = MAX_ROWS, what: str = "toodet") -> tuple[list[tuple[int, list[str], dict[str, int]]], list[str]]:
+    """The rows as (line, cells, which column is where). ``need``: at least one of these columns must be there."""
     text = text.removeprefix("\ufeff")
     if len(text) > MAX_CHARS:
         raise InvalidCatalog("Fail on liiga suur. Jaga see väiksemateks failideks.")
@@ -85,20 +87,20 @@ def _read(text: str) -> tuple[list[tuple[int, list[str], dict[str, int]]], list[
     where: dict[str, int] = {}
     ignored = []
     for i, title in enumerate(rows[0][1]):
-        key = _HEADER.get(" ".join(title.replace("€", "").replace("(", "").replace(")", "").lower().split()))
+        key = header.get(" ".join(title.replace("€", "").replace("(", "").replace(")", "").lower().split()))
         if key is None:
             if title.strip():
                 ignored.append(title.strip()[:60])
         elif key in where:
-            raise InvalidCatalog(f"Veerg „{COLUMNS[key]}“ on failis kaks korda.")
+            raise InvalidCatalog(f"Veerg „{columns[key]}“ on failis kaks korda.")
         else:
             where[key] = i
-    if "sku" not in where:
-        raise InvalidCatalog("Failis puudub veerg „Tootenumber“. Esimesel real peavad olema veergude nimed.")
+    if not any(k in where for k in need):
+        raise InvalidCatalog("Failis puudub veerg " + " või ".join(f"„{columns[k]}“" for k in need) + ". Esimesel real peavad olema veergude nimed.")
     if len(rows) == 1:
-        raise InvalidCatalog("Failis pole ühtegi toodet.")
-    if len(rows) - 1 > MAX_ROWS:
-        raise InvalidCatalog(f"Failis on {len(rows) - 1} toodet, korraga mahub {MAX_ROWS}. Jaga see osadeks.")
+        raise InvalidCatalog(f"Failis pole ühtegi {what}.")
+    if len(rows) - 1 > max_rows:
+        raise InvalidCatalog(f"Failis on {len(rows) - 1} {what}, korraga mahub {max_rows}. Jaga see osadeks.")
     return [(line, r, where) for line, r in rows[1:]], ignored
 
 

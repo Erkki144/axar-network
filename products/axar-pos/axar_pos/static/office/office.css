@@ -128,3 +128,5 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .office-app #cat-new .q-actions button { margin: 0; min-height: 48px; }
 @media (min-width: 641px) { .office-app #card-save, .office-app #price-submit, .office-app #variant-add { width: auto; padding: 0 28px; } }
 .office-app #cat-new .q-actions button, .office-app #gedit-submit, .office-app #group-submit, .office-app #card-take-group { width: auto; padding: 0 20px; }
+#goods-file, #recipe-file { margin-top: 28px; }
+#goods-file > .secondary-btn, #recipe-file > .secondary-btn, #goods-file .primary-btn, #recipe-file .primary-btn { width: auto; }

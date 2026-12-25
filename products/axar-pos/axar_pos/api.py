@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, stock_import, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -3138,6 +3138,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom, "group_id": it.group_id}
 
     # G1: the stock classification tree. Master data only: no stock movement, audited (was/now).
+    # Goods, stock groups and recipes from a file (owner 25.12). A file reaches every outlet: tenant-wide only.
+    @app.get("/api/v1/inventory/items/export")
+    def inv_items_export(who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        return Response(content=stock_import.export_goods(s, who.tenant_id), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="laokaubad.csv"'})
+
+    @app.post("/api/v1/inventory/items/import/preview")
+    def inv_items_import_preview(body: CatalogFileIn, who: Stockkeeper, s: Db):
+        """What the file would change. Writes nothing."""
+        tenant_wide(who)
+        return stock_import.plan_goods(s, who.tenant_id, body.text)
+
+    @app.post("/api/v1/inventory/items/import")
+    def inv_items_import(body: CatalogFileApplyIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        done = stock_import.apply_goods(s, who.tenant_id, body.text, seen_hash=body.hash, actor=who.staff_id, now=settings.clock())
+        changed_by(s, who, "stock.items_imported", {**done["counts"], "new_groups": len(done["new_groups"])})
+        for r in done.pop("renamed"):              # one row each: an audit row holds 300 characters
+            changed_by(s, who, "stock.item_renamed", {"item": r["item"], "was": r["was"][:100], "now": r["now"][:100]})
+        s.commit()
+        return done
+
+    @app.get("/api/v1/inventory/recipes/export")
+    def inv_recipes_export(who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        text = stock_import.export_recipes(s, who.tenant_id, today=services.business_date_for(settings.clock(), settings))
+        return Response(content=text, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="retseptid.csv"'})
+
+    @app.post("/api/v1/inventory/recipes/import/preview")
+    def inv_recipes_import_preview(body: CatalogFileIn, who: Stockkeeper, s: Db):
+        """What the file would change. Writes nothing."""
+        tenant_wide(who)
+        return stock_import.plan_recipes(s, who.tenant_id, body.text, today=services.business_date_for(settings.clock(), settings))
+
+    @app.post("/api/v1/inventory/recipes/import")
+    def inv_recipes_import(body: CatalogFileApplyIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        now = settings.clock()
+        done = stock_import.apply_recipes(s, who.tenant_id, body.text, seen_hash=body.hash, now=now,
+                                          today=services.business_date_for(now, settings))
+        changed_by(s, who, "stock.recipes_imported", done["counts"], now)
+        s.commit()
+        return done
+
     @app.get("/api/v1/inventory/item-groups")
     def inv_item_groups(who: Stockkeeper, s: Db):
         return item_groups.list_groups(s, who.tenant_id)

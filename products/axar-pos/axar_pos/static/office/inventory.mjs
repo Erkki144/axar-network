@@ -2,6 +2,7 @@
 // recipe editor with live cost. All amounts and costs come from the server;
 // the browser only parses what the user typed and formats what it received.
 import { press } from './once.mjs';
+import { createFileBox } from './file-box.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
 import { pressOver } from '../one/press.mjs';
 
@@ -98,6 +99,25 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     : e instanceof ApiError && e.code === 'not_a_draft' ? 'Seda mustandit on vahepeal muudetud või see on tühistatud. Ava arvete nimekiri uuesti.'
     : e instanceof ApiError && e.code === 'note_has_invoice' ? 'Sellel saatelehel on juba arve. Kustuta enne arve mustand, siis saad saatelehte muuta.'
     : e instanceof ApiError && e.code === 'already_posted' ? 'See arve on juba kinnitatud.' : e.message);
+
+  // Goods with their groups, and recipes, from a file: the plan is seen before anything is written.
+  const fileUi = { el, stateBox, announce, errText: (e) => errText(e),
+    button: (text, cls, id, work) => { const b = el('button', cls, text); b.type = 'button'; b.id = id; press(b, 'click', work); return b; },
+    field: (label, input) => { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; } };
+  const goodsFile = createFileBox(fileUi, {
+    id: 'goods-file', title: 'Laokaubad ja lao rühmad failist', what: 'kaupa', column: 'Kaup', noNumber: 'kaubakood puudub', said: 'Laokaubad loetud sisse',
+    help: 'Laadi kaubad alla, muuda või lisa tabelis ridu ja vali fail siin. Enne sisselugemist näed kõiki muudatusi. Uuel kaubal on vaja nime ja ühikut (kg, l või tk); koodi võib jätta tühjaks. Rühma saab kirjutada kujul Kuivained > Jahud. Tühi lahter jätab olemasoleva kauba välja muutmata.',
+    download: ['Laadi laokaubad alla (CSV)', 'laokaubad.csv', () => api('/api/v1/inventory/items/export')],
+    look: (body) => api('/api/v1/inventory/items/import/preview', { method: 'POST', body }),
+    load: (body) => api('/api/v1/inventory/items/import', { method: 'POST', body }),
+  });
+  const recipeFile = createFileBox(fileUi, {
+    id: 'recipe-file', title: 'Retseptid failist', what: 'retsepti', column: 'Toode', noNumber: 'toode puudub', said: 'Retseptid loetud sisse',
+    help: 'Üks rida on üks koostisosa ühe portsjoni kohta: toode, koostisosa, kogus ja ühik (g, kg, ml, l või tk). Toote võib kirjutada ainult selle esimesele reale. Failis olev retsept asendab tänase; toodet, mida failis pole, ei muudeta. Uus retsept kehtib tänasest, varasemad müügid ei muutu.',
+    download: ['Laadi retseptid alla (CSV)', 'retseptid.csv', () => api('/api/v1/inventory/recipes/export')],
+    look: (body) => api('/api/v1/inventory/recipes/import/preview', { method: 'POST', body }),
+    load: (body) => api('/api/v1/inventory/recipes/import', { method: 'POST', body }),
+  });
 
   function option(value, text, selected) { const o = el('option', null, text); o.value = String(value); if (selected) o.selected = true; return o; }
   /** "g / kg" (or "ml / l") beside a quantity. Changing it never rewrites the number a person typed.
@@ -323,7 +343,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     mv.append(to, pv);
     pane.append(tools, nf, msg, q, capNote, table, mv, plan);
     wrap.append(tree, pane);
-    body.append(wrap);
+    body.append(wrap, goodsFile.box(async () => { await loadMasters(); await renderItems(body, { sel }); }));
   }
 
   // ---------------------------------------------------------------- invoices
@@ -1535,7 +1555,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       list.append(b);
     }
     const editor = el('div', 'inv-editor'); editor.id = 'recipe-editor';
-    wrap.append(list, editor); body.append(wrap);
+    wrap.append(list, editor);
+    body.append(wrap, recipeFile.box(async () => { await loadMasters(); await renderRecipes(body); }));
     if (!st.recipeOffer) { editor.append(el('p', 'muted-p', 'Vali vasakult menüütoode, et muuta selle retsepti või siduda see laokaubaga.')); return; }
     const offer = st.offers.find((o) => o.id === st.recipeOffer);
     const redraw = async () => { await loadMasters(); renderRecipes(body); };
