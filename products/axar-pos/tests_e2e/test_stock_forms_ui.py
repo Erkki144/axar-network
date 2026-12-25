@@ -140,7 +140,7 @@ def test_the_supplier_code_is_dropped_with_another_supplier_after_coming_back(pa
 
 
 def test_a_refused_move_can_be_corrected_on_the_spot(page):  # noqa: F811
-    """F93: after one refusal the form sent "null" for its key, so every later press failed with „Viga 422“."""
+    """F94: after one refusal the form sent "null" for its key, so every later press failed with „Viga 422“."""
     p = page
     open_inventory(p)
     add_goods(p, "Jahu")

@@ -1334,7 +1334,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         body.querySelector('#tr-item')?.focus();
       } catch (e) {
         go.disabled = false;
-        // A refusal changes nothing; a new attempt with changed input gets a new key (F93: at once, on this form).
+        // A refusal changes nothing; a new attempt with changed input gets a new key (F94: at once, on this form).
         if (refused(e)) transferKey = crypto.randomUUID();
         refuse(msg, errText(e), /not enough/.test(e.message) ? qty : null);
       }

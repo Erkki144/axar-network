@@ -65,6 +65,6 @@ def test_a_stock_form_never_shows_the_raw_refusal_and_never_loses_its_key():
     form = (ROOT / "static/office/inventory.mjs").read_text(encoding="utf-8")
     raw = [ln.strip()[:120] for ln in form.splitlines() if re.search(r"(?<!test\()\be(?:rror)?\.message\b", ln)]
     assert not raw, raw
-    # F93: a refused form set its key to null and every later press sent the word "null" ("Viga 422").
+    # F94: a refused form set its key to null and every later press sent the word "null" ("Viga 422").
     assert not re.search(r"refused\(e\)\) \w+Key = null", form)
     assert len(re.findall(r"if \(refused\(e\)\) \w+Key = crypto\.randomUUID\(\)", form)) == 3
