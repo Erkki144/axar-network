@@ -45,3 +45,35 @@ def test_goods_then_recipes_from_files(page, tmp_path):  # noqa: F811
         d.value.save_as(tmp_path / f"{box}.csv")
         choose(p, box, (tmp_path / f"{box}.csv").read_bytes().decode("utf-8"))
         expect(p.locator(f"#{box}-out")).to_contain_text("Midagi pole sisse lugeda")
+
+
+def test_recipe_file_refuses_conflicting_product_name_and_code(page):
+    p = page
+    open_inventory(p)
+    p.click('[data-tab="items"]')
+    choose(p, "goods-file", "Kaubakood;Nimi;Ühik\r\nJAHU;Nisujahu;kg\r\n")
+    p.click("#goods-file-apply")
+    expect(p.locator("#goods-file-out")).to_contain_text("Sisse loetud: uusi 1")
+    p.click('[data-tab="recipes"]')
+    head = "Tootenumber;Toode;Kaubakood;Koostisosa;Kogus;Ühik\r\n"
+    choose(p, "recipe-file", head + "SUPP;Vale toode;JAHU;Nisujahu;200;g\r\n")
+    expect(p.locator("#recipe-file-plan")).to_contain_text("tootenumber SUPP on „Päevasupp“, aga failis on nimi „Vale toode“")
+    expect(p.locator("#recipe-file-apply")).to_have_count(0)
+    choose(p, "recipe-file", head + "SUPP;Päevasupp;JAHU;Nisujahu;200;g\r\n")
+    expect(p.locator("#recipe-file-plan")).to_contain_text("Nisujahu: 200 g")
+    p.click("#recipe-file-apply")
+    expect(p.locator("#recipe-file-out")).to_contain_text("Sisse loetud: uusi 1")
+
+
+def test_goods_import_asks_for_code_when_name_is_repeated(page):
+    p = page
+    open_inventory(p)
+    p.click('[data-tab="items"]')
+    head = "Kaubakood;Nimi;Ühik\r\n"
+    choose(p, "goods-file", head + "X42;Maitseaine;kg\r\n;Maitseaine;kg\r\n")
+    expect(p.locator("#goods-file-plan")).to_contain_text("kirjuta kaubakood")
+    expect(p.locator("#goods-file-apply")).to_have_count(0)
+    choose(p, "goods-file", head + "X42;Maitseaine;kg\r\nX43;Maitseaine;kg\r\n")
+    expect(p.locator("#goods-file-apply")).to_be_visible()
+    p.click("#goods-file-apply")
+    expect(p.locator("#goods-file-out")).to_contain_text("Sisse loetud: uusi 2")
