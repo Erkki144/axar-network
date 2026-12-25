@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -217,6 +217,19 @@ class PriceProposalIn(Strict):
 
 class DecisionIn(Strict):
     note: Annotated[str | None, Field(max_length=200)] = None
+
+
+class PricesApproveIn(Strict):
+    version_ids: Annotated[list[Annotated[str, Field(min_length=1, max_length=36)]], Field(min_length=1, max_length=500)]
+    note: Annotated[str | None, Field(max_length=200)] = None
+
+
+class CatalogFileIn(Strict):
+    text: Annotated[str, Field(min_length=1, max_length=1_000_000)]
+
+
+class CatalogFileApplyIn(CatalogFileIn):
+    hash: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]      # the preview the person saw
 
 
 class ProposalApproveIn(Strict):
@@ -3634,6 +3647,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v) if v else None}
 
+    @app.get("/api/v1/catalog/export")
+    def cat_export(who: CatalogWriter, s: Db):
+        now = settings.clock()
+        return Response(content=catalog_import.export_csv(s, who.tenant_id, now), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="tooted.csv"'})
+
+    @app.post("/api/v1/catalog/import/preview")
+    def cat_import_preview(body: CatalogFileIn, who: CatalogWriter, s: Db):
+        """What the file would change. Writes nothing."""
+        tenant_wide(who)
+        return catalog_import.plan(s, who.tenant_id, body.text, actor=who.staff_id, now=settings.clock())
+
+    @app.post("/api/v1/catalog/import")
+    def cat_import(body: CatalogFileApplyIn, who: CatalogWriter, s: Db):
+        tenant_wide(who)
+        done = catalog_import.apply(s, who.tenant_id, body.text, seen_hash=body.hash, actor=who.staff_id,
+                                    now=settings.clock())
+        changed_by(s, who, "catalog.imported", {**done["counts"], "prices": done["prices"],
+                                                "new_groups": len(done["new_groups"])})
+        s.commit()
+        return done
+
     @app.get("/api/v1/catalog/products/{product_id}")
     def cat_product(product_id: int, who: CatalogWriter, s: Db):
         return catalog.product_card(s, who.tenant_id, product_id, settings.clock())
@@ -3692,11 +3727,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/pricing/prices/pending")
     def price_pending(who: CatalogWriter, s: Db):
-        return catalog.pending_prices(s, who.tenant_id)
+        return catalog.pending_prices(s, who.tenant_id, now=settings.clock(), viewer=who.staff_id)
 
     @app.get("/api/v1/pricing/prices/{version_id}/preview")
     def price_preview(version_id: str, who: CatalogWriter, s: Db):
         return catalog.preview_price(s, who.tenant_id, version_id, settings.clock())
+
+    @app.post("/api/v1/pricing/prices/approve")
+    def prices_approve(body: PricesApproveIn, who: PriceApprover, s: Db):
+        """Several proposals at once, all or none (four eyes for each)."""
+        tenant_wide(who)
+        done = catalog.approve_prices(s, who.tenant_id, body.version_ids, approver=who.staff_id, now=settings.clock(),
+                                      note=body.note)
+        s.commit()
+        return {"approved": len(done)}
 
     @app.post("/api/v1/pricing/prices/{version_id}/approve")
     def price_approve(version_id: str, body: DecisionIn, who: PriceApprover, s: Db):

@@ -7,14 +7,17 @@
 //   means the product is not sold at those outlets.
 // - Deactivating a product never changes stock.
 // This module only shows server answers and sends the manager's choices.
+import { createCatalogFile } from './office-catalog-file.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 
 const STATUS_ET = { draft: 'Ootab kinnitust', approved: 'Kinnitatud', rejected: 'Tagasi lükatud', withdrawn: 'Tagasi võetud' };
+const MANY = 500;                                  // the server approves so many at once
 const TAX_ET = { standard: 'Tavamäär', reduced: 'Vähendatud määr', zero: '0 %' };
 const STATION_OPTIONS = [['kitchen', 'Köök'], ['bar', 'Baar'], ['none', 'Ei kuhugi (valmis toode, nt pudelijook)']];
 
 export function createCatalogOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const st = { q: '', product: null, groups: [], lists: [] };
+  const st = { q: '', product: null, groups: [], lists: [], approved: null };
+  const file = createCatalogFile({ call, el, stateBox, announce, button, field, errText });
 
   const priceText = (c) => (c == null ? 'ei müüda' : formatEuro(c));
   const when = (iso) => new Date(iso).toLocaleString('et-EE');
@@ -33,7 +36,7 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
         call('/api/v1/pricing/prices/pending'), call('/api/v1/pricing/outlets')]);
       st.groups = groups.data; st.lists = lists.data;
       body.replaceChildren(pendingBox(body, pending.data), productsBox(body), newProductBox(body),
-        groupsBox(body), listsBox(body, outlets.data));
+        file.box(() => render(body)), groupsBox(body), listsBox(body, outlets.data));
       if (st.product) await openProduct(body, st.product);
     } catch (e) { body.replaceChildren(stateBox('error', errText(e))); }
   }
@@ -44,13 +47,45 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
     const box = el('section', 'cat-box'); box.id = 'cat-pending';
     box.append(el('div', 'section-label', `Kinnitamist ootavad hinnad (${rows.length})`),
       el('p', 'muted', 'Hinna kinnitab alati teine inimene kui see, kes selle esitas. Kinnitatud hind kehtib kassades alates kehtivuse algusest; varasemad müügid ei muutu.'));
+    if (st.approved) { box.append(stateBox(...st.approved)); st.approved = null; }
     if (!rows.length) { box.append(stateBox('ok', 'Kinnitamist ootavaid hindu pole.')); return box; }
     const list = el('ul', 'recon-list');
+    // Several at once: only somebody else's proposals, and only one per price (else it is not clear which one stays).
+    const priceOf = (v) => `${v.product_id}/${v.price_list_id}`;
+    const picks = [];
+    const many = el('div', 'q-actions'); const manyOut = el('div'); manyOut.setAttribute('role', 'status');
+    const chosen = () => picks.filter((x) => x.checked).map((x) => x.value);
+    const approveMany = button('', 'primary-btn', 'cat-approve-many', async () => {
+      const ids = chosen();
+      try {
+        await call('/api/v1/pricing/prices/approve', { method: 'POST', body: { version_ids: ids } });
+        st.approved = ['ok', `Kinnitatud ${ids.length} hinda. Kassad saavad need kohe või kehtivuse algusest.`];
+        announce('Hinnad kinnitati'); await render(body);
+      } catch (e) {
+        if (e.status !== 409) { manyOut.replaceChildren(stateBox('error', fourEyes(e))); return; }
+        st.approved = ['error', 'Mõni valitud hindadest on vahepeal juba otsustatud. Ühtegi hinda ei kinnitatud; vali uuesti.'];
+        await render(body);
+      }
+    });
+    const all = el('input'); all.type = 'checkbox'; all.id = 'cat-pick-all';
+    const count = () => {
+      const n = chosen().length;
+      approveMany.textContent = `Kinnita valitud (${n})`; approveMany.disabled = !n;
+      all.checked = n > 0 && n === Math.min(picks.length, MANY);
+    };
+    all.addEventListener('change', () => { picks.forEach((x, i) => { x.checked = all.checked && i < MANY; }); count(); });
+    const byProduct = new Map();
+    for (const v of rows) byProduct.set(priceOf(v), (byProduct.get(priceOf(v)) || 0) + 1);
     for (const v of rows) {
       const li = el('li', 'recon-row warning'); li.dataset.version = v.id;
       const top = el('div', 'recon-top');
-      top.append(el('strong', null, `${v.product_name} · ${v.price_list_name}: ${priceText(v.price_cents)}`),
-        el('small', null, `esitas ${v.created_by_name || v.created_by} · ${when(v.created_at)} · kehtib alates ${when(v.valid_from)}`));
+      const title = el('strong', null, `${v.product_name} · ${v.price_list_name}: ${priceText(v.price_cents)}`);
+      if (!v.own && byProduct.get(priceOf(v)) === 1) {
+        const pick = el('input', 'cat-pick'); pick.type = 'checkbox'; pick.value = v.id;
+        pick.addEventListener('change', count); picks.push(pick);
+        const l = el('label', 'cat-check'); l.append(pick, title); top.append(l);
+      } else top.append(title);
+      top.append(el('small', null, `${v.current_cents == null ? '' : `praegu ${priceText(v.current_cents)} · `}esitas ${v.created_by_name || v.created_by} · ${when(v.created_at)} · kehtib alates ${when(v.valid_from)}`));
       li.append(top);
       if (v.reason) li.append(el('p', 'muted', `Põhjus: ${v.reason}`));
       const out = el('div'); out.setAttribute('role', 'status');
@@ -86,6 +121,10 @@ export function createCatalogOffice({ call, el, stateBox, announce, button, fiel
       });
       const actions = el('div', 'q-actions'); actions.append(preview, approve, note, reject, withdraw);
       li.append(actions, out); list.append(li);
+    }
+    if (picks.length > 1) {
+      const l = el('label', 'cat-check'); l.append(all, el('span', null, picks.length > MANY ? `Vali esimesed ${MANY}` : 'Vali kõik'));
+      many.append(l, approveMany); box.append(many, manyOut); count();
     }
     box.append(list);
     return box;

@@ -21,7 +21,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | 3 | Tšekil on „SIMULEERITUD / DEMO“, puuduvad registrikood, KMKR ja aadress | koodist | ettevõtte andmed ja päris tšeki vorm | raamatupidaja: sisu |
 | 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | koodist | eraldi read oma märkuse, käigu ja soodustusega. **Osa 1 (server) mustandis `claude/nice-cray-wdobe1`**; osa 2 on kassa ekraan, kuni selleni kassas midagi ei muutu | – |
 | 5 | Hinnaga lisandid ja kohustuslikud valikud puuduvad | agendi leid | lisandite rühmad hinna ja laomõjuga (vajab rida 4) | omanik: reeglid |
-| 6 | Paigaldus ja uuendamine puuduvad; varundus katkes, kui andmebaas samal ajal muutus (F87) | varundus korratud ja parandatud, mustand `claude/backup-while-selling` | vaata mustandit #203, seejärel uuendus ja tagasipööramine | omanik: kus server asub |
+| 6 | Paigaldus ja uuendamine puuduvad; varundus katkes, kui andmebaas samal ajal muutus (F87) | varundus korratud ja parandatud, ühendatud #310 | vaata mustandit #203, seejärel uuendus ja tagasipööramine | omanik: kus server asub |
 | 7 | Üksi töötav omanik ei saa hinda kinnitada ega kaardimüüki tagastada, sest vaja on teist inimest | agendi leid | ühe inimese režiim, mis jätab jälje | omanik: kas lubada |
 
 ## 2. Vead, mis tuleb parandada
@@ -44,24 +44,26 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Kassa andmebaasi uuendus jätab uued veerud lisamata (enne 0042 tehtud andmebaasid, F73) | korratud | ühendatud #297 |
 | Üle päevapiiri kestnud vahetuse sahtliraha loeti kahes Z-aruandes; pärast südaööd avatud vahetus oli vale päeva Z-s (F74) | korratud | ühendatud #298 |
 | Brauseril puudus keeld käivitada kassa lehel võõrast koodi või näidata kassat teise saidi sees (F78) | korratud | ühendatud #302 |
-| Kassa menüü näitas vana hinda, kuni viimati puudutatud toode oli valitud, ja laua juures alati; teise kassa märge „OTSAS“ jõudis kohale alles vaate vahetamisel (F79) | korratud | mustand #308 |
+| Kassa menüü näitas vana hinda, kuni viimati puudutatud toode oli valitud, ja laua juures alati; teise kassa märge „OTSAS“ jõudis kohale alles vaate vahetamisel (F79) | korratud | ühendatud #309 |
 | Mitme protsessiga serveris oli igal protsessil oma seadistuskood, ja pärast seadistamist suunas osa neist ikka seadistuse lehele (F81) | korratud | ühendatud #305 |
 | Pilootrežiim luges simuleeritud kaardimakse pärisrahaks (F82) | korratud | ühendatud #305 |
 | Kassa jäi lukku, kui teine seade samal hetkel sama arvet muutis või maksis (F83) | korratud | ühendatud #305 |
 | Kontoris tegi teine vajutus aeglase võrguga laokauba, tooterühma või PIN-i kaks korda (F86) | korratud | ühendatud #307 |
 | Võlgade kokkuvõte loeb ainult 200 viimast arvet | agendi leid | |
 | Perioodi CSV ja arvete kokkuvõte panid tagastuse algse müügi perioodi (F76) | korratud | ühendatud #300 |
-| Tootekaardi triipkood ei tööta kassas; skanneri Enter vajutas viimati puudutatud nuppu ja lisas vale toote (F80) | korratud | mustand #308 |
-| Makseaknas või muul summa väljal skaneeritud kood muutis summat: lühike kood sai saadud rahaks või lisas vaba summana 471,00 €, pikk kood jättis välja vigaseks (F84) | korratud | mustand #308, sisaldab #299, #303, #304 ja #306 |
-| Palju kassasid korraga: üks jäi andmebaasi ühendust ootama ja sai „server hõivatud“, kuigi teised müüsid (F88) | korratud | mustand `claude/fair-connection-queue` |
-| Koormuse all ootas üksik kassa tšekinumbrit kuni 5–8 s, sest teised said vahele (F89) | korratud | mustand `claude/fair-receipt-counter` |
-| Inventuuris tõi hilinenud vastus vana vaate tagasi (laoseis jälle peidus või loendus nimekirja asemel, F85) | korratud | mustand #308 |
+| Tootekaardi triipkood ei tööta kassas; skanneri Enter vajutas viimati puudutatud nuppu ja lisas vale toote (F80) | korratud | ühendatud #309 |
+| Makseaknas või muul summa väljal skaneeritud kood muutis summat: lühike kood sai saadud rahaks või lisas vaba summana 471,00 €, pikk kood jättis välja vigaseks (F84) | korratud | ühendatud #309 |
+| Palju kassasid korraga: üks jäi andmebaasi ühendust ootama ja sai „server hõivatud“, kuigi teised müüsid (F88) | korratud | ühendatud #311 |
+| Koormuse all ootas üksik kassa tšekinumbrit kuni 5–8 s, sest teised said vahele (F89) | korratud | ühendatud #312 |
+| Inventuuris tõi hilinenud vastus vana vaate tagasi (laoseis jälle peidus või loendus nimekirja asemel, F85) | korratud | ühendatud #309 |
 
 ## 3. Et igapäevane töö oleks mugav
 
 1. Toodete, retseptide ja hindade sisselugemine failist; hindade kinnitamine mitmekaupa.
+   Mustand `claude/product-import`: tooted ja põhihinnad CSV-failist eelvaatega ja tagasi, mitme hinna kinnitamine
+   korraga. Retseptid ja müügikoha hinnakirjad failist on veel puudu.
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
-   Mustand `claude/sales-report`: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.
+   Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.
 3. Retsepti kaoprotsent ja allergeenid (allergeenide sisu kinnitab omanik).
 4. E-arve faili lugemine: originaal jääb alles, inimene kinnitab read.
 5. Koondarve mitmele saatelehele, kreeditarve, taara ja teenuse read.
