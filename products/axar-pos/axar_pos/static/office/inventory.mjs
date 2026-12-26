@@ -126,6 +126,14 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     load: (body) => api('/api/v1/inventory/recipes/import', { method: 'POST', body }),
   });
 
+  const batchFile = createFileBox(fileUi, {
+    id: 'batch-file', title: 'Partii retseptid failist', what: 'retsepti', column: 'Valmib', noNumber: 'kaup puudub', said: 'Partii retseptid loetud sisse',
+    help: 'Üks rida on üks koostisosa ühe partii kohta: mis valmib, kui palju sellest valmib, koostisosa, kogus ja ühik (g, kg, ml, l või tk). Valmiva kauba ja selle koguse võib kirjutada ainult esimesele reale. Failis olev retsept asendab tänase; kaupa, mida failis pole, ei muudeta. Uus retsept kehtib tänasest, tehtud partiid ei muutu.',
+    download: ['Laadi partii retseptid alla (CSV)', 'partii-retseptid.csv', () => api('/api/v1/inventory/batch-recipes/export')],
+    look: (body) => api('/api/v1/inventory/batch-recipes/import/preview', { method: 'POST', body }),
+    load: (body) => api('/api/v1/inventory/batch-recipes/import', { method: 'POST', body }),
+  });
+
   function option(value, text, selected) { const o = el('option', null, text); o.value = String(value); if (selected) o.selected = true; return o; }
   /** "g / kg" (or "ml / l") beside a quantity. Changing it never rewrites the number a person typed.
    * It disappears for goods counted in pieces. ``set(uom, small)`` follows the chosen item. */
@@ -2185,6 +2193,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip }
     });
     if (st.prodItem) await renderBatchRecipe(area, item(st.prodItem), body);
     await renderBatches(body);
+    body.append(batchFile.box(async () => { await loadMasters(); produceKey = null; await renderProduction(body); }));
   }
 
   function newOutputForm(area, body) {
