@@ -19,7 +19,8 @@ def test_only_somebody_of_the_whole_company_corrects_goods_and_suppliers(shop, w
     for who in (shop["till"], place_manager):
         assert who.put(path, body).status_code in (401, 403)
         assert who.put(sup_path, sup_body).status_code in (401, 403)
-    assert place_manager.put(path, body).status_code == 403
+    assert place_manager.put(path, body).status_code == 403 == place_manager.put(f"{path}/in-use", {"active": False}).status_code
+    assert shop["till"].put(f"{path}/in-use", {"active": False}).status_code in (401, 403)
     assert [x["name"] for x in adm.get("/api/v1/inventory/items").json()] == ["Jahu"]
     assert audits(world, "stock.item_changed") == [] == audits(world, "stock.supplier_changed")
     assert adm.put(path, body).status_code == 200 and adm.put(sup_path, sup_body).status_code == 200

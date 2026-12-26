@@ -31,7 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session
 from .models import (
     QTY_SCALE,
     Item,
+    ItemGroup,
     ItemPack,
     LateCostShare,
     Location,
@@ -283,6 +284,85 @@ def create_supplier(s: Session, tenant_id: str, *, code: str, name: str) -> Supp
     return sp
 
 
+def set_item_use(s: Session, tenant_id: str, item_id: int, *, active: bool, today: date) -> tuple[Item, dict]:
+    """Take goods out of use, or back. They leave the lists people choose from; everything booked stays, and a
+    late sale or a refund still moves them. Refused while there is stock, or something that would use them.
+    The other side is ``_usable``: nothing new is tied to goods out of use, whichever comes first.
+    Does not commit; returns the item and {field: [before, after]}."""
+    from . import catalog
+
+    catalog._turn(s, tenant_id, "sku")                     # as update_item: number, tree, row
+    it = _item(s, tenant_id, item_id, lock=True)
+    if it.active == active:
+        return it, {}
+    changed = {"active": [it.active, active]}
+    if active:
+        for x in s.execute(select(Item.sku, Item.name).where(Item.tenant_id == tenant_id, Item.id != item_id,
+                                                             Item.active.is_(True)).order_by(Item.id)):
+            if _low(x.name) == _low(it.name):
+                raise Conflict(f"goods with this name exist already: {x.sku}")
+        for r in _recipes_ahead(s, tenant_id, today, output_item_id=item_id):
+            _usable(s, tenant_id, [ln.item_id for ln in r.lines])
+        group = s.get(ItemGroup, it.group_id) if it.group_id is not None else None
+        if group is not None and not group.active:         # archived meanwhile: an archived group holds nothing in use
+            changed["group_id"] = [it.group_id, None]
+            it.group_id = None
+    else:
+        left = s.scalar(select(Warehouse.name).join(StockBalance, StockBalance.warehouse_id == Warehouse.id).where(
+            StockBalance.tenant_id == tenant_id, StockBalance.item_id == item_id,
+            or_(StockBalance.qty_micro != 0, StockBalance.value_cents != 0)).order_by(Warehouse.id).limit(1))
+        if left is not None:
+            raise Conflict(f"there is still stock of these goods: {left}")
+        seller = s.scalar(select(Product.name).where(Product.tenant_id == tenant_id, Product.stock_mode == "item",
+                                                     Product.stock_item_id == item_id).order_by(Product.id).limit(1))
+        if seller is not None:
+            raise Conflict(f"an offer still sells these goods: {seller}")
+        for r in _recipes_ahead(s, tenant_id, today):
+            if all(ln.item_id != item_id for ln in r.lines):
+                continue
+            user = s.get(Product, r.product_id) if r.product_id is not None else s.get(Item, r.output_item_id)
+            if (user.stock_mode == "recipe") if r.product_id is not None else user.active:
+                raise Conflict(f"a recipe still uses these goods: {user.name}")
+        draft = s.scalar(select(SupplierDocument.doc_no).join(
+            SupplierDocumentLine, SupplierDocumentLine.document_id == SupplierDocument.id).where(
+            SupplierDocument.tenant_id == tenant_id, SupplierDocument.status == "draft",
+            SupplierDocumentLine.item_id == item_id).order_by(SupplierDocument.created_at, SupplierDocument.id).limit(1))
+        if draft is not None:
+            raise Conflict(f"these goods are on a draft document: {draft}")
+    it.active = active
+    s.flush()
+    return it, changed
+
+
+def _recipes_ahead(s: Session, tenant_id: str, today: date, **owner) -> list[Recipe]:
+    """The recipes that are, or will be, the valid one some day from ``today`` on: of one product, one made item, or all."""
+    q = select(Recipe).where(Recipe.tenant_id == tenant_id).order_by(Recipe.valid_from, Recipe.version, Recipe.id)
+    valid: dict[tuple, dict[date, Recipe]] = {}
+    for r in s.scalars(q.filter_by(**owner)):
+        days = valid.setdefault((r.product_id, r.output_item_id), {})
+        if r.valid_from <= today:                          # each later one takes over from those before it
+            days.clear()
+        days[r.valid_from] = r
+    return [r for days in valid.values() for r in days.values()]
+
+
+def _usable(s: Session, tenant_id: str, item_ids, *, besides=()) -> None:
+    """These goods are ours and in use, and stay so until we commit (set_item_use waits for this lock)."""
+    for item_id in sorted(set(item_ids)):
+        it = s.scalar(select(Item).where(Item.id == item_id, Item.tenant_id == tenant_id)
+                      .with_for_update(read=True).execution_options(populate_existing=True))
+        if it is None:
+            raise NotFound(f"item {item_id} not found")
+        if not it.active and item_id not in besides:
+            raise Conflict(f"these goods are out of use: {it.name}")
+
+
+def recipe_usable(s: Session, tenant_id: str, product_id: int, today: date) -> None:
+    """Before sales start to follow the recipe of an offer again."""
+    for r in _recipes_ahead(s, tenant_id, today, product_id=product_id):
+        _usable(s, tenant_id, [ln.item_id for ln in r.lines])
+
+
 def _item(s: Session, tenant_id: str, item_id: int, *, lock: bool = False) -> Item:
     q = select(Item).where(Item.id == item_id, Item.tenant_id == tenant_id)
     it = s.scalar(q.with_for_update(key_share=True).execution_options(populate_existing=True) if lock else q)
@@ -479,6 +559,9 @@ def find_pack(s: Session, tenant_id: str, *, barcode: str | None = None, supplie
     p = s.scalar(q)
     if p is None:
         raise NotFound("no active pack with this code")
+    it = _item(s, tenant_id, p.item_id)
+    if not it.active:
+        raise Conflict(f"these goods are out of use: {it.name}")
     return _pack_out(p)
 
 
@@ -562,9 +645,12 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         raise InvalidInventory("a document needs lines; freight cannot be negative")
     if doc_no.strip().startswith(CANCELLED_KEY):
         raise InvalidInventory("this document number is reserved")
+    # the invoice of goods already received only adjusts their cost: it comes also after they went out of use
+    _usable(s, tenant_id, [ln.item_id for ln in lines], besides=() if matches_document_id is None else set(s.scalars(
+        select(SupplierDocumentLine.item_id).where(SupplierDocumentLine.tenant_id == tenant_id,
+                                                   SupplierDocumentLine.document_id == matches_document_id))))
     qtys = []
     for ln in lines:
-        _item(s, tenant_id, ln.item_id)
         qty = _resolve_line_qty(s, tenant_id, supplier_id, ln)
         if qty <= 0 or ln.net_cents < 0 or not 0 <= ln.vat_rate_bp <= 10000:
             raise InvalidInventory("invalid line quantity, amount or VAT rate")
@@ -1664,10 +1750,8 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
         raise InvalidInventory("a recipe is either for a menu offer or produces an item")
     if not lines or yield_micro <= 0 or any(q <= 0 for _, q in lines):
         raise InvalidInventory("recipe lines and yield must be positive")
-    for item_id, _ in lines:
-        _item(s, tenant_id, item_id)
-        if output_item_id is not None and item_id == output_item_id:
-            raise InvalidInventory("a recipe cannot consume its own output")
+    if output_item_id is not None and any(i == output_item_id for i, _ in lines):
+        raise InvalidInventory("a recipe cannot consume its own output")
     if product_id is not None:
         p = s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id)
                      .with_for_update(key_share=True).execution_options(populate_existing=True))      # F105: one after another
@@ -1682,9 +1766,15 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
             set_stock_mode(s, tenant_id, p, "recipe", None, now)
         key = Recipe.product_id == product_id
     else:
-        if _item(s, tenant_id, output_item_id, lock=True).kind == "resale":      # the other side: update_item
+        # one order for everybody (by id), or two recipes made of each other's goods wait for each other forever
+        _usable(s, tenant_id, [i for i, _ in lines if i < output_item_id])
+        out = _item(s, tenant_id, output_item_id, lock=True)
+        if out.kind == "resale":                           # the other side: update_item
             raise InvalidInventory("these goods are bought and sold as they are")
+        if not out.active:
+            raise Conflict(f"these goods are out of use: {out.name}")
         key = Recipe.output_item_id == output_item_id
+    _usable(s, tenant_id, [i for i, _ in lines])           # after the product, as sell_item
     version = (s.scalar(select(func.coalesce(func.max(Recipe.version), 0)).where(
         Recipe.tenant_id == tenant_id, key)) or 0) + 1
     r = Recipe(tenant_id=tenant_id, product_id=product_id, output_item_id=output_item_id, version=version,
@@ -1728,9 +1818,13 @@ def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | Non
             return p, None
         has_recipe = s.scalar(select(Recipe.id).where(Recipe.tenant_id == tenant_id,
                                                       Recipe.product_id == product_id).limit(1)) is not None
+        if has_recipe:
+            recipe_usable(s, tenant_id, product_id, now.date())
         set_stock_mode(s, tenant_id, p, "recipe" if has_recipe else "none", None, now)
     else:
         it = _item(s, tenant_id, item_id, lock=True)       # its kind does not change under this link
+        if not it.active:
+            raise Conflict(f"these goods are out of use: {it.name}")
         if it.uom != "pcs":
             raise InvalidInventory("only items counted in pieces can be sold one to one; use a recipe instead")
         if it.kind not in ("finished", "resale"):
@@ -1778,7 +1872,7 @@ def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: in
     if batches <= 0:
         raise InvalidInventory("batches must be positive")
     _warehouse(s, tenant_id, warehouse_id)
-    _item(s, tenant_id, output_item_id)
+    _usable(s, tenant_id, [output_item_id])
     recipe = recipe_for(s, tenant_id, output_item_id=output_item_id, on=bdate)
     if recipe is None:
         raise InvalidInventory("no batch recipe for this item")

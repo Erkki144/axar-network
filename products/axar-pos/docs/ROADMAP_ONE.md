@@ -85,7 +85,8 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 9. Kaubakaardi ja tarnija andmete parandamine; vanade ostuarvete otsing.
    Ühendatud #329: laokauba nimi, kood, liik ja rühm ning tarnija nimi ja kood on parandatavad (ainult kogu
    firma õigusega; ühik jääb); vana dokumendi leiab numbri, tarnija, kauba ja kuupäeva järgi (F100–F102).
-   Veel puudu: kauba kasutusest võtmine ja kahe sama kauba kokkupanek.
+   Mustand `claude/goods-out-of-use`: kauba saab kasutusest võtta ja tagasi tuua; seda ei lubata, kui kaupa on laos või
+   midagi seda kasutab. Veel puudu: kahe sama kauba kokkupanek.
 
 ## 4. Suuremad otsused hiljemaks
 

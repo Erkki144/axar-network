@@ -116,7 +116,7 @@ def test_ui_has_no_client_side_money_authority():
         # G8 Laod: add a warehouse; rename it / make it the one the place's sales take stock from (audited)
         "'/api/v1/inventory/warehouses'", "`/api/v1/inventory/warehouses/${w.id}`",
         # goods and suppliers that exist are corrected (names, numbers, kind, group; audited, no stock, no money)
-        "`/api/v1/inventory/items/${r.id}`", "`/api/v1/inventory/suppliers/${r.id}`",
+        "`/api/v1/inventory/items/${r.id}`", "`/api/v1/inventory/items/${r.id}/in-use`", "`/api/v1/inventory/suppliers/${r.id}`",
         "'/api/v1/inventory/recipes'",
         "'/api/v1/inventory/sell-item'",  # G8: which stock item an offer takes (no money moves)
         # the product card's stock part: a new ingredient or a ready item, its group, "takes nothing from stock"
