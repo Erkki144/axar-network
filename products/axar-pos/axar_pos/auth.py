@@ -23,6 +23,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import struct
@@ -55,6 +56,7 @@ from .models import (
 )
 from .services import Conflict, DomainError, Forbidden, NotFound
 
+ENDED = "ended"                 # a role taken away (F112): not a role anybody can be given
 ROLES = ("cashier", "waiter", "kitchen", "manager", "owner")
 MANAGER_ROLES = ("manager", "owner")
 
@@ -1041,10 +1043,132 @@ def set_back_office_credentials(s: Session, who: Principal, staff_id: str, *, lo
     return secret
 
 
+def staff_version(st: Staff) -> str:
+    """What the office saw of a person; a change based on an older picture is refused (F112)."""
+    seen = [st.display_name, st.active, sorted((r.role, r.location_id or 0) for r in st.roles),
+            sorted(g.register_id for g in st.register_grants)]
+    return hashlib.sha256(json.dumps(seen).encode()).hexdigest()[:16]
+
+
+def _lock_managed(s: Session, who: Principal, staff_id: str) -> Staff:
+    """``_managed_staff`` with both people's rows held until the commit, always in id order. The manager's own
+    roles are read again under the lock: two owners who remove each other at once cannot both succeed."""
+    _managed_staff(s, who, staff_id)
+    held = {x.id: x for x in s.scalars(
+        select(Staff).where(Staff.tenant_id == who.tenant_id, Staff.id.in_({who.staff_id, staff_id}))
+        .order_by(Staff.id).with_for_update().execution_options(populate_existing=True))}
+    me = held.get(who.staff_id)
+    if not who.demo and (me is None or not me.active or frozenset(r.role for r in me.roles) != who.roles
+                         or frozenset(r.location_id for r in me.roles if r.role in MANAGER_ROLES) != who.location_ids):
+        raise Forbidden("your own rights just changed")
+    return _managed_staff(s, who, staff_id)
+
+
+def _set_roles(s: Session, st: Staff, gone: list[StaffRole], new: set[tuple[str, int | None]]) -> None:
+    """Give the ``new`` roles and take the ``gone`` ones without deleting a row (see ``StaffRole``)."""
+    free = gone + list(s.scalars(select(StaffRole).where(StaffRole.staff_id == st.id, StaffRole.role == ENDED)
+                                 .order_by(StaffRole.id)))
+    for role, loc in sorted(new, key=lambda x: (x[0], x[1] or 0)):
+        if free:
+            row = free.pop(0)
+            row.role, row.location_id = role, loc
+        else:
+            s.add(StaffRole(tenant_id=st.tenant_id, staff_id=st.id, role=role, location_id=loc))
+    for row in free:
+        row.role, row.location_id = ENDED, None
+    s.flush()
+    s.expire(st, ["roles"])
+
+
+def change_staff(s: Session, who: Principal, staff_id: str, *, display_name: str,
+                 roles: list[tuple[str, int | None]], register_ids: list[int], version: str, now: datetime) -> Staff:
+    """F112: name, roles with places and tills of a person who stays the same person (PIN, history).
+
+    The manager needs the right over the roles the person has AND over the ones they get, as when adding
+    somebody. Open sessions follow at their next request (``resolve_session`` reads the roles)."""
+    from . import authority
+
+    name = " ".join(display_name.split())
+    if not name or not name.isprintable():
+        raise WeakSecret("a staff member needs a readable name")
+    st = _lock_managed(s, who, staff_id)
+    if not st.active:
+        raise InvalidGrant("this staff member is deactivated")
+    if (name, set(roles), set(register_ids)) == (st.display_name, {(r.role, r.location_id) for r in st.roles},
+                                                 {g.register_id for g in st.register_grants}):
+        return st                              # as it is already, also when the answer to the first try was lost
+    if staff_version(st) != version:
+        raise Conflict("this staff member was changed meanwhile")
+    want, have = set(roles), {(r.role, r.location_id) for r in st.roles}
+    _check_roles(s, who, sorted(want, key=lambda x: (x[0], x[1] or 0)))
+    if not want:
+        raise WeakSecret("at least one role is required")
+    if want != have and st.id == who.staff_id:
+        raise Forbidden("you cannot change your own roles")
+
+    ids, held = set(register_ids), {g.register_id: g for g in st.register_grants}
+    regs = {r.id: r for r in s.scalars(select(Register).where(Register.tenant_id == who.tenant_id,
+                                                              Register.id.in_(ids | set(held))))}
+    if ids - set(regs):
+        raise NotFound("register not found")
+    for n in sorted(ids):
+        if n not in held:
+            require_admin(who, regs[n].location_id)
+            if not regs[n].active:
+                raise InvalidGrant(f"register {regs[n].code} is not active")
+        if not any(loc is None or loc == regs[n].location_id for _, loc in want):
+            raise InvalidGrant("give the staff member a role at this register's location first")
+
+    def record(event: str, detail: str) -> None:
+        audit(s, now, event, "ok", tenant_id=who.tenant_id, staff_id=who.staff_id, session_id=who.session_id,
+              detail=detail)
+
+    def listed(pairs) -> str:
+        return "[" + ",".join(sorted(f"{role}@{loc or 'all'}" for role, loc in pairs)) + "]"
+
+    if name != st.display_name:
+        # Only the old name: a receipt printed again finds in it who served then (``name_at``).
+        was = "".join(c if c.isprintable() else " " for c in st.display_name)     # whole JSON within 300 characters
+        record("staff.renamed", json.dumps({"target": st.id, "was": was}, ensure_ascii=False))
+        st.display_name = name
+        try:
+            s.flush()
+        except IntegrityError as e:
+            s.rollback()
+            raise Conflict("a staff member with this name already exists") from e
+    if want != have:
+        record("staff.roles_set", f"target={st.id} before={listed(have)} roles={listed(want)}")
+        _set_roles(s, st, [r for r in st.roles if (r.role, r.location_id) not in want], want - have)
+        if st.login is not None and not {r for r, _ in want} & set(MANAGER_ROLES):
+            # No office any more: the login ends and does not come back by itself with a later promotion.
+            st.login = st.password_hash = st.totp_secret_enc = st.totp_last_step = None
+            s.execute(update(AuthSession).where(AuthSession.staff_id == st.id, AuthSession.kind == "admin",
+                                                AuthSession.revoked_at.is_(None)).values(revoked_at=now))
+    if ids != set(held):
+        record("staff.registers_set", f"target={st.id} registers={sorted(ids) or 'none'}")
+        for n in set(held) - ids:
+            st.register_grants.remove(held[n])
+        st.register_grants += [StaffRegisterGrant(tenant_id=who.tenant_id, register_id=n, created_by=who.staff_id,
+                                                  created_at=now) for n in sorted(ids - set(held))]
+    authority.refresh(s, who.tenant_id, now)   # #81 O2b: tills' permission snapshots date this change
+    s.commit()
+    return st
+
+
+def name_at(s: Session, st: Staff, at: datetime) -> str:
+    """The person's name at that moment: a receipt printed again must not change after a renaming (F112)."""
+    for e in s.scalars(select(AuthEvent).where(AuthEvent.tenant_id == st.tenant_id, AuthEvent.event == "staff.renamed",
+                                               AuthEvent.at > at).order_by(AuthEvent.id)):
+        was = json.loads(e.detail)
+        if was["target"] == st.id:
+            return was["was"]
+    return st.display_name
+
+
 def deactivate_staff(s: Session, who: Principal, staff_id: str, now: datetime) -> Staff:
     from . import authority
 
-    st = _managed_staff(s, who, staff_id)
+    st = _lock_managed(s, who, staff_id)
     if st.id == who.staff_id:
         raise Forbidden("you cannot deactivate yourself")
     st.active = False

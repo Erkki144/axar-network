@@ -576,6 +576,14 @@ class StaffIn(Strict):
     generate_pin: bool = False
 
 
+class StaffChangeIn(Strict):
+    """F112: all of it as it shall be; ``version`` = the person as the office last showed them."""
+    display_name: Annotated[str, Field(min_length=1, max_length=100)]
+    roles: Annotated[list[RoleIn], Field(min_length=1, max_length=20)]
+    register_ids: Annotated[list[Annotated[int, Field(strict=True, ge=1)]], Field(max_length=200)]
+    version: Annotated[str, Field(min_length=16, max_length=16)]
+
+
 class SetupIn(Strict):
     """First-run setup: company, first outlet and its tills, owner's office login."""
     setup_code: Annotated[str, Field(min_length=4, max_length=64)]
@@ -1533,7 +1541,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         staff = s.scalar(select(auth.Staff).where(auth.Staff.tenant_id == who.tenant_id,
                                                   auth.Staff.id == sale.cashier_id))
         return services.render_receipt_text(sale, who.tenant_name, settings,
-                                            cashier_name=staff.display_name if staff else None)
+                                            cashier_name=auth.name_at(s, staff, sale.created_at) if staff else None)
 
     @app.get("/api/v1/reports/daily")
     def daily(who: Reporter, s: Db, business_date: date | None = None):
@@ -2050,7 +2058,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # #81: False = legacy PIN that PIN-only login cannot find yet
                 "pin_indexed": st.pin_index is not None,
                 "register_ids": sorted(g.register_id for g in st.register_grants),
-                "has_back_office_login": st.password_hash is not None}
+                "has_back_office_login": st.password_hash is not None, "version": auth.staff_version(st)}
 
     def device_out(d) -> dict:
         return {"id": d.id, "name": d.name, "location_id": d.location_id, "register_id": d.register_id,
@@ -2248,6 +2256,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                roles=[(r.role, r.location_id) for r in body.roles], pin=body.pin,
                                now=settings.clock(), pepper=pepper)
         return staff_out(st)
+
+    @app.put("/api/v1/admin/staff/{staff_id}")
+    def admin_change_staff(staff_id: str, body: StaffChangeIn, who: Who, s: Db):
+        return staff_out(auth.change_staff(s, who, staff_id, display_name=body.display_name,
+                                           roles=[(r.role, r.location_id) for r in body.roles],
+                                           register_ids=body.register_ids, version=body.version, now=settings.clock()))
 
     @app.put("/api/v1/admin/staff/{staff_id}/pin", status_code=204)
     def admin_set_pin(staff_id: str, body: PinIn, who: Who, s: Db):
@@ -3061,6 +3075,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         internal ids (approval) and modes left out. Unknown parts stay as they are."""
         if not detail:
             return detail
+        if detail.startswith('{"target": ') and '"was": ' in detail:      # staff.renamed
+            d = json.loads(detail)
+            return f"kellele: {names.get(d['target'], d['target'])} · endine nimi: {d['was']}"
         parts = re.findall(r"(\w+)=(\[[^\]]*\]|\S+)", detail)
         if not parts:
             return {"same person": "sama inimene ei saa ise kinnitada"}.get(detail, detail)
@@ -3073,8 +3090,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 out.append(_PIN_REASON.get(v, v))
             elif k in ("target", "new"):
                 out.append(f"{'kellele' if k == 'target' else 'uus'}: {names.get(v, v)}")
-            elif k == "roles":
-                out.append("rollid: " + ", ".join(_ROLE.get(r, r) for r in ids))
+            elif k in ("roles", "before"):
+                def role(x: str) -> str:
+                    name, _, at = x.partition("@")
+                    where = "" if not at else f" ({locs.get(int(at), at) if at.isdigit() else 'kõik asukohad'})"
+                    return _ROLE.get(name, name) + where
+                out.append(("rollid: " if k == "roles" else "enne: ") + ", ".join(role(r) for r in ids))
             elif k == "registers":
                 out.append("kassad: " + (", ".join(regs.get(int(i), i) if i.isdigit() else i for i in ids)
                                          if ids and ids != ["none"] else "mitte ühtegi"))

@@ -17,6 +17,7 @@ body.office-app { display: block; min-height: 100vh; }
 .staff-create { margin: 12px 0; }
 .staff-create summary { cursor: pointer; font-weight: 600; }
 .staff-grants { border: 1px solid var(--line, #e3e7ea); border-radius: 8px; padding: 12px; margin-top: 8px; display: grid; gap: 6px; }
+.staff-role { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
 .staff-grant { display: flex; gap: 8px; align-items: center; }
 .office-app .staff-grant input { width: auto; }
 .office-app .q-actions .secondary-btn { width: auto; }
