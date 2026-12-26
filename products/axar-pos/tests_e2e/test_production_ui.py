@@ -48,7 +48,7 @@ def test_batch_recipe_and_produce(page):  # noqa: F811
     expect(p.locator("#prod-editor")).to_contain_text("Retsepti veel pole")
     expect(p.locator("#prod-go")).to_have_count(0)                  # no recipe -> nothing to produce
     row = p.locator("#prod-lines .recipe-line").first
-    row.locator("select").select_option(label="Kartul (kg)")
+    row.locator(".inv-item").select_option(label="Kartul (kg)")
     row.locator("input").fill("2")
     p.click("#prod-recipe-save")
     expect(p.locator("#prod-editor")).to_contain_text("Kirjuta, kui palju partiist valmib")

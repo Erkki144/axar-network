@@ -44,9 +44,8 @@ REFUND_EVERY = 5                  # sale 5, 10, 15 on every till get one cup bac
 RETRY_AT = 7                      # this sale is posted twice with the same key (lost response)
 B_SALES = 15                      # tenant B: B-SECRET € 10.00
 B_PRICE = 1_000
-# PostgreSQL: all 20 tills and tenant B at once. SQLite has one writer and a
-# 10 s busy timeout, so 21 queued writers time out there; it is the single-site
-# dev/edge database, not the multi-outlet server, so it runs 4 tills at a time.
+# All 20 tills and tenant B at once, on both databases. SQLite has one writer; its
+# writers take turns (tests/test_sqlite_writer_queue.py), so nobody waits 10 s.
 PG = bool(os.environ.get("AXAR_TEST_PG"))
 
 # ------------------------------------------------- independent expectations
@@ -98,7 +97,7 @@ def test_ten_outlets_sell_in_parallel_and_every_number_adds_up(a, b, app):
     kohv, secret = a.product_id("KOHV"), b.product_id("B-SECRET")
     b_reg = b.register_id("R1")
     m = a.as_role("manager")
-    workers = int(os.environ.get("AXAR_LOAD_WORKERS", 0)) or (REGISTERS + 1 if PG else 4)
+    workers = int(os.environ.get("AXAR_LOAD_WORKERS", 0)) or REGISTERS + 1
     start = threading.Barrier(REGISTERS + 1) if workers > REGISTERS else None
     timings: list[float] = []
     t_lock = threading.Lock()

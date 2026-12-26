@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -174,13 +174,16 @@ def _day_documents(s: Session, tenant_id: str, location_id: int, day: date):
 def _day_drawers(s: Session, tenant_id: str, regs: list[Register], day: date, settings: Settings,
                  sales: list[Sale], refunds: list[Refund]) -> tuple[list[DrawerSession], list[DrawerSession]]:
     """Shifts of the day (opened that day, or holding its documents) and the
-    still-open shifts that block the Z (opened on or before that day)."""
+    still-open shifts that block the Z (opened on or before that day, or
+    holding its documents)."""
     reg_ids = {r.id for r in regs}
     ids = {d.id for d in services.list_drawers_for_day(s, tenant_id, day, settings) if d.register_id in reg_ids}
     ids |= {x.drawer_session_id for x in sales} | {x.drawer_session_id for x in refunds if x.drawer_session_id}
+    # a later shift that took in this day's offline sales counts too: its expected cash still moves
     blocking = [d for d in s.scalars(select(DrawerSession).where(
         DrawerSession.tenant_id == tenant_id, DrawerSession.status == "open",
-        DrawerSession.register_id.in_(reg_ids))) if services.business_date_for(d.opened_at, settings) <= day] \
+        DrawerSession.register_id.in_(reg_ids)))
+        if d.id in ids or services.business_date_for(d.opened_at, settings) <= day] \
         if reg_ids else []
     return _drawers_by_id(s, tenant_id, ids), blocking
 
@@ -194,7 +197,9 @@ def _drawers_by_id(s: Session, tenant_id: str, ids) -> list[DrawerSession]:
 
 
 def _z_body(s: Session, tenant_id: str, location: Location, day: date, regs: list[Register], sales: list[Sale],
-            refunds: list[Refund], drawers: list[DrawerSession]) -> dict:
+            refunds: list[Refund], drawers: list[DrawerSession], cash_days: dict[int, str]) -> dict:
+    """``cash_days``: shifts of another business day that hold documents of this one -> that day (F74). They are
+    listed, but their cash is in the sums of the Z of that day only: one drawer is counted once."""
     by_drawer_sales: dict[int, int] = {}
     for x in sales:
         by_drawer_sales[x.drawer_session_id] = by_drawer_sales.get(x.drawer_session_id, 0) + 1
@@ -209,13 +214,15 @@ def _z_body(s: Session, tenant_id: str, location: Location, day: date, regs: lis
                        "opening_float_cents": d.opening_float_cents, "cash_in_cents": d.cash_in_cents,
                        "cash_out_cents": d.cash_out_cents, "cash_movements": moves,
                        "expected_cents": _expected(d), "counted_cents": d.counted_cents,
-                       "variance_cents": d.variance_cents})
+                       "variance_cents": d.variance_cents,
+                       **({"cash_day": cash_days[d.id]} if d.id in cash_days else {})})
+    counted_here = [x for x in shifts if "cash_day" not in x]
     return {"location": {"id": location.id, "code": location.code, "name": location.name},
             "business_date": day.isoformat(), **_figures(s, tenant_id, sales, refunds),
             "shifts": shifts,
-            "counted_cents": sum(x["counted_cents"] or 0 for x in shifts),
-            "expected_cash_cents": sum(x["expected_cents"] for x in shifts),
-            "variance_cents": sum(x["variance_cents"] or 0 for x in shifts)}
+            "counted_cents": sum(x["counted_cents"] or 0 for x in counted_here),
+            "expected_cash_cents": sum(x["expected_cents"] for x in counted_here),
+            "variance_cents": sum(x["variance_cents"] or 0 for x in counted_here)}
 
 
 def _live(s: Session, tenant_id: str, location: Location, day: date, settings: Settings) -> tuple[dict, list[str]]:
@@ -223,7 +230,9 @@ def _live(s: Session, tenant_id: str, location: Location, day: date, settings: S
     drawers, blocking = _day_drawers(s, tenant_id, regs, day, settings, sales, refunds)
     reg_name = {r.id: r.name for r in regs}
     blockers = [f"{reg_name.get(d.register_id, d.register_id)}: vahetus #{d.id} on avatud" for d in blocking]
-    return _z_body(s, tenant_id, location, day, regs, sales, refunds, drawers), blockers
+    opened = {d.id: services.business_date_for(d.opened_at, settings) for d in drawers}
+    cash_days = {i: x.isoformat() for i, x in opened.items() if x != day}
+    return _z_body(s, tenant_id, location, day, regs, sales, refunds, drawers, cash_days), blockers
 
 
 def _location(s: Session, tenant_id: str, location_id: int) -> Location:
@@ -256,8 +265,25 @@ def get_for_day(s: Session, tenant_id: str, location_id: int, day: date) -> DayC
                                              DayClosure.business_date == day))
 
 
+def lock_place(s: Session, tenant_id: str, location_id: int, *, shared: bool = False) -> None:
+    """Until commit, a Z of this place and a late offline document for it take
+    turns; late documents do not wait for each other. (SQLite: one writer anyway.)"""
+    s.execute(select(Location.id).where(Location.id == location_id, Location.tenant_id == tenant_id)
+              .with_for_update(read=shared, key_share=not shared))
+
+
 def is_closed(s: Session, tenant_id: str, location_id: int, day: date) -> bool:
     return get_for_day(s, tenant_id, location_id, day) is not None
+
+
+def shift_in_z(s: Session, tenant_id: str, d: DrawerSession) -> bool:
+    """Is this shift frozen in a Z of its place? A shift over midnight can be in the Z of
+    its first day although its later documents belong to a day still open. The caller
+    holds ``lock_place``."""
+    return any(d.id in {x["drawer_id"] for x in json.loads(text).get("shifts", [])}
+               for text in s.scalars(select(DayClosure.report_json).where(
+                   DayClosure.tenant_id == tenant_id, DayClosure.location_id == d.register.location_id,
+                   DayClosure.business_date >= d.opened_at.date() - timedelta(days=1))))
 
 
 def close_day(s: Session, tenant_id: str, location_id: int, day: date, actor: str, now: datetime,
@@ -265,6 +291,7 @@ def close_day(s: Session, tenant_id: str, location_id: int, day: date, actor: st
     loc = _location(s, tenant_id, location_id)
     if day > services.business_date_for(now, settings):
         raise services.DomainError("a future business day cannot be closed")
+    lock_place(s, tenant_id, location_id)
     if is_closed(s, tenant_id, location_id, day):
         raise DayAlreadyClosed("this business day is already closed for this place")
     body, blockers = _live(s, tenant_id, loc, day, settings)
@@ -295,7 +322,9 @@ def recompute(s: Session, tenant_id: str, c: DayClosure) -> tuple[str, str]:
     regs, sales, refunds = _day_documents(s, tenant_id, c.location_id, c.business_date)
     ids = {x["drawer_id"] for x in stored.get("shifts", [])}
     ids |= {x.drawer_session_id for x in sales} | {x.drawer_session_id for x in refunds if x.drawer_session_id}
-    body = _z_body(s, tenant_id, loc, c.business_date, regs, sales, refunds, _drawers_by_id(s, tenant_id, ids))
+    # as frozen: a Z made before F74 has no ``cash_day`` and still counts such a shift itself
+    cash_days = {x["drawer_id"]: x["cash_day"] for x in stored.get("shifts", []) if "cash_day" in x}
+    body = _z_body(s, tenant_id, loc, c.business_date, regs, sales, refunds, _drawers_by_id(s, tenant_id, ids), cash_days)
     return (hashlib.sha256(c.report_json.encode()).hexdigest(),
             hashlib.sha256(_canonical(body).encode()).hexdigest())
 

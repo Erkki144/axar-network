@@ -19,10 +19,11 @@ from axar_pos import authority, journal, services
 from axar_pos.api import create_app
 from axar_pos.config import Settings
 from axar_pos.db import bind_tenant
+from axar_pos.edge_login import credential
 from axar_pos.models import (DeviceInbox, DeviceJournalEntry, EdgeSyncState, Location, PermissionSnapshot, Product,
-                             Register, Sale, SyncOutbox, Tenant)
+                             Register, Sale, Staff, SyncOutbox, Tenant)
 from axar_pos.sync_agent import SyncAgent
-from conftest import Api
+from conftest import SalesOnlyTill
 
 PUBLIC = authority.public_key(TEST_KEY)
 
@@ -59,7 +60,9 @@ class Till:
         return self.agent.run_until_idle()
 
     def as_staff(self, staff_id):
-        return Api(self.http, "t-a", staff_id)
+        api = SalesOnlyTill(self.http, "t-a", staff_id)
+        api.app = self.app
+        return api
 
     def version(self):
         with self.f() as s:
@@ -239,14 +242,22 @@ def test_snapshot_holds_ids_and_roles_only_and_a_new_version_only_on_change(till
     [body] = snapshots(shop)
     assert set(body) == {"tenant_id", "device_id", "register_id", "location_id", "staff", "offline_limit_hours",
                          "version", "issued_at"}
-    assert body["staff"][shop["cashier"]] == {"roles": ["cashier", "waiter"], "till": True}
-    assert body["staff"][shop["manager"]] == {"roles": ["manager"], "till": True}
+    with shop["w"].app.state.session_factory() as s:
+        bind_tenant(s, "t-a")
+        people = {x.id: x for x in s.scalars(select(Staff).where(Staff.tenant_id == "t-a"))}
+    mark = {i: credential(p.pin_hash) for i, p in people.items()}          # changes with the PIN, reveals nothing
+    assert body["staff"][shop["cashier"]] == {"roles": ["cashier", "waiter"], "till": True,
+                                              "credential": mark[shop["cashier"]]}
+    assert body["staff"][shop["manager"]] == {"roles": ["manager"], "till": True, "credential": mark[shop["manager"]]}
     assert "Kati" not in json.dumps(body) and "pin" not in json.dumps(body).lower()
+    for p in people.values():
+        assert all(x is None or x not in json.dumps(body) for x in (p.pin_hash, p.pin_index))
     # losing the till grant is dated at once; a manager stays as an approver only
     adm = shop["w"].admin()                                     # the first office session has idled out
     r = adm.put(f"/api/v1/admin/staff/{shop['manager']}/registers", {"register_ids": []})
     assert r.status_code == 200
-    assert snapshots(shop)[-1]["staff"][shop["manager"]] == {"roles": ["manager"], "till": False}
+    assert snapshots(shop)[-1]["staff"][shop["manager"]] == {"roles": ["manager"], "till": False,
+                                                                "credential": mark[shop["manager"]]}
     assert len(snapshots(shop)) == 2
 
 
@@ -395,7 +406,7 @@ def test_snapshots_are_tenant_isolated_append_only_and_the_migration_goes_both_w
     url = database_urls[1]
     version, tables = _migrate(url, "head")
     old, before = _migrate(url, "0046", down=True)
-    assert (old, tables - before, before - tables) == ("0046", {"permission_snapshots"}, set())
+    assert (old, tables - before, before - tables) == ("0046", {"permission_snapshots", "kitchen_line_moves", "kitchen_line_deliveries", "stock_levels", "form_answers", "purchase_orders", "purchase_order_lines"}, set())
     assert _migrate(url, "head") == (version, tables)
     [row] = inbox(shop)
     assert row.status == "accepted" and row.entry_at is None    # the entry survives; only the new column was reset

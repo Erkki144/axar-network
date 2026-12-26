@@ -1,0 +1,706 @@
+"""Every form of the office is filled as the person does it, and every answer of the server is lost once.
+
+Owner 26.12: faults came out one form at a time. Here each job is done first undisturbed; the rows it adds to the
+database are what the job is. Then the same job is done again for every request it sends: once the request never
+arrives, once the server has done the work but its answer is lost. The person presses the same button again. In the
+end there must be exactly the same rows, no complaint, and nothing typed may have been lost on the way.
+
+The owner works on a computer, the manager of one place (of two) on a phone. ``MOST`` is how many fields and presses
+a job may take, from the opened tab to saved."""
+
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+import time
+import uuid
+from collections import Counter
+
+import httpx
+import pytest
+from playwright.sync_api import Error, expect
+
+from axar_pos import auth
+from test_refund_limit_ui import owner_token
+from test_server_auth import auth_server  # noqa: F401  (fixture)
+
+PW = "office-password-123"
+# Written beside the work, not the work itself.
+ASIDE = {"alembic_version", "auth_events", "auth_sessions", "outbox_events", "event_inbox", "event_consumers",
+         "event_dead_letters", "tenant_counters", "export_queue", "enrollment_codes", "form_answers", "stock_balances"}
+
+QUIET = """(() => { const real = window.fetch; window.busy = 0; window.lastDone = performance.now();
+  window.fetch = async (url, o = {}) => {
+    if (String(url).includes('/events/stream')) return real(url, o);
+    window.busy += 1;
+    try { return await real(url, o); } finally { window.busy -= 1; window.lastDone = performance.now(); }
+  }; })()"""
+
+TYPED = """() => [...document.querySelectorAll('.office-main input, .office-main select, .office-main textarea')]
+  .filter((e) => e.type !== 'file' && e.getClientRects().length).map((e) => (e.tagName === 'SELECT' ? e.selectedOptions[0]?.textContent : e.value)).join(' | ')"""
+
+COMPLAINTS = """() => [...document.querySelectorAll('.office-main .dialog-error, .office-main .error, .office-main [role=alert]')]
+  .filter((e) => e.getClientRects().length && e.textContent.trim()).map((e) => e.textContent.trim())"""
+
+
+class Work:
+    """One person at the office, and a count of what the hand does."""
+
+    def __init__(self, browser, srv, role):
+        self.srv, self.role, self.hand, self.n = srv, role, 0, 0
+        self.head = {"Authorization": f"Bearer {owner_token(srv)}"}
+        self.db = srv.env["AXAR_POS_DATABASE_URL"].removeprefix("sqlite:///")
+        self.world()
+        size = {"width": 1280, "height": 900} if role == "owner" else {"width": 390, "height": 844}
+        self.ctx = browser.new_context(viewport=size)
+        self.p = self.ctx.new_page()
+        self.errors = []
+        self.p.on("pageerror", lambda e: self.errors.append(str(e)))
+        self.p.on("dialog", lambda d: d.accept())
+        self.p.add_init_script(QUIET)
+        self.session = None
+        self.fault, self.sent, self.wrote = None, [], []
+        self.p.route("**/api/v1/**", self._wire)
+
+    # ---------------------------------------------------------- the world: two places, goods in both
+    def api(self, method, path, body=None, ok=(200, 201), key=False):
+        head = {**self.head, **({"Idempotency-Key": str(uuid.uuid4())} if key else {})}
+        r = httpx.request(method, self.srv.base + path, headers=head, json=body, timeout=15)
+        assert r.status_code in ok, f"{path}: {r.text}"
+        return r.json()
+
+    def world(self):
+        a = self.api
+        self.here = a("GET", "/api/v1/admin/locations")["locations"][0]
+        self.there = a("POST", "/api/v1/admin/locations", {"code": "KAUGE", "name": "Aia kohvik"})
+        self.wh = next(w["id"] for w in self.here["warehouses"] if w["is_default"])
+        self.far = self.there["warehouses"][0]["id"]
+        a("POST", "/api/v1/inventory/warehouses", {"location_id": self.here["id"], "code": "KYLM", "name": "Külmladu"})
+        self.supplier = a("POST", "/api/v1/inventory/suppliers", {"code": "TALU", "name": "Talu OÜ"})["id"]
+        self.goods = {n: a("POST", "/api/v1/inventory/items", {"name": n, "kind": k, "uom": u})["id"]
+                      for n, k, u in (("Jahu", "ingredient", "kg"), ("Kartul", "ingredient", "kg"), ("Limonaad", "resale", "pcs"),
+                                      ("Taigen", "finished", "kg"))}
+        for wh in (self.wh, self.far):
+            self.doc(wh, post=True, qty=500)
+        a("POST", "/api/v1/inventory/recipes", {"output_item_id": self.goods["Taigen"], "yield_micro": 1_000_000,
+                                                "valid_from": "2026-01-01", "lines": [{"item_id": self.goods["Jahu"], "qty_micro": 500_000}]})
+        a("PUT", "/api/v1/admin/pos-settings", {"offline_limit_hours": 72})
+        roles = [{"role": "owner"}] if self.role == "owner" else [{"role": "manager", "location_id": self.here["id"]}]
+        who = a("POST", "/api/v1/admin/staff", {"display_name": "Kontor", "roles": roles})["id"]
+        self.secret = a("PUT", f"/api/v1/admin/staff/{who}/credentials", {"login": "kontor", "password": PW})["totp_secret"]
+
+    def doc(self, wh, post=False, qty=10, kind="invoice"):
+        no = f"P-{uuid.uuid4().hex[:8]}"
+        d = self.api("POST", "/api/v1/inventory/documents", {
+            "supplier_id": self.supplier, "doc_type": kind, "doc_no": no, "doc_date": "2026-03-10", "warehouse_id": wh,
+            "lines": [{"item_id": self.goods[g], "qty_micro": qty * 1_000_000, "net_cents": qty * 200, "vat_rate_bp": 2400}
+                      for g in ("Jahu", "Kartul", "Limonaad")]})
+        if post:
+            self.api("POST", f"/api/v1/inventory/documents/{d['id']}/post")
+        return no
+
+    # ---------------------------------------------------------- the wire
+    def _wire(self, route):
+        q = route.request
+        path = q.url.split("/api/v1", 1)[1].split("?")[0]
+        if path == "/auth/login" and self.session:
+            route.fulfill(status=200, content_type="application/json", body=self.session)       # one code, many visits
+            return
+        if q.method == "GET" or path.startswith("/auth/") or "preview" in path or path.endswith(("/match", "/last-prices")) \
+                or '"preview":true' in (q.post_data or ""):
+            route.continue_()
+            return
+        self.sent.append(f"{q.method} {path}")
+        if self.fault and self.fault[1] == len(self.sent):
+            kind, self.fault = self.fault[0], None
+            if kind == "twice":
+                self.p.wait_for_timeout(250)
+                route.continue_()
+                return
+            if kind == "lost":
+                answer = route.fetch()
+                assert answer.status < 400, f"{path}: {answer.text()}"
+            route.abort()
+            return
+        route.continue_()
+
+    def settle(self):
+        self.p.wait_for_function("() => window.busy === 0 && performance.now() - window.lastDone > 120", timeout=20_000)
+
+    def visit(self):
+        self.p.goto(f"{self.srv.base}/office/")
+        self.p.fill("#login-tenant", "demo")
+        self.p.fill("#login-user", "kontor")
+        self.p.fill("#login-password", PW)
+        self.p.fill("#login-totp", auth.totp_at(self.secret, int(time.time()) // 30))
+        if self.session:
+            self.p.click("#login-submit")
+        else:
+            with self.p.expect_response("**/auth/login") as r:
+                self.p.click("#login-submit")
+            self.session = r.value.text()
+        self.p.wait_for_selector("#office-nav:not([hidden])")
+        self.settle()
+
+    # ---------------------------------------------------------- the hand
+    def _at(self, x):
+        return self.p.locator(x).first if isinstance(x, str) else x
+
+    def go(self, *path):
+        """To the place of the work; not counted."""
+        for x in path:
+            self._at(x).click()
+            self.settle()
+
+    def tap(self, x):
+        self._at(x).click()
+        self.hand += 1
+        self.settle()
+
+    def type(self, x, text):
+        self._at(x).fill(text)
+        self.wrote.append(text)
+        self.hand += 1
+
+    def pick(self, x, **kw):
+        self._at(x).select_option(**kw)
+        self.hand += 1
+        self.settle()
+
+    def rows(self):
+        with sqlite3.connect(self.db) as c:
+            names = [r[0] for r in c.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%'")]
+            return Counter({n: c.execute(f'select count(*) from "{n}"').fetchone()[0] for n in names if n not in ASIDE})
+
+
+def stock(w, tab):
+    w.go("#area-inventory", f"[data-tab={tab}]")
+
+
+def office(w, tab):
+    w.go("#area-office", f"#office-tab-{tab}")
+
+
+# ------------------------------------------------------------------ the jobs: each is filled and returns its button
+
+def invoice(w):
+    stock(w, "invoices")
+    w.tap("#new-invoice")
+    w.pick("#inv-supplier", label="Talu OÜ")
+    w.type("#inv-no", f"A-{w.n}")
+    w.pick(".inv-line .inv-item", label="Jahu (kg)")
+    w.type(".inv-line .inv-qty", "10")
+    w.type(".inv-line .inv-net", "20,00")
+    return "#inv-save"
+
+
+def invoice_all_new(w):
+    """A new supplier brings known goods in a new bag."""
+    stock(w, "invoices")
+    w.tap("#new-invoice")
+    w.pick("#inv-supplier", value="new")
+    w.type("#inv-new-supplier", f"Mahe {w.n} OÜ")
+    w.type("#inv-no", f"U-{w.n}")
+    w.pick(".inv-line .inv-item", label="Jahu (kg)")
+    w.pick(".inv-line .inv-unit", value="new-pack")
+    w.type(".inv-line .inv-new-pack", f"Kott {w.n}")
+    w.type(".inv-line .inv-new-pack-size", "25")
+    w.type(".inv-line .inv-qty", "2")
+    w.type(".inv-line .inv-net", "50,00")
+    return "#inv-save"
+
+
+def invoice_new_goods(w):
+    stock(w, "invoices")
+    w.tap("#new-invoice")
+    w.pick("#inv-supplier", label="Talu OÜ")
+    w.type("#inv-no", f"K-{w.n}")
+    w.pick(".inv-line .inv-item", value="new")
+    w.type(".inv-line .inv-new-item", f"Sool {w.n}")
+    w.type(".inv-line .inv-qty", "10")
+    w.type(".inv-line .inv-net", "20,00")
+    return "#inv-save"
+
+
+def invoice_post(w):
+    no = w.doc(w.wh)
+    stock(w, "invoices")
+    return f"tr[data-doc='{no}'] .inv-post"
+
+
+def supplier_return(w):
+    no = w.doc(w.wh, post=True)
+    stock(w, "invoices")
+    w.tap(f"tr[data-doc='{no}'] .inv-return")
+    w.type("#ret-qty", "1")
+    w.type("#ret-no", f"T-{w.n}")
+    return "#ret-save"
+
+
+def goods(w):
+    stock(w, "items")
+    w.type("#item-new-name", f"Suhkur {w.n}")
+    return "#item-new-add"
+
+
+def goods_edit(w):
+    x = w.api("POST", "/api/v1/inventory/items", {"name": f"Vana {w.n}", "kind": "ingredient", "uom": "kg"})
+    stock(w, "items")
+    w.tap(f"tr[data-item='{x['sku']}'] .item-edit-open")
+    w.type("#item-edit-name", f"Uus {w.n}")
+    return "#item-edit-save"
+
+
+def goods_group(w):
+    stock(w, "items")
+    w.type("#grp-new-name", f"Kuivained {w.n}")
+    return "#grp-add"
+
+
+def pack(w):
+    stock(w, "stock")
+    w.tap(w.p.locator("#inv-body tbody tr", has_text="Jahu").get_by_role("button").first)
+    w.tap("#inv-packs > summary")
+    w.type("#pack-name", f"Kott {w.n}")
+    w.type("#pack-size", "25")
+    return "#pack-add"
+
+
+def transfer(w):
+    stock(w, "transfers")
+    w.pick("#tr-to", label="Külmladu")
+    w.pick("#tr-item", label="Jahu (kg)")
+    w.type("#tr-qty", "1")
+    return "#tr-save"
+
+
+def write_off(w):
+    stock(w, "writeoffs")
+    w.pick("#wo-item", label="Jahu (kg)")
+    w.type("#wo-qty", "1")
+    return "#wo-save"
+
+
+def count_start(w):
+    stock(w, "counts")
+    return "#cnt-new"
+
+
+def recipe(w):
+    stock(w, "recipes")
+    w.tap(".inv-offer[data-offer='Päevasupp']")
+    w.pick("#recipe-lines .recipe-line .inv-item", label="Kartul (kg)")
+    w.type("#recipe-lines .recipe-line .inv-qty", str(100 + w.n))
+    return "#recipe-save"
+
+
+def ready_goods(w):
+    stock(w, "production")
+    w.pick("#prod-item", value="new")
+    w.type("#prod-new-name", f"Supp {w.n}")
+    return "#prod-new-save"
+
+
+def produce(w):
+    stock(w, "production")
+    w.pick("#prod-item", label="Taigen (kg)")
+    return "#prod-go"
+
+
+def _short(w):
+    """New goods the own warehouse has too little of; nobody has sold them to us yet."""
+    item = w.api("POST", "/api/v1/inventory/items", {"name": f"Vajalik {w.n}", "kind": "ingredient", "uom": "kg"})
+    w.api("PUT", "/api/v1/inventory/levels", {"warehouse_id": w.wh, "lines": [
+        {"item_id": item["id"], "min_qty_micro": 5_000_000, "target_qty_micro": None, "was_min": None, "was_target": None}]})
+    return item
+
+
+def _advised(w):
+    item = _short(w)
+    stock(w, "stock")
+    w.go("#ord-open")
+    return w.p.locator(".ord-group", has=w.p.locator(f"[data-item='{item['sku']}']"))
+
+
+def order_sent(w):
+    group = _advised(w)
+    w.pick(group.locator(".ord-from"), label="Talu OÜ")
+    return group.locator("[data-act=ordered]")
+
+
+def order_new_supplier(w):
+    group = _advised(w)
+    w.pick(group.locator(".ord-from"), value="new")
+    w.type(group.locator(".ord-new-from"), f"Värske tarnija {w.n}")
+    return group.locator("[data-act=ordered]")
+
+
+def _sent(w):
+    item = _short(w)
+    o = w.api("POST", "/api/v1/inventory/orders", {"supplier_id": w.supplier, "warehouse_id": w.wh, "lines": [
+        {"item_id": item["id"], "qty_micro": 5_000_000, "was_on_way_micro": 0}]})
+    stock(w, "stock")
+    w.go("#ord-open")
+    return w.p.locator(f"[data-order='{o['id']}']")
+
+
+def order_came(w):
+    w.tap(_sent(w).locator("[data-act=invoice]"))
+    w.type("#inv-no", f"T-{w.n}")
+    w.type(".inv-line .inv-net", "20,00")
+    return "#inv-save"
+
+
+def order_off(w):
+    return _sent(w).locator("[data-act=close]")
+
+
+def warehouse(w):
+    stock(w, "warehouses")
+    w.type("#wh-name", f"Ladu {w.n}")
+    return "#wh-save"
+
+
+def product(w):
+    office(w, "catalog")
+    w.type("#new-name", f"Kook {w.n}")
+    w.type("#new-price", "3,50")
+    return "#new-submit"
+
+
+def product_new_group(w):
+    office(w, "catalog")
+    w.type("#new-name", f"Pirukas {w.n}")
+    w.type("#new-price", "2,50")
+    w.pick("#new-group", value="new")
+    w.type("#new-group-name", f"Küpsised {w.n}")
+    return "#new-submit"
+
+
+def _card(w, name="KOHV · Kohv"):
+    office(w, "catalog")
+    w.tap(w.p.locator("button.cat-open", has_text=name).first)
+    w.p.wait_for_selector("#card-save")
+
+
+def product_card(w):
+    _card(w)
+    w.type("#card-short", f"Kohv {w.n}")
+    return "#card-save"
+
+
+def variant(w):
+    _card(w)
+    w.type("#variant-label", f"suur {w.n}")
+    w.type("#variant-price", "4,00")
+    return "#variant-add"
+
+
+def price(w):
+    _card(w)
+    w.type("tr[data-list=base] .cat-new-price", f"5,{w.n % 100:02d}")
+    return "#price-submit"
+
+
+def product_group(w):
+    office(w, "catalog")
+    if not w.p.locator("#group-name").is_visible():
+        w.tap("#group-new > summary")
+    w.type("#group-name", f"Hooaeg {w.n}")
+    return "#group-submit"
+
+
+def price_list(w):
+    office(w, "catalog")
+    w.type("#list-name", f"Suvi {w.n}")
+    return "#list-submit"
+
+
+def staff(w):
+    office(w, "staff")
+    w.tap("#staff-create > summary")
+    w.type("#staff-new-name", f"Mari {w.n}")
+    return "#staff-new-save"
+
+
+def device(w):
+    office(w, "devices")
+    w.tap("#device-create > summary")
+    w.type("#device-new-name", f"Tahvel {w.n}")
+    return "#device-new-save"
+
+
+def table(w):
+    office(w, "tables")
+    w.tap(w.p.locator(".floor-cell.empty").nth(3))
+    w.type(".table-new-name", f"Terrass {w.n}")
+    return ".table-add"
+
+
+def kitchen(w):
+    office(w, "kitchens")
+    w.tap(".kitchen-create > summary")
+    w.type(".kitchen-new-name", f"Grill {w.n}")
+    return ".kitchen-add"
+
+
+def timer(w):
+    office(w, "kitchens")
+    w.type(".timer-late", str(20 + w.n % 60))
+    return ".timer-save"
+
+
+def place(w):
+    office(w, "places")
+    w.tap("#place-create > summary")
+    w.type(".place-new-name", f"Koht {w.n}")
+    return "#place-add"
+
+
+def till(w):
+    office(w, "places")
+    w.tap(".register-create > summary")
+    return ".register-add"
+
+
+def settings(w):
+    office(w, "settings")
+    w.type("#discount-free-pct", str(w.n % 90))
+    return "#settings-save"
+
+
+JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, goods, goods_edit, goods_group, pack, transfer,
+        write_off, count_start, recipe, ready_goods, produce, order_sent, order_new_supplier, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price,
+        product_group, price_list, staff, device, table, kitchen, timer, place, till, settings]
+
+
+# These hold in every place, so the manager of one place does not see the form at all (F117).
+WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, price, product_group, price_list, staff, device, settings, place}
+
+# Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
+MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, goods: 2, goods_edit: 3, goods_group: 2,
+        pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_came: 4, order_off: 1, warehouse: 2, product: 3,
+        product_new_group: 5, product_card: 3, variant: 4, price: 3, product_group: 3, price_list: 2, staff: 3, device: 3, table: 3,
+        kitchen: 3, timer: 2, place: 3, till: 2, settings: 2}
+
+
+def once(w, job, fault=None):
+    """One job from the sign-in to saved. With a fault: what stood on the page after it, and after the second press."""
+    w.n += 1
+    w.visit()
+    w.hand, w.wrote, w.fault = 0, [], None
+    button = w._at(job(w))
+    w.settle()
+    expect(button).to_be_enabled()
+    before = w.rows()
+    w.sent, w.fault = [], fault
+    if fault and fault[0] == "twice":
+        button.evaluate("(b) => { b.click(); setTimeout(() => b.click(), 100); }")
+        w.p.wait_for_timeout(150)
+        w.settle()
+    else:
+        w.tap(button)
+    out = {"sent": [re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}|\d+", "*", x) for x in w.sent], "hand": w.hand}
+    if fault and fault[0] != "twice":
+        assert w.fault is None, "the fault was never met"
+        out["warned"] = " ".join(w.p.evaluate(COMPLAINTS))
+        page = w.p.evaluate(TYPED)
+        out["forgot"] = [x for x in w.wrote if x not in page]
+        if button.is_visible():
+            button.click()
+            w.settle()
+        else:
+            out["gone"] = True
+    out["said"] = w.p.evaluate(COMPLAINTS)
+    after = w.rows()
+    out["rows"] = {k: v - before[k] for k, v in after.items() if v != before[k]}
+    return out
+
+
+SAVES = 99
+PARTS = 4
+
+
+@pytest.mark.parametrize("part", range(PARTS))
+@pytest.mark.parametrize("role", ["owner", "manager"])
+def test_every_job_is_done_exactly_once_whatever_the_line_does(browser, auth_server, role, part):  # noqa: F811
+    w, wrong = Work(browser, auth_server, role), []
+    w.p.set_default_timeout(8000)
+    for job in JOBS[part::PARTS]:
+        name = job.__name__
+        try:
+            if role == "manager" and job in WHOLE_COMPANY:
+                w.n += 1
+                w.visit()
+                w.p.set_default_timeout(700)
+                try:
+                    if w._at(job(w)).is_visible():
+                        wrong.append(f"{name}: offered to a place manager, whom the server refuses")
+                except (Error, AssertionError):
+                    pass
+                w.p.set_default_timeout(8000)
+                continue
+            clean = once(w, job)
+            if clean["said"]:
+                wrong.append(f"{name}: {clean['said']}")
+                continue
+            if clean["hand"] > MOST[job]:
+                wrong.append(f"{name}: {clean['hand']} fields and presses, {MOST[job]} were enough")
+            faults = [(kind, k) for k in range(1, len(clean["sent"]) + 1) for kind in ("never", "lost")] + [("twice", 1)]
+            for fault in faults:
+                got = once(w, job, fault)
+                at = f"{name}, request {fault[1]} {fault[0]}"
+                if got["rows"] != clean["rows"]:
+                    wrong.append(f"{at}: {got['rows']} instead of {clean['rows']}")
+                if got["said"]:
+                    wrong.append(f"{at}: in the end it says {got['said']}")
+                if got.get("forgot") or got.get("gone"):
+                    wrong.append(f"{at}: the page lost {got.get('forgot')}")
+                if fault[0] != "twice" and "Vajuta uuesti" not in got["warned"]:
+                    wrong.append(f"{at}: the person is not told what to do: {got['warned']!r}")
+        except (Error, AssertionError) as e:
+            wrong.append(f"{name}: could not be done: {str(e)[:300]}")
+            if os.environ.get("AXAR_SHOTS"):
+                w.p.screenshot(path=f"{os.environ['AXAR_SHOTS']}/job-{role}-{name}.png")
+    assert (wrong, w.errors) == ([], []), "\n".join(wrong)
+    w.ctx.close()
+
+
+@pytest.mark.parametrize("role", ["owner", "manager"])
+def test_no_tab_of_the_office_opens_only_to_refuse(browser, auth_server, role):  # noqa: F811
+    """F117: staff, devices and settings showed a place manager a red refusal and nothing else."""
+    w, wrong, seen = Work(browser, auth_server, role), [], 0
+    w.visit()
+    for area, tabs in (("office", "[id^=office-tab-]"), ("inventory", "[data-tab]")):
+        w.go(f"#area-{area}")
+        for i in range(w.p.locator(tabs).count()):
+            tab = w.p.locator(tabs).nth(i)
+            tab.click()
+            w.settle()
+            seen += 1
+            text = w.p.locator("main").inner_text()
+            for name, tab_id in (("Töötajad", "staff"), ("Seadmed", "devices"), ("Kassa seaded", "settings")):
+                if area == "office" and f"({name})" in text and not w.p.locator(f"#office-tab-{tab_id}").count():
+                    wrong.append(f"{tab.inner_text()}: sends the person to {name}, which they do not have")
+            if said := w.p.evaluate(COMPLAINTS):
+                wrong.append(f"{tab.inner_text()}: {said}")
+    assert seen > 15 and (wrong, w.errors) == ([], []), "\n".join(wrong)
+    w.ctx.close()
+
+
+def test_a_place_manager_reads_the_product_and_gets_no_field_that_cannot_be_filled(browser, auth_server):  # noqa: F811
+    w = Work(browser, auth_server, "manager")
+    w.visit()
+    office(w, "catalog")
+    w.go("button.cat-open >> text=KOHV · Kohv")
+    w.settle()
+    card = w.p.locator("#cat-card")
+    expect(card).to_contain_text("Tavamäär (24 %)")
+    expect(card).to_contain_text("2,50 €")
+    expect(card.locator("input, select")).to_have_count(0)
+    expect(card.locator('[data-way="recipe"]').first).to_be_visible()                       # this one is the manager's own work
+    expect(w.p.locator("#cat-to-new")).to_have_count(0)                                    # it led to a form that is not there
+    w.ctx.close()
+
+
+@pytest.mark.parametrize("role", ["owner", "manager"])
+def test_the_costs_of_another_place_are_a_dash_and_the_page_says_why(browser, auth_server, role):  # noqa: F811
+    """F119: a place manager sees how much the other places have; what it cost there is a dash, never 0 €."""
+    w = Work(browser, auth_server, role)
+    isle = w.api("POST", "/api/v1/admin/locations", {"code": "SAAR", "name": "Saare kohvik"})["warehouses"][0]["id"]
+    w.api("POST", "/api/v1/inventory/transfers", {"from_warehouse_id": w.far, "to_warehouse_id": isle,
+                                                  "lines": [{"item_id": w.goods["Jahu"], "qty_micro": 5_000_000}]}, key=True)
+    for wh in (w.wh, w.far):
+        w.api("POST", "/api/v1/inventory/production", {"output_item_id": w.goods["Taigen"], "warehouse_id": wh, "batches": 1}, key=True)
+    far = w.there["warehouses"][0]["name"]
+    w.visit()
+    body, owner = w.p.locator("#inv-body"), role == "owner"
+
+    def look(name, away, own=None):
+        """``away``/``own``: a row of another place and one of the own; its text has a sum in euros or a dash."""
+        assert ("€" in away.inner_text(), "—" in away.inner_text()) == (owner, not owner), away.inner_text()
+        if own is not None:
+            assert "€" in own.inner_text() and "—" not in own.inner_text(), own.inner_text()
+        expect(body.locator(".costs-hidden")).to_have_count(0 if owner else 1)
+        assert w.p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if os.environ.get("SHOTS"):
+            w.p.screenshot(path=f"{os.environ['SHOTS']}/{role}-{name}.png", full_page=True)
+
+    stock(w, "stock")
+    row = body.locator("tbody tr", has_text="Jahu")
+    look("stock", row.filter(has_text=far).first, row.filter(has_not_text=far).first)
+    expect(body).to_contain_text("Laovaru kokku" if owner else "Sinu koha laovaru kokku")
+    row.first.get_by_role("button").click()
+    w.settle()
+    moves = body.locator(".inv-card tbody tr")
+    look("card", moves.filter(has_text=far).first)
+    assert (moves.filter(has_text=far).locator("details").count() > 0) == owner        # no paper that is then refused
+    stock(w, "transfers")
+    look("transfers", body.locator(".inv-transfers tbody tr").first)
+    stock(w, "production")
+    row = body.locator(".inv-batches tbody tr")
+    look("batches", row.filter(has_text=far).first, row.filter(has_not_text=far).first)
+    assert row.locator("details").count() == (2 if owner else 1)
+    stock(w, "recipes")
+    w.go(".inv-offer[data-offer='Päevasupp']")
+    w.pick("#recipe-lines .recipe-line .inv-item", label="Kartul (kg)")
+    w.type("#recipe-lines .recipe-line .inv-qty", "200")
+    expect(w.p.locator("#cost-per-portion")).to_contain_text("€")
+    expect(w.p.locator("#recipe-cost").get_by_text("sinu koha lao hindadega")).to_have_count(0 if owner else 1)
+    assert w.errors == []
+    w.ctx.close()
+
+
+def test_a_lost_save_is_still_the_same_one_after_another_was_saved(browser, auth_server):  # noqa: F811
+    """"Vajuta uuesti: topelt midagi ei salvestata" has to stay true when something else was saved in between.
+
+    After ten minutes the same content is a new piece of work: the person has looked, and means a second one."""
+    w = Work(browser, auth_server, "owner")
+    w.p.clock.install()
+    w.visit()
+    office(w, "catalog")
+    before = w.rows()["price_lists"]
+
+    def save(name):
+        w.type("#list-name", name)
+        w.tap("#list-submit")
+        w.settle()
+        return w.rows()["price_lists"] - before, " ".join(w.p.evaluate(COMPLAINTS))
+
+    w.sent, w.fault = [], ("lost", 1)
+    n, said = save("Suvi")
+    assert n == 1 and "topelt midagi ei salvestata" in said
+    assert save("Talv") == (2, "")
+    assert save("Suvi") == (2, "")                                   # its own first answer, not "already exists"
+    w.sent, w.fault = [], ("lost", 1)
+    assert save("Kevad")[0] == 3
+    w.p.clock.fast_forward(11 * 60 * 1000)
+    n, said = save("Kevad")
+    assert n == 3 and "on juba olemas" in said
+    w.ctx.close()
+
+
+def test_the_pin_of_a_new_person_is_shown_though_the_first_answer_was_lost(browser, auth_server):  # noqa: F811
+    """The server never keeps a PIN: the repeated answer comes without it, so a new one is made at once."""
+    w = Work(browser, auth_server, "owner")
+    assert once(w, staff, ("lost", 1))["rows"].get("staff") == 1
+    expect(w.p.locator("#staff-pin-value")).to_have_text(re.compile(r"^\d{4}$"))
+    w.ctx.close()
+
+
+def test_a_new_save_is_looked_at_here():
+    """A new save in the office makes somebody look here: does it need a job above?
+
+    Every save carries the key of F116 (app.mjs ``api``). Not walked through as a job yet: edits of a supplier, table,
+    place, till and kitchen; the receiving check; minimum levels; counted lines and closing a count; the link of a sold
+    item and the batch recipe; grants, office access and leaving of staff; files; bank rows; price approval; closing a
+    shift or a day; receipt series; kitchen routes.
+    """
+    from pathlib import Path
+
+    import axar_pos
+
+    office = Path(axar_pos.__file__).parent / "static/office"
+    saves = sum(len(re.findall(r"method: '(?:POST|PUT|DELETE|PATCH)'", p.read_text(encoding="utf-8"))) for p in office.glob("*.mjs"))
+    assert saves == SAVES, "a save was added or taken away: add its job to JOBS (or say here why not), then change SAVES"

@@ -126,6 +126,7 @@ TABLE_COVERAGE: dict[str, str] = {
     "orders": "R11.orders_kitchen", "order_lines": "R11.orders_kitchen",
     "kitchen_tickets": "R11.orders_kitchen", "kitchen_ticket_lines": "R11.orders_kitchen",
     "order_voids": "R11.orders_kitchen", "order_line_moves": "R11.orders_kitchen",
+    "kitchen_line_moves": "R11.orders_kitchen", "kitchen_line_deliveries": "R11.orders_kitchen",
     # offline tills
     "device_journal": "R13.offline_sync", "device_inbox": "R13.offline_sync", "device_cursors": "R13.offline_sync",
     # prices (P1-1a)
@@ -139,6 +140,10 @@ NOT_A_LEDGER: dict[str, str] = {
     "kitchen_routes": "configuration (till -> kitchen); changes audited in auth_events",
     "product_availability": "sold-out marks; no money or stock", "warehouses": "reference data", "items": "reference data",
     "item_packs": "reference data (P1): a pack only derives a document line's qty_micro; stock moves from that line",
+    "stock_levels": "advice when to order (roadmap 3.6): no money or stock; audited",
+    "purchase_orders": "what was asked from a supplier (roadmap 3.6): no money or stock; audited; what came is on the papers",
+    "purchase_order_lines": "the lines of it: append-only, no money or stock",
+    "form_answers": "the answer to one press in the office (F116): kept two days so that a repeated press does nothing twice",
     "item_groups": "stock classification tree (PRODUCT CORE G1): master data, no money or stock; archived not deleted, audited",
     "receiving_checks": "receiving review (PRODUCT CORE S2): what arrived per invoice line; append-only, audited; stock moves only when the invoice posts",
     "supplier_item_names": "learned lookup (PRODUCT CORE S1): which item a supplier's wording means; no money or stock, audited",

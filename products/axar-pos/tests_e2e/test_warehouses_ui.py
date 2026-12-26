@@ -64,7 +64,8 @@ def test_add_a_warehouse_and_sell_from_it(page):  # noqa: F811
     p.locator('[data-tab="recipes"]').click()
     p.locator("button.inv-offer[data-offer='Päevasupp']").click()
     rl = p.locator(".recipe-line").first
-    rl.locator("select").select_option(label="Kartul (kg)")
+    rl.locator(".inv-item").select_option(label="Kartul (kg)")
+    rl.locator(".recipe-unit").select_option("base")
     rl.locator("input").fill("0,2")
     p.click("#recipe-save")
     expect(p.locator("#recipe-editor")).to_contain_text("Kehtiv versioon 1")

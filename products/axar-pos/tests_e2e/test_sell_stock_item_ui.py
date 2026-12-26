@@ -36,9 +36,9 @@ def buy(p, no, name, qty, net, kind=None, uom=None):
     expect(p.locator(f"tr[data-doc='{no}']").first).to_contain_text("Kinnitatud")
 
 
-def stock_row(p, sku):
+def stock_row(p, name):
     p.locator('[data-tab="stock"]').click()
-    return p.locator(f"tr[data-item^='{sku}']")
+    return p.locator(f"tr[data-item]:has(td:text-is('{name}'))")
 
 
 def test_bottle_is_linked_sold_refunded_to_stock_and_unlinked(page):  # noqa: F811
@@ -46,7 +46,7 @@ def test_bottle_is_linked_sold_refunded_to_stock_and_unlinked(page):  # noqa: F8
     open_inventory(p)
     buy(p, "J-1", "Veepudel", "10", "10,00", kind="resale")            # resale goods are counted in pieces by themselves
     buy(p, "J-2", "Vana pudel", "5", "10,00", uom="pcs")               # entered the old way: an ingredient
-    expect(stock_row(p, "VEEPUDEL")).to_contain_text("10 tk")
+    expect(stock_row(p, "Veepudel")).to_contain_text("10 tk")
 
     p.locator('[data-tab="recipes"]').click()
     p.locator(".inv-offer[data-offer='Mineraalvesi 0,5 l']").click()
@@ -79,7 +79,7 @@ def test_bottle_is_linked_sold_refunded_to_stock_and_unlinked(page):  # noqa: F8
     expect(p.locator("#refund-paid")).to_be_visible()
 
     open_inventory(p)                                                  # 10 - 3 + 1 at 1,00 € each
-    row = stock_row(p, "VEEPUDEL")
+    row = stock_row(p, "Veepudel")
     expect(row).to_contain_text("8 tk")
     expect(row).to_contain_text("8,00 €")
     row.locator("button").click()                                      # the card: each step exactly once
@@ -141,7 +141,7 @@ def test_refund_uses_sale_time_stock_mode_after_office_unlinks_offer(page):  # n
     p.click("#confirm-payment")
     p.click("#next-customer")
     open_inventory(p)
-    expect(stock_row(p, "VEEPUDEL")).to_contain_text("8 tk")
+    expect(stock_row(p, "Veepudel")).to_contain_text("8 tk")
     p.locator('[data-tab="recipes"]').click()
     offer.click()
     p.click("#link-remove")
@@ -156,6 +156,6 @@ def test_refund_uses_sale_time_stock_mode_after_office_unlinks_offer(page):  # n
     p.click("#confirm-refund")
     expect(p.locator("#refund-paid")).to_be_visible()
     open_inventory(p)
-    row = stock_row(p, "VEEPUDEL")
+    row = stock_row(p, "Veepudel")
     expect(row).to_contain_text("9 tk")
     expect(row).to_contain_text("9,00 €")

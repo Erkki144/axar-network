@@ -3,12 +3,14 @@
 Runs on SQLite and PostgreSQL (RLS).
 """
 
+import json
 import uuid
 
 from sqlalchemy import select
 
 from axar_pos import reconcile
-from axar_pos.models import AuthEvent, Product
+from axar_pos.models import AuthEvent, OutboxEvent, Product, Register
+from test_event_contracts import validator
 from test_payments import bill, open_bill, pay
 
 
@@ -59,8 +61,25 @@ def test_sold_out_blocks_new_sales_at_that_place_only_and_is_logged(a, b, app):
     assert mark(a, "KOHV", False).json()["sold_out"] is False
     assert a.sell([("KOHV", 1)], 500).status_code == 201
     with app.state.session_factory() as s:
-        events = list(s.scalars(select(AuthEvent.event).where(AuthEvent.event.like("product.%"))))
+        events = list(s.scalars(select(AuthEvent.event).where(AuthEvent.event.like("product.%")).order_by(AuthEvent.id)))
     assert events == ["product.sold_out", "product.available"]   # the repeat mark logs nothing
+    reconcile_ok(app)
+
+
+def test_a_mark_tells_the_other_tills_of_that_place_once(a, app):
+    """F79: without the event another till shows the product as available until its view is changed."""
+    reg, kohv = a.register_id(), a.product_id("KOHV")
+    for want in (True, True, False, False):                       # each repeat changes nothing and says nothing
+        assert mark(a, "KOHV", want).status_code == 200
+    with app.state.session_factory() as s:
+        evs = list(s.scalars(select(OutboxEvent).where(OutboxEvent.type == "catalog.availability.changed")
+                             .order_by(OutboxEvent.recorded_seq)))
+        place = s.scalar(select(Register.location_id).where(Register.id == reg))
+        assert [json.loads(e.payload)["sold_out"] for e in evs] == [True, False]
+        for e in evs:
+            validator("catalog.availability.changed.v1.schema.json").validate(json.loads(e.payload))
+        assert {(e.tenant_id, e.location_id, e.aggregate_id) for e in evs} == {
+            ("t-a", place, str(kohv))}                # the stream sends it to this place only
     reconcile_ok(app)
 
 

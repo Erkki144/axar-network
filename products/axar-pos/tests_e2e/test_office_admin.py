@@ -12,20 +12,25 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from playwright.sync_api import expect
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
 
 from axar_pos import reconcile
 
-from axar_pos import offline
+from axar_pos import offline, services
 from axar_pos.api import create_app
 from axar_pos.config import Settings
 from axar_pos.db import seed_demo
+from axar_pos.models import PriceVersion, Product
 from axar_pos.sync_agent import SyncAgent
 from conftest import HEADERS, Server
 
@@ -171,12 +176,45 @@ def till(tmp_path):
     app.state.engine.dispose()
 
 
+def shift_without_entry(till, reg):
+    """A shift opened before shifts were journaled (#252): the centre does not know it, so its sale waits."""
+    with till.app_.state.session_factory() as s:
+        services.open_drawer(s, "demo", reg, "kassa1", 0, till.settings.clock())
+
+
+def test_a_shift_that_waits_is_named_and_opened_after_the_old_one_is_closed(office, till):
+    p, srv = office, office.srv
+    reg = next(r["id"] for r in till.get("/api/v1/registers", headers=HEADERS).json() if r["code"] == "KASSA1")
+    old = post(srv, "/api/v1/drawer/open", {"register_id": registers(srv)["KASSA1"], "opening_float_cents": 100}, key=False)
+    d = till.post("/api/v1/drawer/open", json={"register_id": reg, "opening_float_cents": 5000}, headers=HEADERS).json()
+    assert till.post(f"/api/v1/drawer/{d['id']}/movements", headers={**HEADERS, "Idempotency-Key": "e2e-move-1"},
+                     json={"direction": "out", "amount_cents": 700, "reason_code": "OTHER",
+                           "reason_text": "Pangakott"}).status_code == 201
+
+    def send(body):
+        resp = httpx.post(f"{srv.base}/api/v1/sync/push", json=body, headers=HEADERS, timeout=5)
+        return resp.status_code, resp.json()
+    SyncAgent(till.app_.state.session_factory, "demo", "e2e-till", send, till.settings.clock).run_until_idle()
+    open_office(p)
+    p.click("#office-tab-quarantine")
+    rows = p.locator("#quarantine-list .recon-row")
+    expect(rows).to_have_count(2)
+    expect(rows.nth(0)).to_contain_text("Vahetuse avamine · väidetud kassa KASSA1 · algraha 50,00 € (kassa väide)")
+    expect(rows.nth(1)).to_contain_text("Sularaha välja · väidetud kassa KASSA1 · summa 7,00 € (kassa väide)")
+    post(srv, f"/api/v1/drawer/{old['id']}/close", {"counted_cents": 100}, key=False)
+    rows.first.locator(".q-retry").click()
+    expect(rows).to_have_count(1)
+    rows.first.locator(".q-retry").click()
+    expect(p.locator("#quarantine-list")).to_have_count(0)
+    now = srv.api(f"/api/v1/registers/{registers(srv)['KASSA1']}/drawer")["drawer"]
+    assert (now["opening_float_cents"], now["cash_out_cents"], now["expected_cents"]) == (5000, 700, 4300)
+
+
 def test_quarantined_till_entry_is_retried_once_from_the_review_screen(office, till):
     p, srv = office, office.srv
     reg = next(r["id"] for r in till.get("/api/v1/registers", headers=HEADERS).json() if r["code"] == "KASSA1")
     pid = till.get("/api/v1/products", headers=HEADERS).json()[0]["id"]
-    assert till.post("/api/v1/drawer/open", json={"register_id": reg, "opening_float_cents": 0},
-                     headers=HEADERS).status_code == 201
+    shift_without_entry(till, reg)
     r = till.post("/api/v1/sales/cash", json={"register_id": reg, "lines": [{"product_id": pid, "quantity": 1}],
                                               "tendered_cents": 1000},
                   headers={**HEADERS, "Idempotency-Key": str(uuid.uuid4())})
@@ -215,8 +253,7 @@ def test_dismissed_cash_claim_stays_visible_and_reconciliation_is_incomplete(off
     p, srv = office, office.srv
     reg = next(r["id"] for r in till.get("/api/v1/registers", headers=HEADERS).json() if r["code"] == "KASSA1")
     pid = till.get("/api/v1/products", headers=HEADERS).json()[0]["id"]
-    assert till.post("/api/v1/drawer/open", json={"register_id": reg, "opening_float_cents": 0},
-                     headers=HEADERS).status_code == 201
+    shift_without_entry(till, reg)
     r = till.post("/api/v1/sales/cash", json={"register_id": reg, "lines": [{"product_id": pid, "quantity": 1}],
                                               "tendered_cents": 1000},
                   headers={**HEADERS, "Idempotency-Key": str(uuid.uuid4())})
@@ -250,8 +287,7 @@ def test_day_closing_keeps_unassigned_cash_claim_and_offsetting_drawer_variances
     p, srv = office, office.srv
     reg = next(r["id"] for r in till.get("/api/v1/registers", headers=HEADERS).json() if r["code"] == "KASSA1")
     pid = till.get("/api/v1/products", headers=HEADERS).json()[0]["id"]
-    assert till.post("/api/v1/drawer/open", json={"register_id": reg, "opening_float_cents": 0},
-                     headers=HEADERS).status_code == 201
+    shift_without_entry(till, reg)
     r = till.post("/api/v1/sales/cash", json={"register_id": reg, "lines": [{"product_id": pid, "quantity": 1}],
                                               "tendered_cents": 1000},
                   headers={**HEADERS, "Idempotency-Key": str(uuid.uuid4())})
@@ -303,3 +339,47 @@ def test_day_closing_keeps_unassigned_cash_claim_and_offsetting_drawer_variances
     expect(row).to_contain_text("Tagasi lükatud")
     assert srv.api("/api/v1/sales") == []
     assert httpx.get(f"{srv.base}/api/v1/admin/day-closures/{z['id']}", headers=MANAGER, timeout=5).json() == z
+
+
+def test_a_sale_at_an_earlier_price_is_accepted_from_the_review_screen(office, till):
+    """The new price is older than a till may work without a line, so the centre asks a manager."""
+    p, srv = office, office.srv
+    reg = next(r["id"] for r in till.get("/api/v1/registers", headers=HEADERS).json() if r["code"] == "KASSA1")
+    product = till.get("/api/v1/products", headers=HEADERS).json()[0]
+    old, new = product["price_cents"], product["price_cents"] + 50
+    db = create_engine(srv.env["AXAR_POS_DATABASE_URL"])
+    with Session(db) as s, s.begin():
+        then = datetime.now(timezone.utc) - timedelta(hours=100)
+        pid = s.scalar(select(Product.id).where(Product.tenant_id == "demo", Product.sku == product["sku"]))
+        for cents, at in ((old, then - timedelta(days=30)), (new, then)):
+            s.add(PriceVersion(id=str(uuid.uuid4()), tenant_id="demo", product_id=pid, price_cents=cents, valid_from=at, status="approved",
+                               created_by="a", created_at=at, decided_by="b", decided_at=at))
+    db.dispose()
+    assert till.post("/api/v1/drawer/open", json={"register_id": reg, "opening_float_cents": 0}, headers=HEADERS).status_code == 201
+    r = till.post("/api/v1/sales/cash", json={"register_id": reg, "lines": [{"product_id": product["id"], "quantity": 2}],
+                                              "tendered_cents": 5000}, headers={**HEADERS, "Idempotency-Key": str(uuid.uuid4())})
+    assert r.status_code == 201, r.text
+
+    def send(body):
+        resp = httpx.post(f"{srv.base}/api/v1/sync/push", json=body, headers=HEADERS, timeout=5)
+        return resp.status_code, resp.json()
+    SyncAgent(till.app_.state.session_factory, "demo", "e2e-till", send, till.settings.clock).run_until_idle()
+
+    def euro(cents):
+        return f"{cents // 100},{cents % 100:02d} €"
+    open_office(p)
+    p.click("#office-tab-quarantine")
+    rows = p.locator("#quarantine-list .recon-row")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("Kassa müüs varem kinnitatud hinnaga")
+    expect(rows.first.locator(".q-older-lines")).to_have_text(f"2 × {product['name']}: {euro(old)} (uus hind {euro(new)})")
+    expect(rows.first.locator(".q-retry")).to_have_count(0)              # it could only fail again
+    if shot := os.environ.get("AXAR_SHOT"):
+        p.screenshot(path=shot)
+    accept = rows.first.locator(".q-older-price")
+    expect(accept).to_have_text(f"Võta vastu {euro(2 * old)}")
+    accept.click()
+    expect(p.locator("#quarantine-list")).to_have_count(0)
+    assert [x["total_cents"] for x in srv.api("/api/v1/sales")] == [2 * old]
+    now = srv.api(f"/api/v1/registers/{registers(srv)['KASSA1']}/drawer")["drawer"]
+    assert now["expected_cents"] == till.get(f"/api/v1/registers/{reg}/drawer", headers=HEADERS).json()["drawer"]["expected_cents"]

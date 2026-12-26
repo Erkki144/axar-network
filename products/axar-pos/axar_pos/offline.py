@@ -17,22 +17,30 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from . import auth
-from .models import EdgeSyncState, PosSettings
+from .models import EdgeSyncState, PosSettings, SyncOutbox
 from .services import DomainError
 
 MAX_OFFLINE_HOURS = 72
 DEFAULT_OFFLINE_HOURS = 72
 CLOCK_TOLERANCE = timedelta(minutes=5)
+REVOKED = -1                                 # ``EdgeSyncState.offline_limit_hours``: the centre said this till is revoked
+REVOKED_TEXT = "a manager revoked this till; it can no longer sell or refund"
+OVERDUE_AFTER = timedelta(hours=1)           # a sale normally reaches the centre in seconds
 
 
 class OfflineLimitExceeded(DomainError):
     status_code = 423
     code = "offline_limit_exceeded"
+
+
+class TillRevoked(DomainError):
+    status_code = 423
+    code = "till_revoked"
 
 
 class ClockMovedBack(DomainError):
@@ -100,17 +108,70 @@ def record_contact(s: Session, *, tenant_id: str, device_id: str, now: datetime,
     s.commit()
 
 
+def record_revoked(s: Session, *, tenant_id: str, device_id: str) -> None:
+    """The central server said a manager revoked this till: it takes nothing from it any more and lets other
+    tills refund its sales, so new sales and refunds here stop at once instead of at the offline limit. What was
+    sold stays readable and an open drawer can be counted. A till that never connected cannot sell anyway."""
+    st = s.scalar(select(EdgeSyncState).where(EdgeSyncState.tenant_id == tenant_id, EdgeSyncState.device_id == device_id)
+                  .with_for_update().execution_options(populate_existing=True))
+    if st is not None and st.offline_limit_hours != REVOKED:
+        st.offline_limit_hours = REVOKED
+    s.commit()
+
+
+def take_contact(s: Session, *, tenant_id: str, device_id: str, data: dict, now: datetime,
+                 public: str | None) -> None:
+    """The central server answered (a sync or a PIN login): take over its staff
+    permissions, then renew the offline window with its policy. Permissions it
+    did not sign make the whole answer untrusted: nothing is acked or renewed."""
+    from . import authority
+
+    if data.get("authority") is not None:
+        authority.store(s, tenant_id=tenant_id, device_id=device_id, answer=data["authority"], public=public)
+    hours = (data.get("policy") or {}).get("offline_limit_hours", DEFAULT_OFFLINE_HOURS)
+    record_contact(s, tenant_id=tenant_id, device_id=device_id, now=now, limit_hours=hours)
+
+
+def refuse_if_blocked(s: Session, *, tenant_id: str, device_id: str, now: datetime) -> None:
+    """Without the centre nobody new unlocks a till that may not sell anyway:
+    its staff permissions are only good for the offline limit (#81)."""
+    st = status(s, tenant_id=tenant_id, device_id=device_id, now=now)
+    if st["reason"] == "till_revoked":
+        raise TillRevoked(REVOKED_TEXT)
+    if st["reason"] == "clock_moved_back":
+        raise ClockMovedBack("the till's clock is behind the last time it used; fix the clock")
+    if st["blocked"]:
+        raise OfflineLimitExceeded("no contact with the central server within the offline limit; "
+                                   "reconnect to sign in")
+
+
 def status(s: Session, *, tenant_id: str, device_id: str, now: datetime) -> dict:
     st = s.get(EdgeSyncState, (tenant_id, device_id))
     if st is None:
         return {"connected_once": False, "blocked": True, "reason": "never_connected",
                 "last_contact_at": None, "limit_hours": None, "deadline": None, "remaining_s": 0}
+    if st.offline_limit_hours == REVOKED:
+        return {"connected_once": True, "blocked": True, "reason": "till_revoked",
+                "last_contact_at": st.last_contact_at.isoformat(), "limit_hours": None, "deadline": None, "remaining_s": 0}
     deadline = st.last_contact_at + timedelta(hours=st.offline_limit_hours)
     reason = ("clock_moved_back" if now < st.max_seen_at - CLOCK_TOLERANCE
               else "offline_limit_exceeded" if now > deadline else None)
     return {"connected_once": True, "blocked": reason is not None, "reason": reason,
             "last_contact_at": st.last_contact_at.isoformat(), "limit_hours": st.offline_limit_hours,
             "deadline": deadline.isoformat(), "remaining_s": max(0, int((deadline - now).total_seconds()))}
+
+
+def queue(s: Session, *, tenant_id: str, device_id: str, now: datetime) -> dict:
+    """What still has to reach the centre. ``stopped``: the centre refused an
+    entry (broken chain, conflict); nothing more is sent until a person looks.
+    ``overdue``: sales have waited too long. PIN logins renew the offline limit
+    by themselves, so the limit alone would never tell that only sales fail."""
+    mine = (SyncOutbox.tenant_id == tenant_id, SyncOutbox.device_id == device_id)
+    pending, oldest = s.execute(select(func.count(), func.min(SyncOutbox.created_at))
+                                .where(*mine, SyncOutbox.status == "pending")).one()
+    stopped = s.scalar(select(SyncOutbox.entry_id).where(*mine, SyncOutbox.status == "rejected").limit(1))
+    return {"pending": pending, "oldest_pending_at": oldest.isoformat() if oldest else None,
+            "stopped": stopped is not None, "overdue": oldest is not None and now - oldest > OVERDUE_AFTER}
 
 
 def guard(s: Session, settings, tenant_id: str, now: datetime, *, staff_id: str, permission: str = "sale") -> None:
@@ -128,6 +189,8 @@ def guard(s: Session, settings, tenant_id: str, now: datetime, *, staff_id: str,
     if st is None:
         raise OfflineLimitExceeded("this till has not connected to the central server yet; "
                                    "connect it once before selling")
+    if st.offline_limit_hours == REVOKED:
+        raise TillRevoked(REVOKED_TEXT)
     if now < st.max_seen_at - CLOCK_TOLERANCE:
         raise ClockMovedBack("the till's clock is behind the last time it used; fix the clock "
                              "(selling is blocked so the offline limit cannot be bypassed)")

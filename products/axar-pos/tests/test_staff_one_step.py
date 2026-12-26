@@ -31,7 +31,7 @@ def test_person_grants_and_pin_are_saved_together_and_the_pin_works(shop):
     assert r.status_code == 201, r.text
     body = r.json()
     pin = body["pin"]
-    assert pin.isdigit() and len(pin) == 6
+    assert pin.isascii() and pin.isdigit() and len(pin) == 4
     assert body["register_ids"] == [shop["reg"]] and body["has_pin"] and body["pin_indexed"]
     # The PIN opens this device's till at once - no second step needed.
     me = Client(w.c, pin_only(w, shop["dev"], pin).json()["token"], shop["dev"]).get("/api/v1/auth/me").json()
@@ -42,7 +42,7 @@ def test_person_grants_and_pin_are_saved_together_and_the_pin_works(shop):
     with w.app.state.session_factory() as s:
         detail = s.scalar(select(AuthEvent.detail).where(AuthEvent.event == "staff.create")
                           .order_by(AuthEvent.id.desc()))
-    assert f"registers=[{shop['reg']}]" in detail and "pin=generated" in detail and pin not in detail
+    assert detail == f"new={body['id']} roles=['cashier'] registers=[{shop['reg']}] pin=generated"
 
 
 def test_an_empty_till_list_means_no_till_not_every_till(shop):
@@ -120,12 +120,12 @@ def test_a_till_cannot_add_staff(shop):
 def test_a_drawn_pin_that_is_taken_is_drawn_again_without_a_half_saved_person(shop, monkeypatch):
     w, adm = shop["w"], shop["adm"]
     role = [{"role": "cashier", "location_id": shop["loc"]}]
-    assert adm.post(URL, {"display_name": "Vana", "pin": "582913", "roles": role}).status_code == 201
+    assert adm.post(URL, {"display_name": "Vana", "pin": "5829", "roles": role}).status_code == 201
     before = counts(w)
-    digits = iter("582913" + "730416")              # first draw collides, second is free
+    digits = iter("5829" + "7304")              # first draw collides, second is free
     from axar_pos import auth
     monkeypatch.setattr(auth.secrets, "choice", lambda seq: next(digits))
     r = adm.post(URL, {"display_name": "Uus", "roles": role, "register_ids": [shop["reg"]], "generate_pin": True})
     assert r.status_code == 201, r.text
-    assert r.json()["pin"] == "730416"
+    assert r.json()["pin"] == "7304"
     assert counts(w) == (before[0] + 1, before[1] + 1)                # exactly one person, one grant

@@ -78,7 +78,8 @@ PERMISSIONS: dict[str, tuple[str, ...]] = {
     "ai.review": MANAGER_ROLES,        # see AI proposals; approving also needs the intent's own permission
 }
 
-PIN_MIN, PIN_MAX = 4, 8
+PIN_MIN, PIN_MAX = 4, 8    # read-only compatibility with existing credentials
+NEW_PIN_LENGTH = 4        # owner decision 22.12.2026: all new and reset PINs
 PASSWORD_MIN = 12
 LOCK_AFTER = 5                      # failures before backoff starts
 LOCK_BASE = timedelta(seconds=30)   # 30 s, 60 s, 120 s ... capped
@@ -164,8 +165,8 @@ def verify_secret(stored: str | None, value: str) -> bool:
 
 
 def check_pin(pin: str) -> None:
-    if not (pin.isdigit() and PIN_MIN <= len(pin) <= PIN_MAX):
-        raise WeakSecret(f"PIN must be {PIN_MIN}-{PIN_MAX} digits")
+    if not (pin.isascii() and pin.isdigit() and len(pin) == NEW_PIN_LENGTH):
+        raise WeakSecret(f"PIN must be exactly {NEW_PIN_LENGTH} digits")
     if len(set(pin)) == 1 or pin in "0123456789012" or pin in "9876543210987":
         raise WeakSecret("PIN is too easy to guess")
 
@@ -327,9 +328,15 @@ class Principal:
 
 def audit(s: Session, now: datetime, event: str, outcome: str, *, tenant_id=None, staff_id=None,
           device_id=None, session_id=None, ip=None, detail=None) -> None:
-    s.add(AuthEvent(tenant_id=tenant_id, at=now, event=event, outcome=outcome, staff_id=staff_id,
-                    device_id=device_id, session_id=session_id, ip=(ip or "")[:64] or None,
-                    detail=(detail or "")[:300] or None))
+    row = dict(tenant_id=tenant_id, at=now, event=event, outcome=outcome, staff_id=staff_id,
+               device_id=device_id, session_id=session_id, ip=(ip or "")[:64] or None,
+               detail=(detail or "")[:300] or None)
+    if tenant_id is None:
+        # Row-level security lets the app role write a row of no company but never read it, and
+        # the id an ORM insert asks back is a read: on PostgreSQL that refused the whole request.
+        s.execute(AuthEvent.__table__.insert().inline().values(**row))
+    else:
+        s.add(AuthEvent(**row))
 
 
 def roles_at(staff: Staff, location_id: int | None) -> frozenset[str]:
@@ -367,6 +374,24 @@ def device_by_token(s: Session, raw: str | None) -> Device | None:
         return None
     d = s.scalar(select(Device).where(Device.token_hash == token_hash(raw)))
     return d if d is not None and d.revoked_at is None else None
+
+
+def is_revoked(s: Session, raw: str | None) -> bool:
+    """Whoever asks holds the token of a device that a manager revoked."""
+    if not raw or len(raw) > 200:
+        return False
+    return s.scalar(select(Device.revoked_at).where(Device.token_hash == token_hash(raw))) is not None
+
+
+def device_seen(s: Session, device: Device, now: datetime) -> tuple[str, str]:
+    """(tenant, device) of a till's node that works without a person; keeps
+    "last seen" in OFFICE true for it (same throttle as a session's)."""
+    who = device.tenant_id, device.id
+    if device.last_seen_at is None or now - device.last_seen_at >= TOUCH_EVERY:
+        s.execute(update(Device).where(Device.id == device.id).values(last_seen_at=now)
+                  .execution_options(synchronize_session=False))
+        s.commit()
+    return who
 
 
 def _new_session(s: Session, *, staff: Staff, device: Device | None, kind: str, mfa: bool,
@@ -463,9 +488,44 @@ def _norm_code(code: str) -> str:
     return "".join(ch for ch in code.upper() if ch.isalnum())
 
 
-def enroll_device(s: Session, *, code: str, ip: str | None, now: datetime) -> tuple[Device, str]:
+class NodeNeedsRegister(Conflict):
+    code = "node_needs_register"
+
+
+class NodeOtherRegister(Conflict):
+    code = "node_other_register"
+
+
+class TillRevoked(Unauthorized):
+    """The centre's answer to a till's own node: not "I do not know you" but "a manager ended this till"."""
+    code = "device_revoked"
+
+
+class DeviceRevoked(Conflict):
+    code = "device_revoked"
+
+
+def enroll_device(s: Session, *, code: str, ip: str | None, now: datetime,
+                  node_token: str | None = None) -> tuple[Device, str]:
+    """``node_token``: a till's own node (``edge_setup``) brings the token it made
+    itself. The same code with the same token gives the same device again (the
+    first answer got lost), and a new code for the same register lets a till that
+    is already set up in again; neither makes a second device."""
     h = token_hash(_norm_code(code))
     ec = s.scalar(select(EnrollmentCode).where(EnrollmentCode.code_hash == h))
+    mine = None
+    if ec is not None and node_token is not None:
+        mine = s.scalar(select(Device).where(Device.token_hash == token_hash(node_token)))
+        if mine is not None and mine.tenant_id != ec.tenant_id:
+            ec = mine = None                       # another company's code: as good as no code
+        elif mine is not None and mine.revoked_at is not None:
+            raise DeviceRevoked("this device was revoked")
+        elif mine is not None and mine.register_id != ec.register_id:
+            if ec.used_at is None and now < ec.expires_at:       # a good code, but not for this till; it stays unused
+                raise NodeOtherRegister("this code is for another register than the one this till is bound to")
+            mine = None
+        elif mine is not None and ec.used_at is not None and ec.device_id == mine.id:
+            return mine, node_token
     if ec is None or ec.used_at is not None or now >= ec.expires_at:
         if ec is not None:
             from .db import bind_tenant
@@ -477,8 +537,12 @@ def enroll_device(s: Session, *, code: str, ip: str | None, now: datetime) -> tu
     from .db import bind_tenant
 
     bind_tenant(s, ec.tenant_id)
-    raw = token()
-    dev = Device(id=str(uuid.uuid4()), tenant_id=ec.tenant_id, location_id=ec.location_id,
+    if node_token is not None:
+        reg = s.get(Register, ec.register_id) if ec.register_id is not None else None
+        if reg is None or not reg.active:
+            raise NodeNeedsRegister("a till's node needs a code made for an active register")
+    raw = node_token or token()
+    dev = mine or Device(id=str(uuid.uuid4()), tenant_id=ec.tenant_id, location_id=ec.location_id,
                  register_id=ec.register_id, name=ec.device_name, token_hash=token_hash(raw),
                  enrolled_by=ec.created_by, created_at=now, last_seen_at=now)
     # Single use under concurrency: conditional UPDATE claims the code.
@@ -488,7 +552,8 @@ def enroll_device(s: Session, *, code: str, ip: str | None, now: datetime) -> tu
         s.rollback()
         raise InvalidCredentials("enrolment code is invalid, used or expired")
     s.add(dev)
-    audit(s, now, "device.enroll", "ok", tenant_id=ec.tenant_id, device_id=dev.id, staff_id=ec.created_by, ip=ip)
+    audit(s, now, "device.enroll", "ok", tenant_id=ec.tenant_id, device_id=dev.id, staff_id=ec.created_by, ip=ip,
+          detail=None if node_token is None else "node=again" if mine else "node=new")
     s.commit()
     return dev, raw
 
@@ -574,13 +639,16 @@ def _lock_device(s: Session, device: Device) -> Device:
 
 
 def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | None, now: datetime,
-                     ip: str | None, event: str = "login.pin", allowed=None) -> Staff:
+                     ip: str | None, event: str = "login.pin", allowed=None, secret=None) -> Staff:
     """#81 PIN-only login: one blind-index lookup + one Argon2 verification.
 
     Never iterates over staff hashes. Missing, unknown, inactive or not
     granted all give the same error and count against the DEVICE (durable
     lockout in the database), so the till cannot be used as a PIN oracle.
     The PIN itself is never stored or logged.
+
+    ``secret`` (edge only, ``edge_login.binder``): what the stored hash covers
+    for this person; None from it = nobody vouches for them, so no match.
     """
     device = _lock_device(s, device)
     if _locked(device.pin_locked_until, now):
@@ -593,7 +661,9 @@ def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | No
         staff = s.scalar(select(Staff).where(Staff.tenant_id == device.tenant_id,
                                              Staff.pin_index == pin_index(pepper, device.tenant_id, pin))
                          .with_for_update().execution_options(populate_existing=True))
-    ok = verify_secret(staff.pin_hash if staff is not None else None, pin)  # constant work either way
+    checked = secret(staff, pin) if secret is not None and staff is not None else pin
+    ok = verify_secret(staff.pin_hash if staff is not None and checked is not None else None,
+                       checked or pin)  # constant work either way
     usable = ok and staff is not None and not _locked(staff.pin_locked_until, now)
     if usable and (allowed or (lambda x: may_work_on(x, device)))(staff):
         staff.failed_pin_attempts, staff.pin_locked_until = 0, None
@@ -695,7 +765,7 @@ def logout(s: Session, who: Principal, now: datetime) -> None:
 
 def create_approval(s: Session, who: Principal, *, device: Device, action: str, request_hash: str,
                     approver_id: str | None, pin: str, now: datetime, ip: str | None,
-                    pepper: bytes | None = None) -> Approval:
+                    pepper: bytes | None = None, secret=None) -> Approval:
     """approver_id None = #81: the manager types only their PIN; the server
     finds them. A PIN that is wrong, not a manager's at this location, or the
     requester's own gives one generic 401 and counts against the device, so
@@ -707,7 +777,7 @@ def create_approval(s: Session, who: Principal, *, device: Device, action: str, 
             return (st.active and st.id != who.staff_id
                     and bool(roles_at(st, device.location_id) & set(MANAGER_ROLES)))
         approver = _identify_by_pin(s, device=device, pin=pin, pepper=pepper, now=now, ip=ip,
-                                    event=f"approval.{action}", allowed=is_other_manager)
+                                    event=f"approval.{action}", allowed=is_other_manager, secret=secret)
     else:
         approver = _verify_pin_for(s, device=device, staff_id=approver_id, pin=pin, now=now, ip=ip,
                                    event=f"approval.{action}")
@@ -824,7 +894,7 @@ def create_staff_ready(s: Session, who: Principal, *, display_name: str, roles: 
         if not any(loc is None or loc == reg.location_id for _, loc in roles):
             raise InvalidGrant("give the staff member a role at this register's location first")
     for _ in range(25):
-        pin = "".join(secrets.choice("0123456789") for _ in range(6))
+        pin = "".join(secrets.choice("0123456789") for _ in range(NEW_PIN_LENGTH))
         try:
             check_pin(pin)
         except WeakSecret:
@@ -887,14 +957,13 @@ def set_pin(s: Session, who: Principal, staff_id: str, pin: str, now: datetime, 
         raise PinUnavailable("this PIN cannot be used; choose another or let the system generate one") from e
 
 
-def generate_pin(s: Session, who: Principal, staff_id: str, now: datetime, pepper: bytes | None,
-                 length: int = 6) -> str:
+def generate_pin(s: Session, who: Principal, staff_id: str, now: datetime, pepper: bytes | None) -> str:
     """#81 recommended path: the server picks a random unique PIN and returns it
     ONCE. Nobody learns which PINs colleagues hold (no 'taken' oracle)."""
     if pepper is None:
         raise InvalidGrant("PIN identity needs AXAR_POS_SECRET_KEY on the server")
     for _ in range(25):
-        pin = "".join(secrets.choice("0123456789") for _ in range(length))
+        pin = "".join(secrets.choice("0123456789") for _ in range(NEW_PIN_LENGTH))
         try:
             check_pin(pin)
         except WeakSecret:

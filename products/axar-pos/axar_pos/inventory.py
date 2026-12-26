@@ -31,20 +31,21 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .models import (
     QTY_SCALE,
     Item,
+    ItemGroup,
     ItemPack,
     LateCostShare,
     Location,
     PriceVariance,
     Product,
-    ProductionBatch,
+    ProductionBatch, PurchaseOrder,
     ReceivingCheck,
     Recipe,
     RecipeLine,
@@ -61,6 +62,7 @@ from .models import (
     SupplierReturn,
     Warehouse,
 )
+from .journal import stock_kept_by_centre
 from .services import Conflict, DomainError, NotFound, set_stock_mode, stock_source
 from .stock_refs import component_ref, plan_modes, StockReferenceError
 
@@ -92,13 +94,40 @@ class AlreadyPosted(Conflict):
     code = "already_posted"
 
 
+class NotADraft(Conflict):
+    """The document is no longer a draft: posted, or cancelled / corrected by somebody else."""
+    code = "not_a_draft"
+
+
+class NoteHasInvoice(Conflict):
+    """The delivery note is not cancelled or corrected while an invoice stands on it."""
+    code = "note_has_invoice"
+
+
 # ------------------------------------------------------------- master data
 
 
-def create_item(s: Session, tenant_id: str, *, sku: str, name: str, kind: str, uom: str,
-                group_id: int | None = None) -> Item:
+def create_item(s: Session, tenant_id: str, *, sku: str | None, name: str, kind: str, uom: str,
+                group_id: int | None = None, number_checked: bool = False) -> Item:
+    """``number_checked``: a file has compared all its numbers with all the goods, under the same turn."""
     if kind not in ITEM_KINDS or uom not in UOMS:
         raise InvalidInventory("unknown item kind or unit")
+    if not (sku or "").strip():            # the next free number, as for products (the lock comes before the tree's)
+        from . import catalog
+
+        sku = catalog._next_sku(s, tenant_id)
+        low = " ".join(name.casefold().split())            # it also stops the same goods from being added twice
+        twin = next((x for x in s.execute(select(Item.sku, Item.name).where(
+            Item.tenant_id == tenant_id, Item.active.is_(True)).order_by(Item.id))
+            if " ".join(x.name.casefold().split()) == low), None)
+        if twin is not None:
+            raise Conflict(f"goods with this name exist already: {twin.sku}")
+    elif not number_checked:
+        from . import catalog
+
+        catalog._turn(s, tenant_id, "sku")
+        sku = sku.strip()
+        _number_is_free(s, tenant_id, None, sku)
     if group_id is not None:               # G1: a new item goes straight into the chosen (active) group
         from .item_groups import active_group_for_items      # (item_groups imports this module)
 
@@ -147,7 +176,104 @@ def update_warehouse(s: Session, tenant_id: str, warehouse_id: int, *, name: str
     return w, was
 
 
+def _low(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def _number_is_free(s: Session, tenant_id: str, but: int | None, sku: str) -> None:
+    """Under the "sku" turn. "S-2" and "s-2" are one number: adding, correcting and a file read them alike."""
+    for item_id, other in s.execute(select(Item.id, Item.sku).where(Item.tenant_id == tenant_id).order_by(Item.id)):
+        if item_id != but and other.casefold() == sku.casefold():
+            raise Conflict("an item with this SKU exists")
+
+
+def _made_in_batches(s: Session, tenant_id: str, item_id: int) -> bool:
+    """Read with the item's row locked: a batch recipe is saved under the same lock."""
+    return bool(s.scalar(select(func.count()).select_from(Recipe).where(
+        Recipe.tenant_id == tenant_id, Recipe.output_item_id == item_id)))
+
+
+def update_item(s: Session, tenant_id: str, item_id: int, *, was: dict, now: dict) -> tuple[Item, dict]:
+    """Correct the name, the number, the kind or the group of goods. The unit stays: stock and recipes are
+    counted in it. ``was`` is what the person saw: if somebody changed it since, nothing is written.
+    Nothing booked changes, documents point at the goods and not at the name. Does not commit; returns
+    the item and {field: [before, after]}."""
+    from . import catalog
+    from .item_groups import active_group_for_items
+
+    new = {**now, "sku": now["sku"].strip(), "name": now["name"].strip()}
+    if not new["name"]:
+        raise InvalidInventory("the item needs a name")
+    if not new["sku"]:
+        raise InvalidInventory("the item needs a number")
+    catalog._turn(s, tenant_id, "sku")                     # the same order as in create_item: number, tree, row
+    if new["group_id"] is not None and new["group_id"] != was["group_id"]:
+        active_group_for_items(s, tenant_id, new["group_id"])
+    it = _item(s, tenant_id, item_id, lock=True)
+    if all(getattr(it, f) == v for f, v in new.items()):       # nothing to do, or the same save sent twice
+        return it, {}
+    if any(getattr(it, f) != was[f] for f in new):
+        raise Conflict("somebody changed this meanwhile")
+    changed = {f: [was[f], v] for f, v in new.items() if v != was[f]}
+    if "sku" in changed:
+        _number_is_free(s, tenant_id, item_id, new["sku"])
+    if "name" in changed:
+        for x in s.execute(select(Item.sku, Item.name).where(Item.tenant_id == tenant_id, Item.id != item_id,
+                                                             Item.active.is_(True)).order_by(Item.id)):
+            if _low(x.name) == _low(new["name"]) != _low(was["name"]):
+                raise Conflict(f"goods with this name exist already: {x.sku}")
+    if "kind" in changed:
+        seller = s.scalar(select(Product.name).where(Product.tenant_id == tenant_id, Product.stock_mode == "item",
+                                                     Product.stock_item_id == item_id).order_by(Product.id).limit(1))
+        if seller is not None and new["kind"] not in ("finished", "resale"):
+            raise InvalidInventory(f"these goods are sold directly: {seller}")
+        if new["kind"] == "resale" and _made_in_batches(s, tenant_id, item_id):
+            raise InvalidInventory("these goods are made by a batch recipe")
+    for f, (_before, after) in changed.items():
+        setattr(it, f, after)
+    s.flush()
+    return it, changed
+
+
+def update_supplier(s: Session, tenant_id: str, supplier_id: int, *, was: dict, now: dict) -> tuple[Supplier, dict]:
+    """Correct a supplier's name or code; the same rules as ``update_item``."""
+    from . import catalog
+
+    new = {f: now[f].strip() for f in ("code", "name")}
+    if not all(new.values()):
+        raise InvalidInventory("a supplier needs a name and a code")
+    catalog._turn(s, tenant_id, "supplier")
+    sp = s.scalar(select(Supplier).where(Supplier.id == supplier_id, Supplier.tenant_id == tenant_id)
+                  .with_for_update().execution_options(populate_existing=True))
+    if sp is None:
+        raise NotFound("supplier not found")
+    if all(getattr(sp, f) == v for f, v in new.items()):       # nothing to do, or the same save sent twice
+        return sp, {}
+    if any(getattr(sp, f) != was[f] for f in new):
+        raise Conflict("somebody changed this meanwhile")
+    changed = {f: [was[f], v] for f, v in new.items() if v != was[f]}
+    _supplier_is_free(s, tenant_id, sp.id, code=new["code"] if "code" in changed else None,
+                      name=new["name"] if "name" in changed and _low(new["name"]) != _low(was["name"]) else None)
+    for f, (_before, after) in changed.items():
+        setattr(sp, f, after)
+    s.flush()
+    return sp, changed
+
+
+def _supplier_is_free(s: Session, tenant_id: str, but: int | None, *, code: str | None, name: str | None) -> None:
+    for x in s.execute(select(Supplier.id, Supplier.code, Supplier.name).where(Supplier.tenant_id == tenant_id)
+                       .order_by(Supplier.id)):
+        if x.id != but and code is not None and x.code.casefold() == code.casefold():
+            raise Conflict("a supplier with this code exists")
+        if x.id != but and name is not None and _low(x.name) == _low(name):
+            raise Conflict("a supplier with this name exists")
+
+
 def create_supplier(s: Session, tenant_id: str, *, code: str, name: str) -> Supplier:
+    from . import catalog
+
+    catalog._turn(s, tenant_id, "supplier")
+    _supplier_is_free(s, tenant_id, None, code=code, name=name)
     sp = Supplier(tenant_id=tenant_id, code=code, name=name)
     s.add(sp)
     try:
@@ -158,8 +284,88 @@ def create_supplier(s: Session, tenant_id: str, *, code: str, name: str) -> Supp
     return sp
 
 
-def _item(s: Session, tenant_id: str, item_id: int) -> Item:
-    it = s.scalar(select(Item).where(Item.id == item_id, Item.tenant_id == tenant_id))
+def set_item_use(s: Session, tenant_id: str, item_id: int, *, active: bool, today: date) -> tuple[Item, dict]:
+    """Take goods out of use, or back. They leave the lists people choose from; everything booked stays, and a
+    late sale or a refund still moves them. Refused while there is stock, or something that would use them.
+    The other side is ``_usable``: nothing new is tied to goods out of use, whichever comes first.
+    Does not commit; returns the item and {field: [before, after]}."""
+    from . import catalog
+
+    catalog._turn(s, tenant_id, "sku")                     # as update_item: number, tree, row
+    it = _item(s, tenant_id, item_id, lock=True)
+    if it.active == active:
+        return it, {}
+    changed = {"active": [it.active, active]}
+    if active:
+        for x in s.execute(select(Item.sku, Item.name).where(Item.tenant_id == tenant_id, Item.id != item_id,
+                                                             Item.active.is_(True)).order_by(Item.id)):
+            if _low(x.name) == _low(it.name):
+                raise Conflict(f"goods with this name exist already: {x.sku}")
+        for r in _recipes_ahead(s, tenant_id, today, output_item_id=item_id):
+            _usable(s, tenant_id, [ln.item_id for ln in r.lines])
+        group = s.get(ItemGroup, it.group_id) if it.group_id is not None else None
+        if group is not None and not group.active:         # archived meanwhile: an archived group holds nothing in use
+            changed["group_id"] = [it.group_id, None]
+            it.group_id = None
+    else:
+        left = s.scalar(select(Warehouse.name).join(StockBalance, StockBalance.warehouse_id == Warehouse.id).where(
+            StockBalance.tenant_id == tenant_id, StockBalance.item_id == item_id,
+            or_(StockBalance.qty_micro != 0, StockBalance.value_cents != 0)).order_by(Warehouse.id).limit(1))
+        if left is not None:
+            raise Conflict(f"there is still stock of these goods: {left}")
+        seller = s.scalar(select(Product.name).where(Product.tenant_id == tenant_id, Product.stock_mode == "item",
+                                                     Product.stock_item_id == item_id).order_by(Product.id).limit(1))
+        if seller is not None:
+            raise Conflict(f"an offer still sells these goods: {seller}")
+        for r in _recipes_ahead(s, tenant_id, today):
+            if all(ln.item_id != item_id for ln in r.lines):
+                continue
+            user = s.get(Product, r.product_id) if r.product_id is not None else s.get(Item, r.output_item_id)
+            if (user.stock_mode == "recipe") if r.product_id is not None else user.active:
+                raise Conflict(f"a recipe still uses these goods: {user.name}")
+        draft = s.scalar(select(SupplierDocument.doc_no).join(
+            SupplierDocumentLine, SupplierDocumentLine.document_id == SupplierDocument.id).where(
+            SupplierDocument.tenant_id == tenant_id, SupplierDocument.status == "draft",
+            SupplierDocumentLine.item_id == item_id).order_by(SupplierDocument.created_at, SupplierDocument.id).limit(1))
+        if draft is not None:
+            raise Conflict(f"these goods are on a draft document: {draft}")
+    it.active = active
+    s.flush()
+    return it, changed
+
+
+def _recipes_ahead(s: Session, tenant_id: str, today: date, **owner) -> list[Recipe]:
+    """The recipes that are, or will be, the valid one some day from ``today`` on: of one product, one made item, or all."""
+    q = select(Recipe).where(Recipe.tenant_id == tenant_id).order_by(Recipe.valid_from, Recipe.version, Recipe.id)
+    valid: dict[tuple, dict[date, Recipe]] = {}
+    for r in s.scalars(q.filter_by(**owner)):
+        days = valid.setdefault((r.product_id, r.output_item_id), {})
+        if r.valid_from <= today:                          # each later one takes over from those before it
+            days.clear()
+        days[r.valid_from] = r
+    return [r for days in valid.values() for r in days.values()]
+
+
+def _usable(s: Session, tenant_id: str, item_ids, *, besides=()) -> None:
+    """These goods are ours and in use, and stay so until we commit (set_item_use waits for this lock)."""
+    for item_id in sorted(set(item_ids)):
+        it = s.scalar(select(Item).where(Item.id == item_id, Item.tenant_id == tenant_id)
+                      .with_for_update(read=True).execution_options(populate_existing=True))
+        if it is None:
+            raise NotFound(f"item {item_id} not found")
+        if not it.active and item_id not in besides:
+            raise Conflict(f"these goods are out of use: {it.name}")
+
+
+def recipe_usable(s: Session, tenant_id: str, product_id: int, today: date) -> None:
+    """Before sales start to follow the recipe of an offer again."""
+    for r in _recipes_ahead(s, tenant_id, today, product_id=product_id):
+        _usable(s, tenant_id, [ln.item_id for ln in r.lines])
+
+
+def _item(s: Session, tenant_id: str, item_id: int, *, lock: bool = False) -> Item:
+    q = select(Item).where(Item.id == item_id, Item.tenant_id == tenant_id)
+    it = s.scalar(q.with_for_update(key_share=True).execution_options(populate_existing=True) if lock else q)
     if it is None:
         raise NotFound(f"item {item_id} not found")
     return it
@@ -323,6 +529,61 @@ def list_packs(s: Session, tenant_id: str, item_id: int, *, include_inactive: bo
     return [_pack_out(p) for p in s.scalars(q.order_by(ItemPack.id))]
 
 
+def _as_received(tenant_id: str):
+    """(join, quantity, net) of a document line as it is booked (``received_lines``) for a query over
+    SupplierDocumentLine and SupplierDocument: a document checked line by line counts what its last check says
+    arrived, not what the paper says. F108."""
+    last = (select(func.max(ReceivingCheck.id)).where(
+        ReceivingCheck.tenant_id == tenant_id, ReceivingCheck.document_id == SupplierDocumentLine.document_id,
+        ReceivingCheck.line_no == SupplierDocumentLine.line_no)
+        .correlate(SupplierDocumentLine).scalar_subquery())
+    checked = SupplierDocument.review.is_(True)
+    return ((ReceivingCheck, ReceivingCheck.id == last),
+            case((checked, ReceivingCheck.received_qty_micro), else_=SupplierDocumentLine.qty_micro),
+            case((checked, ReceivingCheck.received_net_cents), else_=SupplierDocumentLine.net_cents))
+
+
+def _bought_for(tenant_id: str, warehouse_ids: set[int] | None) -> list:
+    """Conditions: the purchase was for one of these warehouses (None = any). An invoice of a delivery note is a
+    price for the goods of that note, so the note must be in scope as well (F111)."""
+    if warehouse_ids is None:
+        return []
+    notes = select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
+                                              SupplierDocument.warehouse_id.in_(warehouse_ids))
+    return [SupplierDocument.warehouse_id.in_(warehouse_ids),
+            or_(SupplierDocument.matches_document_id.is_(None), SupplierDocument.matches_document_id.in_(notes))]
+
+
+def last_prices(s: Session, tenant_id: str, item_id: int, *, warehouse_ids: set[int] | None = None) -> list[dict]:
+    """What these goods last cost on a posted document, before VAT and without the freight: one row per supplier,
+    the newest first. What did not arrive was not bought (F108), and goods that came for nothing (a note without
+    prices, a gift) say nothing about the price."""
+    _item(s, tenant_id, item_id)
+    return [{k: v for k, v in x.items() if k != "item_id"}
+            for x in last_prices_of(s, tenant_id, [item_id], warehouse_ids=warehouse_ids)]
+
+
+def last_prices_of(s: Session, tenant_id: str, item_ids: list[int], *,
+                   warehouse_ids: set[int] | None = None) -> list[dict]:
+    """``last_prices`` of several goods at once (the order list shows the same price as the purchase form)."""
+    newest = (SupplierDocument.doc_date.desc(), SupplierDocument.posted_at.desc(), SupplierDocument.id.desc(),
+              SupplierDocumentLine.line_no.desc())
+    check, qty, net = _as_received(tenant_id)
+    rows = (select(SupplierDocumentLine.item_id, SupplierDocument.supplier_id, SupplierDocument.doc_no, SupplierDocument.doc_date,
+                   net.label("net_cents"), qty.label("qty_micro"),
+                   func.row_number().over(partition_by=(SupplierDocumentLine.item_id, SupplierDocument.supplier_id),
+                                              order_by=newest).label("nth"),
+                   func.row_number().over(order_by=newest).label("place"))
+            .join(SupplierDocumentLine, SupplierDocumentLine.document_id == SupplierDocument.id)
+            .outerjoin(*check)
+            .where(SupplierDocument.tenant_id == tenant_id, SupplierDocumentLine.tenant_id == tenant_id,
+                   SupplierDocument.status == "posted", SupplierDocumentLine.item_id.in_(item_ids),
+                   net > 0, qty > 0, *_bought_for(tenant_id, warehouse_ids)).subquery())
+    return [{"item_id": r.item_id, "supplier_id": r.supplier_id, "doc_no": r.doc_no, "doc_date": r.doc_date.isoformat(),
+             "unit_cost_micro": _unit_cost_micro(r.net_cents, r.qty_micro)}
+            for r in s.execute(select(rows).where(rows.c.nth == 1).order_by(rows.c.place))]
+
+
 def update_pack(s: Session, tenant_id: str, pack_id: int, *, name: str | None = None,
                 active: bool | None = None) -> ItemPack:
     """Only the label and the active flag change; size, codes and item are history."""
@@ -353,6 +614,9 @@ def find_pack(s: Session, tenant_id: str, *, barcode: str | None = None, supplie
     p = s.scalar(q)
     if p is None:
         raise NotFound("no active pack with this code")
+    it = _item(s, tenant_id, p.item_id)
+    if not it.active:
+        raise Conflict(f"these goods are out of use: {it.name}")
     return _pack_out(p)
 
 
@@ -380,12 +644,54 @@ def _resolve_line_qty(s: Session, tenant_id: str, supplier_id: int, ln: DocLine)
     return qty
 
 
+# A cancelled draft's live number; nobody may type it on a real document.
+CANCELLED_KEY = "tühistatud:"
+
+
+def cancel_draft(s: Session, tenant_id: str, document_id: str) -> dict:
+    """draft -> cancelled exactly once (compare-and-swap, so it can never race a posting). The caller
+    commits, together with its audit row.
+
+    Nothing is deleted: the document and its lines stay as history (lines are INSERT-only for the app).
+    Its number, link and replacement are kept whole in their own columns; the live number becomes a
+    reserved key, which frees the number and a claimed delivery note for the correct document.
+    A note that has an invoice is not cancelled: the invoice could then never be posted. The update
+    below holds the note's row, and linking an invoice locks the same row, so the two cannot cross.
+    Returns what it was, for the audit row."""
+    doc = s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id,
+                                                  SupplierDocument.tenant_id == tenant_id))
+    if doc is None:
+        raise NotFound("document not found")
+    was = {"document": doc.id, "doc_no": doc.doc_no, "doc_type": doc.doc_type}
+    res = s.execute(update(SupplierDocument).where(SupplierDocument.id == document_id,
+                    SupplierDocument.tenant_id == tenant_id, SupplierDocument.status == "draft")
+                    .values(status="cancelled", doc_no=CANCELLED_KEY + doc.id, matches_document_id=None,
+                            cancelled_doc_no=SupplierDocument.doc_no,
+                            cancelled_matches_id=SupplierDocument.matches_document_id)
+                    .execution_options(synchronize_session=False))
+    if res.rowcount != 1:
+        s.rollback()
+        raise NotADraft("this document is no longer a draft")
+    if doc.doc_type == "delivery_note" and s.scalar(select(SupplierDocument.id).where(
+            SupplierDocument.tenant_id == tenant_id, SupplierDocument.matches_document_id == document_id).limit(1)):
+        s.rollback()
+        raise NoteHasInvoice("this delivery note has an invoice: remove the invoice draft first")
+    s.expire(doc)
+    return was
+
+
 def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: str, doc_no: str, doc_date: date,
                     warehouse_id: int, lines: list[DocLine], freight_cents: int, actor: str, now: datetime,
                     matches_document_id: str | None = None,
-                    on_learned: Callable[[dict], None] | None = None, review: bool = False) -> SupplierDocument:
+                    on_learned: Callable[[dict], None] | None = None, review: bool = False,
+                    replaces_document_id: str | None = None,
+                    on_replaced: Callable[[dict, str], None] | None = None,
+                    paper_net_cents: int | None = None, order_id: str | None = None) -> SupplierDocument:
     """``on_learned`` is called for every supplier name a person confirmed on this document (new or
-    re-pointed), BEFORE the single commit, so the caller's audit row joins the same transaction."""
+    re-pointed), BEFORE the single commit, so the caller's audit row joins the same transaction.
+    ``replaces_document_id``: this is the corrected version of that draft. The old one is cancelled in
+    the same transaction, or - if this one is refused - stays exactly as it was.
+    ``paper_net_cents``: the total before VAT the person read from the paper; the lines must add up to it."""
     from . import receiving
     if doc_type not in ("delivery_note", "invoice"):
         raise InvalidInventory("doc_type must be delivery_note or invoice")
@@ -394,9 +700,14 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     _warehouse(s, tenant_id, warehouse_id)
     if not lines or freight_cents < 0:
         raise InvalidInventory("a document needs lines; freight cannot be negative")
+    if doc_no.strip().startswith(CANCELLED_KEY):
+        raise InvalidInventory("this document number is reserved")
+    # the invoice of goods already received only adjusts their cost: it comes also after they went out of use
+    _usable(s, tenant_id, [ln.item_id for ln in lines], besides=() if matches_document_id is None else set(s.scalars(
+        select(SupplierDocumentLine.item_id).where(SupplierDocumentLine.tenant_id == tenant_id,
+                                                   SupplierDocumentLine.document_id == matches_document_id))))
     qtys = []
     for ln in lines:
-        _item(s, tenant_id, ln.item_id)
         qty = _resolve_line_qty(s, tenant_id, supplier_id, ln)
         if qty <= 0 or ln.net_cents < 0 or not 0 <= ln.vat_rate_bp <= 10000:
             raise InvalidInventory("invalid line quantity, amount or VAT rate")
@@ -407,6 +718,23 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         if ln.remember_name and not receiving.name_key(ln.supplier_name):
             raise InvalidInventory("to remember a supplier name, the line needs that name")
         qtys.append(qty)
+    if order_id is not None:                        # also a closed one: goods that did come are never refused
+        o = s.scalar(select(PurchaseOrder).where(PurchaseOrder.id == order_id, PurchaseOrder.tenant_id == tenant_id))
+        if o is None:
+            raise NotFound("order not found")
+        if matches_document_id is not None or (o.supplier_id, o.warehouse_id) != (supplier_id, warehouse_id):
+            raise InvalidInventory("this order was for another supplier or warehouse, or its goods came with the note")
+    elif replaces_document_id is not None and matches_document_id is None:      # a corrected paper stays with its order
+        order_id = s.scalar(select(SupplierDocument.order_id)
+                            .join(PurchaseOrder, PurchaseOrder.id == SupplierDocument.order_id)
+                            .where(SupplierDocument.id == replaces_document_id, SupplierDocument.tenant_id == tenant_id,
+                                   PurchaseOrder.supplier_id == supplier_id, PurchaseOrder.warehouse_id == warehouse_id))
+    if paper_net_cents is not None and paper_net_cents != sum(ln.net_cents for ln in lines) + freight_cents:
+        raise InvalidInventory("the lines and the freight do not add up to the paper")
+    replaced = cancel_draft(s, tenant_id, replaces_document_id) if replaces_document_id is not None else None
+    if replaced is not None and replaced["doc_type"] != doc_type:
+        s.rollback()
+        raise InvalidInventory("a corrected document stays of the same type")
     if review and matches_document_id is not None:
         raise InvalidInventory("an invoice for a received delivery note only adjusts prices; check the delivery note")
     if matches_document_id is not None:
@@ -416,16 +744,20 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         # duplicate-number constraint cannot protect this link. SQLite starts with
         # BEGIN IMMEDIATE; PostgreSQL holds the note row until the insert commits.
         base = s.scalar(select(SupplierDocument).where(SupplierDocument.id == matches_document_id,
-                                                       SupplierDocument.tenant_id == tenant_id).with_for_update())
+                                                       SupplierDocument.tenant_id == tenant_id).with_for_update()
+                        .execution_options(populate_existing=True))
         if base is None or base.doc_type != "delivery_note" or base.supplier_id != supplier_id:
             raise InvalidInventory("an invoice can only match a delivery note of the same supplier")
+        if base.status == "cancelled":
+            s.rollback()
+            raise NotADraft("this delivery note was cancelled")
         if s.scalar(select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
                                                       SupplierDocument.matches_document_id == matches_document_id)):
             raise DuplicateDocument("this delivery note already has an invoice")
     doc = SupplierDocument(id=str(uuid.uuid4()), tenant_id=tenant_id, supplier_id=supplier_id, doc_type=doc_type,
                            doc_no=doc_no.strip(), doc_date=doc_date, warehouse_id=warehouse_id, status="draft",
                            freight_cents=freight_cents, created_by=actor, created_at=now,
-                           matches_document_id=matches_document_id, review=review)
+                           matches_document_id=matches_document_id, order_id=order_id, review=review)
     doc.lines = [SupplierDocumentLine(tenant_id=tenant_id, line_no=i, item_id=ln.item_id, qty_micro=qty,
                                       net_cents=ln.net_cents, vat_rate_bp=ln.vat_rate_bp,
                                       vat_recoverable=ln.vat_recoverable, pack_id=ln.pack_id,
@@ -460,6 +792,12 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
                                              item_id=ln.item_id, pack_id=ln.pack_id, actor=actor, now=now)
             if change is not None and on_learned is not None:
                 on_learned(change)
+    if replaced is not None:
+        s.execute(update(SupplierDocument).where(SupplierDocument.id == replaces_document_id,
+                                                 SupplierDocument.tenant_id == tenant_id)
+                  .values(replaced_by_id=doc.id).execution_options(synchronize_session=False))
+        if on_replaced is not None:
+            on_replaced(replaced, doc.id)
     s.commit()
     return doc
 
@@ -515,13 +853,19 @@ def check_line(s: Session, tenant_id: str, document_id: str, line_no: int, *, st
     - extra: more than the paper.
     Without an explicit value the received value is the paper value at the paper unit price,
     ``half_up(net x received / paper qty)`` - one deterministic rule, shown back to the person.
-    Returns (new check, previous check or None)."""
+    Returns (new check, previous check or None).
+
+    The document row is held until the caller commits: posting and cancelling change the same row, so a
+    check is either seen by the posting or refused after it, never written beside what was booked."""
     doc = s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id,
-                                                  SupplierDocument.tenant_id == tenant_id))
+                                                  SupplierDocument.tenant_id == tenant_id).with_for_update()
+                   .execution_options(populate_existing=True))
     if doc is None:
         raise NotFound("document not found")
     if not doc.review:
         raise InvalidInventory("this document is not received line by line")
+    if doc.status == "cancelled":
+        raise NotADraft("this document is no longer a draft")
     if doc.status != "draft":
         raise InvalidInventory("a posted document cannot be checked again")
     ln = next((x for x in doc.lines if x.line_no == line_no), None)
@@ -605,6 +949,10 @@ def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, n
                     .execution_options(synchronize_session=False))
     if res.rowcount != 1:
         s.rollback()
+        now_is = s.scalar(select(SupplierDocument.status).where(SupplierDocument.id == document_id,
+                                                                SupplierDocument.tenant_id == tenant_id))
+        if now_is == "cancelled":
+            raise NotADraft("this document is no longer a draft")
         raise AlreadyPosted("this document is already posted")
     bdate = doc.doc_date
     lines = received_lines(s, doc)
@@ -929,11 +1277,16 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
             out.append(("variance", origin, item_id, wh_id, cents, key[1][:32]))
 
 
-def price_variances(s: Session, tenant_id: str) -> list[dict]:
-    """Open late-invoice differences that need a finance decision (never COGS by default)."""
+def price_variances(s: Session, tenant_id: str, warehouse_ids: set[int] | None = None) -> list[dict]:
+    """Open late-invoice differences that need a finance decision (never COGS by default).
+    With ``warehouse_ids``: only when both the invoice and its delivery note are papers of these warehouses (F115)."""
+    note = aliased(SupplierDocument)
+    scope = [] if warehouse_ids is None else [
+        SupplierDocument.warehouse_id.in_(warehouse_ids), or_(note.id.is_(None), note.warehouse_id.in_(warehouse_ids))]
     rows = s.execute(select(PriceVariance, SupplierDocument.doc_no)
                      .join(SupplierDocument, SupplierDocument.id == PriceVariance.document_id)
-                     .where(PriceVariance.tenant_id == tenant_id, SupplierDocument.tenant_id == tenant_id)
+                     .outerjoin(note, (note.id == SupplierDocument.matches_document_id) & (note.tenant_id == tenant_id))
+                     .where(PriceVariance.tenant_id == tenant_id, SupplierDocument.tenant_id == tenant_id, *scope)
                      .order_by(PriceVariance.id))
     return [{"id": v.id, "document_id": v.document_id, "doc_no": doc_no, "seq": v.seq, "item_id": v.item_id,
              "at_item_id": v.at_item_id, "warehouse_id": v.warehouse_id, "amount_cents": v.amount_cents,
@@ -997,10 +1350,13 @@ def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id:
     return r, True
 
 
-def supplier_returns(s: Session, tenant_id: str) -> dict[str, list[dict]]:
-    """Every return to a supplier, by receipt document, oldest first."""
-    rows = s.execute(select(SupplierReturn, Item).join(Item, Item.id == SupplierReturn.item_id).where(
-        SupplierReturn.tenant_id == tenant_id).order_by(SupplierReturn.id)).all()
+def supplier_returns(s: Session, tenant_id: str, document_ids: set[str] | None = None) -> dict[str, list[dict]]:
+    """Returns for the selected receipt documents, oldest first."""
+    q = select(SupplierReturn, Item).join(Item, Item.id == SupplierReturn.item_id).where(
+        SupplierReturn.tenant_id == tenant_id, Item.tenant_id == tenant_id)
+    if document_ids is not None:
+        q = q.where(SupplierReturn.document_id.in_(document_ids))
+    rows = s.execute(q.order_by(SupplierReturn.id)).all()
     out: dict[str, list[dict]] = {}
     for r, it in rows:
         out.setdefault(r.document_id, []).append(
@@ -1408,6 +1764,11 @@ def count_out(s: Session, c: StockCount, *, blind: bool = False) -> dict:
     ids = sorted(set(stored) | set(bals))
     items = {it.id: it for it in s.scalars(select(Item).where(Item.tenant_id == c.tenant_id, Item.id.in_(ids)))} \
         if ids else {}
+    # Read before the book: a sale booked in between then shows as still pending, never as final.
+    pending = 0
+    if c.status == "draft":
+        wh = s.scalar(select(Warehouse).where(Warehouse.id == c.warehouse_id, Warehouse.tenant_id == c.tenant_id))
+        pending = _pending_stock_events(s, c.tenant_id, wh, c.as_of)
     book = _book_at(s, c.tenant_id, c.warehouse_id, c.as_of) if c.status == "draft" else {}
     out_lines, gain, loss, counted = [], 0, 0, 0
     for i in sorted(ids, key=lambda i: (items[i].name.lower(), i)):
@@ -1444,7 +1805,7 @@ def count_out(s: Session, c: StockCount, *, blind: bool = False) -> dict:
     return {"id": c.id, "warehouse_id": c.warehouse_id, "status": c.status, "as_of": c.as_of.isoformat(),
             "note": c.note, "created_by": c.created_by, "created_at": c.created_at.isoformat(),
             "posted_by": c.posted_by, "posted_at": c.posted_at.isoformat() if c.posted_at else None,
-            "blind": blind, "summary": summary, "lines": out_lines}
+            "blind": blind, "pending_stock_events": pending, "summary": summary, "lines": out_lines}
 
 
 def list_counts(s: Session, tenant_id: str, location_ids: set[int] | None = None, limit: int = 50) -> list[dict]:
@@ -1461,28 +1822,37 @@ def list_counts(s: Session, tenant_id: str, location_ids: set[int] | None = None
 
 
 def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_item_id: int | None,
-               lines: list[tuple[int, int]], yield_micro: int, valid_from: date, now: datetime) -> Recipe:
-    """New version of a menu-offer recipe (per portion) or a batch recipe."""
+               lines: list[tuple[int, int]], yield_micro: int, valid_from: date, now: datetime, today: date) -> Recipe:
+    """New version of a menu-offer recipe (per portion) or a batch recipe. ``today`` = the running business day."""
     if (product_id is None) == (output_item_id is None):
         raise InvalidInventory("a recipe is either for a menu offer or produces an item")
     if not lines or yield_micro <= 0 or any(q <= 0 for _, q in lines):
         raise InvalidInventory("recipe lines and yield must be positive")
-    for item_id, _ in lines:
-        _item(s, tenant_id, item_id)
-        if output_item_id is not None and item_id == output_item_id:
-            raise InvalidInventory("a recipe cannot consume its own output")
+    if output_item_id is not None and any(i == output_item_id for i, _ in lines):
+        raise InvalidInventory("a recipe cannot consume its own output")
     if product_id is not None:
-        p = s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id))
+        p = s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id)
+                     .with_for_update(key_share=True).execution_options(populate_existing=True))      # F105: one after another
         if p is None:
             raise NotFound("product not found")
         if p.stock_mode == "item":
             raise InvalidInventory("this offer sells a stocked item; it cannot also consume a recipe")
+        if valid_from > today and recipe_for(s, tenant_id, product_id=product_id, on=today) is None:
+            # F70: until then its sales would have nothing to take, and the stock queue would stop at the first one.
+            raise InvalidInventory("esimene retsept peab kehtima juba täna; hilisema algusega saab lisada järgmise")
         if p.stock_mode != "recipe":
             set_stock_mode(s, tenant_id, p, "recipe", None, now)
         key = Recipe.product_id == product_id
     else:
-        _item(s, tenant_id, output_item_id)
+        # one order for everybody (by id), or two recipes made of each other's goods wait for each other forever
+        _usable(s, tenant_id, [i for i, _ in lines if i < output_item_id])
+        out = _item(s, tenant_id, output_item_id, lock=True)
+        if out.kind == "resale":                           # the other side: update_item
+            raise InvalidInventory("these goods are bought and sold as they are")
+        if not out.active:
+            raise Conflict(f"these goods are out of use: {out.name}")
         key = Recipe.output_item_id == output_item_id
+    _usable(s, tenant_id, [i for i, _ in lines])           # after the product, as sell_item
     version = (s.scalar(select(func.coalesce(func.max(Recipe.version), 0)).where(
         Recipe.tenant_id == tenant_id, key)) or 0) + 1
     r = Recipe(tenant_id=tenant_id, product_id=product_id, output_item_id=output_item_id, version=version,
@@ -1491,6 +1861,20 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
     s.add(r)
     s.flush()              # the caller commits, together with its audit row
     return r
+
+
+def new_sold_item(s: Session, tenant_id: str, *, product_id: int, name: str, group_id: int | None) -> Item:
+    """The stock item of an offer sold as it is bought (a bottle): counted in pieces, under the offer's own
+    number. So the same request sent twice, or two people at once, make one item: the second gets a 409."""
+    from . import catalog
+
+    catalog._turn(s, tenant_id, "sku")                     # before the product's row, as a file with products does
+    sku = s.scalar(select(Product.sku).where(Product.id == product_id, Product.tenant_id == tenant_id).with_for_update())
+    if sku is None:
+        raise NotFound("product not found")
+    if not name.strip():
+        raise InvalidInventory("the item needs a name")
+    return create_item(s, tenant_id, sku=sku, name=name.strip(), kind="resale", uom="pcs", group_id=group_id)
 
 
 def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | None, now: datetime,
@@ -1512,15 +1896,19 @@ def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | Non
             return p, None
         has_recipe = s.scalar(select(Recipe.id).where(Recipe.tenant_id == tenant_id,
                                                       Recipe.product_id == product_id).limit(1)) is not None
+        if has_recipe:
+            recipe_usable(s, tenant_id, product_id, now.date())
         set_stock_mode(s, tenant_id, p, "recipe" if has_recipe else "none", None, now)
     else:
-        it = _item(s, tenant_id, item_id)
+        it = _item(s, tenant_id, item_id, lock=True)       # its kind does not change under this link
+        if not it.active:
+            raise Conflict(f"these goods are out of use: {it.name}")
         if it.uom != "pcs":
             raise InvalidInventory("only items counted in pieces can be sold one to one; use a recipe instead")
         if it.kind not in ("finished", "resale"):
             if not (as_resale and it.kind == "ingredient"):
                 raise InvalidInventory("only finished or resale items can be sold directly")
-            it.kind = "resale"
+            it.kind = "finished" if _made_in_batches(s, tenant_id, item_id) else "resale"
         if before == {"mode": "item", "item": item_id}:
             return p, None
         set_stock_mode(s, tenant_id, p, "item", item_id, now)
@@ -1562,7 +1950,7 @@ def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: in
     if batches <= 0:
         raise InvalidInventory("batches must be positive")
     _warehouse(s, tenant_id, warehouse_id)
-    _item(s, tenant_id, output_item_id)
+    _usable(s, tenant_id, [output_item_id])
     recipe = recipe_for(s, tenant_id, output_item_id=output_item_id, on=bdate)
     if recipe is None:
         raise InvalidInventory("no batch recipe for this item")
@@ -1652,6 +2040,8 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
         wh = s.scalar(select(Warehouse).where(Warehouse.tenant_id == tenant_id,
                                               Warehouse.location_id == reg.location_id,
                                               Warehouse.is_default.is_(True))) if reg else None
+        if wh is None and sale is not None and stock_kept_by_centre(s, sale):
+            return 0
     if sale is not None and sale.consumption_planned:
         # #69 part 2 (V03): the sale fixed item, quantity, recipe version and warehouse in its own
         # transaction. Apply exactly that; a later recipe, stock-mode or variant change does not count.
@@ -1674,7 +2064,8 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
         plan = [(r.ref_line, r.item_id, r.qty_micro) for r in rows]
     else:
         plan = [(ref, item, q) for ref, item, q, _r in _resolve_consumption(
-            s, tenant_id, lines=lines, business_date=business_date, wh=wh, register_id=register_id)]
+            s, tenant_id, lines=lines, business_date=business_date, wh=wh, register_id=register_id,
+            sold_at=sale.created_at if sale is not None else now)]
     if not plan:
         return 0
     bals = _lock_balances(s, tenant_id, [(item_id, wh.id) for _, item_id, _ in plan])
@@ -1687,7 +2078,7 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
 
 
 def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, int]], business_date: date,
-                         wh, register_id: int) -> list[tuple[int, int, int, "Recipe | None"]]:
+                         wh, register_id: int, sold_at: datetime) -> list[tuple[int, int, int, "Recipe | None"]]:
     """What the sale lines take from stock: [(ref_line, item_id, qty_micro, recipe or None)].
     Component references are encoded canonically; direct and 1..99 stay compact.
     Raises InvalidInventory when stock source cannot be decided."""
@@ -1704,6 +2095,8 @@ def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, i
             plan.append((component_ref(line_no), p.stock_item_id, qty * QTY_SCALE, None))
         else:
             r = recipe_for(s, tenant_id, product_id=p.id, on=business_date)
+            if r is None and p.stock_since is not None and sold_at < p.stock_since:
+                continue       # F70: sold before its stock was kept at all (a till that was offline)
             if r is None:
                 raise InvalidInventory(f"no recipe valid on {business_date} for {sku}")
             for j, rl in enumerate(r.lines, start=1):
@@ -1712,7 +2105,7 @@ def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, i
 
 
 def resolve_consumption_plan(s: Session, tenant_id: str, *, warehouse_id: int | None, business_date: date,
-                             register_id: int, lines: list[tuple[str, int]]) -> list[tuple] | None:
+                             register_id: int, lines: list[tuple[str, int]], sold_at: datetime) -> list[tuple] | None:
     """#69 part 2 (V03), step 1 - READS ONLY, called by the sale BEFORE it takes the drawer and
     receipt-counter locks (#60 11.12: nothing is read inside that window).
 
@@ -1722,7 +2115,7 @@ def resolve_consumption_plan(s: Session, tenant_id: str, *, warehouse_id: int | 
     the sale is NOT blocked, it stays unplanned and the consumer resolves as before."""
     try:
         plan = _resolve_consumption(s, tenant_id, lines=lines, business_date=business_date,
-                                    wh=warehouse_id, register_id=register_id)
+                                    wh=warehouse_id, register_id=register_id, sold_at=sold_at)
     except InvalidInventory:
         return None
     return [(ref, item, q, r.id if r else None, r.version if r else None) for ref, item, q, r in plan]
@@ -1766,6 +2159,8 @@ def restock_for_refund(s: Session, tenant_id: str, *, refund_id: str, now: datet
     sale = s.scalar(select(Sale).where(Sale.tenant_id == tenant_id, Sale.id == refund.original_sale_id))
     if sale is None:
         raise InvalidInventory("restock: original sale missing")
+    if stock_kept_by_centre(s, sale):
+        return 0
     modes = refund_stock_modes(s, tenant_id, sale)
     refs = {component_ref(sl.line_no) for _, sl in rows}
     plans = {p.ref_line: p for p in s.scalars(select(SaleConsumptionPlan).where(
@@ -1969,11 +2364,51 @@ def document_total(doc: SupplierDocument) -> dict:
     return {"net_cents": net, "vat_cents": vat, "gross_cents": net + vat, "freight_cents": doc.freight_cents}
 
 
-def list_documents(s: Session, tenant_id: str, status: str | None = None) -> list[SupplierDocument]:
-    q = select(SupplierDocument).where(SupplierDocument.tenant_id == tenant_id)
-    if status:
-        q = q.where(SupplierDocument.status == status)
-    return list(s.scalars(q.order_by(SupplierDocument.status, SupplierDocument.created_at.desc()).limit(200)))
+LISTED = 200                 # documents in one answer; older ones are found by searching
+
+
+def list_documents(s: Session, tenant_id: str, status: str | None = None, *, q: str | None = None,
+                   date_from: date | None = None, date_to: date | None = None,
+                   warehouse_ids: set[int] | None = None) -> list[SupplierDocument]:
+    """Without ``status``: the live documents. Cancelled drafts are history, listed only when asked for.
+    ``q`` is part of a document number, of a supplier's name or of the name of goods on the document."""
+    D = SupplierDocument
+    stmt = select(D).where(D.tenant_id == tenant_id, D.status == status if status else D.status != "cancelled")
+    if warehouse_ids is not None:
+        stmt = stmt.where(D.warehouse_id.in_(warehouse_ids))
+    if q and q.strip():
+        def has(column):
+            return func.lower(column).contains(q.strip().lower(), autoescape=True)
+
+        goods = select(SupplierDocumentLine.document_id).join(Item, Item.id == SupplierDocumentLine.item_id).where(
+            SupplierDocumentLine.tenant_id == tenant_id, Item.tenant_id == tenant_id, has(Item.name))
+        stmt = stmt.where(has(func.coalesce(D.cancelled_doc_no, D.doc_no)) | D.id.in_(goods) | D.supplier_id.in_(
+            select(Supplier.id).where(Supplier.tenant_id == tenant_id, has(Supplier.name))))
+    if date_from is not None:
+        stmt = stmt.where(D.doc_date >= date_from)
+    if date_to is not None:
+        stmt = stmt.where(D.doc_date <= date_to)
+    return list(s.scalars(stmt.order_by(D.status, D.created_at.desc(), D.id).limit(LISTED)))
+
+
+def linked_numbers(s: Session, tenant_id: str, docs: list[SupplierDocument],
+                   warehouse_ids: set[int] | None = None) -> dict[str, str | None]:
+    """Document -> linked paper number. A key with None means linked but outside scope.
+
+    Presence is important: an inaccessible invoice is not a missing invoice.
+    Never expose its number to a location-scoped manager.
+    """
+    D = SupplierDocument
+    notes = {d.matches_document_id: d.id for d in docs if d.matches_document_id}
+    ids = [d.id for d in docs]
+    def visible(no, wh):
+        return no if warehouse_ids is None or wh in warehouse_ids else None
+    out = {note: visible(no, wh) for note, no, wh in s.execute(select(D.matches_document_id, D.doc_no, D.warehouse_id).where(
+        D.tenant_id == tenant_id, D.matches_document_id.in_(ids)))}
+    for note, no, wh in s.execute(select(D.id, D.doc_no, D.warehouse_id).where(
+            D.tenant_id == tenant_id, D.id.in_(list(notes)))):
+        out[notes[note]] = visible(no, wh)
+    return out
 
 
 def offer_gross_price(s: Session, tenant_id: str, product: Product, on: date) -> int:
@@ -1995,15 +2430,22 @@ def offer_net_price(s: Session, tenant_id: str, product: Product, on: date) -> i
 
 
 def preview_recipe(s: Session, tenant_id: str, *, product_id: int | None, lines: list[tuple[int, int]],
-                   yield_micro: int, on: date) -> dict:
+                   yield_micro: int, on: date, warehouse_ids: set[int] | None = None) -> dict:
     """Live cost while editing: cost per portion at current average costs,
-    food cost % of the NET selling price, and contribution margin."""
+    food cost % of the NET selling price, and contribution margin.
+    ``warehouse_ids``: a place manager's own warehouses; other places' costs are not used (F119)."""
     if yield_micro <= 0:
         raise InvalidInventory("yield must be positive")
-    wh_costs = {}
-    for b in s.scalars(select(StockBalance).where(StockBalance.tenant_id == tenant_id)):
-        if b.last_unit_cost_micro:
-            wh_costs.setdefault(b.item_id, b.last_unit_cost_micro)  # first warehouse with a cost
+    # F71: what a sale would cost, so the warehouses sales take from decide; of several places the dearest
+    # one, not to overstate the margin. Goods lying only in a back store are valued there.
+    best: dict[int, tuple[bool, int]] = {}
+    for item, sells, unit_cost in s.execute(
+            select(StockBalance.item_id, Warehouse.is_default, StockBalance.last_unit_cost_micro)
+            .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
+            .where(StockBalance.tenant_id == tenant_id, StockBalance.last_unit_cost_micro > 0,
+                   *([] if warehouse_ids is None else [StockBalance.warehouse_id.in_(warehouse_ids)]))):
+        best[item] = max(best.get(item, (False, 0)), (sells, unit_cost))
+    wh_costs = {item: unit_cost for item, (_sells, unit_cost) in best.items()}
     out_lines, total = [], 0
     for item_id, qty in lines:
         it = _item(s, tenant_id, item_id)

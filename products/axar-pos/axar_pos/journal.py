@@ -27,7 +27,8 @@ from datetime import datetime
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from .models import DeviceJournalEntry, Refund, Register, Sale, SyncOutbox, TenantCounter
+from .models import (DeviceJournalEntry, DrawerCashMovement, DrawerSession, Refund, Register, Sale, SyncOutbox,
+                     TenantCounter)
 from .services import DomainError
 
 
@@ -39,6 +40,7 @@ class JournalBroken(DomainError):
     code = "journal_broken"
 
 GENESIS = "0" * 64
+MAX_RECEIPT_NO = 99_999_999       # as OFFICE allows for a series
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
@@ -77,7 +79,23 @@ def refund_summary(refund: Refund, lines) -> dict:
             "original_sale_id": refund.original_sale_id, "register_id": refund.register_id,
             "total_cents": refund.total_cents, "vat_cents": refund.vat_cents,
             "cash_paid_cents": refund.cash_paid_cents,
+            # only when there is one: entries written before the label existed must still verify
+            **({"refund_label": refund.refund_label} if refund.refund_label else {}),
             "lines": sorted([ln.line_no, ln.sku, ln.quantity, ln.gross_cents, ln.vat_cents] for ln in lines)}
+
+
+def drawer_summary(entry_type: str, row) -> dict:
+    """One step of a shift; only what that step fixed for good."""
+    out = {"type": entry_type, "id": str(row.id), "register_id": row.register_id}
+    if entry_type == "drawer_open":
+        return {**out, "opened_by": row.opened_by, "opened_at": row.opened_at.isoformat(),
+                "opening_float_cents": row.opening_float_cents}
+    if entry_type == "drawer_close":
+        return {**out, "closed_by": row.closed_by, "closed_at": row.closed_at.isoformat() if row.closed_at else None,
+                "expected_cents": row.expected_cents, "counted_cents": row.counted_cents,
+                "variance_cents": row.variance_cents}
+    return {**out, "drawer_id": row.drawer_session_id, "direction": row.direction, "amount_cents": row.amount_cents,
+            "reason_code": row.reason_code, "reason_text": row.reason_text, "actor": row.actor}
 
 
 def _entry_body(e: DeviceJournalEntry) -> dict:
@@ -116,6 +134,27 @@ def next_register_receipt(s: Session, tenant_id: str, register: Register) -> tup
     return n, label
 
 
+def keep_register_receipt(s: Session, tenant_id: str, register: Register, number: int,
+                          label: str | None) -> tuple[int | None, str | None]:
+    """The number a till already printed for a sale it made itself: kept, not given anew.
+    The register's series moves past it. If another sale here holds that number, the money is
+    recorded all the same, with the printed label but without a place in the series; the
+    reconciliation (R5) names both. Same lock order as ``next_register_receipt``."""
+    from sqlalchemy.dialects import postgresql, sqlite
+
+    ins = (postgresql.insert if s.get_bind().dialect.name == "postgresql" else sqlite.insert)(TenantCounter)
+    name = f"rcpt:{register.id}"
+    last = s.scalar(select(func.max(Sale.register_receipt_no)).where(
+        Sale.tenant_id == tenant_id, Sale.register_id == register.id)) or 0
+    s.execute(ins.values(tenant_id=tenant_id, name=name, value=max(last, number)).on_conflict_do_update(
+        index_elements=[TenantCounter.tenant_id, TenantCounter.name],
+        set_={"value": case((TenantCounter.value >= number, TenantCounter.value), else_=number)}))
+    # The counter row is locked now: nobody else can take the number between this look and our commit.
+    taken = s.scalar(select(Sale.id).where(Sale.tenant_id == tenant_id, Sale.register_id == register.id,
+                                           Sale.register_receipt_no == number))
+    return (None if taken else number), label
+
+
 def append(s: Session, *, tenant_id: str, stream_id: str, entry_type: str, entity_id: str,
            summary: dict, now: datetime) -> DeviceJournalEntry:
     seed = select(func.coalesce(func.max(DeviceJournalEntry.seq), 0) + 1).where(
@@ -134,14 +173,33 @@ def append(s: Session, *, tenant_id: str, stream_id: str, entry_type: str, entit
     return e
 
 
-def entry_id_for(s: Session, tenant_id: str, settings, entity_id: str) -> str | None:
+def entry_id_for(s: Session, tenant_id: str, settings, entity_id: str, entry_type: str = "sale") -> str | None:
     """The journal entry that recorded ``entity_id`` on THIS node's device
     stream (edge only; None centrally or if the document was not journaled here)."""
     if not settings.edge_device_id:
         return None
     return s.scalar(select(DeviceJournalEntry.id).where(
         DeviceJournalEntry.tenant_id == tenant_id, DeviceJournalEntry.entity_id == entity_id,
+        DeviceJournalEntry.entry_type == entry_type,
         DeviceJournalEntry.stream_id == f"device:{settings.edge_device_id}"))
+
+
+def till_stock_modes(s: Session, sale: Sale) -> dict[int, str] | None:
+    """#48 on a till's own node: what each line of ``sale`` was (item, recipe or none), as frozen in the
+    sale's own entry. None = the sale was not made on this node, or its entry does not say."""
+    body = s.scalar(select(SyncOutbox.payload).join(DeviceJournalEntry, DeviceJournalEntry.id == SyncOutbox.entry_id)
+                    .where(SyncOutbox.tenant_id == sale.tenant_id, DeviceJournalEntry.tenant_id == sale.tenant_id,
+                           DeviceJournalEntry.entry_type == "sale", DeviceJournalEntry.entity_id == sale.id))
+    modes = json.loads(body).get("stock") if body is not None else None
+    return dict(enumerate(modes, start=1)) if modes is not None else None
+
+
+def stock_kept_by_centre(s: Session, sale: Sale) -> bool:
+    """A sale of a till whose node has no warehouse: its stock moves at the centre, when the entry arrives."""
+    return sale.stock_warehouse_id is None and not sale.consumption_planned and s.scalar(
+        select(SyncOutbox.entry_id).join(DeviceJournalEntry, DeviceJournalEntry.id == SyncOutbox.entry_id)
+        .where(SyncOutbox.tenant_id == sale.tenant_id, DeviceJournalEntry.tenant_id == sale.tenant_id,
+               DeviceJournalEntry.entry_type == "sale", DeviceJournalEntry.entity_id == sale.id)) is not None
 
 
 def stream_for(settings, register_id: int) -> str:
@@ -212,4 +270,12 @@ def _current_summary(s: Session, tenant_id: str, e: DeviceJournalEntry) -> dict 
     if e.entry_type == "refund":
         rf = s.scalar(select(Refund).where(Refund.id == e.entity_id, Refund.tenant_id == tenant_id))
         return None if rf is None else refund_summary(rf, rf.lines)
+    if e.entry_type in ("drawer_open", "drawer_close"):
+        d = s.scalar(select(DrawerSession).where(DrawerSession.id == int(e.entity_id),
+                                                 DrawerSession.tenant_id == tenant_id))
+        return None if d is None else drawer_summary(e.entry_type, d)
+    if e.entry_type == "cash_move":
+        m = s.scalar(select(DrawerCashMovement).where(DrawerCashMovement.id == e.entity_id,
+                                                      DrawerCashMovement.tenant_id == tenant_id))
+        return None if m is None else drawer_summary(e.entry_type, m)
     return None

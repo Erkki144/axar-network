@@ -24,3 +24,11 @@ def test_every_module_the_owner_named_has_browser_tests():
         assert n >= 1, mod
     for f, mods in MAP["files"].items():
         assert mods and set(mods) <= set(MAP["modules"]), f
+
+
+def test_no_browser_test_leaves_the_till_before_the_payment_is_answered():
+    """25.12 (#316): pay() only presses the button. A page left at once never sends the payment on a slow
+    machine, and the test then looks for a sale that was not made."""
+    leaves = re.compile(r"^[ \t]+pay\([^\n]*\)[^\n]*\n[ \t]+(?:\w+\.(?:goto|reload|close)|open_inventory|open_till)\(", re.M)
+    bad = [f"{p.name}: {m[0].strip()}" for p in E2E.glob("test_*.py") for m in leaves.finditer(p.read_text(encoding="utf-8"))]
+    assert not bad, f"wait for the receipt (#change-due) first: {bad}"

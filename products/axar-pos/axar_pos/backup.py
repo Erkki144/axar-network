@@ -113,35 +113,51 @@ def fingerprint(admin_url: str) -> dict:
     eng = create_engine(admin_url)
     try:
         with eng.connect() as c:
-            tables = list(c.scalars(text(
-                "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename")))
-            out = {}
-            for t in tables:
-                # Names come from the pg_tables catalog, not from users; still
-                # refuse anything that is not a plain identifier before quoting.
-                if not _IDENT.fullmatch(t):
-                    raise BackupError(f"unexpected table name {t!r}")
-                query = _FINGERPRINT_SQL.format(table=t)  # nosec B608
-                n, digest = c.execute(text(query)).one()
-                out[t] = {"rows": int(n), "md5": digest}
-            rev = c.scalar(text("SELECT version_num FROM alembic_version")) if "alembic_version" in tables else None
-            return {"alembic_revision": rev, "tables": out}
+            return _fingerprint(c)
     finally:
         eng.dispose()
 
 
+def _fingerprint(c) -> dict:
+    tables = list(c.scalars(text(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename")))
+    out = {}
+    for t in tables:
+        # Names come from the pg_tables catalog, not from users; still
+        # refuse anything that is not a plain identifier before quoting.
+        if not _IDENT.fullmatch(t):
+            raise BackupError(f"unexpected table name {t!r}")
+        query = _FINGERPRINT_SQL.format(table=t)  # nosec B608
+        n, digest = c.execute(text(query)).one()
+        out[t] = {"rows": int(n), "md5": digest}
+    rev = c.scalar(text("SELECT version_num FROM alembic_version")) if "alembic_version" in tables else None
+    return {"alembic_revision": rev, "tables": out}
+
+
 def dump(admin_url: str, out: Path) -> dict:
+    """Dump a LIVE database consistently: the manifest fingerprint and pg_dump
+    read the very same snapshot (exported from one REPEATABLE READ transaction
+    and passed to ``pg_dump --snapshot``), so writes by tills or the worker
+    during the backup neither break it nor make the manifest disagree."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    fp = fingerprint(admin_url)
-    proc = subprocess.run([pg_tool("pg_dump", admin_url), "--format=custom", "--compress=6", "--file", str(out)],
-                          env=_libpq_env(admin_url), capture_output=True, text=True)
+    tool = pg_tool("pg_dump", admin_url)
+    eng = create_engine(admin_url)
+    try:
+        with eng.connect() as c:
+            c = c.execution_options(isolation_level="REPEATABLE READ")
+            with c.begin():
+                c.execute(text("SET TRANSACTION READ ONLY"))
+                snapshot = c.scalar(text("SELECT pg_export_snapshot()"))
+                fp = _fingerprint(c)
+                # The snapshot stays importable only while this transaction is open.
+                proc = subprocess.run([tool, "--format=custom", "--compress=6", f"--snapshot={snapshot}",
+                                       "--file", str(out)],
+                                      env=_libpq_env(admin_url), capture_output=True, text=True)
+    finally:
+        eng.dispose()
     if proc.returncode != 0:
-        raise BackupError(f"pg_dump failed: {proc.stderr.strip()[:500]}")
-    # Content must not have changed while dumping (pg_dump is one snapshot;
-    # the fingerprint is another): a mismatch means writes happened in between.
-    if fingerprint(admin_url) != fp:
         out.unlink(missing_ok=True)
-        raise BackupError("database changed during backup; run again (or dump from a quiesced/standby server)")
+        raise BackupError(f"pg_dump failed: {proc.stderr.strip()[:500]}")
     digest = _sha256(out)
     Path(f"{out}.sha256").write_text(f"{digest}  {out.name}\n")
     manifest = {"format": "axar-pos-backup/1", "created_at": datetime.now(timezone.utc).isoformat(),

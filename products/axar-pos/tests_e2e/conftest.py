@@ -6,17 +6,22 @@ bound to 127.0.0.1 only. Run with:  python -m pytest tests_e2e
 
 from __future__ import annotations
 
+import fcntl
+import itertools
 import json
 import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error, Page, TimeoutError, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = json.loads((Path(__file__).with_name("modules.json")).read_text(encoding="utf-8"))
@@ -51,17 +56,69 @@ def pytest_collection_modifyitems(config, items):
         items[:] = keep
 
 
+def _wait_for_function(self, expression, *, arg=None, timeout=30_000, polling=None):
+    """Playwright's own version calls eval() in the page, which the till rightly forbids (F78). Asking from
+    outside needs no eval, so the tests keep running against the same guard as a real browser."""
+    end = time.monotonic() + timeout / 1000
+    while True:
+        try:
+            if self.evaluate(expression, arg):
+                return
+        except Error as e:
+            if "context was destroyed" not in str(e):     # the page is being reloaded: ask again
+                raise
+        if time.monotonic() > end:
+            raise TimeoutError(f"still not true after {timeout} ms: {expression}")
+        self.wait_for_timeout(20)
+
+
+Page.wait_for_function = _wait_for_function
+
+
 HEADERS = {"X-Tenant-ID": "demo", "X-Cashier-ID": "kassa1"}
 
 
+# A stopped server must find its own port free when it starts again, so ports come from below the range the
+# system hands out by itself (32768+), and each parallel test process (gw0, gw1, ...) has a range of its own.
+_PORTS = itertools.count(20_000 + 1_000 * int((os.environ.get("PYTEST_XDIST_WORKER") or "gw0")[2:]))
+
+
+_TAKEN = []
+
+
 def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """Two test runs started by themselves (both "gw0") found the same port free, and the second then talked to the
+    first one's server, whose data it changed. A lock file per port, held until this process ends, decides."""
+    for port in _PORTS:
+        lock = open(Path(tempfile.gettempdir()) / f"axar-e2e-{port}.lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.close()
+            continue
+        _TAKEN.append(lock)
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                continue
+
+
+def _not_across_midnight(room: float = 60) -> None:
+    """These tests use the real clock. One that starts seconds before midnight in the
+    till's time zone has its sales on two business days, and rightly gets two Z reports
+    (CI, 22.12.2026, 23:59:57 in Tallinn). So start such a test just after midnight."""
+    now = datetime.now(ZoneInfo("Europe/Tallinn"))
+    midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    left = midnight.timestamp() - now.timestamp()
+    if left < room:
+        time.sleep(left + 1)
 
 
 class Server:
     def __init__(self, tmp: Path, extra_env: dict | None = None, before_start=None):
+        _not_across_midnight()
         self.port = _free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         env = {**os.environ,
@@ -71,10 +128,14 @@ class Server:
         self.env = env
         if before_start:
             before_start(env)
+        self.start()
+
+    def start(self):
+        """Also after ``stop``: the same database and the same address again."""
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "axar_pos.main:app",
              "--host", "127.0.0.1", "--port", str(self.port), "--log-level", "warning"],
-            cwd=ROOT, env=env)
+            cwd=ROOT, env=self.env)
         deadline = time.time() + 20
         while time.time() < deadline:
             try:

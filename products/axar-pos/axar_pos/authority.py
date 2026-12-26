@@ -2,8 +2,9 @@
 
 CENTRAL issues one snapshot per enrolled, register-bound device: the staff who
 may work on that register, their roles there, the managers who may approve
-there, and the offline limit. It holds staff ids and roles only - no names, no
-PIN, no PIN hash or index. A new version is written when the content changes:
+there, and the offline limit. It holds staff ids, roles and a mark that changes
+with the person's PIN (``edge_login.credential``) - no names, no PIN, no PIN
+hash or index. A new version is written when the content changes:
 at once when OFFICE deactivates a person or changes their registers, otherwise
 at the device's next contact.
 
@@ -16,10 +17,10 @@ checks the version the till claims, whether that version had run out, whether
 the person was still allowed when the entry was made, the approver of a refund
 and the entry's time. What does not hold is quarantined, never dropped.
 
-Not covered: checking a PIN on the till without the centre (the snapshot says
-WHO may work, not that the person at the till IS that one), and a till whose
-own software has been replaced - it can still backdate an entry as far as its
-previous accepted entry.
+The snapshot says WHO may work; that the person at the till IS that one is
+checked by ``edge_login``. Not covered: a till whose own software has been
+replaced - it can still backdate an entry as far as its previous accepted entry,
+and name any allowed person.
 """
 
 from __future__ import annotations
@@ -99,7 +100,7 @@ def _latest(s: Session, tenant_id: str, device_id: str) -> PermissionSnapshot | 
 
 
 def _content(s: Session, device: Device) -> dict:
-    from . import offline
+    from . import edge_login, offline
 
     staff = {}
     for st in s.scalars(select(Staff).where(Staff.tenant_id == device.tenant_id, Staff.active.is_(True))
@@ -107,7 +108,7 @@ def _content(s: Session, device: Device) -> dict:
         roles = auth.roles_at(st, device.location_id)
         till = auth.may_work_on(st, device)
         if till or roles & set(REFUND_ROLES):      # a manager approves without a till grant of their own
-            staff[st.id] = {"roles": sorted(roles), "till": till}
+            staff[st.id] = {"roles": sorted(roles), "till": till, "credential": edge_login.credential(st.pin_hash)}
     return {"tenant_id": device.tenant_id, "device_id": device.id, "register_id": device.register_id,
             "location_id": device.location_id, "staff": staff,
             "offline_limit_hours": offline.offline_limit_hours(s, device.tenant_id)}
@@ -163,8 +164,9 @@ def refresh(s: Session, tenant_id: str, now: datetime) -> None:
 
 
 def problem(s: Session, *, tenant_id: str, device_id: str, seq: int, entry_at: datetime | None, payload: dict,
-            now: datetime, refund: bool) -> str | None:
-    """Why this journal entry of an ENROLLED device is not proven allowed."""
+            now: datetime, refund: bool, permission: str = "sale", manager: bool = False) -> str | None:
+    """Why this journal entry of an ENROLLED device is not proven allowed.
+    ``manager``: the person must be one here, or a different one approved it."""
     if entry_at is None:
         return "entry has no valid time"
     if entry_at > now + TOLERANCE:
@@ -195,12 +197,20 @@ def problem(s: Session, *, tenant_id: str, device_id: str, seq: int, entry_at: d
     in_force = s.scalar(mine.where(PermissionSnapshot.issued_at <= entry_at, PermissionSnapshot.version >= version)
                         .order_by(PermissionSnapshot.version.desc()).limit(1)) or snap
     for b, when in ((body, "in the till's permission version"), (json.loads(in_force.body), "when the entry was made")):
-        why = _denied(b, payload.get("cashier_id"), "refund.request" if refund else "sale")
+        why = _denied(b, payload.get("cashier_id"), "refund.request" if refund else permission)
         if why is None and refund:
             why = _approver_denied(b, payload.get("cashier_id"), payload.get("approved_by"), payload.get("role"))
+        if why is None and manager:
+            why = _manager_denied(b, payload.get("cashier_id"), payload.get("approved_by"))
         if why:
             return f"{why} {when}"
     return None
+
+
+def ever_on_till(s: Session, tenant_id: str, device_id: str, staff_id: str) -> bool:
+    """Did any version issued to this device let the person work on it?"""
+    return any(json.loads(b)["staff"].get(staff_id, {}).get("till") for b in s.scalars(select(PermissionSnapshot.body).where(
+        PermissionSnapshot.tenant_id == tenant_id, PermissionSnapshot.device_id == device_id)))
 
 
 def _denied(body: dict, staff_id, permission: str) -> str | None:
@@ -221,6 +231,14 @@ def _approver_denied(body: dict, staff_id, approver_id, role) -> str | None:
     return None
 
 
+def _manager_denied(body: dict, staff_id: str, approver_id) -> str | None:
+    def is_manager(who) -> bool:
+        return isinstance(who, str) and bool(set(body["staff"].get(who, {}).get("roles", ())) & set(auth.MANAGER_ROLES))
+    if is_manager(staff_id) or (approver_id != staff_id and is_manager(approver_id)):
+        return None
+    return "no manager or owner approved this"
+
+
 # ---------------------------------------------------------------------- edge
 
 
@@ -239,6 +257,8 @@ def store(s: Session, *, tenant_id: str, device_id: str, answer: dict, public: s
         return
     s.add(PermissionSnapshot(tenant_id=tenant_id, version=b["version"], device_id=device_id, body=body,
                              issued_at=datetime.fromisoformat(b["issued_at"]), signature=answer["signature"]))
+    from . import edge_login
+    edge_login.mirror(s, tenant_id, b)
     s.commit()
 
 
@@ -247,16 +267,21 @@ def current_version(s: Session, tenant_id: str, device_id: str) -> int | None:
     return row.version if row else None
 
 
-def guard(s: Session, settings, tenant_id: str, *, staff_id: str, permission: str = "sale") -> None:
-    """EDGE, before a new money operation, next to the offline limit."""
+def trusted(s: Session, settings, tenant_id: str) -> dict:
+    """The till's current permissions, after checking the centre's signature again."""
     row = _latest(s, tenant_id, settings.edge_device_id)
     if row is None:
-        if settings.demo_identity:                 # tests/dev: a synthetic till that was never enrolled
-            return
         raise AuthorityMissing("this till has not received its staff permissions yet; connect it to the "
                                "central server once before selling")
     if not _signature_ok(settings.central_public_key, row.body, row.signature):
         raise AuthorityMissing("the staff permissions on this till are not signed by its central server")
-    why = _denied(json.loads(row.body), staff_id, permission)
+    return json.loads(row.body)
+
+
+def guard(s: Session, settings, tenant_id: str, *, staff_id: str, permission: str = "sale") -> None:
+    """EDGE, before a new money operation, next to the offline limit."""
+    if settings.demo_identity and _latest(s, tenant_id, settings.edge_device_id) is None:
+        return                                     # tests/dev: a synthetic till that was never enrolled
+    why = _denied(trusted(s, settings, tenant_id), staff_id, permission)
     if why:
         raise AuthorityDenied(why)

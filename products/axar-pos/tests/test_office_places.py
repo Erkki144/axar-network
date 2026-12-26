@@ -207,3 +207,15 @@ def test_location_manager_adds_a_warehouse_only_at_own_place(shop, world):
     assert other.status_code == 403, other.text
     own = mgr.post("/api/v1/inventory/warehouses", {"location_id": shop["loc"], "code": "W1B", "name": "Oma"})
     assert own.status_code == 201, own.text
+
+
+def test_a_place_manager_gets_the_tills_of_the_own_place_only(shop, world):
+    """F118: the shifts and the day closing ask for them; refused, a place manager could not close the day."""
+    local, wide = manager_office(shop, world, shop["manager"]), shop["adm"]
+    all_ = wide.get("/api/v1/admin/registers").json()
+    assert {r["location"]["id"] for r in all_} > {shop["loc"]}
+    r = local.get("/api/v1/admin/registers")
+    assert r.status_code == 200, r.text
+    assert [x["code"] for x in r.json()] == [x["code"] for x in all_ if x["location"]["id"] == shop["loc"]] != []
+    assert (local.get("/api/v1/auth/me").json()["whole_company"], wide.get("/api/v1/auth/me").json()["whole_company"]) == (False, True)
+    assert shop["till"].get("/api/v1/admin/registers").status_code == 403

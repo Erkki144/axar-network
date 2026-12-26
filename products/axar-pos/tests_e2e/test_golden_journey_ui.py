@@ -103,10 +103,28 @@ def _recipe(office, offer, item_label, qty):
     office.locator('[data-tab="recipes"]').click()
     office.locator(f"button.inv-offer[data-offer='{offer}']").click()
     rl = office.locator(".recipe-line").first
-    rl.locator("select").select_option(label=item_label)
+    rl.locator(".inv-item").select_option(label=item_label)
+    if rl.locator(".recipe-unit").is_visible():                 # goods in pieces have no g / ml
+        rl.locator(".recipe-unit").select_option("base")
     rl.locator("input").fill(qty)
     office.click("#recipe-save")
     expect(office.locator("#recipe-editor")).to_contain_text("Kehtiv versioon 1")
+
+
+def _post_count(office):
+    """Confirm the count as a person does. The refund seconds ago may not be in stock yet (the
+    worker runs every second); the office then refuses and asks to try again in a moment.
+    Only that answer is retried: any other error fails here."""
+    post = office.locator("#cnt-post")
+    for _ in range(20):
+        office.once("dialog", lambda dialog: dialog.accept())
+        post.click()
+        office.wait_for_function("() => { const b = document.querySelector('#cnt-post'); return !b || !b.disabled; }")
+        if post.count() == 0:
+            return
+        expect(office.locator(".cnt-actions")).to_contain_text("alles laoseisu jõudmas")
+        office.wait_for_timeout(500)
+    raise AssertionError("the refund did not reach stock in 20 attempts")
 
 
 def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
@@ -294,8 +312,7 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         heading = office.locator("#inv-body .section-label")
         expect(summary).to_contain_text("puudujääk 1,00")
         expect(heading).to_contain_text("Pooleli")
-        office.once("dialog", lambda dialog: dialog.accept())
-        office.click("#cnt-post")
+        _post_count(office)
         expect(heading).to_contain_text("Kinnitatud")
         expect(summary).to_contain_text("puudujääk 1,00")
 
@@ -322,13 +339,13 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
             office.click("#invoices-csv")
         with open(downloaded.value.path(), encoding="utf-8-sig", newline="") as file:
             csv_rows = list(csv.DictReader(file, delimiter=";"))
-        assert len(csv_rows) == 2
+        assert [row["Dokument"] for row in csv_rows].count("Arve") == 2 and len(csv_rows) == 3
 
         def cents(value):
             return int(Decimal(value.replace(",", ".")) * 100)
 
-        assert sum(cents(row["Kokku €"]) for row in csv_rows) == 2070
-        assert sum(cents(row["Tagastatud €"]) for row in csv_rows) == 590
+        assert sum(cents(row["Kokku €"]) for row in csv_rows if row["Dokument"] == "Arve") == 2070
+        assert sum(cents(row["Kokku €"]) for row in csv_rows if row["Dokument"] == "Kreeditarve") == -590
 
         # ---------------------------------------------------------------- 11. independent check
         tok = httpx.post(f"{srv.base}/api/v1/auth/login", json={
@@ -338,6 +355,7 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         day = httpx.get(f"{srv.base}/api/v1/reports/daily", headers=h).json()
         assert (day["sale_count"], day["total_cents"], day["refund_total_cents"]) == (2, 2070, 590), day
         assert (day["net_total_cents"], day["net_vat_cents"], day["net_cash_cents"]) == (1480, 286, 890), day
+        assert [sum(cents(row[k]) for row in csv_rows) for k in ("Kokku €", "Käibemaks €")] == [1480, 286]   # F76
         stock = {x["name"]: (x["qty_micro"], x["value_cents"])
                  for x in httpx.get(f"{srv.base}/api/v1/inventory/stock", headers=h).json()}
         assert stock["Kartul"] == (8_000_000, 4000), stock

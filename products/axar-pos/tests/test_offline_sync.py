@@ -21,7 +21,7 @@ from axar_pos.models import (AuthEvent, DeviceCursor, DeviceInbox, DeviceJournal
                              Register, Sale, SyncOutbox, Tenant)
 from axar_pos.sync_agent import SyncAgent
 
-from conftest import Api
+from conftest import SalesOnlyTill
 
 DEVICE = "edge-till-1"
 CENTRAL_H = {"X-Tenant-ID": "t-a", "X-Cashier-ID": "sync"}
@@ -44,7 +44,7 @@ def edge(tmp_path, clock):
     with app.state.session_factory() as s:                      # enrolment: the till was online once
         offline.record_contact(s, tenant_id="t-a", device_id=DEVICE, now=clock(), limit_hours=72)
     with TestClient(app) as c:
-        api = Api(c, "t-a")
+        api = SalesOnlyTill(c, "t-a")
         api.app = app
         yield api
     app.state.engine.dispose()

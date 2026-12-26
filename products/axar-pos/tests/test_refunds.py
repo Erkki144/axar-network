@@ -243,7 +243,7 @@ def test_stale_allocation_read_cannot_over_refund(a, m, app, monkeypatch):
             fired.append(1)
             # Concurrent refund commits right after our read (same-session
             # commit: SQLite would otherwise block the second writer).
-            line1 = next(iter(snapshot))
+            line1 = min(snapshot)
             s.execute(update(RefundAllocation)
                       .where(RefundAllocation.sale_line_id == line1)
                       .values(refunded_quantity=2, refunded_gross_cents=500,

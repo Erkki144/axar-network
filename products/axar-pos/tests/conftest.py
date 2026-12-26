@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
+import roworder  # noqa: F401 - unordered rows come back reversed in every SQLite test
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
@@ -53,8 +54,10 @@ def database_urls(tmp_path):
     name = f"axar_t_{uuid.uuid4().hex[:12]}"
     admin = create_engine(f"{PG_BASE}/postgres", isolation_level="AUTOCOMMIT")
     with admin.connect() as c:
+        c.execute(text("SELECT pg_advisory_lock(8115)"))         # parallel test processes share the server and the role
         if c.scalar(text("SELECT 1 FROM pg_roles WHERE rolname = 'axar_app'")) is None:
             c.execute(text(f"CREATE ROLE axar_app LOGIN PASSWORD '{APP_ROLE_PASSWORD}'"))
+        c.execute(text("SELECT pg_advisory_unlock(8115)"))
         c.execute(text(f'CREATE DATABASE "{name}"'))
     try:
         yield app_role_url(f"{PG_BASE}/{name}"), f"{PG_BASE}/{name}"
@@ -158,6 +161,26 @@ class Api:
                          headers={"Idempotency-Key": key or str(uuid.uuid4())})
 
 
+def open_shift_without_entry(app, float_cents=0, register="R1", cashier="kassa1") -> int:
+    """A till's shift that was already open when shifts began to be journaled (#252): its sales sync,
+    the shift itself does not. For tests whose subject is the stream of sales; the shift's own
+    entries are tested in ``test_drawer_sync``."""
+    from sqlalchemy import select
+
+    from axar_pos import services
+
+    with app.state.session_factory() as s:
+        reg = s.scalar(select(Register).where(Register.tenant_id == "t-a", Register.code == register))
+        return services.open_drawer(s, "t-a", reg.id, cashier, float_cents, app.state.settings.clock()).id
+
+
+class SalesOnlyTill(Api):
+    app = None
+
+    def open_drawer(self, float_cents=5000, register="R1"):
+        return {"id": open_shift_without_entry(self.app, float_cents, register, self.h["X-Cashier-ID"])}
+
+
 @pytest.fixture
 def client(app):
     with TestClient(app) as c:
@@ -219,8 +242,20 @@ def _recording_request(self, method, url, *args, **kwargs):
 TestClient.request = _recording_request
 
 
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """``pytest -n``: each process saw only its own tests; the main one adds them up."""
+    out = getattr(node, "workeroutput", {})
+    _CALLED.update(map(tuple, out.get("axar_called", ())))
+    _ALL_WRITES.update(map(tuple, out.get("axar_writes", ())))
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Enforced only on a full, unfiltered run of tests/ (not with -k or one file)."""
+    out = getattr(session.config, "workeroutput", None)
+    if out is not None:                      # one of several processes: hand over, the main one decides
+        out["axar_called"], out["axar_writes"] = sorted(map(list, _CALLED)), sorted(map(list, _ALL_WRITES))
+        return
     opt = session.config.option
     full = not opt.keyword and not opt.markexpr and not getattr(opt, "lf", False) \
         and all(os.path.basename(str(a).rstrip("/\\")) in ("tests", "") for a in (session.config.args or ["tests"]))

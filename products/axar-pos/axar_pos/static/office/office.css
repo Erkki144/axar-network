@@ -37,7 +37,7 @@ body.office-app { display: block; min-height: 100vh; }
 /* Comfortable form controls in every office screen (touch-friendly, 44px). */
 .office-app .inv-field input:not([type=checkbox]), .office-app .inv-field select {
   min-height: 44px; padding: 0 12px; border: 1px solid #c5d8d1; border-radius: 10px; background: #fff;
-  font-size: 15px; color: #1b303c; max-width: 420px; width: 100%; }
+  font-size: 16px; color: #1b303c; max-width: 420px; width: 100%; }
 .office-app .inv-field { margin: 6px 0; }
 .office-app .recon-row .secondary-btn { width: auto; }
 .office-app .staff-create .primary-btn { width: auto; min-width: 220px; margin-top: 8px; }
@@ -59,7 +59,7 @@ body.office-app { display: block; min-height: 100vh; }
 .office-app .cat-list .cat-open { width: 100%; min-height: 44px; text-align: left; padding: 0 14px;
   border: 1px solid #d5e3de; border-radius: 10px; background: #fff; font-size: 15px; color: #1b303c; cursor: pointer; }
 .office-app .cat-list .cat-open:hover, .office-app .cat-list .cat-open:focus-visible { border-color: #2e7d6b; }
-.office-app .outlet-list { min-height: 44px; padding: 0 10px; border: 1px solid #c5d8d1; border-radius: 10px; background: #fff; font-size: 15px; }
+.office-app .outlet-list { min-height: 44px; padding: 0 10px; border: 1px solid #c5d8d1; border-radius: 10px; background: #fff; font-size: 16px; }
 /* Floor map (owner 09.12) */
 .floor-place { margin: 18px 0 26px; }
 .floor-grid { display: grid; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
@@ -83,3 +83,145 @@ body.office-app { display: block; min-height: 100vh; }
 .office-app .cat-check { display: flex; align-items: center; gap: 12px; min-height: 48px; cursor: pointer; }
 .office-app .cat-check input[type=checkbox] { width: 24px; height: 24px; flex: none; margin: 0; }
 @media (max-width: 640px) { .office-nav .category-btn { min-height: 48px; } }
+/* F86: the press was taken and its work is on the way */
+button[aria-busy="true"] { opacity: .55; cursor: progress; }
+/* Sales report: name with its bar, count, money; three columns fit a phone. */
+.report-scroll { overflow-x: auto; }
+.report-table { width: 100%; max-width: 760px; border-collapse: collapse; font-size: 15px; margin-top: 10px; }
+.report-table th, .report-table td { padding: 10px 8px; border-bottom: 1px solid #e8efec; text-align: left; vertical-align: top; }
+.report-table thead th { font-size: 13px; color: #4a5a60; }
+.report-table tbody th { font-weight: 600; overflow-wrap: anywhere; }
+.report-table small { display: block; font-weight: 400; color: #4a5a60; }
+.report-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.report-table progress { display: block; width: 100%; height: 6px; margin-top: 6px; accent-color: #2e7d6b; }
+.report-table .plan-error { background: #fdecea; }
+.report-table td div { overflow-wrap: break-word; }
+#cat-file-plan td:last-child { width: 55%; }
+.office-app #cat-file .primary-btn, .office-app #cat-file .secondary-btn, .office-app #cat-approve-many { width: auto; padding: 0 20px; }
+.office-app input[type=file], .office-app .inv-field input[type=file] { padding: 10px 12px; }
+.cat-stock { margin-top: 18px; display: flex; flex-direction: column; gap: 12px; }
+.stock-ways { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.stock-ways [aria-pressed="true"] { background: #1a5c54; color: #fff; }
+.cat-stock-mode { margin-left: 8px; }
+.new-item summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; color: #1a5c54; }
+.new-item[open] { border: 1px solid #c9d3d6; border-radius: 12px; padding: 0 12px 12px; }
+.new-item[open] > * + * { margin-top: 10px; }
+.new-item input, .new-item select { min-height: 44px; }
+.grp-choice { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+/* Forms to fill quickly: two or three columns where there is room, one on a phone. */
+.cat-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px 16px; align-items: end; margin: 8px 0; }
+.cat-form .inv-field { margin: 0; min-width: 0; }
+.office-app .inv-field input[aria-invalid="true"], .office-app input[aria-invalid="true"] { border-color: #b3261e; box-shadow: 0 0 0 2px #f6d5d2; }
+#cat-card, #cat-new { scroll-margin-top: 84px; }
+.group-list li[data-depth="1"] { padding-left: 20px; } .group-list li[data-depth="2"] { padding-left: 40px; }
+.group-list li[data-depth="3"] { padding-left: 60px; } .group-list li[data-depth="4"] { padding-left: 80px; }
+#gedit-form { padding: 4px 0 12px; }
+.cat-prices, .cat-variants { margin-top: 22px; }
+.cat-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; }
+.cat-head .inv-field { flex: 1 1 260px; max-width: 420px; margin: 0; }
+.office-app .cat-head .secondary-btn { width: auto; margin: 0; padding: 0 20px; }
+.office-app .cat-new-price { width: 130px; padding: 0 12px; border: 1px solid #c5d8d1; border-radius: 10px; font: inherit; font-weight: 600; }
+.office-app .cat-new-price:disabled { background: #eef2f0; color: #5a6e6a; }
+.cat-prices .cat-table th { text-align: left; font-size: 13px; color: #4a5a60; }
+.cat-prices .cat-table td, .cat-prices .cat-table th { padding: 4px 16px 4px 0; }
+.office-app #cat-new .q-actions { align-items: center; }
+.office-app #cat-new .q-actions button { margin: 0; min-height: 48px; }
+@media (min-width: 641px) { .office-app #card-save, .office-app #price-submit, .office-app #variant-add { width: auto; padding: 0 28px; } }
+.office-app #cat-new .q-actions button, .office-app #gedit-submit, .office-app #group-submit, .office-app #card-take-group { width: auto; padding: 0 20px; }
+#goods-file, #recipe-file { margin-top: 28px; }
+#goods-file > .secondary-btn, #recipe-file > .secondary-btn, #goods-file .primary-btn, #recipe-file .primary-btn { width: auto; }
+.inv-kept { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 14px; margin-bottom: 14px; border-radius: 12px; background: #fff4d6; color: #5a4100; }
+.unsaved-mark { display: inline-block; margin: 0 10px; padding: 4px 10px; border-radius: 999px; background: #fff4d6; color: #5a4100; font-size: 13px; }
+.inv-kept .secondary-btn { width: auto; }
+/* One look for every form (owner 26.12). 16px: an iPhone zooms the page into anything smaller.
+   A hint is lighter than a value, so an empty box does not look filled. */
+.office-app input:not([type=checkbox]):not([type=radio]), .office-app select, .office-app textarea { font-size: 16px; }
+.office-app input::placeholder, .office-app textarea::placeholder { font-weight: 400; color: #5a6e6a; opacity: 1; }
+/* What opens a form looks like something to press, and shows whether it is open. */
+.office-app details > summary { width: fit-content; gap: 8px; padding: 0 16px; border: 1px solid #b9d5cb; border-radius: 12px;
+  background: #f3f9f6; color: #1a5c54; font-weight: 700; list-style: none; cursor: pointer; }
+.office-app details > summary::-webkit-details-marker { display: none; }
+.office-app details > summary::before { content: "▸"; }
+.office-app details[open] > summary::before { content: "▾"; }
+.office-app .new-item[open] > summary { margin-top: 12px; }
+@media (min-width: 641px) { .office-app .office-main .primary-btn, .office-app .office-main .secondary-btn { width: auto; } }
+.line-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; font-weight: 700; color: #4f6460; }
+.office-app .inv-line .line-cell > :is(input, select) { width: 100%; flex: none; }
+.line-sup { flex: 2 1 200px; } .line-item { flex: 2 1 180px; } .line-unit { flex: 1 1 140px; }
+.line-qty, .line-net { flex: 1 1 110px; } .line-vat { flex: 0 1 100px; }
+.office-app .inv-line { align-items: flex-end; }
+.office-app .inv-line .inv-qty-hint, .office-app .inv-line .inv-remember, .office-app .inv-line .inv-nonrec { min-height: 48px; display: inline-flex; align-items: center; font-size: 14px; color: #1b303c; }
+.office-app .inv-line .inv-qty-hint:empty, .office-app .inv-line [hidden] { display: none; }
+/* Ingredients stand in columns: the words are over the first line only. */
+.recipe-line:not(:first-child) .line-cell > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.office-app .grp-tools, .office-app .grp-new-item, .office-app .grp-move { align-items: flex-end; }
+.grp-tools .inv-field, .grp-move .inv-field, .grp-new-item .inv-field { margin: 0; flex: 1 1 140px; min-width: 0; }
+.grp-new-item .inv-field:first-child { flex: 2 1 200px; }
+.office-app .grp-tools .inv-field input, .office-app .grp-new-item .inv-field :is(input, select), .office-app .grp-move .inv-field select { max-width: none; flex: none; }
+.office-app #item-q { flex: none; }
+/* A purchase: what the lines add up to, and whether the paper says the same. */
+.inv-check { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; margin: 12px 0; }
+.inv-check .inv-sums { flex: 1 0 100%; margin: 0; }
+.inv-fits { padding: 0 0 14px; font-weight: 700; }
+.inv-fits[data-fits=yes] { color: #1a5c50; }
+.inv-fits[data-fits=no] { color: #a3261d; }
+.inv-price { flex-basis: 100%; font-size: 14px; color: #4f6460; }
+.inv-price:empty { display: none; }
+.inv-price-far { color: #a3261d; font-weight: 700; }
+.ord-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; margin: 12px 0; }
+.ord-group { margin: 20px 0; }
+.ord-group h3 { margin: 0 0 8px; font-size: 17px; }
+.ord-draft { font-size: 14px; color: #8a4b00; }
+.ord-text { margin-top: 10px; }
+.ord-text .inv-field { max-width: 640px; margin-top: 10px; }
+.ord-text textarea { display: block; width: 100%; box-sizing: border-box; padding: 10px; font: inherit; font-size: 16px; font-weight: 400; border: 1px solid #b8d7ca; border-radius: 12px; }
+.ord-lines { width: 100%; max-width: 860px; border-collapse: collapse; font-size: 15px; }
+.ord-lines :is(th, td) { text-align: left; vertical-align: top; padding: 10px 8px; border-bottom: 1px solid #d5e0dc; }
+.ord-lines .num { text-align: right; font-variant-numeric: tabular-nums; }
+.ord-want { display: inline-flex; align-items: center; gap: 6px; }
+.ord-want input { width: 84px; box-sizing: border-box; min-height: 44px; padding: 8px 10px; border: 1px solid #c4d2cd; border-radius: 12px; background: #fff; color: inherit; text-align: right; font: inherit; font-size: 16px; font-weight: 700; }
+.ord-want input.invalid { border: 2px solid #b3261e; }
+.inv-order-info { grid-column: 1 / -1; margin: 0; }
+.ord-bar .inv-field { margin: 0; }
+.ord-bar .inv-field[hidden] { display: none; }
+#ord-done > summary { min-height: 44px; padding: 10px 0; cursor: pointer; font-weight: 700; }
+.lvl-lines { display: grid; gap: 8px; max-width: 860px; }
+.lvl-line { display: grid; grid-template-columns: minmax(0, 1fr) 170px 170px; gap: 8px 12px; align-items: end; padding: 10px; border: 1px solid #d5e0dc; border-radius: 12px; background: #fff; }
+.lvl-line[hidden] { display: none; }
+.lvl-line .inv-field { margin: 0; min-width: 0; }
+.lvl-line .inv-field input { width: 100%; min-width: 0; }
+.lvl-what { display: grid; gap: 2px; align-self: center; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .lvl-line { grid-template-columns: 1fr 1fr; }
+  .lvl-what { grid-column: 1 / 3; }
+  .ord-lines thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .ord-lines, .ord-lines tbody { display: block; }
+  .ord-lines tr { display: grid; padding: 8px 0; border-bottom: 1px solid #d5e0dc; }
+  .ord-lines td { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; border: 0; padding: 3px 0; }
+  .ord-lines td:first-child { display: block; font-weight: 700; }
+  .ord-lines td:not(:first-child)::before { content: attr(data-label); grid-row: 1 / 3; color: #4f6460; }
+  .ord-lines td > * { grid-column: 2; }
+}
+
+/* F110: the lists of the stock on a phone. A row is a card: its name, then every value under the name of its column. */
+@media (max-width: 640px) {
+  .stock-rows > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .stock-rows, .stock-rows > tbody { display: block; }
+  .stock-rows > tbody > tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; padding: 12px 0; border-bottom: 1px solid #c9d8d3; }
+  .stock-rows > tbody > tr[hidden] { display: none; }
+  .sales-table.stock-rows > tbody > tr > td { min-width: 0; border: 0; padding: 0; font-size: 15px; text-align: left; overflow-wrap: anywhere; }
+  .sales-table.stock-rows > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 400; color: #5b6b69; }
+  .sales-table.stock-rows > tbody > tr > td:first-child { font-size: 16px; font-weight: 700; }
+  .sales-table.stock-rows > tbody > tr > td:first-child::before, .sales-table.grp-items > tbody > tr > td:nth-child(2)::before { content: none; }   /* the card's name needs no name */
+  .sales-table.stock-rows > tbody > tr > td:has(> details) { grid-column: 1 / -1; }
+  .sales-table.stock-rows > tbody > tr > td:first-child, .stock-rows > tbody > tr > td:not([data-label]) { grid-column: 1 / -1; }
+  .sales-table.stock-rows > tbody > tr > td:empty { display: none; }
+  .grp-items.stock-rows > tbody > tr { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr); }
+  .sales-table.stock-rows.grp-items > tbody > tr > td:first-child { grid-column: 1; grid-row: 1 / span 4; }
+  .sales-table.stock-rows.grp-items > tbody > tr > td:nth-child(2) { grid-column: 2 / -1; font-size: 16px; font-weight: 700; }
+  .sales-table.stock-rows.grp-items > tbody > tr > td:last-child { grid-column: 2 / -1; }
+}
+.cnt-qty { width: 8em; min-height: 48px; padding: 0 12px; border: 1px solid #c3d5cf; border-radius: 10px; background: #fff; color: inherit; font: inherit; font-size: 16px; }
+/* A tick and its words stand on one line. */
+.inv-field:has(> input[type=checkbox]) { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; min-height: 48px; }
+.inv-field > input[type=checkbox] { flex: none; width: 22px; height: 22px; min-height: 0; margin: 0; }

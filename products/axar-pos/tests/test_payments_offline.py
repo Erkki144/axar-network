@@ -1,9 +1,8 @@
 """C3 bill payments on an offline till (edge node, O1b/O1c).
 
 A table bill settled on the till is journaled AND queued for sync like a cash
-sale; the central server does not re-create split/card/transfer bills
-automatically yet, so the entry is acknowledged as quarantined for a manager
-(never lost). The offline limit stops new bill payments too."""
+sale, and the centre records it with its payments (more in test_till_bills.py).
+The offline limit stops new bill payments too."""
 
 import json
 from datetime import timedelta
@@ -15,9 +14,9 @@ from sqlalchemy import select
 from axar_pos import offline
 from axar_pos.api import create_app
 from axar_pos.config import Settings
-from axar_pos.models import DiningTable, Location, Product, Register, SyncOutbox, Tenant
+from axar_pos.models import DiningTable, Location, Order, Product, Register, SyncOutbox, Tenant
 
-from conftest import Api
+from conftest import SalesOnlyTill
 from test_offline_sync import DEVICE, Net, agent, central, central_sales  # noqa: F401
 from test_payments import bill, open_bill, pay
 
@@ -40,13 +39,13 @@ def edge(tmp_path, clock):
     with app.state.session_factory() as s:
         offline.record_contact(s, tenant_id="t-a", device_id=DEVICE, now=clock(), limit_hours=72)
     with TestClient(app) as c:
-        api = Api(c, "t-a")
+        api = SalesOnlyTill(c, "t-a")
         api.app = app
         yield api
     app.state.engine.dispose()
 
 
-def test_bill_paid_offline_is_queued_and_reaches_the_review_queue(edge, central, app, clock):
+def test_a_table_bill_paid_offline_is_recorded_at_the_same_table(edge, central, app, clock):
     edge.open_drawer(0)
     o = open_bill(edge, [("KOHV", 2)])
     assert pay(edge, o["id"], "card", 200, 500).status_code == 201
@@ -60,10 +59,13 @@ def test_bill_paid_offline_is_queued_and_reaches_the_review_queue(edge, central,
         assert sorted(body["tenders"]) == [["card", 200], ["cash", 300]]
     agent(edge, Net(central.c), clock).run_until_idle()
     with edge.app.state.session_factory() as s:
-        assert s.scalars(select(SyncOutbox)).one().status == "quarantined"   # acknowledged, not lost
-    [q] = central.as_role("manager").get("/api/v1/sync/quarantine").json()
-    assert "table bill paid offline" in q["reason"] and q["payload"]["order_id"] == o["id"]
-    assert central_sales(app) == []                                         # not re-created automatically
+        assert s.scalars(select(SyncOutbox)).one().status == "acked"
+    assert central.as_role("manager").get("/api/v1/sync/quarantine").json() == []
+    [sale] = central_sales(app)
+    assert (sale.total_cents, sale.payment_method, sale.cash_due_cents) == (500, "mixed", 300)
+    with app.state.session_factory() as s:
+        order = s.scalar(select(Order).where(Order.sale_id == sale.id))
+        assert (order.id, order.status, order.table.code, order.table.kind) == (o["id"], "paid", "A1", "table")
 
 
 def test_offline_limit_stops_bill_payments_but_replays_still_answer(edge, clock):

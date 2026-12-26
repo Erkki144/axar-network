@@ -9,7 +9,8 @@
         "F02",
         "F03",
         "F04",
-        "F28"
+        "F28",
+        "F35"
       ],
       "backend": [
         {
@@ -31,6 +32,10 @@
         {
           "node": "tests/test_offline_money_strict.py::test_price_change_between_quote_and_sale_cannot_hide_behind_same_cash_rounding",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_sale_time.py::test_vat_rate_is_the_one_of_the_sale_day",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -49,9 +54,17 @@
         "F07",
         "F08",
         "F09",
-        "F11"
+        "F11",
+        "F47",
+        "F48",
+        "F50",
+        "F56"
       ],
       "backend": [
+        {
+          "node": "tests/test_refund_at_its_till.py::test_the_centre_does_not_refund_a_tills_sale",
+          "minimum_cases": 2
+        },
         {
           "node": "tests/test_crash_recovery.py::test_lost_response_after_commit_never_sells_twice",
           "minimum_cases": 1
@@ -67,6 +80,18 @@
         {
           "node": "tests/test_offline_sync.py::test_lost_response_and_replayed_batches_never_duplicate",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bills.py::test_a_card_sale_made_without_the_centre_is_recorded_there",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bills.py::test_a_payment_the_centre_already_has_is_not_taken_again",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_card_refund.py::test_a_card_refund_made_without_the_centre_is_recorded_there",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -77,6 +102,10 @@
         {
           "node": "tests_e2e/test_bill_payments_ui.py::test_declined_card_and_lost_card_answer_reconciled",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_recovery_note_disposition_ui.py::test_an_unanswered_refund_with_goods_is_recovered",
+          "minimum_cases": 2
         }
       ]
     },
@@ -88,7 +117,10 @@
         "F13",
         "F14",
         "F18",
-        "F31"
+        "F31",
+        "F35",
+        "F47",
+        "F48"
       ],
       "backend": [
         {
@@ -106,11 +138,39 @@
         {
           "node": "tests/test_device_journal.py::test_deleted_entry_and_edited_hash_are_detected",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_sale_time.py::test_sale_and_refund_synced_next_day_keep_their_own_day_and_moment",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_sale_time.py::test_a_day_with_a_z_report_never_changes_and_the_sale_waits_visibly",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_sale_time.py::test_z_waits_for_the_open_shift_that_took_in_the_late_sale",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bills.py::test_a_split_bill_puts_only_its_cash_in_the_drawer",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bills.py::test_cash_taken_in_an_earlier_shift_goes_to_that_shift",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_card_refund.py::test_in_a_closed_shift_it_changes_no_cash_and_no_count",
+          "minimum_cases": 1
         }
       ],
       "browser": [
         {
           "node": "tests_e2e/test_day_closing_ui.py::test_x_report_on_the_till_and_z_close_in_the_office",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_setup_ui.py::test_card_and_split_sales_made_while_the_centre_is_down_reach_it",
           "minimum_cases": 1
         }
       ]
@@ -122,9 +182,18 @@
         "F12",
         "F15",
         "F20",
-        "F27"
+        "F27",
+        "F32",
+        "F33",
+        "F34",
+        "F51",
+        "F111"
       ],
       "backend": [
+        {
+          "node": "tests/test_revoked_till_stops.py::test_a_signed_in_cashier_can_neither_sell_nor_refund_any_more",
+          "minimum_cases": 1
+        },
         {
           "node": "tests/test_tenancy_and_identity.py::test_cannot_read_or_list_another_tenants_sales",
           "minimum_cases": 1
@@ -140,11 +209,103 @@
         {
           "node": "tests/test_offline_authority.py::test_another_devices_version_is_refused",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_login.py::test_unlock_online_then_sell_and_refund_offline_and_everything_arrives_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_login.py::test_deactivation_ends_the_open_session_and_the_offline_pin",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_edge_login.py::test_online_rejected_guesses_count_toward_offline_device_lock",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_login.py::test_central_lock_survives_disconnect_and_restart",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_login.py::test_offline_unlock_ends_with_the_offline_limit_and_with_a_clock_set_back",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_sync.py::test_the_thread_delivers_sales_once_with_nobody_signed_in",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_sync.py::test_the_device_token_opens_only_its_own_journal",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_sync.py::test_sales_that_never_get_through_are_reported_although_signing_in_works",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_edge_setup.py::test_a_number_the_centre_only_has_in_the_journal_is_not_given_out_again",
+          "minimum_cases": 3
+        },
+        {
+          "node": "tests/test_edge_sync.py::test_a_wifi_login_page_or_a_stranger_acks_nothing_and_renews_nothing",
+          "minimum_cases": 20
+        },
+        {
+          "node": "tests/test_pin_identity.py::test_wrong_unknown_and_not_granted_pins_look_identical_and_lock_the_device",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_identity.py::test_new_pins_are_four_ascii_digits_legacy_still_works_until_reset",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_staff_one_step.py::test_person_grants_and_pin_are_saved_together_and_the_pin_works",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_staff_one_step.py::test_a_drawn_pin_that_is_taken_is_drawn_again_without_a_half_saved_person",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_identity.py::test_server_generated_pin_is_unique_and_shown_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_correct_draft_permissions.py::test_receipt_location_scope_prevents_every_foreign_warehouse_write",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_correct_draft_permissions.py::test_receipt_list_scope_precedes_limit_and_preserves_linked_status",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_correct_draft_permissions.py::test_last_price_source_respects_document_scope",
+          "minimum_cases": 1
         }
       ],
       "browser": [
         {
           "node": "tests_e2e/test_offline_banner.py::test_a_person_without_permission_is_told_so_and_the_basket_stays",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_login_ui.py::test_pin_opens_the_till_and_sells_after_the_centre_has_gone",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_login_ui.py::test_centre_lock_stays_locked_after_real_disconnect",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_login_ui.py::test_sales_made_while_the_centre_was_down_arrive_by_themselves_after_sign_out",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_server_auth.py::test_office_generates_a_pin_and_limits_tills_and_the_till_obeys",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_purchase_total_ui.py::test_location_manager_receives_only_in_own_warehouse",
           "minimum_cases": 1
         }
       ]
@@ -154,7 +315,10 @@
       "rule": "A receipt affects the correct warehouse once; draft and ambiguous cost evidence cannot become a posting.",
       "failure_catalog_ids": [
         "F22",
-        "F26"
+        "F26",
+        "F53",
+        "F54",
+        "F58"
       ],
       "backend": [
         {
@@ -172,11 +336,27 @@
         {
           "node": "tests/test_purchase_cost_evidence.py::test_opposing_open_variances_never_hide_each_other",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_correct_draft_document.py::test_posting_and_correcting_at_once_never_books_both",
+          "minimum_cases": 4
+        },
+        {
+          "node": "tests/test_draft_document_links.py::test_a_note_with_an_invoice_is_neither_cancelled_nor_corrected",
+          "minimum_cases": 1
         }
       ],
       "browser": [
         {
           "node": "tests_e2e/test_inventory_ui.py::test_invoice_to_stock_to_recipe_to_sale",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_correct_draft_ui.py::test_a_wrong_draft_is_corrected_and_another_one_removed",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_delivery_note_ui.py::test_an_invoice_for_a_delivery_note_changes_the_cost_not_the_quantity",
           "minimum_cases": 1
         }
       ]
@@ -186,7 +366,8 @@
       "rule": "Production and sale record exact original recipe/component references, not mutable present-day settings.",
       "failure_catalog_ids": [
         "F29",
-        "F30"
+        "F30",
+        "F52"
       ],
       "backend": [
         {
@@ -214,6 +395,18 @@
         {
           "node": "tests_e2e/test_office_invoices_ui.py::test_invoice_shows_100th_recipe_component_and_direct_line_separately",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_exact_quantity_ui.py::test_resaving_an_untouched_recipe_keeps_every_gram",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_exact_quantity_ui.py::test_resaving_a_batch_recipe_keeps_ingredient_and_yield",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_exact_quantity_ui.py::test_resaving_a_stock_count_keeps_the_counted_quantity",
+          "minimum_cases": 1
         }
       ]
     },
@@ -223,7 +416,9 @@
       "failure_catalog_ids": [
         "F26",
         "F29",
-        "F30"
+        "F30",
+        "F35",
+        "F108"
       ],
       "backend": [
         {
@@ -237,11 +432,35 @@
         {
           "node": "tests/test_books_mapping.py::test_cross_outlet_refund_books_revenue_at_sale_and_cash_at_historical_drawer",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_offline_sale_time_stock.py::test_enrolled_till_stock_moves_at_the_sale_and_a_later_count_is_not_charged_twice",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_refund_money_only.py::test_the_money_is_recorded_and_stock_stays_as_it_is",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_refund_money_only.py::test_a_refund_that_waits_for_another_reason_keeps_its_goods",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_last_purchase_price.py::test_goods_that_never_came_are_not_a_purchase",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_last_purchase_price.py::test_the_price_is_what_was_received_by_the_last_check",
+          "minimum_cases": 1
         }
       ],
       "browser": [
         {
           "node": "tests_e2e/test_late_invoice_variance_ui.py::test_invoice_before_the_refund_the_office_sees_the_difference_back_in_stock",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_setup_ui.py::test_a_return_the_centre_cannot_put_back_is_accepted_as_money_in_office",
           "minimum_cases": 1
         }
       ]
@@ -253,7 +472,8 @@
         "F07",
         "F26",
         "F27",
-        "F31"
+        "F31",
+        "F38"
       ],
       "backend": [
         {
@@ -279,6 +499,22 @@
         {
           "node": "tests/test_offline_cash_closing.py::test_cash_count_and_quarantined_claim_stay_distinct_through_z",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_drawer_sync.py::test_a_whole_offline_shift_is_the_same_at_the_centre",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_drawer_sync.py::test_a_shift_closes_although_one_of_its_sales_waits_and_says_so",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_drawer_sync.py::test_a_dismissed_cash_movement_stays_visible",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_office_shift_close.py::test_a_working_tills_shift_is_never_closed_in_office",
+          "minimum_cases": 3
         }
       ],
       "browser": [
@@ -300,7 +536,8 @@
         "F21",
         "F26",
         "F27",
-        "F29"
+        "F29",
+        "F109"
       ],
       "backend": [
         {
@@ -320,6 +557,10 @@
         {
           "node": "tests_e2e/test_bistro_day_ui.py::test_a_bistro_day_from_packs_to_books",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_purchase_total_ui.py::test_a_late_answer_never_puts_another_goods_pack_on_the_line",
+          "minimum_cases": 2
         }
       ]
     }

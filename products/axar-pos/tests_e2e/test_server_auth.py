@@ -7,6 +7,7 @@ import base64
 import os
 import subprocess
 import sys
+import re
 import time
 
 import httpx
@@ -384,7 +385,7 @@ def test_office_generates_a_pin_and_limits_tills_and_the_till_obeys(till, auth_s
     pin = office.locator("#staff-pin-value").inner_text()
     if os.environ.get("AXAR_SHOT_DIR"):
         office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-pin-once.png"), full_page=True)
-    assert pin.isdigit() and len(pin) == 6
+    assert pin.isascii() and pin.isdigit() and len(pin) == 4
     office.click("#staff-pin-hide")
     expect(office.locator("#staff-pin-value")).to_have_count(0)
     # The new person got explicit grants for the chosen location's tills.
@@ -485,3 +486,101 @@ def test_office_activity_log_shows_who_did_what_and_the_problems(till, auth_serv
     if os.environ.get("AXAR_SHOT_DIR"):
         office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-log.png"), full_page=True)
     office.close()
+
+
+def test_unsaved_stock_work_waits_for_its_own_person_only(browser, auth_server):
+    """A session that ran out must not cost the half-written form; the next person must not see it."""
+    ctx = browser.new_context()
+    page = ctx.new_page()
+    answer = {}
+    page.on("response", lambda r: answer.update(body=r.text()) if r.url.endswith("/auth/login") and r.ok else None)
+    _office_login(page, auth_server)
+    page.click("#area-inventory")
+
+    def write(name):
+        page.click('[data-tab="warehouses"]')
+        page.fill("#wh-name", name)
+
+    def runs_out_and_back(who=None, by_hand=False):
+        if by_hand:
+            page.route("**/auth/logout", lambda r: r.fulfill(status=204))          # the token is used again below
+            page.click("#office-logout")
+        else:
+            page.route("**/api/v1/inventory/**", lambda r: r.fulfill(status=401, content_type="application/json", body='{"detail": "x"}'))
+            page.click('[data-tab="stock"]')
+        expect(page.locator("#login-user")).to_be_visible()
+        page.unroute("**/api/v1/inventory/**")
+        # one code works once in 30 s: the answer of the first login is given again
+        page.route("**/auth/login", lambda r: r.fulfill(status=200, content_type="application/json", body=answer["body"]))
+        if who:
+            def other(route):
+                got = route.fetch()
+                route.fulfill(response=got, json={**got.json(), "staff_id": who})
+            page.route("**/auth/me", other)
+        for x in ("tenant", "user", "password", "totp"):
+            page.fill(f"#login-{x}", "x")
+        page.click("#login-submit")
+        expect(page.locator('[data-tab="warehouses"]')).to_be_visible()
+
+    write("Külmladu")
+    runs_out_and_back()
+    page.click('[data-tab="warehouses"]')
+    expect(page.locator("#wh-name")).to_have_value("Külmladu")
+    runs_out_and_back(who="keegi-teine")
+    expect(page.locator('[data-tab="warehouses"]')).to_have_text("Laod")
+    page.click('[data-tab="warehouses"]')
+    expect(page.locator("#wh-name")).to_have_value("")
+    write("Baar")
+    runs_out_and_back(by_hand=True)                                                # signed out on purpose: nothing stays
+    page.click('[data-tab="warehouses"]')
+    expect(page.locator("#wh-name")).to_have_value("")
+    ctx.close()
+
+
+def test_a_pin_shown_once_is_not_there_for_the_next_person(browser, auth_server):
+    """F97: the PIN, the authenticator key and the device code of one manager stood in the office after they had signed
+    out, for whoever signed in next at the same open page. Unsaved text of the forms went the same way."""
+    ctx = browser.new_context()
+    page = ctx.new_page()
+    answer = {}
+    page.on("response", lambda r: answer.update(body=r.text()) if r.url.endswith("/auth/login") and r.ok else None)
+    page.route("**/auth/login", lambda r: r.fulfill(status=401, content_type="application/json", body=(
+        '{"error": "invalid_credentials", "message": "wrong login, password or code"}')))
+    page.goto(f"{auth_server.base}/office/")
+    page.click("#login-submit")
+    expect(page.locator(".dialog-error")).to_contain_text("Kasutajanimi, parool või kood on vale")
+    page.unroute("**/auth/login")
+    _office_login(page, auth_server)
+    page.click("#staff-create summary")
+    page.fill("#staff-new-name", "Uus Mees")
+    page.press("#staff-new-name", "Enter")
+    expect(page.locator("#staff-pin-value")).to_have_text(re.compile(r"^\d{4}$"))
+    if not page.locator("#staff-new-name").is_visible():
+        page.click("#staff-create summary")
+    page.fill("#staff-new-name", "Uus Mees")
+    page.press("#staff-new-name", "Enter")
+    expect(page.locator("#staff-create")).to_contain_text("Sellise nimega töötaja on juba olemas")
+    expect(page.locator("#staff-new-name")).to_have_attribute("aria-invalid", "true")
+    page.click("#office-tab-devices")
+    page.click("#device-create summary")
+    page.fill("#device-new-name", "Tahvel 2")
+    page.press("#device-new-name", "Enter")
+    expect(page.locator("#device-code-value")).not_to_be_empty()
+    page.click("#office-tab-staff")
+    expect(page.locator("#staff-pin-value")).to_be_visible()                      # the same person still finds it
+    expect(page.locator("#staff-new-name")).to_have_value("Uus Mees")
+
+    page.route("**/auth/logout", lambda r: r.fulfill(status=204))                 # the token is used again below
+    page.click("#office-logout")
+    page.route("**/auth/login", lambda r: r.fulfill(status=200, content_type="application/json", body=answer["body"]))
+    for x in ("tenant", "user", "password", "totp"):
+        page.fill(f"#login-{x}", "x")
+    page.click("#login-submit")
+    page.click("#office-tab-staff")
+    expect(page.locator("#staff-list")).to_be_visible()
+    expect(page.locator("#staff-pin-once")).to_have_count(0)
+    expect(page.locator("#staff-new-name")).to_have_value("")
+    page.click("#office-tab-devices")
+    expect(page.locator("#device-create")).to_be_visible()
+    expect(page.locator("#device-code-once")).to_have_count(0)
+    ctx.close()

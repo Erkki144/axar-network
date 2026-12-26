@@ -27,12 +27,13 @@ def original(inv):
 def insert_duplicate(app, first):
     # Synthetic direct writer, intentionally bypasses the route-level lock.
     # No production database is used; test owner's session only.
+    # Plain SQL: an older schema does not have the columns later migrations add to the model.
     with app.state.session_factory.begin() as s:
-        old = s.get(SupplierDocument, first)
-        s.add(SupplierDocument(id="old-duplicate", tenant_id=old.tenant_id, supplier_id=old.supplier_id,
-            doc_type="invoice", doc_no="INV-DUPLICATE", doc_date=old.doc_date, warehouse_id=old.warehouse_id,
-            matches_document_id=old.matches_document_id, status="draft", created_by=old.created_by,
-            created_at=old.created_at))
+        cols = ("tenant_id, supplier_id, doc_type, doc_date, warehouse_id, freight_cents, matches_document_id,"
+                " review, created_by, created_at")
+        s.execute(text(f"INSERT INTO supplier_documents (id, doc_no, status, {cols}) "
+                       f"SELECT 'old-duplicate', 'INV-DUPLICATE', 'draft', {cols} FROM supplier_documents WHERE id = :id"),
+                  {"id": first})
 
 
 def snapshot(app):
@@ -97,9 +98,10 @@ def test_pg_upgrade_and_rollback_preserve_the_database(inv, app, database_urls):
     assert snapshot(app) == old
     with pytest.raises(IntegrityError):
         insert_duplicate(app, first)
+    assert _migrate(url, "head")[0] == "0065"
+    assert snapshot(app) == old
     assert inv["m"].post(f"/api/v1/inventory/documents/{first}/post").status_code == 200
     assert stock_of(inv, inv["potato"])["value_cents"] == 5500
-    assert _migrate(url, "head")[0] == "0047"
 
 
 @pytest.mark.skipif(bool(__import__("os").environ.get("AXAR_TEST_PG")), reason="SQLite legacy upgrade")
@@ -143,7 +145,7 @@ def test_standalone_0047_database_cannot_silently_skip_0046(inv, app):
     original(inv)
     old = snapshot(app)
     with app.state.admin_engine.begin() as c:
-        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0047"
+        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0065"
         c.exec_driver_sql(f"DROP INDEX {NAME}")
     with pytest.raises(RuntimeError, match="supplier invoice link index"):
         migrate(app.state.admin_engine)

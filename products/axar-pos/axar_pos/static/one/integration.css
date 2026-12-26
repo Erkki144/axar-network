@@ -82,6 +82,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .inv-line .inv-item{flex:2 1 180px}.inv-line .inv-qty,.inv-line .inv-net{flex:1 1 110px;min-width:0}
 .inv-line [hidden]{display:none}
 .inv-line .inv-unit{flex:1 1 140px;min-width:0}.inv-line .inv-new-pack{flex:2 1 160px;min-width:0}.inv-line .inv-new-pack-size{flex:1 1 120px;min-width:0}
+.recipe-line .recipe-unit,.inv-line .inv-new-pack-unit{flex:0 0 76px}@media (max-width:480px){.recipe-line .inv-item{flex:1 1 100%}}
+.qty-with-unit{display:flex;gap:8px}.qty-with-unit input{flex:1 1 0;min-width:0;width:0}.qty-with-unit select{flex:0 0 76px}.qty-with-unit [hidden]{display:none}
 .inv-line .inv-qty-hint{flex:0 0 auto;font-weight:600;color:#0f5132}.inv-line .inv-qty-hint:empty{display:none}
 .inv-nonrec{display:flex;gap:6px;align-items:center;font-size:12px;color:#5f7772}
 .inv-lines{display:flex;flex-direction:column;gap:8px}
@@ -131,6 +133,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .recon-detail{white-space:pre-wrap;word-break:break-word;font-size:.8rem;max-height:220px;overflow:auto}
 .recon-trace{margin-top:18px;display:grid;gap:8px;max-width:640px}
 .trace-list{margin:4px 0;padding-left:18px;display:grid;gap:4px}
+.q-older-lines{margin:0 0 12px;padding-left:20px}
 .q-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .q-actions input{flex:1 1 220px;min-height:44px}
 
@@ -139,20 +142,21 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .sales-table .sale-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .sales-table .refund-later{font-size:11px;color:#6d7f7b;max-width:180px;line-height:1.3}
 
-/* Simulation 07.12 (ergonomics): on a phone the day's sales are cards, nothing is cut off. */
+/* Simulation 07.12 (ergonomics): on a phone the day's sales are cards, nothing is cut off.
+   Only the till's own list: the columns are placed by number (F110: every stock table lost its third column). */
 @media (max-width: 640px) {
-  .sales-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .sales-table, .sales-table tbody { display: block; }
-  .sales-table tr { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center;
+  .day-sales thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .day-sales, .day-sales tbody { display: block; }
+  .day-sales tr { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center;
     padding: 10px 0; border-bottom: 1px solid #e8efec; }
-  .sales-table td { border: 0; padding: 2px 0; }
-  .sales-table td:nth-child(1) { font-weight: 700; }
-  .sales-table td:nth-child(3) { display: none; }            /* register: the till shows its own register */
-  .sales-table td:nth-child(5) { grid-column: 3; grid-row: 1; font-weight: 700; }
-  .sales-table td:nth-child(2) { grid-column: 2; grid-row: 1; color: #4a5a60; }
-  .sales-table td:nth-child(4) { grid-column: 1 / 3; grid-row: 2; color: #4a5a60; }
-  .sales-table td:nth-child(6) { grid-column: 1 / 4; grid-row: 3; }
-  .sales-table .refund-later { max-width: none; }
+  .day-sales td { border: 0; padding: 2px 0; }
+  .day-sales td:nth-child(1) { font-weight: 700; }
+  .day-sales td:nth-child(3) { display: none; }            /* register: the till shows its own register */
+  .day-sales td:nth-child(5) { grid-column: 3; grid-row: 1; font-weight: 700; }
+  .day-sales td:nth-child(2) { grid-column: 2; grid-row: 1; color: #4a5a60; }
+  .day-sales td:nth-child(4) { grid-column: 1 / 3; grid-row: 2; color: #4a5a60; }
+  .day-sales td:nth-child(6) { grid-column: 1 / 4; grid-row: 3; }
+  .day-sales .refund-later { max-width: none; }
 }
 .nav-item small { font-size: 12px; }
 .search-wrap input{height:100%}
@@ -214,6 +218,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .tender-buttons .tender-btn.card:hover:not(:disabled){background:#102c35}
 .tender-buttons .tender-btn[hidden]{display:none}
 .tender-buttons:has(> .tender-btn[hidden]){grid-template-columns:1fr}
+.delivered-btn{background:#1e6b45;border-color:#1e6b45;color:#fff;font-weight:800;min-height:48px}
 .send-btn{background:#fff7e8;border-color:#e7c98f;color:#7a4d06}
 .kitchen-hint{font-size:11px;color:#7a4d06;background:#fff7e8;border-radius:10px;padding:8px 10px;margin:0 0 10px;line-height:1.5}
 /* Bill payment screen */
@@ -251,6 +256,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .cart-note{font-size:11px;font-weight:800;color:#7a4d06;margin-top:3px}
 .note-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
 .note-chips button{min-height:44px;padding:0 12px;border:1px solid #e7c98f;background:#fffaf0;border-radius:22px;font-weight:700;color:#7a4d06}
+.ticket-moved{display:block;font-size:12px;font-weight:600;color:#5b5140}
+.station-tag.to-table{background:#1f4f8a;color:#fff;font-size:12px;letter-spacing:0}
 .ticket-note{font-weight:800;color:#a53030;line-height:1.4;padding-left:16px}
 
 /* Owner 07.12: void of an item the kitchen already has */
@@ -267,6 +274,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 @media (prefers-color-scheme: dark) {
   .void-btn { background: transparent; color: #f1948a; border-color: #f1948a; }
   .ticket.void { background: #3b1a17; }
+  .ticket-moved { color: #d8ccb5; }
   .ticket-list li.voided { color: #f1948a; }
 }
 
@@ -456,7 +464,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .grp-tree { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 8px; }
 .grp-node { min-height: 48px; text-align: left; border: 1px solid #dbe5e1; background: #fff; border-radius: 10px; padding: 0 12px; font-weight: 700; color: #1f4f47; }
 .grp-node.active { background: #193e49; color: #fff; border-color: #193e49; }
-.grp-node.grp-archived { color: #5b6b69; font-weight: 400; font-style: italic; }
+.grp-node.grp-archived:not(.active) { color: #5b6b69; }
+.grp-node.grp-archived { font-weight: 400; font-style: italic; }
 .grp-tools, .grp-new-item, .grp-move { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .grp-tools input, .grp-new-item input, .grp-new-item select, .grp-move select, #item-q { min-height: 48px; border: 1px solid #c9d3d6; border-radius: 10px; padding: 0 10px; font-size: 16px; background: #fff; flex: 1 1 200px; min-width: 0; }
 .grp-tools .secondary-btn, .grp-move .secondary-btn { width: auto; margin: 0; }
@@ -465,3 +474,21 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .grp-path { color: #4a5a60; }
 .grp-plan-list { margin: 6px 0 10px; padding-left: 18px; }
 @media (max-width: 720px) { .grp-wrap { grid-template-columns: minmax(0, 1fr); } .grp-tree { position: static; flex-direction: row; flex-wrap: wrap; } }
+
+/* Draft invoice actions: side by side where there is room, never stretched across the row. */
+.inv-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.inv-draft-actions .secondary-btn, #inv-cancelled { width: auto; margin: 0; }
+.inv-head { flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
+.inv-head .section-label { margin-inline-end: auto; }
+.inv-head .inv-add { width: auto; margin: 0; }
+.inv-kind { font-size: 13px; }
+.inv-find { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 10px 0; }
+.inv-find .inv-field { flex: 0 1 170px; }
+.inv-find .inv-field:first-child { flex: 1 1 240px; max-width: 420px; }
+.inv-find .secondary-btn { width: auto; min-height: 48px; margin: 6px 0; }
+.item-edit, .sup-edit { background: #fff; border: 1px solid #c9d8d4; border-radius: 12px; padding: 14px; margin: 12px 0; }
+.item-edit p, .sup-edit p { margin: 8px 0 12px; font-size: 14px; }
+.item-edit .dialog-error, .sup-edit .dialog-error { min-height: 0; margin: 8px 0 0; font-size: 15px; font-weight: 700; }
+.edit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.edit-actions button, .item-edit-open, .sup-edit-open { width: auto; margin: 0; min-height: 48px; }
+#sup-q { min-height: 48px; width: 100%; max-width: 420px; border: 1px solid #c9d3d6; border-radius: 10px; padding: 0 10px; font-size: 16px; background: #fff; }

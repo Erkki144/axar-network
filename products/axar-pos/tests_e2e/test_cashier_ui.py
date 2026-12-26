@@ -20,6 +20,9 @@ def open_drawer(page: Page, float_eur: str = "50,00"):
     page.fill("#float-input", float_eur)
     page.click("#confirm-open-drawer")
     expect(page.locator("#drawer-status")).to_contain_text("avatud")
+    # The live stream may show "avatud" before the dialog itself has closed; until then
+    # the till rightly ignores Enter in the search box.
+    expect(page.locator("#modal")).to_be_hidden()
 
 
 def drawer_action(page: Page, action_id: str):
@@ -99,8 +102,10 @@ def test_tablet_layout(tablet):
     expect(tablet.locator("#product-grid")).to_be_visible()
     no_horizontal_scroll(tablet)
     # Touch targets: product buttons and primary action at least 44 px tall.
-    assert tablet.locator("#product-grid .product").first.bounding_box()["height"] >= 44
-    assert tablet.locator("#pay-button").bounding_box()["height"] >= 44
+    # Found and measured in one step: the first live snapshot redraws the menu just after load, and
+    # bounding_box() of a card replaced between its two steps is None.
+    for target in ("#product-grid .product", "#pay-button"):
+        assert tablet.evaluate("(q) => document.querySelector(q).getBoundingClientRect().height", target) >= 44, target
 
 
 def test_empty_cart_and_closed_drawer_block_payment(phone):

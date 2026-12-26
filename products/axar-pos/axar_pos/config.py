@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Callable
+from typing import Any, Callable
 
 
 def utc_now() -> datetime:
@@ -47,6 +47,21 @@ class Settings:
     # authority-public-key` on the centre). Staff permissions not signed with
     # it are refused (#81 O2b).
     central_public_key: str | None = None
+    # Edge node: asks the centre to check a PIN (``edge_login.over_http`` of
+    # AXAR_POS_CENTRAL_URL). None = the centre is never reachable from here.
+    central_pin_login: Callable[[str, str], tuple[int, dict | None]] | None = None
+    # Edge node: pushes this till's journal to the centre (``edge_sync.over_http``
+    # of AXAR_POS_CENTRAL_URL and AXAR_POS_EDGE_DEVICE_TOKEN) from a background
+    # thread. None = nothing is sent from this process.
+    central_sync: Callable[[dict], tuple[int, dict | None]] | None = None
+    # Till's node that is set up at the till with a code from OFFICE (AXAR_POS_EDGE_STATE,
+    # ``edge_setup``): its own file, and how it asks the centre. The four edge/central
+    # settings above are then filled in from that file and from the centre's answer.
+    edge_state: Any = None
+    central_enroll: Callable[[str, str], tuple[int, dict | None]] | None = None
+    central_sync_for: Callable[[str], Callable[[dict], tuple[int, dict | None]]] | None = None
+    # ... and how it asks whether products and prices have changed since (``edge_catalog``).
+    central_catalog: Callable[[str, str | None], tuple[int, dict | None]] | None = None
     till_idle_minutes: int = 15
     session_absolute_hours: int = 12
     admin_idle_minutes: int = 15
@@ -75,7 +90,34 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        from . import edge_login, edge_sync
+
+        central_url = os.environ.get("AXAR_POS_CENTRAL_URL")
+        edge_device_id = os.environ.get("AXAR_POS_EDGE_DEVICE_ID") or None
+        device_token = os.environ.get("AXAR_POS_EDGE_DEVICE_TOKEN")
+        state, own = None, {}
+        if os.environ.get("AXAR_POS_EDGE_STATE"):
+            from . import edge_catalog, edge_setup
+
+            clash = [v for v in ("AXAR_POS_SECRET_KEY", "AXAR_POS_EDGE_DEVICE_ID", "AXAR_POS_EDGE_DEVICE_TOKEN",
+                                 "AXAR_POS_CENTRAL_PUBLIC_KEY", "AXAR_POS_DEMO_IDENTITY", "AXAR_POS_SEED_DEMO")
+                     if os.environ.get(v)]
+            if clash:
+                raise ValueError(f"AXAR_POS_EDGE_STATE holds this till's identity; remove {', '.join(clash)}")
+            if not central_url:
+                raise ValueError("a till with AXAR_POS_EDGE_STATE needs AXAR_POS_CENTRAL_URL")
+            own = {"central_enroll": edge_setup.over_http(central_url),
+                   "central_catalog": edge_catalog.over_http(central_url),
+                   "central_sync_for": lambda token: edge_sync.over_http(central_url, token)}
+            state = edge_setup.load(os.environ["AXAR_POS_EDGE_STATE"])
+            device_token = state.device_token
+        if central_url and edge_device_id and not device_token:
+            # PIN logins would keep renewing the offline limit while no sale ever leaves the till
+            raise ValueError("a till with AXAR_POS_CENTRAL_URL needs AXAR_POS_EDGE_DEVICE_TOKEN to send its sales")
         return cls(
+            edge_state=state, **own,
+            central_pin_login=edge_login.over_http(central_url) if central_url else None,
+            central_sync=edge_sync.over_http(central_url, device_token) if central_url and (edge_device_id or state) else None,
             database_url=os.environ.get("AXAR_POS_DATABASE_URL", cls.database_url),
             admin_database_url=os.environ.get("AXAR_POS_ADMIN_DATABASE_URL") or None,
             business_timezone=os.environ.get("AXAR_POS_TIMEZONE", cls.business_timezone),
@@ -83,11 +125,11 @@ class Settings:
             cash_rounding_step_cents=int(os.environ.get("AXAR_POS_CASH_ROUNDING", "5")),
             demo_identity=os.environ.get("AXAR_POS_DEMO_IDENTITY") == "1",
             seed_demo_data=os.environ.get("AXAR_POS_SEED_DEMO") == "1",
-            secret_key=os.environ.get("AXAR_POS_SECRET_KEY") or None,
+            secret_key=state.secret_key if state else os.environ.get("AXAR_POS_SECRET_KEY") or None,
             setup_code=os.environ.get("AXAR_POS_SETUP_CODE") or None,
             profile=os.environ.get("AXAR_POS_PROFILE", "dev"),
             inprocess_worker=os.environ.get("AXAR_POS_INPROCESS_WORKER") == "1",
-            edge_device_id=os.environ.get("AXAR_POS_EDGE_DEVICE_ID") or None,
+            edge_device_id=edge_device_id,
             central_public_key=os.environ.get("AXAR_POS_CENTRAL_PUBLIC_KEY") or None,
             till_idle_minutes=int(os.environ.get("AXAR_POS_TILL_IDLE_MINUTES", "15")),
             db_pool_timeout_s=float(os.environ.get("AXAR_POS_DB_POOL_TIMEOUT", "5")),

@@ -94,7 +94,7 @@ def test_manifest_refers_to_existing_catalogue_and_source_files():
     root = MANIFEST.parents[2].parent
     # POS is products/axar-pos, so repo is its grandparent.
     catalogue = root / "docs" / "blueprint" / "FAILURE_CATALOG.md"
-    valid = set(re.findall(r"^\| (F\d\d) \|", catalogue.read_text(encoding="utf-8"), re.M))
+    valid = set(re.findall(r"^\| (F\d{2,3}) \|", catalogue.read_text(encoding="utf-8"), re.M))
     for rule in manifest["invariants"]:
         assert rule["failure_catalog_ids"] and set(rule["failure_catalog_ids"]) <= valid
     for lane in ["sqlite", "browser"]:
