@@ -73,7 +73,7 @@ def test_invoice_to_stock_to_recipe_to_sale(page):
     expect(page.locator(".inv-form .dialog-error")).to_contain_text("juba olemas")
     # 3) stock
     page.locator('[data-tab="stock"]').click()
-    potato = page.locator("tr[data-item^='KARTUL']")
+    potato = page.locator("tr[data-item]:has(td:text-is('Kartul'))")
     expect(potato).to_contain_text("10 kg")
     expect(potato).to_contain_text("50,00 €")
     expect(potato).to_contain_text("5,00 €/kg")
@@ -107,8 +107,8 @@ def test_invoice_to_stock_to_recipe_to_sale(page):
     # 6) consumption arrives on the stock card (in-process worker, no manual step)
     open_inventory(page)
     page.locator('[data-tab="stock"]').click()
-    expect(page.locator("tr[data-item^='KARTUL']")).to_contain_text("9,6 kg", timeout=10_000)
-    page.locator("tr[data-item^='KARTUL'] button").click()
+    expect(page.locator("tr[data-item]:has(td:text-is('Kartul'))")).to_contain_text("9,6 kg", timeout=10_000)
+    page.locator("tr[data-item]:has(td:text-is('Kartul')) button").click()
     sale = page.locator("tr[data-kind='sale_consumption']")
     expect(sale).to_contain_text("Müük")
     expect(sale).to_contain_text("2,00 €")                            # COGS of 0,4 kg
@@ -143,11 +143,11 @@ def test_stock_card_redrawn_by_click_and_live_event_at_once_shows_one_table(page
     together drew the card twice (two tables, every movement shown twice)."""
     _post_invoice(page, "A-1", "10", "50,00", new_item=True)
     page.locator('[data-tab="stock"]').click()
-    expect(page.locator("tr[data-item^='KARTUL']")).to_contain_text("10 kg")
+    expect(page.locator("tr[data-item]:has(td:text-is('Kartul'))")).to_contain_text("10 kg")
 
     held = []
     page.route("**/api/v1/inventory/items/*/card", lambda route: held.append(route))
-    page.locator("tr[data-item^='KARTUL'] button").click()           # render 1: waits for the server
+    page.locator("tr[data-item]:has(td:text-is('Kartul')) button").click()           # render 1: waits for the server
     deadline = time.monotonic() + 5
     while not held and time.monotonic() < deadline:
         page.wait_for_timeout(50)

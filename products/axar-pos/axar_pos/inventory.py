@@ -106,10 +106,20 @@ class NoteHasInvoice(Conflict):
 # ------------------------------------------------------------- master data
 
 
-def create_item(s: Session, tenant_id: str, *, sku: str, name: str, kind: str, uom: str,
+def create_item(s: Session, tenant_id: str, *, sku: str | None, name: str, kind: str, uom: str,
                 group_id: int | None = None) -> Item:
     if kind not in ITEM_KINDS or uom not in UOMS:
         raise InvalidInventory("unknown item kind or unit")
+    if not (sku or "").strip():            # the next free number, as for products (the lock comes before the tree's)
+        from . import catalog
+
+        sku = catalog._next_sku(s, tenant_id)
+        low = " ".join(name.casefold().split())            # it also stops the same goods from being added twice
+        twin = next((x for x in s.execute(select(Item.sku, Item.name).where(
+            Item.tenant_id == tenant_id, Item.active.is_(True)).order_by(Item.id))
+            if " ".join(x.name.casefold().split()) == low), None)
+        if twin is not None:
+            raise Conflict(f"goods with this name exist already: {twin.sku}")
     if group_id is not None:               # G1: a new item goes straight into the chosen (active) group
         from .item_groups import active_group_for_items      # (item_groups imports this module)
 

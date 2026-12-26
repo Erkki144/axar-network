@@ -64,9 +64,11 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    korraga. Retseptid, laokaubad, lao rühmad ja müügikoha hinnakirjad failist on veel puudu.
    Mustand `claude/product-card-stock`: tootekaardil valitakse, mida müük laost võtab, ja lisatakse sealsamas uus
    laokaup koos lao rühmaga (F90). 
-   Mustand `claude/group-defaults`: uus toode saab käibemaksu ja köögi või baari oma rühmalt, tootenumber tuleb ise,
+   Ühendatud #317: uus toode saab käibemaksu ja köögi või baari oma rühmalt, tootenumber tuleb ise,
    Enter ja skanner töötavad, trükitu ei kao (F92).
-   Mustand `claude/stock-import`: laokaubad, lao rühmad ja menüütoodete retseptid failist ja tagasi, sama eelvaatega.
+   Ühendatud #318: laokaubad, lao rühmad ja menüütoodete retseptid failist ja tagasi, sama eelvaatega.
+   Mustand `claude/stock-form-comfort`: laovormides viib Enter edasi, viga on oma lahtri juures ja eesti keeles, pooleli töö ei kao
+   vahelehe vahetamisel ja uue kauba kood tuleb ise (F94).
    Veel puudu: partii retseptid ja müügikoha hinnakirjad failist.
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
    Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.

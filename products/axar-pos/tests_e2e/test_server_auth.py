@@ -485,3 +485,52 @@ def test_office_activity_log_shows_who_did_what_and_the_problems(till, auth_serv
     if os.environ.get("AXAR_SHOT_DIR"):
         office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], "office-log.png"), full_page=True)
     office.close()
+
+
+def test_unsaved_stock_work_waits_for_its_own_person_only(browser, auth_server):
+    """A session that ran out must not cost the half-written form; the next person must not see it."""
+    ctx = browser.new_context()
+    page = ctx.new_page()
+    answer = {}
+    page.on("response", lambda r: answer.update(body=r.text()) if r.url.endswith("/auth/login") and r.ok else None)
+    _office_login(page, auth_server)
+    page.click("#area-inventory")
+
+    def write(name):
+        page.click('[data-tab="warehouses"]')
+        page.fill("#wh-name", name)
+
+    def runs_out_and_back(who=None, by_hand=False):
+        if by_hand:
+            page.route("**/auth/logout", lambda r: r.fulfill(status=204))          # the token is used again below
+            page.click("#office-logout")
+        else:
+            page.route("**/api/v1/inventory/**", lambda r: r.fulfill(status=401, content_type="application/json", body='{"detail": "x"}'))
+            page.click('[data-tab="stock"]')
+        expect(page.locator("#login-user")).to_be_visible()
+        page.unroute("**/api/v1/inventory/**")
+        # one code works once in 30 s: the answer of the first login is given again
+        page.route("**/auth/login", lambda r: r.fulfill(status=200, content_type="application/json", body=answer["body"]))
+        if who:
+            def other(route):
+                got = route.fetch()
+                route.fulfill(response=got, json={**got.json(), "staff_id": who})
+            page.route("**/auth/me", other)
+        for x in ("tenant", "user", "password", "totp"):
+            page.fill(f"#login-{x}", "x")
+        page.click("#login-submit")
+        expect(page.locator('[data-tab="warehouses"]')).to_be_visible()
+
+    write("Külmladu")
+    runs_out_and_back()
+    page.click('[data-tab="warehouses"]')
+    expect(page.locator("#wh-name")).to_have_value("Külmladu")
+    runs_out_and_back(who="keegi-teine")
+    expect(page.locator('[data-tab="warehouses"]')).to_have_text("Laod")
+    page.click('[data-tab="warehouses"]')
+    expect(page.locator("#wh-name")).to_have_value("")
+    write("Baar")
+    runs_out_and_back(by_hand=True)                                                # signed out on purpose: nothing stays
+    page.click('[data-tab="warehouses"]')
+    expect(page.locator("#wh-name")).to_have_value("")
+    ctx.close()

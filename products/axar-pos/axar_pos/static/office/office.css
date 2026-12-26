@@ -130,3 +130,5 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .office-app #cat-new .q-actions button, .office-app #gedit-submit, .office-app #group-submit, .office-app #card-take-group { width: auto; padding: 0 20px; }
 #goods-file, #recipe-file { margin-top: 28px; }
 #goods-file > .secondary-btn, #recipe-file > .secondary-btn, #goods-file .primary-btn, #recipe-file .primary-btn { width: auto; }
+.inv-kept { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 14px; margin-bottom: 14px; border-radius: 12px; background: #fff4d6; color: #5a4100; }
+.inv-kept .secondary-btn { width: auto; }
