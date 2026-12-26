@@ -13,7 +13,7 @@ FILLED = re.compile(r"\.value\s*=(?!=)[^;]*\b(formatQty|inputQty)\(")
 def test_no_office_input_is_filled_with_a_shortened_quantity():
     used = [(f.name, m.group(1)) for f in sorted(OFFICE.glob("*.mjs"))
             for m in FILLED.finditer(f.read_text(encoding="utf-8"))]
-    assert used.count(("inventory.mjs", "inputQty")) == 4      # ingredient, batch yield, stock count, draft invoice
+    assert used.count(("inventory.mjs", "inputQty")) == 5      # ingredient, batch yield, stock count, draft invoice, minimum
     assert not [x for x in used if x[1] == "formatQty"]
 
 

@@ -543,32 +543,43 @@ def _as_received(tenant_id: str):
             case((checked, ReceivingCheck.received_net_cents), else_=SupplierDocumentLine.net_cents))
 
 
+def _bought_for(tenant_id: str, warehouse_ids: set[int] | None) -> list:
+    """Conditions: the purchase was for one of these warehouses (None = any). An invoice of a delivery note is a
+    price for the goods of that note, so the note must be in scope as well (F111)."""
+    if warehouse_ids is None:
+        return []
+    notes = select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
+                                              SupplierDocument.warehouse_id.in_(warehouse_ids))
+    return [SupplierDocument.warehouse_id.in_(warehouse_ids),
+            or_(SupplierDocument.matches_document_id.is_(None), SupplierDocument.matches_document_id.in_(notes))]
+
+
 def last_prices(s: Session, tenant_id: str, item_id: int, *, warehouse_ids: set[int] | None = None) -> list[dict]:
     """What these goods last cost on a posted document, before VAT and without the freight: one row per supplier,
     the newest first. What did not arrive was not bought (F108), and goods that came for nothing (a note without
     prices, a gift) say nothing about the price."""
     _item(s, tenant_id, item_id)
+    return [{k: v for k, v in x.items() if k != "item_id"}
+            for x in last_prices_of(s, tenant_id, [item_id], warehouse_ids=warehouse_ids)]
+
+
+def last_prices_of(s: Session, tenant_id: str, item_ids: list[int], *,
+                   warehouse_ids: set[int] | None = None) -> list[dict]:
+    """``last_prices`` of several goods at once (the order list shows the same price as the purchase form)."""
     newest = (SupplierDocument.doc_date.desc(), SupplierDocument.posted_at.desc(), SupplierDocument.id.desc(),
               SupplierDocumentLine.line_no.desc())
     check, qty, net = _as_received(tenant_id)
-    rows = (select(SupplierDocument.supplier_id, SupplierDocument.doc_no, SupplierDocument.doc_date,
+    rows = (select(SupplierDocumentLine.item_id, SupplierDocument.supplier_id, SupplierDocument.doc_no, SupplierDocument.doc_date,
                    net.label("net_cents"), qty.label("qty_micro"),
-                   func.row_number().over(partition_by=SupplierDocument.supplier_id, order_by=newest).label("nth"),
+                   func.row_number().over(partition_by=(SupplierDocumentLine.item_id, SupplierDocument.supplier_id),
+                                              order_by=newest).label("nth"),
                    func.row_number().over(order_by=newest).label("place"))
             .join(SupplierDocumentLine, SupplierDocumentLine.document_id == SupplierDocument.id)
             .outerjoin(*check)
             .where(SupplierDocument.tenant_id == tenant_id, SupplierDocumentLine.tenant_id == tenant_id,
-                   SupplierDocument.status == "posted", SupplierDocumentLine.item_id == item_id, net > 0, qty > 0))
-    if warehouse_ids is not None:
-        # A matched invoice refers to the original receipt, not a second arrival
-        # at the warehouse typed on the invoice. Both paper and source must be in scope.
-        source_ids = select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
-                                                       SupplierDocument.warehouse_id.in_(warehouse_ids))
-        rows = rows.where(SupplierDocument.warehouse_id.in_(warehouse_ids),
-                          or_(SupplierDocument.matches_document_id.is_(None),
-                              SupplierDocument.matches_document_id.in_(source_ids)))
-    rows = rows.subquery()
-    return [{"supplier_id": r.supplier_id, "doc_no": r.doc_no, "doc_date": r.doc_date.isoformat(),
+                   SupplierDocument.status == "posted", SupplierDocumentLine.item_id.in_(item_ids),
+                   net > 0, qty > 0, *_bought_for(tenant_id, warehouse_ids)).subquery())
+    return [{"item_id": r.item_id, "supplier_id": r.supplier_id, "doc_no": r.doc_no, "doc_date": r.doc_date.isoformat(),
              "unit_cost_micro": _unit_cost_micro(r.net_cents, r.qty_micro)}
             for r in s.execute(select(rows).where(rows.c.nth == 1).order_by(rows.c.place))]
 

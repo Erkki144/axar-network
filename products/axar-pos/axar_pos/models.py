@@ -1334,6 +1334,26 @@ class StockBalance(Base):
     last_unit_cost_micro: Mapped[int] = mapped_column(BigInteger, default=0)  # cents per base unit * 1e6
 
 
+class StockLevel(Base):
+    """When goods are ordered (below ``min``) and up to how much (``target``, or the minimum), per warehouse.
+    Advice only (stock_order.py): no money, no stock."""
+
+    __tablename__ = "stock_levels"
+    __table_args__ = (
+        CheckConstraint("min_qty_micro IS NULL OR min_qty_micro > 0", name="ck_stock_level_min_positive"),
+        CheckConstraint("target_qty_micro IS NULL OR (min_qty_micro IS NOT NULL AND target_qty_micro >= min_qty_micro)",
+                        name="ck_stock_level_target"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), primary_key=True, autoincrement=False)
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), primary_key=True, autoincrement=False)
+    min_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    target_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    changed_by: Mapped[str] = mapped_column(String(64))
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class StockMovement(Base):
     """Append-only. kind: receipt | supplier_return | sale_consumption |
     production_consumption | production_output | invoice_adjustment |

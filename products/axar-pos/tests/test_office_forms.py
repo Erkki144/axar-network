@@ -54,7 +54,7 @@ def test_every_refusal_of_the_stock_is_said_in_estonian():
     words = (ROOT / "static/office/stock-words.mjs").read_text(encoding="utf-8")
     said = re.findall(r"^  \[/(.+?)/, \(", words, re.M)
     assert len(said) > 60
-    server = _refusals("inventory.py") + _refusals("item_groups.py")
+    server = _refusals("inventory.py") + _refusals("item_groups.py") + _refusals("stock_order.py")
     english = [(n, w) for n, w in server if not w.startswith(WORKER + ESTONIAN) and not any(re.search(r, w) for r in said)]
     assert not english, english
     lost = [r for r in said if r != "^Viga 422$" and not any(re.search(r, w) for _, w in server)]

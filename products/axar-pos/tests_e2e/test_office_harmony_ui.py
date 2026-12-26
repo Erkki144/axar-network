@@ -74,6 +74,16 @@ def test_every_form_of_the_office_is_filled_the_same_way(page):  # noqa: F811
             line.locator(".inv-item").select_option(label="Jahu (kg)")
             line.locator(".inv-qty").fill("10")
             look("ladu-ostuarve")
+        elif name == "stock":
+            p.click("#ord-open")
+            p.click("#ord-levels")
+            p.get_by_label("Jahu: telli, kui alla (kg)").fill("5")
+            look("ladu-miinimumid")
+            p.click("#lvl-save")
+            expect(p.locator("#lvl-msg")).to_contain_text("Salvestatud")
+            p.click("#lvl-back")
+            expect(p.locator(".ord-group")).to_have_count(1)
+            look("ladu-tellimine")
         elif name == "production":
             p.select_option("#prod-item", label="Jahu (kg)")
             p.wait_for_selector("#prod-lines .inv-item")
