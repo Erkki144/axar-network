@@ -556,6 +556,54 @@ def test_a_place_manager_reads_the_product_and_gets_no_field_that_cannot_be_fill
     w.ctx.close()
 
 
+@pytest.mark.parametrize("role", ["owner", "manager"])
+def test_the_costs_of_another_place_are_a_dash_and_the_page_says_why(browser, auth_server, role):  # noqa: F811
+    """F119: a place manager sees how much the other places have; what it cost there is a dash, never 0 €."""
+    w = Work(browser, auth_server, role)
+    isle = w.api("POST", "/api/v1/admin/locations", {"code": "SAAR", "name": "Saare kohvik"})["warehouses"][0]["id"]
+    w.api("POST", "/api/v1/inventory/transfers", {"from_warehouse_id": w.far, "to_warehouse_id": isle,
+                                                  "lines": [{"item_id": w.goods["Jahu"], "qty_micro": 5_000_000}]}, key=True)
+    for wh in (w.wh, w.far):
+        w.api("POST", "/api/v1/inventory/production", {"output_item_id": w.goods["Taigen"], "warehouse_id": wh, "batches": 1}, key=True)
+    far = w.there["warehouses"][0]["name"]
+    w.visit()
+    body, owner = w.p.locator("#inv-body"), role == "owner"
+
+    def look(name, away, own=None):
+        """``away``/``own``: a row of another place and one of the own; its text has a sum in euros or a dash."""
+        assert ("€" in away.inner_text(), "—" in away.inner_text()) == (owner, not owner), away.inner_text()
+        if own is not None:
+            assert "€" in own.inner_text() and "—" not in own.inner_text(), own.inner_text()
+        expect(body.locator(".costs-hidden")).to_have_count(0 if owner else 1)
+        assert w.p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if os.environ.get("SHOTS"):
+            w.p.screenshot(path=f"{os.environ['SHOTS']}/{role}-{name}.png", full_page=True)
+
+    stock(w, "stock")
+    row = body.locator("tbody tr", has_text="Jahu")
+    look("stock", row.filter(has_text=far).first, row.filter(has_not_text=far).first)
+    expect(body).to_contain_text("Laovaru kokku" if owner else "Sinu koha laovaru kokku")
+    row.first.get_by_role("button").click()
+    w.settle()
+    moves = body.locator(".inv-card tbody tr")
+    look("card", moves.filter(has_text=far).first)
+    assert (moves.filter(has_text=far).locator("details").count() > 0) == owner        # no paper that is then refused
+    stock(w, "transfers")
+    look("transfers", body.locator(".inv-transfers tbody tr").first)
+    stock(w, "production")
+    row = body.locator(".inv-batches tbody tr")
+    look("batches", row.filter(has_text=far).first, row.filter(has_not_text=far).first)
+    assert row.locator("details").count() == (2 if owner else 1)
+    stock(w, "recipes")
+    w.go(".inv-offer[data-offer='Päevasupp']")
+    w.pick("#recipe-lines .recipe-line .inv-item", label="Kartul (kg)")
+    w.type("#recipe-lines .recipe-line .inv-qty", "200")
+    expect(w.p.locator("#cost-per-portion")).to_contain_text("€")
+    expect(w.p.locator("#recipe-cost").get_by_text("sinu koha lao hindadega")).to_have_count(0 if owner else 1)
+    assert w.errors == []
+    w.ctx.close()
+
+
 def test_a_lost_save_is_still_the_same_one_after_another_was_saved(browser, auth_server):  # noqa: F811
     """"Vajuta uuesti: topelt midagi ei salvestata" has to stay true when something else was saved in between.
 

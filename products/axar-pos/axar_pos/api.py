@@ -3414,6 +3414,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return set(s.scalars(select(inventory.Warehouse.id).where(
             inventory.Warehouse.tenant_id == who.tenant_id, inventory.Warehouse.location_id.in_(vis))))
 
+    COSTS = ("value_cents", "unit_cost_micro", "cogs_cents", "cost_cents", "unit_cost_cents")
+
+    def own_costs(s, who, rows: list[dict], places=("warehouse_id",)) -> list[dict]:
+        """F119 (owner 26.12): a place manager sees the quantities of every place, but what the goods cost only
+        where one of ``places`` of the row is the own warehouse. A hidden cost is None, never 0."""
+        own = _purchase_warehouses(s, who)
+
+        def hide(row: dict) -> dict:
+            return {k: None if k in COSTS else [hide(x) for x in v] if k == "lines" else v for k, v in row.items()}
+        return rows if own is None else [r if any(r[p] in own for p in places) else hide(r) for r in rows]
+
+    def whole_company_sums(who) -> None:
+        if who.visible_locations() is not None:
+            raise services.Forbidden("sums of all places are for the owner or a tenant-wide manager")
+
     def _own_purchase_document(s, who, document_id: str, *, check_source: bool = False):
         # Warehouse identity and the original note are fixed for the life of a
         # document; correction creates another row. Check scope before any
@@ -3580,7 +3595,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inventory/transfers")
     def inv_transfers(who: Stockkeeper, s: Db):
-        return inventory.list_transfers(s, who.tenant_id)
+        return own_costs(s, who, inventory.list_transfers(s, who.tenant_id), ("from_warehouse_id", "to_warehouse_id"))
 
     @app.post("/api/v1/inventory/production", status_code=201)
     def inv_produce(body: ProduceIn, who: Stockkeeper, s: Db, response: Response,
@@ -3696,7 +3711,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inventory/production")
     def inv_production(who: Stockkeeper, s: Db):
-        return inventory.list_production(s, who.tenant_id)
+        return own_costs(s, who, inventory.list_production(s, who.tenant_id))
 
     def _own_production_batch(s, who, batch_id: str):
         batch = s.scalar(select(inventory.ProductionBatch).where(
@@ -3717,7 +3732,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inventory/stock")
     def inv_stock(who: Stockkeeper, s: Db):
-        return inventory.stock(s, who.tenant_id)
+        return own_costs(s, who, inventory.stock(s, who.tenant_id))
 
     @app.get("/api/v1/inventory/to-order")
     def inv_to_order(who: Stockkeeper, s: Db):
@@ -3742,10 +3757,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inventory/items/{item_id}/card")
     def inv_card(item_id: int, who: Stockkeeper, s: Db):
-        return inventory.stock_card(s, who.tenant_id, item_id)
+        return own_costs(s, who, inventory.stock_card(s, who.tenant_id, item_id))
 
     @app.get("/api/v1/inventory/reconciliation")
     def inv_recon(who: Stockkeeper, s: Db):
+        whole_company_sums(who)
         return inventory.reconcile(s, who.tenant_id)
 
     @app.get("/api/v1/inventory/price-variances")
@@ -3754,6 +3770,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inventory/margin")
     def inv_margin(who: Stockkeeper, s: Db, business_date: date | None = None):
+        whole_company_sums(who)
         bdate = business_date or services.business_date_for(settings.clock(), settings)
         rep = services.daily_summary(s, who.tenant_id, bdate)
         revenue = rep["net_total_cents"] - rep["net_vat_cents"]  # net of VAT, after refunds
@@ -3847,7 +3864,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return inventory.preview_recipe(s, who.tenant_id, product_id=body.product_id,
                                         lines=[(x.item_id, x.qty_micro) for x in body.lines],
                                         yield_micro=body.yield_micro,
-                                        on=services.business_date_for(settings.clock(), settings))
+                                        on=services.business_date_for(settings.clock(), settings),
+                                        warehouse_ids=_purchase_warehouses(s, who))
 
     @app.get("/api/v1/inventory/offers")
     def inv_offers(who: Stockkeeper, s: Db):

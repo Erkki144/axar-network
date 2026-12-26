@@ -46,6 +46,22 @@ def filled(page):  # noqa: F811
     return p
 
 
+def test_the_name_of_a_column_stands_at_the_edge_of_its_numbers(filled):
+    """On a computer "Kogus" stood at the left edge of its column and the numbers at the right one."""
+    p, checked = filled, 0
+    p.set_viewport_size({"width": 1280, "height": 900})
+    for name in ("invoices", "stock", "transfers", "writeoffs", "production"):
+        tab(p, name)
+        expect(p.locator(".office-main table.stock-rows").first).to_be_visible()
+        off = p.evaluate("""() => [...document.querySelectorAll('.office-main table.stock-rows')].flatMap((t) =>
+          [...t.tBodies[0].rows].flatMap((tr) => [...tr.cells].map((c, i) => [c, t.tHead.rows[0].cells[i]])
+            .filter(([c, h]) => c.colSpan === 1 && h && h.textContent && c.classList.contains('num'))
+            .map(([c, h]) => [h.textContent, getComputedStyle(h).textAlign === getComputedStyle(c).textAlign])))""")
+        assert off and all(same for _, same in off), (name, off)
+        checked += len(off)
+    assert checked > 8
+
+
 def test_no_list_of_the_stock_loses_a_column_on_a_phone(filled):
     p, wrong, lists = filled, [], 0
     p.set_viewport_size({"width": 390, "height": 844})
