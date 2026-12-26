@@ -488,6 +488,29 @@ class SaleLine(Base):
     sale: Mapped[Sale] = relationship(back_populates="lines")
 
 
+class SaleGroupReceiptProof(Base):
+    """Complete original wire evidence, once per accepted receipt."""
+
+    __tablename__ = "sale_group_receipt_proofs"
+    inbox_id: Mapped[int] = mapped_column(ForeignKey("device_inbox.id"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    wire: Mapped[str] = mapped_column(Text)
+    local_receipt_no: Mapped[int] = mapped_column(Integer)
+    summary_hash: Mapped[str] = mapped_column(String(64))
+    received_at: Mapped[datetime]
+
+
+class SaleGroupProof(Base):
+    """Late analytical evidence, bound to the original accepted device journal.
+    Never changes a receipt, financial entry or stock movement."""
+
+    __tablename__ = "sale_group_proofs"
+    sale_line_id: Mapped[int] = mapped_column(ForeignKey("sale_lines.id"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    inbox_id: Mapped[int] = mapped_column(ForeignKey("sale_group_receipt_proofs.inbox_id"))
+    path: Mapped[str] = mapped_column(Text)
+
+
 class RefundAllocation(Base):
     """Mutable per-sale-line refund counter (one row per sale line, created
     with the sale). Changed only by a conditional UPDATE that refuses to go
@@ -1799,8 +1822,11 @@ class SyncOutbox(Base):
     server_result: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime]
     acked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    group_proof_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    group_proof_next_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
-    __table_args__ = (UniqueConstraint("tenant_id", "device_id", "seq", name="uq_sync_outbox_seq"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "device_id", "seq", name="uq_sync_outbox_seq"),
+                      Index("ix_sync_outbox_group_proof", "tenant_id", "device_id", "group_proof_status", "entry_type", "seq"))
 
 
 class DeviceCursor(Base):
@@ -1926,7 +1952,7 @@ class DayClosure(Base):
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan,
-               PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck)
+               PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck, SaleGroupReceiptProof, SaleGroupProof)
 
 
 class AppendOnlyViolation(RuntimeError):

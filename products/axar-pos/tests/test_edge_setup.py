@@ -50,7 +50,8 @@ class Till:
                                                           token),
             central_sync=self.sync(st.device_token), central_sync_for=self.sync,
             central_catalog=lambda token, have: self.net("/api/v1/sync/catalog", {"have": have}, token),
-            central_menu_ack=lambda token, body: self.net("/api/v1/sync/menu-applied", body, token))
+            central_menu_ack=lambda token, body: self.net("/api/v1/sync/menu-applied", body, token),
+            central_group_proof=lambda token, body: self.net("/api/v1/sync/group-proof", body, token))
         self.app = create_app(self.settings)
         self.f = self.app.state.session_factory
         self.http = TestClient(self.app)            # no lifespan: the tests run the sender's rounds themselves

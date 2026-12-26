@@ -224,15 +224,17 @@ def record(s: Session, settings, *, tenant_id: str, register_id: int, entry_type
         version = authority.current_version(s, tenant_id, settings.edge_device_id)
         document = payload if version is None else {**payload, "authority_version": version}
         body = _canonical(document)
+        group_proof_status = "not_needed"
         if entry_type == "sale" and len(body) > MAX_SYNC_PAYLOAD and "reporting_group_paths" in document:
             # Optional metadata must never strand a previously sendable money
             # entry. The local receipt retains its complete path. The centre
             # will explicitly classify this receipt as unknown, not guess.
             document = {k: v for k, v in document.items() if k != "reporting_group_paths"}
             body = _canonical(document)
+            group_proof_status = "pending"
         s.add(SyncOutbox(entry_id=e.id, tenant_id=tenant_id, device_id=settings.edge_device_id, seq=e.seq,
                          entry_type=entry_type, payload=body, payload_hash=_sha(body), status="pending",
-                         attempts=0, created_at=now))
+                         attempts=0, created_at=now, group_proof_status=group_proof_status))
     return e
 
 

@@ -59,7 +59,8 @@
         "F48",
         "F50",
         "F56",
-        "F83"
+        "F83",
+        "F99"
       ],
       "backend": [
         {
@@ -92,6 +93,10 @@
         },
         {
           "node": "tests/test_till_card_refund.py::test_a_card_refund_made_without_the_centre_is_recorded_there",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_group_proof_delivery_is_later_idempotent_and_never_resells",
           "minimum_cases": 1
         }
       ],
@@ -314,6 +319,14 @@
         {
           "node": "tests/test_group_history.py::test_legacy_and_invalid_device_group_claims_are_unknown_not_missing_money",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_group_proof_scope_size_and_append_only",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_oversized_group_proof_reconstructs_original_hash_not_current_tree",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -464,6 +477,10 @@
         },
         {
           "node": "tests/test_group_history.py::test_legacy_group_upgrade_preserves_existing_receipt_and_journal",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_late_group_proof_refund_follows_original_line",
           "minimum_cases": 1
         }
       ],
@@ -715,6 +732,10 @@
         {
           "node": "tests/test_group_history.py::test_group_metadata_never_strands_an_otherwise_sendable_large_receipt",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_prior_edge_schema_can_deliver_original_oversized_proof",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -744,6 +765,10 @@
         },
         {
           "node": "tests_e2e/test_catalog_ui.py::test_menu_placements_keep_variants_and_unplaced_barcode_canonical",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_setup_ui.py::test_large_offline_receipt_group_proof_is_visible_after_reconnect",
           "minimum_cases": 1
         }
       ]
