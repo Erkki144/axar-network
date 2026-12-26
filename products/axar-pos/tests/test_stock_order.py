@@ -1,14 +1,17 @@
 """Minimums per warehouse and the list of what to order (roadmap 3.6)."""
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from sqlalchemy import select
 
+from axar_pos import stock_order
 from axar_pos.models import AuthEvent, StockMovement
 from test_auth import settings, shop, world  # noqa: F401  (fixtures)
 from test_office_places import manager_office
 from test_production import KG, kitchen  # noqa: F401  (fixture)
+from test_receipt_turns import _waiting
 
 INV = "/api/v1/inventory"
 
@@ -122,13 +125,19 @@ def test_a_save_is_whole_repeatable_and_never_over_somebody_else(k):
     assert level(k, None, was=(5 * KG, 9 * KG)).json() == {"changed": 1} and lines(k) == []
 
 
-def test_two_people_at_the_same_moment(k):
-    """Nothing is there yet, both write their own number: one is kept, the other is told."""
-    with ThreadPoolExecutor(2) as pool:
-        answers = [f.result() for f in [pool.submit(level, k, n * KG) for n in (3, 4)]]
-    assert sorted(r.status_code for r in answers) == [200, 409], [r.text for r in answers]
-    kept = 3 * KG if answers[0].status_code == 200 else 4 * KG
-    assert lines(k)[0]["min_qty_micro"] == kept
+@pytest.mark.skipif(not os.environ.get("AXAR_TEST_PG"), reason="SQLite has one writer at a time")
+def test_the_second_waits_for_the_first_and_is_told(k, world):  # noqa: F811
+    """Nothing is there yet, and the second person saves while the first has not finished."""
+    with world.app.state.session_factory() as s, ThreadPoolExecutor(1) as pool:
+        stock_order.set_levels(s, "t-a", k["w1"], [{"item_id": k["item"], "min_qty_micro": 3 * KG, "target_qty_micro": None,
+                                                    "was_min": None, "was_target": None}],
+                               actor="esimene", now=world.app.state.settings.clock())
+        second = pool.submit(level, k, 4 * KG)
+        _waiting(world.app.state.session_factory, 1)
+        s.commit()
+        answer = second.result(10)
+    assert answer.status_code == 409 and "meanwhile" in answer.text, answer.text
+    assert lines(k)[0]["min_qty_micro"] == 3 * KG
 
 
 @pytest.mark.parametrize("low, target, words", [(None, KG, "needs its minimum"), (2 * KG, KG, "below the minimum")])
