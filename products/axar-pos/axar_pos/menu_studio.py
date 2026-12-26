@@ -8,11 +8,12 @@ unavailable product in a historical publication is not offered for sale.
 from __future__ import annotations
 
 import hashlib
+import heapq
 import json
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -134,24 +135,29 @@ def ensure_location(s: Session, tenant_id: str, location_id: int) -> None:
         raise NotFound('Müügikohta ei leitud.')
 
 
-def save(s: Session, tenant_id: str, location_id: int, body: SaveIn, actor: str, now: datetime) -> tuple[dict, bool]:
+_KEEP_SOURCE = object()
+
+
+def save(s: Session, tenant_id: str, location_id: int, body: SaveIn, actor: str, now: datetime,
+         *, source_id: int | None | object = _KEEP_SOURCE) -> tuple[dict, bool]:
     ensure_location(s, tenant_id, location_id)
     raw = canonical(body.layout)
     catalog._turn(s, tenant_id, f'menu:{location_id}')  # same per-outlet lock in publish; SQLite BEGIN IMMEDIATE
     _products(s, tenant_id, raw)
     d = _draft(s, tenant_id, location_id)
     current = d.version if d else 0
-    if d and d.layout == raw and body.expected_version in (current, current - 1):
+    basis = (d.source_publication_id if d else None) if source_id is _KEEP_SOURCE else source_id
+    if d and d.layout == raw and d.source_publication_id == basis and body.expected_version in (current, current - 1):
         return _draft_out(d), False  # lost save response or exact no-op
     if body.expected_version != current:
         raise Conflict('Menüü mustand on vahepeal muutunud. Ava uuesti ja võrdle.')
     if d is None:
         d = MenuDraft(tenant_id=tenant_id, location_id=location_id, version=1, layout=raw,
-                      updated_by=actor, updated_at=now)
+                      updated_by=actor, updated_at=now, source_publication_id=basis)
         s.add(d)
     else:
         d.version += 1
-        d.layout, d.updated_by, d.updated_at = raw, actor, now
+        d.layout, d.updated_by, d.updated_at, d.source_publication_id = raw, actor, now, basis
     s.flush()
     return _draft_out(d), True
 
@@ -192,11 +198,108 @@ def publication_version(s: Session, tenant_id: str, location_id: int, revision: 
 class ReuseIn(Strict):
     source_location_id: Id
     source_revision: Id
+    mode: Literal["copy", "link", "rebase"] = "copy"
 
 
 class ReuseConfirmIn(ReuseIn):
     expected_version: Version
     preview_hash: Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
+
+
+def _basis(s: Session, tenant_id: str, draft: MenuDraft | None) -> MenuPublication | None:
+    if draft is None or draft.source_publication_id is None:
+        return None
+    return s.scalar(select(MenuPublication).where(MenuPublication.tenant_id == tenant_id,
+                    MenuPublication.id == draft.source_publication_id,
+                    MenuPublication.location_id != draft.location_id))
+
+
+def _merge_rows(kind: str, base: list[dict], local: list[dict], incoming: list[dict],
+                conflicts: list[dict]) -> list[dict]:
+    """Three-way keyed merge. Never guess at a conflicting value or ordering.
+
+    Baseline ordering can be changed by one side (or identically by both).
+    New keys retain the adjacency constraints of their own side; incompatible
+    insertion anchors/cycles require an explicit human choice.
+    """
+    b, l, n = ({x['key']: x for x in rows} for rows in (base, local, incoming))
+    selected = {}
+    def conflict(key, field, old, ours, theirs):
+        conflicts.append({'kind': kind, 'key': key, 'field': field,
+                          'base': old, 'local': ours, 'incoming': theirs})
+    for key in sorted(b.keys() | l.keys() | n.keys()):
+        old, ours, theirs = b.get(key), l.get(key), n.get(key)
+        if ours == old:
+            value = theirs
+        elif theirs == old or ours == theirs:
+            value = ours
+        elif old is not None and ours is not None and theirs is not None:
+            value = {}
+            for field in old:
+                if ours[field] == old[field]:
+                    value[field] = theirs[field]
+                elif theirs[field] == old[field] or ours[field] == theirs[field]:
+                    value[field] = ours[field]
+                else:
+                    conflict(key, field, old[field], ours[field], theirs[field])
+        else:
+            conflict(key, 'row', old, ours, theirs)
+            value = None
+        if value is not None:
+            selected[key] = value
+    if conflicts:
+        return []
+    old_order, local_order, incoming_order = ([x['key'] for x in rows if x['key'] in selected]
+                                              for rows in (base, local, incoming))
+    old_keys = set(old_order)
+    lo = [k for k in local_order if k in old_keys]
+    ni = [k for k in incoming_order if k in old_keys]
+    if lo != old_order and ni != old_order and lo != ni:
+        conflict('*', 'order', old_order, lo, ni)
+        return []
+    chosen = lo if ni == old_order else ni
+    successors = {k: set() for k in selected}
+    degree = dict.fromkeys(selected, 0)
+    def edge(a, b):
+        if b not in successors[a]:
+            successors[a].add(b)
+            degree[b] += 1
+    for a, b in zip(chosen, chosen[1:]):
+        edge(a, b)
+    for order in (local_order, incoming_order):
+        for a, b in zip(order, order[1:]):
+            if a not in old_keys or b not in old_keys:
+                edge(a, b)
+    priority = {k: i for i, k in enumerate(dict.fromkeys(incoming_order + local_order))}
+    queue = [(priority[k], k) for k, count in degree.items() if not count]
+    heapq.heapify(queue)
+    result = []
+    while queue:
+        _, key = heapq.heappop(queue)
+        result.append(selected[key])
+        for child in successors[key]:
+            degree[child] -= 1
+            if not degree[child]:
+                heapq.heappush(queue, (priority[child], child))
+    if len(result) != len(selected):
+        conflict('*', 'order', old_order, local_order, incoming_order)
+        return []
+    return result
+
+
+def rebase_layout(base: dict, local: dict, incoming: dict) -> tuple[dict | None, list[dict]]:
+    conflicts: list[dict] = []
+    candidate = {kind: _merge_rows(kind, base[kind], local[kind], incoming[kind], conflicts)
+                 for kind in ('groups', 'placements')}
+    if conflicts:
+        return None, conflicts
+    # A structurally invalid combination (e.g. deleted parent with local child)
+    # is also a conflict; no partial application and no automatic parent move.
+    try:
+        return json.loads(canonical(LayoutIn.model_validate(candidate))), []
+    except (catalog.InvalidCatalog, ValidationError):
+        return None, [{'kind': 'layout', 'key': '*', 'field': 'structure',
+                       'base': None, 'local': None, 'incoming': None}]
 
 
 def reuse_preview(s: Session, tenant_id: str, target_id: int, body: ReuseIn, now: datetime) -> dict:
@@ -212,8 +315,16 @@ def reuse_preview(s: Session, tenant_id: str, target_id: int, body: ReuseIn, now
     pub = _publication(s, tenant_id, body.source_location_id, body.source_revision)
     if pub is None:
         raise NotFound("Menüüversiooni ei leitud.")
-    raw = pub.layout
-    ids = _ids(raw)
+    draft = _draft(s, tenant_id, target_id)
+    basis = _basis(s, tenant_id, draft)
+    candidate = json.loads(pub.layout)
+    conflicts = []
+    if body.mode == 'rebase':
+        if basis is None or basis.location_id != body.source_location_id or pub.revision <= basis.revision:
+            raise Conflict("Vali seotud alusmenüü uuem avaldatud versioon.")
+        candidate, conflicts = rebase_layout(json.loads(basis.layout), json.loads(draft.layout), candidate)
+    raw = json.dumps(candidate, ensure_ascii=False, sort_keys=True, separators=(',', ':')) if candidate else None
+    ids = _ids(raw) if raw is not None else set()
     products = {p.id: p for p in s.scalars(select(Product).where(
         Product.tenant_id == tenant_id, Product.id.in_(ids)))}
     local = {p['id']: p for p in catalog.till_catalog(s, tenant_id, target_id, now, product_ids=ids)}
@@ -228,11 +339,11 @@ def reuse_preview(s: Session, tenant_id: str, target_id: int, body: ReuseIn, now
                        'open_price': offer['open_price'] if offer else False,
                        'variants': offer['variants'] if offer else False})
     plan = {'source_location_id': body.source_location_id, 'source_revision': body.source_revision,
-            'target_location_id': target_id, 'source': {'id': pub.id, 'layout_hash': pub.layout_hash,
-                                                        'layout': json.loads(raw)},
-            'target': _draft_out(_draft(s, tenant_id, target_id)), 'offers': offers,
-            'can_apply': not any(x['status'] in ('missing', 'inactive', 'hidden') for x in offers)}
-    fingerprint = json.dumps([tenant_id, plan], ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+            'target_location_id': target_id, 'mode': body.mode, 'source': {'id': pub.id, 'layout_hash': pub.layout_hash,
+                                                        'layout': json.loads(pub.layout)},
+            'target': _draft_out(draft), 'candidate': candidate, 'conflicts': conflicts, 'offers': offers,
+            'can_apply': candidate is not None and not any(x['status'] in ('missing', 'inactive', 'hidden') for x in offers)}
+    fingerprint = json.dumps([tenant_id, draft.source_publication_id if draft else None, plan], ensure_ascii=False, sort_keys=True, separators=(',', ':'))
     return {**plan, 'preview_hash': hashlib.sha256(fingerprint.encode()).hexdigest()}
 
 
@@ -246,9 +357,10 @@ def reuse(s: Session, tenant_id: str, target_id: int, body: ReuseConfirmIn,
     if plan['target']['version'] != body.expected_version or plan['preview_hash'] != body.preview_hash:
         raise Conflict("Menüü või sihtkoha pakkumine on muutunud. Koosta uus eelvaade.")
     if not plan['can_apply']:
-        raise catalog.InvalidCatalog("Menüüs on puuduvaid, mitteaktiivseid või peidetud tooteid.")
+        raise catalog.InvalidCatalog("Eelvaates on lahendamata vastuolud või sobimatud tooted.")
     return save(s, tenant_id, target_id, SaveIn(expected_version=body.expected_version,
-                layout=LayoutIn.model_validate(plan['source']['layout'])), actor, now)
+                layout=LayoutIn.model_validate(plan['candidate'])), actor, now,
+                source_id=plan['source']['id'] if body.mode != 'copy' else None)
 
 
 class AppliedIn(Strict):
@@ -304,12 +416,17 @@ def device_acks(s: Session, tenant_id: str, location_id: int) -> list[dict]:
              "received_at": at} for d, at, revision, digest in rows]
 
 
-def office_state(s: Session, tenant_id: str, location_id: int, now: datetime) -> dict:
+def office_state(s: Session, tenant_id: str, location_id: int, now: datetime,
+                 visible: frozenset[int | None] | None = None) -> dict:
     history = s.execute(select(MenuPublication.revision, MenuPublication.published_at).where(
         MenuPublication.tenant_id == tenant_id, MenuPublication.location_id == location_id)
         .order_by(MenuPublication.revision.desc()).limit(30))
+    draft = _draft(s, tenant_id, location_id)
+    basis = _basis(s, tenant_id, draft)
+    link = {'location_id': basis.location_id, 'revision': basis.revision} if (
+        basis is not None and (visible is None or basis.location_id in visible)) else None
     return {'history': [{'revision': rev, 'published_at': at} for rev, at in history],
-            'draft': _draft_out(_draft(s, tenant_id, location_id)),
+            'draft': _draft_out(draft), 'basis': link,
             'device_acks': device_acks(s, tenant_id, location_id),
             'published': _publication_out(_publication(s, tenant_id, location_id)),
             'products': catalog.till_catalog(s, tenant_id, location_id, now)}

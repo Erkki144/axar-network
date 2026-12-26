@@ -249,6 +249,9 @@ def migrate(engine: Engine) -> None:
                     conn.exec_driver_sql(f"ALTER TABLE sync_outbox ADD COLUMN {col} {kind}")
             conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_sync_outbox_group_proof ON sync_outbox "
                                  "(tenant_id, device_id, group_proof_status, entry_type, seq)")
+            # 0060: existing drafts have no proven common source.
+            if "source_publication_id" not in {c["name"] for c in inspect(conn).get_columns("menu_drafts")}:
+                conn.exec_driver_sql("ALTER TABLE menu_drafts ADD COLUMN source_publication_id INTEGER REFERENCES menu_publications(id)")
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)

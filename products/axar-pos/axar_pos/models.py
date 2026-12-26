@@ -218,6 +218,8 @@ class MenuDraft(Base):
     location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"), primary_key=True)
     version: Mapped[int] = mapped_column(Integer)
     layout: Mapped[str] = mapped_column(Text)  # canonical, validated presentation-only JSON
+    # Explicit optional baseline; a draft is always the operative local layout.
+    source_publication_id: Mapped[int | None] = mapped_column(ForeignKey("menu_publications.id"))
     updated_by: Mapped[str] = mapped_column(String(64))
     updated_at: Mapped[datetime]
     __table_args__ = (CheckConstraint("version > 0", name="ck_menu_draft_version"),)

@@ -43,11 +43,23 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
     choice(source,[['','— vali müügikoht —'],...Array.from(outlet.options)
       .filter(o=>Number(o.value)!==loc).map(o=>[o.value,o.textContent])]);
     const version=el('select'); version.id='menu-reuse-version';
+    const mode=el('select'); mode.id='menu-reuse-mode';
+    const basis=model.basis;
+    const baseline=el('p','muted',basis?
+      `Seotud alus: ${Array.from(outlet.options).find(o=>Number(o.value)===basis.location_id)?.textContent||'Müügikoht'} · v${basis.revision}`:
+      'Seotud alusmenüüd ei ole.');
+    function modes() {
+      const current=mode.value||'copy';
+      const options=[['copy','Ühekordne koopia (seos eemaldatakse)'],['link','Seo uue alusmenüüga (asenda mustand)']];
+      if(basis&&Number(source.value)===basis.location_id)options.push(['rebase','Uuenda seotud alust, säilita kohalikud erandid']);
+      choice(mode,options,options.some(x=>x[0]===current)?current:'copy');
+    }
+    modes();
     const result=el('div'); result.id='menu-reuse-preview';
     let generation=0, plan=null;
     const inspect=button('Võrdle menüüsid','secondary-btn','menu-reuse-inspect',async()=>{
       if(busy||!source.value||!version.value)return;
-      const turn=++generation, target=loc, request={source_location_id:Number(source.value),source_revision:Number(version.value)};
+      const turn=++generation, target=loc, request={source_location_id:Number(source.value),source_revision:Number(version.value),mode:mode.value};
       plan=null; result.replaceChildren(el('p','muted','Laadin eelvaadet…'));
       try {
         const r=await call(path()+'/reuse/preview',{method:'POST',body:request});
@@ -58,7 +70,7 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
     inspect.disabled=true;
     function clear() {++generation; plan=null; result.replaceChildren(); inspect.disabled=!version.value||!source.value;}
     source.addEventListener('change',async()=>{
-      choice(version,[]); clear(); if(!source.value)return;
+      choice(version,[]); modes(); clear(); if(!source.value)return;
       const turn=generation, id=source.value;
       try {
         const r=await call(`/api/v1/catalog/menu/${id}`);
@@ -68,7 +80,7 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
         if(!version.value)result.append(el('p','muted','Selles kohas pole avaldatud menüüd.'));
       } catch(e) {if(turn===generation&&host.isConnected)result.replaceChildren(stateBox('error',errText(e)));}
     });
-    version.addEventListener('change',clear);
+    version.addEventListener('change',clear); mode.addEventListener('change',clear);
     function treePreview(layout) {
       const tree=el('ul','group-list');
       function branch(parent, target) {
@@ -89,29 +101,46 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
       const offers=el('ul'); offers.id='menu-reuse-offers';
       for(const row of p.offers)offers.append(el('li',null,`${row.name||'Toode #'+row.product_id} · ${statuses[row.status]}`+
         (row.price_cents==null?(row.open_price?' · vabahind':''):` · ${row.variants?'alates ':''}${currencies.format(row.price_cents/100)}`)));
-      const apply=button('Asenda sihtkoha mustand','secondary-btn','menu-reuse-apply',async()=>{
+      const apply=button(p.mode==='rebase'?'Uuenda mustandit ja säilita erandid':'Asenda sihtkoha mustand','secondary-btn','menu-reuse-apply',async()=>{
         if(busy||plan!==p)return;
         const turn=epoch, target=loc; busy=true; apply.disabled=true;
         try {
           await call(path()+'/reuse',{method:'POST',body:{source_location_id:p.source_location_id,
-            source_revision:p.source_revision,expected_version:p.target.version,preview_hash:p.preview_hash}});
+            source_revision:p.source_revision,mode:p.mode,expected_version:p.target.version,preview_hash:p.preview_hash}});
           if(turn===epoch&&target===loc) {
             await load();
-            if(target===loc)report('ok','Valitud menüü kopeeritud mustandiks. Avaldatud menüü ja kohalikud hinnad ei muutunud.');
+            if(target===loc)report('ok','Mustand salvestatud. Avaldatud menüü ja kohalikud hinnad ei muutunud.');
           }
         } catch(e) {
           if(turn===epoch&&target===loc){result.append(stateBox('error',errText(e))); plan=null;}
         } finally {if(turn===epoch)busy=false;}
       });
       apply.disabled=!p.can_apply;
+      const conflictList=el('ul'); conflictList.id='menu-reuse-conflicts';
+      const describe=v=>v==null?'—':typeof v==='object'?JSON.stringify(v):String(v);
+      for(const x of p.conflicts||[]) {
+        const name=(p.target.layout[x.kind]||[]).find(y=>y.key===x.key)?.label||
+          (p.source.layout[x.kind]||[]).find(y=>y.key===x.key)?.label||x.key;
+        const fieldName={label:'nimetus',parent_key:'ülemrühm',group_key:'kuvamisrühm',
+          product_id:'toode',row:'lisamine või eemaldamine',order:'järjekord'}[x.field]||x.field;
+        conflictList.append(el('li',null,x.field==='structure'?
+          'Ühendatud menüü struktuur on vastuoluline (nt eemaldatud ülemrühm või korduv nimi).':
+          `${x.kind==='groups'?'Rühm':'Nupp'} ${name} · ${fieldName} · kohalik: ${describe(x.local)} · uus alus: ${describe(x.incoming)}`));
+      }
       result.replaceChildren(el('h4',null,`Praegune sihtkoha mustand v${p.target.version}`),treePreview(p.target.layout),
-        el('h4',null,`Kopeeritav allika v${p.source_revision}`),treePreview(p.source.layout),
-        el('h4',null,'Sihtkoha hetke pakkumised'),offers,
-        el('p','muted','Asendad kogu sihtkoha mustandi, sh salvestamata väljad. Avaldatud menüü ei muutu. Hilisemad allika muudatused ei kandu automaatselt üle.'),
-        el('p','muted',p.can_apply?'Hinnata tooted tuleb enne avaldamist parandada.':'Peidetud või mitteaktiivsed tooted tuleb enne kopeerimist lahendada.'),apply);
+        el('h4',null,`Kopeeritav allika v${p.source_revision}`),treePreview(p.source.layout));
+      if(p.mode==='rebase'){
+        result.append(el('h4',null,'Pakutav ühendatud mustand'),
+          p.candidate?treePreview(p.candidate):el('p','muted','Vastuolud tuleb lahendada enne uuendamist.'),conflictList);
+      }
+      result.append(el('h4',null,'Sihtkoha hetke pakkumised'),offers,
+        el('p','muted',p.mode==='rebase'?
+          'Uuendad salvestatud mustandit. Kohalikud sõltumatud muudatused säilivad; vastuolusid ei kirjutata üle. Salvestamata väljad lähevad kaotsi. Avaldatud menüü ei muutu.':
+          'Asendad kogu sihtkoha mustandi, sh salvestamata väljad. Avaldatud menüü ei muutu. Hilisemad allika muudatused ei kandu automaatselt üle.'),
+        el('p','muted',p.can_apply?'Hinnata tooted tuleb enne avaldamist parandada.':'Lahenda vastuolud ning peidetud või mitteaktiivsed tooted enne jätkamist.'),apply);
     }
     host.append(el('h3',null,'Kasuta teise müügikoha avaldatud menüüd'),field('Allika müügikoht',source),
-      field('Avaldatud allika versioon',version),inspect,result);
+      baseline,field('Avaldatud allika versioon',version),field('Taaskasutuse viis',mode),inspect,result);
     return host;
   }
   function draw() {

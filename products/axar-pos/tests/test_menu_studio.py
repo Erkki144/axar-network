@@ -431,3 +431,150 @@ def test_reuse_refuses_stale_preview_and_parallel_confirmation(a,two_outlets):
     assert m.get(dst).json()['draft']['version']==2
     reuse_preview(m,src,dst,999,404)
     reuse_preview(m,src,src,1,422)
+
+
+def linked_preview(m,src,dst,revision,mode):
+    r=m.post(dst+'/reuse/preview',{'source_location_id':int(src.rsplit('/',1)[1]),'source_revision':revision,'mode':mode})
+    assert r.status_code==200,r.text
+    return r.json()
+
+
+def linked_confirm(m,dst,p):
+    return m.post(dst+'/reuse',{**reuse_body(p),'mode':p['mode']})
+
+
+def test_linked_source_update_preserves_local_overrides_and_current_publication(a,app,two_outlets):
+    from copy import deepcopy
+    from axar_pos.models import Product, SaleLine, StockMovement
+    m=mgr(a,MARI); src,dst=path(a),path(a,'L2'); pid=a.product_id('KOHV')
+    original=layout(pid); save(m,src,original,0); one=publish(m,src,1)
+    p=linked_preview(m,src,dst,1,'link'); assert p['can_apply']
+    r=linked_confirm(m,dst,p); assert r.status_code==200,r.text
+    assert m.get(dst).json()['basis']=={'location_id':int(src.rsplit('/',1)[1]),'revision':1}
+    custom=deepcopy(one['layout']); custom['placements'][0]['label']='Kohalik kohv'
+    custom['placements'].pop(1)  # local removal
+    custom['groups'].append({'key':'local','parent_key':None,'label':'Kohalik'})
+    custom['placements'].append({'key':'local-sai','group_key':'local','product_id':a.product_id('SAI'),'label':'Sai'})
+    save(m,dst,custom,1); old=publish(m,dst,2)
+    a.open_drawer(); sold=a.sell([('KOHV',1)],250).json()
+    receipt=a.get(f"/api/v1/sales/{sold['id']}").json()
+    def facts():
+        with app.state.session_factory() as s:
+            return tuple(s.query(x).count() for x in (Product,SaleLine,StockMovement))
+    before=facts()
+    new=deepcopy(one['layout']); new['groups'][1]['label']='Soojad'
+    new['placements'][0]['group_key']='drinks'  # independent source move, local label must survive
+    new['groups'].append({'key':'new','parent_key':None,'label':'Uus'})
+    new['placements'].append({'key':'new-book','group_key':'new','product_id':a.product_id('RAAMAT'),'label':'Raamat'})
+    save(m,src,new,1); two=publish(m,src,2)
+    assert m.get(dst).json()['draft']['layout']==old['layout']  # no inherited write
+    p=linked_preview(m,src,dst,2,'rebase')
+    assert p['can_apply'] and not p['conflicts'] and p['source']['layout']==two['layout']
+    got={x['key']:x for x in p['candidate']['placements']}
+    assert set(got)=={'coffee-hot','local-sai','new-book'}
+    assert got['coffee-hot']['label']=='Kohalik kohv' and got['coffee-hot']['group_key']=='drinks'
+    assert next(g['label'] for g in p['candidate']['groups'] if g['key']=='hot')=='Soojad'
+    with ThreadPoolExecutor(4) as pool:
+        responses=list(pool.map(lambda _:linked_confirm(m,dst,p),range(4)))
+    assert sorted(x.status_code for x in responses)==[200,409,409,409]
+    state=m.get(dst).json()
+    assert state['basis']['revision']==2 and state['draft']['version']==3
+    assert state['draft']['layout']==p['candidate'] and state['published']==old
+    assert m.get(src).json()['published']==two
+    assert facts()==before and a.get(f"/api/v1/sales/{sold['id']}").json()==receipt
+    assert till(a,'R1')['KOHV']['price_cents']==250 and till(a,'R3')['KOHV']['price_cents']==250
+    publish(m,dst,3)
+    # Copy is a deliberate detach even if selected layout is identical.
+    p=linked_preview(m,src,dst,2,'copy'); assert linked_confirm(m,dst,p).status_code==200
+    assert m.get(dst).json()['basis'] is None
+    r=m.post(dst+'/reuse/preview',{'source_location_id':int(src.rsplit('/',1)[1]),'source_revision':2,'mode':'rebase'})
+    assert r.status_code==409
+
+
+def test_rebase_conflict_and_deleted_parent_never_overwrite_local_work(a,two_outlets):
+    from copy import deepcopy
+    m=mgr(a,MARI); src,dst=path(a),path(a,'L2'); pid=a.product_id('KOHV')
+    save(m,src,layout(pid),0); base=publish(m,src,1)
+    assert linked_confirm(m,dst,linked_preview(m,src,dst,1,'link')).status_code==200
+    local=deepcopy(base['layout']);local['placements'][0]['label']='Kohalik'
+    local['groups'].append({'key':'local-sub','parent_key':'hot','label':'Kohalik alam'})
+    save(m,dst,local,1); before=m.get(dst).json()
+    incoming=deepcopy(base['layout']);incoming['placements'][0]['label']='Teine'
+    save(m,src,incoming,1);publish(m,src,2)
+    p=linked_preview(m,src,dst,2,'rebase')
+    assert not p['can_apply'] and p['candidate'] is None
+    assert any(x['key']=='coffee-hot' and x['field']=='label' for x in p['conflicts'])
+    assert linked_confirm(m,dst,p).status_code==422
+    assert m.get(dst).json()['draft']==before['draft']
+    incoming=deepcopy(base['layout']); incoming['groups']=[g for g in incoming['groups'] if g['key']!='hot']
+    incoming['placements']=[x for x in incoming['placements'] if x['group_key']!='hot']
+    # Restore local placement label so this tests the independent orphan risk.
+    local['placements'][0]['label']='Kohv';save(m,dst,local,2)
+    save(m,src,incoming,2);publish(m,src,3)
+    p=linked_preview(m,src,dst,3,'rebase')
+    assert not p['can_apply'] and p['candidate'] is None and p['conflicts']
+    assert linked_confirm(m,dst,p).status_code==422
+    assert m.get(dst).json()['draft']['version']==3
+    assert m.get(dst).json()['basis']['revision']==1
+
+
+def test_legacy_menu_draft_upgrade_does_not_invent_source(a,app,database_urls,two_outlets):
+    from test_offline_authority import _migrate
+    from axar_pos.db import migrate
+    m=mgr(a,MARI);src,dst=path(a),path(a,'L2');pid=a.product_id('KOHV')
+    save(m,src,layout(pid),0); pub=publish(m,src,1)
+    draft=save(m,dst,layout(pid,label='Vana'),0)
+    engine=app.state.admin_engine
+    if engine.dialect.name=='postgresql':
+        assert _migrate(database_urls[1],'0059',down=True)[0]=='0059'
+        assert _migrate(database_urls[1],'head')[0]=='0060'
+    else:
+        with engine.begin() as c:
+            c.exec_driver_sql('ALTER TABLE menu_drafts RENAME TO legacy_menu_drafts')
+            c.exec_driver_sql('CREATE TABLE menu_drafts (tenant_id VARCHAR(64) NOT NULL REFERENCES tenants(id), location_id INTEGER NOT NULL REFERENCES locations(id), version INTEGER NOT NULL CHECK(version>0), layout TEXT NOT NULL, updated_by VARCHAR(64) NOT NULL, updated_at DATETIME NOT NULL, PRIMARY KEY(tenant_id,location_id))')
+            c.exec_driver_sql('INSERT INTO menu_drafts SELECT tenant_id,location_id,version,layout,updated_by,updated_at FROM legacy_menu_drafts')
+            c.exec_driver_sql('DROP TABLE legacy_menu_drafts')
+        migrate(engine);migrate(engine)
+    state=m.get(dst).json()
+    assert state['draft']==draft and state['basis'] is None
+    assert m.get(src).json()['published']==pub
+
+
+def test_rebase_preserves_order_or_explicitly_refuses_incompatible_anchors():
+    from copy import deepcopy
+    from axar_pos.menu_studio import rebase_layout, canonical, LayoutIn
+    import json
+    base=json.loads(canonical(LayoutIn.model_validate(layout(1))))
+    local=deepcopy(base); incoming=deepcopy(base)
+    local['groups'].append({'key':'local','parent_key':None,'label':'Local'})
+    incoming['groups'].append({'key':'new','parent_key':None,'label':'New'})
+    result, conflicts=rebase_layout(base,local,incoming)
+    assert not conflicts and [g['key'] for g in result['groups']]==['drinks','hot','morning','new','local']
+    # Preserve the local reordering of the original keys, when only it changed.
+    local=deepcopy(base);local['groups'].reverse()
+    result,conflicts=rebase_layout(base,local,base)
+    assert not conflicts and result==local
+    incoming=deepcopy(base);incoming['groups'].insert(0,incoming['groups'].pop(1))
+    result,conflicts=rebase_layout(base,local,incoming)
+    assert result is None and conflicts[0]['field']=='order'
+    # A local insertion between two baseline anchors cannot be silently moved
+    # when the incoming order reverses them.
+    local=deepcopy(base);local['groups'].insert(1,{'key':'anchor','parent_key':None,'label':'Anchor'})
+    result,conflicts=rebase_layout(base,local,incoming)
+    assert result is None and conflicts[0]['field']=='order'
+
+
+def test_link_and_detach_of_identical_layout_are_versioned(a,two_outlets):
+    m=mgr(a,MARI);src,dst=path(a),path(a,'L2');pid=a.product_id('KOHV')
+    doc=layout(pid);save(m,src,doc,0);published=publish(m,src,1)
+    save(m,dst,doc,0);old=publish(m,dst,1)
+    copy=linked_preview(m,src,dst,1,'copy')
+    link=linked_preview(m,src,dst,1,'link')
+    assert linked_confirm(m,dst,link).json()['version']==2
+    assert linked_confirm(m,dst,copy).status_code==409
+    assert m.get(dst).json()['published']==old
+    assert m.get(dst).json()['basis']['revision']==1
+    assert linked_confirm(m,dst,linked_preview(m,src,dst,1,'link')).json()['version']==2
+    assert linked_confirm(m,dst,linked_preview(m,src,dst,1,'copy')).json()['version']==3
+    assert m.get(dst).json()['basis'] is None
+    assert m.get(src).json()['published']==published

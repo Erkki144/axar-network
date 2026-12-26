@@ -3732,7 +3732,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/catalog/menu/{location_id}")
     def menu_office(location_id: int, who: CatalogWriter, s: Db):
         _admin_location(s, who, location_id)
-        return menu_studio.office_state(s, who.tenant_id, location_id, settings.clock())
+        return menu_studio.office_state(s, who.tenant_id, location_id, settings.clock(), who.visible_locations())
 
     @app.put("/api/v1/catalog/menu/{location_id}")
     def menu_save(location_id: int, body: menu_studio.SaveIn, who: CatalogWriter, s: Db):
@@ -3773,7 +3773,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             changed_by(s, who, "menu.reused", {"location_id": location_id, "version": saved["version"],
                                                "source_location_id": body.source_location_id,
                                                "source_revision": body.source_revision,
-                                               "preview_hash": body.preview_hash})
+                                               "preview_hash": body.preview_hash,
+                                               **({"mode": body.mode} if body.mode != "copy" else {})})
         s.commit()
         return saved
 
