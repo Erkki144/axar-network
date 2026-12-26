@@ -2046,7 +2046,7 @@ function receiptLookup() {
 }
 
 function salesTable(sales, { withDate = false } = {}) {
-  const table = el('table', 'sales-table');
+  const table = el('table', 'sales-table day-sales');
   const thead = el('thead'); const hr = el('tr');
   for (const [h, cls] of [['Tšekk', ''], [withDate ? 'Kuupäev' : 'Aeg', ''], ['Kassa', ''], ['Makse', ''], ['Summa', 'num'], ['', '']]) hr.append(el('th', cls, h));
   thead.append(hr);

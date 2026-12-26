@@ -39,7 +39,7 @@ def test_office_sets_up_a_place_with_tills_that_survives_reload(office):  # noqa
     expect(box).to_contain_text("Kassasid pole veel")
     expect(box.locator(".place-warehouse")).to_contain_text("Sadama kohvik ladu (SADAM-LADU)")   # own stock
     add_register(box, "S1", "Sadama kassa 1")
-    expect(p.locator("#office-body")).to_contain_text("Seo sellele seade")
+    expect(p.locator("#office-body")).to_contain_text("See müüb, kui sellele on seotud seade")
     box = p.locator('.place-box[data-location="SADAM"]')
     add_register(box, "S2", "Sadama kassa 2")
     row = p.locator('.place-box[data-location="SADAM"] [data-register="S2"]')

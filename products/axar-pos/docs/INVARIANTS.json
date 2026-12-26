@@ -186,7 +186,8 @@
         "F32",
         "F33",
         "F34",
-        "F51"
+        "F51",
+        "F111"
       ],
       "backend": [
         {
@@ -268,6 +269,18 @@
         {
           "node": "tests/test_pin_identity.py::test_server_generated_pin_is_unique_and_shown_once",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_correct_draft_permissions.py::test_receipt_location_scope_prevents_every_foreign_warehouse_write",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_correct_draft_permissions.py::test_receipt_list_scope_precedes_limit_and_preserves_linked_status",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_correct_draft_permissions.py::test_last_price_source_respects_document_scope",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -289,6 +302,10 @@
         },
         {
           "node": "tests_e2e/test_server_auth.py::test_office_generates_a_pin_and_limits_tills_and_the_till_obeys",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_purchase_total_ui.py::test_location_manager_receives_only_in_own_warehouse",
           "minimum_cases": 1
         }
       ]
@@ -400,7 +417,8 @@
         "F26",
         "F29",
         "F30",
-        "F35"
+        "F35",
+        "F108"
       ],
       "backend": [
         {
@@ -425,6 +443,14 @@
         },
         {
           "node": "tests/test_refund_money_only.py::test_a_refund_that_waits_for_another_reason_keeps_its_goods",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_last_purchase_price.py::test_goods_that_never_came_are_not_a_purchase",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_last_purchase_price.py::test_the_price_is_what_was_received_by_the_last_check",
           "minimum_cases": 1
         }
       ],
@@ -510,7 +536,8 @@
         "F21",
         "F26",
         "F27",
-        "F29"
+        "F29",
+        "F109"
       ],
       "backend": [
         {
@@ -530,6 +557,10 @@
         {
           "node": "tests_e2e/test_bistro_day_ui.py::test_a_bistro_day_from_packs_to_books",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_purchase_total_ui.py::test_a_late_answer_never_puts_another_goods_pack_on_the_line",
+          "minimum_cases": 2
         }
       ]
     }

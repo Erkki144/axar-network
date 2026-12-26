@@ -124,7 +124,7 @@ def test_tills_are_added_with_enter_and_the_code_is_marked_when_taken(two):
     code.press("Enter")                                                                    # the name stands already: save
     expect(box.locator('[data-register="S1"]')).to_contain_text("Sadama kassa")
     expect(p.locator(".place-edit-name")).to_have_value("Kesklinna kohvik")                # the other form waited
-    expect(box.locator(".register-new-code")).to_have_value("")
+    expect(box.locator(".register-new-code")).to_have_value("SADAMK1")                     # the next free code stands ready
     p.locator(".place-edit-name").press("Enter")
     expect(p.locator(".place-name").filter(has_text="Kesklinna kohvik")).to_be_visible()
 

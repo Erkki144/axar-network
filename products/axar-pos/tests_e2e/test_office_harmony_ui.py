@@ -23,11 +23,25 @@ MEASURE = """() => {
     if (h < 44 || (h > 60 && e.tagName !== 'TEXTAREA')) say(e, `height ${h}`);
     if (parseFloat(getComputedStyle(e).fontSize) < 16) say(e, `letters ${getComputedStyle(e).fontSize}`);
     const words = [...(e.labels || [])].map((x) => x.querySelector('span')?.textContent.trim() || '').join('');
+    if (e.closest('td')?.dataset.label && e.getAttribute('aria-label')) continue;      // in a list the column says it
     // a unit beside its quantity, and a price list under its place, are named for a screen reader only
     if (!words && !(e.tagName === 'SELECT' && e.getAttribute('aria-label'))) say(e, 'no words over it');
   }
   for (const e of document.querySelectorAll('summary')) {
     if (seen(e) && (e.getBoundingClientRect().height < 44 || getComputedStyle(e).borderTopWidth === '0px')) say(e, `"${e.textContent}" does not look like a button`);
+  }
+  // F110: no value of a list is lost on a phone, and where the header is folded away each value carries its column's name
+  for (const t of document.querySelectorAll('.office-main table')) {
+    const head = t.tHead && [...t.tHead.rows[0].cells].map((x) => x.textContent);
+    const folded = head && t.tHead.getBoundingClientRect().width < 2;
+    for (const tr of t.tBodies[0]?.rows || []) {
+      if (!seen(tr)) continue;
+      [...tr.cells].forEach((c, i) => {
+        if (!c.textContent.trim() && !c.children.length) return;
+        if (!seen(c)) say(t, `column ${i + 1} "${head?.[i] || ''}" is hidden`);
+        else if (folded && c.colSpan === 1 && head[i] && c.dataset.label !== head[i]) say(t, `column ${i + 1} has no name`);
+      });
+    }
   }
   return bad;
 }"""
@@ -60,6 +74,16 @@ def test_every_form_of_the_office_is_filled_the_same_way(page):  # noqa: F811
             line.locator(".inv-item").select_option(label="Jahu (kg)")
             line.locator(".inv-qty").fill("10")
             look("ladu-ostuarve")
+        elif name == "stock":
+            p.click("#ord-open")
+            p.click("#ord-levels")
+            p.get_by_label("Jahu: telli, kui alla (kg)").fill("5")
+            look("ladu-miinimumid")
+            p.click("#lvl-save")
+            expect(p.locator("#lvl-msg")).to_contain_text("Salvestatud")
+            p.click("#lvl-back")
+            expect(p.locator(".ord-group")).to_have_count(1)
+            look("ladu-tellimine")
         elif name == "production":
             p.select_option("#prod-item", label="Jahu (kg)")
             p.wait_for_selector("#prod-lines .inv-item")

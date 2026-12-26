@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, reconcile, sales_report, services, stock_import, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, reconcile, sales_report, services, stock_import, stock_order, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -749,6 +749,19 @@ class PackIn(Strict):
     supplier_sku: Annotated[str, Field(max_length=64)] | None = None
 
 
+class LevelIn(Strict):
+    item_id: Id
+    min_qty_micro: MicroQty | None
+    target_qty_micro: MicroQty | None
+    was_min: MicroQty | None                                                   # what the person saw
+    was_target: MicroQty | None
+
+
+class LevelsIn(Strict):
+    warehouse_id: Id
+    lines: Annotated[list[LevelIn], Field(min_length=1, max_length=1000)]
+
+
 class PackUpdateIn(Strict):
     name: Annotated[str, Field(min_length=1, max_length=60)] | None = None
     active: bool | None = None
@@ -1036,6 +1049,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # No /docs or /redoc page: they run a script from another site at the till's own address (F78).
     app = FastAPI(title="AXAR POS (simulated cash)", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None)
+    app.router.route_class = form_once.OnceRoute
     app.state.settings = settings
     # session_factory: owner/maintenance sessions (seeding, tests, admin CLI);
     # NOT subject to RLS. request_factory: what API requests use.
@@ -1100,7 +1114,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         x_tenant_id: Annotated[str | None, Header()] = None,
         x_cashier_id: Annotated[str | None, Header()] = None,
         x_role: Annotated[str | None, Header()] = None,
+        form: Annotated[tuple[str, str] | None, Depends(form_once.form_key)] = None,
     ) -> auth.Principal:
+        who = person(request, s, authorization, x_device_token, x_tenant_id, x_cashier_id, x_role)
+        form_once.begin(s, request, form, tenant_id=who.tenant_id, staff_id=who.staff_id, now=settings.clock())
+        return who
+
+    def person(request: Request, s: Session, authorization: str | None, x_device_token: str | None, x_tenant_id: str | None,
+               x_cashier_id: str | None, x_role: str | None) -> auth.Principal:
         if not settings.demo_identity:
             # Server-side sessions only. X-Tenant-ID / X-Cashier-ID / X-Role
             # are ignored entirely here (RFC-0002 threat: role spoofing).
@@ -2179,6 +2200,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "device_id": who.device_id, "location_id": who.location_id, "register_id": who.register_id,
                 "permissions": sorted(p for p in auth.PERMISSIONS if who.can(p)), "demo": who.demo,
                 # the office shows the activity-log tab only to whom the server will show it
+                # goods, products and prices hold in every place: the office offers their forms only to these (F117)
+                "whole_company": who.visible_locations() is None,
                 "audit_log": "owner" in who.roles or None in who.location_ids}
 
     @app.post("/api/v1/auth/approvals", status_code=201)
@@ -2498,8 +2521,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/admin/registers")
     def admin_registers(who: Who, s: Db):
         """#81 office: the tills a manager may grant staff to (the till's own
-        /api/v1/registers stays in the POS realm)."""
-        auth.require_admin(who)
+        /api/v1/registers stays in the POS realm). The manager of a place gets the tills of that place:
+        without them the shifts and the day closing never opened (F118)."""
+        auth.require_admin(who, None if who.visible_locations() is None else next(iter(who.location_ids), -1))
         return [{"id": r.id, "code": r.code, "name": r.name,
                  "location": {"id": r.location.id, "code": r.location.code, "name": r.location.name}}
                 for r in services.list_registers(s, who.tenant_id)
@@ -3303,7 +3327,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/items/{item_id}/last-prices")
     def inv_last_prices(item_id: int, who: Stockkeeper, s: Db):
         """Read-only: shown beside the price being typed, so a misplaced comma is seen at once."""
-        return inventory.last_prices(s, who.tenant_id, item_id)
+        return inventory.last_prices(s, who.tenant_id, item_id, warehouse_ids=_purchase_warehouses(s, who))
 
     @app.put("/api/v1/inventory/packs/{pack_id}")
     def inv_pack_update(pack_id: int, body: PackUpdateIn, who: Stockkeeper, s: Db):
@@ -3383,8 +3407,55 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return {"id": sp.id, "code": sp.code, "name": sp.name}
 
+    def _purchase_warehouses(s, who) -> set[int] | None:
+        vis = who.visible_locations()
+        if vis is None:
+            return None
+        return set(s.scalars(select(inventory.Warehouse.id).where(
+            inventory.Warehouse.tenant_id == who.tenant_id, inventory.Warehouse.location_id.in_(vis))))
+
+    def _own_purchase_document(s, who, document_id: str, *, check_source: bool = False):
+        # Warehouse identity and the original note are fixed for the life of a
+        # document; correction creates another row. Check scope before any
+        # posting, cancel, check, return, or learning side effect.
+        D = inventory.SupplierDocument
+        row = s.execute(select(D.warehouse_id, D.matches_document_id).where(
+            D.id == document_id, D.tenant_id == who.tenant_id)).one_or_none()
+        if row is None:
+            raise services.NotFound("document not found")
+        _own_warehouse(s, who, row.warehouse_id, "purchase documents are managed in your own location's warehouse")
+        if check_source and row.matches_document_id is not None and who.visible_locations() is not None:
+            _own_purchase_document(s, who, row.matches_document_id)
+
+    def _purchase_references(s, tenant_id, docs, warehouses):
+        # Scope the referenced documents too. Return opaque flags, not another
+        # warehouse's paper ID/number. Keep own documents visible even when an
+        # old tenant-wide accountant linked two places.
+        if warehouses is None:
+            return {}
+        refs = {ref for d in docs for ref in (d.matches_document_id or d.cancelled_matches_id, d.replaced_by_id) if ref}
+        allowed = set(s.scalars(select(inventory.SupplierDocument.id).where(
+            inventory.SupplierDocument.tenant_id == tenant_id,
+            inventory.SupplierDocument.id.in_(refs), inventory.SupplierDocument.warehouse_id.in_(warehouses))))
+        out = {}
+        for d in docs:
+            fields = {}
+            source = d.matches_document_id or d.cancelled_matches_id
+            if source and source not in allowed:
+                fields.update(matches_document_id=None, source_restricted=True)
+            if d.replaced_by_id and d.replaced_by_id not in allowed:
+                fields.update(replaced_by_id=None, replacement_restricted=True)
+            out[d.id] = fields
+        return out
+
     @app.post("/api/v1/inventory/documents", status_code=201)
     def inv_doc(body: SupplierDocIn, who: Stockkeeper, s: Db):
+        _own_warehouse(s, who, body.warehouse_id, "purchase documents are managed in your own location's warehouse")
+        if who.visible_locations() is not None:
+            if body.replaces_document_id is not None:
+                _own_purchase_document(s, who, body.replaces_document_id, check_source=True)
+            if body.matches_document_id is not None:
+                _own_purchase_document(s, who, body.matches_document_id)
         d = inventory.create_document(
             s, who.tenant_id, supplier_id=body.supplier_id, doc_type=body.doc_type, doc_no=body.doc_no,
             doc_date=body.doc_date, warehouse_id=body.warehouse_id, freight_cents=body.freight_cents,
@@ -3402,6 +3473,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/inventory/documents/{document_id}/cancel")
     def inv_doc_cancel(document_id: str, who: Stockkeeper, s: Db):
         """A draft entered by mistake: never touched stock, stays readable, and its number is free again."""
+        _own_purchase_document(s, who, document_id, check_source=True)
         was = inventory.cancel_draft(s, who.tenant_id, document_id)
         changed_by(s, who, "stock.document_cancelled", was)
         s.commit()
@@ -3410,6 +3482,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/inventory/documents/{document_id}/lines/{line_no}/check")
     def inv_line_check(document_id: str, line_no: int, body: LineCheckIn, who: Stockkeeper, s: Db):
         """S2: what actually arrived for one line (OK / short / damaged / extra). Append-only."""
+        _own_purchase_document(s, who, document_id, check_source=True)
         c, was = inventory.check_line(
             s, who.tenant_id, document_id, line_no, status=body.status, received_qty_micro=body.received_qty_micro,
             received_pack_count=body.received_pack_count, received_net_cents=body.received_net_cents,
@@ -3435,11 +3508,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/inventory/documents/{document_id}/post")
     def inv_post(document_id: str, who: Stockkeeper, s: Db):
+        _own_purchase_document(s, who, document_id, check_source=True)
         return doc_with_checks(s, inventory.post_document(s, who.tenant_id, document_id, actor=who.staff_id,
                                                           now=settings.clock()))
 
     @app.post("/api/v1/inventory/documents/{document_id}/returns", status_code=201)
     def inv_return(document_id: str, body: ReturnIn, who: Stockkeeper, s: Db, response: Response):
+        _own_purchase_document(s, who, document_id, check_source=True)
         now = settings.clock()
         r, created = inventory.return_to_supplier(
             s, who.tenant_id, document_id, item_id=body.item_id, qty_micro=body.qty_micro, return_no=body.return_no,
@@ -3644,6 +3719,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inv_stock(who: Stockkeeper, s: Db):
         return inventory.stock(s, who.tenant_id)
 
+    @app.get("/api/v1/inventory/to-order")
+    def inv_to_order(who: Stockkeeper, s: Db):
+        """What is below its minimum in the caller's own warehouses. Read-only advice; nothing is ordered."""
+        return stock_order.to_order(s, who.tenant_id, today=services.business_date_for(settings.clock(), settings),
+                                    locations=who.visible_locations())
+
+    @app.get("/api/v1/inventory/levels")
+    def inv_levels(who: Stockkeeper, s: Db, warehouse_id: Annotated[int, Query(ge=1)]):
+        _own_warehouse(s, who, warehouse_id, "minimums are set for your own location's warehouse")
+        return stock_order.levels(s, who.tenant_id, warehouse_id)
+
+    @app.put("/api/v1/inventory/levels")
+    def inv_levels_save(body: LevelsIn, who: Stockkeeper, s: Db):
+        _own_warehouse(s, who, body.warehouse_id, "minimums are set for your own location's warehouse")
+        changed = stock_order.set_levels(s, who.tenant_id, body.warehouse_id, [x.model_dump() for x in body.lines],
+                                         actor=who.staff_id, now=settings.clock())
+        for x in changed:
+            changed_by(s, who, "stock.level_changed", x)
+        s.commit()
+        return {"changed": len(changed)}
+
     @app.get("/api/v1/inventory/items/{item_id}/card")
     def inv_card(item_id: int, who: Stockkeeper, s: Db):
         return inventory.stock_card(s, who.tenant_id, item_id)
@@ -3654,7 +3750,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inventory/price-variances")
     def inv_price_variances(who: Stockkeeper, s: Db):
-        return inventory.price_variances(s, who.tenant_id)
+        return inventory.price_variances(s, who.tenant_id, _purchase_warehouses(s, who))
 
     @app.get("/api/v1/inventory/margin")
     def inv_margin(who: Stockkeeper, s: Db, business_date: date | None = None):
@@ -3701,31 +3797,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inventory/warehouses")
     def inv_warehouses(who: Stockkeeper, s: Db):
-        return [{"id": w.id, "code": w.code, "name": w.name, "location_id": w.location_id, "is_default": w.is_default}
-                for w in s.scalars(select(inventory.Warehouse).where(inventory.Warehouse.tenant_id == who.tenant_id))]
+        vis = who.visible_locations()
+        return [{"id": w.id, "code": w.code, "name": w.name, "location_id": w.location_id, "is_default": w.is_default,
+                 "can_receive": vis is None or w.location_id in vis}
+                for w in s.scalars(select(inventory.Warehouse).where(inventory.Warehouse.tenant_id == who.tenant_id)
+                                   .order_by(inventory.Warehouse.id))]
 
     @app.get("/api/v1/inventory/documents")
     def inv_docs(who: Stockkeeper, s: Db, status: Literal["draft", "posted", "cancelled"] | None = None,
                  q: Annotated[str | None, Query(max_length=100)] = None,
                  date_from: date | None = None, date_to: date | None = None):
         """At most ``inventory.LISTED`` documents, drafts first, then the newest; search to find older ones."""
-        back = inventory.supplier_returns(s, who.tenant_id)
-        docs = inventory.list_documents(s, who.tenant_id, status, q=q, date_from=date_from, date_to=date_to)
-        other = inventory.linked_numbers(s, who.tenant_id, docs)
+        warehouses = _purchase_warehouses(s, who)
+        docs = inventory.list_documents(s, who.tenant_id, status, q=q, date_from=date_from, date_to=date_to,
+                                        warehouse_ids=warehouses)
+        back = inventory.supplier_returns(s, who.tenant_id, {d.id for d in docs})
+        other = inventory.linked_numbers(s, who.tenant_id, docs, warehouses)
+        refs = _purchase_references(s, who.tenant_id, docs, warehouses)
         checks = inventory.latest_checks(s, who.tenant_id, [d.id for d in docs if d.review])
         return [{**doc_out(d, checks.get(d.id)), **inventory.document_total(d), "returns": back.get(d.id, []),
-                 "linked_no": other.get(d.id)} for d in docs]
+                 "linked_no": other.get(d.id), **refs.get(d.id, {}),
+                 **({"linked_restricted": True} if d.id in other and other[d.id] is None else {})} for d in docs]
 
     @app.get("/api/v1/inventory/documents/{document_id}")
     def inv_doc_get(document_id: str, who: Stockkeeper, s: Db):
+        _own_purchase_document(s, who, document_id)
         d = s.scalar(select(inventory.SupplierDocument).where(inventory.SupplierDocument.id == document_id,
                                                               inventory.SupplierDocument.tenant_id == who.tenant_id))
-        if d is None:
-            raise services.NotFound("document not found")
-        return {**doc_with_checks(s, d), **inventory.document_total(d)}
+        refs = _purchase_references(s, who.tenant_id, [d], _purchase_warehouses(s, who))
+        return {**doc_with_checks(s, d), **inventory.document_total(d), **refs.get(d.id, {})}
 
     @app.get("/api/v1/inventory/documents/{document_id}/stock-entries")
     def inv_doc_movements(document_id: str, who: Stockkeeper, s: Db, include_cost_evidence: bool = False):
+        _own_purchase_document(s, who, document_id, check_source=True)
         moves = inventory.supplier_document_movements(s, who.tenant_id, document_id)
         if not include_cost_evidence:
             return moves  # existing API contract

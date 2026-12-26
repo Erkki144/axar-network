@@ -407,6 +407,7 @@ def test_snapshots_are_tenant_isolated_append_only_and_the_migration_goes_both_w
     version, tables = _migrate(url, "head")
     old, before = _migrate(url, "0046", down=True)
     assert (old, tables - before, before - tables) == ("0046", {"permission_snapshots", "kitchen_line_moves", "kitchen_line_deliveries",
+                                                        "stock_levels", "form_answers",
                                                         "product_stock_settings", "sales_warehouse_settings"}, set())
     assert _migrate(url, "head") == (version, tables)
     [row] = inbox(shop)

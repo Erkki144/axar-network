@@ -25,6 +25,7 @@ import { press } from './once.mjs';
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
 const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['losses', 'Kaod'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
   ['places', 'Kohad ja kassad'], ['devices', 'Seadmed'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['settings', 'Kassa seaded'], ['log', 'Tegevuste logi'], ['quarantine', 'Võrguühenduseta kirjed']];
+const COMPANY_TABS = ['staff', 'devices', 'settings'];        // refused to the manager of one place (F117)
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
 const TAB_KEY = 'axar.office.tab';
 function recalled() {
@@ -55,7 +56,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const b = el('button', cls, text); b.type = 'button'; if (id) b.id = id; press(b, 'click', onClick); return b;
   }
   function field(label, input) { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; }
-  const catalogUi = createCatalogOffice({ call: (...a) => call(...a), stockPanel, el, stateBox, announce, button, field,
+  const catalogUi = createCatalogOffice({ wholeCompany: () => me()?.whole_company !== false, call: (...a) => call(...a), stockPanel, el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const staffUi = createStaffOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
@@ -81,7 +82,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
     // Daily checks first (reconciliation, shifts), set-up after, rare reviews last.
     // A tab the server would refuse is not offered at all (the server still decides).
-    const shown = TABS.filter(([k]) => k !== 'log' || me()?.audit_log !== false);
+    const shown = TABS.filter(([k]) => (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false));
     if (!shown.some(([k]) => k === st.tab)) st.tab = 'recon';
     for (const [k, label] of shown) {
       const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => {

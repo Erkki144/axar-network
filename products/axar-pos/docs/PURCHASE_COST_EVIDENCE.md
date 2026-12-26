@@ -30,7 +30,11 @@ a valid basis is provided. No new arbitrary freight allocation policy.
 
 Open Ladu → Ostudokumendid → matched invoice → Laokanded. The existing
 stock-entries endpoint offers an opt-in cost-evidence object; default response
-is unchanged and its existing inventory permission/tenant scope applies.
+is unchanged. F111 additionally requires the receipt document's warehouse and
+any active matched note to be within the Office principal's existing location
+scope. An authorized document's actual downstream price variance may follow
+goods into another warehouse; the accounting chain remains intact. No scoped
+manager may initiate a correction against another location's original receipt.
 
 The read-only check compares the actual receipt lines with the accepted delivery
 note, the matched quantities, historical document cost including recoverable vs
@@ -126,3 +130,37 @@ both; 101 unique movements. Receipt €60, sale cost €6.95, late bottle invoic
 stock 9 units/€18 and total €6.95 COGS. The same 100-component setup works for
 write-off with exact idempotency. Actual hardware, physical inventory and
 external accounting acceptance remain separate.
+
+
+## F111: location-bound receipt controls
+
+Existing manager grants and identity remain unchanged. The tenant-wide owner
+or manager can receive centrally; a scoped manager can create, read, correct,
+cancel, check, post and return only documents in an assigned location's
+warehouse. Before any mutation, resolve the document's warehouse and, for an
+invoice, the original matched note's warehouse; for draft replacement check
+both old and new documents, plus the old active source and new note. Read
+only scope columns before the domain's existing state/lock checks. No new
+stock write, no new permission grant and no change to receipt idempotency.
+
+The purchase list filters permitted warehouse IDs before its existing document
+limit, includes returns only for returned document IDs, and scopes both linked
+number and related IDs. A local note with a restricted linked invoice retains
+an explicit restricted-link flag, not a false “invoice missing”. A local
+legacy invoice with a restricted original note stays visible as a paper but
+its source reference is redacted and the UI presents it as read-only for that
+manager. Tenant-wide accounts retain complete evidence. Cost evidence on an
+authorized invoice follows its actual downstream movements, not invented or
+truncated values. A location's preceding purchase-price comparison requires
+both document warehouse and matched original receipt in scope before ranking
+supplier prices. Actual checked receipt quantity/net is used (F108), not
+missing or superseded paper quantity. F109 protects packet-choice success and
+failure responses against stale item selections. The receipt form never
+offers unauthorized warehouses; the warehouse list still admits other
+destinations for legitimate transfers. Other inventory actions and company-wide
+product catalog remain separate existing policies.
+
+No migration. Historical documents unchanged; older clients are subject to
+server-side checks. Regression evidence: real MFA location manager and other
+tenant, every direct write endpoint, hidden related source, list limit,
+own receipt + return replay, exact supplier price, and actual browser receipt.

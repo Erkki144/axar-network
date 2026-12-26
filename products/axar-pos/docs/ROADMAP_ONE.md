@@ -84,8 +84,19 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 5. Koondarve mitmele saatelehele, kreeditarve, taara ja teenuse read.
    Ühendatud #340: kontori ja lao vormid täidetakse ühtemoodi, ka telefonis.
    Ühendatud #343: ostuarve vorm näitab täitmise ajal kogusummat ja võrdleb seda paberiga.
-   Mustand `claude/purchase-last-price`: rida näitab ühiku hinda eelmise ostu kõrval ja hoiatab, kui see erineb palju.
+   Ühendatud #344: rida näitab ühiku hinda eelmise ostu kõrval ja hoiatab, kui see erineb palju.
+   Ühendatud #346: eelmise ostu hind on see, mis päriselt saabus (F108); hilinenud vastus ei too reale
+   teise kauba pakendit ega vana veateadet (F109).
+   Ühendatud #348: lao tabelid on telefonis kaardid, kus ükski veerg ei kao (F110).
+   Ühendatud #349 (F111): ostudokumentide ja hinnaviidete asukohapõhine õigus; vastuvõtul ainult lubatud ladu.
+   Ühendatud #352: hinnavahede loend järgib sama õigust (F115); uus pakend ei muutu tõrke järel kiloks (F113);
+   lao vormid pakuvad ainult oma koha ladusid (F114).
+   Mustand `claude/office-form-check`: kadunud vastuse järel uuesti vajutamine ei tee tööd kaks korda (F116);
+   koha juhile ei pakuta vormi ega vaadet, mille server lõpus keelab (F117); koha juht näeb ja sulgeb oma koha
+   vahetusi ja päeva (F118). Test teeb 31 kontoritööd algusest lõpuni omaniku ja koha juhina.
 6. Tellimus tarnijale ja miinimumkogused.
+   Ühendatud #345: miinimum ja soovitud kogus lao kaupa, tellimisnimekiri tarnijate kaupa.
+   Veel puudu: tellimus kui dokument (saadetud, osaliselt saabunud) ja saatmine programmist.
 7. Arve dokument firmakliendile (PDF, saatmine).
 8. Raamatupidamise väljund valitud programmi.
 9. Kaubakaardi ja tarnija andmete parandamine; vanade ostuarvete otsing.
