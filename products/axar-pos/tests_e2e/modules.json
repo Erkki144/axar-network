@@ -208,6 +208,10 @@
    "ladu",
    "kook"
   ],
+  "test_office_bank_lines_ui.py": [
+   "kontor",
+   "finantsid"
+  ],
   "test_office_receivables_ui.py": [
    "kontor",
    "finantsid"

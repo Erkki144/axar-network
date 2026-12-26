@@ -192,8 +192,8 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
       const id = JSON.stringify([line.id, what]);
       if (!keys.has(id)) keys.set(id, crypto.randomUUID());
       try {
-        await call(`/api/v1/receivables/bank-transactions/${line.id}/decisions`,
-          { method: 'POST', headers: { 'Idempotency-Key': keys.get(id) }, body: what });
+        await call(`/api/v1/receivables/bank-transactions/${line.id}/decisions`, { method: 'POST',
+          headers: { 'Idempotency-Key': keys.get(id) }, body: what });
         announce(done);
         if (body.contains(box)) await render(body);
       } catch (e) {
