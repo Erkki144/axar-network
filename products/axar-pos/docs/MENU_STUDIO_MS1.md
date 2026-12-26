@@ -1,6 +1,6 @@
 # G2 / #40 – outlet menu publication and display
 
-**Current candidate: MS1e** (see bottom). Earlier sections record the historical slices, not current feature absence.
+**Current candidate: MS1f** (see bottom). Earlier sections record the historical slices, not current feature absence.
 
 ## MS1a outlet menu publication
 
@@ -120,3 +120,68 @@ Tests: lost response and restart, failed signature/hash and no write,
 offline publication, exact replay, foreign outlet, revoked/missing token,
 concurrent claims, location scope, actual enrolled browser and Office refresh.
 No main merge or deployment.
+
+## MS1f: reporting group at completed receipt, not the current group or display button
+
+I04/I06/I09. The existing sales report had no reporting-group split and SaleLine
+had no group field. New immutable SaleLine fields store the complete
+root-to-leaf ID/name path at receipt issuance and source (receipt/device).
+A single scoped recursive database statement reads membership and ancestry
+at one statement snapshot; corrupt/cyclic/excessive-depth paths remain unknown.
+NULL remains unknown (including all old receipts); [] means explicitly no group.
+Migration 0058 is nullable/additive: no rewriting historic sales, including
+existing journal hashes. A local/edge receipt's summary hash includes the
+classification when it exists. Actual device journal carrying a deduplicated
+per-line path dictionary preserves it when the centre changes its catalogue.
+The centre validates format, line alignment and tenant IDs, never today's
+names or parents; it records an authenticated device report, not independent
+historical attestation. Legacy/invalid reports are explicitly unknown without
+stopping real money. Exceptional optional metadata larger than the existing
+20,000-character sync entry budget is omitted before hashing the payload;
+the local receipt keeps the path, central group reporting shows unknown.
+This bounded fallback never newly strands an otherwise-sendable money entry.
+A separately versioned large-evidence transport remains a later improvement.
+
+The Office sales report groups by recorded ID/name path (rename/reparent may
+create separate historical rows). Refunds follow the original sale-line path
+but still count on the actual refund business day/place. Gross, VAT and quantity
+derive from original immutable lines, not current product/price/group or menu.
+The report and CSV count each line once; no double counting ancestors. The
+existing by-product view intentionally uses today's product label. Menu button
+placement attribution is not inferred, is not implemented by this slice, and
+requires separate click/context semantics if different placements merge into
+one order line. No payment, stock or financial calculation changes.
+A rollback that drops the new columns would lose post-upgrade classification
+evidence and invalidate those receipts' new journal summary hashes. Use a
+verified backup/recovery plan rather than dropping those columns on a live
+database. No production migration is authorized here.
+
+A forced concurrent PostgreSQL sale reproduced €2.50 totals and €5.00 grouped
+rows in a single READ COMMITTED response. The report now begins a read-only
+logical snapshot at REPEATABLE READ after identity/scope resolution (tenant
+binding is restored on transaction start); every split and comparison uses
+that snapshot. The next fresh report sees the newly committed sale. SQLite's
+existing serialized transaction remains unchanged. The SQLite schema upgrade
+also explicitly adds both nullable fields before the half-upgrade guard;
+old SQLite and PostgreSQL legacy receipt/journal evidence is preserved.
+
+### MS1f CI follow-up: definitive bill refusal is visible while the bill reloads
+
+#333's exact database lanes were green; the browser retry returned 362 passes
+and one F83 failure in the existing cross-device bill test (the server rejected
+the stale amount and the new bill was 7.50 EUR, but the explicit refusal was
+not visible). The cashier UI was unchanged from #332. A deterministic test
+holds the actual post-409 bill read: old code hides the refusal until a read
+returns. The corrected dialog immediately names the known refusal and disables
+payment while refreshing; a failed refresh exposes only a read retry, not a
+payment retry; a verified fresh bill permits a new intent/key. Older pending
+live responses are fenced by request generation and sending state. Old pending
+money journal is cleared only for the already-known definitive rejection as
+before, no changes to payment or order arithmetic or server writes. Both old
+cross-device scenarios plus delayed and failed reads are mandatory browser
+evidence. The browser CI now logs actual test IDs (remove default -q) and has
+40-minute job budget, keeping individual 420-second timeout and every test.
+A second deterministic invalidation after a successfully refreshed refusal
+also exposed a stale 7.50 EUR dialog while the actual basket had become 10.00
+EUR and the read had failed. The earlier refusal is now retained and the read
+retry is required again; regression completes exactly one 10.00 EUR sale.

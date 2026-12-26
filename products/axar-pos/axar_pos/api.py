@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, menu_studio, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, stock_import, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, journal, losses, realms, inventory, item_groups, menu_studio, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, stock_import, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -250,7 +250,7 @@ class CashSaleIn(Strict):
 
 class SyncEntryIn(Strict):
     entry: dict
-    payload: Annotated[str, Field(max_length=20_000)]
+    payload: Annotated[str, Field(max_length=journal.MAX_SYNC_PAYLOAD)]
     payload_hash: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
@@ -835,6 +835,8 @@ def _sale_out(sale: Sale) -> dict:
                 "product_id": ln.product_id,
                 "sku": ln.sku,
                 "name": ln.name,
+                "reporting_group_path": json.loads(ln.reporting_group_path) if ln.reporting_group_path is not None else None,
+                "reporting_group_source": ln.reporting_group_source,
                 "unit_price_cents": ln.unit_price_cents,
                 "quantity": ln.quantity,
                 "gross_cents": ln.gross_cents,
@@ -2375,7 +2377,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if fmt is not None and fmt != "csv":
             raise HTTPException(422, "format must be csv")
         if by not in sales_report.SPLITS:
-            raise HTTPException(422, "by must be product, hour, person or place")
+            raise HTTPException(422, "by must be product, group, hour, person or place")
         scope = _z_scope(who)
         today = services.business_date_for(settings.clock(), settings)
         first, last = date_from or date_to or today, date_to or date_from or today
@@ -2390,6 +2392,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if scope is not None and location_id not in scope:
                 raise services.Forbidden("managers may view only their own locations")
             scope = {location_id}
+        # All report splits, totals and comparison must use one committed
+        # snapshot. Identity/location scope were already resolved in the
+        # request transaction; the report itself is read-only. PostgreSQL's
+        # usual READ COMMITTED could otherwise see a sale between two SELECTs.
+        # Release the previous read transaction before setting isolation;
+        # request_factory re-binds the verified tenant at the new begin.
+        if s.get_bind().dialect.name == "postgresql":
+            s.rollback()
+            s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         data = sales_report.sales_report(s, who.tenant_id, first, last, settings, scope, _names(s, who.tenant_id))
         if fmt == "csv":
             return Response(content=sales_report.sales_report_csv(data, by), media_type="text/csv; charset=utf-8",

@@ -5,7 +5,7 @@
 // weekdays earlier (a Monday against a Monday).
 import { formatEuro } from '../one/format.mjs';
 
-const SPLITS = [['product', 'Toode'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht']];
+const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht']];
 
 export function createSalesOffice({ call, el, stateBox, announce, button, field, errText }) {
   const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
@@ -68,7 +68,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
         const on = b.id === `sales-by-${key}`;
         b.setAttribute('aria-pressed', String(on)); b.classList.toggle('active', on);
       }
-      holder.replaceChildren(table(rep, key));
+      holder.replaceChildren(...(key === "group" ? [el("p","muted","Müügihetke rühmatee; tagastus järgib algset müüki. Kassaseadme kirje põhineb selle salvestatud rühmateel. Puuduvat rühma ei oletata.")] : []), table(rep, key));
     };
     for (const [key, label] of SPLITS) {
       const b = button(label, 'category-btn', `sales-by-${key}`, () => show(key));
@@ -91,9 +91,10 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
 
   function table(rep, key) {
     const rows = rep[`by_${key}`];
+    const quantity = key === 'product' || key === 'group';
     const tb = el('table', 'report-table'); tb.id = 'sales-table';
     const head = el('tr');
-    for (const [label, cls] of [[SPLITS.find(([k]) => k === key)[1]], [key === 'product' ? 'Kogus' : 'Müüke', 'num'], ['Müük', 'num']]) {
+    for (const [label, cls] of [[SPLITS.find(([k]) => k === key)[1]], [quantity ? 'Kogus' : 'Müüke', 'num'], ['Müük', 'num']]) {
       const th = el('th', cls, label); th.scope = 'col'; head.append(th);
     }
     const thead = el('thead'); thead.append(head);
@@ -103,13 +104,15 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       const name = key === 'hour' ? `${String(r.hour).padStart(2, '0')}:00–${String((r.hour + 1) % 24).padStart(2, '0')}:00` : r.name;
       const tr = el('tr'); tr.dataset.row = name;
       const th = el('th', null, name); th.scope = 'row';
+      if (key === 'group' && r.path?.length && rows.filter(x=>x.name===r.name).length>1)
+        th.append(el('small',null,`Rühma ID-ahel: ${r.path.map(part=>part[0]).join(' › ')}`));
       if (r.refunds_cents) {
-        th.append(el('small', null, key === 'product'
+        th.append(el('small', null, quantity
           ? `tagastatud ${r.refunded_qty} tk, ${formatEuro(r.refunds_cents)}` : `tagastusi ${r.refund_count}, ${formatEuro(r.refunds_cents)}`));
       }
       const bar = el('progress'); bar.max = most; bar.value = Math.max(0, r.net_cents); bar.setAttribute('aria-hidden', 'true');
       th.append(bar);
-      tr.append(th, el('td', 'num', key === 'product' ? `${r.qty} tk` : String(r.sale_count)), el('td', 'num', formatEuro(r.net_cents)));
+      tr.append(th, el('td', 'num', quantity ? `${r.qty} tk` : String(r.sale_count)), el('td', 'num', formatEuro(r.net_cents)));
       body.append(tr);
     }
     tb.append(thead, body);

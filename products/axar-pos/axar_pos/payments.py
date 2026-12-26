@@ -528,7 +528,8 @@ def _after_change(s: Session, tenant_id: str, order: Order, now: datetime, setti
 def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, register_id: int, actor: str,
                 now: datetime, settings: Settings, *, made_at: datetime | None = None, drawer: DrawerSession | None = None,
                 printed_receipt: tuple[int, str | None] | None = None, prices_before: datetime | None = None,
-                key: str | None = None, device_id: str | None = None) -> Sale:
+                key: str | None = None, device_id: str | None = None,
+                reporting_group_paths: list[str | None] | None = None) -> Sale:
     """The immutable receipt for the whole bill (VAT recognized here). The keywords are for a till's
     own bill that arrives later (``record_till_bill``); see ``services.create_cash_sale``."""
     drawer = drawer or _open_drawer(s, tenant_id, register_id)
@@ -537,6 +538,8 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     sale_id = str(uuid.uuid4())
     lines = services._price_lines(s, tenant_id, _lines(order), bdate, sale_id, location_id=order.location_id, at=made_at,
                                   prices_before=prices_before)
+    from . import reporting_groups
+    reporting_groups.attach(s, tenant_id, lines, reporting_group_paths)
     # F62: lines sold at an earlier price than today's; the centre proves each one from its own prices.
     from . import catalog
     held = [[ln.line_no, rq.held_price_cents, rq.priced_at.isoformat()] for ln, rq in zip(lines, _lines(order))
@@ -590,6 +593,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                             "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                               else []) for ln, rq in zip(lines, _lines(order))],
                             **stock_modes, **({"held": held} if held else {}),
+                            "reporting_group_paths": reporting_groups.wire(lines),
                             "tenders": [[p.method, p.amount_cents] for p in st.payments
                                         if p.status in ("captured", "pending")],
                             "table": {"kind": order.table.kind, "code": order.table.code, "name": order.table.name},
@@ -677,7 +681,8 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
                      lines: list[services.LineRequest], tenders: list[TillTender], total_cents: int, cashier_id: str,
                      idempotency_key: str, settings: Settings, now: datetime, made_at: datetime,
                      closed_shift_id: int | None, before_commit, printed_receipt=None,
-                     prices_before: datetime | None = None, actor_device_id: str | None = None) -> tuple[Sale, bool]:
+                     prices_before: datetime | None = None, actor_device_id: str | None = None,
+                     reporting_group_paths: list[str | None] | None = None) -> tuple[Sale, bool]:
     """CENTRAL (only ``sync``): a bill that a till already settled in cash and / or by card, recorded
     as one closed bill with its tenders and its receipt, in one transaction. Nothing is asked from a
     terminal. Each cash tender goes into the shift that took it; the receipt into ``closed_shift_id``
@@ -710,7 +715,7 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
     sale = _issue_sale(s, tenant_id, order, BillState(total_cents, paid, 0, 0, total_cents - paid, rounding, pays),
                        register.id, cashier_id, now, settings, made_at=made_at, drawer=drawer,
                        printed_receipt=printed_receipt, prices_before=prices_before, key=idempotency_key,
-                       device_id=actor_device_id)
+                       device_id=actor_device_id, reporting_group_paths=reporting_group_paths)
     order.sale_id = sale.id
     for p in pays:
         p.sale_id = sale.id

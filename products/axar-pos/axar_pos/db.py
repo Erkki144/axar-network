@@ -237,6 +237,11 @@ def migrate(engine: Engine) -> None:
             for col, size in (("default_tax", 32), ("default_station", 16)):
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE product_groups ADD COLUMN {col} VARCHAR({size})")
+            # 0058: historic receipts without a recorded group remain NULL.
+            have = {c["name"] for c in inspect(conn).get_columns("sale_lines")}
+            for col, kind in (("reporting_group_path", "TEXT"), ("reporting_group_source", "VARCHAR(8)")):
+                if col not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE sale_lines ADD COLUMN {col} {kind}")
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)
