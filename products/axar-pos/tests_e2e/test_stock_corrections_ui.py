@@ -103,6 +103,8 @@ def test_a_supplier_is_corrected_and_an_old_paper_is_found(page):  # noqa: F811
     p.fill("#sup-edit-name", "Talu ja Pojad OÜ")
     p.click("#sup-back")
     expect(p.locator("#sup-msg")).to_contain_text("Pooleli muudatus on salvestamata")
+    p.fill("#sup-q", "")
+    p.click(".sup-list tr[data-supplier='MEIEREI'] .sup-edit-open")               # nor does opening another one drop it
     expect(p.locator("#sup-edit-name")).to_have_value("Talu ja Pojad OÜ")
     shot(p, "tarnija")
     p.press("#sup-edit-name", "Enter")
@@ -115,6 +117,7 @@ def test_a_supplier_is_corrected_and_an_old_paper_is_found(page):  # noqa: F811
     expect(p.locator("tr[data-doc]")).to_have_count(1)
     expect(p.locator("tr[data-doc='B-2']")).to_be_visible()
     shot(p, "otsing")
+    p.fill("#inv-find-from", "2026-01-01")
     tab(p, "stock")                                                               # looking for something is not work left undone
     expect(p.locator('[data-tab="invoices"]')).to_have_text("Arved")
     tab(p, "invoices")
