@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, reconcile, sales_report, services, stock_import, stock_order, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, reconcile, sales_report, services, stock_import, stock_order, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -1049,6 +1049,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # No /docs or /redoc page: they run a script from another site at the till's own address (F78).
     app = FastAPI(title="AXAR POS (simulated cash)", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None)
+    app.router.route_class = form_once.OnceRoute
     app.state.settings = settings
     # session_factory: owner/maintenance sessions (seeding, tests, admin CLI);
     # NOT subject to RLS. request_factory: what API requests use.
@@ -1113,7 +1114,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         x_tenant_id: Annotated[str | None, Header()] = None,
         x_cashier_id: Annotated[str | None, Header()] = None,
         x_role: Annotated[str | None, Header()] = None,
+        form: Annotated[tuple[str, str] | None, Depends(form_once.form_key)] = None,
     ) -> auth.Principal:
+        who = person(request, s, authorization, x_device_token, x_tenant_id, x_cashier_id, x_role)
+        form_once.begin(s, request, form, tenant_id=who.tenant_id, staff_id=who.staff_id, now=settings.clock())
+        return who
+
+    def person(request: Request, s: Session, authorization: str | None, x_device_token: str | None, x_tenant_id: str | None,
+               x_cashier_id: str | None, x_role: str | None) -> auth.Principal:
         if not settings.demo_identity:
             # Server-side sessions only. X-Tenant-ID / X-Cashier-ID / X-Role
             # are ignored entirely here (RFC-0002 threat: role spoofing).
@@ -2192,6 +2200,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "device_id": who.device_id, "location_id": who.location_id, "register_id": who.register_id,
                 "permissions": sorted(p for p in auth.PERMISSIONS if who.can(p)), "demo": who.demo,
                 # the office shows the activity-log tab only to whom the server will show it
+                # goods, products and prices hold in every place: the office offers their forms only to these (F117)
+                "whole_company": who.visible_locations() is None,
                 "audit_log": "owner" in who.roles or None in who.location_ids}
 
     @app.post("/api/v1/auth/approvals", status_code=201)
@@ -2511,8 +2521,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/admin/registers")
     def admin_registers(who: Who, s: Db):
         """#81 office: the tills a manager may grant staff to (the till's own
-        /api/v1/registers stays in the POS realm)."""
-        auth.require_admin(who)
+        /api/v1/registers stays in the POS realm). The manager of a place gets the tills of that place:
+        without them the shifts and the day closing never opened (F118)."""
+        auth.require_admin(who, None if who.visible_locations() is None else next(iter(who.location_ids), -1))
         return [{"id": r.id, "code": r.code, "name": r.name,
                  "location": {"id": r.location.id, "code": r.location.code, "name": r.location.name}}
                 for r in services.list_registers(s, who.tenant_id)
