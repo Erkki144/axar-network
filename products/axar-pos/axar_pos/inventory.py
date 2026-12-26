@@ -34,7 +34,7 @@ from datetime import date, datetime
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .models import (
     QTY_SCALE,
@@ -543,7 +543,7 @@ def _as_received(tenant_id: str):
             case((checked, ReceivingCheck.received_net_cents), else_=SupplierDocumentLine.net_cents))
 
 
-def last_prices(s: Session, tenant_id: str, item_id: int) -> list[dict]:
+def last_prices(s: Session, tenant_id: str, item_id: int, *, warehouse_ids: set[int] | None = None) -> list[dict]:
     """What these goods last cost on a posted document, before VAT and without the freight: one row per supplier,
     the newest first. What did not arrive was not bought (F108), and goods that came for nothing (a note without
     prices, a gift) say nothing about the price."""
@@ -558,7 +558,16 @@ def last_prices(s: Session, tenant_id: str, item_id: int) -> list[dict]:
             .join(SupplierDocumentLine, SupplierDocumentLine.document_id == SupplierDocument.id)
             .outerjoin(*check)
             .where(SupplierDocument.tenant_id == tenant_id, SupplierDocumentLine.tenant_id == tenant_id,
-                   SupplierDocument.status == "posted", SupplierDocumentLine.item_id == item_id, net > 0, qty > 0).subquery())
+                   SupplierDocument.status == "posted", SupplierDocumentLine.item_id == item_id, net > 0, qty > 0))
+    if warehouse_ids is not None:
+        # A matched invoice refers to the original receipt, not a second arrival
+        # at the warehouse typed on the invoice. Both paper and source must be in scope.
+        source_ids = select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
+                                                       SupplierDocument.warehouse_id.in_(warehouse_ids))
+        rows = rows.where(SupplierDocument.warehouse_id.in_(warehouse_ids),
+                          or_(SupplierDocument.matches_document_id.is_(None),
+                              SupplierDocument.matches_document_id.in_(source_ids)))
+    rows = rows.subquery()
     return [{"supplier_id": r.supplier_id, "doc_no": r.doc_no, "doc_date": r.doc_date.isoformat(),
              "unit_cost_micro": _unit_cost_micro(r.net_cents, r.qty_micro)}
             for r in s.execute(select(rows).where(rows.c.nth == 1).order_by(rows.c.place))]
@@ -1246,11 +1255,16 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
             out.append(("variance", origin, item_id, wh_id, cents, key[1][:32]))
 
 
-def price_variances(s: Session, tenant_id: str) -> list[dict]:
-    """Open late-invoice differences that need a finance decision (never COGS by default)."""
+def price_variances(s: Session, tenant_id: str, warehouse_ids: set[int] | None = None) -> list[dict]:
+    """Open late-invoice differences that need a finance decision (never COGS by default).
+    With ``warehouse_ids``: only when both the invoice and its delivery note are papers of these warehouses (F115)."""
+    note = aliased(SupplierDocument)
+    scope = [] if warehouse_ids is None else [
+        SupplierDocument.warehouse_id.in_(warehouse_ids), or_(note.id.is_(None), note.warehouse_id.in_(warehouse_ids))]
     rows = s.execute(select(PriceVariance, SupplierDocument.doc_no)
                      .join(SupplierDocument, SupplierDocument.id == PriceVariance.document_id)
-                     .where(PriceVariance.tenant_id == tenant_id, SupplierDocument.tenant_id == tenant_id)
+                     .outerjoin(note, (note.id == SupplierDocument.matches_document_id) & (note.tenant_id == tenant_id))
+                     .where(PriceVariance.tenant_id == tenant_id, SupplierDocument.tenant_id == tenant_id, *scope)
                      .order_by(PriceVariance.id))
     return [{"id": v.id, "document_id": v.document_id, "doc_no": doc_no, "seq": v.seq, "item_id": v.item_id,
              "at_item_id": v.at_item_id, "warehouse_id": v.warehouse_id, "amount_cents": v.amount_cents,
@@ -1314,10 +1328,13 @@ def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id:
     return r, True
 
 
-def supplier_returns(s: Session, tenant_id: str) -> dict[str, list[dict]]:
-    """Every return to a supplier, by receipt document, oldest first."""
-    rows = s.execute(select(SupplierReturn, Item).join(Item, Item.id == SupplierReturn.item_id).where(
-        SupplierReturn.tenant_id == tenant_id).order_by(SupplierReturn.id)).all()
+def supplier_returns(s: Session, tenant_id: str, document_ids: set[str] | None = None) -> dict[str, list[dict]]:
+    """Returns for the selected receipt documents, oldest first."""
+    q = select(SupplierReturn, Item).join(Item, Item.id == SupplierReturn.item_id).where(
+        SupplierReturn.tenant_id == tenant_id, Item.tenant_id == tenant_id)
+    if document_ids is not None:
+        q = q.where(SupplierReturn.document_id.in_(document_ids))
+    rows = s.execute(q.order_by(SupplierReturn.id)).all()
     out: dict[str, list[dict]] = {}
     for r, it in rows:
         out.setdefault(r.document_id, []).append(
@@ -2329,11 +2346,14 @@ LISTED = 200                 # documents in one answer; older ones are found by 
 
 
 def list_documents(s: Session, tenant_id: str, status: str | None = None, *, q: str | None = None,
-                   date_from: date | None = None, date_to: date | None = None) -> list[SupplierDocument]:
+                   date_from: date | None = None, date_to: date | None = None,
+                   warehouse_ids: set[int] | None = None) -> list[SupplierDocument]:
     """Without ``status``: the live documents. Cancelled drafts are history, listed only when asked for.
     ``q`` is part of a document number, of a supplier's name or of the name of goods on the document."""
     D = SupplierDocument
     stmt = select(D).where(D.tenant_id == tenant_id, D.status == status if status else D.status != "cancelled")
+    if warehouse_ids is not None:
+        stmt = stmt.where(D.warehouse_id.in_(warehouse_ids))
     if q and q.strip():
         def has(column):
             return func.lower(column).contains(q.strip().lower(), autoescape=True)
@@ -2349,16 +2369,23 @@ def list_documents(s: Session, tenant_id: str, status: str | None = None, *, q: 
     return list(s.scalars(stmt.order_by(D.status, D.created_at.desc(), D.id).limit(LISTED)))
 
 
-def linked_numbers(s: Session, tenant_id: str, docs: list[SupplierDocument]) -> dict[str, str]:
-    """{document id: number of the paper it belongs with}: the invoice of a delivery note, the delivery note
-    of an invoice. Asked for by id, because the other paper need not be in the same list."""
+def linked_numbers(s: Session, tenant_id: str, docs: list[SupplierDocument],
+                   warehouse_ids: set[int] | None = None) -> dict[str, str | None]:
+    """Document -> linked paper number. A key with None means linked but outside scope.
+
+    Presence is important: an inaccessible invoice is not a missing invoice.
+    Never expose its number to a location-scoped manager.
+    """
     D = SupplierDocument
     notes = {d.matches_document_id: d.id for d in docs if d.matches_document_id}
     ids = [d.id for d in docs]
-    out = {note: no for note, no in s.execute(select(D.matches_document_id, D.doc_no).where(
+    def visible(no, wh):
+        return no if warehouse_ids is None or wh in warehouse_ids else None
+    out = {note: visible(no, wh) for note, no, wh in s.execute(select(D.matches_document_id, D.doc_no, D.warehouse_id).where(
         D.tenant_id == tenant_id, D.matches_document_id.in_(ids)))}
-    for note, no in s.execute(select(D.id, D.doc_no).where(D.tenant_id == tenant_id, D.id.in_(list(notes)))):
-        out[notes[note]] = no
+    for note, no, wh in s.execute(select(D.id, D.doc_no, D.warehouse_id).where(
+            D.tenant_id == tenant_id, D.id.in_(list(notes)))):
+        out[notes[note]] = visible(no, wh)
     return out
 
 
