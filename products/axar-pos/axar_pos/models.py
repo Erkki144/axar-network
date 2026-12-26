@@ -1509,6 +1509,36 @@ class SaleConsumptionPlan(Base):
                       CheckConstraint("qty_micro > 0", name="ck_sale_consumption_plan_qty"))
 
 
+class ProductStockSetting(Base):
+    """F107: what a sale of the offer took from stock, and since when (one row per change, append-only).
+
+    A till's sale can arrive days after it was made; it takes what was linked THEN. Rows are in the order the
+    changes were made (``id``). An offer that was there when the history began has a first row of that moment:
+    how it was before is not known. A newer offer's first change also writes how it was until then
+    (``since`` = 1970). No rows = never changed."""
+
+    __tablename__ = "product_stock_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    mode: Mapped[str] = mapped_column(String(8))
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"), nullable=True)
+    since: Mapped[datetime]
+
+
+class SalesWarehouseSetting(Base):
+    """F107: the warehouse the sales of a place took stock from, and since when. As ``ProductStockSetting``."""
+
+    __tablename__ = "sales_warehouse_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"), index=True)
+    warehouse_id: Mapped[int | None] = mapped_column(ForeignKey("warehouses.id"), nullable=True)
+    since: Mapped[datetime]
+
+
 class Recipe(Base):
     """Versioned recipe of a menu offer; ingredients per ONE portion."""
 
@@ -1951,7 +1981,7 @@ class DayClosure(Base):
 
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
-               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan,
+               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot)
 
 

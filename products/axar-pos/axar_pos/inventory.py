@@ -51,6 +51,7 @@ from .models import (
     RecipeLine,
     Register,
     SaleConsumptionPlan,
+    SalesWarehouseSetting,
     StockBalance,
     StockCount,
     StockCountLine,
@@ -63,7 +64,7 @@ from .models import (
     Warehouse,
 )
 from .journal import stock_kept_by_centre
-from .services import Conflict, DomainError, NotFound, set_stock_mode, stock_source
+from .services import Conflict, DomainError, NotFound, keep_setting, set_stock_mode, stock_source, stock_source_at
 from .stock_refs import component_ref, plan_modes, StockReferenceError
 
 ITEM_KINDS = ("ingredient", "finished", "resale", "packaging")
@@ -143,9 +144,8 @@ def create_item(s: Session, tenant_id: str, *, sku: str | None, name: str, kind:
 
 
 def create_warehouse(s: Session, tenant_id: str, *, location_id: int, code: str, name: str,
-                     is_default: bool) -> Warehouse:
-    if s.scalar(select(Location.id).where(Location.id == location_id, Location.tenant_id == tenant_id)) is None:
-        raise NotFound("location not found")
+                     is_default: bool, now: datetime) -> Warehouse:
+    was = _sales_warehouse_lock(s, tenant_id, location_id)
     if is_default:
         s.execute(update(Warehouse).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == location_id)
                   .values(is_default=False))
@@ -156,15 +156,34 @@ def create_warehouse(s: Session, tenant_id: str, *, location_id: int, code: str,
     except IntegrityError:
         s.rollback()
         raise Conflict("a warehouse with this code exists") from None
+    if is_default:
+        _sales_warehouse_kept(s, w, was, now)
     return w
 
 
+def _sales_warehouse_lock(s: Session, tenant_id: str, location_id: int) -> int | None:
+    """One change of a place's sales warehouse after another; returns the warehouse it has now."""
+    if s.scalar(select(Location.id).where(Location.id == location_id, Location.tenant_id == tenant_id)
+                .with_for_update(key_share=True)) is None:
+        raise NotFound("location not found")
+    return s.scalar(select(Warehouse.id).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == location_id,
+                                               Warehouse.is_default.is_(True)))
+
+
+def _sales_warehouse_kept(s: Session, w: Warehouse, was: int | None, now: datetime) -> None:
+    keep_setting(s, SalesWarehouseSetting, w.tenant_id, {"location_id": w.location_id}, now,
+                 {"warehouse_id": was}, {"warehouse_id": w.id})
+
+
 def update_warehouse(s: Session, tenant_id: str, warehouse_id: int, *, name: str | None,
-                     make_default: bool) -> tuple[Warehouse, dict]:
+                     make_default: bool, now: datetime) -> tuple[Warehouse, dict]:
     """Rename a warehouse and/or make it the one its place's sales take stock from (the others
     of that place stop being it). A place always keeps exactly one such warehouse, so "not
     the default any more" is said by making another one the default. Returns (warehouse, was)."""
     w = _warehouse(s, tenant_id, warehouse_id)
+    if make_default:
+        before = _sales_warehouse_lock(s, tenant_id, w.location_id)
+        s.refresh(w)
     was = {"name": w.name, "is_default": w.is_default}
     if name is not None:
         w.name = name
@@ -172,6 +191,7 @@ def update_warehouse(s: Session, tenant_id: str, warehouse_id: int, *, name: str
         s.execute(update(Warehouse).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == w.location_id,
                                           Warehouse.id != w.id).values(is_default=False))
         w.is_default = True
+        _sales_warehouse_kept(s, w, before, now)
     s.flush()
     return w, was
 
@@ -1918,10 +1938,38 @@ def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | Non
 
 
 def recipe_for(s: Session, tenant_id: str, *, product_id: int | None = None, output_item_id: int | None = None,
-               on: date) -> Recipe | None:
+               on: date, known_at: datetime | None = None) -> Recipe | None:
+    """The recipe of the day. ``known_at``: a version written only after that moment counts only if there is
+    no earlier one (F107: a till's late sale was made by the recipe that stood when it was made)."""
     key = Recipe.product_id == product_id if product_id is not None else Recipe.output_item_id == output_item_id
-    return s.scalar(select(Recipe).where(Recipe.tenant_id == tenant_id, key, Recipe.valid_from <= on)
-                    .order_by(Recipe.valid_from.desc(), Recipe.version.desc()).limit(1))
+    q = (select(Recipe).where(Recipe.tenant_id == tenant_id, key, Recipe.valid_from <= on)
+         .order_by(Recipe.valid_from.desc(), Recipe.version.desc()).limit(1))
+    then = s.scalar(q.where(Recipe.created_at <= known_at)) if known_at is not None else None
+    return then if then is not None else s.scalar(q)
+
+
+def has_recipe(s: Session, tenant_id: str, product_id: int) -> bool:
+    return s.scalar(select(Recipe.id).where(Recipe.tenant_id == tenant_id,
+                                            Recipe.product_id == product_id).limit(1)) is not None
+
+
+def source_on(s: Session, tenant_id: str, p: Product, on: date, *, mode: str | None = None,
+              known_at: datetime | None = None) -> tuple[int | None, Recipe | None]:
+    """(stocked item, recipe) a sale of the stocked offer ``p`` made on ``on`` takes from; (None, None) = neither.
+
+    F103: on a day before a variant's own first recipe the variant still followed its base, so the base
+    answers. A stocked item has no dates of its own: the base's counts only if the base has been stocked
+    without a break since then (the variant took over its ``stock_since``, see ``set_stock_mode``).
+    This is for changes made before their history was kept (F107); later ones are read from it."""
+    if (mode or p.stock_mode) == "item":
+        return p.stock_item_id, None
+    r = recipe_for(s, tenant_id, product_id=p.id, on=on, known_at=known_at)
+    if r is None and p.variant_of_id is not None and has_recipe(s, tenant_id, p.id):
+        base = s.scalar(select(Product).where(Product.id == p.variant_of_id, Product.tenant_id == tenant_id))
+        if base is not None and base.stock_mode == "item":
+            return (base.stock_item_id, None) if base.stock_since == p.stock_since else (None, None)
+        r = recipe_for(s, tenant_id, product_id=base.id, on=on, known_at=known_at) if base is not None else None
+    return None, r
 
 
 # ----------------------------------------------------------- production
@@ -2078,25 +2126,32 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
 
 
 def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, int]], business_date: date,
-                         wh, register_id: int, sold_at: datetime) -> list[tuple[int, int, int, "Recipe | None"]]:
+                         wh, register_id: int, sold_at: datetime,
+                         planning: bool = False) -> list[tuple[int, int, int, "Recipe | None"]]:
     """What the sale lines take from stock: [(ref_line, item_id, qty_micro, recipe or None)].
     Component references are encoded canonically; direct and 1..99 stay compact.
     Raises InvalidInventory when stock source cannot be decided."""
     plan: list[tuple[int, int, int, Recipe | None]] = []
     for line_no, (sku, qty) in enumerate(lines, start=1):
         p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == sku))
-        if p is not None:
-            p = stock_source(s, tenant_id, p)      # a variant without its own recipe follows its base
-        if p is None or p.stock_mode == "none":
+        if p is None:
+            continue
+        # a variant without its own recipe follows its base; both as they were when the sale was made (F107)
+        p, mode, item_id = stock_source_at(s, tenant_id, p, sold_at)
+        if mode == "none":
             continue
         if wh is None:
             raise InvalidInventory(f"no default warehouse for the location of register {register_id}")
-        if p.stock_mode == "item":
-            plan.append((component_ref(line_no), p.stock_item_id, qty * QTY_SCALE, None))
+        r = None
+        if mode == "recipe":
+            item_id, r = source_on(s, tenant_id, p, business_date, mode=mode, known_at=sold_at)
+        if item_id is not None:
+            plan.append((component_ref(line_no), item_id, qty * QTY_SCALE, None))
         else:
-            r = recipe_for(s, tenant_id, product_id=p.id, on=business_date)
             if r is None and p.stock_since is not None and sold_at < p.stock_since:
                 continue       # F70: sold before its stock was kept at all (a till that was offline)
+            if r is None and not planning and p.variant_of_id is not None and has_recipe(s, tenant_id, p.id):
+                continue       # F103: its base is not stocked any more; without a plan R9 shows the sale for review
             if r is None:
                 raise InvalidInventory(f"no recipe valid on {business_date} for {sku}")
             for j, rl in enumerate(r.lines, start=1):
@@ -2109,13 +2164,13 @@ def resolve_consumption_plan(s: Session, tenant_id: str, *, warehouse_id: int | 
     """#69 part 2 (V03), step 1 - READS ONLY, called by the sale BEFORE it takes the drawer and
     receipt-counter locks (#60 11.12: nothing is read inside that window).
 
-    Resolves what the sale will take from stock with the setup valid now (stock mode, variant
-    source, recipe version) from the sale's warehouse: [(ref_line, item_id, qty_micro, recipe_id,
+    Resolves what the sale will take from stock with the setup of ``sold_at`` (stock mode, variant
+    source, recipe version; F107: a till's late sale keeps those of its own moment) from the sale's warehouse: [(ref_line, item_id, qty_micro, recipe_id,
     recipe_version)]. None when it cannot be decided now (no recipe valid yet, no sales warehouse):
     the sale is NOT blocked, it stays unplanned and the consumer resolves as before."""
     try:
         plan = _resolve_consumption(s, tenant_id, lines=lines, business_date=business_date,
-                                    wh=warehouse_id, register_id=register_id, sold_at=sold_at)
+                                    wh=warehouse_id, register_id=register_id, sold_at=sold_at, planning=True)
     except InvalidInventory:
         return None
     return [(ref, item, q, r.id if r else None, r.version if r else None) for ref, item, q, r in plan]

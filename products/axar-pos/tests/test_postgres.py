@@ -74,7 +74,9 @@ def test_app_role_cannot_update_or_delete_append_only_tables(a, app):
                 "UPDATE bank_transactions SET amount_cents = 0", "DELETE FROM bank_transactions",
                 "DELETE FROM payments", "DELETE FROM customer_invoices", "UPDATE mock_terminal_txns SET result = 'x'",
                 "UPDATE device_journal SET hash = 'x'", "DELETE FROM device_journal",
-                "UPDATE sale_consumption_plans SET qty_micro = 1", "DELETE FROM sale_consumption_plans"):
+                "UPDATE sale_consumption_plans SET qty_micro = 1", "DELETE FROM sale_consumption_plans",
+                "UPDATE product_stock_settings SET mode = 'none'", "DELETE FROM product_stock_settings",
+                "UPDATE sales_warehouse_settings SET since = now()", "DELETE FROM sales_warehouse_settings"):
         with app_conn(app, "t-a") as c:
             with pytest.raises(ProgrammingError, match="permission denied"):
                 c.execute(text(sql))
