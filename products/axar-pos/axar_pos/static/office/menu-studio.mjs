@@ -2,7 +2,7 @@
 export function createMenuStudio({ call, el, stateBox, button, field, errText }) {
   const box = el('section', 'cat-box'); box.id = 'menu-studio';
   const header = el('div', 'section-label', 'Kassamenüü eraldi kuvamisrühmad');
-  const note = el('p', 'muted', 'Siin saad ühe toote panna eri menüürühmadesse. Hind, ladu ja müügirühm ei muutu. Esimene versioon avaldab menüü konfiguratsiooni; kassavaate ja võrguühenduseta kasutamine lisanduvad järgmises etapis.');
+  const note = el('p', 'muted', 'Siin saad ühe toote panna eri menüürühmadesse. Hind, ladu ja müügirühm ei muutu. Avaldatud versioon kuvatakse kassas ning jõuab seotud offline-kassasse allkirjastatud sünkroniseerimisega. Avaldamine ise ei tõenda seadme kättesaamist; kassas on näha kasutatav versioon.');
   const screen = el('div'); const message = el('div'); message.setAttribute('role', 'status');
   const outlet = el('select'); outlet.id = 'menu-outlet';
   const choice = (select, items, selected) => {

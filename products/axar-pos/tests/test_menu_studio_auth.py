@@ -49,3 +49,21 @@ def test_product_menu_usage_scope_and_realm(shop, world):
     assert [x['location_id'] for x in result.json()['locations']]==[loc]
     assert 'Piiratud nupp' not in result.text
     assert scoped.get(f'/api/v1/catalog/products/{foreign}/menu-placements').status_code==404
+
+
+def test_layout_only_response_is_bound_to_device_not_requested_register(shop,world):
+    office=shop['adm']; till=shop['till']; loc=shop['loc']; loc2=world.ids[('t-a','L2')]
+    with world.app.state.session_factory() as s:
+        pid=s.scalar(select(Product.id).where(Product.tenant_id=='t-a'))
+    for place, label in ((loc,'Oma'),(loc2,'Võõras')):
+        path=f'/api/v1/catalog/menu/{place}'
+        assert office.put(path,{'expected_version':0,'layout':layout(pid,label=label)}).status_code==200
+        assert office.post(path+'/publish',{'version':1}).status_code==200
+    requested=world.ids[('t-a','L2','R1')]
+    url=f'/api/v1/menu?register_id={requested}&layout_only=true'
+    assert office.get(url).status_code==403
+    r=till.get(url); assert r.status_code==200
+    assert set(r.json())=={'location_id','published'}
+    assert r.json()['location_id']==loc
+    assert r.json()['published']['layout']['placements'][0]['label']=='Oma'
+    assert 'Võõras' not in r.text

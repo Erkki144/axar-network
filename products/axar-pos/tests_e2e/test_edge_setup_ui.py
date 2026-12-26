@@ -438,3 +438,36 @@ def test_a_till_revoked_in_office_stops_selling_with_the_cashier_signed_in(new_t
     pay(p, "5,00")
     expect(p.locator("#modal-content")).to_contain_text("Siin ei saa enam müüa")
     assert len(rows(p.srv, Sale)) == 2 and len(rows(auth_server, Sale)) == 1
+
+
+def test_signed_published_layout_is_used_by_the_real_offline_till_after_restart(new_till,auth_server):
+    p = new_till
+    pid = next(x.id for x in rows(auth_server,Product) if x.name=='Kohv')
+    loc=rows(auth_server,Register)[0].location_id
+    url=f'{auth_server.base}/api/v1/catalog/menu/{loc}'
+    headers={'Authorization':f'Bearer {owner_token(auth_server)}'}
+    doc={'groups':[{'key':'g','label':'Kuumad joogid'}],
+         'placements':[{'key':'coffee','group_key':'g','product_id':pid,'label':'Kohv esimene'}]}
+    r=httpx.put(url,json={'expected_version':0,'layout':doc},headers=headers); assert r.status_code==200,r.text
+    r=httpx.post(url+'/publish',json={'version':1},headers=headers); assert r.status_code==200,r.text
+    enter(p,auth_server.enroll_code()); login(p,'Kati','4829')
+    expect(p.locator('#menu-revision')).to_contain_text('versioon 1',timeout=60_000)
+    expect(p.locator('#product-grid .product')).to_have_count(1)
+    expect(p.locator('#product-grid .product-name')).to_have_text('Kohv esimene')
+    open_drawer(p)
+    doc['placements'][0]['label']='Kohv teine'
+    r=httpx.put(url,json={'expected_version':1,'layout':doc},headers=headers); assert r.status_code==200,r.text
+    r=httpx.post(url+'/publish',json={'version':2},headers=headers); assert r.status_code==200,r.text
+    expect(p.locator('#menu-revision')).to_contain_text('versioon 2',timeout=60_000)
+    expect(p.locator('#product-grid .product-name')).to_have_text('Kohv teine')
+    auth_server.stop(); p.srv.stop(); p.srv.start()
+    p.click('#lock-button'); p.reload(); login(p,'Kati','4829')
+    expect(p.locator('#menu-revision')).to_contain_text('versioon 2')
+    expect(p.locator('#product-grid .product-name')).to_have_text('Kohv teine')
+    p.locator('#product-grid [data-placement="coffee"]').click()
+    pay(p,'5,00')
+    expect(p.locator('#change-due')).to_have_text('Tagasi 2,50 €')
+    assert [x.total_cents for x in rows(p.srv,Sale)]==[250]
+    auth_server.start()
+    until(lambda:len(rows(auth_server,Sale))==1,60)
+    assert [x.total_cents for x in rows(auth_server,Sale)]==[250]

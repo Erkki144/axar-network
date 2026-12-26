@@ -341,7 +341,7 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
       }
     }
     box.append(el('div', 'section-label', 'Kus müüakse?'),
-      el('p', 'muted', 'Otsesed menüünupud ja keskserveri kehtiv pakkumine. Avaldamine ei tõenda veel kassa või offline-seadme uuendamist. Variant võib olla põhitoote valiku all.'),
+      el('p', 'muted', 'Otsesed menüünupud ja keskserveri kehtiv pakkumine. Avaldamine ei tõenda kassa või offline-seadme uuendamist. Variant võib olla põhitoote valiku all.'),
       button('Värskenda müügikohti', 'link-btn', 'cat-menu-refresh', load), out);
     return {box, load};
   }

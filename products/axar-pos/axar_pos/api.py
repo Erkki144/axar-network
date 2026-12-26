@@ -1206,11 +1206,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return catalog.till_catalog(s, who.tenant_id, outlet_of(who, s, register_id), settings.clock())
 
     @app.get("/api/v1/menu")
-    def till_menu(who: Catalog, s: Db, register_id: Annotated[int | None, Query()] = None):
+    def till_menu(who: Catalog, s: Db, register_id: Annotated[int | None, Query()] = None, layout_only: bool = False):
         location_id = outlet_of(who, s, register_id)
         if location_id is None:
             raise catalog.InvalidCatalog("Vali müügikoht.")
         menu_studio.ensure_location(s, who.tenant_id, location_id)
+        if layout_only:
+            return {"location_id": location_id, "published": menu_studio._publication_out(
+                    menu_studio._publication(s, who.tenant_id, location_id))}
         return menu_studio.till_state(s, who.tenant_id, location_id, settings.clock())
 
     @app.get("/api/v1/registers")
