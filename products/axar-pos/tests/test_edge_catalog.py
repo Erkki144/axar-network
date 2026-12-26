@@ -382,3 +382,117 @@ def test_edge_menu_never_silently_replaces_known_revision(shop, till, kati, news
         assert result is None and news.problem
     assert len(till.rows(MenuPublication)) == 1
     assert kati.get('/api/v1/menu').json()["published"]["layout"] == first["layout"]
+
+
+def test_menu_ack_requires_durable_commit_and_survives_lost_reply(shop, till, kati, news):
+    from axar_pos.models import MenuDeviceAck
+    path = f"/api/v1/catalog/menu/{shop['loc']}"
+    def reported():
+        rows = shop['adm'].get(path).json()['device_acks']
+        return next(x for x in rows if x['device_id'] == till.settings.edge_device_id)
+    first = publish_menu(shop, "Esimene")
+    assert reported()['revision'] is None
+    # Reading a signed body is not applying it.
+    assert till.net('/api/v1/sync/catalog', {'have': None}, till.token)[0] == 200
+    assert reported()['revision'] is None
+    original = till.settings.central_catalog
+    till.settings.central_catalog = lambda token, have: (200, forge(shop, till, lambda b: b['goods']['menu_publication'].update(layout_hash='0'*64)))
+    assert news.round() is None
+    assert reported()['revision'] is None
+    till.settings.central_catalog = original
+    ack = till.settings.central_menu_ack
+    def lost(token, body):
+        # Actual centre receives it but response is lost. Read local via a new session.
+        assert kati.get('/api/v1/menu').json()['published']['revision'] == body['revision']
+        ack(token, body)
+        raise TimeoutError("lost reply")
+    till.settings.central_menu_ack = lost
+    assert news.round() > 0
+    applied = reported()
+    assert applied['revision'] == first['revision'] and applied['received_at']
+    assert len(central(shop, MenuDeviceAck)) == 1
+    till.start()
+    ref = edge_catalog.Refresher(till.app.state.request_factory, till.settings)
+    assert ref.round() == 0
+    assert reported() == applied and len(central(shop, MenuDeviceAck)) == 1
+    second = publish_menu(shop, "Teine", first['revision'])
+    till.up = False
+    assert ref.round() is None and reported() == applied
+    till.up = True
+    assert ref.round() > 0
+    assert reported()['revision'] == second['revision']
+    assert len(central(shop, MenuDeviceAck)) == 2
+    assert central(shop, Sale) == []
+
+
+def test_menu_ack_rejects_bad_scope_hash_old_and_missing_device(shop, till, kati, news):
+    from axar_pos.models import MenuDeviceAck
+    first = publish_menu(shop, "Esimene")
+    assert news.round() > 0
+    second = publish_menu(shop, "Teine", first['revision'])
+    assert news.round() > 0
+    def body(p):
+        return {'publication_id': p['id'], 'location_id': shop['loc'],
+                'revision': p['revision'], 'layout_hash': p['layout_hash']}
+    def post(doc, token=till.token):
+        return shop['w'].c.post('/api/v1/sync/menu-applied',json=doc,
+                                headers={'X-Device-Token':token} if token else {})
+    assert post(body(first)).status_code == 409
+    assert post({**body(second),'layout_hash':'0'*64}).status_code == 404
+    assert post({**body(second),'location_id':shop['w'].ids[('t-a','L2')]}).status_code == 404
+    assert post({**body(second),'publication_id':999999}).status_code == 404
+    assert post({**body(second),'device_id':till.settings.edge_device_id}).status_code == 422
+    assert post(body(second),None).status_code == 401
+    assert post(body(second)).status_code == 200
+    assert len(central(shop,MenuDeviceAck)) == 2
+    with office(shop) as s:
+        s.get(Device,till.settings.edge_device_id).revoked_at=shop['w'].clock()
+    assert post(body(second)).status_code == 401
+    assert len(central(shop,MenuDeviceAck)) == 2
+
+
+def test_menu_ack_parallel_and_scope(shop, till, kati, news):
+    from concurrent.futures import ThreadPoolExecutor
+    from test_auth import MGR_PW
+    from axar_pos.models import MenuDeviceAck
+    first = publish_menu(shop, "Esimene")
+    doc = {'publication_id': first['id'], 'location_id': shop['loc'],
+           'revision': first['revision'], 'layout_hash': first['layout_hash']}
+    w, adm = shop['w'], shop['adm']
+    def post(token):
+        return w.c.post('/api/v1/sync/menu-applied',json=doc,
+                        headers={'X-Device-Token':token}).status_code
+    # Another real enrolled register cannot report this outlet's publication.
+    elsewhere = w.device(adm, loc='L2', name='Teise koha kassa')
+    assert post(elsewhere) == 404
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert list(pool.map(post,[till.token]*4)) == [200]*4
+    assert len(central(shop, MenuDeviceAck)) == 1
+    secret=adm.put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                   {'login':'mart','password':MGR_PW}).json()['totp_secret']
+    manager=w.admin(login='mart',password=MGR_PW,secret=secret)
+    assert manager.get(f"/api/v1/catalog/menu/{w.ids[('t-a','L2')]}").status_code == 403
+    assert manager.get(f"/api/v1/catalog/menu/{w.ids[('t-b','L1')]}").status_code == 404
+    data=manager.get(f"/api/v1/catalog/menu/{shop['loc']}").json()
+    assert all(x['name']!='Teise koha kassa' for x in data['device_acks'])
+    assert any(x['revision']==1 and x['device_id']==till.settings.edge_device_id for x in data['device_acks'])
+    from axar_pos.models import AppendOnlyViolation
+    with pytest.raises(AppendOnlyViolation), office(shop) as s:
+        row=s.scalar(select(MenuDeviceAck).where(MenuDeviceAck.tenant_id=="t-a"))
+        row.received_at=shop["w"].clock()+timedelta(days=1)
+        s.flush()
+    # Real PostgreSQL app role: the evidence is append-only and tenant-filtered
+    # even if a future query accidentally omits its tenant predicate.
+    if w.app.state.engine.dialect.name == "postgresql":
+        from sqlalchemy import text
+        from sqlalchemy.exc import ProgrammingError
+        from test_postgres import app_conn
+        with app_conn(w.app, "t-a") as c:
+            assert c.scalar(text("SELECT count(*) FROM menu_device_acks")) == 1
+        with app_conn(w.app, "t-b") as c:
+            assert c.scalar(text("SELECT count(*) FROM menu_device_acks")) == 0
+        with app_conn(w.app) as c:
+            assert c.scalar(text("SELECT count(*) FROM menu_device_acks")) == 0
+        for sql in ("UPDATE menu_device_acks SET received_at=now()", "DELETE FROM menu_device_acks"):
+            with app_conn(w.app, "t-a") as c, pytest.raises(ProgrammingError, match="permission denied"):
+                c.execute(text(sql))

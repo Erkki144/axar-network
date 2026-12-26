@@ -289,6 +289,14 @@
         {
           "node": "tests/test_menu_studio_auth.py::test_layout_only_response_is_bound_to_device_not_requested_register",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_menu_ack_rejects_bad_scope_hash_old_and_missing_device",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_menu_ack_parallel_and_scope",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -665,6 +673,10 @@
         },
         {
           "node": "tests/test_menu_studio.py::test_menu_publication_emits_one_bound_invalidation_not_draft_or_old_retry",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_menu_ack_requires_durable_commit_and_survives_lost_reply",
           "minimum_cases": 1
         }
       ],

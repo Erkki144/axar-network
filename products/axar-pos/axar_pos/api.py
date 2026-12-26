@@ -2960,6 +2960,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return out
 
+    @app.post("/api/v1/sync/menu-applied")
+    def sync_menu_applied(body: menu_studio.AppliedIn, s: Db,
+                          x_device_token: Annotated[str | None, Header()] = None):
+        # Device token, never Office/demo identity or a client-supplied device ID.
+        if settings.demo_identity or settings.edge_device_id or not settings.secret_key:
+            raise services.Forbidden("only the centre receives device menu acknowledgements")
+        d = the_device(s, x_device_token)
+        bind_tenant(s, d.tenant_id)
+        result = menu_studio.acknowledge(s, d.tenant_id, d.id, body, settings.clock())
+        s.commit()
+        return result
+
     @app.get("/api/v1/sync/status")
     def sync_status(who: Seller, s: Db):
         """EDGE: may this till sell, and for how long without contact."""

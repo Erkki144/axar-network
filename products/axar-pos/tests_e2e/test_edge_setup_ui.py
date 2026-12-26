@@ -445,7 +445,16 @@ def test_signed_published_layout_is_used_by_the_real_offline_till_after_restart(
     pid = next(x.id for x in rows(auth_server,Product) if x.name=='Kohv')
     loc=rows(auth_server,Register)[0].location_id
     url=f'{auth_server.base}/api/v1/catalog/menu/{loc}'
-    headers={'Authorization':f'Bearer {owner_token(auth_server)}'}
+    o=p.context.new_page()
+    o.goto(f"{auth_server.base}/office/")
+    o.fill("#login-tenant","demo")
+    o.fill("#login-user","owner")
+    o.fill("#login-password",OWNER_PW)
+    o.fill("#login-totp",auth.totp_at(auth_server.env["_TOTP"],int(time.time())//30+1))
+    with o.expect_response(lambda r:r.url.endswith('/api/v1/auth/login') and r.request.method=='POST') as logged:
+        o.click("#login-submit")
+    assert logged.value.status==200,logged.value.text()
+    headers={'Authorization':f'Bearer {logged.value.json()["token"]}'}
     doc={'groups':[{'key':'g','label':'Kuumad joogid'}],
          'placements':[{'key':'coffee','group_key':'g','product_id':pid,'label':'Kohv esimene'}]}
     r=httpx.put(url,json={'expected_version':0,'layout':doc},headers=headers); assert r.status_code==200,r.text
@@ -455,10 +464,33 @@ def test_signed_published_layout_is_used_by_the_real_offline_till_after_restart(
     expect(p.locator('#product-grid .product')).to_have_count(1)
     expect(p.locator('#product-grid .product-name')).to_have_text('Kohv esimene')
     open_drawer(p)
+    def applied(revision):
+        rr=httpx.get(url,headers=headers)
+        return rr.status_code==200 and any(d['revision']==revision for d in rr.json()['device_acks'])
+    until(lambda: applied(1),60)
+    p.srv.stop()  # publication cannot reach the stopped edge yet.
     doc['placements'][0]['label']='Kohv teine'
     r=httpx.put(url,json={'expected_version':1,'layout':doc},headers=headers); assert r.status_code==200,r.text
     r=httpx.post(url+'/publish',json={'version':2},headers=headers); assert r.status_code==200,r.text
+    assert applied(1) and not applied(2)
+    o.click('#office-tab-menu')
+    expect(o.locator('#menu-device-acks')).to_contain_text('Vanem versioon kinnitatud')
+    expect(o.locator('#menu-device-acks')).to_contain_text('v1')
+    o.fill('#menu-group-label','Salvestamata nimi')
+    p.srv.start()
+    p.click('#lock-button'); p.reload()
+    login(p,'Kati','4829')
     expect(p.locator('#menu-revision')).to_contain_text('versioon 2',timeout=60_000)
+    until(lambda:applied(2),60)
+    o.click('#menu-acks-refresh')
+    expect(o.locator('#menu-device-acks')).to_contain_text('Avaldatud versioon kinnitatud')
+    expect(o.locator('#menu-device-acks')).to_contain_text('v2')
+    expect(o.locator('#menu-group-label')).to_have_value('Salvestamata nimi')
+    # The latest comparison remains even when a new draft edit redraws the view.
+    o.click('#menu-add-group')
+    expect(o.locator('#menu-device-acks')).to_contain_text('Avaldatud versioon kinnitatud')
+    expect(o.locator('#menu-device-acks')).to_contain_text('v2')
+    o.close()
     expect(p.locator('#product-grid .product-name')).to_have_text('Kohv teine')
     auth_server.stop(); p.srv.stop(); p.srv.start()
     p.click('#lock-button'); p.reload(); login(p,'Kati','4829')

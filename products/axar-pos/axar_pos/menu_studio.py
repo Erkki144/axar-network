@@ -17,8 +17,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import catalog, events
-from .models import Location, MenuDraft, MenuPublication, Product
-from .services import Conflict, NotFound
+from .models import Device, Location, MenuDeviceAck, MenuDraft, MenuPublication, Product
+from .services import Conflict, Forbidden, NotFound
 
 Key = Annotated[str, Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')]
 Label = Annotated[str, Field(min_length=1, max_length=100, pattern=r'^[^\x00-\x1f\x7f]*\S[^\x00-\x1f\x7f]*$')]
@@ -189,12 +189,66 @@ def publication_version(s: Session, tenant_id: str, location_id: int, revision: 
     return _publication_out(p)
 
 
+class AppliedIn(Strict):
+    publication_id: Id
+    location_id: Id
+    revision: Id
+    layout_hash: Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
+
+
+def acknowledge(s: Session, tenant_id: str, device_id: str, body: AppliedIn, now: datetime) -> dict:
+    # Serialize claims for a device, including revoke on the device row. Re-read
+    # after locking: an identity cached before a concurrent revoke is not authority.
+    device = s.scalar(select(Device).where(Device.tenant_id == tenant_id, Device.id == device_id)
+                      .with_for_update().execution_options(populate_existing=True))
+    if not device or device.revoked_at or device.register_id is None:
+        raise Forbidden("device is no longer bound")
+    if body.location_id != device.location_id:
+        raise NotFound("menu publication not found")
+    publication = _publication(s, tenant_id, device.location_id, body.revision)
+    if not publication or publication.id != body.publication_id or publication.layout_hash != body.layout_hash:
+        raise NotFound("menu publication not found")
+    latest = s.execute(select(MenuDeviceAck, MenuPublication.revision)
+                       .join(MenuPublication, MenuPublication.id == MenuDeviceAck.publication_id)
+                       .where(MenuDeviceAck.tenant_id == tenant_id, MenuDeviceAck.location_id == device.location_id,
+                              MenuDeviceAck.device_id == device.id, MenuPublication.tenant_id == tenant_id,
+                              MenuPublication.location_id == device.location_id)
+                       .order_by(MenuPublication.revision.desc()).limit(1)).first()
+    if latest and latest[1] > body.revision:
+        raise Conflict("older device menu acknowledgement")
+    if not latest or latest[1] != body.revision:
+        s.add(MenuDeviceAck(device_id=device.id, publication_id=publication.id, tenant_id=tenant_id,
+                            location_id=device.location_id, received_at=now))
+        s.flush()
+    return {"revision": body.revision, "layout_hash": body.layout_hash}
+
+
+def device_acks(s: Session, tenant_id: str, location_id: int) -> list[dict]:
+    # The timestamp is the first receipt for this revision, NOT recent contact
+    # or proof of a currently open browser. Unconfirmed devices have nulls.
+    ranked = select(MenuDeviceAck.device_id, MenuDeviceAck.received_at,
+                    MenuPublication.revision, MenuPublication.layout_hash,
+                    func.row_number().over(partition_by=MenuDeviceAck.device_id,
+                                           order_by=MenuPublication.revision.desc()).label("rank")).join(
+        MenuPublication, MenuPublication.id == MenuDeviceAck.publication_id).where(
+        MenuDeviceAck.tenant_id == tenant_id, MenuDeviceAck.location_id == location_id,
+        MenuPublication.tenant_id == tenant_id, MenuPublication.location_id == location_id).subquery()
+    rows = s.execute(select(Device, ranked.c.received_at, ranked.c.revision, ranked.c.layout_hash)
+                     .outerjoin(ranked, (ranked.c.device_id == Device.id) & (ranked.c.rank == 1))
+                     .where(Device.tenant_id == tenant_id, Device.location_id == location_id,
+                            Device.register_id.is_not(None)).order_by(Device.name, Device.id))
+    return [{"device_id": d.id, "name": d.name, "register_id": d.register_id,
+             "revoked": d.revoked_at is not None, "revision": revision, "layout_hash": digest,
+             "received_at": at} for d, at, revision, digest in rows]
+
+
 def office_state(s: Session, tenant_id: str, location_id: int, now: datetime) -> dict:
     history = s.execute(select(MenuPublication.revision, MenuPublication.published_at).where(
         MenuPublication.tenant_id == tenant_id, MenuPublication.location_id == location_id)
         .order_by(MenuPublication.revision.desc()).limit(30))
     return {'history': [{'revision': rev, 'published_at': at} for rev, at in history],
             'draft': _draft_out(_draft(s, tenant_id, location_id)),
+            'device_acks': device_acks(s, tenant_id, location_id),
             'published': _publication_out(_publication(s, tenant_id, location_id)),
             'products': catalog.till_catalog(s, tenant_id, location_id, now)}
 
