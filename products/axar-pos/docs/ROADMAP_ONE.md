@@ -86,7 +86,8 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    teise kauba pakendit ega vana veateadet (F109).
    Ühendatud #348: lao tabelid on telefonis kaardid, kus ükski veerg ei kao (F110).
    PRIME mustand F111: ostudokumentide ja hinnaviidete asukohapõhine õigus; vastuvõtul ainult lubatud ladu.
-   Mustand `claude/purchase-gaps-f112`: hinnavahede loend järgib sama õigust (F112); uus pakend ei muutu tõrke järel kiloks (F113).
+   Mustand `claude/purchase-gaps-f112`: hinnavahede loend järgib sama õigust (F112); uus pakend ei muutu tõrke järel kiloks (F113);
+   lao vormid pakuvad ainult oma koha ladusid (F114).
 6. Tellimus tarnijale ja miinimumkogused.
 7. Arve dokument firmakliendile (PDF, saatmine).
 8. Raamatupidamise väljund valitud programmi.

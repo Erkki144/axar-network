@@ -3755,7 +3755,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         vis = who.visible_locations()
         return [{"id": w.id, "code": w.code, "name": w.name, "location_id": w.location_id, "is_default": w.is_default,
                  "can_receive": vis is None or w.location_id in vis}
-                for w in s.scalars(select(inventory.Warehouse).where(inventory.Warehouse.tenant_id == who.tenant_id))]
+                for w in s.scalars(select(inventory.Warehouse).where(inventory.Warehouse.tenant_id == who.tenant_id)
+                                   .order_by(inventory.Warehouse.id))]
 
     @app.get("/api/v1/inventory/documents")
     def inv_docs(who: Stockkeeper, s: Db, status: Literal["draft", "posted", "cancelled"] | None = None,
