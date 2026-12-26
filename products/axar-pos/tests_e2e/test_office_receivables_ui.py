@@ -154,3 +154,75 @@ def test_old_unpaid_invoice_stays_visible_after_200_paid(office):
     p.click("#invoice-show-paid")
     expect(p.locator("#invoice-list li")).to_have_count(1)
     expect(row).to_contain_text("Old outstanding")
+
+
+def synthetic_lines(srv, count, review=(0,)):
+    """Imported statement lines straight into the test database (the import itself takes 1000 at a time)."""
+    import sqlite3
+    with sqlite3.connect(srv.env["AXAR_POS_DATABASE_URL"].removeprefix("sqlite:///")) as db:
+        db.executemany("""INSERT INTO bank_transactions
+            (tenant_id, bank_tx_id, booked_date, amount_cents, reference, payer,
+             allocated_cents, status, created_at)
+            VALUES ('demo', ?, '2026-03-10', 100, '', 'Synthetic', ?, ?, '2026-03-10 10:00:00')""",
+                       [(f"line-{n}", 0 if n in review else 100, "unmatched" if n in review else "matched")
+                        for n in range(count)])
+
+
+def test_the_lines_to_look_at_are_one_press_away_however_old(office):
+    p, srv = office, office.srv
+    synthetic_lines(srv, 450)
+    open_tab(p)
+    expect(fig(p, "review")).to_have_text("1")
+    lines = p.locator("#bank-line-list li")
+    expect(lines).to_have_count(200)
+    p.click("#bank-line-review")
+    expect(lines).to_have_count(1)
+    expect(lines).to_contain_text("Ei leidnud arvet")
+    expect(p.locator("#bank-line-more")).to_have_count(0)
+    p.click("#bank-line-review")                                     # and back to all of them
+    expect(lines).to_have_count(200)
+    p.click("#bank-line-more")
+    expect(lines).to_have_count(400)
+    p.click("#bank-line-more")
+    expect(lines).to_have_count(450)
+    expect(p.locator("#bank-line-more")).to_have_count(0)
+
+
+def test_a_failed_page_says_so_once_and_can_be_pressed_again(office):
+    p, srv = office, office.srv
+    synthetic_lines(srv, 201)
+    open_tab(p)
+    lines = p.locator("#bank-line-list li")
+    down = lambda route: route.abort()                                                 # noqa: E731
+    p.route("**/receivables/bank-transactions?*", down)
+    errors = p.locator("#office-body [role=alert]")
+    for _ in range(2):
+        p.click("#bank-line-more")
+        expect(p.locator("#bank-line-more")).to_be_enabled()
+        expect(errors).to_have_count(1)
+    p.click("#bank-line-review")
+    expect(p.locator("#bank-line-review")).to_be_enabled()
+    expect(p.locator("#bank-line-review")).to_have_text("Näita ainult üle vaadatavaid (1)")
+    expect(lines).to_have_count(200)                                 # nothing on the screen was lost
+    p.unroute("**/receivables/bank-transactions?*", down)
+    p.click("#bank-line-more")
+    expect(lines).to_have_count(201)
+    p.click("#bank-line-review")
+    expect(lines).to_have_count(1)
+
+
+def test_a_slow_filter_never_mixes_two_lists(office):
+    """The filter waits for its answer while "older lines" is pressed: the page asked for is of the list shown."""
+    p, srv = office, office.srv
+    synthetic_lines(srv, 201, review=(0, 5))
+    open_tab(p)
+    held, lines = [], p.locator("#bank-line-list li")
+    p.route("**/receivables/bank-transactions?view=review*", lambda route: held.append(route))
+    p.click("#bank-line-review")
+    p.click("#bank-line-more")
+    expect(lines).to_have_count(201)
+    assert len(held) == 1                                            # the older page was not of the filtered list
+    with p.expect_response("**/receivables/bank-transactions?view=review*"):
+        held[0].continue_()
+    expect(lines).to_have_count(201)                                 # the late answer belongs to a list that is gone
+    expect(p.locator("#bank-line-review")).to_have_text("Näita ainult üle vaadatavaid (2)")

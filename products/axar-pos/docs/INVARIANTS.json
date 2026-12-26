@@ -533,6 +533,14 @@
         {
           "node": "tests/test_receivables_overview.py::test_overview_empty_and_tallinn_calendar_day",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_receivables_overview.py::test_every_bank_line_behind_the_review_count_is_listed",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_receivables_overview.py::test_the_balance_follows_part_payment_surplus_and_credit",
+          "minimum_cases": 1
         }
       ],
       "browser": [

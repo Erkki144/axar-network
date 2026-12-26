@@ -52,6 +52,7 @@ from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Lo
 STATIC = Path(__file__).parent / "static"
 
 Cents = Annotated[int, Field(strict=True, ge=0, le=100_000_000)]
+DB_INT_MAX = 2**31 - 1   # the database's INTEGER: a larger page cursor is a 422, not a driver error
 Qty = Annotated[int, Field(strict=True, ge=1, le=999)]
 
 
@@ -1836,7 +1837,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/receivables/invoices")
     def receivable_invoices(who: Receivables, s: Db, view: Literal["all", "open", "closed"] = "all",
-                            before: Annotated[int | None, Query(ge=1)] = None,
+                            before: Annotated[int | None, Query(ge=1, le=DB_INT_MAX)] = None,
                             limit: Annotated[int, Query(ge=1, le=200)] = 200):
         return [invoice_out(i) for i in payments.invoices(s, who.tenant_id, view=view, before=before, limit=limit)]
 
@@ -1855,8 +1856,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    for x in body.lines])
 
     @app.get("/api/v1/receivables/bank-transactions")
-    def bank_transactions(who: Receivables, s: Db,
-                          before: Annotated[int | None, Query(ge=1)] = None,
+    def bank_transactions(who: Receivables, s: Db, view: Literal["all", "review"] = "all",
+                          before: Annotated[int | None, Query(ge=1, le=DB_INT_MAX)] = None,
                           limit: Annotated[int, Query(ge=1, le=200)] = 200):
         """What each imported statement line did: paid an invoice, part of it, more than it (surplus kept for a
         person) or matched nothing. The office reads it back after an import (button audit G3)."""
@@ -1865,7 +1866,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                  "invoice_id": t.invoice_id, "invoice_no": no, "allocated_cents": t.allocated_cents,
                  "unallocated_cents": t.amount_cents - t.allocated_cents, "status": t.status,
                  "created_at": t.created_at.isoformat()}
-                for t, no in payments.bank_transactions(s, who.tenant_id, limit=limit, before=before)]
+                for t, no in payments.bank_transactions(s, who.tenant_id, limit=limit, before=before,
+                                                         review_only=view == "review")]
 
     @app.get("/api/v1/kitchen/tickets")
     def kitchen_tickets(who: KitchenReader, s: Db, kitchen_id: int | None = None):

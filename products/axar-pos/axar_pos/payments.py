@@ -809,6 +809,10 @@ def _outstanding():
     return CustomerInvoice.amount_cents - CustomerInvoice.paid_cents - CustomerInvoice.credited_cents
 
 
+# Statement lines a person has to look at: money that no invoice took, or not all of it.
+BANK_REVIEW = ("overpaid", "unmatched")
+
+
 def receivables_summary(s: Session, tenant_id: str, today: date) -> dict:
     """Full tenant-wide read model, independent of any document page."""
     due = _outstanding()
@@ -822,7 +826,7 @@ def receivables_summary(s: Session, tenant_id: str, today: date) -> dict:
         func.count(case((due <= 0, 1))),
     ).where(CustomerInvoice.tenant_id == tenant_id)).one()
     review = s.scalar(select(func.count()).select_from(BankTransaction).where(
-        BankTransaction.tenant_id == tenant_id, BankTransaction.status.in_(("overpaid", "unmatched"))))
+        BankTransaction.tenant_id == tenant_id, BankTransaction.status.in_(BANK_REVIEW)))
     return dict(zip(("open_cents", "open_count", "overdue_cents", "overdue_count", "closed_count"), row)) | {
         "bank_review_count": review, "today": today.isoformat()}
 
@@ -839,12 +843,15 @@ def invoices(s: Session, tenant_id: str, *, view: str = "all", before: int | Non
     return list(s.scalars(q.order_by(CustomerInvoice.invoice_no.desc()).limit(limit)))
 
 
-def bank_transactions(s: Session, tenant_id: str, limit: int = 200, *, before: int | None = None) -> list[tuple[BankTransaction, str | None]]:
+def bank_transactions(s: Session, tenant_id: str, limit: int = 200, *, before: int | None = None,
+                      review_only: bool = False) -> list[tuple[BankTransaction, str | None]]:
     """Imported statement lines, newest first, with the number of the invoice each one paid (if any)."""
     q = (select(BankTransaction, CustomerInvoice.invoice_no)
          .outerjoin(CustomerInvoice, (CustomerInvoice.id == BankTransaction.invoice_id)
                     & (CustomerInvoice.tenant_id == tenant_id))
          .where(BankTransaction.tenant_id == tenant_id))
+    if review_only:
+        q = q.where(BankTransaction.status.in_(BANK_REVIEW))
     if before is not None:
         q = q.where(BankTransaction.id < before)
     return [(t, no) for t, no in s.execute(q.order_by(BankTransaction.id.desc()).limit(limit))]

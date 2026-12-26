@@ -54,16 +54,17 @@ export function parseStatement(text) {
 }
 
 export function createReceivablesOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const st = { invoices: [], lines: [], totals: null, result: null, showPaid: false, draft: '', moreLines: false };
+  const st = { invoices: [], lines: [], totals: null, result: null, showPaid: false, draft: '', moreLines: false, onlyReview: false };
   const day = (iso) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('et-EE') : '—');
   const invoicePath = () => `/api/v1/receivables/invoices?view=${st.showPaid ? 'all' : 'open'}&limit=${PAGE_SIZE}`;
+  const linePath = (onlyReview = st.onlyReview) => `/api/v1/receivables/bank-transactions?view=${onlyReview ? 'review' : 'all'}&limit=${PAGE_SIZE}`;
 
   async function render(body) {
     const loading = el('p', 'muted-p', 'Laadin…');
     body.replaceChildren(loading);
     try {
       const [{ data: invoices }, { data: lines }, { data: totals }] = await Promise.all([
-        call(invoicePath()), call('/api/v1/receivables/bank-transactions'), call('/api/v1/receivables/summary')]);
+        call(invoicePath()), call(linePath()), call('/api/v1/receivables/summary')]);
       if (!body.contains(loading)) return; // a newer render or another Office tab owns the body
       st.invoices = invoices; st.lines = lines; st.totals = totals; st.moreLines = lines.length === PAGE_SIZE;
     } catch (e) {
@@ -115,17 +116,18 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
     if (shown.length) wrap.append(list);
     if (shown.length && shown.length < total) {
       wrap.append(el('p', 'muted', `Kuvatud ${shown.length} / ${total} arvet`));
+      const failed = el('div');
       const more = button('Näita vanemaid arveid', 'secondary-btn', 'invoice-more', async () => {
-        more.disabled = true;
+        more.disabled = true; failed.replaceChildren();
         try {
           const { data } = await call(`${invoicePath()}&before=${shown.at(-1).invoice_no}`);
           if (!body.contains(wrap)) return;
           if (!data.length) { await render(body); return; }
           st.invoices = [...shown, ...data];
           wrap.replaceWith(invoiceList(body));
-        } catch (e) { if (body.contains(wrap)) { wrap.append(stateBox('error', errText(e))); more.disabled = false; } }
+        } catch (e) { if (body.contains(wrap)) { failed.replaceChildren(stateBox('error', errText(e))); more.disabled = false; } }
       });
-      wrap.append(more);
+      wrap.append(more, failed);
     }
     const paid = st.totals.closed_count;
     if (paid || st.showPaid) wrap.append(button(st.showPaid ? 'Peida tasutud arved' : `Näita ka tasutud arveid (${paid})`, 'secondary-btn', 'invoice-show-paid',
@@ -178,6 +180,25 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
     const wrap = el('div');
     wrap.append(el('div', 'section-label', 'Pangaread'));
     if (!st.lines.length) { wrap.append(stateBox('ok', 'Ühtegi pangarida pole veel imporditud.')); return wrap; }
+    if (st.totals.bank_review_count || st.onlyReview) {
+      // The count covers every line ever imported, so the lines behind it are one press away, however old.
+      const said = el('div');
+      const only = button(st.onlyReview ? 'Näita kõiki pangaridu' : `Näita ainult üle vaadatavaid (${st.totals.bank_review_count})`,
+        'secondary-btn', 'bank-line-review', async () => {
+          only.disabled = true; said.replaceChildren();
+          const next = !st.onlyReview;                 // takes effect with its own list, never before it
+          try {
+            const { data } = await call(linePath(next));
+            if (!body.contains(wrap)) return;
+            st.onlyReview = next; st.lines = data; st.moreLines = data.length === PAGE_SIZE;
+            wrap.replaceWith(lineList(body));
+          } catch (e) {
+            if (!body.contains(wrap)) return;
+            said.replaceChildren(stateBox('error', errText(e))); only.disabled = false;
+          }
+        });
+      wrap.append(only, said);
+    }
     const list = el('ul', 'recon-list'); list.id = 'bank-line-list';
     for (const l of st.lines) {
       const review = l.status === 'overpaid' || l.status === 'unmatched';
@@ -192,16 +213,17 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
     }
     wrap.append(list);
     if (st.moreLines) {
+      const failed = el('div');
       const more = button('Näita vanemaid pangaridu', 'secondary-btn', 'bank-line-more', async () => {
-        more.disabled = true;
+        more.disabled = true; failed.replaceChildren();
         try {
-          const { data } = await call(`/api/v1/receivables/bank-transactions?before=${st.lines.at(-1).id}`);
+          const { data } = await call(`${linePath()}&before=${st.lines.at(-1).id}`);
           if (!body.contains(wrap)) return;
           st.lines = [...st.lines, ...data]; st.moreLines = data.length === PAGE_SIZE;
           wrap.replaceWith(lineList(body));
-        } catch (e) { if (body.contains(wrap)) { wrap.append(stateBox('error', errText(e))); more.disabled = false; } }
+        } catch (e) { if (body.contains(wrap)) { failed.replaceChildren(stateBox('error', errText(e))); more.disabled = false; } }
       });
-      wrap.append(more);
+      wrap.append(more, failed);
     }
     return wrap;
   }
