@@ -82,9 +82,10 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    Ühendatud #340: kontori ja lao vormid täidetakse ühtemoodi, ka telefonis.
    Ühendatud #343: ostuarve vorm näitab täitmise ajal kogusummat ja võrdleb seda paberiga.
    Ühendatud #344: rida näitab ühiku hinda eelmise ostu kõrval ja hoiatab, kui see erineb palju.
-   Mustand `claude/received-price-f108`: eelmise ostu hind on see, mis päriselt saabus (F108); hilinenud vastus ei too reale
-   teise kauba pakendit (F109).
-   Mustand `claude/phone-tables-f110`: lao tabelid on telefonis kaardid, kus ükski veerg ei kao (F110).
+   Ühendatud #346: eelmise ostu hind on see, mis päriselt saabus (F108); hilinenud vastus ei too reale
+   teise kauba pakendit ega vana veateadet (F109).
+   Ühendatud #348: lao tabelid on telefonis kaardid, kus ükski veerg ei kao (F110).
+   PRIME mustand F111: ostudokumentide ja hinnaviidete asukohapõhine õigus; vastuvõtul ainult lubatud ladu.
 6. Tellimus tarnijale ja miinimumkogused.
    Mustand `claude/stock-minimum-order`: miinimum ja soovitud kogus lao kaupa, tellimisnimekiri tarnijate kaupa.
    Veel puudu: tellimus kui dokument (saadetud, osaliselt saabunud) ja saatmine programmist.

@@ -64,7 +64,7 @@ def set_levels(s: Session, tenant_id: str, warehouse_id: int, lines: list[dict],
     return changed
 
 
-def _bought_last(s: Session, tenant_id: str, item_ids: list[int]) -> dict[int, tuple]:
+def _bought_last(s: Session, tenant_id: str, item_ids: list[int], warehouse_ids: set[int] | None) -> dict[int, tuple]:
     """item -> (supplier, pack) of the newest posted paper it really came with, also one without prices."""
     check, came, _ = inventory._as_received(tenant_id)
     nth = func.row_number().over(partition_by=SupplierDocumentLine.item_id, order_by=(
@@ -73,7 +73,8 @@ def _bought_last(s: Session, tenant_id: str, item_ids: list[int]) -> dict[int, t
     rows = (select(SupplierDocumentLine.item_id, SupplierDocument.supplier_id, SupplierDocumentLine.pack_id, nth)
             .join(SupplierDocument, SupplierDocument.id == SupplierDocumentLine.document_id).outerjoin(*check)
             .where(SupplierDocument.tenant_id == tenant_id, SupplierDocumentLine.tenant_id == tenant_id,
-                   SupplierDocument.status == "posted", came > 0, SupplierDocumentLine.item_id.in_(item_ids)).subquery())
+                   SupplierDocument.status == "posted", came > 0, SupplierDocumentLine.item_id.in_(item_ids),
+                   *inventory._bought_for(tenant_id, warehouse_ids)).subquery())
     return {r.item_id: (r.supplier_id, r.pack_id) for r in s.execute(select(rows).where(rows.c.nth == 1))}
 
 
@@ -109,11 +110,12 @@ def to_order(s: Session, tenant_id: str, *, today: date, locations: frozenset | 
     items = sorted({it.id for it, _, _ in low})
     if not items:
         return {"warehouses": ids, "lines": []}
-    bought, drafts = _bought_last(s, tenant_id, items), _on_drafts(s, tenant_id, items)
+    scope = None if locations is None else set(ids)          # a place never sees where another place buys, or for how much
+    bought, drafts = _bought_last(s, tenant_id, items, scope), _on_drafts(s, tenant_id, items)
     made = {r.output_item_id for r in inventory._recipes_ahead(s, tenant_id, today)
             if r.output_item_id is not None and r.valid_from <= today}
     prices = {(p["item_id"], p["supplier_id"]): p["unit_cost_micro"]
-              for p in inventory.last_prices_of(s, tenant_id, items)}
+              for p in inventory.last_prices_of(s, tenant_id, items, warehouse_ids=scope)}
     packs = {p.id: p for p in s.scalars(select(ItemPack).where(
         ItemPack.tenant_id == tenant_id, ItemPack.active.is_(True),
         ItemPack.id.in_({p for _, p in bought.values() if p is not None})))}

@@ -196,3 +196,32 @@ def test_who_may_and_what_is_left_behind(k, shop, world):  # noqa: F811
     with world.app.state.session_factory() as s:
         assert len(s.scalars(select(AuthEvent).where(AuthEvent.event == "stock.level_changed")).all()) == 2
         assert len(s.scalars(select(StockMovement.id)).all()) == before
+
+
+def test_a_place_orders_by_its_own_purchases(k, shop, world):  # noqa: F811
+    """F111 in the order list: the supplier, the pack and the price come from papers of the caller's own warehouses."""
+    adm, far = k["adm"], k["w2"]
+    boss = manager_office(shop, world, shop["manager"])
+    other = adm.post(f"{INV}/suppliers", {"code": "TEINE", "name": "Teise koha tarnija"}).json()["id"]
+    small, big = (adm.post(f"{INV}/items/{k['item']}/packs", {"name": f"Kott {n} kg", "qty_micro": n * KG}).json()["id"]
+                  for n in (5, 10))
+    assert level(k, 12 * KG).status_code == 200
+
+    def seen(who):
+        x, = lines(k, who)
+        return x["supplier_id"], x["pack_name"], x["order_qty_micro"], x["net_cents"]
+
+    note = buy(k, "KAUGE-1", None, 9000, wh=far, sup=other, pack=(big, 1), day="2026-03-10", kind="delivery_note")
+    assert seen(boss) == (None, None, 12 * KG, None)                   # only another place has bought it: say nothing
+    assert seen(adm) == (other, "Kott 10 kg", 20 * KG, 18000)
+    buy(k, "OMA-1", None, 2500, pack=(small, 1), day="2026-03-09")     # older, same goods: 5 kg for 25 €
+    assert seen(boss) == (k["sup"], "Kott 5 kg", 10 * KG, 5000)        # 7 kg missing: 2 bags
+    assert seen(adm) == (other, "Kott 10 kg", 10 * KG, 9000)
+    # the office books the invoice of the far note under this warehouse: still the far place's goods and price
+    buy(k, "OMA-ARVE", None, 9500, sup=other, pack=(big, 1), day="2026-03-10", matches=note)
+    assert seen(boss) == (k["sup"], "Kott 5 kg", 10 * KG, 5000)
+    # the same supplier cheaper elsewhere: own price stays
+    buy(k, "KAUGE-2", 1 * KG, 100, wh=far, day="2026-03-10")
+    assert seen(boss) == (k["sup"], "Kott 5 kg", 10 * KG, 5000)
+    prices = boss.get(f"{INV}/items/{k['item']}/last-prices").json()
+    assert [(p["supplier_id"], p["doc_no"]) for p in prices] == [(k["sup"], "OMA-1")]

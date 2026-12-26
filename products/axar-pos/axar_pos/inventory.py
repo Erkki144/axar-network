@@ -543,15 +543,28 @@ def _as_received(tenant_id: str):
             case((checked, ReceivingCheck.received_net_cents), else_=SupplierDocumentLine.net_cents))
 
 
-def last_prices(s: Session, tenant_id: str, item_id: int) -> list[dict]:
+def _bought_for(tenant_id: str, warehouse_ids: set[int] | None) -> list:
+    """Conditions: the purchase was for one of these warehouses (None = any). An invoice of a delivery note is a
+    price for the goods of that note, so the note must be in scope as well (F111)."""
+    if warehouse_ids is None:
+        return []
+    notes = select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
+                                              SupplierDocument.warehouse_id.in_(warehouse_ids))
+    return [SupplierDocument.warehouse_id.in_(warehouse_ids),
+            or_(SupplierDocument.matches_document_id.is_(None), SupplierDocument.matches_document_id.in_(notes))]
+
+
+def last_prices(s: Session, tenant_id: str, item_id: int, *, warehouse_ids: set[int] | None = None) -> list[dict]:
     """What these goods last cost on a posted document, before VAT and without the freight: one row per supplier,
     the newest first. What did not arrive was not bought (F108), and goods that came for nothing (a note without
     prices, a gift) say nothing about the price."""
     _item(s, tenant_id, item_id)
-    return [{k: v for k, v in x.items() if k != "item_id"} for x in last_prices_of(s, tenant_id, [item_id])]
+    return [{k: v for k, v in x.items() if k != "item_id"}
+            for x in last_prices_of(s, tenant_id, [item_id], warehouse_ids=warehouse_ids)]
 
 
-def last_prices_of(s: Session, tenant_id: str, item_ids: list[int]) -> list[dict]:
+def last_prices_of(s: Session, tenant_id: str, item_ids: list[int], *,
+                   warehouse_ids: set[int] | None = None) -> list[dict]:
     """``last_prices`` of several goods at once (the order list shows the same price as the purchase form)."""
     newest = (SupplierDocument.doc_date.desc(), SupplierDocument.posted_at.desc(), SupplierDocument.id.desc(),
               SupplierDocumentLine.line_no.desc())
@@ -565,7 +578,7 @@ def last_prices_of(s: Session, tenant_id: str, item_ids: list[int]) -> list[dict
             .outerjoin(*check)
             .where(SupplierDocument.tenant_id == tenant_id, SupplierDocumentLine.tenant_id == tenant_id,
                    SupplierDocument.status == "posted", SupplierDocumentLine.item_id.in_(item_ids),
-                   net > 0, qty > 0).subquery())
+                   net > 0, qty > 0, *_bought_for(tenant_id, warehouse_ids)).subquery())
     return [{"item_id": r.item_id, "supplier_id": r.supplier_id, "doc_no": r.doc_no, "doc_date": r.doc_date.isoformat(),
              "unit_cost_micro": _unit_cost_micro(r.net_cents, r.qty_micro)}
             for r in s.execute(select(rows).where(rows.c.nth == 1).order_by(rows.c.place))]
@@ -1321,10 +1334,13 @@ def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id:
     return r, True
 
 
-def supplier_returns(s: Session, tenant_id: str) -> dict[str, list[dict]]:
-    """Every return to a supplier, by receipt document, oldest first."""
-    rows = s.execute(select(SupplierReturn, Item).join(Item, Item.id == SupplierReturn.item_id).where(
-        SupplierReturn.tenant_id == tenant_id).order_by(SupplierReturn.id)).all()
+def supplier_returns(s: Session, tenant_id: str, document_ids: set[str] | None = None) -> dict[str, list[dict]]:
+    """Returns for the selected receipt documents, oldest first."""
+    q = select(SupplierReturn, Item).join(Item, Item.id == SupplierReturn.item_id).where(
+        SupplierReturn.tenant_id == tenant_id, Item.tenant_id == tenant_id)
+    if document_ids is not None:
+        q = q.where(SupplierReturn.document_id.in_(document_ids))
+    rows = s.execute(q.order_by(SupplierReturn.id)).all()
     out: dict[str, list[dict]] = {}
     for r, it in rows:
         out.setdefault(r.document_id, []).append(
@@ -2336,11 +2352,14 @@ LISTED = 200                 # documents in one answer; older ones are found by 
 
 
 def list_documents(s: Session, tenant_id: str, status: str | None = None, *, q: str | None = None,
-                   date_from: date | None = None, date_to: date | None = None) -> list[SupplierDocument]:
+                   date_from: date | None = None, date_to: date | None = None,
+                   warehouse_ids: set[int] | None = None) -> list[SupplierDocument]:
     """Without ``status``: the live documents. Cancelled drafts are history, listed only when asked for.
     ``q`` is part of a document number, of a supplier's name or of the name of goods on the document."""
     D = SupplierDocument
     stmt = select(D).where(D.tenant_id == tenant_id, D.status == status if status else D.status != "cancelled")
+    if warehouse_ids is not None:
+        stmt = stmt.where(D.warehouse_id.in_(warehouse_ids))
     if q and q.strip():
         def has(column):
             return func.lower(column).contains(q.strip().lower(), autoescape=True)
@@ -2356,16 +2375,23 @@ def list_documents(s: Session, tenant_id: str, status: str | None = None, *, q: 
     return list(s.scalars(stmt.order_by(D.status, D.created_at.desc(), D.id).limit(LISTED)))
 
 
-def linked_numbers(s: Session, tenant_id: str, docs: list[SupplierDocument]) -> dict[str, str]:
-    """{document id: number of the paper it belongs with}: the invoice of a delivery note, the delivery note
-    of an invoice. Asked for by id, because the other paper need not be in the same list."""
+def linked_numbers(s: Session, tenant_id: str, docs: list[SupplierDocument],
+                   warehouse_ids: set[int] | None = None) -> dict[str, str | None]:
+    """Document -> linked paper number. A key with None means linked but outside scope.
+
+    Presence is important: an inaccessible invoice is not a missing invoice.
+    Never expose its number to a location-scoped manager.
+    """
     D = SupplierDocument
     notes = {d.matches_document_id: d.id for d in docs if d.matches_document_id}
     ids = [d.id for d in docs]
-    out = {note: no for note, no in s.execute(select(D.matches_document_id, D.doc_no).where(
+    def visible(no, wh):
+        return no if warehouse_ids is None or wh in warehouse_ids else None
+    out = {note: visible(no, wh) for note, no, wh in s.execute(select(D.matches_document_id, D.doc_no, D.warehouse_id).where(
         D.tenant_id == tenant_id, D.matches_document_id.in_(ids)))}
-    for note, no in s.execute(select(D.id, D.doc_no).where(D.tenant_id == tenant_id, D.id.in_(list(notes)))):
-        out[notes[note]] = no
+    for note, no, wh in s.execute(select(D.id, D.doc_no, D.warehouse_id).where(
+            D.tenant_id == tenant_id, D.id.in_(list(notes)))):
+        out[notes[note]] = visible(no, wh)
     return out
 
 
