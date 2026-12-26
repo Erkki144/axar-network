@@ -283,3 +283,20 @@ def test_a_name_without_a_number_never_becomes_a_second_item(inv, rows, line):
     assert [r["line"] for r in bad] == [line] and "kirjuta siia ka kaubakood" in bad[0]["errors"][0]
     load(m, "items", GOODS + rows + "\n", expect=422)
     assert size(app) == before
+
+
+def test_a_recipe_file_and_a_hand_at_the_same_moment(inv):
+    """F105: the file landed on top of a recipe saved by hand that its reader never saw, and both took one version number."""
+    m, today = inv["m"], inv["settings"].clock().date().isoformat()
+    for i in range(8):
+        text = RECIPES + f"SUPP;;;Kartul;{i + 1};g\n"
+        seen = look(m, "recipes", text)["hash"]
+        with ThreadPoolExecutor(2) as pool:
+            f = pool.submit(m.post, "/api/v1/inventory/recipes/import", {"text": text, "hash": seen})
+            h = pool.submit(m.post, "/api/v1/inventory/recipes", {
+                "product_id": inv["supp"], "valid_from": today, "lines": [{"item_id": inv["potato"], "qty_micro": 2 * KG + i}]})
+            assert h.result().status_code == 201 and f.result().status_code in (200, 409)
+        assert current(m, inv["supp"])["lines"][0]["qty_micro"] == 2 * KG + i, f.result().text
+    with inv["app"].state.session_factory() as s:
+        versions = list(s.scalars(select(Recipe.version).where(Recipe.product_id == inv["supp"])))
+    assert sorted(versions) == list(range(1, len(versions) + 1))

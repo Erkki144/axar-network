@@ -1669,7 +1669,8 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
         if output_item_id is not None and item_id == output_item_id:
             raise InvalidInventory("a recipe cannot consume its own output")
     if product_id is not None:
-        p = s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id))
+        p = s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id)
+                     .with_for_update(key_share=True).execution_options(populate_existing=True))      # F105: one after another
         if p is None:
             raise NotFound("product not found")
         if p.stock_mode == "item":

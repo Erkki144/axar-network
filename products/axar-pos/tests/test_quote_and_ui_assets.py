@@ -152,6 +152,7 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/pricing/lists/import/preview'", "'/api/v1/pricing/lists/import'",
         "'/api/v1/inventory/items/import/preview'", "'/api/v1/inventory/items/import'",
         "'/api/v1/inventory/recipes/import/preview'", "'/api/v1/inventory/recipes/import'",
+        "'/api/v1/inventory/batch-recipes/import/preview'", "'/api/v1/inventory/batch-recipes/import'",
         "'/api/v1/pricing/prices/approve'",  # several proposals of somebody else at once (four eyes)
         "'/api/v1/pricing/prices'", "`/api/v1/pricing/prices/${v.id}/approve`",
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",

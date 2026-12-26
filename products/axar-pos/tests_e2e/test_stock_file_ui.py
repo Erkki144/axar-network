@@ -45,3 +45,33 @@ def test_goods_then_recipes_from_files(page, tmp_path):  # noqa: F811
         d.value.save_as(tmp_path / f"{box}.csv")
         choose(p, box, (tmp_path / f"{box}.csv").read_bytes().decode("utf-8"))
         expect(p.locator(f"#{box}-out")).to_contain_text("Midagi pole sisse lugeda")
+
+
+def test_batch_recipes_from_a_file_are_seen_where_they_are_made(page, tmp_path):  # noqa: F811
+    p = page
+    open_inventory(p)
+    p.click('[data-tab="items"]')
+    choose(p, "goods-file", "Nimi;Liik;Ühik\r\nKartul;tooraine;kg\r\nSupipõhi;valmistoode;l\r\n")
+    p.click("#goods-file-apply")
+    expect(p.locator("#goods-file-out")).to_contain_text("Sisse loetud: uusi 2")
+    p.click('[data-tab="production"]')
+    head = "Valmib;Valmib kogus;Valmib ühik;Koostisosa;Kogus;Ühik\r\n"
+    choose(p, "batch-file", head + "Supipõhi;;;Kartul;2;kg\r\n")
+    expect(p.locator("#batch-file-plan tbody tr")).to_contain_text("kui palju ühest partiist valmib")
+    expect(p.locator("#batch-file-apply")).to_have_count(0)
+    choose(p, "batch-file", head + "Supipõhi;5;l;Kartul;2;kg\r\n")
+    row = p.locator("#batch-file-plan tbody tr")
+    expect(row).to_contain_text("Partiist valmib: 5 l")
+    expect(row).to_contain_text("Kartul: 2 kg")
+    p.dblclick("#batch-file-apply")
+    expect(p.locator("#batch-file-out")).to_contain_text("Sisse loetud: uusi 1, muudetud 0.")
+    p.select_option("#prod-item", label="Supipõhi (l)")                                            # the ordinary editor shows it
+    expect(p.locator("#prod-yield")).to_have_value("5")
+    expect(p.locator("#prod-editor")).to_contain_text("Kehtiv versioon 1")
+    with p.expect_download() as d:
+        p.click("#batch-file-download")
+    d.value.save_as(tmp_path / "partiid.csv")
+    choose(p, "batch-file", (tmp_path / "partiid.csv").read_bytes().decode("utf-8"))
+    expect(p.locator("#batch-file-out")).to_contain_text("Midagi pole sisse lugeda")
+    p.locator("#batch-file").scroll_into_view_if_needed()
+    p.screenshot(path=str(tmp_path / "partiid.png"), full_page=True)

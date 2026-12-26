@@ -3214,6 +3214,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return done
 
+    @app.get("/api/v1/inventory/batch-recipes/export")
+    def inv_batch_recipes_export(who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        text = stock_import.export_batches(s, who.tenant_id, today=services.business_date_for(settings.clock(), settings))
+        return Response(content=text, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="partii-retseptid.csv"'})
+
+    @app.post("/api/v1/inventory/batch-recipes/import/preview")
+    def inv_batch_recipes_import_preview(body: CatalogFileIn, who: Stockkeeper, s: Db):
+        """What the file would change. Writes nothing."""
+        tenant_wide(who)
+        return stock_import.plan_recipes(s, who.tenant_id, body.text, batch=True,
+                                         today=services.business_date_for(settings.clock(), settings))
+
+    @app.post("/api/v1/inventory/batch-recipes/import")
+    def inv_batch_recipes_import(body: CatalogFileApplyIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        now = settings.clock()
+        done = stock_import.apply_recipes(s, who.tenant_id, body.text, seen_hash=body.hash, now=now, batch=True,
+                                          today=services.business_date_for(now, settings))
+        changed_by(s, who, "stock.batch_recipes_imported", done["counts"], now)
+        s.commit()
+        return done
+
     # G1: the stock classification tree. Master data only: no stock movement, audited (was/now).
     @app.get("/api/v1/inventory/item-groups")
     def inv_item_groups(who: Stockkeeper, s: Db):
