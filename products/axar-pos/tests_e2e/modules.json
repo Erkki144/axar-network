@@ -157,6 +157,10 @@
   "test_stock_order_ui.py": [
    "ladu"
   ],
+  "test_goods_used_in_ui.py": [
+   "ladu",
+   "retseptuur"
+  ],
   "test_stock_corrections_ui.py": [
    "ladu"
   ],

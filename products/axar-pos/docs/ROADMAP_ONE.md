@@ -105,6 +105,8 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    firma õigusega; ühik jääb); vana dokumendi leiab numbri, tarnija, kauba ja kuupäeva järgi (F100–F102).
    Ühendatud #339: kauba saab kasutusest võtta ja tagasi tuua; seda ei lubata, kui kaupa on laos või
    midagi seda kasutab. Veel puudu: kahe sama kauba kokkupanek.
+   Mustand `claude/goods-used-in`: kauba juures on näha, millistes retseptides seda kasutatakse ja kui palju; seal saab
+   koguse parandada või kauba kõigis või osas retseptides teise vastu vahetada (uued versioonid, müüdu ei muutu).
 
 ## 4. Suuremad otsused hiljemaks
 

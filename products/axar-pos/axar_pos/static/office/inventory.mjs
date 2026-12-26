@@ -434,7 +434,12 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
           await renderItems(body, { sel, q: q.value.trim(), ok: `Kasutusel: ${data.name}, ${r.group_id && !data.group_id ? 'rühmata, sest vana rühm on arhiivis' : path(data.group_id)}.` });
         } catch (e) { fail(e); }
       });
-      const c6 = el('td'); if (wholeCompany()) c6.append(sel === 'off' ? back : edit); tr.append(c6);
+      const use = el('button', 'secondary-btn item-use-open', 'Kus kasutatakse'); use.type = 'button'; use.setAttribute('aria-label', `Kus kasutatakse: ${r.name}`);
+      use.addEventListener('click', () => {
+        if (work.in(body)) { refuse(msg, 'Pooleli muudatus on salvestamata. Salvesta see või vajuta „Loobu“.'); return; }
+        renderUse(body, r, () => renderItems(body, { sel, q: keep.q }));
+      });
+      const c6 = el('td', 'item-acts'); if (sel !== 'off') c6.append(use); if (wholeCompany()) c6.append(sel === 'off' ? back : edit); tr.append(c6);
       tb.append(tr);
     }
     if (!rows.length) { const tr = el('tr'); const c = el('td', 'muted', sel === 'off' ? 'Kõik kaubad on kasutusel.' : 'Selles rühmas kaupu pole.'); c.colSpan = 7; tr.append(c); tb.append(tr); }
@@ -1859,8 +1864,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     // of the same item is kept as it is (typed text, open state, messages); it is built only for a new item.
     const kept = body.querySelector('#inv-packs');
     const reuse = kept && kept.dataset.item === String(r.item_id);
-    const [{ data: moves }, packs] = await Promise.all([api(`/api/v1/inventory/items/${r.item_id}/card`),
-      reuse ? kept : packsPanel(r)]);
+    const [{ data: moves }, packs, use] = await Promise.all([api(`/api/v1/inventory/items/${r.item_id}/card`),
+      reuse ? kept : packsPanel(r), reuse ? null : useFold(r)]);
     await pressOver();
     if (gen !== stockGen) return;
     // The panel may have been replaced while the card was being read (a pack was just saved): the one
@@ -1875,7 +1880,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     if (panel === shown) while (panel.nextSibling) panel.nextSibling.remove();
     else {
       const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.addEventListener('click', () => { st.card = null; renderStock(body); });
-      body.replaceChildren(back, el('div', 'section-label', `Laokaart: ${r.name}`), panel);
+      body.replaceChildren(back, el('div', 'section-label', `Laokaart: ${r.name}`), use, panel);
     }
     const table = el('table', 'sales-table inv-card'); const th = el('thead'); const hr = el('tr');
     for (const h of ['Kuupäev', 'Liik', 'Ladu', 'Kogus', 'Väärtus', 'Omahinda (kulu)', 'Alusdokument']) hr.append(el('th', null, h));
@@ -1893,6 +1898,123 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       tb.append(tr);
     }
     rowsOf(table, th, tb); body.append(...hiddenNote(moves), table);
+  }
+
+  // Where goods are used, on a page of its own (from „Kaubad“) or folded on the stock card.
+  async function renderUse(body, r, goBack) {
+    const panel = await usePanel({ id: r.id, name: r.name, uom: r.uom });
+    if (!body.isConnected) return;
+    const back = el('button', 'secondary-btn', '← Kaubad'); back.type = 'button'; back.id = 'use-back';
+    back.addEventListener('click', () => {
+      if (work.in(panel)) { refuse(panel.querySelector('#use-msg'), 'Siin on salvestamata muudatusi. Salvesta need või vajuta „Loobu“.'); return; }
+      goBack();
+    });
+    body.replaceChildren(back, el('div', 'section-label', `Kus kasutatakse: ${r.name}`), panel);
+  }
+  async function useFold(r) {
+    const box = el('details', 'inv-packs'); box.id = 'inv-use'; const head = el('summary');
+    const count = (n) => { head.textContent = `Kus kasutatakse (${n})`; };
+    box.append(head, await usePanel({ id: r.item_id, name: r.name, uom: r.uom }, count));
+    return box;
+  }
+
+  /** Every recipe with these goods and the quantity in it. The quantity is corrected in place; other goods can take
+   * their place in all or some of the recipes. Saved together or not at all, as new versions of the recipes. */
+  async function usePanel(r, count = () => {}) {
+    const box = el('div', 'use-box');
+    const load = async () => (await api(`/api/v1/inventory/items/${r.id}/used-in`)).data;
+    const keyOf = (x) => `${x.product_id || ''}/${x.output_item_id || ''}/${x.valid_from}`;
+    const draw = (d, note = null, before = null) => {
+      count(d.recipes.length + d.offers.length);
+      const msg = el('div'); msg.id = 'use-msg'; msg.setAttribute('role', 'status'); if (note) msg.append(note);
+      if (d.offers.length) box.replaceChildren(el('p', null, `Müüakse otse laost: ${d.offers.join(', ')}.`)); else box.replaceChildren();
+      if (!d.recipes.length) { box.append(...(d.offers.length ? [] : [el('p', 'muted', 'Seda kaupa ei kasuta ükski retsept.')]), msg); return; }
+      const to = el('select'); to.id = 'use-to'; to.append(option('', `– ei vaheta, jääb ${r.name} –`));
+      goodsSelect(to, st.items.filter((x) => x.id !== r.id), { skip: r.id }); if (before) to.value = before.to;
+      const other = () => item(Number(to.value)) || null;
+      const table = el('table', 'ord-lines use-lines'); const hr = el('tr'); const tb = el('tbody');
+      hr.append(el('th', null, 'Retsept'), el('th', 'num', 'Kogus')); const th = el('thead'); th.append(hr);
+      const go = el('button', 'primary-btn', 'Salvesta'); go.type = 'button'; go.id = 'use-save';
+      const rows = d.recipes.map((x) => {
+        const tr = el('tr'); tr.dataset.recipe = x.name;
+        const own = () => to.value !== '' && Number(to.value) === x.output_item_id;      // a recipe cannot take its own goods
+        const tick = el('input'); tick.type = 'checkbox'; tick.checked = true; tick.setAttribute('aria-label', `Vaheta: ${x.name}`);
+        const lab = el('label', 'grp-pick use-tick'); lab.append(tick);
+        const open = el('button', 'link-btn', x.name); open.type = 'button'; open.setAttribute('aria-label', `Ava retsept: ${x.name}`);
+        open.addEventListener('click', () => {
+          if (x.product_id) st.recipeOffer = x.product_id; else st.prodItem = x.output_item_id;
+          putAside(); st.tab = x.product_id ? 'recipes' : 'production'; st.card = null; render(root);
+        });
+        const name = el('div', 'use-name'); const c1 = el('td'); c1.append(name);
+        const made = x.product_id ? 'ühes portsjonis' : `partii, millest valmib ${exactQty(x.yield_micro, x.output_uom)}`;
+        const about = [made, x.later && `kehtib alates ${x.valid_from}`, !x.in_use && 'praegu seda retsepti ei kasutata'].filter(Boolean).join('; ');
+        if (about) c1.append(el('div', 'muted', about));
+        const c2 = el('td', 'num'); c1.dataset.label = 'Retsept'; c2.dataset.label = 'Kogus';
+        if (!x.in_use) { c2.append(el('span', null, exactQty(x.qty_micro, r.uom))); name.append(open); tr.append(c1, c2); tb.append(tr); return null; }
+        name.append(lab, open);
+        const qty = el('input', 'use-qty'); qty.inputMode = 'decimal'; qty.setAttribute('aria-label', `${x.name}: kogus`);
+        const unit = unitPick('use-unit', false); const want = el('span', 'ord-want'); want.append(qty, unit);
+        const hint = el('div', 'muted use-hint'); c2.append(want, hint);
+        const uomNow = () => (other() && tick.checked ? other().uom : r.uom);
+        let uom = null; let wish = true;           // the person's own tick: it comes back when another goods is chosen
+        const read = () => parseQtyIn(qty.value, unit.isSmall());
+        const tell = () => {
+          const now = read(); const swap = other() && tick.checked; const has = swap && x.others.find((o) => o.item_id === other().id);
+          hint.textContent = own() ? 'See ongi kaup, mida siin tehakse.'
+            : has && now ? `${other().name} on selles juba ${exactQty(has.qty_micro, uom)}; kokku tuleb ${exactQty(has.qty_micro + now, uom)}.`
+              : uom !== r.uom || (now !== null && now !== x.qty_micro) ? `Seni ${exactQty(x.qty_micro, r.uom)}.` : '';
+        };
+        const sync = () => {
+          tick.disabled = own(); tick.checked = wish && !own();
+          if (uomNow() !== uom) {                  // a quantity in another unit is never guessed: it is asked for
+            uom = uomNow(); unit.set(uom, uom === r.uom && readsSmall(x.qty_micro, uom)); qty.value = uom === r.uom ? inputQty(x.qty_micro, unit.isSmall()) : '';
+          }
+          tell();
+        };
+        tick.addEventListener('change', () => { wish = tick.checked; sync(); }); qty.addEventListener('input', tell); unit.addEventListener('change', tell);
+        sync();
+        const old = before?.rows.get(keyOf(x));
+        if (old) { wish = old.tick; sync(); if (old.was === x.qty_micro && old.uom === uom) { unit.set(uom, old.small); qty.value = old.text; tell(); } }
+        tr.append(c1, c2); tb.append(tr);
+        return { x, qty, sync, state: () => ({ tick: wish, was: x.qty_micro, uom, small: unit.isSmall(), text: qty.value }),
+          line: () => {
+            const swap = other() && tick.checked; const q = read();
+            if (q === null) throw wrong(`${x.name}: ${qty.value.trim() ? `„${qty.value.trim()}“ ei ole kogus. Kirjuta näiteks 0,5.` : 'kogus puudub.'}`, qty);
+            return swap || q !== x.qty_micro ? { recipe_id: x.recipe_id, item_id: swap ? other().id : r.id, qty_micro: q } : null;
+          } };
+      }).filter(Boolean);
+      table.append(th, tb);
+      const ticks = () => { for (const c of table.querySelectorAll('.use-tick')) c.hidden = !other(); };      // only when there is a swap
+      to.addEventListener('change', () => { msg.replaceChildren(); ticks(); rows.forEach((x) => x.sync()); }); ticks();
+      onEnter(table, (from) => { const all = rows.map((x) => x.qty); const next = all[all.indexOf(from) + 1]; if (next) { next.focus(); next.select(); } else go.focus(); });
+      const off = el('button', 'secondary-btn', 'Loobu'); off.type = 'button'; off.id = 'use-cancel';
+      off.addEventListener('click', () => { work.settle(box); draw(d); });
+      press(go, 'click', async () => {
+        msg.replaceChildren();
+        try {
+          const lines = rows.map((x) => x.line()).filter(Boolean);
+          if (!lines.length) { refuse(msg, to.value ? 'Märgi vähemalt üks retsept.' : 'Midagi ei ole muudetud. Vali uus kaup või muuda kogust.', to.value ? null : to); return; }
+          const { data } = await api(`/api/v1/inventory/items/${r.id}/used-in`, { method: 'POST', body: { lines } });
+          const text = to.value && lines.some((x) => x.item_id !== r.id) ? `Vahetatud: ${r.name} → ${other().name}. ` : '';
+          const ok = `${text}Muudetud retsepte: ${data.changed}. Varasemad müügid ei muutu.`;
+          work.settle(box); announce(ok); draw(data, stateBox('ok', ok)); box.querySelector('#use-msg').scrollIntoView({ block: 'nearest' });
+        } catch (e) {
+          if (e instanceof ApiError && /a recipe was changed meanwhile/.test(e.message)) {      // fresh rows; what was typed for the others stays
+            const typed = { to: to.value, rows: new Map(rows.map((x) => [keyOf(x.x), x.state()])) };
+            try { draw(await load(), stateBox('error', errText(e)), typed); work.add(box.querySelector('.use-qty')); return; } catch { /* the first refusal is shown */ }
+          }
+          msg.replaceChildren(stateBox('error', errText(e))); if (e.input) wrongField(e.input);
+        }
+      });
+      const acts = el('div', 'edit-actions'); acts.append(go, ...(rows.length ? [off] : []));
+      const swap = el('div', 'ord-bar'); swap.append(field('Vaheta teise kauba vastu', to));
+      const fresh = newIngredient((made) => { addNewGoods(box); to.value = String(made.id); to.dispatchEvent(new Event('change', { bubbles: true })); });
+      swap.append(fresh);
+      if (rows.length) box.append(swap, table, msg, el('p', 'muted', 'Muudatus kehtib tänasest kõigis kohtades. Varem müüdu ja tehtu ei muutu.'), acts);
+      else box.append(table, msg);
+    };
+    draw(await load());
+    return box;
   }
 
   // P1: how this item is bought. Folded away until needed (progressive disclosure); the size of
