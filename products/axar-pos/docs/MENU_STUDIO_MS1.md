@@ -237,3 +237,38 @@ original real offline oversized sale, rejected modified proof, actual API
 authentication/tenant isolation/append-only PostgreSQL privileges, body cap,
 lost response/restart, four retry requests in parallel, issued Z unchanged, refund after late
 evidence, real browser sale and background delivery with Office report.
+
+## MS1h — explicit reuse of a published layout at another outlet
+
+The existing published revision is the reusable source, not a second catalog.
+Office chooses a different authorized outlet and an exact published revision
+(up to the existing 30 recent versions in the chooser). Preview is read-only,
+shows both complete trees and stable product IDs plus current target-specific
+offers, including sold-out, no approved offer, inactive/hidden/missing products,
+open prices and variant chooser prices. Source and target both require the
+existing Office catalog-write and location authorization; no tenant leaks.
+The source is immutable; its newer publications do not alter the selected
+revision. Copying is not template inheritance or live synchronization.
+
+Preview hash covers tenant, source revision/layout/hash, target location and
+draft version/layout, and current observed target offers. Apply recomputes
+under the existing target menu lock and exact expected version; changed/stale
+preview refuses. Four concurrent confirms can produce at most one changed
+draft; a lost response must reload/preview again, never mutate twice. Missing,
+inactive or hidden canonical products block the copy, while a missing local
+price can be kept in the editable draft; the existing publish guard prevents
+activating it until the approved local offer exists. An explicit choice replaces
+the complete target draft; there is no auto-publish, automatic price approval,
+stock, ledger, receipt, reporting group or product write. Audit records source
+location/revision and preview hash in the same transaction. Local price/stock
+rules remain authoritative and are rechecked at ordinary publication/sale;
+preview is an observation, not a price lock. No migration. Existing menu editor
+can independently modify the copied draft, and the published menu stays put
+until the separate normal publish action. No ongoing inheritance/overrides,
+bulk fan-out, channel sharing or placement attribution claimed here.
+
+I04: both locations and tenant/POS realm; I06: existing receipt, same IDs and
+target local price; I09: stale preview, parallel confirmation, real Office
+preview/refusal/retry/publish. New regressions failed on the old API (404).
+Rollback: removal of this optional copy workflow leaves all normal menu
+drafts/publications and historical evidence intact.

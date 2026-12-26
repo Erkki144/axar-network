@@ -37,6 +37,83 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
     });
     host.replaceChildren(el('li','muted',current==null?'Avaldatud versioon puudub':`Võrdluseks viimati loetud keskuse avaldatud v${current}`),...(rows.length?rows:[el('li','muted','Seotud kassaseadmeid pole.')]));
   }
+  function reusePanel() {
+    const host=el('section','cat-box'); host.id='menu-reuse';
+    const source=el('select'); source.id='menu-reuse-source';
+    choice(source,[['','— vali müügikoht —'],...Array.from(outlet.options)
+      .filter(o=>Number(o.value)!==loc).map(o=>[o.value,o.textContent])]);
+    const version=el('select'); version.id='menu-reuse-version';
+    const result=el('div'); result.id='menu-reuse-preview';
+    let generation=0, plan=null;
+    const inspect=button('Võrdle menüüsid','secondary-btn','menu-reuse-inspect',async()=>{
+      if(busy||!source.value||!version.value)return;
+      const turn=++generation, target=loc, request={source_location_id:Number(source.value),source_revision:Number(version.value)};
+      plan=null; result.replaceChildren(el('p','muted','Laadin eelvaadet…'));
+      try {
+        const r=await call(path()+'/reuse/preview',{method:'POST',body:request});
+        if(turn!==generation||!host.isConnected||target!==loc)return;
+        plan=r.data; showPlan();
+      } catch(e) {if(turn===generation&&host.isConnected)result.replaceChildren(stateBox('error',errText(e)));}
+    });
+    inspect.disabled=true;
+    function clear() {++generation; plan=null; result.replaceChildren(); inspect.disabled=!version.value||!source.value;}
+    source.addEventListener('change',async()=>{
+      choice(version,[]); clear(); if(!source.value)return;
+      const turn=generation, id=source.value;
+      try {
+        const r=await call(`/api/v1/catalog/menu/${id}`);
+        if(turn!==generation||!host.isConnected)return;
+        choice(version,(r.data.history||[]).map(x=>[x.revision,`Avaldatud v${x.revision}`]));
+        inspect.disabled=!version.value;
+        if(!version.value)result.append(el('p','muted','Selles kohas pole avaldatud menüüd.'));
+      } catch(e) {if(turn===generation&&host.isConnected)result.replaceChildren(stateBox('error',errText(e)));}
+    });
+    version.addEventListener('change',clear);
+    function treePreview(layout) {
+      const tree=el('ul','group-list');
+      function branch(parent, target) {
+        for(const g of layout.groups.filter(x=>(x.parent_key??null)===parent)) {
+          const row=el('li',null,g.label), children=el('ul');
+          for(const p of layout.placements.filter(x=>x.group_key===g.key))children.append(el('li',null,`${p.label} · toode #${p.product_id}`));
+          branch(g.key,children); row.append(children); target.append(row);
+        }
+      }
+      branch(null,tree);
+      if(!layout.groups.length)tree.append(el('li','muted','Tühi menüü'));
+      return tree;
+    }
+    function showPlan() {
+      const p=plan, statuses={available:'Müüdav',sold_out:'Otsas',no_offer:'Kinnitatud kohalik hind puudub',
+        inactive:'Mitteaktiivne',hidden:'Kassas peidetud',missing:'Toode puudub'};
+      const currencies=new Intl.NumberFormat('et-EE',{style:'currency',currency:'EUR'});
+      const offers=el('ul'); offers.id='menu-reuse-offers';
+      for(const row of p.offers)offers.append(el('li',null,`${row.name||'Toode #'+row.product_id} · ${statuses[row.status]}`+
+        (row.price_cents==null?(row.open_price?' · vabahind':''):` · ${row.variants?'alates ':''}${currencies.format(row.price_cents/100)}`)));
+      const apply=button('Asenda sihtkoha mustand','secondary-btn','menu-reuse-apply',async()=>{
+        if(busy||plan!==p)return;
+        const turn=epoch, target=loc; busy=true; apply.disabled=true;
+        try {
+          await call(path()+'/reuse',{method:'POST',body:{source_location_id:p.source_location_id,
+            source_revision:p.source_revision,expected_version:p.target.version,preview_hash:p.preview_hash}});
+          if(turn===epoch&&target===loc) {
+            await load();
+            if(target===loc)report('ok','Valitud menüü kopeeritud mustandiks. Avaldatud menüü ja kohalikud hinnad ei muutunud.');
+          }
+        } catch(e) {
+          if(turn===epoch&&target===loc){result.append(stateBox('error',errText(e))); plan=null;}
+        } finally {if(turn===epoch)busy=false;}
+      });
+      apply.disabled=!p.can_apply;
+      result.replaceChildren(el('h4',null,`Praegune sihtkoha mustand v${p.target.version}`),treePreview(p.target.layout),
+        el('h4',null,`Kopeeritav allika v${p.source_revision}`),treePreview(p.source.layout),
+        el('h4',null,'Sihtkoha hetke pakkumised'),offers,
+        el('p','muted','Asendad kogu sihtkoha mustandi, sh salvestamata väljad. Avaldatud menüü ei muutu. Hilisemad allika muudatused ei kandu automaatselt üle.'),
+        el('p','muted',p.can_apply?'Hinnata tooted tuleb enne avaldamist parandada.':'Peidetud või mitteaktiivsed tooted tuleb enne kopeerimist lahendada.'),apply);
+    }
+    host.append(el('h3',null,'Kasuta teise müügikoha avaldatud menüüd'),field('Allika müügikoht',source),
+      field('Avaldatud allika versioon',version),inspect,result);
+    return host;
+  }
   function draw() {
     const d=model.draft, layout=d.layout;
     const status=el('p',null,`Mustand ${d.version} · ${model.published ? `avaldatud ${model.published.revision}` : 'veel avaldamata'}`); status.id='menu-version';
@@ -109,7 +186,7 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
       finally {if(turn===epoch)busy=false;}
     });
     screen.replaceChildren(status,el('h3',null,'Seadmete viimati kinnitatud menüü'),acks,refresh,tree,field('Menüürühma nimi',name),field('Ülemrühm',parent),addGroup,
-      field('Kuvamisrühm',group),field('Toode',product),field('Nupu tekst',label),addProduct,publish,el('h3',null,'Avaldatud konfiguratsioon'),preview,field('Varasem versioon',older),restore);
+      field('Kuvamisrühm',group),field('Toode',product),field('Nupu tekst',label),addProduct,publish,el('h3',null,'Avaldatud konfiguratsioon'),preview,field('Varasem versioon',older),restore,reusePanel());
   }
   outlet.addEventListener('change',()=>{loc=Number(outlet.value); load();});
   async function render(body) {

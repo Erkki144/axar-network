@@ -327,6 +327,10 @@
         {
           "node": "tests/test_group_history.py::test_oversized_group_proof_reconstructs_original_hash_not_current_tree",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio_auth.py::test_reuse_requires_scope_at_both_locations",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -481,6 +485,10 @@
         },
         {
           "node": "tests/test_group_history.py::test_late_group_proof_refund_follows_original_line",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_reuse_exact_revision_is_draft_only_with_local_offers",
           "minimum_cases": 1
         }
       ],
@@ -736,6 +744,10 @@
         {
           "node": "tests/test_group_history.py::test_prior_edge_schema_can_deliver_original_oversized_proof",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_reuse_refuses_stale_preview_and_parallel_confirmation",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -769,6 +781,10 @@
         },
         {
           "node": "tests_e2e/test_edge_setup_ui.py::test_large_offline_receipt_group_proof_is_visible_after_reconnect",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_reuse_menu_preview_protects_local_draft_and_publication",
           "minimum_cases": 1
         }
       ]
