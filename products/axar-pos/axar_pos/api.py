@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, reconcile, sales_report, services, stock_import, stock_order, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -826,6 +826,16 @@ class RecipeIn(Strict):
     lines: Annotated[list[RecipeLineIn], Field(min_length=1, max_length=100)]
     yield_micro: MicroQty = 1_000_000
     valid_from: date
+
+
+class UsedInLineIn(Strict):
+    recipe_id: Id
+    item_id: Id
+    qty_micro: MicroQty
+
+
+class UsedInIn(Strict):
+    lines: Annotated[list[UsedInLineIn], Field(min_length=1, max_length=1000)]
 
 
 class NewSoldItemIn(Strict):
@@ -3572,6 +3582,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                                   "output_item": r.output_item_id, "lines": len(r.lines)})
         s.commit()
         return {"id": r.id, "version": r.version, "valid_from": r.valid_from.isoformat()}
+
+    @app.get("/api/v1/inventory/items/{item_id}/used-in")
+    def inv_used_in(item_id: int, who: Stockkeeper, s: Db):
+        return recipe_use.used_in(s, who.tenant_id, item_id, services.business_date_for(settings.clock(), settings))
+
+    @app.post("/api/v1/inventory/items/{item_id}/used-in")
+    def inv_change_use(item_id: int, body: UsedInIn, who: Stockkeeper, s: Db):
+        """Other goods or another quantity in many recipes at once: the same right as saving each of them."""
+        now = settings.clock()
+        today = services.business_date_for(now, settings)
+        saved = recipe_use.change_use(s, who.tenant_id, item_id, [x.model_dump() for x in body.lines], today=today, now=now)
+        for r in saved:
+            changed_by(s, who, "stock.recipe_goods_changed", {"recipe": r.id, "version": r.version, "product": r.product_id,
+                                                              "output_item": r.output_item_id, "item": item_id})
+        s.commit()
+        return {**recipe_use.used_in(s, who.tenant_id, item_id, today), "changed": len(saved)}
 
     @app.post("/api/v1/inventory/sell-item")
     def inv_sell_item(body: SellItemIn, who: Stockkeeper, s: Db):
