@@ -226,3 +226,6 @@ def test_a_slow_filter_never_mixes_two_lists(office):
         held[0].continue_()
     expect(lines).to_have_count(201)                                 # the late answer belongs to a list that is gone
     expect(p.locator("#bank-line-review")).to_have_text("Näita ainult üle vaadatavaid (2)")
+    p.unroute("**/receivables/bank-transactions?view=review*")
+    p.click("#bank-line-review")                                     # and it left nothing behind: this press filters
+    expect(lines).to_have_count(2)
