@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, stock_import, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, reconcile, sales_report, services, stock_import, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -3776,6 +3776,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         changed_by(s, who, "pricing.list_created", {"price_list": pl.id, "name": pl.name})
         s.commit()
         return {"id": pl.id, "name": pl.name, "active": pl.active, "outlets": []}
+
+    @app.get("/api/v1/pricing/lists/export")
+    def price_lists_export(who: CatalogWriter, s: Db):
+        return Response(content=price_file.export_csv(s, who.tenant_id, settings.clock()), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="hinnakirjad.csv"'})
+
+    @app.post("/api/v1/pricing/lists/import/preview")
+    def price_lists_import_preview(body: CatalogFileIn, who: CatalogWriter, s: Db):
+        """What the file would change. Writes nothing."""
+        tenant_wide(who)
+        return price_file.plan(s, who.tenant_id, body.text, actor=who.staff_id, now=settings.clock())
+
+    @app.post("/api/v1/pricing/lists/import")
+    def price_lists_import(body: CatalogFileApplyIn, who: CatalogWriter, s: Db):
+        tenant_wide(who)
+        done = price_file.apply(s, who.tenant_id, body.text, seen_hash=body.hash, actor=who.staff_id, now=settings.clock())
+        changed_by(s, who, "pricing.lists_imported", {"products": done["counts"]["change"], "prices": done["prices"]})
+        s.commit()
+        return done
 
     @app.get("/api/v1/pricing/outlets")
     def price_outlets(who: CatalogWriter, s: Db):
