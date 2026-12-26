@@ -97,6 +97,10 @@ def test_only_recipes_from_today_on_hold_their_goods(inv):  # noqa: F811
     assert make(inv, soon, day=5, **owner).status_code == 201                      # takes the place of the one before it
     assert use(m, never, False).status_code == 200
     assert use(m, salt, False).status_code == 409 == use(m, soon, False).status_code
+    old = add(m, "Loorber")
+    assert make(inv, old, output_item_id=(pie := add(m, "Pirukas", kind="finished")), day=-3).status_code == 201
+    assert make(inv, inv["potato"], output_item_id=pie).status_code == 201          # what held until yesterday holds nothing
+    assert use(m, old, False).status_code == 200
     assert make(inv, inv["potato"], **owner).status_code == 201
     assert use(m, salt, False).status_code == 200
 
@@ -128,6 +132,12 @@ def test_a_recipe_put_aside_does_not_come_back_with_goods_out_of_use(inv):  # no
     assert r.status_code == 409 and "these goods are out of use" in r.text
     pie = add(m, "Pirukas", "pcs", "finished")
     link = {"product_id": inv["supp"], "item_id": pie}
+    assert m.post("/api/v1/inventory/sell-item", link).status_code == 200
+    assert m.put(card, {"version": m.get(card).json()["version"], "stock_mode": "none"}).status_code == 200
+    assert use(m, pie, False).status_code == 200
+    r = m.put(card, {"version": m.get(card).json()["version"], "stock_mode": "item"})       # the card remembers its goods
+    assert r.status_code == 409 and "these goods are out of use" in r.text
+    assert use(m, pie, True).status_code == 200
     assert m.post("/api/v1/inventory/sell-item", link).status_code == 200
     r = m.post("/api/v1/inventory/sell-item", {**link, "item_id": None})
     assert r.status_code == 409 and "these goods are out of use" in r.text
