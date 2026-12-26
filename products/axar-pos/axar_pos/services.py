@@ -33,6 +33,7 @@ from .models import (
     Sale,
     TenantCounter,
     SaleLine,
+    ProductStockSetting,
     SaleConsumptionPlan,
     SaleRefundState,
     TaxRate,
@@ -160,7 +161,31 @@ def set_stock_mode(s: Session, tenant_id: str, p: Product, mode: str, item_id: i
     if mode != "none":
         before = stock_source(s, tenant_id, p)
         p.stock_since = before.stock_since if before.stock_mode != "none" else now
+    keep = ProductStockSetting
+    if s.scalar(select(keep.id).where(keep.tenant_id == tenant_id, keep.product_id == p.id).limit(1)) is None:
+        s.add(keep(tenant_id=tenant_id, product_id=p.id, mode=p.stock_mode, item_id=p.stock_item_id,
+                   since=datetime(1970, 1, 1, tzinfo=timezone.utc)))
+        s.flush()
+    s.add(keep(tenant_id=tenant_id, product_id=p.id, mode=mode, item_id=item_id, since=now))
     p.stock_mode, p.stock_item_id = mode, item_id
+
+
+def stock_source_at(s: Session, tenant_id: str, p: Product, at: datetime) -> tuple[Product, str, int | None]:
+    """F107: (offer, mode, stocked item) a sale of ``p`` made at ``at`` takes from: like ``stock_source``,
+    but as it was set up then."""
+    def then(x: Product) -> tuple[str, int | None]:
+        row = s.execute(select(ProductStockSetting.mode, ProductStockSetting.item_id).where(
+            ProductStockSetting.tenant_id == tenant_id, ProductStockSetting.product_id == x.id,
+            ProductStockSetting.since <= at)
+            .order_by(ProductStockSetting.since.desc(), ProductStockSetting.id.desc()).limit(1)).first()
+        return (row.mode, row.item_id) if row else (x.stock_mode, x.stock_item_id)
+
+    mode, item_id = then(p)
+    if mode == "none" and p.variant_of_id is not None:
+        base = s.scalar(select(Product).where(Product.id == p.variant_of_id, Product.tenant_id == tenant_id))
+        if base is not None:
+            return (base, *then(base))
+    return p, mode, item_id
 
 
 def business_date_for(moment: datetime, settings: Settings) -> date:
@@ -861,7 +886,7 @@ def create_cash_sale(
     stock_wh = sales_warehouse_id(s, tenant_id, register.location_id)
     consumption = resolve_consumption_plan(s, tenant_id, warehouse_id=stock_wh, business_date=bdate,
                                            register_id=register_id,
-                                           lines=[(ln.sku, ln.quantity) for ln in sale_lines], sold_at=now)
+                                           lines=[(ln.sku, ln.quantity) for ln in sale_lines], sold_at=made_at)
     stock_modes = entry_stock_modes(s, tenant_id, settings, consumption, stock_wh, [ln.sku for ln in sale_lines])
 
     # The read above may be stale (another request may have closed the drawer

@@ -6,7 +6,9 @@ and never stops the stock of the whole company. Two apps (till and centre). SQLi
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import text
 
+from axar_pos.db import make_engine
 from axar_pos.models import Product
 from test_first_recipe_day import works
 from test_inventory import KG, deliver, inv, recon, stock_of  # noqa: F401
@@ -23,6 +25,17 @@ def recipe(inv, product_id, day, qty):
     assert r.status_code == 201, r.text
 
 
+def forget(inv, *sql):
+    """Rows as an older release left them (the owner of the database, past the append-only guard)."""
+    owner = inv["settings"].admin_database_url
+    engine = make_engine(owner) if owner else inv["app"].state.engine
+    with engine.begin() as c:
+        for q in sql:
+            c.execute(text(q))
+    if owner:
+        engine.dispose()
+
+
 def r9(inv):
     checks = inv["m"].get("/api/v1/admin/reconciliation").json()["checks"]
     return next(c for c in checks if c["check"] == "R9.stock_consumption")
@@ -35,7 +48,7 @@ def late(edge, central, a, inv, clock):  # noqa: F811
     deliver(inv)
     kohv = a.product_id("KOHV")
 
-    def run(base, then=lambda kohv: None):
+    def run(base, then=lambda kohv: None, history=True):
         if base == "recipe":
             recipe(inv, kohv, "2026-03-10", BASE_TAKES)
         elif base == "item":
@@ -52,16 +65,19 @@ def late(edge, central, a, inv, clock):  # noqa: F811
         clock.at += timedelta(hours=24)
         recipe(inv, oat["id"], "2026-03-11", OWN_TAKES)
         then(kohv)
+        if not history:                                       # set up before the history was kept (F107)
+            forget(inv, "DELETE FROM product_stock_settings")
         sync_after(edge, central, clock, 1)
         return oat
 
     return run
 
 
+@pytest.mark.parametrize("history", [True, False])
 @pytest.mark.parametrize("base", ["recipe", "item"])
-def test_a_sale_from_before_the_variants_own_recipe_takes_what_the_base_takes(late, a, inv, base):
+def test_a_sale_from_before_the_variants_own_recipe_takes_what_the_base_takes(late, a, inv, base, history):
     # the base's own next recipe, from 11 March, does not count for a sale of 10 March
-    oat = late(base, lambda kohv: recipe(inv, kohv, "2026-03-11", 900_000) if base == "recipe" else None)
+    oat = late(base, lambda kohv: recipe(inv, kohv, "2026-03-11", 900_000) if base == "recipe" else None, history)
     assert works(inv)
     left = 10 * KG - (2 * BASE_TAKES if base == "recipe" else 0)
     assert stock_of(inv, inv["potato"])["qty_micro"] == left
@@ -73,30 +89,35 @@ def test_a_sale_from_before_the_variants_own_recipe_takes_what_the_base_takes(la
     assert r9(inv)["status"] == "ok" and failed_checks(inv["app"]) == []
 
 
-def test_a_base_that_is_no_longer_stocked_gives_nothing_and_the_sale_is_shown(late, inv):
+@pytest.mark.parametrize("history", [True, False])
+def test_a_base_that_is_no_longer_stocked_gives_what_it_did_or_the_sale_is_shown(late, inv, history):
     def unlink(kohv):
         r = inv["m"].post("/api/v1/inventory/sell-item", {"product_id": kohv, "item_id": None})
         assert r.status_code == 200 and r.json()["stock_mode"] == "none", r.text
 
-    late("item", unlink)
+    late("item", unlink, history)
     assert works(inv) and stock_of(inv, inv["potato"])["qty_micro"] == 10 * KG
-    assert r9(inv)["pending_count"] == 1 and failed_checks(inv["app"]) == []
+    if history:                                                               # it is known what was linked then
+        assert stock_of(inv, inv["bottle"])["qty_micro"] == -2 * KG
+    assert r9(inv)["pending_count"] == (0 if history else 1) and failed_checks(inv["app"]) == []
 
 
-def test_a_base_that_was_never_stocked_gives_nothing(late, inv):
-    late("none")
+@pytest.mark.parametrize("history", [True, False])
+def test_a_base_that_was_never_stocked_gives_nothing(late, inv, history):
+    late("none", history=history)
     assert works(inv) and stock_of(inv, inv["potato"])["qty_micro"] == 10 * KG
-    assert r9(inv)["pending_count"] == 1 and failed_checks(inv["app"]) == []      # like F70: shown, not failed
+    assert r9(inv)["status"] == "ok" and failed_checks(inv["app"]) == []
 
 
-def test_a_base_stocked_only_after_the_sale_is_not_its_source(late, inv, clock):
+@pytest.mark.parametrize("history", [True, False])
+def test_a_base_stocked_only_after_the_sale_is_not_its_source(late, inv, clock, history):
     def link(kohv):
         clock.at += timedelta(minutes=5)
         r = inv["m"].post("/api/v1/inventory/sell-item",
                           {"product_id": kohv, "item_id": None, "new_item": {"name": "Kohv pudelis"}})
         inv["bottle"] = r.json()["stock_item_id"]
 
-    late("none", link)
+    late("none", link, history)
     assert works(inv) and failed_checks(inv["app"]) == []
     assert inv["m"].get(f"/api/v1/inventory/items/{inv['bottle']}/card").json() == []
 
@@ -111,6 +132,9 @@ def test_one_receipt_with_goods_stocked_then_and_goods_stocked_later_is_not_an_e
     recipe(inv, a.product_id("KOHV"), "2026-03-11", OWN_TAKES)
     sync_after(edge, central, clock, 1)
     assert works(inv) and stock_of(inv, inv["potato"])["qty_micro"] == 10 * KG - BASE_TAKES
+    assert r9(inv)["status"] == "ok"
+    # the same sale as the centre kept it until 26.12: taken from stock without a plan
+    forget(inv, "DELETE FROM sale_consumption_plans", "UPDATE sales SET consumption_planned = false")
     found = r9(inv)
     assert (found["status"], found["pending_count"], found["pending"][0]["missing_lines"]) == ("warning", 1, [1]), found
     recipe(inv, a.product_id("KOHV"), "2026-03-10", OWN_TAKES)          # had this been valid, the line would be missing

@@ -63,7 +63,7 @@ from .models import (
     Warehouse,
 )
 from .journal import stock_kept_by_centre
-from .services import Conflict, DomainError, NotFound, set_stock_mode, stock_source
+from .services import Conflict, DomainError, NotFound, set_stock_mode, stock_source, stock_source_at
 from .stock_refs import component_ref, plan_modes, StockReferenceError
 
 ITEM_KINDS = ("ingredient", "finished", "resale", "packaging")
@@ -1863,10 +1863,14 @@ def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | Non
 
 
 def recipe_for(s: Session, tenant_id: str, *, product_id: int | None = None, output_item_id: int | None = None,
-               on: date) -> Recipe | None:
+               on: date, known_at: datetime | None = None) -> Recipe | None:
+    """The recipe of the day. ``known_at``: a version written only after that moment counts only if there is
+    no earlier one (F107: a till's late sale was made by the recipe that stood when it was made)."""
     key = Recipe.product_id == product_id if product_id is not None else Recipe.output_item_id == output_item_id
-    return s.scalar(select(Recipe).where(Recipe.tenant_id == tenant_id, key, Recipe.valid_from <= on)
-                    .order_by(Recipe.valid_from.desc(), Recipe.version.desc()).limit(1))
+    q = (select(Recipe).where(Recipe.tenant_id == tenant_id, key, Recipe.valid_from <= on)
+         .order_by(Recipe.valid_from.desc(), Recipe.version.desc()).limit(1))
+    then = s.scalar(q.where(Recipe.created_at <= known_at)) if known_at is not None else None
+    return then if then is not None else s.scalar(q)
 
 
 def has_recipe(s: Session, tenant_id: str, product_id: int) -> bool:
@@ -1874,20 +1878,22 @@ def has_recipe(s: Session, tenant_id: str, product_id: int) -> bool:
                                             Recipe.product_id == product_id).limit(1)) is not None
 
 
-def source_on(s: Session, tenant_id: str, p: Product, on: date) -> tuple[int | None, Recipe | None]:
+def source_on(s: Session, tenant_id: str, p: Product, on: date, *, mode: str | None = None,
+              known_at: datetime | None = None) -> tuple[int | None, Recipe | None]:
     """(stocked item, recipe) a sale of the stocked offer ``p`` made on ``on`` takes from; (None, None) = neither.
 
     F103: on a day before a variant's own first recipe the variant still followed its base, so the base
     answers. A stocked item has no dates of its own: the base's counts only if the base has been stocked
-    without a break since then (the variant took over its ``stock_since``, see ``set_stock_mode``)."""
-    if p.stock_mode == "item":
+    without a break since then (the variant took over its ``stock_since``, see ``set_stock_mode``).
+    This is for changes made before their history was kept (F107); later ones are read from it."""
+    if (mode or p.stock_mode) == "item":
         return p.stock_item_id, None
-    r = recipe_for(s, tenant_id, product_id=p.id, on=on)
+    r = recipe_for(s, tenant_id, product_id=p.id, on=on, known_at=known_at)
     if r is None and p.variant_of_id is not None and has_recipe(s, tenant_id, p.id):
         base = s.scalar(select(Product).where(Product.id == p.variant_of_id, Product.tenant_id == tenant_id))
         if base is not None and base.stock_mode == "item":
             return (base.stock_item_id, None) if base.stock_since == p.stock_since else (None, None)
-        r = recipe_for(s, tenant_id, product_id=base.id, on=on) if base is not None else None
+        r = recipe_for(s, tenant_id, product_id=base.id, on=on, known_at=known_at) if base is not None else None
     return None, r
 
 
@@ -2053,13 +2059,17 @@ def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, i
     plan: list[tuple[int, int, int, Recipe | None]] = []
     for line_no, (sku, qty) in enumerate(lines, start=1):
         p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == sku))
-        if p is not None:
-            p = stock_source(s, tenant_id, p)      # a variant without its own recipe follows its base
-        if p is None or p.stock_mode == "none":
+        if p is None:
+            continue
+        # a variant without its own recipe follows its base; both as they were when the sale was made (F107)
+        p, mode, item_id = stock_source_at(s, tenant_id, p, sold_at)
+        if mode == "none":
             continue
         if wh is None:
             raise InvalidInventory(f"no default warehouse for the location of register {register_id}")
-        item_id, r = source_on(s, tenant_id, p, business_date)
+        r = None
+        if mode == "recipe":
+            item_id, r = source_on(s, tenant_id, p, business_date, mode=mode, known_at=sold_at)
         if item_id is not None:
             plan.append((component_ref(line_no), item_id, qty * QTY_SCALE, None))
         else:
@@ -2079,8 +2089,8 @@ def resolve_consumption_plan(s: Session, tenant_id: str, *, warehouse_id: int | 
     """#69 part 2 (V03), step 1 - READS ONLY, called by the sale BEFORE it takes the drawer and
     receipt-counter locks (#60 11.12: nothing is read inside that window).
 
-    Resolves what the sale will take from stock with the setup valid now (stock mode, variant
-    source, recipe version) from the sale's warehouse: [(ref_line, item_id, qty_micro, recipe_id,
+    Resolves what the sale will take from stock with the setup of ``sold_at`` (stock mode, variant
+    source, recipe version; F107: a till's late sale keeps those of its own moment) from the sale's warehouse: [(ref_line, item_id, qty_micro, recipe_id,
     recipe_version)]. None when it cannot be decided now (no recipe valid yet, no sales warehouse):
     the sale is NOT blocked, it stays unplanned and the consumer resolves as before."""
     try:
