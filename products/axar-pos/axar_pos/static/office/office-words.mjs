@@ -31,7 +31,11 @@ export const SAID = [
   [/manager or owner role required/, () => 'Selleks on vaja juhi või omaniku õigust.'],
   [/managers may administer only their own locations/, () => 'Juht saab muuta ainult oma kohti. Ettevõtteülesed muudatused teeb omanik või kõigi kohtade juht.'],
   [/only the owner changes the refund limits/, () => 'Tagastuse piire saab muuta ainult omanik.'],
-  [/(?:location|register|kitchen|table|device|staff member) not found/, () => 'Seda enam ei leitud. Ava vaade uuesti.'],
+  [/(?:location|register|kitchen|table|device|staff member|invoice|bank line \d+) not found/, () => 'Seda enam ei leitud. Ava vaade uuesti.'],
+  [/the bank line was decided meanwhile/, () => 'Keegi lahendas selle pangarea vahepeal. Vajuta „Värskenda“ ja vaata üle.'],
+  [/this bank line and invoice now fit/, () => 'Arve või pangarida muutus vahepeal, midagi ei kantud. Vajuta „Värskenda“ ja vaata üle.'],
+  [/bank line key already used/, () => 'See valik on juba saadetud. Vajuta „Värskenda“ ja vaata üle.'],
+  [/a reason is required to close a bank line/, () => 'Kirjuta põhjus.'],
   [/^Viga 422$/, () => 'Mõni lahter on tühi, vigane või liiga pikk. Kontrolli andmeid.'],
 ];
 

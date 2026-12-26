@@ -128,6 +128,8 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/inventory/counts/${c.id}/post`", "`/api/v1/inventory/counts/${c.id}/cancel`",
         # G3 sandbox bank statement: each line is applied once by its bank transaction id (server-side)
         "'/api/v1/receivables/bank-import'",
+        # F106: a person says what a bank line was for (keyed; the server finds the sum and refuses any other)
+        "`/api/v1/receivables/bank-transactions/${line.id}/decisions`",
         # C3: ask the (mock) provider about a lost card answer; creates no money
         "`/api/v1/payments/${paymentId}/reconcile`",
         # office (#60 P0-2): back-office login / logout, POS settings, offline review queue

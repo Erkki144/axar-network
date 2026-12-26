@@ -83,7 +83,7 @@ def _said_in(name, functions):
                 continue
             kind = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
             if kind not in ("Conflict", "NotFound", "Forbidden", "InvalidGrant", "InvalidCredentials", "Locked", "WeakSecret",
-                            "BadMapCell", "InvalidRoute", "TableBusy"):
+                            "BadMapCell", "InvalidRoute", "TableBusy", "BankLineChanged", "InvalidPayment", "IdempotencyConflict"):
                 continue
             arms = [node.args[0].body, node.args[0].orelse] if isinstance(node.args[0], ast.IfExp) else [node.args[0]]
             for a in arms:
@@ -101,6 +101,7 @@ SETUP = {
                "admin_kitchen_create", "admin_kitchen_update", "_cell_conflict", "_table_race", "admin_table_create",
                "admin_table_update", "admin_kitchen_timers", "admin_kitchen_routes", "pos_settings_put"],
     "orders.py": ["set_table_active"],
+    "payments.py": ["decide_bank_line", "bank_line"],
 }
 
 

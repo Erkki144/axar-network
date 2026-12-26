@@ -41,6 +41,17 @@ Only cash goes into the till. A captured cash tender adds `amount + rounding` to
 
 Bank lines are append-only (ORM guard + PostgreSQL grants: no UPDATE/DELETE).
 
+### What a person does with the rest (F106)
+
+An `overpaid` or `unmatched` line waits for a person until its whole sum is on invoices or it is closed. Each decision is a new row in `bank_line_decisions` (append-only); the statement line never changes.
+
+- **Put on an invoice:** the sum is `min(left on the line, still owed on the invoice)`. The office sends the sum and the `version` (number of decisions) it showed; anything else is `409 bank_line_changed` and nothing is written. One line may pay several invoices. A fully paid invoice settles its transfer payment and bill exactly as an import does.
+- **Closed with a reason:** moves no money; `unallocated_cents` stays visible on the line. Money out of the account (negative lines) can only be closed.
+- `uq_bank_line_decision_seq` lets only one of two simultaneous decisions through; an `Idempotency-Key` makes a repeated press the same decision.
+- `R12.receivables` compares each invoice's `paid_cents` with the bank money that names it.
+
+Not done: taking a decision back, and repaying a customer from the bank account (closing only records that a person did it).
+
 ## API
 
 | Method | Path | Role |
@@ -52,6 +63,8 @@ Bank lines are append-only (ORM guard + PostgreSQL grants: no UPDATE/DELETE).
 | GET | `/api/v1/receivables/invoices?view=all\|open\|closed&before=&limit=` | manager (`receivables`) |
 | GET | `/api/v1/receivables/bank-transactions?view=all\|review&before=&limit=` | manager (`receivables`) |
 | POST | `/api/v1/receivables/bank-import` | manager (`receivables`) |
+| GET | `/api/v1/receivables/bank-transactions/{id}/invoices?q=` | manager (`receivables`) – unpaid invoices, likeliest first, at most 20 |
+| POST | `/api/v1/receivables/bank-transactions/{id}/decisions` (`Idempotency-Key`) | manager (`receivables`) |
 
 `/api/v1/operations/{key}` now also answers for payments (crash recovery).
 

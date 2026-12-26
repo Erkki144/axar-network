@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated, Iterator, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Path as PathParam, Query, Request, Response
 import mimetypes
 
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
@@ -135,6 +135,20 @@ class BankLineIn(Strict):
 
 class BankImportIn(Strict):
     lines: Annotated[list[BankLineIn], Field(min_length=1, max_length=1000)]
+
+
+class BankLineDecisionIn(Strict):
+    """What the person saw and chose: ``invoice_id`` + the sum that goes on it, or no invoice + a reason."""
+    version: Annotated[int, Field(strict=True, ge=0, le=DB_INT_MAX)]
+    invoice_id: Annotated[str, Field(min_length=1, max_length=36)] | None = None
+    amount_cents: Annotated[int, Field(strict=True, ge=0, le=100_000_000)] = 0
+    note: Annotated[str, Field(max_length=200)] = ""
+
+    @model_validator(mode="after")
+    def _one_choice(self):
+        if (self.invoice_id is None) != (self.amount_cents == 0):
+            raise ValueError("amount_cents goes with invoice_id")
+        return self
 
 
 class QuoteLineIn(SaleLineIn):
@@ -1860,14 +1874,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                           before: Annotated[int | None, Query(ge=1, le=DB_INT_MAX)] = None,
                           limit: Annotated[int, Query(ge=1, le=200)] = 200):
         """What each imported statement line did: paid an invoice, part of it, more than it (surplus kept for a
-        person) or matched nothing. The office reads it back after an import (button audit G3)."""
-        return [{"id": t.id, "bank_tx_id": t.bank_tx_id, "booked_date": t.booked_date.isoformat(),
-                 "amount_cents": t.amount_cents, "reference": t.reference, "payer": t.payer,
-                 "invoice_id": t.invoice_id, "invoice_no": no, "allocated_cents": t.allocated_cents,
-                 "unallocated_cents": t.amount_cents - t.allocated_cents, "status": t.status,
-                 "created_at": t.created_at.isoformat()}
-                for t, no in payments.bank_transactions(s, who.tenant_id, limit=limit, before=before,
-                                                         review_only=view == "review")]
+        person) or matched nothing - and what a person decided about the rest. The office reads it back after
+        an import (button audit G3)."""
+        rows = payments.bank_transactions(s, who.tenant_id, limit=limit, before=before, review_only=view == "review")
+        decided = payments.line_decisions(s, who.tenant_id, [t.id for t, _ in rows])
+        return [bank_line_out(t, no, decided[t.id]) for t, no in rows]
+
+    def bank_line_out(t, invoice_no: int | None, decided: list) -> dict:
+        return {"id": t.id, "bank_tx_id": t.bank_tx_id, "booked_date": t.booked_date.isoformat(),
+                "amount_cents": t.amount_cents, "reference": t.reference, "payer": t.payer,
+                "invoice_id": t.invoice_id, "invoice_no": invoice_no, "allocated_cents": t.allocated_cents,
+                "unallocated_cents": payments.line_left(t, decided), "status": t.status,
+                "needs_review": payments.line_open(t, decided), "version": len(decided),
+                "decisions": [{"kind": d.kind, "invoice_no": no, "amount_cents": d.amount_cents, "note": d.note,
+                               "created_by": d.created_by, "created_at": d.created_at.isoformat()}
+                              for d, no in decided],
+                "created_at": t.created_at.isoformat()}
+
+    LineId = Annotated[int, PathParam(ge=1, le=DB_INT_MAX)]
+
+    @app.get("/api/v1/receivables/bank-transactions/{line_id}/invoices")
+    def bank_line_invoices(line_id: LineId, who: Receivables, s: Db, q: Annotated[str, Query(max_length=100)] = ""):
+        """Unpaid invoices this money may be for, likeliest first (at most 20; ``q`` searches all of them)."""
+        return [invoice_out(i) for i in payments.invoices_for_line(s, who.tenant_id, line_id, q)]
+
+    @app.post("/api/v1/receivables/bank-transactions/{line_id}/decisions")
+    def bank_line_decide(line_id: LineId, body: BankLineDecisionIn, who: Receivables, s: Db,
+                         idempotency_key: Annotated[str, Header(min_length=8, max_length=128)]):
+        """Put the left-over money on an unpaid invoice, or close the line with a reason (moves no money)."""
+        now = settings.clock()
+        _, replayed = payments.decide_bank_line(
+            s, tenant_id=who.tenant_id, line_id=line_id, version=body.version, invoice_id=body.invoice_id,
+            amount_cents=body.amount_cents, note=body.note, idempotency_key=idempotency_key,
+            actor=who.cashier_id, settings=settings, now=now,
+            on_decided=lambda t, inv: changed_by(s, who, "bank.line_decided", {
+                "line": t.id, "invoice": inv.invoice_no if inv else None, "cents": body.amount_cents,
+                "note": body.note.strip()[:100]}, now))
+        t = payments.bank_line(s, who.tenant_id, line_id)
+        no = payments.invoice_no_of(s, who.tenant_id, t.invoice_id)
+        return JSONResponse(status_code=200 if replayed else 201,
+                            content=bank_line_out(t, no, payments.line_decisions(s, who.tenant_id, [t.id])[t.id]),
+                            headers={"Idempotent-Replayed": "true" if replayed else "false"})
 
     @app.get("/api/v1/kitchen/tickets")
     def kitchen_tickets(who: KitchenReader, s: Db, kitchen_id: int | None = None):

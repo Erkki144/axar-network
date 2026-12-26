@@ -58,7 +58,8 @@
         "F47",
         "F48",
         "F50",
-        "F56"
+        "F56",
+        "F106"
       ],
       "backend": [
         {
@@ -92,6 +93,10 @@
         {
           "node": "tests/test_till_card_refund.py::test_a_card_refund_made_without_the_centre_is_recorded_there",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_bank_line_decisions.py::test_many_at_once_spend_the_money_once",
+          "minimum_cases": 2
         }
       ],
       "browser": [
@@ -106,6 +111,10 @@
         {
           "node": "tests_e2e/test_recovery_note_disposition_ui.py::test_an_unanswered_refund_with_goods_is_recovered",
           "minimum_cases": 2
+        },
+        {
+          "node": "tests_e2e/test_office_bank_lines_ui.py::test_a_lost_answer_pressed_again_puts_the_money_on_once",
+          "minimum_cases": 1
         }
       ]
     },
