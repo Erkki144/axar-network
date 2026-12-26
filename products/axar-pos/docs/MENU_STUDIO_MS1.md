@@ -164,3 +164,24 @@ that snapshot. The next fresh report sees the newly committed sale. SQLite's
 existing serialized transaction remains unchanged. The SQLite schema upgrade
 also explicitly adds both nullable fields before the half-upgrade guard;
 old SQLite and PostgreSQL legacy receipt/journal evidence is preserved.
+
+### MS1f CI follow-up: definitive bill refusal is visible while the bill reloads
+
+#333's exact database lanes were green; the browser retry returned 362 passes
+and one F83 failure in the existing cross-device bill test (the server rejected
+the stale amount and the new bill was 7.50 EUR, but the explicit refusal was
+not visible). The cashier UI was unchanged from #332. A deterministic test
+holds the actual post-409 bill read: old code hides the refusal until a read
+returns. The corrected dialog immediately names the known refusal and disables
+payment while refreshing; a failed refresh exposes only a read retry, not a
+payment retry; a verified fresh bill permits a new intent/key. Older pending
+live responses are fenced by request generation and sending state. Old pending
+money journal is cleared only for the already-known definitive rejection as
+before, no changes to payment or order arithmetic or server writes. Both old
+cross-device scenarios plus delayed and failed reads are mandatory browser
+evidence. The browser CI now logs actual test IDs (remove default -q) and has
+40-minute job budget, keeping individual 420-second timeout and every test.
+A second deterministic invalidation after a successfully refreshed refusal
+also exposed a stale 7.50 EUR dialog while the actual basket had become 10.00
+EUR and the read had failed. The earlier refusal is now retained and the read
+retry is required again; regression completes exactly one 10.00 EUR sale.

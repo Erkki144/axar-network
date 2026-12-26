@@ -58,7 +58,8 @@
         "F47",
         "F48",
         "F50",
-        "F56"
+        "F56",
+        "F83"
       ],
       "backend": [
         {
@@ -106,6 +107,18 @@
         {
           "node": "tests_e2e/test_recovery_note_disposition_ui.py::test_an_unanswered_refund_with_goods_is_recovered",
           "minimum_cases": 2
+        },
+        {
+          "node": "tests_e2e/test_refused_money_ui.py::test_a_bill_touched_at_another_till_does_not_lock_this_one",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests_e2e/test_refused_money_ui.py::test_refusal_stays_visible_and_retry_waits_for_current_bill",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_refused_money_ui.py::test_failed_read_after_definitive_refusal_retries_read_not_money",
+          "minimum_cases": 1
         }
       ]
     },

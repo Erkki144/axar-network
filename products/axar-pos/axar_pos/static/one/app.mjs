@@ -2549,7 +2549,7 @@ async function freshQuote() {
 
 function newBill(orderId, cartKeyValue, method, split, state) {
   return { orderId, cartKey: cartKeyValue, data: null, method, split: Boolean(split), amount: null, tendered: null,
-    simulate: 'approved', customer: '', key: null, bodySig: null, body: null, state, error: '', note: '' };
+    simulate: 'approved', customer: '', key: null, bodySig: null, body: null, state, error: '', note: '', loadSeq: 0 };
 }
 
 async function openBillPayment(method = 'cash', split = false) {
@@ -2590,22 +2590,47 @@ async function openExpressBill(method = 'card', split = false) {
   } finally { S.orderBusy = false; }
 }
 
-async function loadBill({ background = false } = {}) {
-  const b = S.bill; if (!b) return;
+async function loadBill({ background = false, refusal = false } = {}) {
+  const b = S.bill; if (!b) return false;
+  const seq = ++b.loadSeq;
+  const current = () => S.bill === b && b.loadSeq === seq;
+  const usable = () => current() && (!background || ['input', 'error'].includes(b.state));
+  let loaded = false;
   try {
     const { data } = await api(`/api/v1/orders/${b.orderId}/bill`);
-    if (S.bill !== b) return;
+    if (!usable()) return false;
     // Live events also arrive for unrelated orders. An unchanged bill must
     // not replace the input under the cashier's cursor or close the keyboard.
-    if (background && b.state === 'input' && b.data && JSON.stringify(b.data) === JSON.stringify(data)) return;
-    b.data = data;
+    if (background && b.state === 'input' && b.data && JSON.stringify(b.data) === JSON.stringify(data)) return true;
+    b.data = data; loaded = true;
     if (b.state === 'loading') b.state = 'input';
-    if (b.state === 'input' && (b.amount == null || b.amount > data.remaining_cents)) b.amount = data.remaining_cents;
+    if ((b.state === 'input' || refusal) && (b.amount == null || b.amount > data.remaining_cents)) {
+      b.amount = data.remaining_cents; b.tendered = null;
+    }
   } catch (e) {
-    if (S.bill !== b) return;
-    if (b.state !== 'unconfirmed') { b.state = 'error'; b.error = e.message; }
+    if (!usable()) return false;
+    if (refusal) return false; // do not replace the already-proven payment refusal with a read error
+    if (background && b.state === 'error' && b.error) {
+      // A later invalidation whose read failed makes even the last refreshed
+      // amount stale. Keep the known refusal and offer a read-only retry.
+      b.state = 'refresh_error';
+    } else if (b.state !== 'unconfirmed') { b.state = 'error'; b.error = e.message; }
   }
-  if (!$('modal').hidden && S.bill === b && b.state !== 'sending') renderBill($('modal-content'));
+  if (!refusal && !$('modal').hidden && current() && b.state !== 'sending') renderBill($('modal-content'));
+  return loaded;
+}
+
+// A definitive 409 is distinct from an unknown payment result. Show the
+// refusal immediately, and do not let an old amount become payable until a
+// new authoritative bill was actually read. Retry this READ, never the money.
+async function refreshRefusedBill(b) {
+  if (S.bill !== b || b.state === 'refreshing') return;
+  b.state = 'refreshing'; b.note = '';
+  if (!$('modal').hidden) renderBill($('modal-content'));
+  const loaded = await loadBill({ refusal: true });
+  if (S.bill !== b) return;
+  b.state = loaded ? 'error' : 'refresh_error';
+  if (!$('modal').hidden) renderBill($('modal-content'));
 }
 
 function billDue(b) {
@@ -2676,6 +2701,7 @@ function renderBill(c) {
 
   if (d.status !== 'open' && d.status !== 'partially_paid') {
     c.append(stateBox('ok', d.status === 'invoiced' ? 'Arve on tasutud; ülekande osa ootab panka.' : 'Arve on tasutud.'));
+    if (b.error) c.append(stateBox('error', `Makset ei salvestatud: ${b.error}`));
     return;
   }
   if (d.in_flight_cents) c.append(stateBox('unconfirmed', 'Kaardimakse vastus jäi saamata. Ära küsi kliendilt sama summat uuesti – vajuta „Küsi terminalist“.'));
@@ -2689,7 +2715,7 @@ function renderBill(c) {
   }
   if (partly) c.append(el('p', 'muted', 'Osaliselt tasutud arve ridu enam ei muudeta.'));
 
-  const locked = b.state === 'sending' || b.state === 'unconfirmed';
+  const locked = ['sending', 'unconfirmed', 'refreshing', 'refresh_error'].includes(b.state);
   const methods = el('div', 'method-tabs'); methods.setAttribute('role', 'group'); methods.setAttribute('aria-label', 'Makseviis');
   for (const m of ['cash', 'card', 'transfer']) {
     const mb = el('button', m === b.method ? 'active' : ''); mb.type = 'button'; mb.id = `method-${m}`;
@@ -2758,13 +2784,21 @@ function renderBill(c) {
   c.append(msg);
   if (b.state === 'sending') c.append(stateBox('busy', b.method === 'card' ? 'Ootan terminali vastust…' : 'Saadan makse serverisse…'));
   if (b.state === 'unconfirmed') c.append(stateBox('unconfirmed', `Makse olek on teadmata (${b.error}). Server võis selle juba salvestada – ära võta raha uuesti, vajuta „Proovi uuesti“. Sama makset ei registreerita kaks korda.`));
-  if (b.state === 'error' && b.error) c.append(stateBox('error', `Makset ei salvestatud: ${b.error}`));
+  if (['error', 'refreshing', 'refresh_error'].includes(b.state) && b.error) c.append(stateBox('error', `Makset ei salvestatud: ${b.error}`));
+  if (b.state === 'refreshing') c.append(stateBox('busy', 'Värskendan arvet…'));
+  if (b.state === 'refresh_error') {
+    c.append(stateBox('error', 'Arve värskendamine ebaõnnestus. Enne uut makset värskenda arvet.'));
+    const refresh = el('button', 'secondary-btn', 'Värskenda arvet'); refresh.type = 'button'; refresh.id = 'bill-refresh';
+    refresh.addEventListener('click', () => refreshRefusedBill(b)); c.append(refresh);
+  }
   const confirm = el('button', 'primary-btn'); confirm.type = 'button'; confirm.id = 'bill-confirm';
   c.append(confirm);
 
   function confirmLabel() {
     if (b.state === 'unconfirmed') return 'Proovi uuesti (sama makse)';
     if (b.state === 'sending') return 'Saadan…';
+    if (b.state === 'refreshing') return 'Värskendan arvet…';
+    if (b.state === 'refresh_error') return 'Värskenda enne maksmist';
     const a = b.amount != null ? formatEuro(b.method === 'cash' ? billDue(b) : b.amount) : '';
     const last = b.amount === d.remaining_cents;
     if (b.method === 'cash') return `Võta sularaha ${a}${last ? '' : ' · jääk jääb'}`;
@@ -2789,7 +2823,7 @@ function renderBill(c) {
     });
   }
   function update() {
-    if (locked) { confirm.disabled = b.state === 'sending'; confirm.textContent = confirmLabel(); return; }
+    if (locked) { confirm.disabled = b.state !== 'unconfirmed'; confirm.textContent = confirmLabel(); return; }
     const cents = parseEuroInput(amount.value);
     confirm.disabled = true;
     const fail = (t) => { msg.textContent = t; confirm.textContent = confirmLabel(); if (change) change.textContent = '—'; };
@@ -2828,7 +2862,7 @@ function renderBill(c) {
 
 async function submitBillPayment() {
   const b = S.bill;
-  if (!b || !b.data || b.state === 'sending') return; // double-tap guard
+  if (!b || !b.data || ['sending', 'refreshing', 'refresh_error'].includes(b.state)) return; // double-tap/refresh guard
   let body;
   if (b.state === 'unconfirmed') body = b.body;         // retry: byte-for-byte the same request
   else {
@@ -2841,6 +2875,7 @@ async function submitBillPayment() {
     b.body = body;
   }
   const retry = b.state === 'unconfirmed';
+  ++b.loadSeq; // a live read started before this payment cannot replace its bill
   b.state = 'sending'; b.error = ''; b.note = '';
   renderBill($('modal-content'));
   const path = `/api/v1/orders/${b.orderId}/payments`;
@@ -2859,7 +2894,8 @@ async function submitBillPayment() {
     b.state = 'error'; b.error = out.err.message; b.key = null; b.bodySig = null;
     if (out.err.code === 'no_open_drawer') refreshDrawer();
     if (out.err.code === 'bill_changed') b.error = 'arvet muudeti teises seadmes – kontrolli summat ja proovi uuesti';
-    if (['bill_changed', 'overpayment', 'bill_closed'].includes(out.err.code)) { b.state = 'input'; b.note = ''; await loadBill(); b.state = 'error'; b.error = b.error || out.err.message; }
+    if (out.err.code === 'bill_closed') b.error = 'arve on tasutud (teises seadmes või aknas) – uut makset ei tehtud';
+    if (['bill_changed', 'overpayment', 'bill_closed'].includes(out.err.code)) await refreshRefusedBill(b);
   }
   if (!$('modal').hidden && S.bill === b) renderBill($('modal-content'));
   renderTotals();
