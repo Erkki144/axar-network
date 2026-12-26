@@ -1,17 +1,20 @@
-"""What to order (roadmap 3.6): a minimum and a target per goods and warehouse, and the list of what is below.
+"""What to order (roadmap 3.6): a minimum and a target per goods and warehouse, the list of what is below, and the
+orders a person has sent.
 
-Only advice: nothing here orders, books or moves anything. The supplier, the pack and the price are those of
-the last posted purchase; nothing is guessed when there was none.
+Nothing here books or moves anything. The supplier, the pack and the price of the list are those of the last posted
+purchase; nothing is guessed when there was none. What is on its way counts as there, so it is not advised twice.
 """
 
+import uuid
 from datetime import date, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import inventory
-from .inventory import QTY_SCALE, Conflict, InvalidInventory, muldiv
-from .models import Item, ItemPack, StockBalance, StockLevel, SupplierDocument, SupplierDocumentLine, Warehouse
+from .inventory import QTY_SCALE, Conflict, InvalidInventory, NotFound, muldiv
+from .models import (Item, ItemPack, PurchaseOrder, PurchaseOrderLine, StockBalance, StockLevel, Supplier,
+                     SupplierDocument, SupplierDocumentLine, Warehouse)
 
 
 def levels(s: Session, tenant_id: str, warehouse_id: int) -> list[dict]:
@@ -86,14 +89,123 @@ def _on_drafts(s: Session, tenant_id: str, item_ids: list[int]) -> dict[tuple, i
         select(SupplierDocumentLine.item_id, SupplierDocument.warehouse_id,
                func.sum(func.coalesce(came, SupplierDocumentLine.qty_micro)).label("qty"))
         .join(SupplierDocument, SupplierDocument.id == SupplierDocumentLine.document_id).outerjoin(*check)
+        .outerjoin(PurchaseOrder, PurchaseOrder.id == SupplierDocument.order_id)
         .where(SupplierDocument.tenant_id == tenant_id, SupplierDocument.status == "draft",
-               SupplierDocument.matches_document_id.is_(None), SupplierDocumentLine.item_id.in_(item_ids))
+               SupplierDocument.matches_document_id.is_(None), or_(PurchaseOrder.id.is_(None), PurchaseOrder.closed_at.isnot(None)),     # else: on its way
+               SupplierDocumentLine.item_id.in_(item_ids))
         .group_by(SupplierDocumentLine.item_id, SupplierDocument.warehouse_id))}
+
+
+def _arrived(s: Session, tenant_id: str, order_ids) -> dict[tuple, int]:
+    """(order, item) -> what its posted papers brought. The invoice of a note brings nothing new and names no order."""
+    check, came, _ = inventory._as_received(tenant_id)
+    return {(r.order_id, r.item_id): int(r.qty) for r in s.execute(
+        select(SupplierDocument.order_id, SupplierDocumentLine.item_id, func.sum(came).label("qty"))
+        .join(SupplierDocument, SupplierDocument.id == SupplierDocumentLine.document_id).outerjoin(*check)
+        .where(SupplierDocument.tenant_id == tenant_id, SupplierDocument.status == "posted",
+               SupplierDocument.order_id.in_(order_ids))
+        .group_by(SupplierDocument.order_id, SupplierDocumentLine.item_id))}
+
+
+def _on_way(s: Session, tenant_id: str) -> dict[tuple, int]:
+    """(item, warehouse) -> ordered and not here yet, over the orders nobody closed."""
+    rows = s.execute(select(PurchaseOrder.id, PurchaseOrder.warehouse_id, PurchaseOrderLine.item_id, PurchaseOrderLine.qty_micro)
+                     .join(PurchaseOrderLine, PurchaseOrderLine.order_id == PurchaseOrder.id)
+                     .where(PurchaseOrder.tenant_id == tenant_id, PurchaseOrder.closed_at.is_(None))).all()
+    came = _arrived(s, tenant_id, {r.id for r in rows})
+    out: dict[tuple, int] = {}
+    for r in rows:
+        left = r.qty_micro - came.get((r.id, r.item_id), 0)
+        if left > 0:                                       # too much of one order does not eat into another
+            out[r.item_id, r.warehouse_id] = out.get((r.item_id, r.warehouse_id), 0) + left
+    return out
+
+
+def place_order(s: Session, tenant_id: str, *, supplier_id: int, warehouse_id: int, lines: list[dict], actor: str,
+                now: datetime) -> PurchaseOrder:
+    """``was_on_way_micro`` is what the person saw on its way: somebody else may have ordered it meanwhile.
+    Does not commit."""
+    from . import catalog
+
+    if len({x["item_id"] for x in lines}) != len(lines):
+        raise InvalidInventory("the same goods are given twice")
+    if s.scalar(select(Supplier.id).where(Supplier.id == supplier_id, Supplier.tenant_id == tenant_id)) is None:
+        raise NotFound("supplier not found")
+    catalog._turn(s, tenant_id, "orders")                  # two people ordering the same goods: one after the other
+    inventory._usable(s, tenant_id, [x["item_id"] for x in lines])
+    coming = _on_way(s, tenant_id)
+    if any(coming.get((x["item_id"], warehouse_id), 0) != x["was_on_way_micro"] for x in lines):
+        raise Conflict("these goods were ordered or arrived meanwhile")
+    o = PurchaseOrder(id=str(uuid.uuid4()), tenant_id=tenant_id, supplier_id=supplier_id, warehouse_id=warehouse_id,
+                      created_by=actor, created_at=now)
+    for n, x in enumerate(lines, start=1):
+        qty = inventory._resolve_line_qty(s, tenant_id, supplier_id, inventory.DocLine(
+            x["item_id"], x["qty_micro"], 0, 0, pack_id=x["pack_id"], pack_count=x["pack_count"]))
+        o.lines.append(PurchaseOrderLine(tenant_id=tenant_id, line_no=n, item_id=x["item_id"], qty_micro=qty,
+                                         pack_id=x["pack_id"], pack_count=x["pack_count"]))
+    s.add(o)
+    s.flush()
+    return o
+
+
+FINISHED = 20                # orders arrived or closed in one answer; the open ones are always all there
+
+
+def orders(s: Session, tenant_id: str, *, warehouse_ids: set[int] | None = None, order_id: str | None = None) -> list[dict]:
+    """The newest first: all that are still coming, and the last finished ones. No prices: nothing is agreed here."""
+    stmt = select(PurchaseOrder).where(PurchaseOrder.tenant_id == tenant_id)
+    if warehouse_ids is not None:
+        stmt = stmt.where(PurchaseOrder.warehouse_id.in_(warehouse_ids))
+    if order_id is not None:
+        stmt = stmt.where(PurchaseOrder.id == order_id)
+    found = s.scalars(stmt.order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id)
+                      .execution_options(populate_existing=True)).all()
+    ids = [o.id for o in found]
+    came = _arrived(s, tenant_id, ids)
+    papers: dict[str, list[dict]] = {}
+    for d in s.scalars(select(SupplierDocument).where(
+            SupplierDocument.tenant_id == tenant_id, SupplierDocument.order_id.in_(ids), SupplierDocument.status != "cancelled")
+            .order_by(SupplierDocument.created_at, SupplierDocument.id)):
+        papers.setdefault(d.order_id, []).append({"id": d.id, "doc_no": d.doc_no, "doc_type": d.doc_type, "status": d.status})
+    packs = {p.id: p for p in s.scalars(select(ItemPack).where(
+        ItemPack.tenant_id == tenant_id, ItemPack.id.in_({x.pack_id for o in found for x in o.lines if x.pack_id})))}
+    items = {i.id: i for i in s.scalars(select(Item).where(
+        Item.tenant_id == tenant_id, Item.id.in_({x.item_id for o in found for x in o.lines})))}
+    out, finished = [], 0
+    for o in found:
+        rows = []
+        for x in o.lines:
+            pack, got = packs.get(x.pack_id), came.get((o.id, x.item_id), 0)
+            rows.append({"item_id": x.item_id, "name": items[x.item_id].name, "uom": items[x.item_id].uom,
+                         "qty_micro": x.qty_micro, "arrived_qty_micro": got, "left_qty_micro": max(x.qty_micro - got, 0),
+                         "pack_id": x.pack_id, "pack_name": pack.name if pack else None, "pack_count": x.pack_count,
+                         "pack_qty_micro": pack.qty_micro if pack and pack.active else None,
+                         "supplier_code": pack.supplier_sku if pack and pack.supplier_id == o.supplier_id else None})
+        state = "closed" if o.closed_at else "open" if any(r["left_qty_micro"] for r in rows) else "arrived"
+        finished += state != "open"
+        if state == "open" or finished <= FINISHED:
+            out.append({"id": o.id, "supplier_id": o.supplier_id, "warehouse_id": o.warehouse_id, "state": state,
+                        "ordered_at": o.created_at.isoformat(), "lines": rows, "papers": papers.get(o.id, [])})
+    return out
+
+
+def set_closed(s: Session, tenant_id: str, order_id: str, closed: bool, *, actor: str, now: datetime) -> bool:
+    """Nothing more comes, or that was a mistake. Returns whether it changed; does not commit."""
+    o = s.scalar(select(PurchaseOrder).where(PurchaseOrder.id == order_id, PurchaseOrder.tenant_id == tenant_id)
+                 .with_for_update().execution_options(populate_existing=True))
+    if o is None:
+        raise NotFound("order not found")
+    if (o.closed_at is not None) == closed:
+        return False
+    o.closed_at, o.closed_by = (now, actor) if closed else (None, None)
+    s.flush()
+    return True
 
 
 def to_order(s: Session, tenant_id: str, *, today: date, locations: frozenset | set | None = None) -> dict:
     """What is below its minimum in the warehouses of ``locations`` (None = all): how much brings it to the target,
-    in whole packs when it was last bought in a pack. Stock below zero counts as none: a receipt is missing there."""
+    in whole packs when it was last bought in a pack. Stock below zero counts as none: a receipt is missing there.
+    What is on its way counts as if it were there."""
     places = select(Warehouse.id).where(Warehouse.tenant_id == tenant_id).order_by(Warehouse.id)
     if locations is not None:
         places = places.where(Warehouse.location_id.in_(locations))
@@ -107,7 +219,10 @@ def to_order(s: Session, tenant_id: str, *, today: date, locations: frozenset | 
         .where(Item.tenant_id == tenant_id, StockLevel.tenant_id == tenant_id, Item.active.is_(True),
                StockLevel.warehouse_id.in_(ids), qty < StockLevel.min_qty_micro)
         .order_by(StockLevel.warehouse_id, func.lower(Item.name), Item.id)).all()
-    items = sorted({it.id for it, _, _ in low})
+    coming = _on_way(s, tenant_id)
+    low = [(it, lv, have, coming.get((it.id, lv.warehouse_id), 0)) for it, lv, have in low]
+    low = [x for x in low if max(x[2], 0) + x[3] < x[1].min_qty_micro]
+    items = sorted({x[0].id for x in low})
     if not items:
         return {"warehouses": ids, "lines": []}
     scope = None if locations is None else set(ids)          # a place never sees where another place buys, or for how much
@@ -120,9 +235,9 @@ def to_order(s: Session, tenant_id: str, *, today: date, locations: frozenset | 
         ItemPack.tenant_id == tenant_id, ItemPack.active.is_(True),
         ItemPack.id.in_({p for _, p in bought.values() if p is not None})))}
     lines = []
-    for it, lv, have in low:
+    for it, lv, have, way in low:
         supplier, pack_id = (None, None) if it.id in made else bought.get(it.id, (None, None))
-        need = (lv.target_qty_micro or lv.min_qty_micro) - max(have, 0)
+        need = (lv.target_qty_micro or lv.min_qty_micro) - max(have, 0) - way
         pack = packs.get(pack_id)
         count = -(-need // pack.qty_micro) if pack else None
         order = count * pack.qty_micro if pack else need
@@ -130,7 +245,8 @@ def to_order(s: Session, tenant_id: str, *, today: date, locations: frozenset | 
         lines.append({
             "item_id": it.id, "sku": it.sku, "name": it.name, "uom": it.uom, "warehouse_id": lv.warehouse_id,
             "qty_micro": have, "min_qty_micro": lv.min_qty_micro, "target_qty_micro": lv.target_qty_micro,
-            "order_qty_micro": order, "pack_name": pack.name if pack else None, "pack_count": count,
+            "order_qty_micro": order, "on_way_qty_micro": way, "pack_id": pack.id if pack else None, "pack_qty_micro": pack.qty_micro if pack else None,
+            "pack_name": pack.name if pack else None, "pack_count": count,
             "supplier_code": pack.supplier_sku if pack and pack.supplier_id == supplier else None,
             "made": it.id in made, "supplier_id": supplier, "unit_cost_micro": unit,
             "net_cents": muldiv(unit, order, QTY_SCALE * QTY_SCALE) if unit else None,

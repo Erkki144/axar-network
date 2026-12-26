@@ -312,6 +312,54 @@ def produce(w):
     return "#prod-go"
 
 
+def _short(w):
+    """New goods the own warehouse has too little of; nobody has sold them to us yet."""
+    item = w.api("POST", "/api/v1/inventory/items", {"name": f"Vajalik {w.n}", "kind": "ingredient", "uom": "kg"})
+    w.api("PUT", "/api/v1/inventory/levels", {"warehouse_id": w.wh, "lines": [
+        {"item_id": item["id"], "min_qty_micro": 5_000_000, "target_qty_micro": None, "was_min": None, "was_target": None}]})
+    return item
+
+
+def _advised(w):
+    item = _short(w)
+    stock(w, "stock")
+    w.go("#ord-open")
+    return w.p.locator(".ord-group", has=w.p.locator(f"[data-item='{item['sku']}']"))
+
+
+def order_sent(w):
+    group = _advised(w)
+    w.pick(group.locator(".ord-from"), label="Talu OÜ")
+    return group.locator("[data-act=ordered]")
+
+
+def order_new_supplier(w):
+    group = _advised(w)
+    w.pick(group.locator(".ord-from"), value="new")
+    w.type(group.locator(".ord-new-from"), f"Värske tarnija {w.n}")
+    return group.locator("[data-act=ordered]")
+
+
+def _sent(w):
+    item = _short(w)
+    o = w.api("POST", "/api/v1/inventory/orders", {"supplier_id": w.supplier, "warehouse_id": w.wh, "lines": [
+        {"item_id": item["id"], "qty_micro": 5_000_000, "was_on_way_micro": 0}]})
+    stock(w, "stock")
+    w.go("#ord-open")
+    return w.p.locator(f"[data-order='{o['id']}']")
+
+
+def order_came(w):
+    w.tap(_sent(w).locator("[data-act=invoice]"))
+    w.type("#inv-no", f"T-{w.n}")
+    w.type(".inv-line .inv-net", "20,00")
+    return "#inv-save"
+
+
+def order_off(w):
+    return _sent(w).locator("[data-act=close]")
+
+
 def warehouse(w):
     stock(w, "warehouses")
     w.type("#wh-name", f"Ladu {w.n}")
@@ -427,7 +475,7 @@ def settings(w):
 
 
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, goods, goods_edit, goods_group, pack, transfer,
-        write_off, count_start, recipe, ready_goods, produce, warehouse, product, product_new_group, product_card, variant, price,
+        write_off, count_start, recipe, ready_goods, produce, order_sent, order_new_supplier, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price,
         product_group, price_list, staff, device, table, kitchen, timer, place, till, settings]
 
 
@@ -436,7 +484,7 @@ WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, 
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, goods: 2, goods_edit: 3, goods_group: 2,
-        pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, ready_goods: 3, produce: 2, warehouse: 2, product: 3,
+        pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_came: 4, order_off: 1, warehouse: 2, product: 3,
         product_new_group: 5, product_card: 3, variant: 4, price: 3, product_group: 3, price_list: 2, staff: 3, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2}
 
@@ -474,7 +522,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 96
+SAVES = 99
 PARTS = 4
 
 
@@ -557,6 +605,54 @@ def test_a_place_manager_reads_the_product_and_gets_no_field_that_cannot_be_fill
     expect(card.locator("input, select")).to_have_count(0)
     expect(card.locator('[data-way="recipe"]').first).to_be_visible()                       # this one is the manager's own work
     expect(w.p.locator("#cat-to-new")).to_have_count(0)                                    # it led to a form that is not there
+    w.ctx.close()
+
+
+@pytest.mark.parametrize("role", ["owner", "manager"])
+def test_the_costs_of_another_place_are_a_dash_and_the_page_says_why(browser, auth_server, role):  # noqa: F811
+    """F119: a place manager sees how much the other places have; what it cost there is a dash, never 0 €."""
+    w = Work(browser, auth_server, role)
+    isle = w.api("POST", "/api/v1/admin/locations", {"code": "SAAR", "name": "Saare kohvik"})["warehouses"][0]["id"]
+    w.api("POST", "/api/v1/inventory/transfers", {"from_warehouse_id": w.far, "to_warehouse_id": isle,
+                                                  "lines": [{"item_id": w.goods["Jahu"], "qty_micro": 5_000_000}]}, key=True)
+    for wh in (w.wh, w.far):
+        w.api("POST", "/api/v1/inventory/production", {"output_item_id": w.goods["Taigen"], "warehouse_id": wh, "batches": 1}, key=True)
+    far = w.there["warehouses"][0]["name"]
+    w.visit()
+    body, owner = w.p.locator("#inv-body"), role == "owner"
+
+    def look(name, away, own=None):
+        """``away``/``own``: a row of another place and one of the own; its text has a sum in euros or a dash."""
+        assert ("€" in away.inner_text(), "—" in away.inner_text()) == (owner, not owner), away.inner_text()
+        if own is not None:
+            assert "€" in own.inner_text() and "—" not in own.inner_text(), own.inner_text()
+        expect(body.locator(".costs-hidden")).to_have_count(0 if owner else 1)
+        assert w.p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if os.environ.get("SHOTS"):
+            w.p.screenshot(path=f"{os.environ['SHOTS']}/{role}-{name}.png", full_page=True)
+
+    stock(w, "stock")
+    row = body.locator("tbody tr", has_text="Jahu")
+    look("stock", row.filter(has_text=far).first, row.filter(has_not_text=far).first)
+    expect(body).to_contain_text("Laovaru kokku" if owner else "Sinu koha laovaru kokku")
+    row.first.get_by_role("button").click()
+    w.settle()
+    moves = body.locator(".inv-card tbody tr")
+    look("card", moves.filter(has_text=far).first)
+    assert (moves.filter(has_text=far).locator("details").count() > 0) == owner        # no paper that is then refused
+    stock(w, "transfers")
+    look("transfers", body.locator(".inv-transfers tbody tr").first)
+    stock(w, "production")
+    row = body.locator(".inv-batches tbody tr")
+    look("batches", row.filter(has_text=far).first, row.filter(has_not_text=far).first)
+    assert row.locator("details").count() == (2 if owner else 1)
+    stock(w, "recipes")
+    w.go(".inv-offer[data-offer='Päevasupp']")
+    w.pick("#recipe-lines .recipe-line .inv-item", label="Kartul (kg)")
+    w.type("#recipe-lines .recipe-line .inv-qty", "200")
+    expect(w.p.locator("#cost-per-portion")).to_contain_text("€")
+    expect(w.p.locator("#recipe-cost").get_by_text("sinu koha lao hindadega")).to_have_count(0 if owner else 1)
+    assert w.errors == []
     w.ctx.close()
 
 

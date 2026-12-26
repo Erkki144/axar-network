@@ -45,7 +45,7 @@ from .models import (
     Location,
     PriceVariance,
     Product,
-    ProductionBatch,
+    ProductionBatch, PurchaseOrder,
     ReceivingCheck,
     Recipe,
     RecipeLine,
@@ -706,7 +706,7 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
                     on_learned: Callable[[dict], None] | None = None, review: bool = False,
                     replaces_document_id: str | None = None,
                     on_replaced: Callable[[dict, str], None] | None = None,
-                    paper_net_cents: int | None = None) -> SupplierDocument:
+                    paper_net_cents: int | None = None, order_id: str | None = None) -> SupplierDocument:
     """``on_learned`` is called for every supplier name a person confirmed on this document (new or
     re-pointed), BEFORE the single commit, so the caller's audit row joins the same transaction.
     ``replaces_document_id``: this is the corrected version of that draft. The old one is cancelled in
@@ -738,6 +738,17 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         if ln.remember_name and not receiving.name_key(ln.supplier_name):
             raise InvalidInventory("to remember a supplier name, the line needs that name")
         qtys.append(qty)
+    if order_id is not None:                        # also a closed one: goods that did come are never refused
+        o = s.scalar(select(PurchaseOrder).where(PurchaseOrder.id == order_id, PurchaseOrder.tenant_id == tenant_id))
+        if o is None:
+            raise NotFound("order not found")
+        if matches_document_id is not None or (o.supplier_id, o.warehouse_id) != (supplier_id, warehouse_id):
+            raise InvalidInventory("this order was for another supplier or warehouse, or its goods came with the note")
+    elif replaces_document_id is not None and matches_document_id is None:      # a corrected paper stays with its order
+        order_id = s.scalar(select(SupplierDocument.order_id)
+                            .join(PurchaseOrder, PurchaseOrder.id == SupplierDocument.order_id)
+                            .where(SupplierDocument.id == replaces_document_id, SupplierDocument.tenant_id == tenant_id,
+                                   PurchaseOrder.supplier_id == supplier_id, PurchaseOrder.warehouse_id == warehouse_id))
     if paper_net_cents is not None and paper_net_cents != sum(ln.net_cents for ln in lines) + freight_cents:
         raise InvalidInventory("the lines and the freight do not add up to the paper")
     replaced = cancel_draft(s, tenant_id, replaces_document_id) if replaces_document_id is not None else None
@@ -766,7 +777,7 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     doc = SupplierDocument(id=str(uuid.uuid4()), tenant_id=tenant_id, supplier_id=supplier_id, doc_type=doc_type,
                            doc_no=doc_no.strip(), doc_date=doc_date, warehouse_id=warehouse_id, status="draft",
                            freight_cents=freight_cents, created_by=actor, created_at=now,
-                           matches_document_id=matches_document_id, review=review)
+                           matches_document_id=matches_document_id, order_id=order_id, review=review)
     doc.lines = [SupplierDocumentLine(tenant_id=tenant_id, line_no=i, item_id=ln.item_id, qty_micro=qty,
                                       net_cents=ln.net_cents, vat_rate_bp=ln.vat_rate_bp,
                                       vat_recoverable=ln.vat_recoverable, pack_id=ln.pack_id,
@@ -2474,9 +2485,10 @@ def offer_net_price(s: Session, tenant_id: str, product: Product, on: date) -> i
 
 
 def preview_recipe(s: Session, tenant_id: str, *, product_id: int | None, lines: list[tuple[int, int]],
-                   yield_micro: int, on: date) -> dict:
+                   yield_micro: int, on: date, warehouse_ids: set[int] | None = None) -> dict:
     """Live cost while editing: cost per portion at current average costs,
-    food cost % of the NET selling price, and contribution margin."""
+    food cost % of the NET selling price, and contribution margin.
+    ``warehouse_ids``: a place manager's own warehouses; other places' costs are not used (F119)."""
     if yield_micro <= 0:
         raise InvalidInventory("yield must be positive")
     # F71: what a sale would cost, so the warehouses sales take from decide; of several places the dearest
@@ -2485,7 +2497,8 @@ def preview_recipe(s: Session, tenant_id: str, *, product_id: int | None, lines:
     for item, sells, unit_cost in s.execute(
             select(StockBalance.item_id, Warehouse.is_default, StockBalance.last_unit_cost_micro)
             .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
-            .where(StockBalance.tenant_id == tenant_id, StockBalance.last_unit_cost_micro > 0)):
+            .where(StockBalance.tenant_id == tenant_id, StockBalance.last_unit_cost_micro > 0,
+                   *([] if warehouse_ids is None else [StockBalance.warehouse_id.in_(warehouse_ids)]))):
         best[item] = max(best.get(item, (False, 0)), (sells, unit_cost))
     wh_costs = {item: unit_cost for item, (_sells, unit_cost) in best.items()}
     out_lines, total = [], 0

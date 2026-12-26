@@ -106,6 +106,8 @@ def test_ui_has_no_client_side_money_authority():
         # P1 packs: made on an invoice line or on the stock card, retired/renamed there (no money; audited)
         "`/api/v1/inventory/items/${itemId}/packs`", "`/api/v1/inventory/items/${r.item_id}/packs`",
         "`/api/v1/inventory/packs/${x.id}`", "'/api/v1/inventory/receiving/match'",
+        "'/api/v1/inventory/suppliers'",  # a new supplier typed on the order page
+        "'/api/v1/inventory/orders'", "`/api/v1/inventory/orders/${o.id}`",  # what was asked from a supplier (audited; no money, no stock)
         "'/api/v1/inventory/levels'",  # when goods are ordered, per warehouse (audited; no money, no stock)
         # PRODUCT CORE S2: what arrived per line (append-only, audited; the invoice posts only that)
         "`/api/v1/inventory/documents/${d.id}/cancel`", "`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`",

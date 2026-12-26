@@ -2,7 +2,7 @@
 
 Additive and append-only. What stands at the upgrade is written with the moment of the upgrade: how it was
 before that is not known and is not claimed.
-It comes after 0064: that one merged first. 0053, 0054, 0056-0061 and 0065 are held by open drafts:
+It comes after 0065: those merged first. 0053, 0054 and 0056-0061 are held by open drafts:
 whichever merges later moves its down_revision.
 """
 
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0063"
-down_revision = "0064"
+down_revision = "0065"
 branch_labels = None
 depends_on = None
 

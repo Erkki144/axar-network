@@ -46,6 +46,7 @@ number, so the history is one straight line.
 | 0055 | `product_groups.default_tax/default_station` (what a new product takes from its group) | `claude/group-defaults` (owner 25.12) | merged into PRIME (#317); 0053 = #294, 0054 = #315 |
 | 0062 | `stock_levels` (when goods are ordered and up to how much, per warehouse) | `claude/stock-minimum-order` | merged into PRIME (#345); 0056-0060 = PRIME menus, 0061 = bank lines |
 | 0064 | `form_answers` (one press in the office, one piece of work, F116) | `claude/office-form-check` | merged into PRIME (#353) |
-| 0063 | `product_stock_settings`, `sales_warehouse_settings` (what a sale took from stock and from which warehouse, since when, F107) | `claude/nice-cray-ogg95m` | draft (#334); comes after 0064; 0065 = #355 also starts from 0064, whichever merges later moves |
+| 0065 | `purchase_orders`, `purchase_order_lines`, `supplier_documents.order_id` (what was ordered and is on its way) | `claude/purchase-orders` | merged into PRIME (#355) |
+| 0063 | `product_stock_settings`, `sales_warehouse_settings` (what a sale took from stock and from which warehouse, since when, F107) | `claude/nice-cray-ogg95m` | draft (#334); comes after 0065 |
 
 When a PR merges, update this table in the same PR.

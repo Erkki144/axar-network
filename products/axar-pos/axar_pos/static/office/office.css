@@ -178,6 +178,13 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .ord-lines { width: 100%; max-width: 860px; border-collapse: collapse; font-size: 15px; }
 .ord-lines :is(th, td) { text-align: left; vertical-align: top; padding: 10px 8px; border-bottom: 1px solid #d5e0dc; }
 .ord-lines .num { text-align: right; font-variant-numeric: tabular-nums; }
+.ord-want { display: inline-flex; align-items: center; gap: 6px; }
+.ord-want input { width: 84px; box-sizing: border-box; min-height: 44px; padding: 8px 10px; border: 1px solid #c4d2cd; border-radius: 12px; background: #fff; color: inherit; text-align: right; font: inherit; font-size: 16px; font-weight: 700; }
+.ord-want input.invalid { border: 2px solid #b3261e; }
+.inv-order-info { grid-column: 1 / -1; margin: 0; }
+.ord-bar .inv-field { margin: 0; }
+.ord-bar .inv-field[hidden] { display: none; }
+#ord-done > summary { min-height: 44px; padding: 10px 0; cursor: pointer; font-weight: 700; }
 .lvl-lines { display: grid; gap: 8px; max-width: 860px; }
 .lvl-line { display: grid; grid-template-columns: minmax(0, 1fr) 170px 170px; gap: 8px 12px; align-items: end; padding: 10px; border: 1px solid #d5e0dc; border-radius: 12px; background: #fff; }
 .lvl-line[hidden] { display: none; }
