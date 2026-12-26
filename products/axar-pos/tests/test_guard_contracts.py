@@ -145,6 +145,7 @@ NOT_A_LEDGER: dict[str, str] = {
     "supplier_item_names": "learned lookup (PRODUCT CORE S1): which item a supplier's wording means; no money or stock, audited",
     "suppliers": "reference data", "product_groups": "sales reporting classification; no direct money or stock",
     "menu_drafts": "editable display configuration only; no price, stock or money; changes audited",
+    "menu_device_acks": "append-only device report of applied configuration; not stock, money, display or current connectivity evidence",
     "menu_publications": "append-only display snapshot, not a financial ledger; canonical price and stock remain R14/R9/R10; publication audit and G2 invariants",
     "product_barcodes": "lookup keys", "price_lists": "names only; prices live in price_versions (R14)",
     "staff": "identity; audited in auth_events", "staff_roles": "identity; audited in auth_events",

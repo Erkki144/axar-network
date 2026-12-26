@@ -1,6 +1,6 @@
 # G2 / #40 – outlet menu publication and display
 
-**Current candidate: MS1d** (see bottom). Earlier sections record the historical slices, not current feature absence.
+**Current candidate: MS1e** (see bottom). Earlier sections record the historical slices, not current feature absence.
 
 ## MS1a outlet menu publication
 
@@ -96,3 +96,27 @@ the regression. The existing strict event-schema inventory failed before the
 contract was added and remains unchanged. Three deliberately removed protections
 in disposable copies (publication event, ID-deduplicated exact search, older
 revision refusal) each made its corresponding test fail.
+
+## MS1e: device-reported durable application (not display attestation)
+
+I04/I09. The centre receives a separate authenticated device-token POST only
+after a successful signed catalogue refresh and a fresh read of a committed
+local publication. It validates the exact immutable publication ID, tenant,
+bound outlet, revision and hash. One append-only first receipt per device and
+publication; same-revision retries are no-ops, older claims are rejected.
+Device row locking serializes concurrent claims/revocation. Migration 0057
+adds tenant-scoped insert/select-only evidence. It does not record a financial
+event, change a sale or prove that a browser is open. An older centre or lost
+ACK response does not undo the local menu; later successful refresh retries.
+Office shows the latest confirmed revision per registered device, first receipt
+time, unconfirmed/older/matching/revoked status, alongside the centrally
+published revision. A separate refresh preserves unfinished menu inputs.
+The device token authenticates the report; it is not hardware or display
+attestation. No assertion about present connectivity or browser display is
+made from ACK or publication. Direct central-connected browsers do not
+generate this edge-local durability evidence.
+
+Tests: lost response and restart, failed signature/hash and no write,
+offline publication, exact replay, foreign outlet, revoked/missing token,
+concurrent claims, location scope, actual enrolled browser and Office refresh.
+No main merge or deployment.

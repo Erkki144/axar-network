@@ -239,6 +239,17 @@ class MenuPublication(Base):
                       CheckConstraint("revision > 0", name="ck_menu_publication_revision"))
 
 
+class MenuDeviceAck(Base):
+    """First central receipt of a bound device's durable local publication claim."""
+
+    __tablename__ = "menu_device_acks"
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"), primary_key=True)
+    publication_id: Mapped[int] = mapped_column(ForeignKey("menu_publications.id"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
+    received_at: Mapped[datetime]
+
+
 class ProductBarcode(Base):
     __tablename__ = "product_barcodes"
 
@@ -1912,7 +1923,7 @@ class DayClosure(Base):
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan,
-               PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication)
+               PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck)
 
 
 class AppendOnlyViolation(RuntimeError):

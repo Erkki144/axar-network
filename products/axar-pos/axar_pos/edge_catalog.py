@@ -77,6 +77,22 @@ def over_http(url: str) -> Ask:
     return ask
 
 
+def ack_over_http(url: str):
+    connect, prefix = edge_sync.connector(url, TIMEOUT_S)
+
+    def ack(token: str, body: dict) -> tuple[int, dict | None]:
+        conn = connect()
+        try:
+            conn.request("POST", prefix + "/api/v1/sync/menu-applied", json.dumps(body),
+                         {"Content-Type": "application/json", "X-Device-Token": token})
+            r = conn.getresponse()
+            raw = r.read(4096)
+            return r.status, json.loads(raw) if r.status == 200 else None
+        finally:
+            conn.close()
+    return ack
+
+
 def _put(s: Session, model, tenant_id: str, rows: list[dict], links: tuple[str, ...] = ()) -> int:
     """Insert or update by the centre's id; returns how many rows changed. ``links``
     (a parent in the same table) are set last: a parent may come after its child."""
@@ -252,7 +268,28 @@ class Refresher:
             self.problem = type(e).__name__
             return None
         self.problem = None
+        self._ack_applied()
         return changed
+
+    def _ack_applied(self) -> None:
+        # A fresh transaction sees only committed local data. No claim follows
+        # rejected/failed storage. ACK failure cannot roll back a durable menu;
+        # next round (even unchanged, or after restart) re-reports it.
+        if self.settings.central_menu_ack is None:
+            return
+        try:
+            with self.factory() as s:
+                device = s.get(Device, self.settings.edge_device_id)
+                publication = menu_studio._publication(s, device.tenant_id, device.location_id)
+                if publication is None:
+                    return
+                body = {"publication_id": publication.id, "location_id": publication.location_id,
+                        "revision": publication.revision, "layout_hash": publication.layout_hash}
+            status, _ = self.settings.central_menu_ack(self.settings.edge_state.device_token, body)
+            if status not in (200, 404):
+                log.warning("device menu acknowledgement refused: HTTP %s", status)
+        except Exception as e:
+            log.debug("device menu acknowledgement not delivered: %s", type(e).__name__)
 
     def _take(self, status: int, data: dict | None) -> int:
         device_id = self.settings.edge_device_id

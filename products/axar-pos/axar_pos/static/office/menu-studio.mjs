@@ -2,7 +2,7 @@
 export function createMenuStudio({ call, el, stateBox, button, field, errText }) {
   const box = el('section', 'cat-box'); box.id = 'menu-studio';
   const header = el('div', 'section-label', 'Kassamenüü eraldi kuvamisrühmad');
-  const note = el('p', 'muted', 'Siin saad ühe toote panna eri menüürühmadesse. Hind, ladu ja müügirühm ei muutu. Avaldatud versioon kuvatakse kassas ning jõuab seotud offline-kassasse allkirjastatud sünkroniseerimisega. Avaldamine ise ei tõenda seadme kättesaamist; kassas on näha kasutatav versioon.');
+  const note = el('p', 'muted', 'Siin saad ühe toote panna eri menüürühmadesse. Hind, ladu ja müügirühm ei muutu. Avaldatud versioon kuvatakse kassas ning jõuab seotud offline-kassasse allkirjastatud sünkroniseerimisega. Avaldamine ja seadme kinnitus on eraldi. Kinnitus näitab seadme salvestatud versiooni, mitte avatud ekraani ega ühenduse hetkeseisu.');
   const screen = el('div'); const message = el('div'); message.setAttribute('role', 'status');
   const outlet = el('select'); outlet.id = 'menu-outlet';
   const choice = (select, items, selected) => {
@@ -14,7 +14,7 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
   function report(kind, text) { message.replaceChildren(stateBox(kind,text)); }
   async function load() {
     const turn=++epoch; busy=true; model=null; screen.replaceChildren(el('p','muted','Laadin…'));
-    try { const r=await call(path()); if(turn!==epoch) return; model=r.data; draw(); }
+    try { const r=await call(path()); if(turn!==epoch) return; model=r.data; model.ackPublishedRevision=model.published?.revision??null; draw(); }
     catch(e) { if(turn===epoch) report('error',errText(e)); }
     finally { if(turn===epoch) busy=false; }
   }
@@ -26,6 +26,16 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
       if(turn!==epoch) return; model.draft=r.data; draw(); report('ok','Mustand salvestatud. Avaldatud menüü ei muutunud.');
     } catch(e) { if(turn===epoch) report('error',errText(e)); }
     finally { if(turn===epoch) busy=false; }
+  }
+  function showAcks(host, current=model.ackPublishedRevision) {
+    const rows=(model.device_acks||[]).map(d=>{
+      const state=d.revoked?'Seade tühistatud':d.revision==null?'Kinnitus puudub':
+        d.revision===current?'Avaldatud versioon kinnitatud':'Vanem versioon kinnitatud';
+      const row=el('li',null,`${d.name} · ${state}`);
+      if(d.revision!=null) row.append(el('span','muted',` · v${d.revision} · esmakinnitus ${new Date(d.received_at).toLocaleString('et-EE')}`));
+      return row;
+    });
+    host.replaceChildren(el('li','muted',current==null?'Avaldatud versioon puudub':`Võrdluseks viimati loetud keskuse avaldatud v${current}`),...(rows.length?rows:[el('li','muted','Seotud kassaseadmeid pole.')]));
   }
   function draw() {
     const d=model.draft, layout=d.layout;
@@ -73,7 +83,7 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
     const publish=button('Avalda see menüüversioon','primary-btn','menu-publish',async()=>{
       if(busy) return; busy=true; const turn=epoch;
       try {const r=await call(path()+'/publish',{method:'POST',body:{version:d.version}}); if(turn!==epoch)return;
-        model.published=r.data; model.history=[{revision:r.data.revision,published_at:r.data.published_at},...model.history.filter(x=>x.revision!==r.data.revision)].slice(0,30); draw(); report('ok',`Menüü konfiguratsioon ${r.data.revision} avaldatud.`);
+        model.published=r.data; model.ackPublishedRevision=r.data.revision; model.history=[{revision:r.data.revision,published_at:r.data.published_at},...model.history.filter(x=>x.revision!==r.data.revision)].slice(0,30); draw(); report('ok',`Menüü konfiguratsioon ${r.data.revision} avaldatud.`);
       } catch(e) { if(turn===epoch)report('error',errText(e)); } finally { if(turn===epoch)busy=false; }
     });
     publish.disabled=!d.version||!layout.placements.length||model.published?.revision===d.version;
@@ -87,7 +97,18 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
       try {const r=await call(path()+`/versions/${older.value}`); if(turn===epoch) {busy=false; await edit(r.data.layout,expected);}}
       catch(e) {if(turn===epoch)report('error',errText(e));} finally {if(turn===epoch)busy=false;}
     }); restore.disabled=!(model.history||[]).length;
-    screen.replaceChildren(status,tree,field('Menüürühma nimi',name),field('Ülemrühm',parent),addGroup,
+    const acks=el('ul'); acks.id='menu-device-acks'; showAcks(acks);
+    const refresh=button('Värskenda seadmekinnitusi','secondary-btn','menu-acks-refresh',async()=>{
+      if(busy)return; busy=true; const turn=epoch;
+      try {const r=await call(path()); if(turn===epoch) {
+        model.device_acks=r.data.device_acks; model.ackPublishedRevision=r.data.published?.revision??null;
+        // A concurrent publication may have advanced; compare against the
+        // latest authoritative publication, not the stale displayed draft.
+        showAcks(acks);
+      }} catch(e){if(turn===epoch)report('error',errText(e));}
+      finally {if(turn===epoch)busy=false;}
+    });
+    screen.replaceChildren(status,el('h3',null,'Seadmete viimati kinnitatud menüü'),acks,refresh,tree,field('Menüürühma nimi',name),field('Ülemrühm',parent),addGroup,
       field('Kuvamisrühm',group),field('Toode',product),field('Nupu tekst',label),addProduct,publish,el('h3',null,'Avaldatud konfiguratsioon'),preview,field('Varasem versioon',older),restore);
   }
   outlet.addEventListener('change',()=>{loc=Number(outlet.value); load();});
