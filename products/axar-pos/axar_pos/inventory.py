@@ -31,7 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -529,20 +529,36 @@ def list_packs(s: Session, tenant_id: str, item_id: int, *, include_inactive: bo
     return [_pack_out(p) for p in s.scalars(q.order_by(ItemPack.id))]
 
 
+def _as_received(tenant_id: str):
+    """(join, quantity, net) of a document line as it is booked (``received_lines``) for a query over
+    SupplierDocumentLine and SupplierDocument: a document checked line by line counts what its last check says
+    arrived, not what the paper says. F108."""
+    last = (select(func.max(ReceivingCheck.id)).where(
+        ReceivingCheck.tenant_id == tenant_id, ReceivingCheck.document_id == SupplierDocumentLine.document_id,
+        ReceivingCheck.line_no == SupplierDocumentLine.line_no)
+        .correlate(SupplierDocumentLine).scalar_subquery())
+    checked = SupplierDocument.review.is_(True)
+    return ((ReceivingCheck, ReceivingCheck.id == last),
+            case((checked, ReceivingCheck.received_qty_micro), else_=SupplierDocumentLine.qty_micro),
+            case((checked, ReceivingCheck.received_net_cents), else_=SupplierDocumentLine.net_cents))
+
+
 def last_prices(s: Session, tenant_id: str, item_id: int) -> list[dict]:
     """What these goods last cost on a posted document, before VAT and without the freight: one row per supplier,
-    the newest first. Goods that came for nothing (a note without prices, a gift) say nothing about the price."""
+    the newest first. What did not arrive was not bought (F108), and goods that came for nothing (a note without
+    prices, a gift) say nothing about the price."""
     _item(s, tenant_id, item_id)
     newest = (SupplierDocument.doc_date.desc(), SupplierDocument.posted_at.desc(), SupplierDocument.id.desc(),
               SupplierDocumentLine.line_no.desc())
+    check, qty, net = _as_received(tenant_id)
     rows = (select(SupplierDocument.supplier_id, SupplierDocument.doc_no, SupplierDocument.doc_date,
-                   SupplierDocumentLine.net_cents, SupplierDocumentLine.qty_micro,
+                   net.label("net_cents"), qty.label("qty_micro"),
                    func.row_number().over(partition_by=SupplierDocument.supplier_id, order_by=newest).label("nth"),
                    func.row_number().over(order_by=newest).label("place"))
             .join(SupplierDocumentLine, SupplierDocumentLine.document_id == SupplierDocument.id)
+            .outerjoin(*check)
             .where(SupplierDocument.tenant_id == tenant_id, SupplierDocumentLine.tenant_id == tenant_id,
-                   SupplierDocument.status == "posted", SupplierDocumentLine.item_id == item_id,
-                   SupplierDocumentLine.net_cents > 0).subquery())
+                   SupplierDocument.status == "posted", SupplierDocumentLine.item_id == item_id, net > 0, qty > 0).subquery())
     return [{"supplier_id": r.supplier_id, "doc_no": r.doc_no, "doc_date": r.doc_date.isoformat(),
              "unit_cost_micro": _unit_cost_micro(r.net_cents, r.qty_micro)}
             for r in s.execute(select(rows).where(rows.c.nth == 1).order_by(rows.c.place))]
