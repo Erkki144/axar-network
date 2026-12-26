@@ -665,7 +665,7 @@ function renderTableMove(c) {
 }
 
 const MOVE_ERRORS = { table_occupied: 'sellel laual on vahepeal arve – vali see uuesti, et arved ühendada',
-  lines_conflict: 'samal tootel on arvetel erinev märkus, soodustus või hind – ühtlusta need enne',
+  lines_conflict: 'samal tootel on arvetel erinev soodustus – tee see enne samaks või tasuge need arved eraldi',
   order_not_open: 'osaliselt tasutud arvet ei ühendata', order_changed: 'arvet muudeti teises seadmes – proovi uuesti' };
 
 function submitTableMove() {
@@ -700,6 +700,8 @@ function submitTableMove() {
       m.state = 'error'; m.target = null;
       m.error = e instanceof ApiError && e.code === 'lines_conflict' && /different prices/.test(e.message)
         ? 'samal tootel on arvetel erinev hind (hind muutus vahepeal) – tasuge need arved eraldi'
+        : e instanceof ApiError && e.code === 'lines_conflict' && /typed amount/.test(e.message)
+        ? 'vaba summa on mõlemal arvel – tasuge need arved eraldi'
         : e instanceof ApiError && e.code === 'lines_conflict' && /amount owed/.test(e.message)
         ? (m.split ? 'jagamine muudaks makstavat summat (soodustuse ümardus) – tõsta kogu rida või maksa koos'
           : 'ühendamine muudaks makstavat summat (soodustuse ümardus) – tasuge need arved eraldi')

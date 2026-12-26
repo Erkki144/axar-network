@@ -28,7 +28,9 @@ bill, and a bill was lost if the device was replaced. Now the server owns them.
 * **Täpselt samasugused read** (märkus, käik, summa) lähevad ise kokku üheks.
 * **Soodustusega rida** ei jagata ega liideta, sest see muudaks summat. Eemalda enne soodustus.
 * Käik, soodustus, tühistus ja teise lauda tõstmine käivad selle rea kohta, mida vajutati.
-* **Veel ei saa:** ühendada või jagada lauda, kus sama toode on teise märkusega.
+* **Laudade ühendamine ja toodete tõstmine:** teise märkuse või käiguga toode läheb sihtarvel omaette reale, täpselt
+  samasugune liitub. Server keeldub, kui erineb ainult soodustus, kui tootel on kaks hinda või kui vaba summa on
+  mõlemal arvel.
 
 ## API
 

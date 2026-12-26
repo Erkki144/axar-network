@@ -85,10 +85,10 @@ def void_line(api, o, line_id, qty=1, approval=None, key=None):
         {"Idempotency-Key": key or str(uuid.uuid4()), **({"X-Approval-Id": approval} if approval else {})})
 
 
-def discount(api, o, line_id, pct, approval=None):
+def discount(api, o, line_id, pct, approval=None, reason="STAFF"):
     pid = next(ln["product_id"] for ln in o["lines"] if ln["line_id"] == line_id)
     return api.c.put(f"/api/v1/orders/{o['id']}/lines/{pid}/discount", json={
-        "version": o["version"], "line_id": line_id, "pct": pct, "reason_code": "STAFF"},
+        "version": o["version"], "line_id": line_id, "pct": pct, "reason_code": reason},
         headers={**api.h, **({"X-Approval-Id": approval} if approval else {})})
 
 
@@ -342,15 +342,96 @@ def test_a_merge_joins_each_line_to_its_own(a, app):
     assert r11(app)["status"] == "ok", r11(app)
 
 
-def test_a_merge_with_a_line_the_other_bill_does_not_have_is_still_refused(a):
-    """The till's screen cannot show two lines of an item yet (part 2), so it must not get them unasked."""
-    src, dst = two(a, "A2"), ok(put(a, open_order(a, "A1"), [("SAI", 1, PLAIN)]))
-    r = merge(a, src, dst)
-    assert r.status_code == 409 and r.json()["error"] == "lines_conflict"
-    pid = a.product_id("SAI")
-    r = split(a, src, "A1", [{"product_id": pid, "line_id": ids(src)[NO_ONION], "quantity": 1}])
-    assert r.status_code == 409 and r.json()["error"] == "lines_conflict"
+def test_a_merge_puts_another_note_beside_the_plain_one_through_to_the_receipt(a, app):
+    a.open_drawer()
+    dst = ok(put(a, open_order(a, "A1"), [("SAI", 1, PLAIN)]))
+    src = two_sent(a, "A2", plain=1, special=2)
+    got = ok(merge(a, src, dst))
+    assert on(got) == [(2, 1, PLAIN), (2, 2, NO_ONION)]
+    assert ids(got) == {PLAIN: ids(dst)[PLAIN], NO_ONION: ids(src)[NO_ONION]}
+    assert merge(a, src, dst).status_code == 409                                  # the answer was lost: not twice
+    assert order(a, src["id"])["lines"] == [] and order(a, dst["id"]) == got
+    # The merged bill is an ordinary one: change it, send it, void one, pay it.
+    got = ok(put(a, got, [("SAI", 3, PLAIN, ids(got)[PLAIN]), ("SAI", 2, NO_ONION, ids(got)[NO_ONION])]))
+    r = ok(send(a, got), 201)
+    assert [(ln["quantity"], ln["note"]) for ln in r["ticket"]["lines"]] == [(2, PLAIN)]
+    r = ok(void_line(a, r["order"], ids(got)[NO_ONION]), 201)
+    assert r["ticket"]["lines"][0]["note"] == "TÜHISTA (ilma sibulata) – klient loobus"
+    assert on(r["order"]) == [(3, 3, PLAIN), (1, 1, NO_ONION)]
+    assert ok(pay(a, got["id"], "card", 796, 796), 201)["bill"]["status"] == "paid"    # 4 x 1,99
+    [sale] = ok(a.get("/api/v1/sales"))
+    sale = ok(a.get(f"/api/v1/sales/{sale['id']}"))
+    assert sale["total_cents"] == 796 and [(ln["quantity"], ln["gross_cents"]) for ln in sale["lines"]] == [(3, 597), (1, 199)]
+    assert failed(app) == []
+
+
+def test_a_split_puts_another_note_beside_the_plain_one(a, app):
+    src, dst = two_sent(a, "A2", plain=1, special=2), ok(put(a, open_order(a, "A1"), [("SAI", 1, PLAIN)]))
+    row = {"product_id": a.product_id("SAI"), "line_id": ids(src)[NO_ONION], "quantity": 1}
+    src = ok(split(a, src, "A1", [row]))
+    assert on(src) == [(1, 1, PLAIN), (1, 1, NO_ONION)]
+    assert on(order(a, dst["id"])) == [(1, 0, PLAIN), (1, 1, NO_ONION)]
+    src = ok(split(a, src, "A1", [row]))                                          # the second joins the first
+    assert on(src) == [(1, 1, PLAIN)] and on(order(a, dst["id"])) == [(1, 0, PLAIN), (2, 2, NO_ONION)]
+    [t] = ok(a.get("/api/v1/kitchen/tickets"))
+    assert sorted((ln["note"] or "", ln["to_table"] or t["table_name"], ln["quantity"]) for ln in t["lines"]) == [
+        ("", "Laud A2", 1), (NO_ONION, "Laud A1", 2)]
+    assert (bill(a, src["id"])["total_cents"], bill(a, dst["id"])["total_cents"]) == (199, 597)
+    assert r11(app)["status"] == "ok", r11(app)
+
+
+def test_a_discount_stays_on_the_line_that_came(a, app):
+    a.open_drawer()
+    dst = ok(put(a, open_order(a, "A1"), [("SAI", 1, PLAIN)]))
+    src = two(a, "A2", plain=1, special=1)
+    src = ok(discount(a, src, ids(src)[NO_ONION], 100))
+    got = ok(merge(a, src, dst))
+    assert [(ln["quantity"], ln["note"], ln["discount_pct"]) for ln in got["lines"]] == [(2, PLAIN, None), (1, NO_ONION, 100)]
+    assert ok(pay(a, got["id"], "card", 398, 398), 201)["bill"]["status"] == "paid"
+    assert failed(app) == []
+
+
+def test_two_reasons_for_a_discount_are_not_made_one(a):
+    """Both are on the house, so the sum would not change, but one of the two reasons would be lost."""
+    src, dst = two(a, "A2"), two(a, "A1")
+    src = ok(discount(a, src, ids(src)[PLAIN], 100, reason="STAFF"))
+    dst = ok(discount(a, dst, ids(dst)[PLAIN], 100, reason="COMPLAINT"))
+    row = {"product_id": a.product_id("SAI"), "line_id": ids(src)[PLAIN], "quantity": 2}
+    for r in (merge(a, src, dst), split(a, src, "A1", [row])):
+        assert r.status_code == 409 and r.json()["error"] == "lines_conflict" and "different discount" in r.text, r.text
     assert order(a, src["id"]) == src and order(a, dst["id"]) == dst
+
+
+def test_an_item_with_two_prices_is_not_put_on_one_bill_under_another_note(a, app, clock):
+    """F62: a bill has one price per item; the next edit would quietly re-price one of the two lines."""
+    old = ok(put(a, open_order(a, "A2"), [("KOHV", 1, "suur tass"), ("SAI", 1, PLAIN)]))
+    reprice(app, clock, 300)
+    new = ok(put(a, open_order(a, "A1"), [("KOHV", 1, PLAIN)]))
+    row = {"product_id": a.product_id("KOHV"), "quantity": 1}
+    for r in (merge(a, old, new), split(a, old, "A1", [row])):
+        assert r.status_code == 409 and r.json()["error"] == "lines_conflict" and "different prices" in r.text, r.text
+    assert order(a, old["id"]) == old and order(a, new["id"]) == new
+    assert bill(a, old["id"])["total_cents"] + bill(a, new["id"])["total_cents"] == 250 + 199 + 300
+
+
+def test_a_typed_amount_on_both_bills_is_not_joined(a, app):
+    with app.state.session_factory.begin() as s:
+        s.execute(update(Product).where(Product.tenant_id == "t-a", Product.sku == "SAI").values(kind="open_price"))
+    src = ok(put(a, open_order(a, "A2"), [("SAI", 1, "lilled", None, {"unit_price_cents": 500}), ("KOHV", 1, PLAIN)]))
+    dst = ok(put(a, open_order(a, "A1"), [("SAI", 1, PLAIN, None, {"unit_price_cents": 700})]))
+    for r in (merge(a, src, dst), split(a, src, "A1", [{"product_id": a.product_id("SAI"), "quantity": 1}])):
+        assert r.status_code == 409 and r.json()["error"] == "lines_conflict" and "typed amount" in r.text, r.text
+    assert order(a, src["id"]) == src and order(a, dst["id"]) == dst
+
+
+def test_two_merges_of_one_bill_at_once_and_one_wins(a, app):
+    dst = ok(put(a, open_order(a, "A1"), [("SAI", 1, PLAIN)]))
+    src = two_sent(a, "A2")
+    with ThreadPoolExecutor(6) as pool:
+        got = list(pool.map(lambda _n: merge(a, src, dst), range(6)))
+    assert sorted(r.status_code for r in got) == [200] + [409] * 5, [r.text for r in got]
+    assert on(order(a, dst["id"])) == [(3, 2, PLAIN), (1, 1, NO_ONION)]
+    assert r11(app)["status"] == "ok", r11(app)
 
 
 def test_reconciliation_still_finds_a_wrong_kitchen_count(a, app):
