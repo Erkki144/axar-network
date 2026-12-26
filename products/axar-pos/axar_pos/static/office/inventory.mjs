@@ -1318,9 +1318,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       if (unit.value === 'base') return { ...out, qty_micro: parseQty(qty.value) };
       if (unit.value === 'new-pack') {
         const size = newPackSize();
+        const known = await packsOf(itemId);       // asked before the pack is made: a failure leaves the line as it was typed
         const { data } = await api(`/api/v1/inventory/items/${itemId}/packs`, { method: 'POST',
           body: { name: packName.value.trim(), qty_micro: size } });
-        packCache.delete(itemId);
+        packCache.set(itemId, [...known, data]);   // no second question that could fail and turn 2 packs into 2 kg (F113)
         if (!(await refreshUnits(data.id))) throw wrong('Kauba valik muutus. Kontrolli pakendit.', itSel);
         unit.value = String(data.id); showUnit();
       }

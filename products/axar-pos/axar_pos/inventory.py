@@ -34,7 +34,7 @@ from datetime import date, datetime
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .models import (
     QTY_SCALE,
@@ -1255,11 +1255,16 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
             out.append(("variance", origin, item_id, wh_id, cents, key[1][:32]))
 
 
-def price_variances(s: Session, tenant_id: str) -> list[dict]:
-    """Open late-invoice differences that need a finance decision (never COGS by default)."""
+def price_variances(s: Session, tenant_id: str, warehouse_ids: set[int] | None = None) -> list[dict]:
+    """Open late-invoice differences that need a finance decision (never COGS by default).
+    With ``warehouse_ids``: only when both the invoice and its delivery note are papers of these warehouses (F112)."""
+    note = aliased(SupplierDocument)
+    scope = [] if warehouse_ids is None else [
+        SupplierDocument.warehouse_id.in_(warehouse_ids), or_(note.id.is_(None), note.warehouse_id.in_(warehouse_ids))]
     rows = s.execute(select(PriceVariance, SupplierDocument.doc_no)
                      .join(SupplierDocument, SupplierDocument.id == PriceVariance.document_id)
-                     .where(PriceVariance.tenant_id == tenant_id, SupplierDocument.tenant_id == tenant_id)
+                     .outerjoin(note, (note.id == SupplierDocument.matches_document_id) & (note.tenant_id == tenant_id))
+                     .where(PriceVariance.tenant_id == tenant_id, SupplierDocument.tenant_id == tenant_id, *scope)
                      .order_by(PriceVariance.id))
     return [{"id": v.id, "document_id": v.document_id, "doc_no": doc_no, "seq": v.seq, "item_id": v.item_id,
              "at_item_id": v.at_item_id, "warehouse_id": v.warehouse_id, "amount_cents": v.amount_cents,

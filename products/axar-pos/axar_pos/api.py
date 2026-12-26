@@ -3705,7 +3705,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inventory/price-variances")
     def inv_price_variances(who: Stockkeeper, s: Db):
-        return inventory.price_variances(s, who.tenant_id)
+        return inventory.price_variances(s, who.tenant_id, _purchase_warehouses(s, who))
 
     @app.get("/api/v1/inventory/margin")
     def inv_margin(who: Stockkeeper, s: Db, business_date: date | None = None):
