@@ -295,7 +295,55 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
     form.append(field('Nimi', name), field('Lühinimi (kassa nupul)', short), field('Rühm', group), field('Käibemaks', tax),
       field('Valmistatakse (kuhu tellimus läheb)', station), field('Triipkoodid', codes));
     const said = st.notice ? [stateBox('ok', st.notice)] : []; st.notice = null;
-    card.replaceChildren(head, ...said, form, hint, flags, save, msg, stockBox(p), pricesBox(body, p), variantsBox(body, p));
+    const where = menuUsageBox(p);
+    card.replaceChildren(head, ...said, form, hint, flags, save, msg, stockBox(p), where.box, pricesBox(body, p), variantsBox(body, p));
+    where.load();
+  }
+
+  // Server answers only; current offer and menu configuration are different facts.
+  // Refresh only this box: unsaved product/price/recipe fields stay as typed.
+  function menuUsageBox(p) {
+    const box = el('section', 'cat-stock'); box.id = 'cat-menu-usage';
+    const out = el('div'); out.id = 'cat-menu-usage-result'; out.setAttribute('role', 'status');
+    let epoch = 0;
+    async function load() {
+      const current = ++epoch;
+      out.replaceChildren(el('p', 'muted', 'Laadin müügikohti…'));
+      try {
+        const { data } = await call(`/api/v1/catalog/products/${p.id}/menu-placements`);
+        if (epoch !== current || !box.isConnected) return;
+        const table = el('table', 'cat-table');
+        const head = el('tr');
+        for (const h of ['Müügikoht', 'Avaldatud menüü', 'Mustand', 'Hetke pakkumine']) head.append(el('th', null, h));
+        table.append(head);
+        const placements = (items) => {
+          const ul = el('ul', 'trace-list');
+          for (const item of items) ul.append(el('li', null, `${item.group_path.join(' › ')} › ${item.label}`));
+          return ul;
+        };
+        for (const row of data.locations) {
+          const tr = el('tr'); tr.dataset.location = row.location_code;
+          const pub = el('td', 'menu-usage-published', row.published_revision == null ? 'Avaldamata' : `Versioon ${row.published_revision}`);
+          pub.append(row.published_placements.length ? placements(row.published_placements) : el('p', 'muted', 'Otsest nuppu pole'));
+          const draft = el('td', 'menu-usage-draft', row.draft_version ? `Versioon ${row.draft_version}` : 'Mustand puudub');
+          draft.append(row.draft_placements.length ? placements(row.draft_placements) : el('p', 'muted', 'Otsest nuppu pole'));
+          const offer = row.offer;
+          const status = { available: 'Kataloogis olemas', sold_out: 'Otsas', no_offer: 'Kinnitatud pakkumine puudub',
+            inactive: 'Mitteaktiivne', hidden: 'Kassast peidetud' }[offer.status] || 'Teadmata';
+          const price = offer.open_price ? ' · vaba summa' : offer.price_cents == null ? '' :
+            ` · ${offer.variants ? 'alates ' : ''}${formatEuro(offer.price_cents)}`;
+          tr.append(el('td', null, row.location_name), pub, draft, el('td', 'menu-usage-offer', status + price));
+          table.append(tr);
+        }
+        out.replaceChildren(data.locations.length ? table : el('p', 'muted', 'Nähtavaid müügikohti pole.'));
+      } catch (e) {
+        if (epoch === current && box.isConnected) out.replaceChildren(stateBox('error', errText(e)));
+      }
+    }
+    box.append(el('div', 'section-label', 'Kus müüakse?'),
+      el('p', 'muted', 'Otsesed menüünupud ja keskserveri kehtiv pakkumine. Avaldamine ei tõenda veel kassa või offline-seadme uuendamist. Variant võib olla põhitoote valiku all.'),
+      button('Värskenda müügikohti', 'link-btn', 'cat-menu-refresh', load), out);
+    return {box, load};
   }
 
   const stockText = (p) => (p.stock_mode === 'recipe' ? 'retsept' : p.stock_mode === 'item' ? 'laokaup' : p.variant_of_id ? 'ladu nagu põhitootel' : 'laoga sidumata');

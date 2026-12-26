@@ -273,6 +273,10 @@
         {
           "node": "tests/test_menu_studio_auth.py::test_menu_realm_and_location_boundaries",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio_auth.py::test_product_menu_usage_scope_and_realm",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -618,6 +622,18 @@
         {
           "node": "tests/test_menu_studio.py::test_menu_empty_draft_cannot_accidentally_replace_working_publication",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_product_menu_usage_separates_draft_publication_and_offer",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_product_menu_usage_offer_matches_canonical_till_for_variants_and_missing_price",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_product_menu_usage_uses_only_relevant_product_prices",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -631,6 +647,10 @@
         },
         {
           "node": "tests_e2e/test_catalog_ui.py::test_menu_studio_one_product_many_groups_and_rollback",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_product_card_where_used_keeps_draft_and_published_distinct",
           "minimum_cases": 1
         }
       ]

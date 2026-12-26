@@ -184,3 +184,36 @@ def test_menu_studio_one_product_many_groups_and_rollback(shop):
     assert current['layout']==original['layout'] and current['id']!=original['id']
     assert len({x['product_id'] for x in current['layout']['placements']})==1
     p.reload(); p.click('#office-tab-menu'); expect(p.locator('#menu-version')).to_contain_text('avaldatud 6')
+
+
+def test_product_card_where_used_keeps_draft_and_published_distinct(shop):
+    p, srv = shop, shop.srv
+    product=next(x for x in second(srv,'GET','/api/v1/catalog/products') if x['sku']=='KOHV')
+    places=second(srv,'GET','/api/v1/pricing/outlets')
+    origin=next(x for x in places if x['code']!='SADAM')
+    other=next(x for x in places if x['code']=='SADAM')
+    def draft(location, version, label):
+        return second(srv,'PUT',f"/api/v1/catalog/menu/{location['id']}", {
+            'expected_version':version,'layout':{'groups':[{'key':'g','label':'Joogid'}],
+            'placements':[{'key':'one','group_key':'g','product_id':product['id'],'label':label}]}})
+    draft(origin,0,'Kohv hommikul')
+    second(srv,'POST',f"/api/v1/catalog/menu/{origin['id']}/publish",{'version':1})
+    draft(origin,1,'<img src=x onerror=alert(1)>')
+    draft(other,0,'Sadama kohv')
+    p.goto(f'{srv.base}/office/'); p.click('#office-tab-catalog')
+    p.locator('.cat-open',has_text='KOHV ·').click()
+    panel=p.locator('#cat-menu-usage')
+    expect(panel).to_contain_text('Kus müüakse?')
+    first=panel.locator(f'tr[data-location="{origin["code"]}"]')
+    expect(first.locator('.menu-usage-published')).to_contain_text('Kohv hommikul')
+    expect(first.locator('.menu-usage-draft')).to_contain_text('<img src=x onerror=alert(1)>')
+    expect(panel.locator('img')).to_have_count(0)
+    expect(first.locator('.menu-usage-offer')).to_contain_text('2,50')
+    secondrow=panel.locator('tr[data-location="SADAM"]')
+    expect(secondrow.locator('.menu-usage-published')).to_contain_text('Avaldamata')
+    expect(secondrow.locator('.menu-usage-draft')).to_contain_text('Sadama kohv')
+    p.fill('#card-name','Salvestamata nimi')
+    second(srv,'POST',f"/api/v1/catalog/menu/{other['id']}/publish",{'version':1})
+    p.click('#cat-menu-refresh')
+    expect(secondrow.locator('.menu-usage-published')).to_contain_text('Sadama kohv')
+    expect(p.locator('#card-name')).to_have_value('Salvestamata nimi')

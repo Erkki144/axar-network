@@ -27,3 +27,25 @@ def test_menu_realm_and_location_boundaries(shop,world):
     reg2=world.ids[('t-a','L2','R1')]
     actual=till.get(f'/api/v1/menu?register_id={reg2}').json()['published']
     assert actual['layout']['placements'][0]['label']=='Kohv'
+
+
+def test_product_menu_usage_scope_and_realm(shop, world):
+    office=shop['adm']; till=shop['till']; loc=shop['loc']; loc2=world.ids[('t-a','L2')]
+    with world.app.state.session_factory() as s:
+        pid=s.scalar(select(Product.id).where(Product.tenant_id=='t-a'))
+        foreign=s.scalar(select(Product.id).where(Product.tenant_id=='t-b'))
+    for place, label in ((loc,'Nähtav nupp'),(loc2,'Piiratud nupp')):
+        path=f'/api/v1/catalog/menu/{place}'
+        assert office.put(path,{'expected_version':0,'layout':layout(pid,label=label)}).status_code==200
+        assert office.post(path+'/publish',{'version':1}).status_code==200
+    endpoint=f'/api/v1/catalog/products/{pid}/menu-placements'
+    assert till.get(endpoint).status_code==403
+    assert office.get(f'/api/v1/catalog/products/{foreign}/menu-placements').status_code==404
+    assert {x['location_id'] for x in office.get(endpoint).json()['locations']}=={loc,loc2}
+    secret=office.put(f"/api/v1/admin/staff/{shop['manager']}/credentials",{'login':'mart','password':MGR_PW}).json()['totp_secret']
+    scoped=world.admin(login='mart',password=MGR_PW,secret=secret)
+    result=scoped.get(endpoint)
+    assert result.status_code==200, result.text
+    assert [x['location_id'] for x in result.json()['locations']]==[loc]
+    assert 'Piiratud nupp' not in result.text
+    assert scoped.get(f'/api/v1/catalog/products/{foreign}/menu-placements').status_code==404
