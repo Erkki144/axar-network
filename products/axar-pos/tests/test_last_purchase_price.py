@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 from test_inventory import KG, inv  # noqa: F401  (fixture)
+from test_receiving_checks import check, note, post, rc  # noqa: F401  (fixture)
 
 
 def last(inv, item="potato"):  # noqa: F811
@@ -41,3 +42,22 @@ def test_two_papers_of_one_day_the_one_posted_last(inv):  # noqa: F811
     inv["settings"].clock.at += timedelta(minutes=1)
     purchase(inv, "A-2", "2026-03-01", 3000)
     assert last(inv) == [(inv["sup"], "A-2", 300_000_000)]
+
+
+def test_goods_that_never_came_are_not_a_purchase(rc):  # noqa: F811
+    """F108: a checked paper says what was ordered; what arrived is in the check."""
+    purchase(rc, "ENNE", "2026-03-01", 5000)
+    d = note(rc, freight=0)                                            # potatoes 100 kg for 200 €, dated later
+    assert check(rc, d, 1, status="short", received_qty_micro=0).status_code == 200
+    assert check(rc, d, 2, status="ok").status_code == 200
+    assert post(rc, d).status_code == 200
+    assert last(rc) == [(rc["sup"], "ENNE", 500_000_000)]
+
+
+def test_the_price_is_what_was_received_by_the_last_check(rc):  # noqa: F811
+    d = note(rc, freight=0)
+    assert check(rc, d, 1, status="short", received_qty_micro=40 * KG, received_net_cents=4000).status_code == 200
+    assert check(rc, d, 1, status="short", received_qty_micro=50 * KG, received_net_cents=15000).status_code == 200
+    assert check(rc, d, 2, status="ok").status_code == 200
+    assert post(rc, d).status_code == 200
+    assert last(rc) == [(rc["sup"], "SL-S2", 300_000_000)]             # as booked: 50 kg for 150 €
