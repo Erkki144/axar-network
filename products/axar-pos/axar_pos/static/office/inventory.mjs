@@ -1935,6 +1935,16 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       const table = el('table', 'ord-lines use-lines'); const hr = el('tr'); const tb = el('tbody');
       hr.append(el('th', null, 'Retsept'), el('th', 'num', 'Kogus')); const th = el('thead'); th.append(hr);
       const go = el('button', 'primary-btn', 'Salvesta'); go.type = 'button'; go.id = 'use-save';
+      let gen = 0; let timer = null;
+      const costs = () => {                        // only the answer to the latest quantities is shown; the old sum goes away at once
+        const mine = ++gen; clearTimeout(timer);
+        timer = setTimeout(async () => {
+          const lines = rows.map((x) => x.now()).filter(Boolean); let data = [];
+          if (lines.length) { try { ({ data } = await api(`/api/v1/inventory/items/${r.id}/used-in/preview`, { method: 'POST', body: { lines } })); } catch { /* saving tells what is wrong */ } }
+          if (mine === gen) for (const x of rows) { const c = data.find((y) => y.recipe_id === x.x.recipe_id); if (c) x.showCost(c); }
+        }, 150);
+        for (const x of rows) x.cost.textContent = '';
+      };
       const rows = d.recipes.map((x) => {
         const tr = el('tr'); tr.dataset.recipe = x.name;
         const own = () => to.value !== '' && Number(to.value) === x.output_item_id;      // a recipe cannot take its own goods
@@ -1954,7 +1964,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         name.append(lab, open);
         const qty = el('input', 'use-qty'); qty.inputMode = 'decimal'; qty.setAttribute('aria-label', `${x.name}: kogus`);
         const unit = unitPick('use-unit', false); const want = el('span', 'ord-want'); want.append(qty, unit);
-        const hint = el('div', 'muted use-hint'); c2.append(want, hint);
+        const hint = el('div', 'muted use-hint'); const cost = el('div', 'muted use-hint use-cost'); c2.append(want, hint, cost);
         const uomNow = () => (other() && tick.checked ? other().uom : r.uom);
         let uom = null; let wish = true;           // the person's own tick: it comes back when another goods is chosen
         const read = () => parseQtyIn(qty.value, unit.isSmall());
@@ -1971,12 +1981,21 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
           }
           tell();
         };
-        tick.addEventListener('change', () => { wish = tick.checked; sync(); }); qty.addEventListener('input', tell); unit.addEventListener('change', tell);
+        tick.addEventListener('change', () => { wish = tick.checked; sync(); costs(); });
+        qty.addEventListener('input', () => { tell(); costs(); }); unit.addEventListener('change', () => { tell(); costs(); });
         sync();
         const old = before?.rows.get(keyOf(x));
         if (old) { wish = old.tick; sync(); if (old.was === x.qty_micro && old.uom === uom) { unit.set(uom, old.small); qty.value = old.text; tell(); } }
         tr.append(c1, c2); tb.append(tr);
-        return { x, qty, sync, state: () => ({ tick: wish, was: x.qty_micro, uom, small: unit.isSmall(), text: qty.value }),
+        const per = x.product_id ? '' : `/${UOM_ET[x.output_uom]}`;
+        return { x, qty, sync, cost, showCost: (d) => {
+          const { now: was, then } = d;
+          if (then.cost_cents == null) { cost.textContent = `${then.no_price.join(', ')}: ostuhinda veel ei ole, omahinda ei saa arvutada.`; return; }
+          const step = (key, show) => (was[key] == null || was[key] === then[key] ? '' : `${show(was[key])} → `) + show(then[key]);
+          const pct = (bp) => `${(bp / 100).toLocaleString('et-EE', { maximumFractionDigits: 1 })}\u00a0%`;
+          cost.textContent = `Omahind ${step('cost_cents', (c) => formatEuro(c) + per)}${then.food_cost_bp == null ? '' : `, toorainekulu ${step('food_cost_bp', pct)}`}`;
+        }, now: () => { const q = read(); const swap = other() && tick.checked; return q === null ? null : { recipe_id: x.recipe_id, item_id: swap ? other().id : r.id, qty_micro: q }; },
+          state: () => ({ tick: wish, was: x.qty_micro, uom, small: unit.isSmall(), text: qty.value }),
           line: () => {
             const swap = other() && tick.checked; const q = read();
             if (q === null) throw wrong(`${x.name}: ${qty.value.trim() ? `„${qty.value.trim()}“ ei ole kogus. Kirjuta näiteks 0,5.` : 'kogus puudub.'}`, qty);
@@ -1985,7 +2004,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       }).filter(Boolean);
       table.append(th, tb);
       const ticks = () => { for (const c of table.querySelectorAll('.use-tick')) c.hidden = !other(); };      // only when there is a swap
-      to.addEventListener('change', () => { msg.replaceChildren(); ticks(); rows.forEach((x) => x.sync()); }); ticks();
+      to.addEventListener('change', () => { msg.replaceChildren(); ticks(); rows.forEach((x) => x.sync()); costs(); }); ticks(); costs();
       onEnter(table, (from) => { const all = rows.map((x) => x.qty); const next = all[all.indexOf(from) + 1]; if (next) { next.focus(); next.select(); } else go.focus(); });
       const off = el('button', 'secondary-btn', 'Loobu'); off.type = 'button'; off.id = 'use-cancel';
       off.addEventListener('click', () => { work.settle(box); draw(d); });
@@ -2010,7 +2029,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       const swap = el('div', 'ord-bar'); swap.append(field('Vaheta teise kauba vastu', to));
       const fresh = newIngredient((made) => { addNewGoods(box); to.value = String(made.id); to.dispatchEvent(new Event('change', { bubbles: true })); });
       swap.append(fresh);
-      if (rows.length) box.append(swap, table, msg, el('p', 'muted', 'Muudatus kehtib tänasest kõigis kohtades. Varem müüdu ja tehtu ei muutu.'), acts);
+      if (rows.length) box.append(swap, table, msg, el('p', 'muted', 'Muudatus kehtib tänasest kõigis kohtades. Varem müüdu ja tehtu ei muutu.'),
+        ...(wholeCompany() ? [] : [el('p', 'muted', 'Omahind on arvutatud sinu koha lao hindadega.')]), acts);
       else box.append(table, msg);
     };
     draw(await load());
