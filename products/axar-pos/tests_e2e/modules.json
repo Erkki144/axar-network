@@ -147,6 +147,9 @@
    "kontor",
    "ladu"
   ],
+  "test_purchase_total_ui.py": [
+   "ladu"
+  ],
   "test_stock_corrections_ui.py": [
    "ladu"
   ],

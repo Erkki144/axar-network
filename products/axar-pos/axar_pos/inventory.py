@@ -630,11 +630,13 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
                     matches_document_id: str | None = None,
                     on_learned: Callable[[dict], None] | None = None, review: bool = False,
                     replaces_document_id: str | None = None,
-                    on_replaced: Callable[[dict, str], None] | None = None) -> SupplierDocument:
+                    on_replaced: Callable[[dict, str], None] | None = None,
+                    paper_net_cents: int | None = None) -> SupplierDocument:
     """``on_learned`` is called for every supplier name a person confirmed on this document (new or
     re-pointed), BEFORE the single commit, so the caller's audit row joins the same transaction.
     ``replaces_document_id``: this is the corrected version of that draft. The old one is cancelled in
-    the same transaction, or - if this one is refused - stays exactly as it was."""
+    the same transaction, or - if this one is refused - stays exactly as it was.
+    ``paper_net_cents``: the total before VAT the person read from the paper; the lines must add up to it."""
     from . import receiving
     if doc_type not in ("delivery_note", "invoice"):
         raise InvalidInventory("doc_type must be delivery_note or invoice")
@@ -661,6 +663,8 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         if ln.remember_name and not receiving.name_key(ln.supplier_name):
             raise InvalidInventory("to remember a supplier name, the line needs that name")
         qtys.append(qty)
+    if paper_net_cents is not None and paper_net_cents != sum(ln.net_cents for ln in lines) + freight_cents:
+        raise InvalidInventory("the lines and the freight do not add up to the paper")
     replaced = cancel_draft(s, tenant_id, replaces_document_id) if replaces_document_id is not None else None
     if replaced is not None and replaced["doc_type"] != doc_type:
         s.rollback()

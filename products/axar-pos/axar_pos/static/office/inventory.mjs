@@ -617,7 +617,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     if (docs.length >= LISTED) fmsg.append(el('p', 'muted', `Näitan ${LISTED} viimast. Vanema leiad otsinguga.`));
     if (!docs.length) { body.append(el('p', 'muted-p', looking ? 'Selliseid dokumente ei leitud.' : cancelled ? 'Kustutatud mustandeid pole.' : 'Arveid veel pole.')); return; }
     const table = el('table', 'sales-table inv-docs'); const tb = el('tbody');
-    const hr = el('tr'); for (const h of ['Tarnija', 'Nr', 'Kuupäev', 'Netto', 'Kokku', 'Olek', '']) hr.append(el('th', null, h));
+    const hr = el('tr'); for (const h of ['Tarnija', 'Nr', 'Kuupäev', 'Summa km-ta', 'Kaubad km-ga', 'Olek', '']) hr.append(el('th', null, h));
     const th = el('thead'); th.append(hr);
     for (const d of docs) {
       const tr = el('tr'); tr.dataset.doc = d.doc_no;
@@ -690,11 +690,18 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         c.colSpan = 7; rr.append(c); extra.push(rr);
       }
       tr.append(el('td', null, sup ? sup.name : '?'), numberCell(d), el('td', null, d.doc_date),
-        el('td', 'num', formatEuro(d.net_cents)), el('td', 'num', formatEuro(d.gross_cents)),
+        netCell(d), el('td', 'num', formatEuro(d.gross_cents)),
         el('td', null, ({ draft: 'Mustand', cancelled: 'Kustutatud' }[d.status] || 'Kinnitatud') + (d.review && d.status === 'draft' ? ` · kontrollitud ${d.checked}/${d.lines.length}` : '')), td);
       tb.append(tr, ...extra);
     }
     table.append(th, tb); body.append(table);
+  }
+
+  /** What the paper says before VAT: the goods and the freight, as the form added them up. */
+  function netCell(d) {
+    const td = el('td', 'num', formatEuro(d.net_cents + d.freight_cents));
+    if (d.freight_cents) td.append(el('div', 'muted inv-freight-in', `sh transport ${formatEuro(d.freight_cents)}`));
+    return td;
   }
 
   /** The number, what kind of paper it is, and the paper it belongs with. */
@@ -995,9 +1002,28 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       reviewc.checked = draft.review;
       if (draft.checked) grid.append(el('p', 'inv-recheck', 'Kauba kontroll algab pärast muutmist otsast peale.'));
     }
+    // What the lines add up to, beside what the paper says. The server compares the same two numbers once more.
+    const sums = el('p', 'inv-sums'); sums.id = 'inv-sums';
+    const paper = el('input'); paper.id = 'inv-paper'; paper.inputMode = 'decimal'; paper.autocomplete = 'off'; paper.placeholder = 'võib jääda tühjaks';
+    const fits = el('span', 'inv-fits'); fits.id = 'inv-fits'; fits.setAttribute('aria-live', 'polite');
+    function addUp() {
+      const cents = (x) => (x.value.trim() ? parseEuroInput(x.value) : 0);
+      const rows = [...lines.querySelectorAll('.inv-line')].map((r) => ({ net: cents(r.querySelector('.inv-net')), bp: Number(r.querySelector('.inv-vat').value) }));
+      const carriage = cents(freight); const said = paper.value.trim() ? cents(paper) : null;
+      const unread = carriage === null || rows.some((r) => r.net === null);
+      const goods = rows.reduce((a, r) => a + (r.net || 0), 0); const total = goods + (carriage || 0);
+      const vat = rows.reduce((a, r) => a + Math.round((r.net || 0) * r.bp / 10000), 0);
+      sums.replaceChildren(unread ? 'Mõni summa ei ole loetav (nt 12,50).' : el('strong', null, `Kokku km-ta ${formatEuro(total)}`),
+        unread ? '' : `${carriage ? ` · sh transport ${formatEuro(carriage)}` : ''} · kaubad km-ga ${formatEuro(goods + vat)}`);
+      const gap = unread || said === null ? null : said - total;
+      fits.dataset.fits = gap === null ? '' : gap === 0 ? 'yes' : 'no';
+      fits.textContent = gap === null ? '' : gap === 0 ? '✓ Klapib' : `Paberil on ${formatEuro(Math.abs(gap))} ${gap > 0 ? 'rohkem' : 'vähem'}`;
+    }
+    for (const kind of ['input', 'change', 'click']) form.addEventListener(kind, addUp);        // click: a line was taken away
+    const check = el('div', 'inv-check'); check.append(sums, field(`${what} summa km-ta (paberilt)`, paper), fits);
     const acts = el('div', 'q-actions'); acts.append(save, cancel);
-    form.append(title, grid, el('div', 'section-label', 'Read'), ...(matches ? [lines] : [field('Skanner', scan), scanMsg, lines, addLine]), msg, acts);
-    lines.append(...(filled.length ? filled : [lineRow()]));
+    form.append(title, grid, el('div', 'section-label', 'Read'), ...(matches ? [lines] : [field('Skanner', scan), scanMsg, lines, addLine]), check, msg, acts);
+    lines.append(...(filled.length ? filled : [lineRow()])); addUp();
     press(form, 'submit', async (ev) => {
       ev.preventDefault(); msg.textContent = '';
       try {
@@ -1007,10 +1033,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         if (!no.value.trim()) throw wrong(isNote ? 'Sisesta saatelehe number.' : 'Sisesta arve number.', no);
         const fc = freight.value.trim() ? parseEuroInput(freight.value) : 0;
         if (fc === null) throw wrong('Transpordi summa on vigane.', freight);
+        const said = paper.value.trim() ? parseEuroInput(paper.value) : null;
+        if (paper.value.trim() && said === null) throw wrong('Paberil olev summa on vigane (nt 125,40).', paper);
         const rows = [...lines.querySelectorAll('.inv-line')]; const used = rows.filter((x) => !x.isEmpty());
         const toRead = used.length ? used : rows;    // an empty row left over is not a mistake
         if (!toRead.length) throw new Error('Lisa vähemalt üks rida.');
         for (const row of toRead) await row.check();
+        if (fits.dataset.fits === 'no') throw wrong(`${fits.textContent} kui ridadel ja transpordil kokku. Paranda summa või jäta see lahter tühjaks.`, paper);
         if (supSel.value === 'new') {
           const { data } = await api('/api/v1/inventory/suppliers', { method: 'POST', body: { code: freeCode(newSup.value), name: newSup.value.trim() } });
           supplierId = data.id;
@@ -1021,6 +1050,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         }
         const body2 = { supplier_id: supplierId, doc_type: type, doc_no: no.value.trim(), doc_date: dt.value,
           warehouse_id: Number(whSel.value), freight_cents: fc, lines: [], ...(reviewc.checked ? { review: true } : {}),
+          ...(said === null ? {} : { paper_net_cents: said }),
           ...(matches ? { matches_document_id: matches } : {}), ...(draft ? { replaces_document_id: draft.id } : {}) };
         for (const row of toRead) body2.lines.push(await row.read());
         save.disabled = true;
@@ -1035,9 +1065,9 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     // Enter goes on to the next field; after the sum of a line, to the next line. Saving has its own button.
     onEnter(form, (from) => {
       const row = from.closest('.inv-line');
-      if (row && !matches && row.isEmpty() && lines.children.length > 1) { save.focus(); return; }
+      if (row && !matches && row.isEmpty() && lines.children.length > 1) { paper.focus(); return; }
       if (row && from.classList.contains('inv-net')) {
-        if (matches) { (row.nextElementSibling?.querySelector('.inv-net') || save).focus(); return; }
+        if (matches) { (row.nextElementSibling?.querySelector('.inv-net') || paper).focus(); return; }
         const next = row.nextElementSibling || lines.appendChild(lineRow());
         next.querySelector('.inv-sup-name').focus(); return;
       }

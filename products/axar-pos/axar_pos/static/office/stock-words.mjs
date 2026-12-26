@@ -36,6 +36,7 @@ export const SAID = [
   [/a document needs lines; freight/, () => 'Lisa vähemalt üks rida. Transport ei saa olla miinuses.'],
   [/this document number is reserved/, () => 'See number on programmi enda jaoks. Kirjuta tarnija dokumendi number.'],
   [/invalid line quantity, amount or VAT rate/, () => 'Mõne rea kogus, summa või käibemaks on vigane.'],
+  [/do not add up to the paper/, () => 'Read ja transport ei anna kokku paberil olevat summat. Vaata summad üle.'],
   [/a supplier line name is at most/, () => 'Tarnija nimetus on liiga pikk (kuni 200 märki).'],
   [/a supplier line code is at most/, () => 'Tarnija kood on liiga pikk (kuni 64 märki).'],
   [/to remember a supplier name/, () => 'Meelde jätmiseks kirjuta tarnija nimetus arvelt.'],
