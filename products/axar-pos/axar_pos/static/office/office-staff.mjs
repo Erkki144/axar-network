@@ -11,12 +11,17 @@
 // key ONCE. Without it a new company has only the owner in the office, and the
 // four-eyes price approval could never be done in the browser.
 
+import { createDrafts, enterSteps, wrongField } from './fill.mjs';
+
 const ROLE_ET = { cashier: 'kassapidaja', waiter: 'teenindaja', kitchen: 'köök', manager: 'juht', owner: 'omanik' };
 const TILL_ROLES = ['cashier', 'waiter', 'kitchen', 'manager'];
 const OFFICE_ROLES = new Set(['manager', 'owner']);
 
 export function createStaffOffice({ call, el, stateBox, announce, button, field, errText }) {
   const st = { staff: [], registers: [], places: [], open: null, openAccess: null, shownPin: null, shownTotp: null, confirmOff: null };
+  const drafts = createDrafts(el);
+  /** The reason beside the button; the field it is about is marked and gets the cursor. */
+  const refuse = (msg, text, input) => { msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input); };
 
   const locName = (id) => (id == null ? 'kõik asukohad'
     : st.places.find((p) => p.id === id)?.name || `asukoht ${id}`);
@@ -93,9 +98,9 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const pw2 = el('input'); pw2.id = 'staff-access-password2'; pw2.type = 'password'; pw2.autocomplete = 'new-password';
     const save = button('Salvesta ja näita võtit', 'primary-btn', 'staff-access-save', async () => {
       const l = login.value.trim();
-      if (!/^[a-z0-9._-]{3,64}$/.test(l)) { msg.replaceChildren(stateBox('error', 'Kasutajanimi: 3–64 väiketähte, numbrit või . _ -')); return; }
-      if (pw.value.length < 12) { msg.replaceChildren(stateBox('error', 'Parool peab olema vähemalt 12 märki.')); return; }
-      if (pw.value !== pw2.value) { msg.replaceChildren(stateBox('error', 'Paroolid ei ühti.')); return; }
+      if (!/^[a-z0-9._-]{3,64}$/.test(l)) { refuse(msg, 'Kasutajanimi: 3–64 väiketähte, numbrit või . _ -', login); return; }
+      if (pw.value.length < 12) { refuse(msg, 'Parool peab olema vähemalt 12 märki.', pw); return; }
+      if (pw.value !== pw2.value) { refuse(msg, 'Paroolid ei ühti.', pw2); return; }
       try {
         const { data } = await call(`/api/v1/admin/staff/${s.id}/credentials`, { method: 'PUT',
           body: { login: l, password: pw.value } });
@@ -103,8 +108,13 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
         st.openAccess = null; st.shownTotp = { name: s.display_name, login: l, secret: data.totp_secret, uri: data.otpauth_uri };
         announce(`${s.display_name}: kontori ligipääs antud`);
         await render(body);
-      } catch (e) { pw.value = ''; pw2.value = ''; msg.replaceChildren(stateBox('error', errText(e))); }
+      } catch (e) {
+        const taken = /login is already used/.test(e.message);         // only the name is wrong: the password may stay
+        if (!taken) { pw.value = ''; pw2.value = ''; }
+        refuse(msg, errText(e), taken ? login : null);
+      }
     });
+    enterSteps([login, pw, pw2], save);
     box.append(el('p', 'muted', s.has_back_office_login
       ? 'Uus parool ja uus võti: vana võti ja avatud kontorisessioonid lõpevad kohe.'
       : 'Ainult omanik saab anda. Juht logib kontorisse oma kasutajanime, parooli ja autentimisrakenduse koodiga.'),
@@ -123,9 +133,11 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     // #60: a manager for every location (approves base prices, sees the whole company). The server
     // allows it only to an owner or another all-locations manager.
     const all = el('option', null, 'Kõik asukohad'); all.value = 'all'; loc.append(all);
+    for (const [k, x] of Object.entries({ name, role, loc })) drafts.hold(x, `new/${k}`);
+    wrap.open = drafts.has('new/');
     const msg = el('div'); msg.setAttribute('role', 'status');
     const save = button('Lisa ja genereeri PIN', 'primary-btn', 'staff-new-save', async () => {
-      if (!name.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta nimi.')); return; }
+      if (!name.value.trim()) { refuse(msg, 'Sisesta nimi.', name); return; }
       try {
         const everywhere = loc.value === 'all';
         // #81 explicit grants: the new person may work on this location's tills (changeable under "Kassad").
@@ -136,12 +148,13 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
         const { data: created } = await call('/api/v1/admin/staff', { method: 'POST', body: {
           display_name: name.value.trim(), roles: [{ role: role.value, location_id: everywhere ? null : Number(loc.value) }],
           register_ids: regs, generate_pin: true } });
-        st.shownPin = { name: created.display_name, pin: created.pin };
+        drafts.drop('new/'); st.shownPin = { name: created.display_name, pin: created.pin };
         announce(`Töötaja ${created.display_name} lisatud`);
         await render(body);
-      } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+      } catch (e) { refuse(msg, errText(e), /with this name already/.test(e.message) ? name : null); }
     });
-    wrap.append(field('Nimi', name), field('Roll', role), field('Asukoht', loc), el('p', 'muted', 'Uus PIN on 4-kohaline.'), save, msg);
+    enterSteps([name], save);
+    wrap.append(field('Nimi', name), field('Roll', role), field('Asukoht', loc), el('p', 'muted', 'Uus PIN on 4-kohaline.'), save, drafts.mark('new/'), msg);
     return wrap;
   }
 
@@ -199,7 +212,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const boxes = [];
     for (const r of regs) {
       const cb = el('input'); cb.type = 'checkbox'; cb.value = String(r.id); cb.dataset.register = r.code;
-      cb.checked = s.register_ids.includes(r.id);
+      cb.checked = s.register_ids.includes(r.id); drafts.hold(cb, `g${s.id}/${r.id}`);
       const l = el('label', 'staff-grant'); l.append(cb, el('span', null, `${r.location.name} · ${r.name}`));
       boxes.push(cb); box.append(l);
     }
@@ -209,10 +222,10 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       if (!chosen.length) { msg.replaceChildren(stateBox('error', 'Vali vähemalt üks kassa (või deaktiveeri töötaja).')); return; }
       try {
         await call(`/api/v1/admin/staff/${s.id}/registers`, { method: 'PUT', body: { register_ids: chosen } });
-        st.open = null; announce('Kassad salvestatud'); await render(body);
+        drafts.drop(`g${s.id}/`); st.open = null; announce('Kassad salvestatud'); await render(body);
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
-    box.append(save);
+    box.append(save, drafts.mark(`g${s.id}/`));
     return box;
   }
 

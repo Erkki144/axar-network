@@ -5,6 +5,7 @@
 //
 // Session token: memory only. A reload or closing the tab ends the office
 // session; nothing is shared with a till running in another tab.
+import { said } from './office-words.mjs';
 import { createInventory } from './inventory.mjs';
 import { createOffice } from './office.mjs';
 import { press } from './once.mjs';
@@ -53,9 +54,12 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
 // --------------------------------------------------------------- screens
 
 const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError });
-const officeUi = createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
+const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
+let officeUi = newOffice();
+/** Nothing of one person is left for the next: no unsaved work, no PIN, key or code that was shown once (F97). */
+function forgetPerson() { inventoryUi.forget(); officeUi = newOffice(); }
 
 function renderLogin(message) {
   $('office-nav').hidden = true; $('office-logout').hidden = true; $('office-who').hidden = true;
@@ -81,7 +85,7 @@ function renderLogin(message) {
       try { localStorage.setItem(LS_TENANT, tenant.value.trim()); } catch { /* ignore */ }
       S.token = data.token; pw.value = ''; totp.value = '';
       await signedIn();
-    } catch (e) { msg.textContent = e.message; pw.value = ''; totp.value = ''; }
+    } catch (e) { msg.textContent = said(e) || e.message; pw.value = ''; totp.value = ''; }
   });
   root.replaceChildren(form);
   login.focus();
@@ -93,7 +97,7 @@ async function signedIn() {
   S.me = data;
   // Signed out by time: the same person finds the unsaved work again. Anybody else finds nothing of it.
   const person = `${data.tenant_id}/${data.staff_id}`;
-  if (S.person !== person) inventoryUi.forget();
+  if (S.person !== person) forgetPerson();
   S.person = person;
   $('office-nav').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
@@ -117,7 +121,7 @@ function signedOut(message) {
 async function logout(message) {
   const token = S.token;
   if (token) await api('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
-  S.person = null; inventoryUi.forget();
+  S.person = null; forgetPerson();
   signedOut(message || 'Oled välja logitud.');
 }
 

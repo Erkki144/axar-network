@@ -18,6 +18,8 @@ import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
 import { createSalesOffice } from './office-sales.mjs';
 import { createInvoicesOffice } from './office-invoices.mjs';
+import { createDrafts, enterPresses, wrongField } from './fill.mjs';
+import { said } from './office-words.mjs';
 import { press } from './once.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
@@ -37,6 +39,7 @@ const DRAWER_CASH_ET = { drawer_open: 'algraha', cash_move: 'summa', drawer_clos
 export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, me = () => null }) {
   const st = { tab: recalled(), token: null, report: null, trace: null, busy: false };
   let root = null;
+  const drafts = createDrafts(el);
 
   const opts = (extra = {}) => ({ ...extra, noLock: true,
     headers: { ...(extra.headers || {}), ...(st.token ? { Authorization: `Bearer ${st.token}` } : {}) } });
@@ -44,6 +47,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const needsLogin = () => authMode() === 'server' && !st.token;
   const errText = (e) => {
     if (e instanceof ApiError && (e.code === 'mfa_required' || e.status === 401)) { st.token = null; return 'Vajab kontori sisselogimist (parool + TOTP).'; }
+    const words = said(e); if (words) return words;
     if (e instanceof ApiError && e.status === 403) return 'Selleks on vaja omanikku või kõigi asukohtade juhti.';
     return e.message;
   };
@@ -124,7 +128,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
           tenant_id: tenantId(), login: login.value.trim(), password: pw.value, totp: totp.value.trim() } });
         st.token = data.token; pw.value = ''; totp.value = '';
         announce('Kontori sisselogimine õnnestus'); render(root);
-      } catch (e) { msg.textContent = e.message; pw.value = ''; totp.value = ''; }
+      } catch (e) { msg.textContent = said(e) || e.message; pw.value = ''; totp.value = ''; }
     });
     const form = el('div', 'inv-form');
     form.append(field('Kasutajanimi', login), field('Parool', pw), field('Kood (TOTP)', totp), go, msg);
@@ -519,26 +523,29 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const refundStaff = el('input'); refundStaff.id = 'refund-free-staff'; refundStaff.inputMode = 'decimal';
     refundStaff.value = centsToInput(cur.refund_free_staff_cents_24h ?? 0);
     const msg = el('div'); msg.id = 'settings-msg'; msg.setAttribute('role', 'status');
+    const refuse = (text, input) => { msg.replaceChildren(stateBox('error', text)); wrongField(input); };
+    const inputs = [hours, openMax, discFree, refundFree, refundStaff];
+    for (const x of inputs) drafts.hold(x, `settings/${x.id}`);
     const save = button('Salvesta', 'primary-btn', 'settings-save', async () => {
       const v = Number(hours.value);
       if (!Number.isInteger(v) || v < 1 || v > cur.offline_limit_max_hours) {
-        msg.replaceChildren(stateBox('error', `Sisesta täisarv 1–${cur.offline_limit_max_hours}.`)); return;
+        refuse(`Sisesta täisarv 1–${cur.offline_limit_max_hours}.`, hours); return;
       }
       const maxCents = parseEuroInput(openMax.value);
       if (maxCents === null || maxCents < 100) {
-        msg.replaceChildren(stateBox('error', 'Vaba summa ülempiir: sisesta summa vähemalt 1,00 €, nt 200,00.')); return;
+        refuse('Vaba summa ülempiir: sisesta summa vähemalt 1,00 €, nt 200,00.', openMax); return;
       }
       const pct = Number(discFree.value);
       if (!Number.isInteger(pct) || pct < 0 || pct > 100) {
-        msg.replaceChildren(stateBox('error', 'Soodustuse piir: sisesta täisarv 0–100 (%).')); return;
+        refuse('Soodustuse piir: sisesta täisarv 0–100 (%).', discFree); return;
       }
       const refundCents = parseEuroInput(refundFree.value || '0');
       if (refundCents === null || refundCents < 0 || refundCents > 100_000) {
-        msg.replaceChildren(stateBox('error', 'Tagastuse piir: sisesta summa 0,00–1000,00 €.')); return;
+        refuse('Tagastuse piir: sisesta summa 0,00–1000,00 €.', refundFree); return;
       }
       const staffCents = parseEuroInput(refundStaff.value || '0');
       if (staffCents === null || staffCents < 0 || staffCents > 1_000_000) {
-        msg.replaceChildren(stateBox('error', 'Töötaja 24 h tagastuspiir: sisesta summa 0,00–10000,00 €.')); return;
+        refuse('Töötaja 24 h tagastuspiir: sisesta summa 0,00–10000,00 €.', refundStaff); return;
       }
       try {
         const { data } = await call('/api/v1/admin/pos-settings', { method: 'PUT', body: { offline_limit_hours: v, open_price_max_cents: maxCents, discount_free_pct: pct, refund_free_cents: refundCents, refund_free_staff_cents_24h: staffCents } });
@@ -547,6 +554,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         discFree.value = String(data.discount_free_pct);
         refundFree.value = centsToInput(data.refund_free_cents);
         refundStaff.value = centsToInput(data.refund_free_staff_cents_24h);
+        drafts.drop('settings/');
         msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhita kuni ${data.discount_free_pct} % · ${data.refund_free_cents > 0 && data.refund_free_staff_cents_24h > 0 ? `tagastus ilma juhita kuni ${formatEuro(data.refund_free_cents)} tšeki ja ${formatEuro(data.refund_free_staff_cents_24h)} töötaja kohta 24 h jooksul` : 'iga tagastus juhi kinnitusega'}. Kassad saavad uue piirangu järgmisel ühendusel.`));
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
@@ -562,7 +570,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       el('div', 'section-label', 'Tagastused'),
       el('p', 'muted', 'Summa tšeki kohta, mille kassapidaja tagastab ise (sularaha ja arvega müük). Mitme tagastuse summa liidetakse. Lisaks on igal töötajal 24 tunni libisev piir kõigi tšekkide peale kokku – vahetuse vahetus ega uus sisselogimine seda ei nulli. Suurema summa kinnitab juht oma PIN-iga. Kaardimakse tagastus vajab alati juhti. Kui kumbki piir on 0, kinnitab iga tagastuse juht. X- ja Z-aruanne näitab ilma juhita tagastused eraldi.'),
       field('Ilma juhita kuni (€ tšeki kohta)', refundFree),
-      field('Töötaja kohta kokku (€ 24 h jooksul)', refundStaff), save, msg);
+      field('Töötaja kohta kokku (€ 24 h jooksul)', refundStaff), save, drafts.mark('settings/'), msg);
+    enterPresses(inputs, save);
   }
 
   // -------------------------------------------------------------- quarantine

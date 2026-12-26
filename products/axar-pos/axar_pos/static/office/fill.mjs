@@ -65,3 +65,48 @@ export function unsavedWork() {
     clear: () => touched.clear(),
   };
 }
+
+/** Enter in a short form: to the next field that is still empty, and from there on to the form's button. */
+export function enterSteps(inputs, btn) {
+  inputs.forEach((input, i) => input.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || ev.isComposing) return;
+    ev.preventDefault();
+    const next = inputs.slice(i + 1).find((x) => !x.value);
+    if (next) next.focus(); else btn.click();
+  }));
+}
+
+/** What was typed on a page that is drawn again from the server after every save. Each field has a key
+ * ("p3/routes/…"; the last sign of a form's key is "/"); its unsaved value is put back into the new field.
+ * Never used for passwords. A new office (another person) starts with a new, empty one. */
+export function createDrafts(el) {
+  const kept = new Map(); const fields = new Map(); let marks = [];
+  const has = (form) => [...kept.keys()].some((k) => k.startsWith(form));
+  const show = () => { marks = marks.filter((m) => m.node.isConnected || !m.seen); for (const m of marks) { m.seen ||= m.node.isConnected; m.node.hidden = !has(m.form); } };
+  return {
+    has,
+    hold(input, key) {
+      const at = input.type === 'checkbox' ? 'checked' : 'value';
+      const me = { saved: input[at], now: () => input[at] }; fields.set(key, me);
+      if (kept.has(key)) {
+        input[at] = kept.get(key);
+        // the choice is no longer offered, or the server has the same by now: nothing is unsaved
+        if (input[at] !== kept.get(key) || input[at] === me.saved) { input[at] = me.saved; kept.delete(key); }
+      }
+      const note = () => { if (input[at] === me.saved) kept.delete(key); else kept.set(key, input[at]); show(); };
+      input.addEventListener('input', note); input.addEventListener('change', note);
+      return input;
+    },
+    /** Saved or given up: what stands in the fields now is what the server has. */
+    drop(form) {
+      for (const k of [...kept.keys()]) if (k.startsWith(form)) kept.delete(k);
+      for (const [k, f] of fields) if (k.startsWith(form)) f.saved = f.now();
+      show();
+    },
+    /** "Salvestamata" beside the form's button, while something in it is unsaved. */
+    mark(form) {
+      const node = el('span', 'unsaved-mark', 'Salvestamata'); node.hidden = !has(form);
+      marks.push({ node, form, seen: false }); return node;
+    },
+  };
+}

@@ -136,6 +136,9 @@
    "retseptuur",
    "finantsid"
   ],
+  "test_office_forms_ui.py": [
+   "kontor"
+  ],
   "test_stock_forms_ui.py": [
    "ladu",
    "retseptuur"
