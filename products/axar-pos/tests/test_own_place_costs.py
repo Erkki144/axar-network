@@ -11,8 +11,9 @@ import uuid
 import pytest
 from sqlalchemy import select
 
+from axar_pos.events import run_consumer
 from axar_pos.models import StockBalance, StockMovement
-from test_auth import settings, shop, world  # noqa: F401  (fixtures)
+from test_auth import open_drawer, settings, shop, world  # noqa: F401  (fixtures)
 from test_office_places import manager_office
 
 KG = 1_000_000
@@ -54,6 +55,18 @@ def three(shop, world):  # noqa: F811
                                                "lines": [{"item_id": k["meat"], "qty_micro": 3 * KG}]}, key()))["id"]
     ok(adm.post(f"{I}/write-offs", {"warehouse_id": k["far"], "reason": "spoiled",
                                     "lines": [{"item_id": k["meat"], "qty_micro": KG}]}, key()))
+    # In the harbour one coffee was sold, and the goods were counted.
+    reg = ok(adm.post("/api/v1/admin/registers", {"location_id": k["far_loc"], "code": "SR1", "name": "Sadama kassa"}))["id"]
+    world.ids[("t-a", "SADAM")], world.ids[("t-a", "SADAM", "R1")] = k["far_loc"], reg
+    kai = world.staff(adm, "Kai", [("cashier", k["far_loc"])], "5162")
+    till = world.till(world.device(adm, loc="SADAM", reg="R1"), kai, "5162")
+    k["drawer"], k["till"] = open_drawer(till, reg)["id"], reg
+    k["sale"] = ok(till.sell(reg))["id"]
+    run_consumer(world.app.state.request_factory, "stock.consume", "t-a", worker="proof", now=world.clock())
+    count = ok(adm.post(f"{I}/counts", {"warehouse_id": k["far"]}))["id"]
+    ok(adm.put(f"{I}/counts/{count}/lines", {"lines": [{"item_id": k["meat"], "counted_qty_micro": 2 * KG}]}))
+    ok(adm.post(f"{I}/counts/{count}/post", {}))
+    k["count"] = count
     k["m"] = manager_office(shop, world, shop["manager"])
     return k
 
@@ -91,7 +104,8 @@ def test_no_answer_to_a_place_manager_carries_a_cost_of_another_place(three):
     k, sums = three, secrets(three)
     ids = {"item_id": [k["meat"], k["pie"]], "document_id": k["docs"], "batch_id": [k["batch_own"], k["batch_far"]],
            "product_id": [k["product"]], "supplier_id": [k["supplier"]], "warehouse_id": [k["own"], k["far"]],
-           "location_id": [k["far_loc"]]}
+           "location_id": [k["far_loc"]], "count_id": [k["count"]], "sale_id": [k["sale"]], "drawer_id": [k["drawer"]],
+           "register_id": [k["till"]]}
     asked, leaks, owner_sees = set(), [], set()
     for path, way in k["world"].app.openapi()["paths"].items():
         if "get" not in way or path in SKIP:
@@ -117,7 +131,8 @@ def test_no_answer_to_a_place_manager_carries_a_cost_of_another_place(three):
     assert {f"{I}/{x}" for x in ("stock", "items/{item_id}/card", "transfers", "production")} <= asked
     # The search does find them: the owner is told every one of these sums.
     assert {f"{I}/{x}" for x in ("stock", "items/{item_id}/card", "transfers", "production", "reconciliation",
-                                 "write-offs", "documents")} <= owner_sees
+                                 "write-offs", "documents", "counts/{count_id}")} <= owner_sees
+    assert "/api/v1/admin/trace/sales/{sale_id}" in owner_sees
 
 
 def test_the_quantities_of_the_other_places_stay_and_the_own_costs_too(three):
