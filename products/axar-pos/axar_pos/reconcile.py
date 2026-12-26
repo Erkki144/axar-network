@@ -441,6 +441,7 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
         p = source.get(sku)
         return p is not None and p.stock_mode != "none" and (p.stock_since is None or at >= p.stock_since)
 
+    sale_days = dict(s.execute(select(Sale.id, Sale.business_date).where(Sale.tenant_id == tenant_id)).all())
     given = {}  # proven direct original quantity for physical refunds
     for sale_id, ev in events_by_sale.items():
         f.checked += 1
@@ -474,16 +475,21 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
         if not missing:
             continue
         if moved.get(sale_id):
-            # one transaction consumes the whole sale: a partial set is always wrong
-            f.fail(sale_id=sale_id, missing_lines=missing)
+            # One transaction consumes the whole sale: a partial set is wrong, unless a line had nothing to
+            # take yet (F104: sold offline before its first recipe, together with goods already stocked).
+            early = [n for n in missing if inventory.source_on(
+                s, tenant_id, source[lines[n - 1]["sku"]], sale_days[sale_id]) == (None, None)]
+            if early:
+                f.wait(sale_id=sale_id, missing_lines=early, reason="sold before the product had a recipe")
+            if wrong := sorted(set(missing) - set(early)):
+                f.fail(sale_id=sale_id, missing_lines=wrong)
         else:
             # nothing moved: either the products became stocked after this sale was
             # applied (legitimate; the stock settings are not versioned yet) or the
             # consumer skipped it. Not provable from the registers alone: shown for review.
             f.wait(sale_id=sale_id, missing_lines=missing,
                    reason="no stock movement although the products are stocked now")
-    sales = set(s.scalars(select(Sale.id).where(Sale.tenant_id == tenant_id)))
-    for sale_id in set(moved) - sales:
+    for sale_id in set(moved) - set(sale_days):
         f.fail(sale_id=sale_id, reason="stock movement for a sale that does not exist")
     _refund_restocks(s, tenant_id, f, applied, given)
     return f

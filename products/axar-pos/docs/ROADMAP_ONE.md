@@ -40,6 +40,8 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Arvete ühendamine ja jagamine kaotab köögi oleku; tõstetud arve pilet kannab vana laua nime (F66) | korratud | ühendatud #288 |
 | Tühja lauda puudutades tekib arve, mida ei saa tühistada (F63) | korratud | ühendatud |
 | Pärast südaööd (kui päeva lõpp on seatud hilisemaks) salvestatud esimene retsept võib peatada kogu lao mahakandmise; sama teeb võrguta müük enne esimest retsepti (F70) | korratud | ühendatud #292 |
+| Variandi võrguta müük enne variandi oma retsepti peatas kogu lao mahakandmise, kui põhitoode oli juba laos arvel (F103) | korratud | mustandis `claude/nice-cray-ogg95m` |
+| Kooskõlakontroll andis valehäire, kui ühel võrguta tšekil olid laos arvel kaup ja hiljem retsepti saanud toode (F104) | korratud | mustandis `claude/nice-cray-ogg95m` |
 | Retsepti hinnaeelvaade võib võtta vale lao hinna (F71) | korratud | ühendatud #295 |
 | Kassa andmebaasi uuendus jätab uued veerud lisamata (enne 0042 tehtud andmebaasid, F73) | korratud | ühendatud #297 |
 | Üle päevapiiri kestnud vahetuse sahtliraha loeti kahes Z-aruandes; pärast südaööd avatud vahetus oli vale päeva Z-s (F74) | korratud | ühendatud #298 |

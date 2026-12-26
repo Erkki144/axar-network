@@ -1642,6 +1642,28 @@ def recipe_for(s: Session, tenant_id: str, *, product_id: int | None = None, out
                     .order_by(Recipe.valid_from.desc(), Recipe.version.desc()).limit(1))
 
 
+def has_recipe(s: Session, tenant_id: str, product_id: int) -> bool:
+    return s.scalar(select(Recipe.id).where(Recipe.tenant_id == tenant_id,
+                                            Recipe.product_id == product_id).limit(1)) is not None
+
+
+def source_on(s: Session, tenant_id: str, p: Product, on: date) -> tuple[int | None, Recipe | None]:
+    """(stocked item, recipe) a sale of the stocked offer ``p`` made on ``on`` takes from; (None, None) = neither.
+
+    F103: on a day before a variant's own first recipe the variant still followed its base, so the base
+    answers. A stocked item has no dates of its own: the base's counts only if the base has been stocked
+    without a break since then (the variant took over its ``stock_since``, see ``set_stock_mode``)."""
+    if p.stock_mode == "item":
+        return p.stock_item_id, None
+    r = recipe_for(s, tenant_id, product_id=p.id, on=on)
+    if r is None and p.variant_of_id is not None and has_recipe(s, tenant_id, p.id):
+        base = s.scalar(select(Product).where(Product.id == p.variant_of_id, Product.tenant_id == tenant_id))
+        if base is not None and base.stock_mode == "item":
+            return (base.stock_item_id, None) if base.stock_since == p.stock_since else (None, None)
+        r = recipe_for(s, tenant_id, product_id=base.id, on=on) if base is not None else None
+    return None, r
+
+
 # ----------------------------------------------------------- production
 
 
@@ -1796,7 +1818,8 @@ def consume_for_sale(s: Session, tenant_id: str, *, sale_id: str, register_id: i
 
 
 def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, int]], business_date: date,
-                         wh, register_id: int, sold_at: datetime) -> list[tuple[int, int, int, "Recipe | None"]]:
+                         wh, register_id: int, sold_at: datetime,
+                         planning: bool = False) -> list[tuple[int, int, int, "Recipe | None"]]:
     """What the sale lines take from stock: [(ref_line, item_id, qty_micro, recipe or None)].
     Component references are encoded canonically; direct and 1..99 stay compact.
     Raises InvalidInventory when stock source cannot be decided."""
@@ -1809,12 +1832,14 @@ def _resolve_consumption(s: Session, tenant_id: str, *, lines: list[tuple[str, i
             continue
         if wh is None:
             raise InvalidInventory(f"no default warehouse for the location of register {register_id}")
-        if p.stock_mode == "item":
-            plan.append((component_ref(line_no), p.stock_item_id, qty * QTY_SCALE, None))
+        item_id, r = source_on(s, tenant_id, p, business_date)
+        if item_id is not None:
+            plan.append((component_ref(line_no), item_id, qty * QTY_SCALE, None))
         else:
-            r = recipe_for(s, tenant_id, product_id=p.id, on=business_date)
             if r is None and p.stock_since is not None and sold_at < p.stock_since:
                 continue       # F70: sold before its stock was kept at all (a till that was offline)
+            if r is None and not planning and p.variant_of_id is not None and has_recipe(s, tenant_id, p.id):
+                continue       # F103: its base is not stocked any more; without a plan R9 shows the sale for review
             if r is None:
                 raise InvalidInventory(f"no recipe valid on {business_date} for {sku}")
             for j, rl in enumerate(r.lines, start=1):
@@ -1833,7 +1858,7 @@ def resolve_consumption_plan(s: Session, tenant_id: str, *, warehouse_id: int | 
     the sale is NOT blocked, it stays unplanned and the consumer resolves as before."""
     try:
         plan = _resolve_consumption(s, tenant_id, lines=lines, business_date=business_date,
-                                    wh=warehouse_id, register_id=register_id, sold_at=sold_at)
+                                    wh=warehouse_id, register_id=register_id, sold_at=sold_at, planning=True)
     except InvalidInventory:
         return None
     return [(ref, item, q, r.id if r else None, r.version if r else None) for ref, item, q, r in plan]
