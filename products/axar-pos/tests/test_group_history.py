@@ -141,7 +141,7 @@ def test_legacy_group_upgrade_preserves_existing_receipt_and_journal(shop,forge,
     if engine.dialect.name=="postgresql":
         assert _migrate(database_urls[1],"0057",down=True)[0]=="0057"
         assert snapshot()==before
-        assert _migrate(database_urls[1],"head")[0]=="0059"
+        assert _migrate(database_urls[1],"head")[0]=="0060"
     else:
         # A disposable pre-upgrade SQLite schema; the legacy receipt already
         # had NULL values, so no evidence is lost by removing the new columns.

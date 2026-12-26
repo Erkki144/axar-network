@@ -67,10 +67,10 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    Mustand `claude/group-defaults`: uus toode saab käibemaksu ja köögi või baari oma rühmalt, tootenumber tuleb ise,
    Enter ja skanner töötavad, trükitu ei kao (F92).
    Mustand `claude/stock-import`: laokaubad, lao rühmad ja menüütoodete retseptid failist ja tagasi, sama eelvaatega.
-   G2 / #40 MS1a–h: eraldi müügikoha menüüpuu, sama toote mitu kuvamisnuppu, mustand ja muutmatu väljaanne,
+   G2 / #40 MS1a–i: eraldi müügikoha menüüpuu, sama toote mitu kuvamisnuppu, mustand ja muutmatu väljaanne,
    allkirjastatud offline-transport, tegelik kassavaade, seadme püsiva salvestuse kinnitus ja müügihetke rühmatee koos rühmaaruandega.
    Mahukas offline-rühmatõend jõuab eraldi algse räsiga kontrollitud tõendina; raha ja tšekk ei muutu.
-   Teise koha avaldatud versiooni saab kopeerida ainult teadlikult sihtkoha mustandiks; ühised päranduvad mallid, tegeliku ekraanikuva eraldi tõend ja nupupaigutuse ajalooline viide veel lahti; vt MENU_STUDIO_MS1.md.
+   Teise koha avaldatud versiooni saab kopeerida ainult teadlikult sihtkoha mustandiks; valikuline ühine alusversioon, kohalikud erandid ja kontrollitud uuendus; eraldi nimega mallide register, tegeliku ekraanikuva tõend ja nupupaigutuse ajalooline viide veel lahti; vt MENU_STUDIO_MS1.md.
    Veel puudu: partii retseptid ja müügikoha hinnakirjad failist.
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
    Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.

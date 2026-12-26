@@ -92,3 +92,22 @@ def test_reuse_requires_scope_at_both_locations(shop,world):
     assert scoped.post(path(loc2)+'/reuse',confirm).status_code==403
     assert scoped.post(path(loc)+'/reuse',{**confirm,'source_location_id':loc2}).status_code==403
     assert office.get(path(loc2)).json()['draft']['version']==1
+
+
+def test_linked_basis_is_not_disclosed_to_manager_without_source_scope(shop,world):
+    office=shop['adm']; loc=shop['loc']; loc2=world.ids[('t-a','L2')]
+    with world.app.state.session_factory() as s:
+        pid=s.scalar(select(Product.id).where(Product.tenant_id=='t-a'))
+    src=f'/api/v1/catalog/menu/{loc2}'; dst=f'/api/v1/catalog/menu/{loc}'
+    assert office.put(src,{'expected_version':0,'layout':layout(pid,label='Allikas')}).status_code==200
+    assert office.post(src+'/publish',{'version':1}).status_code==200
+    body={'source_location_id':loc2,'source_revision':1,'mode':'link'}
+    p=office.post(dst+'/reuse/preview',body);assert p.status_code==200,p.text
+    assert office.post(dst+'/reuse',{**body,'expected_version':0,'preview_hash':p.json()['preview_hash']}).status_code==200
+    assert office.get(dst).json()['basis']=={'location_id':loc2,'revision':1}
+    secret=office.put(f"/api/v1/admin/staff/{shop['manager']}/credentials",{'login':'mart','password':MGR_PW}).json()['totp_secret']
+    scoped=world.admin(login='mart',password=MGR_PW,secret=secret)
+    assert scoped.get(dst).json()['basis'] is None
+    assert scoped.post(dst+'/reuse/preview',{**body,'mode':'rebase'}).status_code==403
+    assert scoped.put(dst,{'expected_version':1,'layout':layout(pid,label='Kohalik')}).status_code==200
+    assert office.get(dst).json()['basis']=={'location_id':loc2,'revision':1}

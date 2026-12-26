@@ -392,3 +392,55 @@ def test_reuse_menu_preview_protects_local_draft_and_publication(shop):
     p.click('#menu-publish')
     expect(p.locator('#menu-version')).to_contain_text('avaldatud 3')
     assert second(srv,'GET',dst)['published']['layout']==old['layout']
+
+
+def test_linked_menu_update_keeps_local_button_and_requires_separate_publish(shop):
+    p,srv=shop,shop.srv
+    places=second(srv,'GET','/api/v1/pricing/outlets')
+    origin=next(x for x in places if x['code']!='SADAM')
+    target=next(x for x in places if x['code']=='SADAM')
+    pid=next(x['id'] for x in srv.api('/api/v1/products') if x['sku']=='KOHV')
+    src=f"/api/v1/catalog/menu/{origin['id']}"; dst=f"/api/v1/catalog/menu/{target['id']}"
+    def save(url,v,group,label):
+        return second(srv,'PUT',url,{'expected_version':v,'layout':{'groups':[{'key':'g','label':group}],
+            'placements':[{'key':'p','group_key':'g','product_id':pid,'label':label}]}})
+    save(src,0,'Joogid','Kohv');second(srv,'POST',src+'/publish',{'version':1})
+    p.goto(f'{srv.base}/office/'); p.click('#office-tab-menu')
+    p.select_option('#menu-outlet',str(target['id']))
+    expect(p.locator('#menu-version')).to_contain_text('Mustand 0')
+    def preview(revision,mode):
+        p.select_option('#menu-reuse-source',str(origin['id']))
+        p.select_option('#menu-reuse-version',str(revision))
+        p.select_option('#menu-reuse-mode',mode)
+        p.click('#menu-reuse-inspect')
+        expect(p.locator('#menu-reuse-preview')).to_contain_text(f'Kopeeritav allika v{revision}')
+    preview(1,'link')
+    p.click('#menu-reuse-apply')
+    expect(p.locator('#menu-version')).to_contain_text('Mustand 1')
+    expect(p.locator('#menu-reuse')).to_contain_text('Seotud alus:')
+    # Actual Office creates a local override.
+    p.locator('#menu-tree').get_by_role('button',name='Muuda nimetust').click()
+    p.get_by_label('Nupu tekst',exact=True).first.fill('Sadama kohv')
+    p.locator('#menu-tree').get_by_role('button',name='Salvesta',exact=True).click()
+    expect(p.locator('#menu-version')).to_contain_text('Mustand 2')
+    p.click('#menu-publish');expect(p.locator('#menu-version')).to_contain_text('avaldatud 2')
+    old=second(srv,'GET',dst)['published']
+    save(src,1,'Kuumad','Kohv');second(srv,'POST',src+'/publish',{'version':2})
+    preview(2,'rebase')
+    box=p.locator('#menu-reuse-preview')
+    expect(box).to_contain_text('Pakutav ühendatud mustand')
+    expect(box).to_contain_text('Kuumad')
+    expect(box).to_contain_text('Sadama kohv')
+    p.click('#menu-reuse-apply')
+    expect(p.locator('#menu-version')).to_contain_text('Mustand 3')
+    expect(p.locator('#menu-tree')).to_contain_text('Kuumad')
+    expect(p.locator('#menu-tree')).to_contain_text('Sadama kohv')
+    assert second(srv,'GET',dst)['published']==old
+    save(src,2,'Kuumad','Uus nimi');second(srv,'POST',src+'/publish',{'version':3})
+    preview(3,'rebase')
+    expect(p.locator('#menu-reuse-conflicts')).to_contain_text('Sadama kohv')
+    expect(p.locator('#menu-reuse-conflicts')).to_contain_text('Uus nimi')
+    expect(p.locator('#menu-reuse-apply')).to_be_disabled()
+    assert second(srv,'GET',dst)['draft']['version']==3
+    p.click('#menu-publish');expect(p.locator('#menu-version')).to_contain_text('avaldatud 3')
+    assert second(srv,'GET',dst)['published']['layout']['placements'][0]['label']=='Sadama kohv'

@@ -272,3 +272,55 @@ target local price; I09: stale preview, parallel confirmation, real Office
 preview/refusal/retry/publish. New regressions failed on the old API (404).
 Rollback: removal of this optional copy workflow leaves all normal menu
 drafts/publications and historical evidence intact.
+
+## MS1i — optional shared source version and safe local override update
+
+Reuse now has three explicit choices: copy (detaches an existing basis),
+link (initializes a target draft from one immutable published source and
+remembers that exact source), or update a linked draft from a **newer**
+publication of the same source outlet. Existing publication versions
+provide the shared immutable identity, so no duplicated menu catalog or
+recursive live inheritance is introduced. Several target outlets can
+link to the same source revision, then advance independently. A later
+source publication never changes a target draft, prices or till until an
+authorized user specifically previews, confirms and separately publishes it.
+Named tenant-wide templates not tied to an outlet and bulk assignment are
+separate future possibilities; this is a shared outlet baseline.
+
+0060 adds nullable source_publication_id (FK) on MenuDraft only.
+Legacy drafts without demonstrated provenance remain NULL. Normal manual
+edits keep the baseline; link/detach changes increment draft version even
+if the layout is identical. A scoped target manager can edit the local
+draft but cannot see a source location/revision without that location's
+authorization. Existing publication/device sync remain authoritative and
+unchanged; audit of explicit link/rebase records mode, target draft
+version, source location/revision and preview fingerprint, not financial
+data. Exact old basis (including NULL), target draft and recomputed
+candidate/offer statuses are bound to the preview hash; apply uses target
+lock/version and checks both source/target authority.
+
+Three-way comparison is keyed by stable group/placement keys and compares
+the old source, current saved target draft and selected new source.
+Independent local label change and source move merge; local additions
+and deletions survive unless the same row/field changed incompatibly.
+Order: preserve surviving baseline key order unless one side or both
+identically reorder; independent inserted keys retain their original
+adjacency constraints. Conflicting reorders or cyclic insertion anchors
+are explicit conflicts, not guessed placements. A resulting orphan,
+duplicate sibling, cycle/invalid structure or size cap conflict blocks
+the whole candidate. A row deleted on one side and edited on the other
+is a conflict. Office shows the current draft, selected source and
+proposed merged result, conflict values, and the target offer status.
+Operator can adjust saved local draft and preview again or explicitly
+choose a new copy/link; no hidden automatic choice. A price-less draft
+still cannot be published. No active publication or receipt is rewritten.
+Rollback removing column loses optional draft linkage only; layouts and
+source publications remain intact. Do not downgrade production.
+
+I04 both outlet scopes and hidden source basis; I06 unchanged receipt,
+legacy additive migration; I09 independent additions/removals/label and
+move, conflicting same field/orphan/order, versioned identical-layout
+link/detach, concurrent confirmation, real Office local rename +
+update + separate publication. Three baseline red API tests refused the
+new mode (422). No claim of named independent template registry, POS
+click provenance or actual screen attestation.
