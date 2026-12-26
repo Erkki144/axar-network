@@ -143,6 +143,10 @@
    "ladu",
    "retseptuur"
   ],
+  "test_office_harmony_ui.py": [
+   "kontor",
+   "ladu"
+  ],
   "test_stock_corrections_ui.py": [
    "ladu"
   ],
