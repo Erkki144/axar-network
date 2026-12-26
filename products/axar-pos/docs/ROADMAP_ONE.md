@@ -94,7 +94,9 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    Mustand `claude/own-place-costs`: koha juht näeb teiste kohtade koguseid, aga mitte omahindu (F119).
 6. Tellimus tarnijale ja miinimumkogused.
    Ühendatud #345: miinimum ja soovitud kogus lao kaupa, tellimisnimekiri tarnijate kaupa.
-   Veel puudu: tellimus kui dokument (saadetud, osaliselt saabunud) ja saatmine programmist.
+   Mustand `claude/purchase-orders`: tellimus on dokument (teel, osaliselt saabunud, lõpetatud); teel olevat kaupa ei
+   pakuta uuesti; saabunud kauba arve või saateleht on tellimusest ette täidetud.
+   Veel puudu: saatmine programmist, miinimumita kauba lisamine tellimusele.
 7. Arve dokument firmakliendile (PDF, saatmine).
 8. Raamatupidamise väljund valitud programmi.
 9. Kaubakaardi ja tarnija andmete parandamine; vanade ostuarvete otsing.

@@ -141,6 +141,8 @@ NOT_A_LEDGER: dict[str, str] = {
     "product_availability": "sold-out marks; no money or stock", "warehouses": "reference data", "items": "reference data",
     "item_packs": "reference data (P1): a pack only derives a document line's qty_micro; stock moves from that line",
     "stock_levels": "advice when to order (roadmap 3.6): no money or stock; audited",
+    "purchase_orders": "what was asked from a supplier (roadmap 3.6): no money or stock; audited; what came is on the papers",
+    "purchase_order_lines": "the lines of it: append-only, no money or stock",
     "form_answers": "the answer to one press in the office (F116): kept two days so that a repeated press does nothing twice",
     "item_groups": "stock classification tree (PRODUCT CORE G1): master data, no money or stock; archived not deleted, audited",
     "receiving_checks": "receiving review (PRODUCT CORE S2): what arrived per invoice line; append-only, audited; stock moves only when the invoice posts",

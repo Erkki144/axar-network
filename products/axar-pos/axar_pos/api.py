@@ -714,6 +714,25 @@ class ItemUseIn(Strict):
 MicroQty = Annotated[int, Field(strict=True, ge=1, le=10**15)]
 
 
+class OrderLineIn(Strict):
+    """Either ``qty_micro``, or ``pack_id`` + ``pack_count``, as on a purchase line."""
+    item_id: Id
+    qty_micro: MicroQty | None = None
+    pack_id: Id | None = None
+    pack_count: Annotated[int, Field(strict=True, ge=1, le=1_000_000)] | None = None
+    was_on_way_micro: Annotated[int, Field(strict=True, ge=0, le=10**18)]      # what the person saw
+
+
+class OrderSentIn(Strict):
+    supplier_id: Id
+    warehouse_id: Id
+    lines: Annotated[list[OrderLineIn], Field(min_length=1, max_length=500)]
+
+
+class OrderClosedIn(Strict):
+    closed: bool
+
+
 class DocLineIn(Strict):
     """P1: either ``qty_micro``, or ``pack_id`` + ``pack_count`` (the server derives the quantity;
     a quantity sent alongside must agree)."""
@@ -779,6 +798,7 @@ class SupplierDocIn(Strict):
     review: bool = False   # PRODUCT CORE S2: received line by line, posted only when every line is checked
     replaces_document_id: Annotated[str | None, Field(max_length=36)] = None   # the corrected version of this draft
     paper_net_cents: Cents | None = None   # the total before VAT on the paper: checked, not stored
+    order_id: Annotated[str | None, Field(max_length=36)] = None   # the goods of this purchase order
 
 
 class LineCheckIn(Strict):
@@ -3160,7 +3180,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         res = {"id": d.id, "supplier_id": d.supplier_id, "doc_type": d.doc_type, "doc_no": d.cancelled_doc_no or d.doc_no,
                "doc_date": d.doc_date.isoformat(), "warehouse_id": d.warehouse_id, "status": d.status,
                "freight_cents": d.freight_cents, "matches_document_id": d.cancelled_matches_id or d.matches_document_id,
-               "replaced_by_id": d.replaced_by_id, "review": d.review, "lines": lines}
+               "replaced_by_id": d.replaced_by_id, "order_id": d.order_id, "review": d.review, "lines": lines}
         if d.review:
             res["checked"] = sum(1 for ln in d.lines if ln.line_no in checks)
         return res
@@ -3482,7 +3502,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             on_learned=lambda change: changed_by(s, who, "stock.supplier_name_learned", change), review=body.review,
             replaces_document_id=body.replaces_document_id,
             on_replaced=lambda was, new_id: changed_by(s, who, "stock.document_corrected", {**was, "now": new_id}),
-            paper_net_cents=body.paper_net_cents)
+            paper_net_cents=body.paper_net_cents, order_id=body.order_id)
         return doc_out(d, {})
 
     @app.post("/api/v1/inventory/documents/{document_id}/cancel")
@@ -3739,6 +3759,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """What is below its minimum in the caller's own warehouses. Read-only advice; nothing is ordered."""
         return stock_order.to_order(s, who.tenant_id, today=services.business_date_for(settings.clock(), settings),
                                     locations=who.visible_locations())
+
+    @app.get("/api/v1/inventory/orders")
+    def inv_orders(who: Stockkeeper, s: Db):
+        return stock_order.orders(s, who.tenant_id, warehouse_ids=_purchase_warehouses(s, who))
+
+    @app.post("/api/v1/inventory/orders", status_code=201)
+    def inv_order_sent(body: OrderSentIn, who: Stockkeeper, s: Db):
+        """The person sent this order to the supplier. Nothing is sent, booked or moved by it."""
+        _own_warehouse(s, who, body.warehouse_id, "goods are ordered for your own location's warehouse")
+        o = stock_order.place_order(s, who.tenant_id, supplier_id=body.supplier_id, warehouse_id=body.warehouse_id,
+                                    lines=[x.model_dump() for x in body.lines], actor=who.staff_id, now=settings.clock())
+        changed_by(s, who, "stock.order_placed", {"order": o.id, "supplier": o.supplier_id, "warehouse": o.warehouse_id,
+                                                  "lines": len(o.lines)})
+        s.commit()
+        return stock_order.orders(s, who.tenant_id, order_id=o.id)[0]
+
+    @app.put("/api/v1/inventory/orders/{order_id}")
+    def inv_order_closed(order_id: str, body: OrderClosedIn, who: Stockkeeper, s: Db):
+        """Nothing more comes of this order (or, after all, it does)."""
+        found = stock_order.orders(s, who.tenant_id, order_id=order_id)
+        if not found:
+            raise services.NotFound("order not found")
+        _own_warehouse(s, who, found[0]["warehouse_id"], "orders are kept in your own location's warehouse")
+        if stock_order.set_closed(s, who.tenant_id, order_id, body.closed, actor=who.staff_id, now=settings.clock()):
+            changed_by(s, who, "stock.order_closed", {"order": order_id, "closed": body.closed})
+        s.commit()
+        return stock_order.orders(s, who.tenant_id, order_id=order_id)[0]
 
     @app.get("/api/v1/inventory/levels")
     def inv_levels(who: Stockkeeper, s: Db, warehouse_id: Annotated[int, Query(ge=1)]):
