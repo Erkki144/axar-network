@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
 from playwright.sync_api import expect
 
 from test_inventory_ui import open_inventory, page  # noqa: F401  (fixture)
-from test_stock_forms_ui import add_goods, api, tab
+from test_stock_forms_ui import add_goods, tab
 
 
 def line(p, i, goods, qty, net, vat):
@@ -108,28 +109,105 @@ def test_the_last_price_stands_beside_the_new_one(page):  # noqa: F811
     expect(price).to_contain_text("Ühiku hind 2,10")
 
 
-def test_a_late_answer_never_puts_another_goods_pack_on_the_line(page):  # noqa: F811
-    """F109: the packs of the first goods arrive after the person has already chosen the second."""
+@pytest.mark.parametrize("old_error", [False, True])
+def test_a_late_answer_never_puts_another_goods_pack_on_the_line(page, old_error):  # noqa: F811
+    from test_stock_forms_ui import api
+
     p = page
     open_inventory(p)
     add_goods(p, "Jahu", "Kartul")
-    ids = {x["name"]: x["id"] for x in api(p, "/api/v1/inventory/items")[1]}
+    status, data = api(p, "/api/v1/inventory/items")
+    assert status == 200
+    ids = {x["name"]: x["id"] for x in data}
     for name, size in (("Jahu", 5), ("Kartul", 10)):
-        assert api(p, f"/api/v1/inventory/items/{ids[name]}/packs", {"name": f"{name} kott", "qty_micro": size * 1_000_000})[0] == 201
+        code, _ = api(p, f"/api/v1/inventory/items/{ids[name]}/packs",
+                      {"name": f"{name} kott", "qty_micro": size * 1_000_000})
+        assert code == 201
     tab(p, "invoices")
     p.click("#new-invoice")
     held = []
-    p.route(f"**/inventory/items/{ids['Jahu']}/packs", lambda r: held.append(r))
+    p.route(f"**/inventory/items/{ids['Jahu']}/packs", lambda route: held.append(route))
     row = p.locator(".inv-line").first
-    units = row.locator(".inv-unit")
     row.locator(".inv-item").select_option(label="Kartul (kg)")
-    expect(units).to_contain_text("Kartul kott")
+    expect(row.locator(".inv-unit")).to_contain_text("Kartul kott")
     row.locator(".inv-item").select_option(label="Jahu (kg)")
-    expect(units.locator("option")).to_have_text(["kg"])               # nothing of anybody while it is asked
+    expect(row.locator(".inv-unit option")).to_have_text(["kg"])
     row.locator(".inv-item").select_option(label="Kartul (kg)")
-    expect(units).to_contain_text("Kartul kott")
+    expect(row.locator(".inv-unit")).to_contain_text("Kartul kott")
+    assert held
+    row.locator(".inv-unit").select_option(label="Kartul kott (10 kg)")
+    row.locator(".inv-qty").fill("2")
+    row.locator(".inv-net").fill("40,00")
+    expect(row.locator(".inv-price")).to_contain_text("2,00 €/kg")
     with p.expect_response(lambda r: r.url.endswith(f"/inventory/items/{ids['Jahu']}/packs")):
-        held[0].continue_()
-    p.wait_for_timeout(250)
-    expect(units).to_contain_text("Kartul kott")
-    expect(units).not_to_contain_text("Jahu kott")
+        if old_error:
+            held[0].fulfill(status=503, content_type="application/json", body='{"message":"Vana pakendipäring ebaõnnestus"}')
+        else:
+            held[0].fulfill(response=held[0].fetch())
+    p.wait_for_timeout(250)   # give the released fetch/json continuation time to run
+    expect(row.locator(".inv-unit")).to_contain_text("Kartul kott", timeout=1000)
+    expect(row.locator(".inv-unit")).not_to_contain_text("Jahu kott")
+    expect(row.locator(".inv-qty-hint")).to_have_text("= 20 kg")
+    expect(row.locator(".inv-price")).to_contain_text("2,00 €/kg")
+
+
+from test_server_auth import auth_server  # noqa: E402,F401
+
+
+def test_location_manager_receives_only_in_own_warehouse(browser,auth_server):
+    import httpx,time
+    from axar_pos import auth
+    from test_refund_limit_ui import owner_token
+    srv=auth_server; h={"Authorization":f"Bearer {owner_token(srv)}"}
+    def api(method,path,body=None,status=200):
+        r=httpx.request(method,srv.base+path,headers=h,json=body,timeout=10)
+        assert r.status_code==status,r.text
+        return r.json()
+    locations=api("GET","/api/v1/admin/locations")["locations"]
+    loc=locations[0]["id"]
+    w1=api("POST","/api/v1/inventory/warehouses",{"location_id":loc,"code":"OWN-R","name":"Lubatud ladu"},201)["id"]
+    remote=api("POST","/api/v1/admin/locations",{"code":"REMOTE-R","name":"Teine koht"},201)["warehouses"][0]["id"]
+    supplier=api("POST","/api/v1/inventory/suppliers",{"code":"FARM-R","name":"Testtalu"},201)["id"]
+    goods=api("POST","/api/v1/inventory/items",{"sku":"KART-R","name":"Testkartul","kind":"ingredient","uom":"kg"},201)["id"]
+    def doc(number,wh,kind="delivery_note",matches=None):
+        body={"supplier_id":supplier,"doc_type":kind,"doc_no":number,"doc_date":"2026-03-10","warehouse_id":wh,
+              "lines":[{"item_id":goods,"qty_micro":1_000_000,"net_cents":500,"vat_rate_bp":2400}]}
+        if matches is not None: body["matches_document_id"]=matches
+        return api("POST","/api/v1/inventory/documents",body,201)["id"]
+    own=doc("OWN-NOTE",w1); api("POST",f"/api/v1/inventory/documents/{own}/post")
+    foreign=doc("OTHER-NOTE",remote); api("POST",f"/api/v1/inventory/documents/{foreign}/post")
+    doc("OTHER-INVOICE",remote,"invoice",own)
+    doc("OWN-LINKED",w1,"invoice",foreign)
+    staff=api("POST","/api/v1/admin/staff",{"display_name":"Kohajuht","roles":[{"role":"manager","location_id":loc}]},201)["id"]
+    secret=api("PUT",f"/api/v1/admin/staff/{staff}/credentials",{"login":"kohajuht","password":"test-local-manager-123"})["totp_secret"]
+    ctx=browser.new_context(viewport={"width":1280,"height":900})
+    p=ctx.new_page()
+    errors=[]; p.on("pageerror",lambda e: errors.append(str(e)))
+    try:
+        p.goto(srv.base+"/office/")
+        p.fill("#login-tenant","demo");p.fill("#login-user","kohajuht")
+        p.fill("#login-password","test-local-manager-123")
+        p.fill("#login-totp",auth.totp_at(secret,int(time.time())//30))
+        p.click("#login-submit");p.click("#area-inventory")
+        expect(p.locator("tr[data-doc='OWN-NOTE']")).to_be_visible()
+        expect(p.locator("tr[data-doc='OTHER-NOTE']")).to_have_count(0)
+        expect(p.locator("tr[data-doc='OTHER-INVOICE']")).to_have_count(0)
+        note=p.locator("tr[data-doc='OWN-NOTE']")
+        expect(note).to_contain_text("seotud arve teise lao õigustes")
+        expect(note.locator(".inv-from-note")).to_have_count(0)
+        linked=p.locator("tr[data-doc='OWN-LINKED']")
+        expect(linked).to_contain_text("saateleht teise lao õigustes")
+        expect(linked.locator(".inv-post,.inv-edit,.inv-cancel,.inv-return")).to_have_count(0)
+        p.click("#new-invoice")
+        expect(p.locator("#inv-warehouse option[value='"+str(remote)+"']")).to_have_count(0)
+        p.select_option("#inv-warehouse",str(w1))
+        p.select_option("#inv-supplier",str(supplier));p.fill("#inv-no","OWN-FROM-UI")
+        line(p,0,"Testkartul (kg)","2","10,00","2400")
+        p.click("#inv-save")
+        row=p.locator("tr[data-doc='OWN-FROM-UI']");expect(row).to_contain_text("Mustand")
+        row.locator(".inv-post").click();expect(row).to_contain_text("Kinnitatud")
+        d=next(x for x in api("GET","/api/v1/inventory/documents") if x["doc_no"]=="OWN-FROM-UI")
+        assert d["warehouse_id"]==w1 and d["status"]=="posted"
+        assert not errors,errors
+    finally:
+        ctx.close()
