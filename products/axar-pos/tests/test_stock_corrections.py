@@ -285,3 +285,66 @@ def test_the_office_says_the_same_limit_as_the_server():
     from pathlib import Path
     form = (Path(inventory.__file__).parent / "static/office/inventory.mjs").read_text(encoding="utf-8")
     assert f"const LISTED = {inventory.LISTED};" in form
+
+
+# --------------------------------------------- the same rules from the other side (PRIME's review of #329)
+
+
+def batch(m, output, goods):
+    return m.post("/api/v1/inventory/recipes", {"output_item_id": output, "valid_from": "2026-01-01", "yield_micro": KG,
+                                                "lines": [{"item_id": goods, "qty_micro": KG}]})
+
+
+def test_bought_goods_get_no_batch_recipe_whichever_comes_first(inv):  # noqa: F811
+    m = inv["m"]
+    soup = add(m, "Supipõhi", "l", "finished")
+    assert save(m, soup, kind="resale").status_code == 200
+    r = batch(m, soup, inv["potato"])
+    assert r.status_code == 422 and "bought and sold as they are" in r.text
+    assert save(m, soup, kind="finished").status_code == 200 and batch(m, soup, inv["potato"]).status_code == 201
+    for i, kind in enumerate(("ingredient", "packaging")):                        # half-made goods may be an ingredient
+        assert batch(m, add(m, f"Partii {i}", "l", kind), inv["potato"]).status_code == 201
+
+
+def test_goods_made_in_a_batch_and_sold_directly_become_a_finished_product(inv):  # noqa: F811
+    m = inv["m"]
+    pie, bottle = add(m, "Pirukas", "pcs"), add(m, "Pudel", "pcs")
+    assert batch(m, pie, inv["potato"]).status_code == 201
+    for product, goods, kind in (("supp", pie, "finished"), ("supp2", bottle, "resale")):
+        r = m.post("/api/v1/inventory/sell-item", {"product_id": inv[product], "item_id": goods, "as_resale": True})
+        assert r.status_code == 200 and item(m, goods)["kind"] == kind, r.text
+
+
+def test_a_batch_recipe_and_a_change_to_bought_goods_at_the_same_moment(inv):  # noqa: F811
+    m = inv["m"]
+    for i in range(8):
+        it = add(m, f"Toode {i}", "l", "finished")
+        seen = item(m, it)
+        with ThreadPoolExecutor(2) as pool:
+            a, b_ = pool.submit(save, m, it, seen, kind="resale"), pool.submit(batch, m, it, inv["potato"])
+            assert sorted((a.result().status_code, b_.result().status_code)) in ([200, 422], [201, 422])
+
+
+def test_one_number_is_one_item_also_when_written_in_other_letters(inv):  # noqa: F811
+    m = inv["m"]
+    add(m, "Sool", sku="S-2")
+    for sku in ("s-2", " S-2 "):
+        r = m.post("/api/v1/inventory/items", {"sku": sku, "name": "Suhkur", "kind": "ingredient", "uom": "kg"})
+        assert r.status_code == 409 and "an item with this SKU exists" in r.text
+    assert m.post("/api/v1/inventory/items", {"sku": "S-3", "name": "Sool", "kind": "ingredient", "uom": "kg"}).status_code == 201
+    with ThreadPoolExecutor(4) as pool:
+        got = sorted(r.status_code for r in pool.map(lambda x: m.post("/api/v1/inventory/items", {
+            "sku": x, "name": f"Kaup {x}", "kind": "ingredient", "uom": "kg"}), ("õx-1", "ÕX-1", "Õx-1", "õX-1")))
+    assert got == [201, 409, 409, 409]
+
+
+def test_numbers_that_already_differ_by_letters_only_are_left_alone(inv):  # noqa: F811
+    m = inv["m"]
+    one = add(m, "Sool", sku="s-2")
+    assert save(m, one, sku="S-2").status_code == 200                              # its own number in other letters
+    with inv["app"].state.session_factory() as s:
+        s.add(Item(tenant_id="t-a", sku="s-2", name="Suhkur", kind="ingredient", uom="kg"))
+        s.commit()
+    assert save(m, one, name="Meresool").status_code == 200                        # the old pair is neither merged nor blocked
+    assert sorted((x["sku"], x["name"]) for x in m.get("/api/v1/inventory/items", params={"q": "s-2"}).json()) == [
+        ("S-2", "Meresool"), ("s-2", "Suhkur")]

@@ -107,7 +107,8 @@ class NoteHasInvoice(Conflict):
 
 
 def create_item(s: Session, tenant_id: str, *, sku: str | None, name: str, kind: str, uom: str,
-                group_id: int | None = None) -> Item:
+                group_id: int | None = None, number_checked: bool = False) -> Item:
+    """``number_checked``: a file has compared all its numbers with all the goods, under the same turn."""
     if kind not in ITEM_KINDS or uom not in UOMS:
         raise InvalidInventory("unknown item kind or unit")
     if not (sku or "").strip():            # the next free number, as for products (the lock comes before the tree's)
@@ -120,6 +121,12 @@ def create_item(s: Session, tenant_id: str, *, sku: str | None, name: str, kind:
             if " ".join(x.name.casefold().split()) == low), None)
         if twin is not None:
             raise Conflict(f"goods with this name exist already: {twin.sku}")
+    elif not number_checked:
+        from . import catalog
+
+        catalog._turn(s, tenant_id, "sku")
+        sku = sku.strip()
+        _number_is_free(s, tenant_id, None, sku)
     if group_id is not None:               # G1: a new item goes straight into the chosen (active) group
         from .item_groups import active_group_for_items      # (item_groups imports this module)
 
@@ -172,6 +179,19 @@ def _low(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
+def _number_is_free(s: Session, tenant_id: str, but: int | None, sku: str) -> None:
+    """Under the "sku" turn. "S-2" and "s-2" are one number: adding, correcting and a file read them alike."""
+    for item_id, other in s.execute(select(Item.id, Item.sku).where(Item.tenant_id == tenant_id).order_by(Item.id)):
+        if item_id != but and other.casefold() == sku.casefold():
+            raise Conflict("an item with this SKU exists")
+
+
+def _made_in_batches(s: Session, tenant_id: str, item_id: int) -> bool:
+    """Read with the item's row locked: a batch recipe is saved under the same lock."""
+    return bool(s.scalar(select(func.count()).select_from(Recipe).where(
+        Recipe.tenant_id == tenant_id, Recipe.output_item_id == item_id)))
+
+
 def update_item(s: Session, tenant_id: str, item_id: int, *, was: dict, now: dict) -> tuple[Item, dict]:
     """Correct the name, the number, the kind or the group of goods. The unit stays: stock and recipes are
     counted in it. ``was`` is what the person saw: if somebody changed it since, nothing is written.
@@ -194,20 +214,19 @@ def update_item(s: Session, tenant_id: str, item_id: int, *, was: dict, now: dic
     if any(getattr(it, f) != was[f] for f in new):
         raise Conflict("somebody changed this meanwhile")
     changed = {f: [was[f], v] for f, v in new.items() if v != was[f]}
-    if "sku" in changed or "name" in changed:
-        for x in s.execute(select(Item.id, Item.sku, Item.name, Item.active).where(
-                Item.tenant_id == tenant_id, Item.id != item_id).order_by(Item.id)):
-            if "sku" in changed and x.sku.casefold() == new["sku"].casefold():
-                raise Conflict("an item with this SKU exists")
-            if "name" in changed and x.active and _low(x.name) == _low(new["name"]) != _low(was["name"]):
+    if "sku" in changed:
+        _number_is_free(s, tenant_id, item_id, new["sku"])
+    if "name" in changed:
+        for x in s.execute(select(Item.sku, Item.name).where(Item.tenant_id == tenant_id, Item.id != item_id,
+                                                             Item.active.is_(True)).order_by(Item.id)):
+            if _low(x.name) == _low(new["name"]) != _low(was["name"]):
                 raise Conflict(f"goods with this name exist already: {x.sku}")
     if "kind" in changed:
         seller = s.scalar(select(Product.name).where(Product.tenant_id == tenant_id, Product.stock_mode == "item",
                                                      Product.stock_item_id == item_id).order_by(Product.id).limit(1))
         if seller is not None and new["kind"] not in ("finished", "resale"):
             raise InvalidInventory(f"these goods are sold directly: {seller}")
-        if new["kind"] == "resale" and s.scalar(select(func.count()).select_from(Recipe).where(
-                Recipe.tenant_id == tenant_id, Recipe.output_item_id == item_id)):
+        if new["kind"] == "resale" and _made_in_batches(s, tenant_id, item_id):
             raise InvalidInventory("these goods are made by a batch recipe")
     for f, (_before, after) in changed.items():
         setattr(it, f, after)
@@ -266,7 +285,7 @@ def create_supplier(s: Session, tenant_id: str, *, code: str, name: str) -> Supp
 
 def _item(s: Session, tenant_id: str, item_id: int, *, lock: bool = False) -> Item:
     q = select(Item).where(Item.id == item_id, Item.tenant_id == tenant_id)
-    it = s.scalar(q.with_for_update().execution_options(populate_existing=True) if lock else q)
+    it = s.scalar(q.with_for_update(key_share=True).execution_options(populate_existing=True) if lock else q)
     if it is None:
         raise NotFound(f"item {item_id} not found")
     return it
@@ -1662,7 +1681,8 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
             set_stock_mode(s, tenant_id, p, "recipe", None, now)
         key = Recipe.product_id == product_id
     else:
-        _item(s, tenant_id, output_item_id)
+        if _item(s, tenant_id, output_item_id, lock=True).kind == "resale":      # the other side: update_item
+            raise InvalidInventory("these goods are bought and sold as they are")
         key = Recipe.output_item_id == output_item_id
     version = (s.scalar(select(func.coalesce(func.max(Recipe.version), 0)).where(
         Recipe.tenant_id == tenant_id, key)) or 0) + 1
@@ -1677,6 +1697,9 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
 def new_sold_item(s: Session, tenant_id: str, *, product_id: int, name: str, group_id: int | None) -> Item:
     """The stock item of an offer sold as it is bought (a bottle): counted in pieces, under the offer's own
     number. So the same request sent twice, or two people at once, make one item: the second gets a 409."""
+    from . import catalog
+
+    catalog._turn(s, tenant_id, "sku")                     # before the product's row, as a file with products does
     sku = s.scalar(select(Product.sku).where(Product.id == product_id, Product.tenant_id == tenant_id).with_for_update())
     if sku is None:
         raise NotFound("product not found")
@@ -1712,7 +1735,7 @@ def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | Non
         if it.kind not in ("finished", "resale"):
             if not (as_resale and it.kind == "ingredient"):
                 raise InvalidInventory("only finished or resale items can be sold directly")
-            it.kind = "resale"
+            it.kind = "finished" if _made_in_batches(s, tenant_id, item_id) else "resale"
         if before == {"mode": "item", "item": item_id}:
             return p, None
         set_stock_mode(s, tenant_id, p, "item", item_id, now)

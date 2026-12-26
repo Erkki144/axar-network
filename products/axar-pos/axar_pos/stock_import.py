@@ -247,7 +247,7 @@ def apply_goods(s: Session, tenant_id: str, text: str, *, seen_hash: str, actor:
         if isinstance(fields.get("group_id"), tuple):
             fields["group_id"] = made[groups._low(fields["group_id"])]
         if r["action"] == "new":
-            inventory.create_item(s, tenant_id, **fields)
+            inventory.create_item(s, tenant_id, number_checked=True, **fields)
         elif r["action"] == "change":
             if "name" in fields:
                 renamed.append({"item": r["item"].id, "was": r["item"].name, "now": fields["name"]})

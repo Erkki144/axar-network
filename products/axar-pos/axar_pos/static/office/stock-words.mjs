@@ -11,6 +11,7 @@ export const SAID = [
   [/somebody changed this meanwhile/, () => 'Keegi muutis neid andmeid vahepeal. Vajuta „Loobu“, ava vaade uuesti ja vaata üle.'],
   [/the item needs a number/, () => 'Sisesta kauba kood.'],
   [/these goods are sold directly: (.+)/, (m) => `Toode „${m[1]}“ müüb seda kaupa otse: liik saab olla ainult müügikaup või valmistoode.`],
+  [/these goods are bought and sold as they are/, () => 'See on müügikaup, mida ostetakse valmis. Partii retsepti jaoks muuda enne kauba liiki.'],
   [/these goods are made by a batch recipe/, () => 'Seda kaupa toodetakse partii retseptiga: see ei saa olla müügikaup.'],
   [/not found/, () => 'Seda enam ei leitud. Ava vaade uuesti.'],
   [/no active pack with this code/, () => 'Selle koodiga pakendit ei ole.'],
