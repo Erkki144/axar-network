@@ -6,7 +6,9 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from sqlalchemy import update
 
+from axar_pos import stock_import
 from axar_pos.models import Item
 from test_inventory import KG, deliver, inv  # noqa: F401  (inv is a fixture)
 from test_stock_import import errors, items, load, look, size
@@ -143,3 +145,33 @@ def test_another_company_sees_nothing_of_it(kitchen, b):
     other = b.as_role("manager")
     assert "Supipõhi" not in other.get("/api/v1/inventory/batch-recipes/export").text
     assert "valmivat kaupa „POHI“ ei ole" in errors(look(other, WHAT, HEAD + "POHI;;5;l;;Kartul;1;kg\n"))
+
+
+def test_a_name_that_moves_while_the_file_is_read_writes_nothing(kitchen, monkeypatch):
+    """The goods are locked by what the first reading found. A name that meant other goods at that moment, and is
+    back for the second reading, left the real ones unlocked although the preview matched (PRIME on #337)."""
+    k, m, real, calls = kitchen, kitchen["m"], stock_import._recipes, []
+    text = HEAD + ";Supipõhi;5;l;;Kartul;2;kg\n"
+    seen = look(m, WHAT, text)["hash"]
+
+    def rename(s, item_id, name):
+        s.execute(update(Item).where(Item.id == item_id).values(name=name).execution_options(synchronize_session=False))
+        s.expire_all()
+
+    def moved(s, *a, **kw):
+        calls.append(1)
+        if len(calls) > 1:
+            return real(s, *a, **kw)
+        rename(s, k["Supipõhi"], "Ajutine")
+        rename(s, k["Supp portsjon"], "Supipõhi")
+        out = real(s, *a, **kw)
+        rename(s, k["Supp portsjon"], "Supp portsjon")
+        rename(s, k["Supipõhi"], "Supipõhi")
+        return out
+    monkeypatch.setattr(stock_import, "_recipes", moved)
+    before = size(k["app"])
+    r = m.post(f"/api/v1/inventory/{WHAT}/import", {"text": text, "hash": seen})
+    assert r.status_code == 409 and "vahepeal muutunud" in r.text and len(calls) == 2
+    monkeypatch.undo()
+    assert size(k["app"]) == before
+    assert m.post(f"/api/v1/inventory/{WHAT}/import", {"text": text, "hash": seen}).status_code == 200
