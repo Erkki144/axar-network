@@ -127,6 +127,7 @@ def test_what_the_person_saw_must_still_be_true(a):
     ln = bank(a, 1000)
     for cents in (999, 1001, 5000):                                  # not the sum the server finds
         assert decide(a, ln, inv, cents).json()["error"] == "bank_line_changed"
+    assert decide(a, ln | {"version": 5}, inv, 1000).status_code == 409    # decisions nobody has made
     bank(a, 400, inv["reference_no"])                                # the customer paid a part meanwhile
     r = decide(a, ln, inv, 1000)
     assert (r.status_code, r.json()["error"]) == (409, "bank_line_changed")
@@ -242,6 +243,7 @@ def test_a_decision_is_never_changed_afterwards(a, app):
 @pytest.mark.parametrize("broken", ["UPDATE bank_line_decisions SET amount_cents = 700",
                                     "UPDATE bank_line_decisions SET amount_cents = 500",
                                     "UPDATE customer_invoices SET paid_cents = 500",
+                                    "UPDATE bank_line_decisions SET amount_cents = 700; UPDATE customer_invoices SET paid_cents = 700",
                                     "DELETE FROM bank_line_decisions"])
 def test_r12_names_money_that_does_not_add_up(a, broken, database_urls):
     a.open_drawer(5000)
@@ -250,6 +252,7 @@ def test_r12_names_money_that_does_not_add_up(a, broken, database_urls):
     assert r12(a)["status"] == "ok"
     engine = create_engine(database_urls[1] or database_urls[0])     # past the app role and its grants
     with engine.begin() as c:
-        c.execute(text(broken))
+        for sql in broken.split("; "):
+            c.execute(text(sql))
     engine.dispose()
     assert r12(a)["status"] == "fail"
