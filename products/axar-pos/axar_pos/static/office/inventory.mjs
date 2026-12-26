@@ -103,10 +103,14 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     st.items = items.data; st.suppliers = suppliers.data; st.warehouses = warehouses.data; st.offers = offers.data;
   }
   const item = (id) => st.items.find((x) => x.id === id);
-  /** Every list of the stock: on a phone a row is a card, and each value keeps the name of its column. */
+  /** Every list of the stock: on a phone a row is a card, and each value keeps the name of its column. On a
+   *  computer the name of a column of numbers stands above the numbers, at their edge. */
   function rowsOf(table, th, tb) {
-    table.classList.add('stock-rows'); const names = [...th.querySelectorAll('th')].map((x) => x.textContent);
-    for (const tr of tb.rows) [...tr.cells].forEach((c, i) => { if (c.colSpan === 1 && names[i]) c.dataset.label = names[i]; });
+    table.classList.add('stock-rows'); const heads = [...th.querySelectorAll('th')];
+    for (const tr of tb.rows) [...tr.cells].forEach((c, i) => {
+      if (c.colSpan !== 1 || !heads[i]?.textContent) return;
+      c.dataset.label = heads[i].textContent; if (c.classList.contains('num')) heads[i].classList.add('num');
+    });
     table.append(th, tb);
   }
   /** The warehouses this person may act in; the server refuses the others (F114). Another place's warehouse is
@@ -178,6 +182,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   }
   /** Cost preview while a person types. Only the answer to the LATEST input is shown: a slower answer
    * to an earlier one (18 g after the unit became kg) is dropped, and the old sum goes away at once. */
+  // F119: the server gives a place manager no cost of another place (null). Such a cell is a dash, never 0 €.
+  const costCell = (cents, show = formatEuro) => el('td', 'num', cents == null ? '—' : show(cents));
+  const hiddenNote = (rows, key = 'value_cents') => (rows.some((r) => r[key] == null)
+    ? [el('p', 'muted costs-hidden', 'Teiste kohtade kogused on näha, omahinnad mitte.')] : []);
   function costPreview(out, read, show) {
     let gen = 0; let timer = null;
     return () => {
@@ -189,7 +197,9 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         let data = null; let error = null;
         try { ({ data } = await api('/api/v1/inventory/recipes/preview', { method: 'POST', body })); } catch (e) { error = e; }
         if (mine !== gen) return;
-        if (error) out.replaceChildren(el('p', 'dialog-error', errText(error))); else show(data);
+        if (error) { out.replaceChildren(el('p', 'dialog-error', errText(error))); return; }
+        show(data);
+        if (!wholeCompany()) out.append(el('p', 'muted', 'Arvutatud sinu koha lao hindadega.'));
       }, 150);
     };
   }
@@ -1361,7 +1371,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     await pressOver();
     if (gen !== stockGen) return;
     body.replaceChildren(el('div', 'section-label', 'Laoseis'),
-      el('p', 'muted', 'Väärtus on liikuva kaalutud keskmise omahinnaga (km-ta). Müügid kantakse laost maha automaatselt.'));
+      el('p', 'muted', 'Väärtus on liikuva kaalutud keskmise omahinnaga (km-ta). Müügid kantakse laost maha automaatselt.'), ...hiddenNote(rows));
     const order = el('button', 'secondary-btn', low.lines.length ? `Tellimine (${low.lines.length})` : 'Tellimine'); order.type = 'button'; order.id = 'ord-open';
     order.addEventListener('click', () => { st.order = 'list'; renderOrder(body); });
     body.append(order);
@@ -1379,11 +1389,11 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       const td = el('td'); td.append(open);
       tr.append(el('td', null, r.name), ...(many ? [el('td', 'inv-wh', whName(r.warehouse_id))] : []),
         el('td', 'num', formatQty(r.qty_micro, r.uom) + (r.negative ? ' ⚠' : '')),
-        el('td', 'num', formatEuro(r.value_cents)), el('td', 'num', r.unit_cost_micro ? unitCost(r.unit_cost_micro, r.uom) : '—'), td);
+        costCell(r.value_cents), el('td', 'num', r.unit_cost_micro ? unitCost(r.unit_cost_micro, r.uom) : '—'), td);
       tb.append(tr);
     }
     rowsOf(table, th, tb);
-    body.append(table, el('p', 'inv-total', `Laovaru kokku ${formatEuro(total)}`));
+    body.append(table, el('p', 'inv-total', `${wholeCompany() ? 'Laovaru' : 'Sinu koha laovaru'} kokku ${formatEuro(total)}`));
     if (variances.length) body.append(varianceBox(variances));
   }
 
@@ -1666,15 +1676,16 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     for (const m of moves) {
       const tr = el('tr'); tr.dataset.kind = m.kind;
       tr.append(el('td', null, m.business_date), el('td', null, KIND_ET[m.kind] || m.kind), el('td', null, whName(m.warehouse_id)),
-        el('td', 'num', m.qty_micro ? formatQty(m.qty_micro, r.uom) : '—'), el('td', 'num', formatEuro(m.value_cents)),
+        el('td', 'num', m.qty_micro ? formatQty(m.qty_micro, r.uom) : '—'), costCell(m.value_cents),
         el('td', 'num', m.cogs_cents ? formatEuro(m.cogs_cents) : ''));
       const source = el('td');
-      const details = opened.get(String(m.id)) || movementSource(m, r.item_id);
+      // The papers of another place are refused to its neighbour: no link that only says no (F117).
+      const details = m.value_cents == null ? null : opened.get(String(m.id)) || movementSource(m, r.item_id);
       if (details) source.append(details);
       tr.append(source);
       tb.append(tr);
     }
-    rowsOf(table, th, tb); body.append(table);
+    rowsOf(table, th, tb); body.append(...hiddenNote(moves), table);
   }
 
   // P1: how this item is bought. Folded away until needed (progressive disclosure); the size of
@@ -1789,10 +1800,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     for (const t of done) {
       const tr = el('tr'); tr.dataset.transfer = t.id;
       tr.append(el('td', null, t.business_date), el('td', null, whName(t.from_warehouse_id)), el('td', null, whName(t.to_warehouse_id)),
-        el('td', null, t.lines.map((l) => `${l.name} ${formatQty(l.qty_micro, l.uom)}`).join(', ')), el('td', 'num', formatEuro(t.value_cents)));
+        el('td', null, t.lines.map((l) => `${l.name} ${formatQty(l.qty_micro, l.uom)}`).join(', ')), costCell(t.value_cents));
       tb.append(tr);
     }
-    rowsOf(table, th, tb); body.append(table);
+    rowsOf(table, th, tb); body.append(...hiddenNote(done), table);
   }
 
   // ---------------------------------------------------------------- write-offs (#60 S1)
@@ -2603,16 +2614,16 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     for (const b of done) {
       const tr = el('tr'); tr.dataset.batch = b.id;
       const name = el('td', null, `${b.name}${b.short_ingredients ? ' ⚠' : ''}`);
-      name.append(stockEntriesDetails({
+      if (b.cost_cents != null) name.append(stockEntriesDetails({
         css: 'batch-stock-entries', path: `/api/v1/inventory/production/${encodeURIComponent(b.id)}/stock-entries`,
         empty: 'Selle partii laokandeid ei leitud.', recipeVersion: b.recipe_version, showCogs: false,
       }));
       tr.append(el('td', null, b.created_at.slice(0, 16).replace('T', ' ')), name,
         el('td', null, whName(b.warehouse_id)), el('td', 'num', formatQty(b.output_qty_micro, b.uom)),
-        el('td', 'num', formatEuro(b.cost_cents)), el('td', 'num', `${formatEuro(b.unit_cost_cents)}/${UOM_ET[b.uom] || b.uom}`));
+        costCell(b.cost_cents), costCell(b.unit_cost_cents, (x) => `${formatEuro(x)}/${UOM_ET[b.uom] || b.uom}`));
       tb.append(tr);
     }
-    rowsOf(table, th, tb); body.append(el('div', 'section-label', 'Toodetud partiid'), table);
+    rowsOf(table, th, tb); body.append(el('div', 'section-label', 'Toodetud partiid'), ...hiddenNote(done, 'cost_cents'), table);
   }
 
   /** Recipe rows -> {lines, problems}. Every problem names its ingredient and

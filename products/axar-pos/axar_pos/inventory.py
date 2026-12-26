@@ -2419,9 +2419,10 @@ def offer_net_price(s: Session, tenant_id: str, product: Product, on: date) -> i
 
 
 def preview_recipe(s: Session, tenant_id: str, *, product_id: int | None, lines: list[tuple[int, int]],
-                   yield_micro: int, on: date) -> dict:
+                   yield_micro: int, on: date, warehouse_ids: set[int] | None = None) -> dict:
     """Live cost while editing: cost per portion at current average costs,
-    food cost % of the NET selling price, and contribution margin."""
+    food cost % of the NET selling price, and contribution margin.
+    ``warehouse_ids``: a place manager's own warehouses; other places' costs are not used (F119)."""
     if yield_micro <= 0:
         raise InvalidInventory("yield must be positive")
     # F71: what a sale would cost, so the warehouses sales take from decide; of several places the dearest
@@ -2430,7 +2431,8 @@ def preview_recipe(s: Session, tenant_id: str, *, product_id: int | None, lines:
     for item, sells, unit_cost in s.execute(
             select(StockBalance.item_id, Warehouse.is_default, StockBalance.last_unit_cost_micro)
             .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
-            .where(StockBalance.tenant_id == tenant_id, StockBalance.last_unit_cost_micro > 0)):
+            .where(StockBalance.tenant_id == tenant_id, StockBalance.last_unit_cost_micro > 0,
+                   *([] if warehouse_ids is None else [StockBalance.warehouse_id.in_(warehouse_ids)]))):
         best[item] = max(best.get(item, (False, 0)), (sells, unit_cost))
     wh_costs = {item: unit_cost for item, (_sells, unit_cost) in best.items()}
     out_lines, total = [], 0
