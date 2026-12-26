@@ -118,9 +118,12 @@ class _Named:
         return hits[0] if hits else None
 
 
+CHANGED = "Andmed on vahepeal muutunud. Vaata eelvaade uuesti üle."
+
+
 def _done(s: Session, tenant_id: str, shown: dict, seen_hash: str) -> None:
     if shown["hash"] != seen_hash:
-        raise Conflict("Andmed on vahepeal muutunud. Vaata eelvaade uuesti üle.")
+        raise Conflict(CHANGED)
     if shown["counts"]["error"]:
         raise InvalidCatalog("Failis on vigaseid ridu; midagi ei loetud sisse.")
 
@@ -451,6 +454,8 @@ def apply_recipes(s: Session, tenant_id: str, text: str, *, seen_hash: str, now:
     s.scalars(select(of).where(of.tenant_id == tenant_id, of.id.in_(ids)).order_by(of.id)
               .with_for_update(key_share=True).execution_options(populate_existing=True)).all()
     shown, todo = _recipes(s, tenant_id, text, today, batch=batch)
+    if not {r["made"].id for r in todo if r["made"]} <= ids:        # a name moved to other goods between the two readings
+        raise Conflict(CHANGED)
     _done(s, tenant_id, shown, seen_hash)
     for r in todo:
         if r["action"] in ("new", "change"):
