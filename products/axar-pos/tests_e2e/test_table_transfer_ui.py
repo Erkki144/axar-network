@@ -60,7 +60,8 @@ def test_merge_two_tables_into_one_bill(tablet, server):
     expect(card(tablet, "Laud 02")).to_contain_text("2 tk")
 
 
-def test_lines_that_differ_are_not_merged_silently(tablet, server):
+def test_two_tables_with_the_same_item_noted_differently(tablet, server):
+    """ROADMAP_ONE 1.4: "gluteenivaba" and the plain one stand side by side; then one is taken to a third table."""
     open_drawer(tablet)
     tablet.click('[data-mode="tables"]')
     open_table(tablet, "Laud 02", ["Päevasupp"])
@@ -70,7 +71,47 @@ def test_lines_that_differ_are_not_merged_silently(tablet, server):
     tablet.click("#table-move-button")
     tablet.locator('#modal-content .table-card[data-action="merge"]', has_text="Laud 02").click()
     tablet.click("#table-move-confirm")
-    expect(tablet.locator("#modal-content")).to_contain_text("erinev märkus")
+    expect(tablet.locator("#order-message")).to_contain_text("Laud 01 arve liideti: Laud 02")
+    expect(tablet.locator("#basket-items .cart-row")).to_have_count(2)
+    expect(tablet.locator(".cart-note")).to_have_text(["↳ gluteenivaba"])
+    expect(tablet.locator("#subtotal")).to_have_text("11,80 €")
+    expect(card(tablet, "Laud 01")).to_contain_text("Vaba")
+    add(tablet, "Päevasupp")                                                   # the merged bill can be changed
+    expect(tablet.locator("#subtotal")).to_have_text("17,70 €")
+    tablet.click("#send-button")
+    expect(tablet.locator("#send-button")).to_contain_text("kööki saadetud")
+    [ticket] = server.api("/api/v1/kitchen/tickets")
+    assert sorted((ln["quantity"], ln["note"] or "") for ln in ticket["lines"]) == [(1, "gluteenivaba"), (2, "")]
+
+    # Table 3 has a plain one; the noted one goes there and stays a line of its own.
+    open_table(tablet, "Laud 03", ["Päevasupp"])
+    card(tablet, "Laud 02").click()
+    expect(tablet.locator("#basket-title")).to_contain_text("Laud 02 · arve")
+    tablet.click("#table-move-button")
+    tablet.click('#modal-content [data-move-mode="split"]')
+    tablet.get_by_label("Rohkem: Päevasupp (gluteenivaba)").click()
+    tablet.locator('#modal-content .table-card[data-action="merge"]', has_text="Laud 03").click()
+    tablet.click("#table-move-confirm")
+    expect(tablet.locator("#order-message")).to_contain_text("1 toodet tõsteti lauda Laud 03")
+    expect(tablet.locator("#subtotal")).to_have_text("11,80 €")
+    tables = {t["name"]: t["open_order"] for t in server.api("/api/v1/tables")}
+    there = server.api(f"/api/v1/orders/{tables['Laud 03']['id']}")
+    assert [(ln["quantity"], ln["sent_quantity"], ln["note"]) for ln in there["lines"]] == [(1, 0, None), (1, 1, "gluteenivaba")]
+
+
+def test_a_discount_on_one_of_two_equal_items_is_not_merged_silently(tablet, server):
+    open_drawer(tablet)
+    tablet.click('[data-mode="tables"]')
+    open_table(tablet, "Laud 02", ["Päevasupp"])
+    open_table(tablet, "Laud 01", ["Päevasupp"])
+    o = next(t["open_order"] for t in server.api("/api/v1/tables") if t["name"] == "Laud 02")
+    soup = server.api(f"/api/v1/orders/{o['id']}")["lines"][0]["product_id"]
+    call(server, "PUT", f"/api/v1/orders/{o['id']}/lines/{soup}/discount",
+         {"version": o["version"], "pct": 10, "reason_code": "STAFF"})
+    tablet.click("#table-move-button")
+    tablet.locator('#modal-content .table-card[data-action="merge"]', has_text="Laud 02").click()
+    tablet.click("#table-move-confirm")
+    expect(tablet.locator("#modal-content")).to_contain_text("erinev soodustus")
     expect(card(tablet, "Laud 01")).to_contain_text("1 tk")
 
 

@@ -1141,18 +1141,20 @@ def release_order(s: Session, tenant_id: str, order_id: str, expected_version: i
 
 
 def _partner(ln: OrderLine, there: list[OrderLine], doing: str) -> OrderLine | None:
-    """The line of the other bill that ``ln`` joins (a merge or a split); None = the product is not
-    there, so it stays a line of its own. A product that differs is refused: the waiter aligns it."""
+    """The line of the other bill that ``ln`` joins (a merge or a split); None = it stays a line of its own.
+
+    Note and course tell the lines of a product apart, as in ``set_lines``: "one without onion" goes
+    beside the plain one. Refused: two prices of one product on a bill (F62), two lines that only
+    their discount tells apart (``set_lines`` could not write them back), and a typed amount on both
+    bills (the till adds the next amount to the line it finds)."""
     same = [x for x in there if x.product_id == ln.product_id]
-    if not same:
-        return None
-    def key(x):
-        return (x.note, x.discount_pct, x.discount_reason, x.unit_price_cents, x.course)
-    other = next((x for x in same if key(x) == key(ln)), None)
-    if other is None or ln.unit_price_cents is not None:
-        raise LinesConflict("the same item differs on the two bills (note, discount, amount or course): align them first")
-    if ln.held_price_cents != other.held_price_cents:   # F62: one line has one price
+    if same and ln.unit_price_cents is not None:
+        raise LinesConflict("both bills have the same item with a typed amount: pay the bills separately")
+    if any(x.held_price_cents != ln.held_price_cents for x in same):
         raise LinesConflict(f"{doing} would change the amount owed (an item has different prices): pay the bills separately")
+    other = next((x for x in same if (x.note, x.course) == (ln.note, ln.course)), None)
+    if other is not None and (other.discount_pct, other.discount_reason) != (ln.discount_pct, ln.discount_reason):
+        raise LinesConflict("the same item has a different discount on the two bills: align them first")
     return other
 
 
@@ -1160,10 +1162,10 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
                  target_version: int, now: datetime) -> Order:
     """All lines of the open ``source`` bill join the open ``target`` bill (same place).
 
-    The same product on both bills becomes one line (quantities and sent quantities add
-    up) when its note, discount and typed price agree; otherwise nothing is merged
-    (409 lines_conflict) – the waiter aligns them first. Bills with payments are not
-    merged: their money belongs to one bill."""
+    The same product with the same note and course becomes one line (quantities and sent
+    quantities add up); with another note or course it stays a line of its own. When only the
+    discount differs, the product has two prices or a typed amount is on both, nothing is merged
+    (409 lines_conflict). Bills with payments are not merged: their money belongs to one bill."""
     if source_id == target_id:
         raise InvalidOrder("a bill cannot be merged into itself")
     src, dst = get_order(s, tenant_id, source_id), get_order(s, tenant_id, target_id)

@@ -121,10 +121,11 @@ def test_a_split_that_would_change_the_amount_owed_is_refused(a):
     assert bill(a, o["id"])["total_cents"] + bill(a, new["id"])["total_cents"] == total
 
 
-def test_a_differing_line_on_the_target_is_refused(a):
+def test_a_line_that_differs_only_in_its_discount_is_refused(a):
+    """Another note or course goes beside it (test_bill_same_item_twice.py); a discount alone does not."""
+    from test_discounts import discount
     o1 = set_lines(a, open_order(a, "A1"), [("SAI", 2)]).json()
-    o2 = a.c.put(f"/api/v1/orders/{open_order(a, 'A2')['id']}/lines", headers=a.h, json={
-        "version": 1, "lines": [{"product_id": a.product_id("SAI"), "quantity": 1, "note": "gluteenivaba"}]}).json()
+    o2 = discount(a, set_lines(a, open_order(a, "A2"), [("SAI", 1)]).json(), "SAI", 10).json()
     r = split(a, o1, "A2", [("SAI", 1)])
     assert r.status_code == 409 and r.json()["error"] == "lines_conflict"
     assert lines_of(a, o2["id"]) == {a.product_id("SAI"): (1, 0)}

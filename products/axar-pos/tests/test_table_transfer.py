@@ -84,10 +84,11 @@ def test_merge_adds_lines_and_keeps_kitchen_history(a, app):
     assert r11(app)["status"] == "ok", r11(app)
 
 
-def test_merge_is_refused_when_lines_differ_or_money_was_taken(a):
+def test_merge_is_refused_when_only_the_discount_differs_or_money_was_taken(a):
+    """Another note or course goes beside it (test_bill_same_item_twice.py); a discount alone does not."""
+    from test_discounts import discount
     o1 = set_lines(a, open_order(a, "A1"), [("SAI", 1)]).json()
-    o2 = a.c.put(f"/api/v1/orders/{open_order(a, 'A2')['id']}/lines", headers=a.h, json={
-        "version": 1, "lines": [{"product_id": a.product_id("SAI"), "quantity": 1, "note": "gluteenivaba"}]}).json()
+    o2 = discount(a, set_lines(a, open_order(a, "A2"), [("SAI", 1)]).json(), "SAI", 10).json()
     r = merge(a, o1, o2)
     assert r.status_code == 409 and r.json()["error"] == "lines_conflict"
     assert merge(a, o1, o1).status_code == 422                                   # into itself
