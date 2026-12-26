@@ -765,6 +765,7 @@ class SupplierDocIn(Strict):
     matches_document_id: Annotated[str | None, Field(max_length=36)] = None
     review: bool = False   # PRODUCT CORE S2: received line by line, posted only when every line is checked
     replaces_document_id: Annotated[str | None, Field(max_length=36)] = None   # the corrected version of this draft
+    paper_net_cents: Cents | None = None   # the total before VAT on the paper: checked, not stored
 
 
 class LineCheckIn(Strict):
@@ -3389,7 +3390,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             actor=who.staff_id, now=settings.clock(), matches_document_id=body.matches_document_id,
             on_learned=lambda change: changed_by(s, who, "stock.supplier_name_learned", change), review=body.review,
             replaces_document_id=body.replaces_document_id,
-            on_replaced=lambda was, new_id: changed_by(s, who, "stock.document_corrected", {**was, "now": new_id}))
+            on_replaced=lambda was, new_id: changed_by(s, who, "stock.document_corrected", {**was, "now": new_id}),
+            paper_net_cents=body.paper_net_cents)
         return doc_out(d, {})
 
     @app.post("/api/v1/inventory/documents/{document_id}/cancel")

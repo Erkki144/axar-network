@@ -159,3 +159,9 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .grp-new-item .inv-field:first-child { flex: 2 1 200px; }
 .office-app .grp-tools .inv-field input, .office-app .grp-new-item .inv-field :is(input, select), .office-app .grp-move .inv-field select { max-width: none; flex: none; }
 .office-app #item-q { flex: none; }
+/* A purchase: what the lines add up to, and whether the paper says the same. */
+.inv-check { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; margin: 12px 0; }
+.inv-check .inv-sums { flex: 1 0 100%; margin: 0; }
+.inv-fits { padding: 0 0 14px; font-weight: 700; }
+.inv-fits[data-fits=yes] { color: #1a5c50; }
+.inv-fits[data-fits=no] { color: #a3261d; }

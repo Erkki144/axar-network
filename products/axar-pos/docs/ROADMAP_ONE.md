@@ -72,20 +72,22 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    Ühendatud #324: sama mugavus töötajate, kohtade, kassade, seadmete, laudade, köökide ja kassa seadete
    vormides (F98); väljalogimine ei jäta järgmisele inimesele PIN-i ega võtit nähtavale (F97).
    Ühendatud #325: müügikoha hinnakirjad failist ja tagasi.
-   Mustand `claude/batch-recipe-file`: partii retseptid failist ja tagasi; fail ei kirjuta üle samal hetkel käsitsi
+   Ühendatud #337: partii retseptid failist ja tagasi; fail ei kirjuta üle samal hetkel käsitsi
    salvestatud retsepti (F105).
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
    Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.
 3. Retsepti kaoprotsent ja allergeenid (allergeenide sisu kinnitab omanik).
 4. E-arve faili lugemine: originaal jääb alles, inimene kinnitab read.
 5. Koondarve mitmele saatelehele, kreeditarve, taara ja teenuse read.
+   Ühendatud #340: kontori ja lao vormid täidetakse ühtemoodi, ka telefonis.
+   Mustand `claude/purchase-total-check`: ostuarve vorm näitab täitmise ajal kogusummat ja võrdleb seda paberiga.
 6. Tellimus tarnijale ja miinimumkogused.
 7. Arve dokument firmakliendile (PDF, saatmine).
 8. Raamatupidamise väljund valitud programmi.
 9. Kaubakaardi ja tarnija andmete parandamine; vanade ostuarvete otsing.
    Ühendatud #329: laokauba nimi, kood, liik ja rühm ning tarnija nimi ja kood on parandatavad (ainult kogu
    firma õigusega; ühik jääb); vana dokumendi leiab numbri, tarnija, kauba ja kuupäeva järgi (F100–F102).
-   Mustand `claude/goods-out-of-use`: kauba saab kasutusest võtta ja tagasi tuua; seda ei lubata, kui kaupa on laos või
+   Ühendatud #339: kauba saab kasutusest võtta ja tagasi tuua; seda ei lubata, kui kaupa on laos või
    midagi seda kasutab. Veel puudu: kahe sama kauba kokkupanek.
 
 ## 4. Suuremad otsused hiljemaks
