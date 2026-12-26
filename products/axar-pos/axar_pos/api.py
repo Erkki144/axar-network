@@ -3300,6 +3300,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inv_packs(item_id: int, who: Stockkeeper, s: Db, include_inactive: bool = False):
         return inventory.list_packs(s, who.tenant_id, item_id, include_inactive=include_inactive)
 
+    @app.get("/api/v1/inventory/items/{item_id}/last-prices")
+    def inv_last_prices(item_id: int, who: Stockkeeper, s: Db):
+        """Read-only: shown beside the price being typed, so a misplaced comma is seen at once."""
+        return inventory.last_prices(s, who.tenant_id, item_id)
+
     @app.put("/api/v1/inventory/packs/{pack_id}")
     def inv_pack_update(pack_id: int, body: PackUpdateIn, who: Stockkeeper, s: Db):
         p = s.scalar(select(inventory.ItemPack).where(inventory.ItemPack.id == pack_id,

@@ -55,3 +55,54 @@ def test_the_paper_is_compared_while_the_invoice_is_filled(page):  # noqa: F811
     expect(row).to_contain_text("14,04")                          # the list adds up as the form did
     expect(row).to_contain_text("sh transport 3,50")
     expect(row).to_contain_text("13,06")
+
+
+def test_the_last_price_stands_beside_the_new_one(page):  # noqa: F811
+    p = page
+    open_inventory(p)
+    add_goods(p, "Jahu", "Kartul")
+    tab(p, "invoices")
+
+    def start(no, supplier):
+        p.click("#new-invoice")
+        if p.locator("#inv-supplier option", has_text=supplier).count():
+            p.select_option("#inv-supplier", label=supplier)
+        else:
+            p.select_option("#inv-supplier", "new")
+            p.fill("#inv-new-supplier", supplier)
+        p.fill("#inv-no", no)
+
+    price = p.locator(".inv-line .inv-price")
+    start("T-1", "Talu OÜ")
+    line(p, 0, "Jahu (kg)", "10", "20,00", "2400")
+    expect(price).to_have_text("Ühiku hind 2,00 €/kg", use_inner_text=True)
+    p.click("#inv-save")
+    p.get_by_role("button", name="Kinnita ja võta lattu").click()
+    expect(p.locator("tr", has_text="T-1").first).to_contain_text("Kinnitatud")
+
+    start("T-2", "Talu OÜ")
+    line(p, 0, "Jahu (kg)", "10", "21,00", "2400")
+    expect(price).to_contain_text("Ühiku hind 2,10")
+    expect(price).to_contain_text("eelmine ost 2,00")
+    expect(price).not_to_contain_text("kontrolli")
+    p.fill(".inv-line .inv-net", "210,00")                         # the comma in the wrong place
+    expect(price).to_contain_text("Hind erineb palju: kontrolli kogust ja summat.")
+    p.fill(".inv-line .inv-net", "2,10")
+    expect(price).to_contain_text("kontrolli kogust")
+    line(p, 0, "Kartul (kg)", "10", "21,00", "2400")               # other goods: nothing known, nothing to compare
+    expect(price).to_have_text("Ühiku hind 2,10 €/kg", use_inner_text=True)
+    line(p, 0, "Jahu (kg)", "10", "21,00", "2400")
+    expect(price).to_contain_text("eelmine ost 2,00")
+    p.route("**/last-prices", lambda r: r.abort())                 # no answer: the price of the flour does not stay
+    line(p, 0, "Kartul (kg)", "10", "21,00", "2400")
+    expect(price).to_have_text("Ühiku hind 2,10 €/kg", use_inner_text=True)
+    p.unroute("**/last-prices")
+    line(p, 0, "Jahu (kg)", "10", "21,00", "2400")
+    expect(price).to_contain_text("eelmine ost 2,00")
+    p.select_option("#inv-supplier", "new")                        # another supplier: whose price it was
+    expect(price).to_contain_text(", Talu OÜ)")
+    p.locator(".inv-line .inv-unit").select_option("new-pack")     # 2 bags of 5 kg: still the price of a kilo
+    p.fill(".inv-line .inv-new-pack", "Kott")
+    p.fill(".inv-line .inv-new-pack-size", "5")
+    p.fill(".inv-line .inv-qty", "2")
+    expect(price).to_contain_text("Ühiku hind 2,10")

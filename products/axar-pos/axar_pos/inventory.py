@@ -529,6 +529,25 @@ def list_packs(s: Session, tenant_id: str, item_id: int, *, include_inactive: bo
     return [_pack_out(p) for p in s.scalars(q.order_by(ItemPack.id))]
 
 
+def last_prices(s: Session, tenant_id: str, item_id: int) -> list[dict]:
+    """What these goods last cost on a posted document, before VAT and without the freight: one row per supplier,
+    the newest first. Goods that came for nothing (a note without prices, a gift) say nothing about the price."""
+    _item(s, tenant_id, item_id)
+    newest = (SupplierDocument.doc_date.desc(), SupplierDocument.posted_at.desc(), SupplierDocument.id.desc(),
+              SupplierDocumentLine.line_no.desc())
+    rows = (select(SupplierDocument.supplier_id, SupplierDocument.doc_no, SupplierDocument.doc_date,
+                   SupplierDocumentLine.net_cents, SupplierDocumentLine.qty_micro,
+                   func.row_number().over(partition_by=SupplierDocument.supplier_id, order_by=newest).label("nth"),
+                   func.row_number().over(order_by=newest).label("place"))
+            .join(SupplierDocumentLine, SupplierDocumentLine.document_id == SupplierDocument.id)
+            .where(SupplierDocument.tenant_id == tenant_id, SupplierDocumentLine.tenant_id == tenant_id,
+                   SupplierDocument.status == "posted", SupplierDocumentLine.item_id == item_id,
+                   SupplierDocumentLine.net_cents > 0).subquery())
+    return [{"supplier_id": r.supplier_id, "doc_no": r.doc_no, "doc_date": r.doc_date.isoformat(),
+             "unit_cost_micro": _unit_cost_micro(r.net_cents, r.qty_micro)}
+            for r in s.execute(select(rows).where(rows.c.nth == 1).order_by(rows.c.place))]
+
+
 def update_pack(s: Session, tenant_id: str, pack_id: int, *, name: str | None = None,
                 active: bool | None = None) -> ItemPack:
     """Only the label and the active flag change; size, codes and item are history."""
