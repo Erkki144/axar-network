@@ -3739,7 +3739,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inventory/price-variances")
     def inv_price_variances(who: Stockkeeper, s: Db):
-        return inventory.price_variances(s, who.tenant_id)
+        return inventory.price_variances(s, who.tenant_id, _purchase_warehouses(s, who))
 
     @app.get("/api/v1/inventory/margin")
     def inv_margin(who: Stockkeeper, s: Db, business_date: date | None = None):
@@ -3789,7 +3789,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         vis = who.visible_locations()
         return [{"id": w.id, "code": w.code, "name": w.name, "location_id": w.location_id, "is_default": w.is_default,
                  "can_receive": vis is None or w.location_id in vis}
-                for w in s.scalars(select(inventory.Warehouse).where(inventory.Warehouse.tenant_id == who.tenant_id))]
+                for w in s.scalars(select(inventory.Warehouse).where(inventory.Warehouse.tenant_id == who.tenant_id)
+                                   .order_by(inventory.Warehouse.id))]
 
     @app.get("/api/v1/inventory/documents")
     def inv_docs(who: Stockkeeper, s: Db, status: Literal["draft", "posted", "cancelled"] | None = None,

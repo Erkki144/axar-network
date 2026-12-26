@@ -12,10 +12,12 @@ from __future__ import annotations
 import time
 
 import httpx
+import pytest
 from playwright.sync_api import expect
 
 from conftest import HEADERS
 from test_inventory_ui import open_inventory, page  # noqa: F401  (fixture)
+from test_stock_forms_ui import api
 
 
 def new_invoice(p, no):
@@ -180,3 +182,44 @@ def test_a_pack_saved_during_a_live_redraw_stays_on_the_screen(page):  # noqa: F
     expect(moves).to_have_count(before + 1, timeout=10_000)                 # the redraw has finished
     expect(saved).to_have_count(1)
     expect(p.locator("#pack-name")).to_have_value("")
+
+
+@pytest.mark.parametrize("broken", ["before", "after"])
+def test_two_new_bags_never_become_two_kilos(page, broken):
+    """F113: the list of packs fails around making the new pack; the second save still books 2 bags of 25 kg."""
+    p = page
+    open_inventory(p)
+    new_invoice(p, "A-2050")
+    p.select_option("#inv-supplier", "new")
+    p.fill("#inv-new-supplier", "Talu OÜ")
+    line = p.locator(".inv-line").first
+    line.locator(".inv-item").select_option("new")
+    line.locator(".inv-new-item").fill("Jahu")
+    line.locator(".inv-unit").select_option("new-pack")
+    line.locator(".inv-new-pack").fill("Kott 25 kg")
+    line.locator(".inv-new-pack-size").fill("25")
+    line.locator(".inv-qty").fill("2")
+    line.locator(".inv-net").fill("50,00")
+    made, failed = [], []
+
+    def answer(route):
+        if route.request.method == "POST":
+            made.append(1)
+        elif not failed and (broken == "before" or made):
+            failed.append(1)
+            return route.fulfill(status=503, content_type="application/json", body='{"message":"Pakendeid ei saanud lugeda"}')
+        return route.continue_()
+
+    p.route("**/api/v1/inventory/items/*/packs", answer)
+    p.click("#inv-save")
+    row = p.locator("tr[data-doc='A-2050']").first
+    if broken == "before":
+        expect(p.locator(".inv-form .dialog-error")).to_contain_text("Pakendeid ei saanud lugeda")
+        assert not made                                                # nothing half made, and the line is as typed
+        expect(line.locator(".inv-unit")).to_have_value("new-pack")
+        expect(line.locator(".inv-qty-hint")).to_have_text("= 50 kg")
+        p.click("#inv-save")
+    expect(row).to_contain_text("Mustand")
+    assert len(made) == 1
+    saved = next(d for d in api(p, "/api/v1/inventory/documents")[1] if d["doc_no"] == "A-2050")["lines"]
+    assert [(x["qty_micro"], x["pack_count"]) for x in saved] == [(50_000_000, 2)]

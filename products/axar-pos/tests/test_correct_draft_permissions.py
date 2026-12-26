@@ -134,3 +134,30 @@ def test_last_price_source_respects_document_scope(kitchen,shop,world):
     assert adm.post(f"{DOCS}/{adjusted}/post").status_code==200
     assert adm.get(url).json()[0]["doc_no"]=="FOREIGN-ADJUSTMENT"
     assert local.get(url).json()[0]["doc_no"]=="LOCAL-PRICE"
+
+
+def test_an_open_price_difference_is_seen_by_its_own_place(kitchen, shop, world):  # noqa: F811
+    """F115: the list names an invoice and a sum, so it follows the same right as the invoice itself."""
+    adm, local = kitchen["adm"], manager_office(shop, world, shop["manager"])
+    url = "/api/v1/inventory/price-variances"
+
+    def late(wh, no, invoice_wh=None):
+        item = adm.post("/api/v1/inventory/items", {"sku": no, "name": no, "kind": "ingredient", "uom": "kg"}).json()["id"]
+
+        def line(cents):
+            return [{"item_id": item, "qty_micro": KG, "net_cents": cents, "vat_rate_bp": 2400}]
+
+        note = _created(_receipt(kitchen, adm, wh, f"{no}-S", lines=line(500)))
+        assert adm.post(f"{DOCS}/{note}/post").status_code == 200
+        back = adm.post(f"{DOCS}/{note}/returns", {"item_id": item, "qty_micro": KG // 2, "return_no": no})
+        assert back.status_code == 201, back.text
+        inv = _created(_receipt(kitchen, adm, invoice_wh or wh, f"{no}-A", doc_type="invoice", matches_document_id=note,
+                                lines=line(900)))
+        assert adm.post(f"{DOCS}/{inv}/post").status_code == 200
+
+    late(kitchen["w1"], "OMA")
+    late(kitchen["w2"], "VOORAS")
+    late(kitchen["w2"], "SEGA", invoice_wh=kitchen["w1"])              # an invoice here for the goods of another place
+    assert {v["doc_no"] for v in adm.get(url).json()} == {"OMA-A", "VOORAS-A", "SEGA-A"}
+    assert {v["doc_no"] for v in local.get(url).json()} == {"OMA-A"}
+    assert world.admin(tenant="t-b").get(url).json() == []

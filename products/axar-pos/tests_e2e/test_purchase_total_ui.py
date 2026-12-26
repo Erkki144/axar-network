@@ -211,3 +211,75 @@ def test_location_manager_receives_only_in_own_warehouse(browser,auth_server):
         assert not errors,errors
     finally:
         ctx.close()
+
+
+def test_the_stock_forms_offer_a_manager_their_own_warehouse(browser, auth_server):  # noqa: F811
+    """F114: another place's warehouse is older, so it used to be the first choice, and the server refused it."""
+    import time
+
+    import httpx
+
+    from axar_pos import auth
+    from test_refund_limit_ui import owner_token
+    srv = auth_server
+    h = {"Authorization": f"Bearer {owner_token(srv)}"}
+
+    def api(method, path, body=None, status=201):
+        r = httpx.request(method, srv.base + "/api/v1" + path, headers=h, json=body, timeout=10)
+        assert r.status_code == status, r.text
+        return r.json()
+
+    far = api("GET", "/inventory/warehouses", status=200)[0]
+    place = api("POST", "/admin/locations", {"code": "SADAM", "name": "Sadama kohvik"})
+    own = place["warehouses"][0]["id"]
+    second = api("POST", "/inventory/warehouses", {"location_id": place["id"], "code": "KYLM", "name": "Külmladu"})["id"]
+    assert far["id"] < own < second and far["location_id"] != place["id"]
+    goods = api("POST", "/inventory/items", {"sku": "KART-O", "name": "Testkartul", "kind": "ingredient", "uom": "kg"})["id"]
+    soup = api("POST", "/inventory/items", {"sku": "SUPP-O", "name": "Testsupp", "kind": "finished", "uom": "pcs"})["id"]
+    api("POST", "/inventory/recipes", {"output_item_id": soup, "valid_from": "2026-01-01", "yield_micro": 1_000_000,
+                                       "lines": [{"item_id": goods, "qty_micro": 1_000_000}]})
+    sup = api("POST", "/inventory/suppliers", {"code": "TALU-O", "name": "Testtalu"})["id"]
+    doc = api("POST", "/inventory/documents", {
+        "supplier_id": sup, "doc_type": "delivery_note", "doc_no": "O-1", "doc_date": "2026-03-10", "warehouse_id": own,
+        "lines": [{"item_id": goods, "qty_micro": 10_000_000, "net_cents": 1000, "vat_rate_bp": 2400}]})["id"]
+    api("POST", f"/inventory/documents/{doc}/post", status=200)
+    staff = api("POST", "/admin/staff", {"display_name": "Kohajuht", "roles": [{"role": "manager", "location_id": place["id"]}]})["id"]
+    secret = api("PUT", f"/admin/staff/{staff}/credentials", {"login": "sadamajuht", "password": "test-local-manager-123"},
+                 200)["totp_secret"]
+    ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+    p = ctx.new_page()
+    try:
+        p.goto(srv.base + "/office/")
+        p.fill("#login-tenant", "demo")
+        p.fill("#login-user", "sadamajuht")
+        p.fill("#login-password", "test-local-manager-123")
+        p.fill("#login-totp", auth.totp_at(secret, int(time.time()) // 30))
+        p.click("#login-submit")
+        p.click("#area-inventory")
+
+        def choices(box):
+            expect(p.locator(box)).to_have_value(str(own))
+            return [int(o.get_attribute("value")) for o in p.locator(f"{box} option").all()]
+
+        tab(p, "transfers")
+        assert choices("#tr-from") == [own, second]
+        expect(p.locator(f"#tr-to option[value='{far['id']}']")).to_have_count(1)     # goods may be sent to another place
+        assert p.locator("#tr-to").input_value() != str(own)
+        tab(p, "counts")
+        assert choices("#cnt-wh") == [own, second]
+        tab(p, "production")
+        p.select_option("#prod-item", str(soup))
+        assert choices("#prod-wh") == [own, second]
+        tab(p, "writeoffs")                                       # and nobody has to touch it: the write-off is booked
+        assert choices("#wo-wh") == [own, second]
+        p.select_option("#wo-item", f"i{goods}")
+        p.fill("#wo-qty", "2")
+        p.click("#wo-save")
+        for _ in range(20):
+            done = api("GET", "/inventory/write-offs", status=200)
+            if done:
+                break
+            p.wait_for_timeout(100)
+        assert [x["warehouse_id"] for x in done] == [own], done
+    finally:
+        ctx.close()

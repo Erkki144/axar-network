@@ -106,6 +106,15 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     for (const tr of tb.rows) [...tr.cells].forEach((c, i) => { if (c.colSpan === 1 && names[i]) c.dataset.label = names[i]; });
     table.append(th, tb);
   }
+  /** The warehouses this person may act in; the server refuses the others (F114). Another place's warehouse is
+   *  offered only where goods are sent to. Returns false when there is none to choose. */
+  const ownWarehouses = () => st.warehouses.filter((w) => w.can_receive !== false);
+  function fillOwn(select, chosen = (w, i) => i === 0) {
+    const own = ownWarehouses();
+    select.append(...(own.length ? own.map((w, i) => option(w.id, w.name, chosen(w, i))) : [option('', 'Sinu kohal pole ladu')]));
+    select.disabled = !own.length;
+    return own.length > 0;
+  }
   const whName = (id) => st.warehouses.find((w) => w.id === id)?.name || `ladu ${id}`;
   const errText = (e) => (e instanceof ApiError && e.status === 403 ? 'Selleks on vaja omanikku või kõigi asukohtade juhti.' : said(e));
   /** The problem beside the form, and the person in the field that needs them. */
@@ -588,7 +597,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     add.addEventListener('click', () => renderInvoiceForm(body));
     const addNote = el('button', 'secondary-btn inv-add', 'Uus saateleht'); addNote.type = 'button'; addNote.id = 'new-note';
     addNote.addEventListener('click', () => renderInvoiceForm(body, null, { type: 'delivery_note' }));
-    const canReceive = st.warehouses.some(w => w.can_receive !== false);
+    const canReceive = ownWarehouses().length > 0;
     add.disabled = addNote.disabled = !canReceive;
     head.append(el('div', 'section-label', 'Ostuarved ja saatelehed'), add, addNote);
     if (!canReceive) head.append(el('span', 'muted', 'Sul pole kauba vastuvõtuks ühtegi lubatud ladu.'));
@@ -947,7 +956,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const no = el('input'); no.id = 'inv-no'; no.autocomplete = 'off';
     const dt = el('input'); dt.id = 'inv-date'; dt.type = 'date'; dt.value = today();
     const whSel = el('select'); whSel.id = 'inv-warehouse';
-    whSel.append(...st.warehouses.filter(w => w.can_receive !== false).map((w) => option(w.id, w.name, w.is_default)));
+    fillOwn(whSel, (w) => w.is_default);
     const freight = el('input'); freight.id = 'inv-freight'; freight.inputMode = 'decimal'; freight.placeholder = '0,00';
     const review = el('label', 'inv-review'); const reviewc = el('input'); reviewc.type = 'checkbox'; reviewc.id = 'inv-review';
     review.append(reviewc, el('span', null, 'Kontrolli kaup enne lattu võtmist (rida-realt: OK / puudu / kahjustatud / üle)'));
@@ -1318,9 +1327,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       if (unit.value === 'base') return { ...out, qty_micro: parseQty(qty.value) };
       if (unit.value === 'new-pack') {
         const size = newPackSize();
+        const known = await packsOf(itemId);       // asked before the pack is made: a failure leaves the line as it was typed
         const { data } = await api(`/api/v1/inventory/items/${itemId}/packs`, { method: 'POST',
           body: { name: packName.value.trim(), qty_micro: size } });
-        packCache.delete(itemId);
+        packCache.set(itemId, [...known, data]);   // no second question that could fail and turn 2 packs into 2 kg (F113)
         if (!(await refreshUnits(data.id))) throw wrong('Kauba valik muutus. Kontrolli pakendit.', itSel);
         unit.value = String(data.id); showUnit();
       }
@@ -1736,12 +1746,14 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     if (st.warehouses.length < 2) { body.append(stateBox('ok', 'Liikumiseks on vaja vähemalt kahte ladu (iga uus koht saab oma lao).')); return; }
     transferKey = transferKey || crypto.randomUUID();
     const from = el('select'); from.id = 'tr-from'; const to = el('select'); to.id = 'tr-to';
-    st.warehouses.forEach((w, i) => { from.append(option(w.id, w.name, i === 0)); to.append(option(w.id, w.name, i === 1)); });
+    const mayAct = fillOwn(from);
+    const other = st.warehouses.find((w) => String(w.id) !== from.value);
+    to.append(...st.warehouses.map((w) => option(w.id, w.name, w === other)));
     const it = el('select'); it.id = 'tr-item';
     goodsSelect(it, st.items); remember('tr-from', from); remember('tr-to', to);
     const amount = qtyBox('tr', it); const { qty } = amount;
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'tr-msg';
-    const go = el('button', 'primary-btn', 'Liiguta'); go.type = 'button'; go.id = 'tr-save';
+    const go = el('button', 'primary-btn', 'Liiguta'); go.type = 'button'; go.id = 'tr-save'; go.disabled = !mayAct;
     enterPresses([qty], go);
     press(go, 'click', async () => {
       const q = amount.read();
@@ -1793,7 +1805,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     if (flash) body.append(stateBox('ok', flash));
     writeOffKey = writeOffKey || crypto.randomUUID();
     const wh = el('select'); wh.id = 'wo-wh';
-    st.warehouses.forEach((w, i) => wh.append(option(w.id, w.name, i === 0)));
+    const mayAct = fillOwn(wh);
     const what = el('select'); what.id = 'wo-item'; what.setAttribute('aria-label', 'Mahakantav kaup');
     const g1 = el('optgroup'); g1.label = 'Laokaup';
     goodsSelect(what, st.items, { prefix: 'i', into: g1 });
@@ -1812,7 +1824,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     remember('wo-wh', wh); remember('wo-reason', reason);
     const note = el('input'); note.id = 'wo-note'; note.maxLength = 300; note.placeholder = 'selgitus (muu puhul kohustuslik)';
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'wo-msg';
-    const go = el('button', 'primary-btn', 'Kanna maha'); go.type = 'button'; go.id = 'wo-save';
+    const go = el('button', 'primary-btn', 'Kanna maha'); go.type = 'button'; go.id = 'wo-save'; go.disabled = !mayAct;
     enterPresses([qty, note], go);
     press(go, 'click', async () => {
       const offer = what.value.startsWith('p'); const id = Number(what.value.slice(1));
@@ -1875,10 +1887,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         'Pärast loendushetke tehtud müügid jäävad alles.'));
     if (flash) body.append(stateBox('ok', flash));
     const wh = el('select'); wh.id = 'cnt-wh';
-    st.warehouses.forEach((w, i) => wh.append(option(w.id, w.name, i === 0)));
+    const mayAct = fillOwn(wh);
     const note = el('input'); note.id = 'cnt-note'; note.maxLength = 300; note.placeholder = 'nt kuu lõpp';
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'cnt-msg';
-    const go = el('button', 'primary-btn', 'Alusta inventuuri'); go.type = 'button'; go.id = 'cnt-new';
+    const go = el('button', 'primary-btn', 'Alusta inventuuri'); go.type = 'button'; go.id = 'cnt-new'; go.disabled = !mayAct;
     remember('cnt-wh', wh); enterPresses([note], go);
     press(go, 'click', async () => {
       go.disabled = true;
@@ -2538,10 +2550,10 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
   function produceForm(out, recipe, body) {
     produceKey = produceKey || crypto.randomUUID();
     const wh = el('select'); wh.id = 'prod-wh';
-    st.warehouses.forEach((w, i) => wh.append(option(w.id, w.name, i === 0)));
+    const mayAct = fillOwn(wh);
     const n = el('input'); n.id = 'prod-batches'; n.inputMode = 'numeric'; n.value = '1';
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'prod-msg';
-    const go = el('button', 'primary-btn', 'Toota'); go.type = 'button'; go.id = 'prod-go';
+    const go = el('button', 'primary-btn', 'Toota'); go.type = 'button'; go.id = 'prod-go'; go.disabled = !mayAct;
     remember('prod-wh', wh); enterPresses([n], go);
     press(go, 'click', async () => {
       const batches = /^\d{1,5}$/.test(n.value.trim()) ? Number(n.value.trim()) : 0;
