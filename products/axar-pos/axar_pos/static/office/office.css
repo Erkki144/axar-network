@@ -165,3 +165,6 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .inv-fits { padding: 0 0 14px; font-weight: 700; }
 .inv-fits[data-fits=yes] { color: #1a5c50; }
 .inv-fits[data-fits=no] { color: #a3261d; }
+.inv-price { flex-basis: 100%; font-size: 14px; color: #4f6460; }
+.inv-price:empty { display: none; }
+.inv-price-far { color: #a3261d; font-weight: 700; }

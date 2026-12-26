@@ -1121,9 +1121,11 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       const n = /^\d{1,7}$/.test(qty.value.trim()) ? Number(qty.value.trim()) : 0;
       const size = unit.value === 'new-pack' ? newPackSize() : packNow()?.qty_micro;
       hint.textContent = inPacks && n > 0 && size ? `= ${formatQty(size * n, uomNow())}` : '';
+      showPrice();
     }
     async function refreshUnits(selectPack) {
       const id = Number(itSel.value);
+      readPrices().catch(() => {});                // only a help: the line is filled without it too
       packs = id ? await packsOf(id) : [];
       unit.replaceChildren(option('base', UOM_ET[uomNow()]),
         ...packs.map((x) => option(x.id, `${x.name} (${formatQty(x.qty_micro, uomNow())})`, x.id === selectPack)),
@@ -1146,6 +1148,33 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const rem = el('label', 'inv-remember'); const remc = el('input'); remc.type = 'checkbox';
     rem.append(remc, el('span', null, 'Jäta meelde'));
     const sugg = el('div', 'inv-suggest'); sugg.setAttribute('aria-live', 'polite');
+    // What one unit costs on this line, beside what it cost the last time (this supplier's price before others').
+    const price = el('div', 'inv-price'); price.setAttribute('aria-live', 'polite');
+    let priced = null; let priceGen = 0;
+    const lineQty = () => {
+      if (unit.value === 'base') return parseQty(qty.value);
+      const size = unit.value === 'new-pack' ? newPackSize() : packNow()?.qty_micro;
+      return size && /^[1-9]\d{0,6}$/.test(qty.value.trim()) ? size * Number(qty.value.trim()) : null;
+    };
+    function showPrice() {
+      const q = lineQty(); const cents = net.value.trim() ? parseEuroInput(net.value) : null;
+      const now = q && cents ? Number((BigInt(cents) * 2n * SCALE * SCALE + BigInt(q)) / (2n * BigInt(q))) : null;
+      const supplier = Number(row.closest('form')?.querySelector('#inv-supplier')?.value);
+      const old = priced?.find((x) => x.supplier_id === supplier) || priced?.[0];
+      const far = Boolean(now && old) && (now >= 2 * old.unit_cost_micro || 2 * now <= old.unit_cost_micro);
+      const from = old && old.supplier_id !== supplier ? `, ${st.suppliers.find((x) => x.id === old.supplier_id)?.name || 'teine tarnija'}` : '';
+      price.classList.toggle('inv-price-far', far);
+      price.textContent = [now ? `Ühiku hind ${unitCost(now, uomNow())}` : '',
+        old ? `eelmine ost ${unitCost(old.unit_cost_micro, uomNow())} (${old.doc_date}${from})` : ''].filter(Boolean).join(' · ')
+        + (far ? ' · Hind erineb palju: kontrolli kogust ja summat.' : '');
+    }
+    async function readPrices() {
+      const id = Number(itSel.value); const gen = ++priceGen; priced = null; showPrice();
+      if (!id) return;
+      const { data } = await api(`/api/v1/inventory/items/${id}/last-prices`);
+      if (gen === priceGen) { priced = data; showPrice(); }                     // the goods may have changed meanwhile
+    }
+    for (const kind of ['input', 'change']) row.addEventListener(kind, showPrice);
     // AION #197: every answer belongs to one context (row, supplier, wording). Any change to that
     // context makes older answers stale and withdraws the "remember" consent given for it.
     let matchGen = 0; let pending = null;
@@ -1199,9 +1228,9 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     });
     itSel.addEventListener('change', invalidate);
     unit.addEventListener('change', invalidate);
-    row.supplierChanged = () => { supplierCode = null; invalidate(); };
+    row.supplierChanged = () => { supplierCode = null; invalidate(); showPrice(); };
     row.append(cell('sup', 'Nimetus arvel', supName), cell('item', 'Kaup', itSel), newName, newKind, newUom, cell('unit', 'Ühik või pakend', unit),
-      packName, packSize, packUnit, qtyCell, hint, cell('net', 'Summa km-ta €', net), cell('vat', 'Käibemaks', vat), nr, rem, del, sugg);
+      packName, packSize, packUnit, qtyCell, hint, cell('net', 'Summa km-ta €', net), cell('vat', 'Käibemaks', vat), nr, rem, del, price, sugg);
     row.packId = () => packNow()?.id;
     row.isEmpty = () => !itSel.value && !qty.value.trim() && !net.value.trim() && !supName.value.trim();
     row.usePack = async (pk) => {                  // from a scan: item and pack chosen, one pack
@@ -1223,7 +1252,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       net.value = euroInput(l.net_cents);
       if (![...vat.options].some((o) => Number(o.value) === l.vat_rate_bp)) vat.append(option(l.vat_rate_bp, `${l.vat_rate_bp / 100} %`));
       vat.value = String(l.vat_rate_bp); nrc.checked = !l.vat_recoverable;
-      supName.value = l.supplier_name || ''; supplierCode = l.supplier_code; showUnit();
+      supName.value = l.supplier_name || ''; supplierCode = l.supplier_code; showUnit(); showPrice();
     };
     row.lockGoods = () => { for (const x of [supName, itSel, unit, qty, remc]) x.disabled = true; rem.hidden = del.hidden = true; };
     row.check = async () => {                      // everything this line needs; writes nothing
