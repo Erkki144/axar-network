@@ -450,7 +450,8 @@ def apply_recipes(s: Session, tenant_id: str, text: str, *, seen_hash: str, now:
     catalog._turn(s, tenant_id, "recipes-file")
     # F105: a recipe or a kind saved by hand meanwhile waits for us, or is seen below. set_recipe takes this lock too.
     of = Item if batch else Product
-    ids = {r["made"].id for r in _recipes(s, tenant_id, text, today, batch=batch)[1] if r["made"]}
+    todo = _recipes(s, tenant_id, text, today, batch=batch)[1]
+    ids = {r["made"].id for r in todo if r["made"]} | ({i for r in todo for i, _ in r["lines"]} if batch else set())
     s.scalars(select(of).where(of.tenant_id == tenant_id, of.id.in_(ids)).order_by(of.id)
               .with_for_update(key_share=True).execution_options(populate_existing=True)).all()
     shown, todo = _recipes(s, tenant_id, text, today, batch=batch)

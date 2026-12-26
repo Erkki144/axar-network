@@ -463,7 +463,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .grp-tree { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 8px; }
 .grp-node { min-height: 48px; text-align: left; border: 1px solid #dbe5e1; background: #fff; border-radius: 10px; padding: 0 12px; font-weight: 700; color: #1f4f47; }
 .grp-node.active { background: #193e49; color: #fff; border-color: #193e49; }
-.grp-node.grp-archived { color: #5b6b69; font-weight: 400; font-style: italic; }
+.grp-node.grp-archived:not(.active) { color: #5b6b69; }
+.grp-node.grp-archived { font-weight: 400; font-style: italic; }
 .grp-tools, .grp-new-item, .grp-move { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .grp-tools input, .grp-new-item input, .grp-new-item select, .grp-move select, #item-q { min-height: 48px; border: 1px solid #c9d3d6; border-radius: 10px; padding: 0 10px; font-size: 16px; background: #fff; flex: 1 1 200px; min-width: 0; }
 .grp-tools .secondary-btn, .grp-move .secondary-btn { width: auto; margin: 0; }

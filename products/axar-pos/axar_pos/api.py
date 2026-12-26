@@ -707,6 +707,10 @@ class ItemEditIn(ItemFields):
     was: ItemFields
 
 
+class ItemUseIn(Strict):
+    active: Annotated[bool, Field(strict=True)]
+
+
 MicroQty = Annotated[int, Field(strict=True, ge=1, le=10**15)]
 
 
@@ -3151,7 +3155,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         changed_by(s, who, "stock.item_created", {"item": it.id, "sku": it.sku, "kind": it.kind, "uom": it.uom,
                                                   "group": it.group_id})
         s.commit()
-        return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom, "group_id": it.group_id}
+        return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom, "group_id": it.group_id,
+                "active": it.active}
 
     def changed_fields(s: Session, who: auth.Principal, event: str, what: dict, changed: dict) -> None:
         """One audit row for each field: a row holds 300 characters."""
@@ -3166,7 +3171,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                             now=body.model_dump(exclude={"was"}))
         changed_fields(s, who, "stock.item_changed", {"item": it.id}, changed)
         s.commit()
-        return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom, "group_id": it.group_id}
+        return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom, "group_id": it.group_id,
+                "active": it.active}
+
+    @app.put("/api/v1/inventory/items/{item_id}/in-use")
+    def inv_item_use(item_id: int, body: ItemUseIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)                       # it leaves the lists of every outlet
+        it, changed = inventory.set_item_use(s, who.tenant_id, item_id, active=body.active,
+                                             today=services.business_date_for(settings.clock(), settings))
+        changed_fields(s, who, "stock.item_changed", {"item": it.id}, changed)
+        s.commit()
+        return {"id": it.id, "sku": it.sku, "name": it.name, "active": it.active, "group_id": it.group_id}
 
     # Goods, stock groups and recipes from a file (owner 25.12). A file reaches every outlet: tenant-wide only.
     @app.get("/api/v1/inventory/items/export")
@@ -3653,6 +3668,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/items")
     def inv_items(who: Stockkeeper, s: Db, group_id: Annotated[int | None, Query()] = None,
                   ungrouped: Annotated[bool, Query()] = False,
+                  in_use: Annotated[bool | None, Query()] = None,
                   q: Annotated[str | None, Query(max_length=100)] = None):
         """G1: ``group_id`` lists that group and every subgroup below it; ``ungrouped`` the rest."""
         stmt = select(inventory.Item).where(inventory.Item.tenant_id == who.tenant_id)
@@ -3660,11 +3676,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stmt = stmt.where(inventory.Item.group_id.in_(item_groups.subtree(s, who.tenant_id, group_id)))
         elif ungrouped:
             stmt = stmt.where(inventory.Item.group_id.is_(None))
+        if in_use is not None:
+            stmt = stmt.where(inventory.Item.active.is_(in_use))
         if q and q.strip():
             part = q.strip().lower()
             stmt = stmt.where(func.lower(inventory.Item.name).contains(part, autoescape=True)
                               | func.lower(inventory.Item.sku).contains(part, autoescape=True))
-        return [{"id": i.id, "sku": i.sku, "name": i.name, "kind": i.kind, "uom": i.uom, "group_id": i.group_id}
+        return [{"id": i.id, "sku": i.sku, "name": i.name, "kind": i.kind, "uom": i.uom, "group_id": i.group_id,
+                 "active": i.active}
                 for i in s.scalars(stmt.order_by(inventory.Item.name))]
 
     @app.get("/api/v1/inventory/suppliers")

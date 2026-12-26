@@ -2,7 +2,7 @@
 // tests/test_office_forms.py: every refusal of inventory.py and item_groups.py is here, and nothing else is.
 
 export const SAID = [
-  [/an item with this SKU exists/, () => 'Selle koodiga laokaup on juba olemas.'],
+  [/an item with this SKU exists/, () => 'Selle koodiga laokaup on juba olemas. Vaata ka „Kasutusest väljas“.'],
   [/goods with this name exist already: (.+)/, (m) => `Sellise nimega laokaup on juba olemas (kood ${m[1]}). Vali see nimekirjast või anna teine nimi.`],
   [/a warehouse with this code exists/, () => 'Sellise koodiga ladu on juba olemas.'],
   [/a supplier with this name exists/, () => 'Sellise nimega tarnija on juba olemas. Vaata tarnijate nimekirja.'],
@@ -13,6 +13,11 @@ export const SAID = [
   [/these goods are sold directly: (.+)/, (m) => `Toode „${m[1]}“ müüb seda kaupa otse: liik saab olla ainult müügikaup või valmistoode.`],
   [/these goods are bought and sold as they are/, () => 'See on müügikaup, mida ostetakse valmis. Partii retsepti jaoks muuda enne kauba liiki.'],
   [/these goods are made by a batch recipe/, () => 'Seda kaupa toodetakse partii retseptiga: see ei saa olla müügikaup.'],
+  [/there is still stock of these goods: (.+)/, (m) => `Seda kaupa on veel laos: ${m[1]}. Kanna see enne maha, müü läbi või tee inventuur.`],
+  [/an offer still sells these goods: (.+)/, (m) => `Toode „${m[1]}“ müüb seda kaupa. Eemalda enne seos laokaubaga.`],
+  [/a recipe still uses these goods: (.+)/, (m) => `Seda kasutab retsept „${m[1]}“. Võta kaup enne retseptist välja.`],
+  [/these goods are on a draft document: (.+)/, (m) => `Kaup on kinnitamata ostudokumendil ${m[1]}. Kinnita või kustuta see enne.`],
+  [/these goods are out of use: (.+)/, (m) => `Kaup „${m[1]}“ ei ole kasutusel. Võta see enne kasutusse: Kaubad → Kasutusest väljas.`],
   [/not found/, () => 'Seda enam ei leitud. Ava vaade uuesti.'],
   [/no active pack with this code/, () => 'Selle koodiga pakendit ei ole.'],
   [/quantity must be positive|positive quantity|positive qty_micro|invalid received quantity/, () => 'Kogus peab olema suurem kui 0.'],
