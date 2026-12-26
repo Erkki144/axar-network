@@ -184,6 +184,9 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .inv-order-info { grid-column: 1 / -1; margin: 0; }
 .ord-bar .inv-field { margin: 0; }
 .ord-bar .inv-field[hidden] { display: none; }
+.ord-more { max-width: 320px; margin: 8px 0; }
+.ord-name { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ord-name .ord-off { flex: none; width: 44px; min-height: 44px; padding: 0; font-size: 20px; }
 #ord-done > summary { min-height: 44px; padding: 10px 0; cursor: pointer; font-weight: 700; }
 .lvl-lines { display: grid; gap: 8px; max-width: 860px; }
 .lvl-line { display: grid; grid-template-columns: minmax(0, 1fr) 170px 170px; gap: 8px 12px; align-items: end; padding: 10px; border: 1px solid #d5e0dc; border-radius: 12px; background: #fff; }

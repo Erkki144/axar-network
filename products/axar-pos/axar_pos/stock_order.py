@@ -220,12 +220,31 @@ def to_order(s: Session, tenant_id: str, *, today: date, locations: frozenset | 
                StockLevel.warehouse_id.in_(ids), qty < StockLevel.min_qty_micro)
         .order_by(StockLevel.warehouse_id, func.lower(Item.name), Item.id)).all()
     coming = _on_way(s, tenant_id)
-    low = [(it, lv, have, coming.get((it.id, lv.warehouse_id), 0)) for it, lv, have in low]
-    low = [x for x in low if max(x[2], 0) + x[3] < x[1].min_qty_micro]
-    items = sorted({x[0].id for x in low})
+    low = [(it, lv.warehouse_id, lv, have, coming.get((it.id, lv.warehouse_id), 0)) for it, lv, have in low]
+    low = [x for x in low if max(x[3], 0) + x[4] < x[2].min_qty_micro]
+    return {"warehouses": ids, "lines": _known(s, tenant_id, low, today=today, scope=None if locations is None else set(ids))}
+
+
+def orderable(s: Session, tenant_id: str, warehouse_id: int, *, today: date, scope: set[int] | None = None) -> dict:
+    """All goods in use that are bought, for an order to one warehouse: the same words as in ``to_order``.
+    The quantity is what brings it to its target; 0 when it has none or is there already."""
+    coming = _on_way(s, tenant_id)
+    rows = s.execute(
+        select(Item, StockLevel, func.coalesce(StockBalance.qty_micro, 0))
+        .outerjoin(StockLevel, (StockLevel.item_id == Item.id) & (StockLevel.warehouse_id == warehouse_id))
+        .outerjoin(StockBalance, (StockBalance.item_id == Item.id) & (StockBalance.warehouse_id == warehouse_id))
+        .where(Item.tenant_id == tenant_id, Item.active.is_(True)).order_by(func.lower(Item.name), Item.id)).all()
+    found = _known(s, tenant_id, [(it, warehouse_id, lv, have, coming.get((it.id, warehouse_id), 0)) for it, lv, have in rows],
+                   today=today, scope=scope)
+    return {"warehouse_id": warehouse_id, "lines": [x for x in found if not x["made"]]}
+
+
+def _known(s: Session, tenant_id: str, rows: list[tuple], *, today: date, scope: set[int] | None) -> list[dict]:
+    """(goods, warehouse, level, stock, on its way) -> what is known for ordering it. ``scope``: the own warehouses;
+    a place never sees where another place buys, or for how much."""
+    items = sorted({x[0].id for x in rows})
     if not items:
-        return {"warehouses": ids, "lines": []}
-    scope = None if locations is None else set(ids)          # a place never sees where another place buys, or for how much
+        return []
     bought, drafts = _bought_last(s, tenant_id, items, scope), _on_drafts(s, tenant_id, items)
     made = {r.output_item_id for r in inventory._recipes_ahead(s, tenant_id, today)
             if r.output_item_id is not None and r.valid_from <= today}
@@ -235,20 +254,21 @@ def to_order(s: Session, tenant_id: str, *, today: date, locations: frozenset | 
         ItemPack.tenant_id == tenant_id, ItemPack.active.is_(True),
         ItemPack.id.in_({p for _, p in bought.values() if p is not None})))}
     lines = []
-    for it, lv, have, way in low:
+    for it, wh, lv, have, way in rows:
         supplier, pack_id = (None, None) if it.id in made else bought.get(it.id, (None, None))
-        need = (lv.target_qty_micro or lv.min_qty_micro) - max(have, 0) - way
+        need = max((lv.target_qty_micro or lv.min_qty_micro or 0) - max(have, 0) - way, 0) if lv else 0
         pack = packs.get(pack_id)
         count = -(-need // pack.qty_micro) if pack else None
         order = count * pack.qty_micro if pack else need
         unit = prices.get((it.id, supplier))
         lines.append({
-            "item_id": it.id, "sku": it.sku, "name": it.name, "uom": it.uom, "warehouse_id": lv.warehouse_id,
-            "qty_micro": have, "min_qty_micro": lv.min_qty_micro, "target_qty_micro": lv.target_qty_micro,
+            "item_id": it.id, "sku": it.sku, "name": it.name, "uom": it.uom, "warehouse_id": wh,
+            "qty_micro": have, "min_qty_micro": lv.min_qty_micro if lv else None,
+            "target_qty_micro": lv.target_qty_micro if lv else None,
             "order_qty_micro": order, "on_way_qty_micro": way, "pack_id": pack.id if pack else None, "pack_qty_micro": pack.qty_micro if pack else None,
             "pack_name": pack.name if pack else None, "pack_count": count,
             "supplier_code": pack.supplier_sku if pack and pack.supplier_id == supplier else None,
             "made": it.id in made, "supplier_id": supplier, "unit_cost_micro": unit,
             "net_cents": muldiv(unit, order, QTY_SCALE * QTY_SCALE) if unit else None,
-            "draft_qty_micro": drafts.get((it.id, lv.warehouse_id), 0)})
-    return {"warehouses": ids, "lines": lines}
+            "draft_qty_micro": drafts.get((it.id, wh), 0)})
+    return lines

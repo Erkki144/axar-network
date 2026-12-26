@@ -3760,6 +3760,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return stock_order.to_order(s, who.tenant_id, today=services.business_date_for(settings.clock(), settings),
                                     locations=who.visible_locations())
 
+    @app.get("/api/v1/inventory/orderable")
+    def inv_orderable(warehouse_id: int, who: Stockkeeper, s: Db):
+        """Goods to add to an order for one own warehouse, also when enough of them is left."""
+        _own_warehouse(s, who, warehouse_id, "goods are ordered for your own location's warehouse")
+        return stock_order.orderable(s, who.tenant_id, warehouse_id, scope=_purchase_warehouses(s, who),
+                                     today=services.business_date_for(settings.clock(), settings))
+
     @app.get("/api/v1/inventory/orders")
     def inv_orders(who: Stockkeeper, s: Db):
         return stock_order.orders(s, who.tenant_id, warehouse_ids=_purchase_warehouses(s, who))
