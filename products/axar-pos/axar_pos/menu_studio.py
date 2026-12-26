@@ -189,6 +189,68 @@ def publication_version(s: Session, tenant_id: str, location_id: int, revision: 
     return _publication_out(p)
 
 
+class ReuseIn(Strict):
+    source_location_id: Id
+    source_revision: Id
+
+
+class ReuseConfirmIn(ReuseIn):
+    expected_version: Version
+    preview_hash: Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
+
+
+def reuse_preview(s: Session, tenant_id: str, target_id: int, body: ReuseIn, now: datetime) -> dict:
+    """Preview a copy of one immutable publication, not inherited settings.
+
+    API must authorize the source AND target first. The same canonical product
+    IDs are used; local prices are observations, never copied into the draft.
+    """
+    ensure_location(s, tenant_id, target_id)
+    ensure_location(s, tenant_id, body.source_location_id)
+    if target_id == body.source_location_id:
+        raise catalog.InvalidCatalog("Vali teine müügikoht; sama koha ajalugu saab taastada.")
+    pub = _publication(s, tenant_id, body.source_location_id, body.source_revision)
+    if pub is None:
+        raise NotFound("Menüüversiooni ei leitud.")
+    raw = pub.layout
+    ids = _ids(raw)
+    products = {p.id: p for p in s.scalars(select(Product).where(
+        Product.tenant_id == tenant_id, Product.id.in_(ids)))}
+    local = {p['id']: p for p in catalog.till_catalog(s, tenant_id, target_id, now, product_ids=ids)}
+    offers = []
+    for pid in sorted(ids):
+        p, offer = products.get(pid), local.get(pid)
+        status = ('missing' if p is None else 'inactive' if not p.active else
+                  'hidden' if p.hidden_at_till else 'no_offer' if offer is None else
+                  'sold_out' if offer['sold_out'] else 'available')
+        offers.append({'product_id': pid, 'name': p.name if p else None, 'sku': p.sku if p else None,
+                       'status': status, 'price_cents': offer['price_cents'] if offer else None,
+                       'open_price': offer['open_price'] if offer else False,
+                       'variants': offer['variants'] if offer else False})
+    plan = {'source_location_id': body.source_location_id, 'source_revision': body.source_revision,
+            'target_location_id': target_id, 'source': {'id': pub.id, 'layout_hash': pub.layout_hash,
+                                                        'layout': json.loads(raw)},
+            'target': _draft_out(_draft(s, tenant_id, target_id)), 'offers': offers,
+            'can_apply': not any(x['status'] in ('missing', 'inactive', 'hidden') for x in offers)}
+    fingerprint = json.dumps([tenant_id, plan], ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    return {**plan, 'preview_hash': hashlib.sha256(fingerprint.encode()).hexdigest()}
+
+
+def reuse(s: Session, tenant_id: str, target_id: int, body: ReuseConfirmIn,
+          actor: str, now: datetime) -> tuple[dict, bool]:
+    # Same lock as ordinary draft editing and publication. Re-evaluate the exact
+    # preview under that lock; strict CAS intentionally refuses a lost-response
+    # retry after a changed draft, requiring a fresh preview rather than guessing.
+    catalog._turn(s, tenant_id, f'menu:{target_id}')
+    plan = reuse_preview(s, tenant_id, target_id, body, now)
+    if plan['target']['version'] != body.expected_version or plan['preview_hash'] != body.preview_hash:
+        raise Conflict("Menüü või sihtkoha pakkumine on muutunud. Koosta uus eelvaade.")
+    if not plan['can_apply']:
+        raise catalog.InvalidCatalog("Menüüs on puuduvaid, mitteaktiivseid või peidetud tooteid.")
+    return save(s, tenant_id, target_id, SaveIn(expected_version=body.expected_version,
+                layout=LayoutIn.model_validate(plan['source']['layout'])), actor, now)
+
+
 class AppliedIn(Strict):
     publication_id: Id
     location_id: Id

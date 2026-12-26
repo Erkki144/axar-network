@@ -338,3 +338,96 @@ def test_menu_publication_emits_one_bound_invalidation_not_draft_or_old_retry(a,
     assert publish(m,first,1)==one
     save(m,second,layout(pid),0); publish(m,second,1)
     assert emitted()==before+[(outlet_id(a,'L1'),1),(outlet_id(a,'L1'),2),(outlet_id(a,'L2'),1)]
+
+
+def reuse_preview(m, source, target, revision, status=200):
+    body = {'source_location_id': int(source.rsplit('/',1)[1]), 'source_revision': revision}
+    r = m.post(target+'/reuse/preview', body)
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def reuse_body(preview):
+    return {'source_location_id': preview['source_location_id'], 'source_revision': preview['source_revision'],
+            'expected_version': preview['target']['version'], 'preview_hash': preview['preview_hash']}
+
+
+def test_reuse_exact_revision_is_draft_only_with_local_offers(a, app, two_outlets):
+    from test_catalog_pricing import approve, propose, JAAN
+    from axar_pos.models import AuthEvent, MenuPublication, Product, SaleLine, StockMovement
+    m = mgr(a,MARI); src, dst = path(a), path(a,'L2')
+    coffee, book = a.product_id('KOHV'), a.product_id('RAAMAT')
+    doc = layout(coffee, label='Algne kohv')
+    doc['placements'].append({'key':'book','group_key':'morning','product_id':book,'label':'Raamat'})
+    save(m,src,doc,0); one=publish(m,src,1)
+    save(m,dst,layout(coffee,label='Kohalik nupp'),0); old=publish(m,dst,1)
+    pl=m.post('/api/v1/pricing/lists', {'name':'Sadam'}).json()
+    assert mgr(a,JAAN).put(f"/api/v1/pricing/outlets/{outlet_id(a,'L2')}", {'price_list_id':pl['id']}).status_code==200
+    assert approve(a,propose(a,coffee,290,price_list_id=pl['id'])['id']).status_code==200
+    assert approve(a,propose(a,book,None,price_list_id=pl['id'])['id']).status_code==200
+    a.open_drawer(); sold=a.sell([('KOHV',1)],250).json()
+    receipt=a.get(f"/api/v1/sales/{sold['id']}").json()
+    def counts():
+        with app.state.session_factory() as s:
+            return tuple(s.query(x).count() for x in (Product, SaleLine, StockMovement, MenuPublication, AuthEvent))
+    before=counts()
+    preview=reuse_preview(m,src,dst,1)
+    assert counts()==before
+    assert preview['source']['layout']==one['layout']
+    assert preview['target']['layout']==old['layout']
+    assert {x['product_id']:(x['status'],x['price_cents']) for x in preview['offers']}=={
+        coffee:('available',290),book:('no_offer',None)}
+    # Source advances after preview, but selected immutable source is exact.
+    save(m,src,layout(coffee,label='Uus'),1); new=publish(m,src,2)
+    before=counts()
+    r=m.post(dst+'/reuse',reuse_body(preview)); assert r.status_code==200,r.text
+    assert r.json()=={'version':2,'layout':one['layout']}
+    assert m.get(dst).json()['published']==old
+    assert m.get(src).json()['published']==new
+    assert counts()==(*before[:-1],before[-1]+1)
+    import json
+    with app.state.session_factory() as s:
+        event=s.scalar(select(AuthEvent).where(AuthEvent.event=='menu.reused'))
+        detail=json.loads(event.detail)
+        assert detail=={'location_id':int(dst.rsplit('/',1)[1]),'version':2,
+                        'source_location_id':int(src.rsplit('/',1)[1]),'source_revision':1,
+                        'preview_hash':preview['preview_hash']}
+    assert m.post(dst+'/reuse',reuse_body(preview)).status_code==409  # no second save
+    assert counts()==(*before[:-1],before[-1]+1)
+    assert a.get(f"/api/v1/sales/{sold['id']}").json()==receipt
+    assert till(a,'R3')['KOHV']['price_cents']==290
+    publish(m,dst,2,422)  # missing approved local offer, never copy source price
+    assert m.get(dst).json()['published']==old
+    fixed=one['layout']; fixed['placements']=[p for p in fixed['placements'] if p['product_id']!=book]
+    save(m,dst,fixed,2); publish(m,dst,3)
+    assert till(a,'R1')['KOHV']['price_cents']==250
+    assert till(a,'R3')['KOHV']['price_cents']==290
+
+
+def test_reuse_refuses_stale_preview_and_parallel_confirmation(a,two_outlets):
+    from test_catalog_pricing import approve, propose
+    m=mgr(a,MARI); src,dst=path(a),path(a,'L2'); pid=a.product_id('KOHV')
+    save(m,src,layout(pid),0); publish(m,src,1)
+    p=reuse_preview(m,src,dst,1)
+    assert m.post(dst+'/reuse',{**reuse_body(p),'preview_hash':'0'*64}).status_code==409
+    save(m,dst,layout(pid,label='Teine juhataja'),0)
+    assert m.post(dst+'/reuse',reuse_body(p)).status_code==409
+    assert m.get(dst).json()['draft']['layout']['placements'][0]['label']=='Teine juhataja'
+    p=reuse_preview(m,src,dst,1)
+    assert approve(a,propose(a,pid,350)['id']).status_code==200
+    assert m.post(dst+'/reuse',reuse_body(p)).status_code==409  # price preview is stale
+    p=reuse_preview(m,src,dst,1)
+    with ThreadPoolExecutor(4) as pool:
+        results=list(pool.map(lambda _:m.post(dst+'/reuse',reuse_body(p)),range(4)))
+    assert sorted(x.status_code for x in results)==[200,409,409,409]
+    assert m.get(dst).json()['draft']['version']==2
+    assert m.get(dst).json()['published'] is None
+    p=m.get(f'/api/v1/catalog/products/{pid}').json()
+    assert m.put(f'/api/v1/catalog/products/{pid}',{'version':p['version'],'active':False}).status_code==200
+    blocked=reuse_preview(m,src,dst,1)
+    assert blocked['offers'][0]['status']=='inactive'
+    assert not blocked['can_apply']
+    assert m.post(dst+'/reuse',reuse_body(blocked)).status_code==422
+    assert m.get(dst).json()['draft']['version']==2
+    reuse_preview(m,src,dst,999,404)
+    reuse_preview(m,src,src,1,422)

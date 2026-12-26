@@ -3758,6 +3758,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _admin_location(s, who, location_id)
         return menu_studio.publication_version(s, who.tenant_id, location_id, revision)
 
+    @app.post("/api/v1/catalog/menu/{location_id}/reuse/preview")
+    def menu_reuse_preview(location_id: int, body: menu_studio.ReuseIn, who: CatalogWriter, s: Db):
+        _admin_location(s, who, location_id)
+        _admin_location(s, who, body.source_location_id)
+        return menu_studio.reuse_preview(s, who.tenant_id, location_id, body, settings.clock())
+
+    @app.post("/api/v1/catalog/menu/{location_id}/reuse")
+    def menu_reuse(location_id: int, body: menu_studio.ReuseConfirmIn, who: CatalogWriter, s: Db):
+        _admin_location(s, who, location_id)
+        _admin_location(s, who, body.source_location_id)
+        saved, changed = menu_studio.reuse(s, who.tenant_id, location_id, body, who.staff_id, settings.clock())
+        if changed:
+            changed_by(s, who, "menu.reused", {"location_id": location_id, "version": saved["version"],
+                                               "source_location_id": body.source_location_id,
+                                               "source_revision": body.source_revision,
+                                               "preview_hash": body.preview_hash})
+        s.commit()
+        return saved
+
     @app.get("/api/v1/catalog/groups")
     def cat_groups(who: Catalog, s: Db):
         return catalog.list_groups(s, who.tenant_id)

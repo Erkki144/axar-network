@@ -67,3 +67,28 @@ def test_layout_only_response_is_bound_to_device_not_requested_register(shop,wor
     assert r.json()['location_id']==loc
     assert r.json()['published']['layout']['placements'][0]['label']=='Oma'
     assert 'Võõras' not in r.text
+
+
+def test_reuse_requires_scope_at_both_locations(shop,world):
+    office=shop['adm']; till=shop['till']; loc=shop['loc']; loc2=world.ids[('t-a','L2')]; other=world.ids[('t-b','L1')]
+    with world.app.state.session_factory() as s:
+        pid=s.scalar(select(Product.id).where(Product.tenant_id=='t-a'))
+    def path(place): return f'/api/v1/catalog/menu/{place}'
+    for place in (loc,loc2):
+        assert office.put(path(place),{'expected_version':0,'layout':layout(pid,label=str(place))}).status_code==200
+        assert office.post(path(place)+'/publish',{'version':1}).status_code==200
+    def body(source): return {'source_location_id':source,'source_revision':1}
+    p=office.post(path(loc2)+'/reuse/preview',body(loc))
+    assert p.status_code==200,p.text
+    confirm={**body(loc),'expected_version':p.json()['target']['version'],'preview_hash':p.json()['preview_hash']}
+    assert till.post(path(loc2)+'/reuse/preview',body(loc)).status_code==403
+    assert till.post(path(loc2)+'/reuse',confirm).status_code==403
+    assert office.post(path(other)+'/reuse/preview',body(loc)).status_code==404
+    assert office.post(path(loc)+'/reuse/preview',body(other)).status_code==404
+    secret=office.put(f"/api/v1/admin/staff/{shop['manager']}/credentials",{'login':'mart','password':MGR_PW}).json()['totp_secret']
+    scoped=world.admin(login='mart',password=MGR_PW,secret=secret)
+    assert scoped.post(path(loc2)+'/reuse/preview',body(loc)).status_code==403
+    assert scoped.post(path(loc)+'/reuse/preview',body(loc2)).status_code==403
+    assert scoped.post(path(loc2)+'/reuse',confirm).status_code==403
+    assert scoped.post(path(loc)+'/reuse',{**confirm,'source_location_id':loc2}).status_code==403
+    assert office.get(path(loc2)).json()['draft']['version']==1

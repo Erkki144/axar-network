@@ -350,3 +350,45 @@ def test_menu_placements_keep_variants_and_unplaced_barcode_canonical(shop):
     assert p.locator('#basket-items .cart-row').count()==2
     expect(p.locator('#basket-items')).to_contain_text('Latte · Kaer')
     expect(p.locator('#basket-items')).to_contain_text('Päevasupp')
+
+
+def test_reuse_menu_preview_protects_local_draft_and_publication(shop):
+    p,srv=shop,shop.srv
+    places=second(srv,'GET','/api/v1/pricing/outlets')
+    origin=next(x for x in places if x['code']!='SADAM')
+    target=next(x for x in places if x['code']=='SADAM')
+    pid=next(x['id'] for x in srv.api('/api/v1/products') if x['sku']=='KOHV')
+    src=f"/api/v1/catalog/menu/{origin['id']}"; dst=f"/api/v1/catalog/menu/{target['id']}"
+    def save(url,v,label):
+        return second(srv,'PUT',url,{'expected_version':v,'layout':{'groups':[{'key':'g','label':'Joogid'}],
+            'placements':[{'key':'p','group_key':'g','product_id':pid,'label':label}]}})
+    save(src,0,'<img src=x onerror=alert(1)>'); old=second(srv,'POST',src+'/publish',{'version':1})
+    save(src,1,'Uus allikas'); second(srv,'POST',src+'/publish',{'version':2})
+    save(dst,0,'Sadama nupp'); published=second(srv,'POST',dst+'/publish',{'version':1})
+    p.goto(f'{srv.base}/office/'); p.click('#office-tab-menu')
+    p.select_option('#menu-outlet',str(target['id']))
+    expect(p.locator('#menu-version')).to_contain_text('avaldatud 1')
+    p.select_option('#menu-reuse-source',str(origin['id']))
+    p.select_option('#menu-reuse-version','1')
+    p.click('#menu-reuse-inspect')
+    preview=p.locator('#menu-reuse-preview')
+    expect(preview).to_contain_text('Sadama nupp')
+    expect(preview).to_contain_text('<img src=x onerror=alert(1)>')
+    expect(preview).not_to_contain_text('Uus allikas')
+    expect(preview.locator('img')).to_have_count(0)
+    expect(p.locator('#menu-reuse-offers')).to_contain_text('2,50')
+    assert second(srv,'GET',dst)['draft']['version']==1
+    save(dst,1,'Teine juhataja')
+    p.click('#menu-reuse-apply')
+    expect(preview).to_contain_text('Koosta uus eelvaade')
+    assert second(srv,'GET',dst)['draft']['version']==2
+    p.click('#menu-reuse-inspect')
+    expect(preview).to_contain_text('Teine juhataja')
+    p.click('#menu-reuse-apply')
+    expect(p.locator('#menu-version')).to_contain_text('Mustand 3')
+    expect(p.locator('#menu-tree')).to_contain_text('<img src=x onerror=alert(1)>')
+    expect(p.locator('#menu-published')).to_contain_text('Sadama nupp')
+    assert second(srv,'GET',dst)['published']==published
+    p.click('#menu-publish')
+    expect(p.locator('#menu-version')).to_contain_text('avaldatud 3')
+    assert second(srv,'GET',dst)['published']['layout']==old['layout']
