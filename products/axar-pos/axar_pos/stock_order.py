@@ -65,23 +65,26 @@ def set_levels(s: Session, tenant_id: str, warehouse_id: int, lines: list[dict],
 
 
 def _bought_last(s: Session, tenant_id: str, item_ids: list[int]) -> dict[int, tuple]:
-    """item -> (supplier, pack) of its newest posted paper, also one without prices."""
+    """item -> (supplier, pack) of the newest posted paper it really came with, also one without prices."""
+    check, came, _ = inventory._as_received(tenant_id)
     nth = func.row_number().over(partition_by=SupplierDocumentLine.item_id, order_by=(
         SupplierDocument.doc_date.desc(), SupplierDocument.posted_at.desc(), SupplierDocument.id.desc(),
         SupplierDocumentLine.line_no.desc())).label("nth")
     rows = (select(SupplierDocumentLine.item_id, SupplierDocument.supplier_id, SupplierDocumentLine.pack_id, nth)
-            .join(SupplierDocument, SupplierDocument.id == SupplierDocumentLine.document_id)
+            .join(SupplierDocument, SupplierDocument.id == SupplierDocumentLine.document_id).outerjoin(*check)
             .where(SupplierDocument.tenant_id == tenant_id, SupplierDocumentLine.tenant_id == tenant_id,
-                   SupplierDocument.status == "posted", SupplierDocumentLine.item_id.in_(item_ids)).subquery())
+                   SupplierDocument.status == "posted", came > 0, SupplierDocumentLine.item_id.in_(item_ids)).subquery())
     return {r.item_id: (r.supplier_id, r.pack_id) for r in s.execute(select(rows).where(rows.c.nth == 1))}
 
 
 def _on_drafts(s: Session, tenant_id: str, item_ids: list[int]) -> dict[tuple, int]:
-    """(item, warehouse) -> on papers not posted yet. An invoice for a delivery note brings no new goods."""
+    """(item, warehouse) -> on papers not posted yet. An invoice for a delivery note brings no new goods;
+    a line checked already counts what arrived."""
+    check, came, _ = inventory._as_received(tenant_id)
     return {(r.item_id, r.warehouse_id): int(r.qty) for r in s.execute(
         select(SupplierDocumentLine.item_id, SupplierDocument.warehouse_id,
-               func.sum(SupplierDocumentLine.qty_micro).label("qty"))
-        .join(SupplierDocument, SupplierDocument.id == SupplierDocumentLine.document_id)
+               func.sum(func.coalesce(came, SupplierDocumentLine.qty_micro)).label("qty"))
+        .join(SupplierDocument, SupplierDocument.id == SupplierDocumentLine.document_id).outerjoin(*check)
         .where(SupplierDocument.tenant_id == tenant_id, SupplierDocument.status == "draft",
                SupplierDocument.matches_document_id.is_(None), SupplierDocumentLine.item_id.in_(item_ids))
         .group_by(SupplierDocumentLine.item_id, SupplierDocument.warehouse_id))}

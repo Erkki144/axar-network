@@ -109,6 +109,26 @@ def test_what_stands_on_a_draft_is_said_once(k):
     assert (x["draft_qty_micro"], x["order_qty_micro"]) == (3 * KG, 7 * KG)
 
 
+def test_goods_that_did_not_come_say_nothing(k):
+    """F108: a paper checked line by line counts what arrived, for the supplier and for what is on its way."""
+    adm = k["adm"]
+    other = adm.post(f"{INV}/suppliers", {"code": "TEINE", "name": "Teine Tarnija"}).json()["id"]
+    buy(k, "N-1", 2 * KG, 1000)
+    level(k, 9 * KG)
+    d = adm.post(f"{INV}/documents", {
+        "supplier_id": other, "doc_type": "invoice", "doc_no": "K-9", "doc_date": "2026-03-11", "warehouse_id": k["w1"],
+        "review": True, "lines": [{"item_id": k["item"], "qty_micro": 5 * KG, "net_cents": 500, "vat_rate_bp": 2400},
+                                  {"item_id": k["pot"], "qty_micro": KG, "net_cents": 500, "vat_rate_bp": 2400}]}).json()["id"]
+    assert lines(k)[0]["draft_qty_micro"] == 5 * KG                    # not checked yet: as the paper says
+    assert adm.post(f"{INV}/documents/{d}/lines/2/check", {"status": "ok"}).status_code == 200
+    r = adm.post(f"{INV}/documents/{d}/lines/1/check", {"status": "short", "received_qty_micro": 0})
+    assert r.status_code == 200, r.text
+    assert lines(k)[0]["draft_qty_micro"] == 0
+    assert adm.post(f"{INV}/documents/{d}/post").status_code == 200
+    x, = lines(k)
+    assert (x["supplier_id"], x["net_cents"], x["order_qty_micro"]) == (k["sup"], 3500, 7 * KG)
+
+
 def test_a_save_is_whole_repeatable_and_never_over_somebody_else(k):
     adm = k["adm"]
     assert level(k, 5 * KG, 9 * KG).json() == {"changed": 1}

@@ -1109,7 +1109,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const del = el('button', 'qty-btn', '×'); del.type = 'button'; del.setAttribute('aria-label', 'Eemalda rida');
     del.addEventListener('click', () => row.remove());
     const uomNow = () => (itSel.value === 'new' ? newUom.value : item(Number(itSel.value))?.uom) || 'kg';
-    let packs = []; let supplierCode = null;
+    let packs = []; let supplierCode = null; let unitsGen = 0;
     const qtyCell = cell('qty', 'Kogus', qty);
     const packNow = () => packs.find((x) => String(x.id) === unit.value);
     function showUnit() {
@@ -1123,14 +1123,18 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       hint.textContent = inPacks && n > 0 && size ? `= ${formatQty(size * n, uomNow())}` : '';
       showPrice();
     }
+    /** false = other goods were chosen while the packs were asked for: the late answer changes nothing (F109). */
     async function refreshUnits(selectPack) {
-      const id = Number(itSel.value);
+      const id = Number(itSel.value); const gen = ++unitsGen;
+      packs = []; unit.replaceChildren(option('base', UOM_ET[uomNow()])); showUnit();     // never the packs of the goods before
       readPrices().catch(() => {});                // only a help: the line is filled without it too
-      packs = id ? await packsOf(id) : [];
+      const found = id ? await packsOf(id) : [];
+      if (gen !== unitsGen) return false;
+      packs = found;
       unit.replaceChildren(option('base', UOM_ET[uomNow()]),
         ...packs.map((x) => option(x.id, `${x.name} (${formatQty(x.qty_micro, uomNow())})`, x.id === selectPack)),
         ...(itSel.value ? [option('new-pack', '+ uus pakend…')] : []));
-      showUnit();
+      showUnit(); return true;
     }
     itSel.addEventListener('change', () => {
       newName.hidden = newUom.hidden = newKind.hidden = itSel.value !== 'new';
@@ -1183,7 +1187,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       await packsOf(itemId);                       // load first, so the line is set in one step
       if (gen !== matchGen || !row.isConnected) return false;
       itSel.value = String(itemId); newName.hidden = newUom.hidden = newKind.hidden = true;
-      await refreshUnits(packId ?? undefined);
+      if (!(await refreshUnits(packId ?? undefined))) return false;
       if (gen !== matchGen) return false;
       unit.value = packId ? String(packId) : 'base'; showUnit();
       return true;
@@ -1235,14 +1239,15 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     row.isEmpty = () => !itSel.value && !qty.value.trim() && !net.value.trim() && !supName.value.trim();
     row.usePack = async (pk) => {                  // from a scan: item and pack chosen, one pack
       itSel.value = String(pk.item_id); newName.hidden = newUom.hidden = newKind.hidden = true;
-      await refreshUnits(pk.id); unit.value = String(pk.id); qty.value = '1'; showUnit();
+      if (!(await refreshUnits(pk.id))) return;
+      unit.value = String(pk.id); qty.value = '1'; showUnit();
     };
     row.fill = async (l) => {                      // a saved line, exactly as it was entered
       if (![...itSel.options].some((o) => o.value === String(l.item_id))) {      // on an old paper: goods out of use by now
         const x = item(l.item_id); if (x) itSel.append(option(x.id, `${x.name} (${UOM_ET[x.uom] || x.uom})`));
       }
       itSel.value = String(l.item_id); newName.hidden = newUom.hidden = newKind.hidden = true;
-      await refreshUnits(l.pack_id ?? undefined);
+      if (!(await refreshUnits(l.pack_id ?? undefined))) return;
       if (l.pack_id && !packNow()) {               // a pack no longer in use still belongs to this line
         packs.push((await api(`/api/v1/inventory/items/${l.item_id}/packs?include_inactive=true`)).data.find((x) => x.id === l.pack_id));
         unit.insertBefore(option(l.pack_id, packs.at(-1).name), unit.lastElementChild);

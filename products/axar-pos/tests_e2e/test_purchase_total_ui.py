@@ -5,7 +5,7 @@ from __future__ import annotations
 from playwright.sync_api import expect
 
 from test_inventory_ui import open_inventory, page  # noqa: F401  (fixture)
-from test_stock_forms_ui import add_goods, tab
+from test_stock_forms_ui import add_goods, api, tab
 
 
 def line(p, i, goods, qty, net, vat):
@@ -106,3 +106,30 @@ def test_the_last_price_stands_beside_the_new_one(page):  # noqa: F811
     p.fill(".inv-line .inv-new-pack-size", "5")
     p.fill(".inv-line .inv-qty", "2")
     expect(price).to_contain_text("Ühiku hind 2,10")
+
+
+def test_a_late_answer_never_puts_another_goods_pack_on_the_line(page):  # noqa: F811
+    """F109: the packs of the first goods arrive after the person has already chosen the second."""
+    p = page
+    open_inventory(p)
+    add_goods(p, "Jahu", "Kartul")
+    ids = {x["name"]: x["id"] for x in api(p, "/api/v1/inventory/items")[1]}
+    for name, size in (("Jahu", 5), ("Kartul", 10)):
+        assert api(p, f"/api/v1/inventory/items/{ids[name]}/packs", {"name": f"{name} kott", "qty_micro": size * 1_000_000})[0] == 201
+    tab(p, "invoices")
+    p.click("#new-invoice")
+    held = []
+    p.route(f"**/inventory/items/{ids['Jahu']}/packs", lambda r: held.append(r))
+    row = p.locator(".inv-line").first
+    units = row.locator(".inv-unit")
+    row.locator(".inv-item").select_option(label="Kartul (kg)")
+    expect(units).to_contain_text("Kartul kott")
+    row.locator(".inv-item").select_option(label="Jahu (kg)")
+    expect(units.locator("option")).to_have_text(["kg"])               # nothing of anybody while it is asked
+    row.locator(".inv-item").select_option(label="Kartul (kg)")
+    expect(units).to_contain_text("Kartul kott")
+    with p.expect_response(lambda r: r.url.endswith(f"/inventory/items/{ids['Jahu']}/packs")):
+        held[0].continue_()
+    p.wait_for_timeout(250)
+    expect(units).to_contain_text("Kartul kott")
+    expect(units).not_to_contain_text("Jahu kott")
