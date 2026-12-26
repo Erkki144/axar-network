@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, reconcile, sales_report, services, stock_import, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, reconcile, sales_report, services, stock_import, stock_order, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -747,6 +747,19 @@ class PackIn(Strict):
     barcode: Annotated[str, Field(max_length=32)] | None = None
     supplier_id: Id | None = None
     supplier_sku: Annotated[str, Field(max_length=64)] | None = None
+
+
+class LevelIn(Strict):
+    item_id: Id
+    min_qty_micro: MicroQty | None
+    target_qty_micro: MicroQty | None
+    was_min: MicroQty | None                                                   # what the person saw
+    was_target: MicroQty | None
+
+
+class LevelsIn(Strict):
+    warehouse_id: Id
+    lines: Annotated[list[LevelIn], Field(min_length=1, max_length=1000)]
 
 
 class PackUpdateIn(Strict):
@@ -3643,6 +3656,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/stock")
     def inv_stock(who: Stockkeeper, s: Db):
         return inventory.stock(s, who.tenant_id)
+
+    @app.get("/api/v1/inventory/to-order")
+    def inv_to_order(who: Stockkeeper, s: Db):
+        """What is below its minimum in the caller's own warehouses. Read-only advice; nothing is ordered."""
+        return stock_order.to_order(s, who.tenant_id, today=services.business_date_for(settings.clock(), settings),
+                                    locations=who.visible_locations())
+
+    @app.get("/api/v1/inventory/levels")
+    def inv_levels(who: Stockkeeper, s: Db, warehouse_id: Annotated[int, Query(ge=1)]):
+        _own_warehouse(s, who, warehouse_id, "minimums are set for your own location's warehouse")
+        return stock_order.levels(s, who.tenant_id, warehouse_id)
+
+    @app.put("/api/v1/inventory/levels")
+    def inv_levels_save(body: LevelsIn, who: Stockkeeper, s: Db):
+        _own_warehouse(s, who, body.warehouse_id, "minimums are set for your own location's warehouse")
+        changed = stock_order.set_levels(s, who.tenant_id, body.warehouse_id, [x.model_dump() for x in body.lines],
+                                         actor=who.staff_id, now=settings.clock())
+        for x in changed:
+            changed_by(s, who, "stock.level_changed", x)
+        s.commit()
+        return {"changed": len(changed)}
 
     @app.get("/api/v1/inventory/items/{item_id}/card")
     def inv_card(item_id: int, who: Stockkeeper, s: Db):

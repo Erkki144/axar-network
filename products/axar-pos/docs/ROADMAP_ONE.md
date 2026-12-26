@@ -81,8 +81,10 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 5. Koondarve mitmele saatelehele, kreeditarve, taara ja teenuse read.
    Ühendatud #340: kontori ja lao vormid täidetakse ühtemoodi, ka telefonis.
    Ühendatud #343: ostuarve vorm näitab täitmise ajal kogusummat ja võrdleb seda paberiga.
-   Mustand `claude/purchase-last-price`: rida näitab ühiku hinda eelmise ostu kõrval ja hoiatab, kui see erineb palju.
+   Ühendatud #344: rida näitab ühiku hinda eelmise ostu kõrval ja hoiatab, kui see erineb palju.
 6. Tellimus tarnijale ja miinimumkogused.
+   Mustand `claude/stock-minimum-order`: miinimum ja soovitud kogus lao kaupa, tellimisnimekiri tarnijate kaupa.
+   Veel puudu: tellimus kui dokument (saadetud, osaliselt saabunud) ja saatmine programmist.
 7. Arve dokument firmakliendile (PDF, saatmine).
 8. Raamatupidamise väljund valitud programmi.
 9. Kaubakaardi ja tarnija andmete parandamine; vanade ostuarvete otsing.

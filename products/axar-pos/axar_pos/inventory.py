@@ -533,17 +533,23 @@ def last_prices(s: Session, tenant_id: str, item_id: int) -> list[dict]:
     """What these goods last cost on a posted document, before VAT and without the freight: one row per supplier,
     the newest first. Goods that came for nothing (a note without prices, a gift) say nothing about the price."""
     _item(s, tenant_id, item_id)
+    return [{k: v for k, v in x.items() if k != "item_id"} for x in last_prices_of(s, tenant_id, [item_id])]
+
+
+def last_prices_of(s: Session, tenant_id: str, item_ids: list[int]) -> list[dict]:
+    """``last_prices`` of several goods at once (the order list shows the same price as the purchase form)."""
     newest = (SupplierDocument.doc_date.desc(), SupplierDocument.posted_at.desc(), SupplierDocument.id.desc(),
               SupplierDocumentLine.line_no.desc())
-    rows = (select(SupplierDocument.supplier_id, SupplierDocument.doc_no, SupplierDocument.doc_date,
+    rows = (select(SupplierDocumentLine.item_id, SupplierDocument.supplier_id, SupplierDocument.doc_no, SupplierDocument.doc_date,
                    SupplierDocumentLine.net_cents, SupplierDocumentLine.qty_micro,
-                   func.row_number().over(partition_by=SupplierDocument.supplier_id, order_by=newest).label("nth"),
+                   func.row_number().over(partition_by=(SupplierDocumentLine.item_id, SupplierDocument.supplier_id),
+                                              order_by=newest).label("nth"),
                    func.row_number().over(order_by=newest).label("place"))
             .join(SupplierDocumentLine, SupplierDocumentLine.document_id == SupplierDocument.id)
             .where(SupplierDocument.tenant_id == tenant_id, SupplierDocumentLine.tenant_id == tenant_id,
-                   SupplierDocument.status == "posted", SupplierDocumentLine.item_id == item_id,
+                   SupplierDocument.status == "posted", SupplierDocumentLine.item_id.in_(item_ids),
                    SupplierDocumentLine.net_cents > 0).subquery())
-    return [{"supplier_id": r.supplier_id, "doc_no": r.doc_no, "doc_date": r.doc_date.isoformat(),
+    return [{"item_id": r.item_id, "supplier_id": r.supplier_id, "doc_no": r.doc_no, "doc_date": r.doc_date.isoformat(),
              "unit_cost_micro": _unit_cost_micro(r.net_cents, r.qty_micro)}
             for r in s.execute(select(rows).where(rows.c.nth == 1).order_by(rows.c.place))]
 

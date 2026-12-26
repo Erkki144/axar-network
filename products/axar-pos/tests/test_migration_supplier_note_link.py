@@ -98,7 +98,7 @@ def test_pg_upgrade_and_rollback_preserve_the_database(inv, app, database_urls):
     assert snapshot(app) == old
     with pytest.raises(IntegrityError):
         insert_duplicate(app, first)
-    assert _migrate(url, "head")[0] == "0055"
+    assert _migrate(url, "head")[0] == "0062"
     assert snapshot(app) == old
     assert inv["m"].post(f"/api/v1/inventory/documents/{first}/post").status_code == 200
     assert stock_of(inv, inv["potato"])["value_cents"] == 5500
@@ -145,7 +145,7 @@ def test_standalone_0047_database_cannot_silently_skip_0046(inv, app):
     original(inv)
     old = snapshot(app)
     with app.state.admin_engine.begin() as c:
-        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0055"
+        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0062"
         c.exec_driver_sql(f"DROP INDEX {NAME}")
     with pytest.raises(RuntimeError, match="supplier invoice link index"):
         migrate(app.state.admin_engine)

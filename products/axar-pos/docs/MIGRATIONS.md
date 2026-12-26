@@ -43,6 +43,7 @@ number, so the history is one straight line.
 | 0028 | `dining_tables.seats/map_row/map_col` (floor map) | PR pos-floor-map (owner 09.12) | draft |
 | 0051 | `kitchen_line_moves` (which bill holds the units on a kitchen ticket now, F66) | `claude/kitchen-follows-bill` | merged into PRIME (24.12) |
 | 0052 | `kitchen_line_deliveries` (ready food a waiter took to the table, F67) | `claude/food-taken-to-table` | merged into PRIME (24.12) |
-| 0055 | `product_groups.default_tax/default_station` (what a new product takes from its group) | `claude/group-defaults` (owner 25.12) | draft; 0053 = #294, 0054 = #315 |
+| 0055 | `product_groups.default_tax/default_station` (what a new product takes from its group) | `claude/group-defaults` (owner 25.12) | merged into PRIME (#317); 0053 = #294, 0054 = #315 |
+| 0062 | `stock_levels` (when goods are ordered and up to how much, per warehouse) | `claude/stock-minimum-order` | draft; 0056-0060 = PRIME menus, 0061 = bank lines |
 
 When a PR merges, update this table in the same PR.
