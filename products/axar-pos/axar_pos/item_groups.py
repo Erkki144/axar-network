@@ -158,7 +158,8 @@ def move_items(s, tenant_id: str, item_ids: list[int], group_id: int | None, *, 
             active_group_for_items(s, tenant_id, group_id)
         except InvalidInventory:
             raise InvalidInventory("the target group is archived") from None
-    items = list(s.scalars(select(Item).where(Item.tenant_id == tenant_id, Item.id.in_(ids)).with_for_update()))
+    items = list(s.scalars(select(Item).where(Item.tenant_id == tenant_id, Item.id.in_(ids))
+                           .order_by(Item.id).with_for_update()))       # the one order in which goods are locked
     if len(items) != len(ids):
         raise NotFound("item not found")
     changes = [{"item": it.id, "sku": it.sku, "name": it.name, "from": it.group_id, "to": group_id}

@@ -444,6 +444,11 @@ def plan_recipes(s: Session, tenant_id: str, text: str, *, today: date, batch: b
     return _recipes(s, tenant_id, text, today, batch=batch)[0]
 
 
+def _locks(todo: list[dict], batch: bool) -> set[int]:
+    """Whose rows the file holds while it writes: what is made and, in the kitchen's own recipes, what goes in."""
+    return {r["made"].id for r in todo if r["made"]} | ({i for r in todo for i, _ in r["lines"]} if batch else set())
+
+
 def apply_recipes(s: Session, tenant_id: str, text: str, *, seen_hash: str, now: datetime, today: date,
                   batch: bool = False) -> dict:
     """The caller writes the audit row and commits."""
@@ -451,11 +456,11 @@ def apply_recipes(s: Session, tenant_id: str, text: str, *, seen_hash: str, now:
     # F105: a recipe or a kind saved by hand meanwhile waits for us, or is seen below. set_recipe takes this lock too.
     of = Item if batch else Product
     todo = _recipes(s, tenant_id, text, today, batch=batch)[1]
-    ids = {r["made"].id for r in todo if r["made"]} | ({i for r in todo for i, _ in r["lines"]} if batch else set())
+    ids = _locks(todo, batch)
     s.scalars(select(of).where(of.tenant_id == tenant_id, of.id.in_(ids)).order_by(of.id)
               .with_for_update(key_share=True).execution_options(populate_existing=True)).all()
     shown, todo = _recipes(s, tenant_id, text, today, batch=batch)
-    if not {r["made"].id for r in todo if r["made"]} <= ids:        # a name moved to other goods between the two readings
+    if not _locks(todo, batch) <= ids:                  # a name moved to other goods between the two readings
         raise Conflict(CHANGED)
     _done(s, tenant_id, shown, seen_hash)
     for r in todo:

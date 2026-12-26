@@ -147,26 +147,28 @@ def test_another_company_sees_nothing_of_it(kitchen, b):
     assert "valmivat kaupa „POHI“ ei ole" in errors(look(other, WHAT, HEAD + "POHI;;5;l;;Kartul;1;kg\n"))
 
 
-def test_a_name_that_moves_while_the_file_is_read_writes_nothing(kitchen, monkeypatch):
+@pytest.mark.parametrize("name, other", [("Supipõhi", "Supp portsjon"), ("Kartul", "Sool")], ids=["made", "goes-in"])
+def test_a_name_that_moves_while_the_file_is_read_writes_nothing(kitchen, monkeypatch, name, other):
     """The goods are locked by what the first reading found. A name that meant other goods at that moment, and is
-    back for the second reading, left the real ones unlocked although the preview matched (PRIME on #337)."""
+    back for the second reading, left the real ones unlocked although the preview matched (PRIME on #337 and #339)."""
     k, m, real, calls = kitchen, kitchen["m"], stock_import._recipes, []
     text = HEAD + ";Supipõhi;5;l;;Kartul;2;kg\n"
     seen = look(m, WHAT, text)["hash"]
+    ids = {n: k["potato" if n == "Kartul" else n] for n in (name, other)}
 
-    def rename(s, item_id, name):
-        s.execute(update(Item).where(Item.id == item_id).values(name=name).execution_options(synchronize_session=False))
+    def rename(s, item, to):
+        s.execute(update(Item).where(Item.id == ids[item]).values(name=to).execution_options(synchronize_session=False))
         s.expire_all()
 
     def moved(s, *a, **kw):
         calls.append(1)
         if len(calls) > 1:
             return real(s, *a, **kw)
-        rename(s, k["Supipõhi"], "Ajutine")
-        rename(s, k["Supp portsjon"], "Supipõhi")
+        rename(s, name, "Ajutine")
+        rename(s, other, name)
         out = real(s, *a, **kw)
-        rename(s, k["Supp portsjon"], "Supp portsjon")
-        rename(s, k["Supipõhi"], "Supipõhi")
+        rename(s, other, other)
+        rename(s, name, name)
         return out
     monkeypatch.setattr(stock_import, "_recipes", moved)
     before = size(k["app"])
