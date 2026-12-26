@@ -18,3 +18,11 @@ def test_only_a_stockkeeper_of_the_same_company(kitchen, shop, world):  # noqa: 
     assert world.admin(tenant="t-b").post(f"{DOCS}/{old}/cancel").status_code == 404
     assert adm.get(f"{DOCS}/{old}").json()["status"] == "draft"
     assert manager_office(shop, world, shop["manager"]).post(f"{DOCS}/{old}/cancel").status_code == 200
+
+
+def test_who_sees_what_goods_last_cost(kitchen, shop, world):  # noqa: F811
+    """Real identity: neither a till session nor another company's admin."""
+    adm, url = kitchen["adm"], f"/api/v1/inventory/items/{kitchen['pot']}/last-prices"
+    assert adm.get(url).status_code == 200
+    assert shop["till"].get(url).status_code in (401, 403)
+    assert world.admin(tenant="t-b").get(url).status_code == 404

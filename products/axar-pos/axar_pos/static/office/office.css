@@ -37,7 +37,7 @@ body.office-app { display: block; min-height: 100vh; }
 /* Comfortable form controls in every office screen (touch-friendly, 44px). */
 .office-app .inv-field input:not([type=checkbox]), .office-app .inv-field select {
   min-height: 44px; padding: 0 12px; border: 1px solid #c5d8d1; border-radius: 10px; background: #fff;
-  font-size: 15px; color: #1b303c; max-width: 420px; width: 100%; }
+  font-size: 16px; color: #1b303c; max-width: 420px; width: 100%; }
 .office-app .inv-field { margin: 6px 0; }
 .office-app .recon-row .secondary-btn { width: auto; }
 .office-app .staff-create .primary-btn { width: auto; min-width: 220px; margin-top: 8px; }
@@ -59,7 +59,7 @@ body.office-app { display: block; min-height: 100vh; }
 .office-app .cat-list .cat-open { width: 100%; min-height: 44px; text-align: left; padding: 0 14px;
   border: 1px solid #d5e3de; border-radius: 10px; background: #fff; font-size: 15px; color: #1b303c; cursor: pointer; }
 .office-app .cat-list .cat-open:hover, .office-app .cat-list .cat-open:focus-visible { border-color: #2e7d6b; }
-.office-app .outlet-list { min-height: 44px; padding: 0 10px; border: 1px solid #c5d8d1; border-radius: 10px; background: #fff; font-size: 15px; }
+.office-app .outlet-list { min-height: 44px; padding: 0 10px; border: 1px solid #c5d8d1; border-radius: 10px; background: #fff; font-size: 16px; }
 /* Floor map (owner 09.12) */
 .floor-place { margin: 18px 0 26px; }
 .floor-grid { display: grid; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
@@ -98,7 +98,7 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .report-table td div { overflow-wrap: break-word; }
 #cat-file-plan td:last-child { width: 55%; }
 .office-app #cat-file .primary-btn, .office-app #cat-file .secondary-btn, .office-app #cat-approve-many { width: auto; padding: 0 20px; }
-.office-app #cat-file input[type=file] { padding: 10px 12px; }
+.office-app input[type=file], .office-app .inv-field input[type=file] { padding: 10px 12px; }
 .cat-stock { margin-top: 18px; display: flex; flex-direction: column; gap: 12px; }
 .stock-ways { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .stock-ways [aria-pressed="true"] { background: #1a5c54; color: #fff; }
@@ -133,3 +133,38 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .inv-kept { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 14px; margin-bottom: 14px; border-radius: 12px; background: #fff4d6; color: #5a4100; }
 .unsaved-mark { display: inline-block; margin: 0 10px; padding: 4px 10px; border-radius: 999px; background: #fff4d6; color: #5a4100; font-size: 13px; }
 .inv-kept .secondary-btn { width: auto; }
+/* One look for every form (owner 26.12). 16px: an iPhone zooms the page into anything smaller.
+   A hint is lighter than a value, so an empty box does not look filled. */
+.office-app input:not([type=checkbox]):not([type=radio]), .office-app select, .office-app textarea { font-size: 16px; }
+.office-app input::placeholder, .office-app textarea::placeholder { font-weight: 400; color: #5a6e6a; opacity: 1; }
+/* What opens a form looks like something to press, and shows whether it is open. */
+.office-app details > summary { width: fit-content; gap: 8px; padding: 0 16px; border: 1px solid #b9d5cb; border-radius: 12px;
+  background: #f3f9f6; color: #1a5c54; font-weight: 700; list-style: none; cursor: pointer; }
+.office-app details > summary::-webkit-details-marker { display: none; }
+.office-app details > summary::before { content: "▸"; }
+.office-app details[open] > summary::before { content: "▾"; }
+.office-app .new-item[open] > summary { margin-top: 12px; }
+@media (min-width: 641px) { .office-app .office-main .primary-btn, .office-app .office-main .secondary-btn { width: auto; } }
+.line-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; font-weight: 700; color: #4f6460; }
+.office-app .inv-line .line-cell > :is(input, select) { width: 100%; flex: none; }
+.line-sup { flex: 2 1 200px; } .line-item { flex: 2 1 180px; } .line-unit { flex: 1 1 140px; }
+.line-qty, .line-net { flex: 1 1 110px; } .line-vat { flex: 0 1 100px; }
+.office-app .inv-line { align-items: flex-end; }
+.office-app .inv-line .inv-qty-hint, .office-app .inv-line .inv-remember, .office-app .inv-line .inv-nonrec { min-height: 48px; display: inline-flex; align-items: center; font-size: 14px; color: #1b303c; }
+.office-app .inv-line .inv-qty-hint:empty, .office-app .inv-line [hidden] { display: none; }
+/* Ingredients stand in columns: the words are over the first line only. */
+.recipe-line:not(:first-child) .line-cell > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.office-app .grp-tools, .office-app .grp-new-item, .office-app .grp-move { align-items: flex-end; }
+.grp-tools .inv-field, .grp-move .inv-field, .grp-new-item .inv-field { margin: 0; flex: 1 1 140px; min-width: 0; }
+.grp-new-item .inv-field:first-child { flex: 2 1 200px; }
+.office-app .grp-tools .inv-field input, .office-app .grp-new-item .inv-field :is(input, select), .office-app .grp-move .inv-field select { max-width: none; flex: none; }
+.office-app #item-q { flex: none; }
+/* A purchase: what the lines add up to, and whether the paper says the same. */
+.inv-check { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; margin: 12px 0; }
+.inv-check .inv-sums { flex: 1 0 100%; margin: 0; }
+.inv-fits { padding: 0 0 14px; font-weight: 700; }
+.inv-fits[data-fits=yes] { color: #1a5c50; }
+.inv-fits[data-fits=no] { color: #a3261d; }
+.inv-price { flex-basis: 100%; font-size: 14px; color: #4f6460; }
+.inv-price:empty { display: none; }
+.inv-price-far { color: #a3261d; font-weight: 700; }

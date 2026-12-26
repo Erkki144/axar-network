@@ -115,6 +115,8 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/inventory/items'", "'/api/v1/inventory/recipes'", "'/api/v1/inventory/recipes/preview'",
         # G8 Laod: add a warehouse; rename it / make it the one the place's sales take stock from (audited)
         "'/api/v1/inventory/warehouses'", "`/api/v1/inventory/warehouses/${w.id}`",
+        # goods and suppliers that exist are corrected (names, numbers, kind, group; audited, no stock, no money)
+        "`/api/v1/inventory/items/${r.id}`", "`/api/v1/inventory/items/${r.id}/in-use`", "`/api/v1/inventory/suppliers/${r.id}`",
         "'/api/v1/inventory/recipes'",
         "'/api/v1/inventory/sell-item'",  # G8: which stock item an offer takes (no money moves)
         # the product card's stock part: a new ingredient or a ready item, its group, "takes nothing from stock"
@@ -150,6 +152,7 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/pricing/lists/import/preview'", "'/api/v1/pricing/lists/import'",
         "'/api/v1/inventory/items/import/preview'", "'/api/v1/inventory/items/import'",
         "'/api/v1/inventory/recipes/import/preview'", "'/api/v1/inventory/recipes/import'",
+        "'/api/v1/inventory/batch-recipes/import/preview'", "'/api/v1/inventory/batch-recipes/import'",
         "'/api/v1/pricing/prices/approve'",  # several proposals of somebody else at once (four eyes)
         "'/api/v1/pricing/prices'", "`/api/v1/pricing/prices/${v.id}/approve`",
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",

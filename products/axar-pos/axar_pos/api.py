@@ -691,6 +691,26 @@ class SupplierIn(Strict):
     name: Annotated[str, Field(min_length=1, max_length=200)]
 
 
+class SupplierEditIn(SupplierIn):
+    was: SupplierIn                                                            # what the person saw
+
+
+class ItemFields(Strict):
+    """What can be corrected on goods; the unit cannot."""
+    sku: Annotated[str, Field(min_length=1, max_length=64)]
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    kind: Literal["ingredient", "finished", "resale", "packaging"]
+    group_id: Id | None
+
+
+class ItemEditIn(ItemFields):
+    was: ItemFields
+
+
+class ItemUseIn(Strict):
+    active: Annotated[bool, Field(strict=True)]
+
+
 MicroQty = Annotated[int, Field(strict=True, ge=1, le=10**15)]
 
 
@@ -745,6 +765,7 @@ class SupplierDocIn(Strict):
     matches_document_id: Annotated[str | None, Field(max_length=36)] = None
     review: bool = False   # PRODUCT CORE S2: received line by line, posted only when every line is checked
     replaces_document_id: Annotated[str | None, Field(max_length=36)] = None   # the corrected version of this draft
+    paper_net_cents: Cents | None = None   # the total before VAT on the paper: checked, not stored
 
 
 class LineCheckIn(Strict):
@@ -3135,7 +3156,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         changed_by(s, who, "stock.item_created", {"item": it.id, "sku": it.sku, "kind": it.kind, "uom": it.uom,
                                                   "group": it.group_id})
         s.commit()
-        return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom, "group_id": it.group_id}
+        return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom, "group_id": it.group_id,
+                "active": it.active}
+
+    def changed_fields(s: Session, who: auth.Principal, event: str, what: dict, changed: dict) -> None:
+        """One audit row for each field: a row holds 300 characters."""
+        for f, (was, now) in changed.items():
+            changed_by(s, who, event, {**what, "field": f, **{k: v[:100] if isinstance(v, str) else v
+                                                              for k, v in (("was", was), ("now", now))}})
+
+    @app.put("/api/v1/inventory/items/{item_id}")
+    def inv_item_save(item_id: int, body: ItemEditIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)                       # like a rename from a file: every outlet sees it
+        it, changed = inventory.update_item(s, who.tenant_id, item_id, was=body.was.model_dump(),
+                                            now=body.model_dump(exclude={"was"}))
+        changed_fields(s, who, "stock.item_changed", {"item": it.id}, changed)
+        s.commit()
+        return {"id": it.id, "sku": it.sku, "name": it.name, "kind": it.kind, "uom": it.uom, "group_id": it.group_id,
+                "active": it.active}
+
+    @app.put("/api/v1/inventory/items/{item_id}/in-use")
+    def inv_item_use(item_id: int, body: ItemUseIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)                       # it leaves the lists of every outlet
+        it, changed = inventory.set_item_use(s, who.tenant_id, item_id, active=body.active,
+                                             today=services.business_date_for(settings.clock(), settings))
+        changed_fields(s, who, "stock.item_changed", {"item": it.id}, changed)
+        s.commit()
+        return {"id": it.id, "sku": it.sku, "name": it.name, "active": it.active, "group_id": it.group_id}
 
     # Goods, stock groups and recipes from a file (owner 25.12). A file reaches every outlet: tenant-wide only.
     @app.get("/api/v1/inventory/items/export")
@@ -3180,6 +3227,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         done = stock_import.apply_recipes(s, who.tenant_id, body.text, seen_hash=body.hash, now=now,
                                           today=services.business_date_for(now, settings))
         changed_by(s, who, "stock.recipes_imported", done["counts"], now)
+        s.commit()
+        return done
+
+    @app.get("/api/v1/inventory/batch-recipes/export")
+    def inv_batch_recipes_export(who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        text = stock_import.export_batches(s, who.tenant_id, today=services.business_date_for(settings.clock(), settings))
+        return Response(content=text, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="partii-retseptid.csv"'})
+
+    @app.post("/api/v1/inventory/batch-recipes/import/preview")
+    def inv_batch_recipes_import_preview(body: CatalogFileIn, who: Stockkeeper, s: Db):
+        """What the file would change. Writes nothing."""
+        tenant_wide(who)
+        return stock_import.plan_recipes(s, who.tenant_id, body.text, batch=True,
+                                         today=services.business_date_for(settings.clock(), settings))
+
+    @app.post("/api/v1/inventory/batch-recipes/import")
+    def inv_batch_recipes_import(body: CatalogFileApplyIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        now = settings.clock()
+        done = stock_import.apply_recipes(s, who.tenant_id, body.text, seen_hash=body.hash, now=now, batch=True,
+                                          today=services.business_date_for(now, settings))
+        changed_by(s, who, "stock.batch_recipes_imported", done["counts"], now)
         s.commit()
         return done
 
@@ -3228,6 +3299,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/items/{item_id}/packs")
     def inv_packs(item_id: int, who: Stockkeeper, s: Db, include_inactive: bool = False):
         return inventory.list_packs(s, who.tenant_id, item_id, include_inactive=include_inactive)
+
+    @app.get("/api/v1/inventory/items/{item_id}/last-prices")
+    def inv_last_prices(item_id: int, who: Stockkeeper, s: Db):
+        """Read-only: shown beside the price being typed, so a misplaced comma is seen at once."""
+        return inventory.last_prices(s, who.tenant_id, item_id)
 
     @app.put("/api/v1/inventory/packs/{pack_id}")
     def inv_pack_update(pack_id: int, body: PackUpdateIn, who: Stockkeeper, s: Db):
@@ -3298,6 +3374,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return {"id": sp.id, "code": sp.code, "name": sp.name}
 
+    @app.put("/api/v1/inventory/suppliers/{supplier_id}")
+    def inv_supplier_save(supplier_id: int, body: SupplierEditIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        sp, changed = inventory.update_supplier(s, who.tenant_id, supplier_id, was=body.was.model_dump(),
+                                                now=body.model_dump(exclude={"was"}))
+        changed_fields(s, who, "stock.supplier_changed", {"supplier": sp.id}, changed)
+        s.commit()
+        return {"id": sp.id, "code": sp.code, "name": sp.name}
+
     @app.post("/api/v1/inventory/documents", status_code=201)
     def inv_doc(body: SupplierDocIn, who: Stockkeeper, s: Db):
         d = inventory.create_document(
@@ -3310,7 +3395,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             actor=who.staff_id, now=settings.clock(), matches_document_id=body.matches_document_id,
             on_learned=lambda change: changed_by(s, who, "stock.supplier_name_learned", change), review=body.review,
             replaces_document_id=body.replaces_document_id,
-            on_replaced=lambda was, new_id: changed_by(s, who, "stock.document_corrected", {**was, "now": new_id}))
+            on_replaced=lambda was, new_id: changed_by(s, who, "stock.document_corrected", {**was, "now": new_id}),
+            paper_net_cents=body.paper_net_cents)
         return doc_out(d, {})
 
     @app.post("/api/v1/inventory/documents/{document_id}/cancel")
@@ -3589,6 +3675,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/items")
     def inv_items(who: Stockkeeper, s: Db, group_id: Annotated[int | None, Query()] = None,
                   ungrouped: Annotated[bool, Query()] = False,
+                  in_use: Annotated[bool | None, Query()] = None,
                   q: Annotated[str | None, Query(max_length=100)] = None):
         """G1: ``group_id`` lists that group and every subgroup below it; ``ungrouped`` the rest."""
         stmt = select(inventory.Item).where(inventory.Item.tenant_id == who.tenant_id)
@@ -3596,10 +3683,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stmt = stmt.where(inventory.Item.group_id.in_(item_groups.subtree(s, who.tenant_id, group_id)))
         elif ungrouped:
             stmt = stmt.where(inventory.Item.group_id.is_(None))
+        if in_use is not None:
+            stmt = stmt.where(inventory.Item.active.is_(in_use))
         if q and q.strip():
-            like = f"%{q.strip().casefold()}%"
-            stmt = stmt.where(func.lower(inventory.Item.name).like(like) | func.lower(inventory.Item.sku).like(like))
-        return [{"id": i.id, "sku": i.sku, "name": i.name, "kind": i.kind, "uom": i.uom, "group_id": i.group_id}
+            part = q.strip().lower()
+            stmt = stmt.where(func.lower(inventory.Item.name).contains(part, autoescape=True)
+                              | func.lower(inventory.Item.sku).contains(part, autoescape=True))
+        return [{"id": i.id, "sku": i.sku, "name": i.name, "kind": i.kind, "uom": i.uom, "group_id": i.group_id,
+                 "active": i.active}
                 for i in s.scalars(stmt.order_by(inventory.Item.name))]
 
     @app.get("/api/v1/inventory/suppliers")
@@ -3614,12 +3705,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 for w in s.scalars(select(inventory.Warehouse).where(inventory.Warehouse.tenant_id == who.tenant_id))]
 
     @app.get("/api/v1/inventory/documents")
-    def inv_docs(who: Stockkeeper, s: Db, status: Literal["draft", "posted", "cancelled"] | None = None):
+    def inv_docs(who: Stockkeeper, s: Db, status: Literal["draft", "posted", "cancelled"] | None = None,
+                 q: Annotated[str | None, Query(max_length=100)] = None,
+                 date_from: date | None = None, date_to: date | None = None):
+        """At most ``inventory.LISTED`` documents, drafts first, then the newest; search to find older ones."""
         back = inventory.supplier_returns(s, who.tenant_id)
-        docs = inventory.list_documents(s, who.tenant_id, status)
+        docs = inventory.list_documents(s, who.tenant_id, status, q=q, date_from=date_from, date_to=date_to)
+        other = inventory.linked_numbers(s, who.tenant_id, docs)
         checks = inventory.latest_checks(s, who.tenant_id, [d.id for d in docs if d.review])
-        return [{**doc_out(d, checks.get(d.id)), **inventory.document_total(d), "returns": back.get(d.id, [])}
-                for d in docs]
+        return [{**doc_out(d, checks.get(d.id)), **inventory.document_total(d), "returns": back.get(d.id, []),
+                 "linked_no": other.get(d.id)} for d in docs]
 
     @app.get("/api/v1/inventory/documents/{document_id}")
     def inv_doc_get(document_id: str, who: Stockkeeper, s: Db):
