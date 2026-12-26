@@ -1257,7 +1257,7 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
 
 def price_variances(s: Session, tenant_id: str, warehouse_ids: set[int] | None = None) -> list[dict]:
     """Open late-invoice differences that need a finance decision (never COGS by default).
-    With ``warehouse_ids``: only when both the invoice and its delivery note are papers of these warehouses (F112)."""
+    With ``warehouse_ids``: only when both the invoice and its delivery note are papers of these warehouses (F115)."""
     note = aliased(SupplierDocument)
     scope = [] if warehouse_ids is None else [
         SupplierDocument.warehouse_id.in_(warehouse_ids), or_(note.id.is_(None), note.warehouse_id.in_(warehouse_ids))]

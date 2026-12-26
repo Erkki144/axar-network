@@ -137,7 +137,7 @@ def test_last_price_source_respects_document_scope(kitchen,shop,world):
 
 
 def test_an_open_price_difference_is_seen_by_its_own_place(kitchen, shop, world):  # noqa: F811
-    """F112: the list names an invoice and a sum, so it follows the same right as the invoice itself."""
+    """F115: the list names an invoice and a sum, so it follows the same right as the invoice itself."""
     adm, local = kitchen["adm"], manager_office(shop, world, shop["manager"])
     url = "/api/v1/inventory/price-variances"
 
