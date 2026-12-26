@@ -15,7 +15,8 @@ def body_of(name: str) -> str:
 
 def test_every_live_stock_redraw_waits_for_the_press_to_end():
     drawn_live = set(re.findall(r"\b(render\w+)\(body\)", body_of("refresh")))
-    assert drawn_live == {"renderCard", "renderStock"}
+    assert drawn_live == {"renderCard", "renderStock", "renderOrder"}
+    assert "if (st.order === 'levels') return;" in body_of("refresh")          # a form is never redrawn under the person
     for name in drawn_live:
         code = body_of(name)
         wait = code.index("await pressOver();\n    if (gen !== stockGen) return;")   # then: still the newest?

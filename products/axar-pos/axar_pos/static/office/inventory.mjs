@@ -1358,6 +1358,15 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   // What is below its minimum, by warehouse and supplier. Advice: the person sends the order themselves.
 
   const orderQty = (x) => (x.pack_count ? `${x.pack_count} × ${x.pack_name}` : formatQty(x.order_qty_micro, x.uom));
+  function copyBar(text) {
+    const note = el('span', 'muted'); note.setAttribute('role', 'status');
+    const copy = el('button', 'secondary-btn', 'Kopeeri'); copy.type = 'button';
+    press(copy, 'click', async () => {
+      try { await navigator.clipboard.writeText(text.value); note.textContent = 'Kopeeritud. Kleebi see kirja või sõnumisse.'; }
+      catch { text.focus(); text.select(); note.textContent = 'Tekst on valitud: kopeeri see ise.'; }
+    });
+    const row = el('div', 'ord-bar'); row.append(copy, note); return row;
+  }
   async function renderOrder(body) {
     const gen = ++stockGen;
     const { data } = await api('/api/v1/inventory/to-order');
@@ -1405,14 +1414,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         const more = el('details', 'ord-text'); more.open = open.has(key);
         const text = el('textarea'); text.readOnly = true; text.rows = lines.length + 2; text.setAttribute('aria-label', `Tellimuse tekst: ${who}`);
         text.value = [`Tellimus · ${whName(wh)}`, ...lines.map((x) => `${x.name}${x.supplier_code ? ` (kood ${x.supplier_code})` : ''}: ${orderQty(x)}`)].join('\n');
-        const said = el('span', 'muted'); said.setAttribute('role', 'status');
-        const copy = el('button', 'secondary-btn', 'Kopeeri'); copy.type = 'button';
-        const row = el('div', 'ord-bar'); row.append(copy, said);
-        copy.addEventListener('click', async () => {
-          try { await navigator.clipboard.writeText(text.value); said.textContent = 'Kopeeritud. Kleebi see kirja või sõnumisse.'; }
-          catch { text.focus(); text.select(); said.textContent = 'Tekst on valitud: kopeeri see ise.'; }
-        });
-        more.append(el('summary', null, 'Tellimuse tekst'), field('Saada see tarnijale', text), row); box.append(more);
+        more.append(el('summary', null, 'Tellimuse tekst'), field('Saada see tarnijale', text), copyBar(text)); box.append(more);
       }
       body.append(box);
     }
@@ -2616,7 +2618,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     const body = root && root.querySelector('#inv-body');
     if (!body || st.tab !== 'stock') return;
     if (st.order === 'levels') return;             // a form: the person is typing in it
-    try { await openStock(body); } catch { /* next event or reopen */ }
+    try { await (st.card ? renderCard(body) : st.order ? renderOrder(body) : renderStock(body)); } catch { /* next event or reopen */ }
   }
 
   return { render, refresh, offerPanel, forget };
