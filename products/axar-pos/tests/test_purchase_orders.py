@@ -149,3 +149,52 @@ def test_a_wrong_order_is_refused_and_leaves_nothing(k):  # noqa: F811
     assert arrive(k, good["id"], "V-1", KG, status=422) and arrive(k, "pole", "V-2", KG, status=404)
     mine = order(k, KG, on_way=10 * KG).json()
     assert arrive(k, mine["id"], "V-3", KG, warehouse_id=k["second"], status=422)
+
+
+def goods(k, who=None, wh=None, status=200):  # noqa: F811
+    r = (who or k["adm"]).get(f"{INV}/orderable?warehouse_id={wh or k['w1']}")
+    assert r.status_code == status, r.text
+    return {x["item_id"]: x for x in r.json()["lines"]} if status == 200 else None
+
+
+def test_any_goods_can_be_ordered_with_what_is_known_of_them(k):  # noqa: F811
+    x = goods(k)[k["item"]]                                            # no minimum, never bought
+    assert (x["min_qty_micro"], x["supplier_id"], x["pack_id"], x["unit_cost_micro"], x["order_qty_micro"]) == (None, None, None, None, 0)
+    buy(k, "A-1", 4 * KG, 800)
+    order(k, 3 * KG)
+    x = goods(k)[k["item"]]
+    assert (x["qty_micro"], x["on_way_qty_micro"], x["supplier_id"]) == (4 * KG, 3 * KG, k["sup"])
+    assert x["unit_cost_micro"] is not None
+    there = goods(k, wh=k["w2"])[k["item"]]                            # the numbers of that warehouse, not of this one
+    assert (there["qty_micro"], there["on_way_qty_micro"]) == (0, 0)
+    level(k, 10 * KG)                                                  # the same goods say the same in both lists
+    low, = lines(k)
+    x = goods(k)[k["item"]]
+    assert {f: x[f] for f in low if f not in ("order_qty_micro", "pack_count", "net_cents")} \
+        == {f: low[f] for f in low if f not in ("order_qty_micro", "pack_count", "net_cents")}
+
+
+def test_goods_out_of_use_are_not_offered(k):  # noqa: F811
+    new = k["adm"].post(f"{INV}/items", {"name": "Vana kaup", "kind": "ingredient", "uom": "kg"}).json()["id"]
+    assert new in goods(k)
+    r = k["adm"].put(f"{INV}/items/{new}/in-use", {"active": False})
+    assert r.status_code == 200, r.text
+    assert new not in goods(k)
+
+
+def test_a_place_manager_is_offered_goods_for_the_own_warehouse_only(k, shop, world):  # noqa: F811
+    m = manager_office(shop, world, shop["manager"])
+    buy(k, "K-1", 4 * KG, 800, wh=k["w2"])
+    goods(k, m, k["w2"], status=403)
+    goods(k, wh=999, status=404)
+    x = goods(k, m)[k["item"]]                                         # where another place buys, and for how much, is not said
+    assert (x["supplier_id"], x["unit_cost_micro"]) == (None, None)
+
+
+def test_goods_the_kitchen_makes_are_not_bought(k):  # noqa: F811
+    dough = k["adm"].post(f"{INV}/items", {"name": "Tainas", "kind": "finished", "uom": "kg"}).json()["id"]
+    assert dough in goods(k)
+    r = k["adm"].post(f"{INV}/recipes", {"output_item_id": dough, "yield_micro": KG, "valid_from": "2026-03-01",
+                                         "lines": [{"item_id": k["item"], "qty_micro": KG}]})
+    assert r.status_code == 201, r.text
+    assert dough not in goods(k) and k["item"] in goods(k)
