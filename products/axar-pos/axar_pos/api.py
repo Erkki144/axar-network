@@ -3330,7 +3330,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if vis is not None and body.location_id not in vis:
             raise services.Forbidden("a warehouse can be added only at your own location")
         w = inventory.create_warehouse(s, who.tenant_id, location_id=body.location_id, code=body.code,
-                                       name=body.name, is_default=body.is_default)
+                                       name=body.name, is_default=body.is_default, now=settings.clock())
         out = {"id": w.id, "code": w.code, "name": w.name, "location_id": w.location_id, "is_default": w.is_default}
         auth.audit(s, settings.clock(), "stock.warehouse_created", "ok", tenant_id=who.tenant_id,
                    staff_id=who.staff_id, device_id=who.device_id, session_id=who.session_id, detail=json.dumps(out))
@@ -3349,7 +3349,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if vis is not None and w.location_id not in vis:
             raise services.Forbidden("a warehouse is managed by its own location")
         w, was = inventory.update_warehouse(s, who.tenant_id, warehouse_id, name=body.name,
-                                            make_default=bool(body.is_default))
+                                            make_default=bool(body.is_default), now=settings.clock())
         now = {"name": w.name, "is_default": w.is_default}
         if now != was:
             auth.audit(s, settings.clock(), "stock.warehouse_changed", "ok", tenant_id=who.tenant_id,

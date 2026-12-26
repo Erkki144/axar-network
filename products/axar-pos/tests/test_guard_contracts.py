@@ -115,6 +115,7 @@ TABLE_COVERAGE: dict[str, str] = {
     "stock_movements": "R10.stock_ledger", "stock_balances": "R10.stock_ledger",
     "recipes": "R9.stock_consumption", "recipe_lines": "R9.stock_consumption",
     "sale_consumption_plans": "R9.stock_consumption", "product_stock_settings": "R9.stock_consumption",
+    "sales_warehouse_settings": "R9.stock_consumption",
     "production_batches": "R10.stock_ledger", "supplier_documents": "R10.stock_ledger",
     "drawer_cash_movements": "R1.drawer_cash",
     "day_closures": "R15.day_closures",

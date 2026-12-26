@@ -553,7 +553,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     # lock; inside the window only rows are written (#60 11.12).
     from .inventory import resolve_consumption_plan, store_consumption_plan
 
-    stock_wh = services.sales_warehouse_id(s, tenant_id, services.get_register(s, tenant_id, register_id).location_id)
+    stock_wh = services.sales_warehouse_id(s, tenant_id, services.get_register(s, tenant_id, register_id).location_id, made_at)
     consumption = resolve_consumption_plan(s, tenant_id, warehouse_id=stock_wh, business_date=bdate,
                                            register_id=register_id, lines=[(ln.sku, ln.quantity) for ln in lines], sold_at=made_at)
     stock_modes = services.entry_stock_modes(s, tenant_id, settings, consumption, stock_wh, [ln.sku for ln in lines])

@@ -23,7 +23,7 @@ import hashlib
 import json
 from collections import Counter, defaultdict
 from collections.abc import Container
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
@@ -59,7 +59,9 @@ from .models import (
     RefundLine,
     Register,
     Sale,
+    ProductStockSetting,
     SaleConsumptionPlan,
+    SalesWarehouseSetting,
     SaleLine,
     SaleRefundState,
     StockMovement,
@@ -441,6 +443,13 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
         p = source.get(sku)
         return p is not None and p.stock_mode != "none" and (p.stock_since is None or at >= p.stock_since)
 
+    products = {p.sku: p for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
+    goods = _Kept(s, tenant_id, ProductStockSetting, "product_id",
+                  lambda x: (x.mode, x.item_id if x.mode == "item" else None))
+    places = _Kept(s, tenant_id, SalesWarehouseSetting, "location_id", lambda x: x.warehouse_id)
+    moments = {x.id: x for x in s.execute(select(Sale.id, Sale.created_at, Register.location_id)
+                                          .join(Register, Register.id == Sale.register_id)
+                                          .where(Sale.tenant_id == tenant_id, Sale.consumption_planned.is_(True)))}
     sale_days = dict(s.execute(select(Sale.id, Sale.business_date).where(Sale.tenant_id == tenant_id)).all())
     given = {}  # proven direct original quantity for physical refunds
     for sale_id, ev in events_by_sale.items():
@@ -465,6 +474,9 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
                        missing=sorted(plans.get(sale_id, set()) - exact.get(sale_id, set())),
                        unexpected=sorted(exact.get(sale_id, set()) - plans.get(sale_id, set())))
             elif valid_plan:
+                if doubt := _source_doubt(ev, plan_rows.get(sale_id, []), moments[sale_id], applied[ev.id],
+                                          products, goods, places):
+                    f.wait(sale_id=sale_id, **doubt)
                 for p in plan_rows.get(sale_id, []):
                     if p.recipe_id is None:
                         given[sale_id, decode_component(p.ref_line)[0]] = p.qty_micro
@@ -493,6 +505,65 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
         f.fail(sale_id=sale_id, reason="stock movement for a sale that does not exist")
     _refund_restocks(s, tenant_id, f, applied, given)
     return f
+
+
+class _Kept:
+    """F107: the kept history of one stock setting, asked for one sale.
+
+    A change within a minute of the sale counts either way (the sale may have been under way)."""
+
+    NEAR = timedelta(minutes=1)
+
+    def __init__(self, s: Session, tenant_id: str, model, owner: str, value) -> None:
+        self.value, self.rows = value, defaultdict(list)
+        for x in s.scalars(select(model).where(model.tenant_id == tenant_id).order_by(model.id)):
+            self.rows[getattr(x, owner)].append(x)
+
+    def silent(self, owner: int, planned: datetime) -> bool:
+        """Never changed, or the sale's plan was made before the history began: nothing to compare."""
+        return not self.rows.get(owner) or planned < self.rows[owner][0].since
+
+    def proven(self, owner: int, at: datetime) -> bool:
+        return self.rows[owner][0].since <= at
+
+    def around(self, owner: int, at: datetime) -> set:
+        kept = self.rows[owner]
+        return {self.value(x) for x, nxt in zip(kept, [*kept[1:], None])
+                if x.since <= at + self.NEAR and (nxt is None or nxt.since >= at - self.NEAR)}
+
+
+def _source_doubt(ev: OutboxEvent, rows: list, sale, applied: datetime, products: dict, goods: _Kept,
+                  places: _Kept) -> dict | None:
+    """What a planned sale took against what was set up when it was made: the arithmetic of a wrong item balances too."""
+    at, planned = sale.created_at, min((x.created_at for x in rows), default=applied)
+    took = defaultdict(set)
+    for x in rows:
+        took[decode_component(x.ref_line)[0]].add(("item", x.item_id) if x.recipe_id is None else ("recipe", None))
+    wrong, unknown = [], []
+    for n, ln in enumerate(json.loads(ev.payload)["lines"], start=1):
+        p = products.get(ln["sku"])
+        if p is None or goods.silent(p.id, planned):
+            continue
+        could, known = goods.around(p.id, at), goods.proven(p.id, at)
+        if ("none", None) in could and p.variant_of_id is not None:
+            if goods.silent(p.variant_of_id, planned):
+                continue
+            could |= goods.around(p.variant_of_id, at)
+            known = known and goods.proven(p.variant_of_id, at)
+        if not known:
+            unknown += [n] if took[n] else []
+        elif any(mode == "item" for mode, _ in could | took[n]) and not (took[n] and took[n] <= could):
+            wrong += [] if not took[n] and ("none", None) in could else [n]
+    if rows and not places.silent(sale.location_id, planned):
+        if not places.proven(sale.location_id, at):
+            unknown = unknown or sorted(took)
+        elif not {x.warehouse_id for x in rows} <= places.around(sale.location_id, at):
+            return {"lines": sorted(took), "reason": "took from another warehouse than was set when it was made"}
+    if wrong:
+        return {"lines": wrong, "reason": "took other goods than were linked when it was made"}
+    if unknown:
+        return {"lines": unknown, "reason": "made before the stock settings were kept; what was linked then is not proven"}
+    return None
 
 
 def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: Container[str], given: dict) -> None:

@@ -1,6 +1,7 @@
 """#48 / #72: a refund whose goods the centre cannot move as the till said. Before: it waited for ever ("Proovi uuesti"
 gave the same answer), although the money had left the drawer. Now a manager records the money; stock stays as it is."""
 
+from datetime import datetime, timezone
 import json
 from concurrent.futures import ThreadPoolExecutor
 
@@ -13,7 +14,7 @@ from test_offline_authority import forge  # noqa: F401 - fixture
 from test_offline_refund_stock import central_stock
 from test_till_refund_stock import arrive, pid, r, recipe, refund, sold, start, stocked, work  # noqa: F401 - fixtures
 
-from axar_pos.models import (AuthEvent, DeviceInbox, DrawerSession, Product, Refund, RefundLine, Register, StockMovement, Warehouse)
+from axar_pos.models import (SalesWarehouseSetting, AuthEvent, DeviceInbox, DrawerSession, Product, Refund, RefundLine, Register, StockMovement, Warehouse)
 
 URL = "/api/v1/sync/quarantine"
 
@@ -130,7 +131,9 @@ def test_a_place_without_a_warehouse(shop, till, start, stocked, settings, said)
     sale = sold(kati, till)
     refund(kati, till, sale, "refund-1", said)
     with shop["w"].app.state.session_factory.begin() as s:
-        s.get(Warehouse, stocked["wh"]).is_default = False
+        w = s.get(Warehouse, stocked["wh"])
+        w.is_default = False                     # and its history says so (the office cannot do this)
+        s.add(SalesWarehouseSetting(tenant_id="t-a", location_id=w.location_id, since=datetime(1970, 1, 2, tzinfo=timezone.utc)))
     till.up = True
     deliver(till)
     [q] = queue(shop)

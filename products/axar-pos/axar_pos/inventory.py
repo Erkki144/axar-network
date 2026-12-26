@@ -51,6 +51,7 @@ from .models import (
     RecipeLine,
     Register,
     SaleConsumptionPlan,
+    SalesWarehouseSetting,
     StockBalance,
     StockCount,
     StockCountLine,
@@ -63,7 +64,7 @@ from .models import (
     Warehouse,
 )
 from .journal import stock_kept_by_centre
-from .services import Conflict, DomainError, NotFound, set_stock_mode, stock_source, stock_source_at
+from .services import Conflict, DomainError, NotFound, keep_setting, set_stock_mode, stock_source, stock_source_at
 from .stock_refs import component_ref, plan_modes, StockReferenceError
 
 ITEM_KINDS = ("ingredient", "finished", "resale", "packaging")
@@ -143,9 +144,8 @@ def create_item(s: Session, tenant_id: str, *, sku: str | None, name: str, kind:
 
 
 def create_warehouse(s: Session, tenant_id: str, *, location_id: int, code: str, name: str,
-                     is_default: bool) -> Warehouse:
-    if s.scalar(select(Location.id).where(Location.id == location_id, Location.tenant_id == tenant_id)) is None:
-        raise NotFound("location not found")
+                     is_default: bool, now: datetime) -> Warehouse:
+    was = _sales_warehouse_lock(s, tenant_id, location_id)
     if is_default:
         s.execute(update(Warehouse).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == location_id)
                   .values(is_default=False))
@@ -156,15 +156,34 @@ def create_warehouse(s: Session, tenant_id: str, *, location_id: int, code: str,
     except IntegrityError:
         s.rollback()
         raise Conflict("a warehouse with this code exists") from None
+    if is_default:
+        _sales_warehouse_kept(s, w, was, now)
     return w
 
 
+def _sales_warehouse_lock(s: Session, tenant_id: str, location_id: int) -> int | None:
+    """One change of a place's sales warehouse after another; returns the warehouse it has now."""
+    if s.scalar(select(Location.id).where(Location.id == location_id, Location.tenant_id == tenant_id)
+                .with_for_update(key_share=True)) is None:
+        raise NotFound("location not found")
+    return s.scalar(select(Warehouse.id).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == location_id,
+                                               Warehouse.is_default.is_(True)))
+
+
+def _sales_warehouse_kept(s: Session, w: Warehouse, was: int | None, now: datetime) -> None:
+    keep_setting(s, SalesWarehouseSetting, w.tenant_id, {"location_id": w.location_id}, now,
+                 {"warehouse_id": was}, {"warehouse_id": w.id})
+
+
 def update_warehouse(s: Session, tenant_id: str, warehouse_id: int, *, name: str | None,
-                     make_default: bool) -> tuple[Warehouse, dict]:
+                     make_default: bool, now: datetime) -> tuple[Warehouse, dict]:
     """Rename a warehouse and/or make it the one its place's sales take stock from (the others
     of that place stop being it). A place always keeps exactly one such warehouse, so "not
     the default any more" is said by making another one the default. Returns (warehouse, was)."""
     w = _warehouse(s, tenant_id, warehouse_id)
+    if make_default:
+        before = _sales_warehouse_lock(s, tenant_id, w.location_id)
+        s.refresh(w)
     was = {"name": w.name, "is_default": w.is_default}
     if name is not None:
         w.name = name
@@ -172,6 +191,7 @@ def update_warehouse(s: Session, tenant_id: str, warehouse_id: int, *, name: str
         s.execute(update(Warehouse).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == w.location_id,
                                           Warehouse.id != w.id).values(is_default=False))
         w.is_default = True
+        _sales_warehouse_kept(s, w, before, now)
     s.flush()
     return w, was
 
