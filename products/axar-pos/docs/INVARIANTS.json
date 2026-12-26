@@ -350,7 +350,8 @@
       "failure_catalog_ids": [
         "F29",
         "F30",
-        "F52"
+        "F52",
+        "F107"
       ],
       "backend": [
         {
@@ -367,6 +368,30 @@
         },
         {
           "node": "tests/test_offline_refund_stock.py::test_offline_restock_and_waste_follow_original_sale_and_late_invoice",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_late_sale_stock_source.py::test_goods_linked_after_the_sale_are_not_taken_for_it",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_late_sale_stock_source.py::test_the_warehouse_chosen_after_the_sale_is_not_used_for_it",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_late_sale_stock_source.py::test_a_sale_made_before_the_history_and_arriving_after_it_is_shown_as_not_proven",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_prime_warehouse_review.py::test_two_warehouse_generations_and_return_replayed",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_prime_warehouse_review.py::test_pre_history_no_consumption_must_not_look_proven",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_prime_warehouse_review.py::test_refreshed_catalog_updates_stock_mode_without_rewriting_old_sale",
           "minimum_cases": 1
         }
       ],

@@ -551,7 +551,8 @@ def _source_doubt(ev: OutboxEvent, rows: list, sale, applied: datetime, products
             could |= goods.around(p.variant_of_id, at)
             known = known and goods.proven(p.variant_of_id, at)
         if not known:
-            unknown += [n] if took[n] else []
+            # An empty consumption plan is not evidence that the earlier offer was untracked.
+            unknown.append(n)
         elif any(mode == "item" for mode, _ in could | took[n]) and not (took[n] and took[n] <= could):
             wrong += [] if not took[n] and ("none", None) in could else [n]
     if rows and not places.silent(sale.location_id, planned):
