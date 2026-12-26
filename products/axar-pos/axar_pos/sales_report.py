@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
@@ -24,7 +25,7 @@ from .invoice_log import _csv_text, _euro
 from .models import Location, Product, Refund, RefundLine, Register, Sale, SaleLine
 
 MAX_DAYS = 92
-SPLITS = {"product": "Toode", "hour": "Tund", "person": "Inimene", "place": "Müügikoht"}
+SPLITS = {"product": "Toode", "group": "Müügirühm müügihetkel", "hour": "Tund", "person": "Inimene", "place": "Müügikoht"}
 _ZERO = {"sale_count": 0, "refund_count": 0, "sales_cents": 0, "sales_vat_cents": 0, "refunds_cents": 0,
          "refunds_vat_cents": 0}
 
@@ -87,6 +88,39 @@ def _by_product(s: Session, tenant_id: str, first: date, last: date, places: set
     return sorted(out, key=lambda r: (-r["net_cents"], r["name"], r["product_id"]))
 
 
+def _by_group(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> list[dict]:
+    # The original sale line is authoritative for both a sale and its refund.
+    # Group by whole recorded path (including IDs/names), never current tree.
+    rows = {}
+    for kind, q in (
+        ("sales", select(SaleLine.reporting_group_path, func.sum(SaleLine.quantity),
+                         func.sum(SaleLine.gross_cents), func.sum(SaleLine.vat_cents))
+         .join(Sale, Sale.id == SaleLine.sale_id).join(Register, Register.id == Sale.register_id)
+         .where(SaleLine.tenant_id == tenant_id, *_in(Sale, tenant_id, first, last, places))
+         .group_by(SaleLine.reporting_group_path)),
+        ("refunds", select(SaleLine.reporting_group_path, func.sum(RefundLine.quantity),
+                           func.sum(RefundLine.gross_cents), func.sum(RefundLine.vat_cents))
+         .join(Refund, Refund.id == RefundLine.refund_id).join(SaleLine, SaleLine.id == RefundLine.sale_line_id)
+         .join(Register, Register.id == Refund.register_id)
+         .where(SaleLine.tenant_id == tenant_id, RefundLine.tenant_id == tenant_id,
+                *_in(Refund, tenant_id, first, last, places)).group_by(SaleLine.reporting_group_path)),
+    ):
+        for raw, qty, gross, vat in s.execute(q):
+            row = rows.setdefault(raw, {"sold_qty": 0, "refunded_qty": 0, "sales_cents": 0,
+                                         "sales_vat_cents": 0, "refunds_cents": 0, "refunds_vat_cents": 0})
+            row["sold_qty" if kind == "sales" else "refunded_qty"] += int(qty)
+            row[f"{kind}_cents"] += int(gross)
+            row[f"{kind}_vat_cents"] += int(vat)
+    out = []
+    for raw, row in rows.items():
+        path = json.loads(raw) if raw is not None else None
+        name = "Rühm teadmata (ajalooline viide puudub)" if path is None else (
+            "Rühmata" if not path else " › ".join(part[1] for part in path))
+        out.append(_finish({"path": path, "name": name, "qty": row["sold_qty"] - row["refunded_qty"], **row}))
+    return sorted(out, key=lambda r: (-r["net_cents"], r["name"], json.dumps(r["path"])))
+
+
+
 def _totals(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> dict:
     row = dict(_ZERO)
     for sale, _at, _who, _place, total, vat in _documents(s, tenant_id, first, last, places):
@@ -119,6 +153,7 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
                    (2 * totals["sales_cents"] + totals["sale_count"]) // (2 * totals["sale_count"])
                    if totals["sale_count"] else None},
         "by_product": _by_product(s, tenant_id, first, last, places),
+        "by_group": _by_group(s, tenant_id, first, last, places),
         "by_hour": [{"hour": h, **_finish(hours[h])} for h in sorted(hours, key=lambda h: (h - starts) % 24)],
         "by_person": sorted(({"staff_id": k, "name": names.get(k, k), **_finish(v)} for k, v in people.items()),
                             key=by_net),
@@ -138,7 +173,8 @@ def sales_report_csv(data: dict, split: str) -> str:
     buf.write("\ufeff")
     w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
     product = split == "product"
-    w.writerow([SPLITS[split], *(["Kood", "Müüdud tk", "Tagastatud tk"] if product else ["Müüke", "Tagastusi"]),
+    quantity = split in ("product", "group")
+    w.writerow([SPLITS[split], *(["Kood" if product else "Rühma ID-ahel", "Müüdud tk", "Tagastatud tk"] if quantity else ["Müüke", "Tagastusi"]),
                 "Müük €", "Tagastused €", "Kokku €", "sh käibemaks €"])
 
     def row(name: str, r: dict, counts: list) -> None:
@@ -148,9 +184,9 @@ def sales_report_csv(data: dict, split: str) -> str:
     rows = data[f"by_{split}"]
     for r in rows:
         name = f"{r['hour']:02d}:00" if split == "hour" else _csv_text(r["name"])
-        row(name, r, [_csv_text(r["sku"]), r["sold_qty"], r["refunded_qty"]] if product
+        row(name, r, [_csv_text(r["sku"]) if product else (">".join(str(part[0]) for part in r["path"]) if r["path"] else ""), r["sold_qty"], r["refunded_qty"]] if quantity
             else [r["sale_count"], r["refund_count"]])
     t = data["totals"]
-    row("KOKKU", t, ["", sum(r["sold_qty"] for r in rows), sum(r["refunded_qty"] for r in rows)] if product
+    row("KOKKU", t, ["", sum(r["sold_qty"] for r in rows), sum(r["refunded_qty"] for r in rows)] if quantity
         else [t["sale_count"], t["refund_count"]])
     return buf.getvalue()

@@ -482,6 +482,9 @@ class SaleLine(Base):
     vat_cents: Mapped[int] = mapped_column(BigInteger)
     net_cents: Mapped[int] = mapped_column(BigInteger)
 
+    reporting_group_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reporting_group_source: Mapped[str | None] = mapped_column(String(8), nullable=True)
+
     sale: Mapped[Sale] = relationship(back_populates="lines")
 
 

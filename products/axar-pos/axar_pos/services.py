@@ -799,6 +799,7 @@ def create_cash_sale(
     printed_receipt: tuple[int, str | None] | None = None,
     prices_before: datetime | None = None,
     closed_shift_id: int | None = None,
+    reporting_group_paths: list[str | None] | None = None,
 ) -> tuple[Sale, bool]:
     """Create a cash sale on one register. Returns ``(sale, replayed)``.
 
@@ -846,6 +847,8 @@ def create_cash_sale(
 
     sale_lines = _price_lines(s, tenant_id, lines, bdate, sale_id, location_id=register.location_id, at=made_at,
                               prices_before=prices_before)
+    from . import reporting_groups
+    reporting_groups.attach(s, tenant_id, sale_lines, reporting_group_paths)
     total = sum(ln.gross_cents for ln in sale_lines)
     vat_total = sum(ln.vat_cents for ln in sale_lines)
     cash_due = round_cash(total, settings.cash_rounding_step_cents)
@@ -921,6 +924,7 @@ def create_cash_sale(
                                 "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                                   else []) for ln, rq in zip(sale_lines, lines)],
                                 **stock_modes,
+                                "reporting_group_paths": reporting_groups.wire(sale_lines),
                                 "expect": {"total_cents": total, "cash_due_cents": cash_due,
                                            "register_receipt_no": register_receipt_no,
                                            "receipt_label": receipt_label}})

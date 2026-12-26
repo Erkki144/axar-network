@@ -297,6 +297,10 @@
         {
           "node": "tests/test_edge_catalog.py::test_menu_ack_parallel_and_scope",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_legacy_and_invalid_device_group_claims_are_unknown_not_missing_money",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -440,6 +444,14 @@
         {
           "node": "tests/test_menu_studio.py::test_menu_publication_and_group_archive_do_not_touch_real_sale_cost",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_sales_report.py::test_group_report_preserves_original_path_after_rename_move_and_refund",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_legacy_group_upgrade_preserves_existing_receipt_and_journal",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -469,6 +481,10 @@
         },
         {
           "node": "tests_e2e/test_catalog_ui.py::test_published_menu_drives_real_till_without_duplicate_products",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_office_sales_ui.py::test_reporting_group_view_keeps_sale_time_path_after_regrouping",
           "minimum_cases": 1
         }
       ]
@@ -677,6 +693,14 @@
         },
         {
           "node": "tests/test_edge_catalog.py::test_menu_ack_requires_durable_commit_and_survives_lost_reply",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_offline_group_snapshot_is_preserved_when_centre_already_regrouped",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_group_history.py::test_group_metadata_never_strands_an_otherwise_sendable_large_receipt",
           "minimum_cases": 1
         }
       ],
