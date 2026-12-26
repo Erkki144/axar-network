@@ -17,12 +17,12 @@ import json
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from .config import Settings
 from .invoice_log import _csv_text, _euro
-from .models import Location, Product, Refund, RefundLine, Register, Sale, SaleLine
+from .models import Location, Product, Refund, RefundLine, Register, Sale, SaleGroupProof, SaleGroupReceiptProof, SaleLine
 
 MAX_DAYS = 92
 SPLITS = {"product": "Toode", "group": "Müügirühm müügihetkel", "hour": "Tund", "person": "Inimene", "place": "Müügikoht"}
@@ -92,25 +92,41 @@ def _by_group(s: Session, tenant_id: str, first: date, last: date, places: set[i
     # The original sale line is authoritative for both a sale and its refund.
     # Group by whole recorded path (including IDs/names), never current tree.
     rows = {}
+    late = SaleGroupReceiptProof.inbox_id.is_not(None)
+    path = func.coalesce(SaleLine.reporting_group_path, case((late, SaleGroupProof.path), else_=None))
+    def evidence(q):
+        return q.outerjoin(SaleGroupProof, (SaleGroupProof.sale_line_id == SaleLine.id)
+                           & (SaleGroupProof.tenant_id == tenant_id)
+                           & (SaleLine.reporting_group_path.is_(None))).outerjoin(
+                               SaleGroupReceiptProof, (SaleGroupReceiptProof.inbox_id == SaleGroupProof.inbox_id)
+                               & (SaleGroupReceiptProof.tenant_id == tenant_id)).group_by(path, late)
     for kind, q in (
-        ("sales", select(SaleLine.reporting_group_path, func.sum(SaleLine.quantity),
-                         func.sum(SaleLine.gross_cents), func.sum(SaleLine.vat_cents))
+        ("sales", evidence(select(path, late, func.sum(SaleLine.quantity),
+                         func.sum(SaleLine.gross_cents), func.sum(SaleLine.vat_cents),
+                         func.max(SaleGroupReceiptProof.received_at))
          .join(Sale, Sale.id == SaleLine.sale_id).join(Register, Register.id == Sale.register_id)
-         .where(SaleLine.tenant_id == tenant_id, *_in(Sale, tenant_id, first, last, places))
-         .group_by(SaleLine.reporting_group_path)),
-        ("refunds", select(SaleLine.reporting_group_path, func.sum(RefundLine.quantity),
-                           func.sum(RefundLine.gross_cents), func.sum(RefundLine.vat_cents))
+         .where(SaleLine.tenant_id == tenant_id, *_in(Sale, tenant_id, first, last, places)))),
+        ("refunds", evidence(select(path, late, func.sum(RefundLine.quantity),
+                           func.sum(RefundLine.gross_cents), func.sum(RefundLine.vat_cents),
+                           func.max(SaleGroupReceiptProof.received_at))
          .join(Refund, Refund.id == RefundLine.refund_id).join(SaleLine, SaleLine.id == RefundLine.sale_line_id)
          .join(Register, Register.id == Refund.register_id)
          .where(SaleLine.tenant_id == tenant_id, RefundLine.tenant_id == tenant_id,
-                *_in(Refund, tenant_id, first, last, places)).group_by(SaleLine.reporting_group_path)),
+                *_in(Refund, tenant_id, first, last, places)))),
     ):
-        for raw, qty, gross, vat in s.execute(q):
+        for raw, supplemented, qty, gross, vat, received_at in s.execute(q):
             row = rows.setdefault(raw, {"sold_qty": 0, "refunded_qty": 0, "sales_cents": 0,
-                                         "sales_vat_cents": 0, "refunds_cents": 0, "refunds_vat_cents": 0})
+                                         "sales_vat_cents": 0, "refunds_cents": 0, "refunds_vat_cents": 0,
+                                         "late_sales_cents": 0, "late_refunds_cents": 0,
+                                         "late_evidence": False, "last_evidence_at": None})
             row["sold_qty" if kind == "sales" else "refunded_qty"] += int(qty)
             row[f"{kind}_cents"] += int(gross)
             row[f"{kind}_vat_cents"] += int(vat)
+            if supplemented:
+                row[f"late_{kind}_cents"] += int(gross)
+                row["late_evidence"] = True
+                at = received_at.isoformat()
+                row["last_evidence_at"] = max(row["last_evidence_at"] or at, at)
     out = []
     for raw, row in rows.items():
         path = json.loads(raw) if raw is not None else None
@@ -175,11 +191,11 @@ def sales_report_csv(data: dict, split: str) -> str:
     product = split == "product"
     quantity = split in ("product", "group")
     w.writerow([SPLITS[split], *(["Kood" if product else "Rühma ID-ahel", "Müüdud tk", "Tagastatud tk"] if quantity else ["Müüke", "Tagastusi"]),
-                "Müük €", "Tagastused €", "Kokku €", "sh käibemaks €"])
+                "Müük €", "Tagastused €", "Kokku €", "sh käibemaks €", *(["Hilisem rühmatõend"] if split == "group" else [])])
 
     def row(name: str, r: dict, counts: list) -> None:
         w.writerow([name, *counts, _euro(r["sales_cents"]), _euro(-r["refunds_cents"]), _euro(r["net_cents"]),
-                    _euro(r["net_vat_cents"])])
+                    _euro(r["net_vat_cents"]), *([r.get("last_evidence_at") or ""] if split == "group" else [])])
 
     rows = data[f"by_{split}"]
     for r in rows:

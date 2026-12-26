@@ -185,3 +185,55 @@ A second deterministic invalidation after a successfully refreshed refusal
 also exposed a stale 7.50 EUR dialog while the actual basket had become 10.00
 EUR and the read had failed. The earlier refusal is now retained and the read
 retry is required again; regression completes exactly one 10.00 EUR sale.
+
+### MS1g: supplemental original classification, never a second sale
+
+The MS1f oversize regression is the counterexample: two valid 64-level
+historical paths with long escaped labels exceed the existing 20,000-character
+money-payload limit. Central sale is EUR 5.00 once, group evidence explicitly
+unknown. The local receipt already precommits the exact group path/source in
+the original journal summary. The accepted inbox entry hash commits that
+summary; do not make a new claim and do not rewrite the receipt.
+
+A separate device-token-only endpoint receives a bounded (6,000,000 actual
+UTF-8 bytes) proof: exact wire entry, local receipt number, compact path
+dictionary. The server verifies wire integrity, matches the original accepted
+(or resolved) inbox entry hash and reconstructs the *entire* original summary
+using the mapped immutable central sale and exact original lines, amounts,
+VAT rate and receipt label. Only the local receipt id/number and omitted path
+dictionary are supplied by the device. Source is the original receipt, not
+today's product tree. Valid path identifiers must still belong to this tenant.
+Foreign/revoked devices, altered summary or wire, self-consistent but never
+accepted replacement hashes, known paths, invalid types, or inconsistent
+sale fields refuse the whole supplement. Pre-MS1f receipts without the
+committed field cannot prove a new classification. A mismatched historical
+record remains unknown rather than being relabeled. The scope includes the
+current bound register/location; changed binding may prevent supplementation.
+
+0059 adds append-only sale_group_receipt_proofs keyed by original inbox id
+with exact original wire, local receipt number, summary hash and first
+received_at; sale_group_proofs links that proof once per original sale line
+and exact path. The full proof can be reconstructed centrally for later audit.
+It also adds nullable outbox proof delivery fields; the money payload limit,
+money delivery state, original receipt/journal hashes, stock and financial
+calculations remain the same. The edge has a separate bounded sender thread
+that waits until there is no pending/rejected monetary entry and sends at
+most one supplement per round; a lost reply delays just this proof. Exact
+retry/concurrency returns first evidence, without adding money. An old centre
+or refused proof leaves an unacknowledged supplemental item for retry; no
+invented evidence. The source outbox remains durable across restart. Legacy
+local evidence absent or unverifiable becomes explicitly unavailable, not
+acknowledged. Derived group report/CSV distinguishes late evidence; actual
+amounts, VAT, refund date/place and original issued closures never change.
+The original immutable sale-line remains NULL for late proof; only the
+read-only analytical report joins the sidecar. Rollback dropping 0059 loses
+supplemental evidence and retry state, not the original financial entry;
+do not do this on live data, use verified recovery only.
+
+Not a general transport for arbitrary metadata, not a display attestation,
+not historical menu-click provenance, not a proof of the truth of a claim
+from a dishonest offline device. Mandatory I02/I04/I06/I09 regressions:
+original real offline oversized sale, rejected modified proof, actual API
+authentication/tenant isolation/append-only PostgreSQL privileges, body cap,
+lost response/restart, four retry requests in parallel, issued Z unchanged, refund after late
+evidence, real browser sale and background delivery with Office report.

@@ -63,6 +63,7 @@ class Settings:
     # ... and how it asks whether products and prices have changed since (``edge_catalog``).
     central_catalog: Callable[[str, str | None], tuple[int, dict | None]] | None = None
     central_menu_ack: Callable[[str, dict], tuple[int, dict | None]] | None = None
+    central_group_proof: Callable[[str, dict], tuple[int, dict | None]] | None = None
     till_idle_minutes: int = 15
     session_absolute_hours: int = 12
     admin_idle_minutes: int = 15
@@ -98,7 +99,7 @@ class Settings:
         device_token = os.environ.get("AXAR_POS_EDGE_DEVICE_TOKEN")
         state, own = None, {}
         if os.environ.get("AXAR_POS_EDGE_STATE"):
-            from . import edge_catalog, edge_setup
+            from . import edge_catalog, edge_setup, group_proof
 
             clash = [v for v in ("AXAR_POS_SECRET_KEY", "AXAR_POS_EDGE_DEVICE_ID", "AXAR_POS_EDGE_DEVICE_TOKEN",
                                  "AXAR_POS_CENTRAL_PUBLIC_KEY", "AXAR_POS_DEMO_IDENTITY", "AXAR_POS_SEED_DEMO")
@@ -110,6 +111,7 @@ class Settings:
             own = {"central_enroll": edge_setup.over_http(central_url),
                    "central_catalog": edge_catalog.over_http(central_url),
                    "central_menu_ack": edge_catalog.ack_over_http(central_url),
+                   "central_group_proof": group_proof.send_over_http(central_url),
                    "central_sync_for": lambda token: edge_sync.over_http(central_url, token)}
             state = edge_setup.load(os.environ["AXAR_POS_EDGE_STATE"])
             device_token = state.device_token

@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, invoice_log, journal, losses, realms, inventory, item_groups, menu_studio, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, stock_import, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, group_proof, invoice_log, journal, losses, realms, inventory, item_groups, menu_studio, offline, orders, payments, proposals, receiving, reconcile, sales_report, services, stock_import, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -2982,6 +2982,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         result = menu_studio.acknowledge(s, d.tenant_id, d.id, body, settings.clock())
         s.commit()
         return result
+
+    def proof_device(s: Db, x_device_token: Annotated[str | None, Header()] = None):
+        if settings.demo_identity or settings.edge_device_id or not settings.secret_key:
+            raise services.Forbidden("only the centre receives group evidence")
+        d = the_device(s, x_device_token)
+        ids = (d.tenant_id, d.id)
+        s.rollback()  # do not hold a DB connection while receiving the bounded body
+        return ids
+
+    async def proof_body(request: Request, device: Annotated[tuple, Depends(proof_device)]):
+        # Authenticate before reading. Bound actual bytes even for chunked
+        # input; never decompress an untrusted body or log its receipt content.
+        body = bytearray()
+        async for part in request.stream():
+            if len(body) + len(part) > group_proof.MAX_PROOF_BYTES:
+                raise HTTPException(413, "classification proof too large")
+            body.extend(part)
+        try:
+            proof = json.loads(body)
+        except (ValueError, RecursionError):
+            raise group_proof.InvalidProof("invalid JSON proof") from None
+        return device, proof
+
+    @app.post("/api/v1/sync/group-proof")
+    def sync_group_proof(body: Annotated[tuple, Depends(proof_body)], s: Db):
+        (tenant_id, device_id), proof = body
+        bind_tenant(s, tenant_id)
+        return group_proof.accept(s, tenant_id, device_id, proof, settings.clock())
 
     @app.get("/api/v1/sync/status")
     def sync_status(who: Seller, s: Db):

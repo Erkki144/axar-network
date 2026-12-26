@@ -410,7 +410,7 @@ def test_snapshots_are_tenant_isolated_append_only_and_the_migration_goes_both_w
     # including the independent 0056 menu configuration, never a historic ledger.
     assert (old, tables - before, before - tables) == (
         "0046", {"permission_snapshots", "kitchen_line_moves", "kitchen_line_deliveries",
-                 "menu_drafts", "menu_publications", "menu_device_acks"}, set())
+                 "menu_drafts", "menu_publications", "menu_device_acks", "sale_group_receipt_proofs", "sale_group_proofs"}, set())
     assert _migrate(url, "head") == (version, tables)
     [row] = inbox(shop)
     assert row.status == "accepted" and row.entry_at is None    # the entry survives; only the new column was reset

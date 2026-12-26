@@ -503,3 +503,64 @@ def test_signed_published_layout_is_used_by_the_real_offline_till_after_restart(
     auth_server.start()
     until(lambda:len(rows(auth_server,Sale))==1,60)
     assert [x.total_cents for x in rows(auth_server,Sale)]==[250]
+
+
+def test_large_offline_receipt_group_proof_is_visible_after_reconnect(new_till,auth_server):
+    """Real browser, signed catalogue, offline sale, independent background
+    supplement, real Office login and group report. Only synthetic catalogue
+    setup uses SQL to reach the valid legacy depth/escaping boundary."""
+    from axar_pos.models import ProductGroup, SaleGroupProof, SaleLine, SyncOutbox
+    p=new_till
+    db=create_engine(auth_server.env["AXAR_POS_DATABASE_URL"])
+    with Session(db) as s,s.begin():
+        products=list(s.scalars(select(Product).where(Product.name.in_(["Kohv","Tee"])).order_by(Product.id)))
+        assert len(products)==2
+        total=sum(x.price_cents for x in products)
+        for k,prod in enumerate(products):
+            parent=None
+            for i in range(64):
+                g=ProductGroup(tenant_id=prod.tenant_id,parent_id=parent,
+                               name=(f"Katse{k} " if i==0 else "")+chr(92)*(90 if i==0 else 99)+str(i%10))
+                s.add(g);s.flush();parent=g.id
+            prod.group_id=parent
+    db.dispose()
+    enter(p,auth_server.enroll_code())
+    login(p,"Kati","4829")
+    open_drawer(p)
+    auth_server.stop()
+    # Real catalogue already reached this device at enrolment.
+    add(p,"Kohv")
+    add(p,"Tee")
+    pay(p,"20,00")
+    expect(p.locator("#receipt")).to_be_visible()
+    [local]=rows(p.srv,Sale)
+    assert local.total_cents==total
+    assert len(rows(p.srv,SaleLine))==2
+    assert all(x.reporting_group_path for x in rows(p.srv,SaleLine))
+    out=next(x for x in rows(p.srv,SyncOutbox) if x.entry_type=="sale")
+    assert out.group_proof_status=="pending" and "reporting_group_paths" not in out.payload
+    # Restart local node while centre still down; background proof queue is durable.
+    p.srv.stop();p.srv.start()
+    auth_server.start()
+    until(lambda:len(rows(auth_server,SaleGroupProof))==2,90)
+    until(lambda:any(x.group_proof_status=="acked" for x in rows(p.srv,SyncOutbox)),60)
+    assert [x.total_cents for x in rows(auth_server,Sale)]==[total]
+    assert all(x.reporting_group_path is None for x in rows(auth_server,SaleLine))
+    o=p.context.new_page()
+    errors=[]
+    o.on("pageerror",lambda e: errors.append(str(e)))
+    o.goto(f"{auth_server.base}/office/")
+    o.fill("#login-tenant","demo")
+    o.fill("#login-user","owner")
+    o.fill("#login-password",OWNER_PW)
+    o.fill("#login-totp",auth.totp_at(auth_server.env["_TOTP"],int(time.time())//30+1))
+    o.click("#login-submit")
+    o.click("#office-tab-sales")
+    o.click("#sales-by-group")
+    expect(o.locator("#sales-table tbody tr")).to_have_count(2)
+    expect(o.locator("#sales-table")).to_contain_text("Katse0")
+    expect(o.locator("#sales-table")).to_contain_text("Katse1")
+    assert o.locator("#sales-table small").filter(has_text="Hilisem rühmatõend").count()==2
+    expect(o.locator("#sales-table")).not_to_contain_text("Rühm teadmata")
+    assert errors==[]
+    o.close()

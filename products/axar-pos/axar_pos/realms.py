@@ -72,6 +72,7 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/sync/push": POS,
     "/api/v1/sync/catalog": POS,
     "/api/v1/sync/menu-applied": POS,
+    "/api/v1/sync/group-proof": POS,
     "/api/v1/sync/status": POS,
     "/api/v1/auth/approvals": POS,               # manager PIN step-up ON the till
     # --- both may read (handlers still apply location / register scope)

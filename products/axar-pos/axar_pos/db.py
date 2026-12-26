@@ -242,6 +242,13 @@ def migrate(engine: Engine) -> None:
             for col, kind in (("reporting_group_path", "TEXT"), ("reporting_group_source", "VARCHAR(8)")):
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE sale_lines ADD COLUMN {col} {kind}")
+            # 0059: analytical proof delivery is separate from monetary acknowledgement.
+            have = {c["name"] for c in inspect(conn).get_columns("sync_outbox")}
+            for col, kind in (("group_proof_status", "VARCHAR(16)"), ("group_proof_next_at", "DATETIME")):
+                if col not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE sync_outbox ADD COLUMN {col} {kind}")
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_sync_outbox_group_proof ON sync_outbox "
+                                 "(tenant_id, device_id, group_proof_status, entry_type, seq)")
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)

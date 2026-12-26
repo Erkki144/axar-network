@@ -68,7 +68,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
         const on = b.id === `sales-by-${key}`;
         b.setAttribute('aria-pressed', String(on)); b.classList.toggle('active', on);
       }
-      holder.replaceChildren(...(key === "group" ? [el("p","muted","Müügihetke rühmatee; tagastus järgib algset müüki. Kassaseadme kirje põhineb selle salvestatud rühmateel. Puuduvat rühma ei oletata.")] : []), table(rep, key));
+      holder.replaceChildren(...(key === "group" ? [el("p","muted","Müügihetke rühmatee; tagastus järgib algset müüki. Kassaseadme kirje põhineb selle salvestatud rühmateel. Hilisem tõend võib täiendada rühmajaotust, mitte muuta tšekki ega rahasummat. Puuduvat rühma ei oletata.")] : []), table(rep, key));
     };
     for (const [key, label] of SPLITS) {
       const b = button(label, 'category-btn', `sales-by-${key}`, () => show(key));
@@ -104,8 +104,11 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       const name = key === 'hour' ? `${String(r.hour).padStart(2, '0')}:00–${String((r.hour + 1) % 24).padStart(2, '0')}:00` : r.name;
       const tr = el('tr'); tr.dataset.row = name;
       const th = el('th', null, name); th.scope = 'row';
+      if (key === 'group') { th.style.overflowWrap = 'anywhere'; th.style.maxWidth = 'min(65vw, 40rem)'; }
       if (key === 'group' && r.path?.length && rows.filter(x=>x.name===r.name).length>1)
         th.append(el('small',null,`Rühma ID-ahel: ${r.path.map(part=>part[0]).join(' › ')}`));
+      if (key === "group" && r.late_evidence)
+        th.append(el("small", null, "Hilisem rühmatõend: müük " + formatEuro(r.late_sales_cents) + ", tagastused " + formatEuro(r.late_refunds_cents) + (r.last_evidence_at ? " · " + new Date(r.last_evidence_at).toLocaleString("et-EE", {timeZone:"Europe/Tallinn"}) : "")));
       if (r.refunds_cents) {
         th.append(el('small', null, quantity
           ? `tagastatud ${r.refunded_qty} tk, ${formatEuro(r.refunds_cents)}` : `tagastusi ${r.refund_count}, ${formatEuro(r.refunds_cents)}`));
