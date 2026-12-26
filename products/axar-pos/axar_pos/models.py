@@ -1576,7 +1576,10 @@ class Staff(Base):
     login_locked_until: Mapped[datetime | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime]
 
-    roles: Mapped[list["StaffRole"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+    # An ended role (F112) is nobody's right: it is left out here, in the one place every check reads from.
+    roles: Mapped[list["StaffRole"]] = relationship(
+        primaryjoin="and_(Staff.id == StaffRole.staff_id, StaffRole.role != 'ended')", order_by="StaffRole.id",
+        lazy="selectin", cascade="all, delete-orphan")
     register_grants: Mapped[list["StaffRegisterGrant"]] = relationship(lazy="selectin",
                                                                        cascade="all, delete-orphan")
 
@@ -1608,7 +1611,10 @@ class StaffRegisterGrant(Base):
 
 
 class StaffRole(Base):
-    """Role of a staff member, either tenant-wide (location NULL) or for one location."""
+    """Role of a staff member, either tenant-wide (location NULL) or for one location.
+
+    The application may not delete rows here (A1): a role taken away becomes ``ended`` without a place,
+    and the next role given reuses the row. Who had what and when is in the audit log."""
 
     __tablename__ = "staff_roles"
 

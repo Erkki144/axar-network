@@ -584,3 +584,63 @@ def test_a_pin_shown_once_is_not_there_for_the_next_person(browser, auth_server)
     expect(page.locator("#device-create")).to_be_visible()
     expect(page.locator("#device-code-once")).to_have_count(0)
     ctx.close()
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_a_person_is_renamed_and_given_another_role_and_stays_signed_in(till, auth_server, width):
+    """F112: the office could only add or deactivate. A typo or a promotion took a new person and a new PIN."""
+    login(till, "Kati", "4829")
+    office = till.context.new_page()
+    office.set_viewport_size({"width": width, "height": 844})
+    _office_login(office, auth_server)
+    kati = office.locator(f'#staff-list li[data-staff="{auth_server.staff["Kati"]}"]')
+    kati.locator(".staff-change-open").click()
+    office.fill("#staff-change-name", "Kati Kask")
+    office.select_option(".staff-change-role", "manager")
+    office.click("#staff-role-add")                                      # draws the page again: nothing typed is lost
+    expect(office.locator("#staff-change-name")).to_have_value("Kati Kask")
+    expect(office.locator(".staff-change-role").first).to_have_value("manager")
+    office.locator(".staff-change-role").nth(1).select_option("kitchen")
+    if os.environ.get("AXAR_SHOT_DIR"):
+        office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], f"staff-change-{width}.png"), full_page=True)
+    assert office.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    office.locator(".staff-role-remove").nth(1).click()
+    expect(office.locator(".staff-change-role")).to_have_count(1)
+    office.click("#staff-change-save")
+    expect(office.locator("#staff-change")).to_have_count(0)
+    expect(kati.locator(".staff-name")).to_have_text("Kati Kask")
+    expect(kati).to_contain_text("juht · kõik asukohad")
+    expect(kati.locator(".staff-info")).to_contain_text("PIN korras · Kassad: Kassa 1, Kassa 2")
+
+    # Given up: nothing is saved. A name that is taken: said beside the button, the field is marked.
+    kati.locator(".staff-change-open").click()
+    office.fill("#staff-change-name", "Keegi")
+    office.click("#staff-change-cancel")
+    expect(kati.locator(".staff-name")).to_have_text("Kati Kask")
+    kati.locator(".staff-change-open").click()
+    expect(office.locator("#staff-change-name")).to_have_value("Kati Kask")
+    office.fill("#staff-change-name", "Mart")
+    office.press("#staff-change-name", "Enter")
+    expect(kati).to_contain_text("Sellise nimega töötaja on juba olemas")
+    expect(office.locator("#staff-change-name")).to_have_attribute("aria-invalid", "true")
+    office.click("#staff-change-cancel")
+
+    # Somebody else changed the person after the form was opened: refused, and the form says what to do.
+    kati.locator(".staff-change-open").click()
+    with office.expect_response(lambda r: r.request.method == "PUT") as sent:
+        office.route("**/admin/staff/*", lambda r: r.continue_(
+            post_data={**r.request.post_data_json, "version": "0" * 16}))
+        office.fill("#staff-change-name", "Kati Kuusk")
+        office.click("#staff-change-save")
+    assert sent.value.status == 409
+    expect(kati).to_contain_text("Keegi muutis seda töötajat samal ajal. Midagi ei salvestatud.")
+    office.unroute("**/admin/staff/*")
+    office.click("#staff-change-cancel")
+    expect(kati.locator(".staff-name")).to_have_text("Kati Kask")
+
+    till.reload()                                                        # the same till session, now under the new name
+    expect(till.locator("#cashier-name")).to_have_text("Kati Kask")
+    office.click("#office-tab-log")
+    expect(office.locator('#log-list [data-event="staff.renamed"]')).to_contain_text("endine nimi: Kati")
+    expect(office.locator('#log-list [data-event="staff.roles_set"]')).to_contain_text("rollid: juht (kõik asukohad)")
+    office.close()
