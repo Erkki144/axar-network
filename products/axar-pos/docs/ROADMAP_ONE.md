@@ -84,6 +84,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    Ühendatud #344: rida näitab ühiku hinda eelmise ostu kõrval ja hoiatab, kui see erineb palju.
    Mustand `claude/received-price-f108`: eelmise ostu hind on see, mis päriselt saabus (F108); hilinenud vastus ei too reale
    teise kauba pakendit (F109).
+   Mustand `claude/phone-tables-f110`: lao tabelid on telefonis kaardid, kus ükski veerg ei kao (F110).
 6. Tellimus tarnijale ja miinimumkogused.
 7. Arve dokument firmakliendile (PDF, saatmine).
 8. Raamatupidamise väljund valitud programmi.
