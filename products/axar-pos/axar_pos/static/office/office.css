@@ -168,3 +168,26 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .inv-price { flex-basis: 100%; font-size: 14px; color: #4f6460; }
 .inv-price:empty { display: none; }
 .inv-price-far { color: #a3261d; font-weight: 700; }
+
+/* F110: the lists of the stock on a phone. A row is a card: its name, then every value under the name of its column. */
+@media (max-width: 640px) {
+  .stock-rows > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .stock-rows, .stock-rows > tbody { display: block; }
+  .stock-rows > tbody > tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; padding: 12px 0; border-bottom: 1px solid #c9d8d3; }
+  .stock-rows > tbody > tr[hidden] { display: none; }
+  .sales-table.stock-rows > tbody > tr > td { min-width: 0; border: 0; padding: 0; font-size: 15px; text-align: left; overflow-wrap: anywhere; }
+  .sales-table.stock-rows > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 400; color: #5b6b69; }
+  .sales-table.stock-rows > tbody > tr > td:first-child { font-size: 16px; font-weight: 700; }
+  .sales-table.stock-rows > tbody > tr > td:first-child::before, .sales-table.grp-items > tbody > tr > td:nth-child(2)::before { content: none; }   /* the card's name needs no name */
+  .sales-table.stock-rows > tbody > tr > td:has(> details) { grid-column: 1 / -1; }
+  .sales-table.stock-rows > tbody > tr > td:first-child, .stock-rows > tbody > tr > td:not([data-label]) { grid-column: 1 / -1; }
+  .sales-table.stock-rows > tbody > tr > td:empty { display: none; }
+  .grp-items.stock-rows > tbody > tr { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr); }
+  .sales-table.stock-rows.grp-items > tbody > tr > td:first-child { grid-column: 1; grid-row: 1 / span 4; }
+  .sales-table.stock-rows.grp-items > tbody > tr > td:nth-child(2) { grid-column: 2 / -1; font-size: 16px; font-weight: 700; }
+  .sales-table.stock-rows.grp-items > tbody > tr > td:last-child { grid-column: 2 / -1; }
+}
+.cnt-qty { width: 8em; min-height: 48px; padding: 0 12px; border: 1px solid #c3d5cf; border-radius: 10px; background: #fff; color: inherit; font: inherit; font-size: 16px; }
+/* A tick and its words stand on one line. */
+.inv-field:has(> input[type=checkbox]) { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; min-height: 48px; }
+.inv-field > input[type=checkbox] { flex: none; width: 22px; height: 22px; min-height: 0; margin: 0; }

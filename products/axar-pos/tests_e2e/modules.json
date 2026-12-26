@@ -147,6 +147,9 @@
    "kontor",
    "ladu"
   ],
+  "test_phone_tables_ui.py": [
+   "ladu"
+  ],
   "test_purchase_total_ui.py": [
    "ladu"
   ],
