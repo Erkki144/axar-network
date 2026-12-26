@@ -107,7 +107,8 @@ class NoteHasInvoice(Conflict):
 
 
 def create_item(s: Session, tenant_id: str, *, sku: str | None, name: str, kind: str, uom: str,
-                group_id: int | None = None) -> Item:
+                group_id: int | None = None, number_checked: bool = False) -> Item:
+    """``number_checked``: a file has compared all its numbers with all the goods, under the same turn."""
     if kind not in ITEM_KINDS or uom not in UOMS:
         raise InvalidInventory("unknown item kind or unit")
     if not (sku or "").strip():            # the next free number, as for products (the lock comes before the tree's)
@@ -120,6 +121,12 @@ def create_item(s: Session, tenant_id: str, *, sku: str | None, name: str, kind:
             if " ".join(x.name.casefold().split()) == low), None)
         if twin is not None:
             raise Conflict(f"goods with this name exist already: {twin.sku}")
+    elif not number_checked:
+        from . import catalog
+
+        catalog._turn(s, tenant_id, "sku")
+        sku = sku.strip()
+        _number_is_free(s, tenant_id, None, sku)
     if group_id is not None:               # G1: a new item goes straight into the chosen (active) group
         from .item_groups import active_group_for_items      # (item_groups imports this module)
 
@@ -168,7 +175,104 @@ def update_warehouse(s: Session, tenant_id: str, warehouse_id: int, *, name: str
     return w, was
 
 
+def _low(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def _number_is_free(s: Session, tenant_id: str, but: int | None, sku: str) -> None:
+    """Under the "sku" turn. "S-2" and "s-2" are one number: adding, correcting and a file read them alike."""
+    for item_id, other in s.execute(select(Item.id, Item.sku).where(Item.tenant_id == tenant_id).order_by(Item.id)):
+        if item_id != but and other.casefold() == sku.casefold():
+            raise Conflict("an item with this SKU exists")
+
+
+def _made_in_batches(s: Session, tenant_id: str, item_id: int) -> bool:
+    """Read with the item's row locked: a batch recipe is saved under the same lock."""
+    return bool(s.scalar(select(func.count()).select_from(Recipe).where(
+        Recipe.tenant_id == tenant_id, Recipe.output_item_id == item_id)))
+
+
+def update_item(s: Session, tenant_id: str, item_id: int, *, was: dict, now: dict) -> tuple[Item, dict]:
+    """Correct the name, the number, the kind or the group of goods. The unit stays: stock and recipes are
+    counted in it. ``was`` is what the person saw: if somebody changed it since, nothing is written.
+    Nothing booked changes, documents point at the goods and not at the name. Does not commit; returns
+    the item and {field: [before, after]}."""
+    from . import catalog
+    from .item_groups import active_group_for_items
+
+    new = {**now, "sku": now["sku"].strip(), "name": now["name"].strip()}
+    if not new["name"]:
+        raise InvalidInventory("the item needs a name")
+    if not new["sku"]:
+        raise InvalidInventory("the item needs a number")
+    catalog._turn(s, tenant_id, "sku")                     # the same order as in create_item: number, tree, row
+    if new["group_id"] is not None and new["group_id"] != was["group_id"]:
+        active_group_for_items(s, tenant_id, new["group_id"])
+    it = _item(s, tenant_id, item_id, lock=True)
+    if all(getattr(it, f) == v for f, v in new.items()):       # nothing to do, or the same save sent twice
+        return it, {}
+    if any(getattr(it, f) != was[f] for f in new):
+        raise Conflict("somebody changed this meanwhile")
+    changed = {f: [was[f], v] for f, v in new.items() if v != was[f]}
+    if "sku" in changed:
+        _number_is_free(s, tenant_id, item_id, new["sku"])
+    if "name" in changed:
+        for x in s.execute(select(Item.sku, Item.name).where(Item.tenant_id == tenant_id, Item.id != item_id,
+                                                             Item.active.is_(True)).order_by(Item.id)):
+            if _low(x.name) == _low(new["name"]) != _low(was["name"]):
+                raise Conflict(f"goods with this name exist already: {x.sku}")
+    if "kind" in changed:
+        seller = s.scalar(select(Product.name).where(Product.tenant_id == tenant_id, Product.stock_mode == "item",
+                                                     Product.stock_item_id == item_id).order_by(Product.id).limit(1))
+        if seller is not None and new["kind"] not in ("finished", "resale"):
+            raise InvalidInventory(f"these goods are sold directly: {seller}")
+        if new["kind"] == "resale" and _made_in_batches(s, tenant_id, item_id):
+            raise InvalidInventory("these goods are made by a batch recipe")
+    for f, (_before, after) in changed.items():
+        setattr(it, f, after)
+    s.flush()
+    return it, changed
+
+
+def update_supplier(s: Session, tenant_id: str, supplier_id: int, *, was: dict, now: dict) -> tuple[Supplier, dict]:
+    """Correct a supplier's name or code; the same rules as ``update_item``."""
+    from . import catalog
+
+    new = {f: now[f].strip() for f in ("code", "name")}
+    if not all(new.values()):
+        raise InvalidInventory("a supplier needs a name and a code")
+    catalog._turn(s, tenant_id, "supplier")
+    sp = s.scalar(select(Supplier).where(Supplier.id == supplier_id, Supplier.tenant_id == tenant_id)
+                  .with_for_update().execution_options(populate_existing=True))
+    if sp is None:
+        raise NotFound("supplier not found")
+    if all(getattr(sp, f) == v for f, v in new.items()):       # nothing to do, or the same save sent twice
+        return sp, {}
+    if any(getattr(sp, f) != was[f] for f in new):
+        raise Conflict("somebody changed this meanwhile")
+    changed = {f: [was[f], v] for f, v in new.items() if v != was[f]}
+    _supplier_is_free(s, tenant_id, sp.id, code=new["code"] if "code" in changed else None,
+                      name=new["name"] if "name" in changed and _low(new["name"]) != _low(was["name"]) else None)
+    for f, (_before, after) in changed.items():
+        setattr(sp, f, after)
+    s.flush()
+    return sp, changed
+
+
+def _supplier_is_free(s: Session, tenant_id: str, but: int | None, *, code: str | None, name: str | None) -> None:
+    for x in s.execute(select(Supplier.id, Supplier.code, Supplier.name).where(Supplier.tenant_id == tenant_id)
+                       .order_by(Supplier.id)):
+        if x.id != but and code is not None and x.code.casefold() == code.casefold():
+            raise Conflict("a supplier with this code exists")
+        if x.id != but and name is not None and _low(x.name) == _low(name):
+            raise Conflict("a supplier with this name exists")
+
+
 def create_supplier(s: Session, tenant_id: str, *, code: str, name: str) -> Supplier:
+    from . import catalog
+
+    catalog._turn(s, tenant_id, "supplier")
+    _supplier_is_free(s, tenant_id, None, code=code, name=name)
     sp = Supplier(tenant_id=tenant_id, code=code, name=name)
     s.add(sp)
     try:
@@ -179,8 +283,9 @@ def create_supplier(s: Session, tenant_id: str, *, code: str, name: str) -> Supp
     return sp
 
 
-def _item(s: Session, tenant_id: str, item_id: int) -> Item:
-    it = s.scalar(select(Item).where(Item.id == item_id, Item.tenant_id == tenant_id))
+def _item(s: Session, tenant_id: str, item_id: int, *, lock: bool = False) -> Item:
+    q = select(Item).where(Item.id == item_id, Item.tenant_id == tenant_id)
+    it = s.scalar(q.with_for_update(key_share=True).execution_options(populate_existing=True) if lock else q)
     if it is None:
         raise NotFound(f"item {item_id} not found")
     return it
@@ -1576,7 +1681,8 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
             set_stock_mode(s, tenant_id, p, "recipe", None, now)
         key = Recipe.product_id == product_id
     else:
-        _item(s, tenant_id, output_item_id)
+        if _item(s, tenant_id, output_item_id, lock=True).kind == "resale":      # the other side: update_item
+            raise InvalidInventory("these goods are bought and sold as they are")
         key = Recipe.output_item_id == output_item_id
     version = (s.scalar(select(func.coalesce(func.max(Recipe.version), 0)).where(
         Recipe.tenant_id == tenant_id, key)) or 0) + 1
@@ -1591,6 +1697,9 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
 def new_sold_item(s: Session, tenant_id: str, *, product_id: int, name: str, group_id: int | None) -> Item:
     """The stock item of an offer sold as it is bought (a bottle): counted in pieces, under the offer's own
     number. So the same request sent twice, or two people at once, make one item: the second gets a 409."""
+    from . import catalog
+
+    catalog._turn(s, tenant_id, "sku")                     # before the product's row, as a file with products does
     sku = s.scalar(select(Product.sku).where(Product.id == product_id, Product.tenant_id == tenant_id).with_for_update())
     if sku is None:
         raise NotFound("product not found")
@@ -1620,13 +1729,13 @@ def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | Non
                                                       Recipe.product_id == product_id).limit(1)) is not None
         set_stock_mode(s, tenant_id, p, "recipe" if has_recipe else "none", None, now)
     else:
-        it = _item(s, tenant_id, item_id)
+        it = _item(s, tenant_id, item_id, lock=True)       # its kind does not change under this link
         if it.uom != "pcs":
             raise InvalidInventory("only items counted in pieces can be sold one to one; use a recipe instead")
         if it.kind not in ("finished", "resale"):
             if not (as_resale and it.kind == "ingredient"):
                 raise InvalidInventory("only finished or resale items can be sold directly")
-            it.kind = "resale"
+            it.kind = "finished" if _made_in_batches(s, tenant_id, item_id) else "resale"
         if before == {"mode": "item", "item": item_id}:
             return p, None
         set_stock_mode(s, tenant_id, p, "item", item_id, now)
@@ -2082,14 +2191,41 @@ def document_total(doc: SupplierDocument) -> dict:
     return {"net_cents": net, "vat_cents": vat, "gross_cents": net + vat, "freight_cents": doc.freight_cents}
 
 
-def list_documents(s: Session, tenant_id: str, status: str | None = None) -> list[SupplierDocument]:
-    """Without ``status``: the live documents. Cancelled drafts are history, listed only when asked for."""
-    q = select(SupplierDocument).where(SupplierDocument.tenant_id == tenant_id)
-    if status:
-        q = q.where(SupplierDocument.status == status)
-    else:
-        q = q.where(SupplierDocument.status != "cancelled")
-    return list(s.scalars(q.order_by(SupplierDocument.status, SupplierDocument.created_at.desc()).limit(200)))
+LISTED = 200                 # documents in one answer; older ones are found by searching
+
+
+def list_documents(s: Session, tenant_id: str, status: str | None = None, *, q: str | None = None,
+                   date_from: date | None = None, date_to: date | None = None) -> list[SupplierDocument]:
+    """Without ``status``: the live documents. Cancelled drafts are history, listed only when asked for.
+    ``q`` is part of a document number, of a supplier's name or of the name of goods on the document."""
+    D = SupplierDocument
+    stmt = select(D).where(D.tenant_id == tenant_id, D.status == status if status else D.status != "cancelled")
+    if q and q.strip():
+        def has(column):
+            return func.lower(column).contains(q.strip().lower(), autoescape=True)
+
+        goods = select(SupplierDocumentLine.document_id).join(Item, Item.id == SupplierDocumentLine.item_id).where(
+            SupplierDocumentLine.tenant_id == tenant_id, Item.tenant_id == tenant_id, has(Item.name))
+        stmt = stmt.where(has(func.coalesce(D.cancelled_doc_no, D.doc_no)) | D.id.in_(goods) | D.supplier_id.in_(
+            select(Supplier.id).where(Supplier.tenant_id == tenant_id, has(Supplier.name))))
+    if date_from is not None:
+        stmt = stmt.where(D.doc_date >= date_from)
+    if date_to is not None:
+        stmt = stmt.where(D.doc_date <= date_to)
+    return list(s.scalars(stmt.order_by(D.status, D.created_at.desc(), D.id).limit(LISTED)))
+
+
+def linked_numbers(s: Session, tenant_id: str, docs: list[SupplierDocument]) -> dict[str, str]:
+    """{document id: number of the paper it belongs with}: the invoice of a delivery note, the delivery note
+    of an invoice. Asked for by id, because the other paper need not be in the same list."""
+    D = SupplierDocument
+    notes = {d.matches_document_id: d.id for d in docs if d.matches_document_id}
+    ids = [d.id for d in docs]
+    out = {note: no for note, no in s.execute(select(D.matches_document_id, D.doc_no).where(
+        D.tenant_id == tenant_id, D.matches_document_id.in_(ids)))}
+    for note, no in s.execute(select(D.id, D.doc_no).where(D.tenant_id == tenant_id, D.id.in_(list(notes)))):
+        out[notes[note]] = no
+    return out
 
 
 def offer_gross_price(s: Session, tenant_id: str, product: Product, on: date) -> int:

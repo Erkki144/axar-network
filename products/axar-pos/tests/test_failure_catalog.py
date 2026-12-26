@@ -21,7 +21,7 @@ def rows():
     out = []
     for line in CATALOG.read_text(encoding="utf-8").splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) == 5 and re.fullmatch(r"F\d{2}", cells[0]):
+        if len(cells) == 5 and re.fullmatch(r"F\d{2,3}", cells[0]):
             out.append(cells)
     return out
 
