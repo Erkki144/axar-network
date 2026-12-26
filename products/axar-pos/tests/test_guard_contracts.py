@@ -106,7 +106,7 @@ TABLE_COVERAGE: dict[str, str] = {
     "refund_allocations": "R4.refunds", "sale_refund_state": "R4.refunds",
     "card_refund_attempts": "R4.refunds", "mock_terminal_refunds": "R4.refunds",
     "tenant_counters": "R5.numbering", "customer_invoices": "R12.receivables",
-    "bank_transactions": "R12.receivables", "mock_terminal_txns": "R3.tenders",
+    "bank_transactions": "R12.receivables", "bank_line_decisions": "R12.receivables", "mock_terminal_txns": "R3.tenders",
     # events and exports
     "outbox_events": "R6.events_per_document", "event_consumers": "R7.event_pipeline",
     "event_inbox": "R7.event_pipeline", "event_dead_letters": "R7.event_pipeline", "export_queue": "R8.books_export",

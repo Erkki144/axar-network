@@ -33,6 +33,8 @@ from .stock_refs import decode_component, plan_modes, StockReferenceError
 from .consumers import BOOKS_EVENTS
 from .models import (
     QTY_SCALE,
+    BankLineDecision,
+    BankTransaction,
     CustomerInvoice,
     DeadLetter,
     DeviceInbox,
@@ -749,6 +751,27 @@ def _receivables(s: Session, tenant_id: str) -> _Finding:
                    reason="credited amount differs from the transfer refunds of its sale")
     for sale_id, cents in credited.items():
         f.fail(sale_id=sale_id, transfer_refunds_cents=int(cents), reason="transfer refund without an invoice")
+    # F106: money a person put on invoices from a bank line is never more than the line has left.
+    lines = {t.id: t for t in s.scalars(select(BankTransaction).where(BankTransaction.tenant_id == tenant_id))}
+    received: dict[str, int] = defaultdict(int)
+    for t in lines.values():
+        if t.invoice_id and t.allocated_cents:
+            received[t.invoice_id] += t.allocated_cents
+    placed: dict[int, int] = defaultdict(int)
+    for d in s.scalars(select(BankLineDecision).where(BankLineDecision.tenant_id == tenant_id)):
+        placed[d.bank_transaction_id] += d.amount_cents
+        if d.invoice_id:
+            received[d.invoice_id] += d.amount_cents
+    for line_id, cents in placed.items():
+        t = lines.get(line_id)
+        if t is None or cents > max(t.amount_cents - t.allocated_cents, 0):
+            f.fail(bank_line=line_id, decided_cents=cents, reason="more money decided than the bank line has")
+    # ... and what an invoice has received is exactly the bank money that names it.
+    for inv in s.scalars(select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id)):
+        if inv.paid_cents != received.pop(inv.id, 0):
+            f.fail(invoice_no=inv.invoice_no, paid_cents=inv.paid_cents, reason="paid differs from its bank money")
+    for invoice_id in received:
+        f.fail(invoice_id=invoice_id, reason="bank money on an unknown invoice")
     return f
 
 
