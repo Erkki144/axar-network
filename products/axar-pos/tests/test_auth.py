@@ -727,7 +727,8 @@ def test_sync_push_only_for_the_devices_own_journal_and_quarantine_needs_a_manag
 
 def test_bank_lines_and_invoices_are_back_office_only(shop):
     """Button audit G3: the statement lines say who paid what - not for a till session."""
-    for path in ("/api/v1/receivables/bank-transactions", "/api/v1/receivables/invoices"):
+    for path in ("/api/v1/receivables/bank-transactions", "/api/v1/receivables/invoices",
+                 "/api/v1/receivables/summary", "/api/v1/receivables/invoices?view=open"):
         assert shop["till"].get(path).status_code == 403                  # cashier till
         assert shop["adm"].get(path).status_code == 200                   # owner back office
 

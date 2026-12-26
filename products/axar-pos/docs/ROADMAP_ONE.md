@@ -49,7 +49,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Pilootrežiim luges simuleeritud kaardimakse pärisrahaks (F82) | korratud | ühendatud #305 |
 | Kassa jäi lukku, kui teine seade samal hetkel sama arvet muutis või maksis (F83) | korratud | ühendatud #305 |
 | Kontoris tegi teine vajutus aeglase võrguga laokauba, tooterühma või PIN-i kaks korda (F86) | korratud | ühendatud #307 |
-| Võlgade kokkuvõte loeb ainult 200 viimast arvet | agendi leid | |
+| Võlgade kokkuvõte loeb ainult 200 viimast arvet (F61) | korratud | mustand `claude/nice-cray-x7lqut` (sisaldab #293) |
 | Perioodi CSV ja arvete kokkuvõte panid tagastuse algse müügi perioodi (F76) | korratud | ühendatud #300 |
 | Tootekaardi triipkood ei tööta kassas; skanneri Enter vajutas viimati puudutatud nuppu ja lisas vale toote (F80) | korratud | ühendatud #309 |
 | Makseaknas või muul summa väljal skaneeritud kood muutis summat: lühike kood sai saadud rahaks või lisas vaba summana 471,00 €, pikk kood jättis välja vigaseks (F84) | korratud | ühendatud #309 |
