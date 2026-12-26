@@ -22,3 +22,28 @@ The Office card automatically loads a read-only, real-MFA/catalog-role-scoped re
 The draft and latest publication joins share one query, restricted by tenant and location; only requested product, related base and variants are considered by the canonical catalog resolver. Synthetic 1000 unrelated products regression checks exactly one price resolution per outlet for the selected plain product. No new table, write, migration, change to POS callers, stock or financial history. Test both full and filtered canonical chooser behavior and location price overrides, publication/draft divergence, sold-out and inactive products, UI refresh with unsaved text, and literal markup display. No operational readiness claim: signed edge/actual cashier menu consumption remains separate.
 
 Local deliberate fault probes in disposable source copy: remove outlet scope, substitute draft for publication, remove targeted catalog filter. Each made its corresponding new regression test fail; the source was restored. These are targeted probes, not a claim that every possible mutation is covered.
+
+## MS1c: signed publication transport to a bound edge (isolated candidate)
+
+The already established signed device-specific `catalog/v1` body now contains
+only the latest immutable publication for the device's exact tenant and outlet.
+No draft or other location's layout leaves the centre. The edge applies it in
+the existing catalogue transaction after canonical products/price data; local
+menu history is append-only. Revision, source IDs, layout hash, canonical
+structure, product references and publication time are checked. Same revision
+and identical body are a no-op; an older, conflicting, missing-explicitly-null,
+foreign or malformed publication cannot silently replace a known revision.
+Older centres omitting this field retain local history. Rollback at the office
+is a new revision, not rewriting or deleting old records.
+
+I04/I06/I09: no price, tax, inventory, order/checkout, device permission or
+accounting changes; no schema migration beyond MS1a. A synthetic real edge sale
+after disconnected restart must reconcile at the centre exactly once. Real
+centre/edge fixtures test old signed replay after restart and atomic rejection,
+other outlet and draft exclusion, malformed/hash mismatch/legacy compatibility,
+and exact receipt/price continuity. Initial enrollment is unchanged; the first
+successful **signed** refresh delivers the menu. A signed menu persisted at
+the edge is not proof of display or a centre-visible device ACK. Actual cashier
+grid, acknowledgement, shared templates and channel-specific display remain
+separate. Do not release this change until the combined migration chain and
+cashier/Office integration are validated.

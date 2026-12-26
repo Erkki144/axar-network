@@ -277,6 +277,14 @@
         {
           "node": "tests/test_menu_studio_auth.py::test_product_menu_usage_scope_and_realm",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_edge_menu_draft_and_other_outlet_are_not_sent",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_edge_menu_rejects_signed_older_and_foreign_publication_atomically",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -634,6 +642,14 @@
         {
           "node": "tests/test_menu_studio.py::test_product_menu_usage_uses_only_relevant_product_prices",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_published_menu_reaches_bound_edge_and_survives_restart",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_edge_menu_never_silently_replaces_known_revision",
+          "minimum_cases": 4
         }
       ],
       "browser": [

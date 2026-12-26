@@ -22,8 +22,8 @@ from typing import Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import authority, edge_setup, edge_sync, events
-from .models import (Device, Location, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductGroup,
+from . import authority, edge_setup, edge_sync, events, menu_studio
+from .models import (Device, Location, MenuPublication, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductGroup,
                      Register, TaxRate)
 
 log = logging.getLogger("axar.edge_catalog")
@@ -45,6 +45,12 @@ class NotUsable(Exception):
 
 def answer(s: Session, device: Device, have: str | None, secret_key: str) -> dict:
     goods = edge_setup.goods(s, device)
+    # One immutable publication for the bound location, never Office drafts.
+    # It travels in the same authenticated, device-bound catalogue body.
+    menu = menu_studio._publication(s, device.tenant_id, device.location_id)
+    goods["menu_publication"] = edge_setup._out(menu, ("id", "tenant_id", "location_id", "revision",
+                                                       "layout", "layout_hash", "published_by",
+                                                       "published_at")) if menu else None
     text = authority._canonical({"kind": KIND, "device_id": device.id, "goods": goods})
     version = hashlib.sha256(text.encode()).hexdigest()
     if version == have:
@@ -99,6 +105,55 @@ def _set(row, values: dict) -> int:
             setattr(row, k, v)
             n = 1
     return n
+
+
+def _store_menu(s: Session, device: Device, goods: dict) -> int:
+    """Take a signed publication into the local append-only history.
+
+    A legacy centre omitting the field is not an instruction to erase a menu.
+    Once known, neither an older signed payload nor a conflicting same revision
+    may change the live pointer. A rollback is a *new* central revision.
+    """
+    if "menu_publication" not in goods:
+        return 0
+    tid, lid = device.tenant_id, device.location_id
+    current = menu_studio._publication(s, tid, lid)
+    row = goods["menu_publication"]
+    if row is None:
+        if current is not None:
+            raise NotUsable("known menu publication is missing")
+        return 0
+    fields = {"id", "tenant_id", "location_id", "revision", "layout", "layout_hash", "published_by", "published_at"}
+    if not isinstance(row, dict) or set(row) != fields:
+        raise NotUsable("invalid menu publication")
+    if row["tenant_id"] != tid or type(row["location_id"]) is not int or row["location_id"] != lid:
+        raise NotUsable("menu belongs to another location")
+    if any(type(row[k]) is not int or row[k] < 1 for k in ("id", "revision")):
+        raise NotUsable("invalid menu identity")
+    if not isinstance(row["layout"], str) or not isinstance(row["published_by"], str) or not 1 <= len(row["published_by"]) <= 64:
+        raise NotUsable("invalid menu publication data")
+    raw = menu_studio.canonical(menu_studio.LayoutIn.model_validate_json(row["layout"]))
+    if raw != row["layout"] or hashlib.sha256(raw.encode()).hexdigest() != row["layout_hash"]:
+        raise NotUsable("invalid menu layout hash")
+    ids = menu_studio._ids(raw)
+    if not ids or not ids.issubset({p["id"] for p in goods["products"]}):
+        raise NotUsable("menu refers to missing products")
+    at = datetime.fromisoformat(row["published_at"])
+    if at.utcoffset() is None:
+        raise NotUsable("menu publication has no time zone")
+    if current is not None:
+        if row["revision"] < current.revision:
+            raise NotUsable("older menu publication")
+        if row["revision"] == current.revision:
+            old = edge_setup._out(current, tuple(fields))
+            if old != row:
+                raise NotUsable("conflicting menu revision")
+            return 0
+    # ID comes from the centre; no edge-local menu edits/IDs.
+    s.add(MenuPublication(**{**row, "published_at": at}))
+    s.flush()
+    return 1
+
 
 
 def store(s: Session, *, device: Device, goods: dict, now: datetime) -> int:
@@ -156,6 +211,7 @@ def store(s: Session, *, device: Device, goods: dict, now: datetime) -> int:
     n += _set(loc, goods["location"])
     floor = max(reg.receipt_floor or 1, goods["register"]["receipt_floor"] or 1)      # numbers never go back
     n += _set(reg, {**goods["register"], "receipt_floor": floor if floor > 1 else reg.receipt_floor})
+    n += _store_menu(s, device, goods)
     if n:       # the till's open page reads products and prices again
         events.emit(s, tenant_id=tid, type="catalog.synced", payload={"changed": n}, aggregate_type="register",
                     aggregate_id=str(reg.id), aggregate_version=int(now.timestamp()), now=now)

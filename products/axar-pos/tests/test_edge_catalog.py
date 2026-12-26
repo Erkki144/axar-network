@@ -267,3 +267,118 @@ def test_only_an_enrolled_till_may_ask(shop, till, kati):
     assert r.status_code in (200, 204), r.text
     assert c.post(path, json={}, headers={"X-Device-Token": till.token}).status_code == 401
     assert central(shop, Sale) == []
+
+
+def publish_menu(shop, label, version=0):
+    from axar_pos import menu_studio
+    with office(shop) as s:
+        p = coffee(s)
+        location = s.get(Register, shop["reg"]).location_id
+        body = menu_studio.SaveIn(expected_version=version, layout={
+            "groups": [{"key": "drinks", "label": "Joogid"}],
+            "placements": [{"key": "coffee", "group_key": "drinks", "product_id": p.id, "label": label}]})
+        draft, _ = menu_studio.save(s, "t-a", location, body, "office", shop["w"].clock())
+        result, _ = menu_studio.publish(s, "t-a", location, draft["version"], "office", shop["w"].clock())
+        return result
+
+
+def test_published_menu_reaches_bound_edge_and_survives_restart(shop, till, kati, news):
+    from axar_pos.models import MenuPublication
+    first = publish_menu(shop, "Hommikukohv")
+    assert news.round() > 0
+    local = kati.get('/api/v1/menu').json()
+    assert local["published"]["layout"] == first["layout"]
+    assert local["published"]["revision"] == first["revision"]
+    assert local["products"][0]["price_cents"] == 250
+    assert news.round() == 0
+    second = publish_menu(shop, "Õhtukohv", first["revision"])
+    assert news.round() > 0
+    assert len(till.rows(MenuPublication)) == 2
+    till.up = False
+    till.start()
+    k = till.unlock(KATI)
+    assert k.get('/api/v1/menu').json()["published"]["layout"] == second["layout"]
+    label = sell(k, till)
+    till.up = True
+    for _ in range(3):
+        deliver(till)
+    assert waiting(shop) == [] and at_centre(shop) == {label: (250, 1)}
+    assert len(till.rows(MenuPublication)) == 2
+
+
+def test_edge_menu_rejects_signed_older_and_foreign_publication_atomically(shop, till, kati, news):
+    from axar_pos.models import MenuPublication
+    first = publish_menu(shop, "Vana")
+    # Save the genuinely signed older response without ever applying it.
+    # PK uniqueness alone cannot stop this replay: the old id is absent.
+    old = forge(shop, till, lambda b: None)
+    second = publish_menu(shop, "Uus", first["revision"])
+    assert news.round() > 0
+    assert len(till.rows(MenuPublication)) == 1
+    till.start()
+    ref = edge_catalog.Refresher(till.app.state.request_factory, till.settings)
+    till.tamper = lambda st, d: (200, old)
+    assert ref.round() is None and ref.problem
+    assert len(till.rows(MenuPublication)) == 1
+    # Even a correctly signed answer for this device cannot substitute another location's layout.
+    def wrong(b):
+        b["goods"]["menu_publication"]["location_id"] += 1
+        b["goods"]["products"][0]["name"] = "VALE"
+    till.tamper = lambda st, d: (200, forge(shop, till, wrong))
+    before = snapshot(till)
+    assert ref.round() is None and ref.problem
+    assert snapshot(till) == before
+    assert len(till.rows(MenuPublication)) == 1
+    till.tamper = lambda st, d: (st, d)
+    assert ref.round() == 0
+    k = till.unlock(KATI)
+    assert k.get('/api/v1/menu').json()["published"]["layout"] == second["layout"]
+
+
+def test_edge_menu_draft_and_other_outlet_are_not_sent(shop, till, kati, news):
+    from axar_pos import menu_studio
+    from axar_pos.models import MenuPublication
+    with office(shop) as s:
+        pid = coffee(s).id
+        here = s.get(Register, shop["reg"]).location_id
+        elsewhere = shop["w"].ids[("t-a", "L2")]
+        body = menu_studio.SaveIn(expected_version=0, layout={
+            "groups": [{"key": "g", "label": "Grupp"}],
+            "placements": [{"key": "p", "group_key": "g", "product_id": pid, "label": "Teise koha nupp"}]})
+        menu_studio.save(s, "t-a", here, body, "office", shop["w"].clock())  # draft only
+        draft, _ = menu_studio.save(s, "t-a", elsewhere, body, "office", shop["w"].clock())
+        menu_studio.publish(s, "t-a", elsewhere, draft["version"], "office", shop["w"].clock())
+    assert news.round() == 0
+    assert kati.get('/api/v1/menu').json()["published"] is None
+    assert till.rows(MenuPublication) == []
+
+
+@pytest.mark.parametrize("operation", ["missing", "null", "hash", "same-revision"])
+def test_edge_menu_never_silently_replaces_known_revision(shop, till, kati, news, operation):
+    import hashlib
+    from axar_pos.models import MenuPublication
+    first = publish_menu(shop, "Ehtne")
+    assert news.round() > 0
+    def changed(b):
+        goods = b["goods"]
+        if operation == "missing":
+            goods.pop("menu_publication")
+        elif operation == "null":
+            goods["menu_publication"] = None
+        elif operation == "hash":
+            goods["menu_publication"]["layout_hash"] = "0"*64
+        else:
+            p = goods["menu_publication"]
+            p["layout"] = p["layout"].replace("Ehtne", "Vale")
+            p["layout_hash"] = hashlib.sha256(p["layout"].encode()).hexdigest()
+    answer = forge(shop, till, changed)
+    till.tamper = lambda st, d: (200, answer)
+    # Force a full answer (as after restart), not the unchanged response.
+    news.version = None
+    result = news.round()
+    if operation == "missing":     # legacy centre: does not know menus, no erase
+        assert result == 0 and news.problem is None
+    else:
+        assert result is None and news.problem
+    assert len(till.rows(MenuPublication)) == 1
+    assert kati.get('/api/v1/menu').json()["published"]["layout"] == first["layout"]
