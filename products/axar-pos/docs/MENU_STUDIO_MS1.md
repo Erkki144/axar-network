@@ -1,4 +1,8 @@
-# G2 / #40 – MS1a outlet menu publication
+# G2 / #40 – outlet menu publication and display
+
+**Current candidate: MS1d** (see bottom). Earlier sections record the historical slices, not current feature absence.
+
+## MS1a outlet menu publication
 
 **Status:** isolated implementation, not release readiness. I04 (identity and scope), I06 (sale/stock/cost history), I09 (linked records and recovery). Existing POS product endpoint and cashier app remain unchanged during Claude's #315 lease. The new `/api/v1/menu` POS realm reads the outlet's published revision and current canonical catalog. It is not yet consumed by the cashier grid or signed edge snapshot. Do not equate server publication with acknowledgement by a POS/TV device.
 
@@ -47,3 +51,48 @@ the edge is not proof of display or a centre-visible device ACK. Actual cashier
 grid, acknowledgement, shared templates and channel-specific display remain
 separate. Do not release this change until the combined migration chain and
 cashier/Office integration are validated.
+
+## MS1d: actual cashier display
+
+I04/I06/I09: publication is presentation, not pricing, stock or a new product.
+The cashier reads the existing canonical outlet offers and a layout-only
+response scoped to its bound location. Each placement renders independently
+with a stable key; its canonical item ID is unchanged. The selected group
+includes descendants, full paths disambiguate equal labels, search includes
+the placement label, canonical name, SKU and barcode, and exact Enter matches
+deduplicate only identical canonical IDs. Variant choices, unplaced barcode
+sales and all existing cart/checkout rules remain canonical; published
+placements without an eligible offer are not sold by inventing a price.
+All duplicate tiles update sold-out status; no extra sale lines or records
+arise from placement identity. The screen identifies the displayed revision.
+
+The transaction emits one location-scoped catalog.menu.published invalidation
+on new publication, never on a draft or exact/old retry. Existing live refresh
+and signed edge transport share no new payment or inventory path. Reads use
+request generation, register and session fences. Invalid/foreign/older/null
+after known publication cannot replace the last verified layout. On a
+transient read failure with a known same-session scope the till retains the
+last verified offer/layout with explicit warning/retry; on first failure the
+menu is unavailable, not guessed from reporting groups. A verified local null
+allows the legacy view, and does not prove a disconnected centre has no menu.
+No centre-visible device ACK is claimed. Stable placement keys preserve focus
+through redraw. Menu preview remains flat path controls; full navigation design,
+shared templates, historical menu provenance, central acknowledgement and
+QR/TV are separate. No migration or financial write.
+
+Tests: publication invalidation exactly once; real realm and bound location;
+two visible placements of one canonical item, user adds two placements and searches the same item, pays 7.50 EUR
+exactly once; current prices and sold-out states update together; failed initial
+read and old/foreign/null responses remain explicit. Real enrolled edge:
+two revisions, disconnected restart, user taps the signed menu; central receives
+one 2.50 EUR sale after reconnect. The live browser journey was red before the
+fix (12 legacy tiles instead of two published placements). No main merge or
+deployment.
+
+The committed shared event contract is
+`products/axar-one/architecture/contracts/events/catalog.menu.published.v1.schema.json`
+(no new consumer authority; invalidation only); producer payload is checked by
+the regression. The existing strict event-schema inventory failed before the
+contract was added and remains unchanged. Three deliberately removed protections
+in disposable copies (publication event, ID-deduplicated exact search, older
+revision refusal) each made its corresponding test fail.

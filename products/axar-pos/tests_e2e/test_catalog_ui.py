@@ -217,3 +217,136 @@ def test_product_card_where_used_keeps_draft_and_published_distinct(shop):
     p.click('#cat-menu-refresh')
     expect(secondrow.locator('.menu-usage-published')).to_contain_text('Sadama kohv')
     expect(p.locator('#card-name')).to_have_value('Salvestamata nimi')
+
+
+def test_published_menu_drives_real_till_without_duplicate_products(shop):
+    from test_cashier_ui import open_drawer, wait_quote, pay
+    from test_open_bill_price_ui import reprice
+    from test_menu_stays_current_ui import mark_sold_out
+    p, srv = shop, shop.srv
+    location = next(x for x in second(srv,'GET','/api/v1/pricing/outlets') if x['code'] != 'SADAM')
+    pid = next(x['id'] for x in srv.api('/api/v1/products') if x['sku']=='KOHV')
+    url = f'/api/v1/catalog/menu/{location["id"]}'
+    doc = {'groups':[{'key':'drinks','label':'Joogid'}, {'key':'hot','parent_key':'drinks','label':'Kuumad'},
+                     {'key':'morning','label':'Hommik'}],
+           'placements':[{'key':'hot-coffee','group_key':'hot','product_id':pid,'label':'Kuum kohv'},
+                         {'key':'other-coffee','group_key':'morning','product_id':pid,'label':'<img src=x onerror=alert(1)>'}]}
+    p.goto(f'{srv.base}/one/'); open_drawer(p)
+    expect(tile(p,'Päevasupp')).to_be_visible()
+    second(srv,'PUT',url,{'expected_version':0,'layout':doc})
+    expect(tile(p,'Päevasupp')).to_be_visible()
+    second(srv,'POST',url+'/publish',{'version':1})
+    grid=p.locator('#product-grid')
+    expect(grid.locator('.product')).to_have_count(2)
+    expect(grid.locator('img')).to_have_count(0)
+    expect(tile(p,'Kuum kohv')).to_be_visible()
+    expect(tile(p,'<img src=x onerror=alert(1)>')).to_be_visible()
+    expect(p.locator('#menu-revision')).to_contain_text('1')
+    assert grid.locator('.product').evaluate_all('(xs)=>xs.map(x=>Number(x.dataset.product))') == [pid,pid]
+    p.locator('#category-bar button',has_text='Joogid').first.click()
+    expect(grid.locator('.product:visible')).to_have_count(1)
+    expect(tile(p,'Kuum kohv')).to_be_visible()
+    p.locator('#category-bar button',has_text='Kõik').click()
+    grid.locator('[data-placement="hot-coffee"]').click()
+    wait_quote(p)
+    grid.locator('[data-placement="other-coffee"]').click()
+    wait_quote(p)
+    expect(p.locator('#basket-count')).to_have_text('2')
+    p.fill('#product-search','Kohv'); p.press('#product-search','Enter'); wait_quote(p)
+    expect(p.locator('#basket-count')).to_have_text('3')
+    pay(p,'10,00')
+    expect(p.locator('#change-due')).to_have_text('Tagasi 2,50 €')
+    [sale] = srv.api('/api/v1/sales')
+    assert sale['total_cents'] == 750
+    p.click('#next-customer')
+    p.fill('#product-search','')
+    reprice(srv,'Kohv',410)
+    expect(grid.locator('.product-price')).to_have_text(['4,10 €','4,10 €'])
+    mark_sold_out(srv,'Kohv')
+    expect(grid.locator('.product-price')).to_have_text(['OTSAS · 4,10 €','OTSAS · 4,10 €'])
+    # A failed publication read is not proof of no publication. Retain the last
+    # verified layout and show a warning, not a legacy menu for this outlet.
+    p.route('**/api/v1/menu?*',lambda route:route.fulfill(status=503,json={'error':'unavailable'}))
+    reprice(srv,'Kohv',420)
+    expect(p.locator('#menu-problem')).to_be_visible()
+    expect(grid.locator('.product')).to_have_count(2)
+    p.unroute('**/api/v1/menu?*')
+    reprice(srv,'Kohv',430)
+    expect(p.locator('#menu-problem')).to_be_hidden()
+    expect(grid.locator('.product-price')).to_have_text(['OTSAS · 4,30 €','OTSAS · 4,30 €'])
+    other = p.context.new_page(); other.goto(f'{srv.base}/one/?kassa=SADAM1')
+    expect(tile(other,'Päevasupp')).to_be_visible()
+    expect(other.locator('#product-grid [data-placement]')).to_have_count(0)
+    other.close()
+
+
+def test_failed_initial_menu_read_never_guesses_a_legacy_layout(shop):
+    p, srv = shop, shop.srv
+    p.route('**/api/v1/menu?*',lambda route:route.fulfill(status=503,json={'error':'unavailable'}))
+    p.goto(f'{srv.base}/one/')
+    expect(p.locator('#view-root')).to_contain_text('Menüüd ei saanud laadida')
+    expect(p.locator('#product-grid .product')).to_have_count(0)
+    p.unroute('**/api/v1/menu?*')
+    p.locator('#view-root button',has_text='Proovi uuesti').click()
+    expect(tile(p,'Kohv')).to_be_visible()
+    expect(p.locator('#menu-revision')).to_contain_text('tooterühmade vaade')
+
+
+
+def test_known_menu_never_falls_back_to_other_outlet_or_older_revision(shop):
+    p,srv=shop,shop.srv
+    loc=next(x for x in second(srv,'GET','/api/v1/pricing/outlets') if x['code']!='SADAM')
+    pid=next(x['id'] for x in srv.api('/api/v1/products') if x['sku']=='KOHV')
+    url=f"/api/v1/catalog/menu/{loc['id']}"
+    doc={'groups':[{'key':'g','label':'Joogid'}],'placements':[{'key':'k','group_key':'g','product_id':pid,'label':'Vana nupp'}]}
+    second(srv,'PUT',url,{'expected_version':0,'layout':doc})
+    old=second(srv,'POST',url+'/publish',{'version':1})
+    doc['placements'][0]['label']='Uus nupp'
+    second(srv,'PUT',url,{'expected_version':1,'layout':doc})
+    current=second(srv,'POST',url+'/publish',{'version':2})
+    p.goto(f'{srv.base}/one/')
+    expect(p.locator('#menu-revision')).to_contain_text('versioon 2')
+    for i,bad in enumerate(({'location_id':loc['id'],'published':old},
+                {'location_id':loc['id'],'published':None},
+                {'location_id':loc['id']+1000,'published':current},
+                {'location_id':loc['id'],'published':{**current,'layout_hash':'0'*64}})):
+        p.route('**/api/v1/menu?*',lambda route:route.fulfill(json=bad))
+        from test_open_bill_price_ui import reprice
+        reprice(srv,'Kohv',410+i)
+        expect(p.locator('#menu-problem')).to_be_visible()
+        expect(p.locator('#menu-revision')).to_contain_text('versioon 2')
+        expect(p.locator('#product-grid .product-name')).to_have_text('Uus nupp')
+        p.unroute('**/api/v1/menu?*')
+        p.locator('#menu-problem button').click()
+        expect(p.locator('#menu-problem')).to_be_hidden()
+
+
+def test_menu_placements_keep_variants_and_unplaced_barcode_canonical(shop):
+    from test_cashier_ui import open_drawer, wait_quote
+    from test_till_barcode_ui import office, give, scan, SOUP
+    p,srv = shop,shop.srv
+    loc=next(x for x in second(srv,'GET','/api/v1/pricing/outlets') if x['code']!='SADAM')
+    base=next(x for x in srv.api('/api/v1/products') if x['name']=='Latte')
+    v=office(srv,'POST',f'/{base["id"]}/variants',{'label':'Kaer','base_price_cents':500})
+    for pv in pending(srv):
+        second(srv,'POST',f"/api/v1/pricing/prices/{pv['id']}/approve",{})
+    variant=v['product']['id']
+    give(srv,'Päevasupp',SOUP)
+    url=f"/api/v1/catalog/menu/{loc['id']}"
+    doc={'groups':[{'key':'g','label':'Kohvijook'}],
+         'placements':[{'key':'base','group_key':'g','product_id':base['id'],'label':'Vali piim'},
+                       {'key':'variant','group_key':'g','product_id':variant,'label':'Kaer kohe'}]}
+    second(srv,'PUT',url,{'expected_version':0,'layout':doc})
+    second(srv,'POST',url+'/publish',{'version':1})
+    p.goto(f'{srv.base}/one/'); open_drawer(p)
+    expect(p.locator('#product-grid .product')).to_have_count(2)
+    expect(tile(p,'Kaer kohe')).to_contain_text('5,00 €')
+    tile(p,'Kaer kohe').click(); wait_quote(p)
+    tile(p,'Vali piim').click()
+    expect(p.locator('.variant-option')).to_have_count(1)
+    p.locator('.variant-option').click(); wait_quote(p)
+    scan(p,SOUP); wait_quote(p)
+    expect(p.locator('#basket-count')).to_have_text('3')
+    assert p.locator('#basket-items .cart-row').count()==2
+    expect(p.locator('#basket-items')).to_contain_text('Latte · Kaer')
+    expect(p.locator('#basket-items')).to_contain_text('Päevasupp')

@@ -312,3 +312,29 @@ def test_product_menu_usage_uses_only_relevant_product_prices(a, app, two_outlet
     assert r.status_code==200,r.text
     assert resolved==[(pid,x['location_id']) for x in r.json()['locations']]
     assert len(resolved)==2
+
+
+def test_menu_publication_emits_one_bound_invalidation_not_draft_or_old_retry(a, app, two_outlets):
+    from axar_pos.models import OutboxEvent
+    m = mgr(a, MARI); pid = a.product_id('KOHV')
+    first = path(a); second = path(a,'L2')
+    def emitted():
+        with app.state.session_factory() as s:
+            import json
+            from test_event_contracts import validator
+            out = list(s.scalars(select(OutboxEvent).where(OutboxEvent.type=='catalog.menu.published',
+                OutboxEvent.tenant_id=='t-a').order_by(OutboxEvent.recorded_seq)))
+            schema = validator('catalog.menu.published.v1.schema.json')
+            for x in out:
+                payload = json.loads(x.payload)
+                schema.validate(payload)
+                assert payload == {'location_id':x.location_id, 'revision':x.aggregate_version}
+            return [(x.location_id,x.aggregate_version) for x in out]
+    before = emitted()
+    save(m,first,layout(pid),0); assert emitted()==before
+    one = publish(m,first,1)
+    publish(m,first,1)
+    save(m,first,layout(pid,label='Uus'),1); publish(m,first,2)
+    assert publish(m,first,1)==one
+    save(m,second,layout(pid),0); publish(m,second,1)
+    assert emitted()==before+[(outlet_id(a,'L1'),1),(outlet_id(a,'L1'),2),(outlet_id(a,'L2'),1)]

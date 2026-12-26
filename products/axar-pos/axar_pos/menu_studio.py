@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import catalog
+from . import catalog, events
 from .models import Location, MenuDraft, MenuPublication, Product
 from .services import Conflict, NotFound
 
@@ -175,6 +175,10 @@ def publish(s: Session, tenant_id: str, location_id: int, revision: int, actor: 
                         layout_hash=hashlib.sha256(d.layout.encode()).hexdigest(), published_by=actor, published_at=now)
     s.add(p)
     s.flush()
+    events.emit(s, tenant_id=tenant_id, type='catalog.menu.published',
+                payload={'location_id': location_id, 'revision': revision},
+                aggregate_type='menu', aggregate_id=str(location_id), aggregate_version=revision,
+                now=now, location_id=location_id)
     return _publication_out(p), True
 
 

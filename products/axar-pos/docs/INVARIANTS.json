@@ -285,6 +285,10 @@
         {
           "node": "tests/test_edge_catalog.py::test_edge_menu_rejects_signed_older_and_foreign_publication_atomically",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio_auth.py::test_layout_only_response_is_bound_to_device_not_requested_register",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -306,6 +310,10 @@
         },
         {
           "node": "tests_e2e/test_server_auth.py::test_office_generates_a_pin_and_limits_tills_and_the_till_obeys",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_known_menu_never_falls_back_to_other_outlet_or_older_revision",
           "minimum_cases": 1
         }
       ]
@@ -449,6 +457,10 @@
         },
         {
           "node": "tests_e2e/test_stock_file_ui.py::test_recipe_file_refuses_conflicting_product_name_and_code",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_published_menu_drives_real_till_without_duplicate_products",
           "minimum_cases": 1
         }
       ]
@@ -650,6 +662,10 @@
         {
           "node": "tests/test_edge_catalog.py::test_edge_menu_never_silently_replaces_known_revision",
           "minimum_cases": 4
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_publication_emits_one_bound_invalidation_not_draft_or_old_retry",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -667,6 +683,18 @@
         },
         {
           "node": "tests_e2e/test_catalog_ui.py::test_product_card_where_used_keeps_draft_and_published_distinct",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_failed_initial_menu_read_never_guesses_a_legacy_layout",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_setup_ui.py::test_signed_published_layout_is_used_by_the_real_offline_till_after_restart",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_menu_placements_keep_variants_and_unplaced_barcode_canonical",
           "minimum_cases": 1
         }
       ]
