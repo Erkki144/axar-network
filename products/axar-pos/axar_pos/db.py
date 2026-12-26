@@ -217,14 +217,14 @@ def migrate(engine: Engine) -> None:
             had = set(inspect(conn).get_table_names())
             Base.metadata.create_all(conn)
             # 0063: what stands now is known from now on; how it was before the upgrade is not claimed.
-            for table, old, cols in (("product_stock_settings", "products", "product_id, mode, item_id"),
-                                     ("sales_warehouse_settings", "warehouses", "location_id, warehouse_id")):
-                if old in had and table not in had:
-                    now = "strftime('%Y-%m-%d %H:%M:%f000', 'now')"
-                    what = ("id, stock_mode, stock_item_id" if old == "products" else "location_id, id")
-                    conn.exec_driver_sql(
-                        f"INSERT INTO {table} (tenant_id, {cols}, since) SELECT tenant_id, {what}, {now} FROM {old}"
-                        + (" WHERE is_default" if old == "warehouses" else "") + " ORDER BY id")
+            if "products" in had and "product_stock_settings" not in had:
+                conn.exec_driver_sql("""INSERT INTO product_stock_settings (tenant_id, product_id, mode, item_id, since)
+                    SELECT tenant_id, id, stock_mode, stock_item_id, strftime('%Y-%m-%d %H:%M:%f000', 'now')
+                    FROM products ORDER BY id""")
+            if "warehouses" in had and "sales_warehouse_settings" not in had:
+                conn.exec_driver_sql("""INSERT INTO sales_warehouse_settings (tenant_id, location_id, warehouse_id, since)
+                    SELECT tenant_id, location_id, id, strftime('%Y-%m-%d %H:%M:%f000', 'now')
+                    FROM warehouses WHERE is_default ORDER BY id""")
             # 0047 adds a column as well as a table. create_all cannot add
             # columns to an existing inbox. Keep existing accepted/quarantined
             # entries unchanged; their missing original device time stays NULL.
