@@ -158,6 +158,8 @@ def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
             cur.execute("PRAGMA foreign_keys=ON")
             cur.execute(f"PRAGMA busy_timeout={int(SQLITE_WAIT_S * 1000)}")
             cur.close()
+            # SQLite's own lower() knows only a-z: on a local server a search for "Õun" found nothing (F101)
+            dbapi_conn.create_function("lower", 1, lambda x: x.lower() if isinstance(x, str) else x, deterministic=True)
 
         queue = _writer_queue(engine.url.database)
 

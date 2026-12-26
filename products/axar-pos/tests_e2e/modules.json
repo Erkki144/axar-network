@@ -143,6 +143,9 @@
    "ladu",
    "retseptuur"
   ],
+  "test_stock_corrections_ui.py": [
+   "ladu"
+  ],
   "test_stock_file_ui.py": [
    "ladu",
    "retseptuur"

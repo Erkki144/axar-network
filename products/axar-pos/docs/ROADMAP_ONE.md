@@ -62,16 +62,17 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 1. Toodete, retseptide ja hindade sisselugemine failist; hindade kinnitamine mitmekaupa.
    Ühendatud #314: tooted ja põhihinnad CSV-failist eelvaatega ja tagasi, mitme hinna kinnitamine
    korraga. Retseptid, laokaubad, lao rühmad ja müügikoha hinnakirjad failist on veel puudu.
-   Mustand `claude/product-card-stock`: tootekaardil valitakse, mida müük laost võtab, ja lisatakse sealsamas uus
+   Ühendatud #316: tootekaardil valitakse, mida müük laost võtab, ja lisatakse sealsamas uus
    laokaup koos lao rühmaga (F90). 
    Ühendatud #317: uus toode saab käibemaksu ja köögi või baari oma rühmalt, tootenumber tuleb ise,
    Enter ja skanner töötavad, trükitu ei kao (F92).
    Ühendatud #318: laokaubad, lao rühmad ja menüütoodete retseptid failist ja tagasi, sama eelvaatega.
-   Mustand `claude/stock-form-comfort`: laovormides viib Enter edasi, viga on oma lahtri juures ja eesti keeles, pooleli töö ei kao
+   Ühendatud #320: laovormides viib Enter edasi, viga on oma lahtri juures ja eesti keeles, pooleli töö ei kao
    vahelehe vahetamisel ja uue kauba kood tuleb ise (F94).
-   Mustand `claude/office-form-comfort`: sama mugavus töötajate, kohtade, kassade, seadmete, laudade, köökide ja kassa seadete
+   Ühendatud #324: sama mugavus töötajate, kohtade, kassade, seadmete, laudade, köökide ja kassa seadete
    vormides (F98); väljalogimine ei jäta järgmisele inimesele PIN-i ega võtit nähtavale (F97).
-   Veel puudu: partii retseptid ja müügikoha hinnakirjad failist.
+   Ühendatud #325: müügikoha hinnakirjad failist ja tagasi.
+   Veel puudu: partii retseptid failist.
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
    Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.
 3. Retsepti kaoprotsent ja allergeenid (allergeenide sisu kinnitab omanik).
@@ -81,6 +82,9 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 7. Arve dokument firmakliendile (PDF, saatmine).
 8. Raamatupidamise väljund valitud programmi.
 9. Kaubakaardi ja tarnija andmete parandamine; vanade ostuarvete otsing.
+   Mustand `claude/stock-card-edit`: laokauba nimi, kood, liik ja rühm ning tarnija nimi ja kood on parandatavad (ainult kogu
+   firma õigusega; ühik jääb); vana dokumendi leiab numbri, tarnija, kauba ja kuupäeva järgi (F100–F102).
+   Veel puudu: kauba kasutusest võtmine ja kahe sama kauba kokkupanek.
 
 ## 4. Suuremad otsused hiljemaks
 
