@@ -13,15 +13,16 @@ import pytest
 from sqlalchemy import text
 from test_auth import open_drawer, settings, shop, world  # noqa: F401 - fixtures
 from test_drawer_sync import deliver as contact
-from test_edge_setup import central, make_till, till  # noqa: F401 - fixtures
+from test_edge_login import KATI, MART
+from test_edge_setup import central, code_for, make_till, till  # noqa: F401 - fixtures
 from test_inventory import KG, deliver, stock_of
 from test_offline_refund_stock import setup_stock
-from test_till_bills import by_card, failed_checks, kati, reg  # noqa: F401 - fixtures
-from test_till_refund_stock import pid, work
+from test_till_bills import by_card, failed_checks, reg
+from test_till_refund_stock import pid, refund, work
 
 from axar_pos import inventory, services
 from axar_pos.db import make_engine
-from axar_pos.models import Product, ProductStockSetting, SaleConsumptionPlan, SalesWarehouseSetting, Warehouse
+from axar_pos.models import DeviceInbox, Product, ProductStockSetting, SaleConsumptionPlan, SalesWarehouseSetting, Warehouse
 
 
 def ok(r, code=200):
@@ -41,15 +42,28 @@ def link(shop, item_id):
 
 
 @pytest.fixture
-def goods(shop, till, kati):
+def packs(shop):
     inv, _ = setup_stock(shop["adm"], shop["loc"], pid(shop))                 # A = PACK, 10 pcs for 10 €
     b = ok(shop["adm"].post("/api/v1/inventory/items",
                             {"sku": "PACK-B", "name": "Teine pakk", "kind": "resale", "uom": "pcs"}), 201)["id"]
     deliver({**inv, "potato": b}, doc_no="B", qty=10 * KG, net=3000)
+    return inv, inv["potato"], b
+
+
+@pytest.fixture
+def kati(shop, till, packs):
+    """At a till enrolled after the goods were set up: it knows that it sells a sealed pack."""
+    assert till.enroll(code_for(shop)).status_code == 201
+    till.unlock(MART)
+    return till.unlock(KATI)
+
+
+@pytest.fixture
+def goods(shop, till, kati, packs):
     open_drawer(kati, reg(till), 1_000)
     shop["w"].clock.at += timedelta(minutes=1)
     till.up = False
-    return inv, inv["potato"], b
+    return packs
 
 
 def sell(kati, till, how):
@@ -270,3 +284,17 @@ def test_two_new_sales_warehouses_at_once_leave_one(shop, goods):
     kept = sorted(central(shop, SalesWarehouseSetting, SalesWarehouseSetting.location_id == shop["loc"]), key=lambda x: x.id)
     assert [w.id for w in central(shop, Warehouse, Warehouse.location_id == shop["loc"]) if w.is_default] == [last]
     assert kept[-1].warehouse_id == last
+
+
+def test_a_pack_put_back_at_the_till_returns_to_the_goods_it_was_sold_from(shop, till, kati, settings, goods):
+    """Before, the centre judged the return by today's link and held it for the office."""
+    inv, a, b = goods
+    sale = sell(kati, till, "cash")["id"]
+    shop["w"].clock.at += timedelta(minutes=3)
+    link(shop, b)
+    refund(kati, till, sale, "back-after-relink", "restock")
+    arrive(shop, till, settings)
+    inv["m"] = shop["w"].admin()
+    assert [x.status for x in central(shop, DeviceInbox)] == ["accepted"] * len(central(shop, DeviceInbox))
+    assert (left(inv, a), left(inv, b), cost(inv)) == ((9, 900), (10, 3000), 100)
+    assert r9(shop)["status"] == "ok"
