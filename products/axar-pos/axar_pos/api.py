@@ -3782,6 +3782,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def cat_product(product_id: int, who: CatalogWriter, s: Db):
         return catalog.product_card(s, who.tenant_id, product_id, settings.clock())
 
+    @app.get("/api/v1/catalog/products/{product_id}/menu-placements")
+    def cat_product_menu_placements(product_id: int, who: CatalogWriter, s: Db):
+        visible = who.visible_locations()
+        auth.require_admin(who, None if visible is None else next(iter(visible), -1))
+        return menu_studio.product_usage(s, who.tenant_id, product_id, visible, settings.clock())
+
     @app.get("/api/v1/catalog/products/{product_id}/impact")
     def cat_product_impact(product_id: int, who: CatalogWriter, s: Db):
         return catalog.preview_product_change(s, who.tenant_id, product_id)

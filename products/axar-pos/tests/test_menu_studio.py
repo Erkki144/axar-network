@@ -210,3 +210,105 @@ def test_menu_empty_draft_cannot_accidentally_replace_working_publication(a):
     save(m,url,{'groups':[], 'placements':[]},1)
     publish(m,url,2,422)
     assert m.get(url).json()['published']==old
+
+
+def test_product_menu_usage_separates_draft_publication_and_offer(a, b, app, two_outlets):
+    from test_catalog_pricing import approve, propose
+    from axar_pos.models import AuthEvent, MenuDraft, MenuPublication, SaleLine, StockMovement
+    m = mgr(a, MARI); pid = a.product_id('KOHV')
+    first, second = path(a), path(a, 'L2')
+    save(m, first, layout(pid), 0); pub = publish(m, first, 1)
+    changed = layout(pid, label='Uus nupp')
+    changed['placements'].pop()
+    save(m, first, changed, 1)
+    save(m, second, layout(pid, label='Sadama nupp'), 0)
+    endpoint = f'/api/v1/catalog/products/{pid}/menu-placements'
+    def read():
+        r = m.get(endpoint)
+        assert r.status_code == 200, r.text
+        return {x['location_code']: x for x in r.json()['locations']}
+    def counters():
+        with app.state.session_factory() as s:
+            return tuple(s.query(model).count() for model in (MenuDraft, MenuPublication, AuthEvent, SaleLine, StockMovement))
+    a.open_drawer()
+    sale=a.sell([('KOHV',1)],250)
+    assert sale.status_code==201,sale.text
+    receipt_url=f"/api/v1/sales/{sale.json()['id']}"
+    receipt=a.get(receipt_url).json()
+    before = counters()
+    rows = read()
+    assert set(rows) == {'L1', 'L2'}
+    assert rows['L1']['draft_version'] == 2 and rows['L1']['published_revision'] == 1
+    assert [x['label'] for x in rows['L1']['draft_placements']] == ['Uus nupp']
+    assert [x['label'] for x in rows['L1']['published_placements']] == ['Kohv', 'Hommikukohv']
+    assert rows['L1']['published_placements'][0]['group_path'] == ['Joogid', 'Kuumad']
+    assert rows['L2']['published_revision'] is None and rows['L2']['published_placements'] == []
+    assert rows['L2']['draft_placements'][0]['label'] == 'Sadama nupp'
+    assert rows['L1']['offer'] == {'status': 'available', 'price_cents': 250, 'open_price': False, 'variants': False}
+    assert read()==rows and counters()==before
+    assert m.get(f'/api/v1/catalog/products/{b.product_id("B-SECRET")}/menu-placements').status_code==404
+    assert approve(a, propose(a,pid,350)['id']).status_code==200
+    assert read()['L1']['offer']['price_cents']==350
+    pl=m.post('/api/v1/pricing/lists', {'name':'Sadam'}).json()
+    assert m.put(f'/api/v1/pricing/outlets/{outlet_id(a, "L2")}', {'price_list_id':pl['id']}).status_code==200
+    assert approve(a, propose(a,pid,420,price_list_id=pl['id'])['id']).status_code==200
+    assert read()['L2']['offer']['price_cents']==420
+    assert read()['L1']['offer']['price_cents']==350
+    assert a.put(f'/api/v1/registers/{a.register_id("R1")}/sold-out', {'product_id':pid,'sold_out':True}).status_code==200
+    assert read()['L1']['offer']['status']=='sold_out'
+    assert read()['L2']['offer']['status']=='available'
+    assert approve(a, propose(a,pid,None,price_list_id=pl['id'])['id']).status_code==200
+    assert read()['L2']['offer']['status']=='no_offer'
+    assert read()['L2']['draft_placements'][0]['label']=='Sadama nupp'
+    p=m.get(f'/api/v1/catalog/products/{pid}').json()
+    assert m.put(f'/api/v1/catalog/products/{pid}', {'version':p['version'],'active':False}).status_code==200
+    assert read()['L1']['offer']['status']=='inactive'
+    assert m.get(first).json()['published']==pub
+    assert a.get(receipt_url).json()==receipt
+
+
+def test_product_menu_usage_offer_matches_canonical_till_for_variants_and_missing_price(a, app):
+    from test_catalog_pricing import approve
+    m=mgr(a,MARI); pid=a.product_id('KOHV')
+    variant = m.post(f'/api/v1/catalog/products/{pid}/variants', {'label':'Kaerapiim','base_price_cents':375})
+    assert variant.status_code==201, variant.text
+    v=variant.json()['product']['id']
+    def usage(p):
+        r=m.get(f'/api/v1/catalog/products/{p}/menu-placements')
+        assert r.status_code==200,r.text
+        return r.json()['locations'][0]['offer']
+    assert usage(v)['status']=='no_offer'
+    assert usage(pid)['price_cents']==250
+    assert approve(a,variant.json()['price_draft']['id']).status_code==200
+    expected=till(a)
+    for product_id in (pid,v):
+        row=next(x for x in expected.values() if x['id']==product_id)
+        assert usage(product_id)=={'status':'available','price_cents':row['price_cents'],
+                                   'open_price':row['open_price'],'variants':row['variants']}
+    # The optional filter is a projection of the SAME canonical catalog, not
+    # a fork that only happens to match the price field.
+    from axar_pos import catalog
+    now=app.state.settings.clock(); location=outlet_id(a,'L1')
+    with app.state.session_factory() as session:
+        full=catalog.till_catalog(session,'t-a',location,now)
+        for row in full:
+            assert catalog.till_catalog(session,'t-a',location,now,product_ids={row['id']})==[row]
+
+
+def test_product_menu_usage_uses_only_relevant_product_prices(a, app, two_outlets, monkeypatch):
+    from axar_pos import catalog
+    from axar_pos.models import Product
+    pid=a.product_id('KOHV')
+    with app.state.session_factory.begin() as s:
+        s.add_all([Product(tenant_id='t-a',sku=f'SYN-{i}',name=f'Synthetic {i}',price_cents=100)
+                   for i in range(1000)])
+    resolved=[]
+    original=catalog.resolve
+    def track(s, tenant_id, product, location_id, at, **kw):
+        resolved.append((product.id, location_id))
+        return original(s, tenant_id, product, location_id, at, **kw)
+    monkeypatch.setattr(catalog,'resolve',track)
+    r=mgr(a,MARI).get(f'/api/v1/catalog/products/{pid}/menu-placements')
+    assert r.status_code==200,r.text
+    assert resolved==[(pid,x['location_id']) for x in r.json()['locations']]
+    assert len(resolved)==2

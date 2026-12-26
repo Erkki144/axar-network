@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import catalog
@@ -207,3 +207,64 @@ def till_state(s: Session, tenant_id: str, location_id: int, now: datetime) -> d
     products = [x for x in available if x['id'] in ids or x['variant_of_id'] in ids]
     return {'published': _publication_out(p), 'products': products,
             'unavailable_product_ids': sorted(ids - {x['id'] for x in products})}
+
+
+def _placements(raw: str | None, product_id: int) -> list[dict]:
+    """Only direct canonical placements; the saved menu is already tree-validated."""
+    if raw is None:
+        return []
+    layout = json.loads(raw)
+    groups = {g['key']: g for g in layout['groups']}
+    result = []
+    for p in layout['placements']:
+        if p['product_id'] != product_id:
+            continue
+        path, key = [], p['group_key']
+        while key is not None:
+            group = groups[key]
+            path.append(group['label'])
+            key = group['parent_key']
+        result.append({'key': p['key'], 'group_key': p['group_key'], 'label': p['label'],
+                       'group_path': path[::-1]})
+    return result
+
+
+def product_usage(s: Session, tenant_id: str, product_id: int,
+                  visible: frozenset[int | None] | None, now: datetime) -> dict:
+    """One read-only view over the authorized outlets, not a second catalog.
+
+    Draft and latest publication come from one statement (no historic revision
+    scan in Python; no per-placement queries). An offer is today's canonical
+    server catalog, not proof of device receipt or a physical stock count.
+    """
+    product = catalog._product(s, tenant_id, product_id)
+    latest = select(MenuPublication.location_id.label('location_id'),
+                    func.max(MenuPublication.revision).label('revision')).where(
+                        MenuPublication.tenant_id == tenant_id)
+    locations = select(Location).where(Location.tenant_id == tenant_id)
+    if visible is not None:
+        locations = locations.where(Location.id.in_(visible))
+        latest = latest.where(MenuPublication.location_id.in_(visible))
+    latest = latest.group_by(MenuPublication.location_id).subquery()
+    # Restrict both joins even on SQLite/demo (no reliance on RLS).
+    locs = locations.subquery()
+    from sqlalchemy.orm import aliased
+    loc = aliased(Location, locs)
+    q = select(loc, MenuDraft.version, MenuDraft.layout, MenuPublication.revision, MenuPublication.layout).outerjoin(
+        MenuDraft, (MenuDraft.location_id == loc.id) & (MenuDraft.tenant_id == tenant_id)).outerjoin(
+        latest, latest.c.location_id == loc.id).outerjoin(
+        MenuPublication, (MenuPublication.location_id == loc.id) & (MenuPublication.tenant_id == tenant_id)
+        & (MenuPublication.revision == latest.c.revision)).order_by(loc.code)
+    rows = []
+    for outlet, draft_version, draft, revision, published in s.execute(q):
+        offer = next(iter(catalog.till_catalog(s, tenant_id, outlet.id, now, product_ids={product_id})), None)
+        status = ('inactive' if not product.active else 'hidden' if product.hidden_at_till else
+                  'no_offer' if offer is None else 'sold_out' if offer['sold_out'] else 'available')
+        rows.append({'location_id': outlet.id, 'location_code': outlet.code, 'location_name': outlet.name,
+                     'draft_version': draft_version or 0, 'published_revision': revision,
+                     'draft_placements': _placements(draft, product_id),
+                     'published_placements': _placements(published, product_id),
+                     'offer': {'status': status, 'price_cents': offer['price_cents'] if offer else None,
+                               'open_price': bool(offer and offer['open_price']),
+                               'variants': bool(offer and offer['variants'])}})
+    return {'product_id': product_id, 'locations': rows}
