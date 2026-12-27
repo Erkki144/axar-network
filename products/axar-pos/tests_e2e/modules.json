@@ -4,7 +4,7 @@
  "modules": {
   "kassa": "Kassa: müük, maksed, tšekk, lauad, tühistus, allahindlus",
   "kontor": "Kontor: kataloog, hinnad, seaded, kooskõla, seadmed",
-  "ladu": "Ladu: sisseost, laoseis, liikumised, tagastuse ladu",
+  "ladu": "Ladu: sisseost, laoseis, liikumised, tagastuse ladu, mahakandmine, inventuur",
   "retseptuur": "Retseptuur: retseptid, omahind, kulu müügil",
   "finantsid": "Finantsid: sahtel, vahetus, X/Z aruanne, jagatud makse, ülekanne, kooskõla",
   "tootajad": "Töötajad: PIN, töötaja loomine ja deaktiveerimine",
@@ -18,19 +18,45 @@
    "finantsid"
   ],
   "test_till_layout_ui.py": ["kassa"],
+  "test_till_press_ui.py": ["kassa", "kook"],
   "test_till_contrast_ui.py": ["kassa"],
   "test_till_dialog_focus_ui.py": ["kassa", "oigused"],
+  "test_till_barcode_ui.py": ["kassa"],
   "test_views_contrast_ui.py": ["kassa", "kontor"],
+  "test_browser_guard_ui.py": ["kassa", "kontor", "oigused"],
+  "test_pilot_card_ui.py": ["kassa", "finantsid"],
+  "test_office_double_press_ui.py": ["kontor", "ladu"],
+  "test_office_whole_job_ui.py": ["kontor", "ladu", "oigused"],
+  "test_refused_money_ui.py": ["kassa", "finantsid"],
   "test_cash_drawer_ui.py": [
    "finantsid"
   ],
   "test_production_ui.py": ["ladu", "retseptuur"],
+  "test_exact_quantity_ui.py": ["ladu", "retseptuur"],
+  "test_kitchen_units_ui.py": ["ladu", "retseptuur"],
+  "test_correct_draft_ui.py": ["ladu"],
+  "test_delivery_note_ui.py": ["ladu"],
+  "test_station_screen_ui.py": ["kook"],
+  "test_recovery_note_disposition_ui.py": ["kassa", "ladu", "offline"],
+  "test_stocktake_ui.py": ["ladu"],
+  "test_stocktake_pending_ui.py": ["ladu"],
+  "test_item_packs_ui.py": ["ladu"],
+  "test_live_redraw_press_ui.py": ["ladu"],
+  "test_receiving_names_ui.py": ["ladu"],
+  "test_receiving_check_ui.py": ["ladu"],
+  "test_item_groups_ui.py": ["ladu"],
+  "test_bistro_day_ui.py": ["ladu", "retseptuur", "kassa", "kontor", "finantsid", "oigused"],
   "test_warehouses_ui.py": ["ladu", "retseptuur", "kassa"],
   "test_supplier_return_ui.py": [
    "ladu",
    "kontor"
   ],
+  "test_late_invoice_variance_ui.py": ["ladu", "kontor", "finantsid"],
   "test_till_basket_reload_ui.py": [
+   "kassa",
+   "offline"
+  ],
+  "test_till_recovery_ui.py": [
    "kassa",
    "offline"
   ],
@@ -39,6 +65,14 @@
    "kook"
   ],
   "test_pay_tap_ui.py": ["kassa"],
+  "test_search_kept_ui.py": ["kassa"],
+  "test_menu_stays_current_ui.py": ["kassa"],
+  "test_cash_suggestions_ui.py": ["kassa", "finantsid"],
+  "test_invoice_credit_ui.py": ["kassa", "finantsid"],
+  "test_receipt_lookup_ui.py": ["kassa"],
+  "test_refund_limit_ui.py": ["kassa", "oigused", "finantsid"],
+  "test_till_guide_ui.py": ["kassa"],
+  "test_pin_screen_recovery_ui.py": ["oigused", "offline"],
   "test_cashier_ui.py": [
    "kassa"
   ],
@@ -61,6 +95,8 @@
    "kassa",
    "kook"
   ],
+  "test_card_refund_ui.py": ["kassa", "finantsid"],
+  "test_mixed_refund_ui.py": ["kassa", "finantsid"],
   "test_full_day_ui.py": ["kassa", "finantsid"],
   "test_day_closing_ui.py": [
    "finantsid"
@@ -76,6 +112,10 @@
    "kassa",
    "oigused"
   ],
+  "test_open_bill_price_ui.py": [
+   "kassa",
+   "finantsid"
+  ],
   "test_durability.py": [
    "offline",
    "kassa"
@@ -90,7 +130,8 @@
   ],
   "test_floor_map_ui.py": [
    "kontor",
-   "kassa"
+   "kassa",
+   "kook"
   ],
   "test_golden_journey_ui.py": [
    "kontor",
@@ -102,11 +143,44 @@
    "retseptuur",
    "finantsid"
   ],
+  "test_office_forms_ui.py": [
+   "kontor"
+  ],
+  "test_stock_forms_ui.py": [
+   "ladu",
+   "retseptuur"
+  ],
+  "test_office_harmony_ui.py": [
+   "kontor",
+   "ladu"
+  ],
+  "test_phone_tables_ui.py": [
+   "ladu"
+  ],
+  "test_purchase_total_ui.py": [
+   "ladu"
+  ],
+  "test_stock_order_ui.py": [
+   "ladu"
+  ],
+  "test_goods_used_in_ui.py": [
+   "ladu",
+   "retseptuur"
+  ],
+  "test_stock_corrections_ui.py": [
+   "ladu"
+  ],
+  "test_stock_file_ui.py": [
+   "ladu",
+   "retseptuur"
+  ],
   "test_inventory_ui.py": [
    "ladu",
    "retseptuur",
    "kassa"
   ],
+  "test_kitchen_workflow_ui.py": ["kook", "oigused", "kassa"],
+  "test_kitchen_pending_lock_ui.py": ["kook"],
   "test_kitchen_routes_ui.py": [
    "kook",
    "kontor"
@@ -128,15 +202,48 @@
    "kontor",
    "oigused"
   ],
+  "test_office_invoices_ui.py": [
+   "kontor",
+   "finantsid"
+  ],
+  "test_product_card_stock_ui.py": [
+   "kontor",
+   "ladu",
+   "retseptuur",
+   "kassa"
+  ],
+  "test_fill_product_ui.py": [
+   "kontor"
+  ],
+  "test_office_live_stock_ui.py": [
+   "kontor",
+   "ladu"
+  ],
+  "test_price_file_ui.py": [
+   "kontor"
+  ],
+  "test_office_catalog_file_ui.py": [
+   "kontor"
+  ],
+  "test_office_sales_ui.py": [
+   "kontor",
+   "finantsid"
+  ],
   "test_office_losses_ui.py": [
    "kontor",
    "ladu",
    "kook"
   ],
+  "test_office_bank_lines_ui.py": [
+   "kontor",
+   "finantsid"
+  ],
   "test_office_receivables_ui.py": [
    "kontor",
    "finantsid"
   ],
+  "test_edge_login_ui.py": ["offline", "tootajad"],
+  "test_edge_setup_ui.py": ["offline", "tootajad"],
   "test_offline_banner.py": [
    "offline"
   ],
@@ -144,6 +251,11 @@
    "kassa",
    "kook",
    "finantsid"
+  ],
+  "test_sell_stock_item_ui.py": [
+   "ladu",
+   "kontor",
+   "kassa"
   ],
   "test_server_auth.py": [
    "tootajad",
@@ -156,6 +268,7 @@
   "test_stock_transfer_ui.py": [
    "ladu"
   ],
+  "test_release_table_ui.py": ["kassa"],
   "test_table_transfer_ui.py": [
    "kassa",
    "kook"

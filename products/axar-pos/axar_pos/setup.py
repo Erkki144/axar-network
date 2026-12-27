@@ -17,6 +17,8 @@ success it is closed for good; everything else is done in the office.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import hmac
 import re
 import unicodedata
@@ -48,6 +50,13 @@ def tenant_slug(name: str) -> str:
     ascii_ = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_).strip("-")[:40]
     return slug or "firma"
+
+
+def generated_code(secret_key: str) -> str:
+    """The code to print when none was chosen. It comes from the server's own key, so all processes
+    of one server print and accept the same one (F81), and nobody without the key can work it out."""
+    key = base64.urlsafe_b64decode(secret_key)
+    return hmac.new(key, b"axar-pos/first-run-setup", hashlib.sha256).hexdigest()[:8].upper()
 
 
 def check_code(expected: str | None, given: str) -> None:

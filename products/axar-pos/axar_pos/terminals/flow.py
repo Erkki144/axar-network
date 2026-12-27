@@ -4,6 +4,7 @@ calls. It turns provider behaviour into the POS's payment states
 
     charge(...)   start one attempt; a lost answer -> "unknown", never "declined"
     resolve(...)  ask the provider what really happened to an unknown attempt
+    refund(...)   send money back to the card; a lost answer -> "unknown"
     can_retry(..) a NEW attempt for the same money is allowed only when the
                   previous one is provably moneyless (declined/cancelled/not_found)
 """
@@ -14,7 +15,7 @@ import time
 from dataclasses import dataclass
 
 from .base import (
-    FINAL, NO_MONEY, CapabilityNotSupported, PaymentRequest, Status, TerminalAdapter, TerminalResult,
+    FINAL, NO_MONEY, CapabilityNotSupported, PaymentRequest, RefundRequest, Status, TerminalAdapter, TerminalResult,
     TerminalTimeout, TerminalUnavailable, redact_pans,
 )
 
@@ -76,3 +77,26 @@ def resolve(adapter: TerminalAdapter, attempt_id: str, *, max_polls: int = 10,
 def can_retry(adapter: TerminalAdapter, previous_attempt_id: str) -> bool:
     """A new attempt for the same money only if the previous one took none."""
     return adapter.get_status(previous_attempt_id).status in NO_MONEY
+
+
+def refund(adapter: TerminalAdapter, req: RefundRequest) -> Outcome:
+    """Money back to the card. ``pos_status``: refunded | declined | unknown |
+    not_sent. A lost answer is "unknown", never "declined": the same
+    ``refund_id`` is sent again later and the provider answers once (it is the
+    provider's idempotency key). The provider refusing the request itself
+    (over the approved amount, attempt took no money) is "declined"."""
+    if not adapter.capabilities().refund:
+        raise CapabilityNotSupported("refund")
+    try:
+        res = adapter.refund(req)
+    except TerminalUnavailable as e:
+        return Outcome(req.refund_id, "not_sent", None, str(e))
+    except TerminalTimeout as e:
+        return Outcome(req.refund_id, "unknown", None, str(e))
+    except ValueError as e:
+        return Outcome(req.refund_id, "declined", None, str(e))
+    res, redacted = redact_pans(res)
+    status = ("refunded" if res.status == Status.APPROVED and res.attempt_id == req.refund_id
+              and res.amount_cents == req.amount_cents else
+              "declined" if res.status in NO_MONEY else "unknown")
+    return Outcome(req.refund_id, status, res, REDACTED_NOTE if redacted else "")

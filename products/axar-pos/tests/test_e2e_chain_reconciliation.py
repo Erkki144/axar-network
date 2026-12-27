@@ -163,11 +163,18 @@ def test_trace_follows_a_table_sale_through_every_register(day):
     assert [x["consumer"] for x in sale_ev["applied_by"]] == ["books.export", "stock.consume"]
     assert sorted((mv["kind"], mv["item_id"]) for mv in tr["stock_movements"]) == sorted(
         [("sale_consumption", day["inv"]["potato"]), ("sale_consumption", day["bun"])])
+    assert [(m["item_name"], m["warehouse_name"], m["uom"], m["qty_micro"],
+             m["value_cents"], m["cogs_cents"], m["business_date"])
+            for m in sorted(tr["stock_movements"], key=lambda m: m["uom"])] == [
+        ("Kartul", "Ladu", "kg", -400_000, -200, 200, "2026-03-10"),
+        ("Saiake (ost)", "Ladu", "pcs", -4_000_000, -400, 400, "2026-03-10"),
+    ]
     assert [(x["event_type"], x["status"]) for x in tr["accounting_export"]] == [("pos.sale.completed", "pending")]
 
     ex = day["m"].get(f"/api/v1/admin/trace/sales/{day['express']['id']}").json()
     assert [r["total_cents"] for r in ex["refunds"]] == [SUPP_GROSS]
-    assert {e["type"] for e in ex["events"]} == {"pos.sale.completed", "pos.refund.completed"}
+    # its kitchen ticket hangs on the sale, not on an order: the trace missed it before 17.12
+    assert {e["type"] for e in ex["events"]} == {"pos.sale.completed", "pos.refund.completed", "kitchen.ticket.created"}
 
 
 def test_reconciliation_and_trace_are_tenant_scoped(day, b):
@@ -187,6 +194,32 @@ def tamper(app, sql, **params):
         c.execute(text(sql), params)
 
 
+def test_accounting_reconciliation_ignores_other_export_destinations(day, app):
+    tamper(app, """
+        INSERT INTO export_queue (tenant_id, destination, event_id, event_type, event_version,
+                                  recorded_seq, payload, payload_hash, status, created_at)
+        SELECT tenant_id, 'audit', event_id, event_type, event_version,
+               recorded_seq, payload, payload_hash, 'pending', created_at
+        FROM export_queue WHERE tenant_id = 't-a' AND destination = 'books'
+    """)
+    check = by_check(recon(day["m"]))["R8.books_export"]
+    assert check["status"] == "warning"
+    assert check["pending"][0]["export_rows_not_acknowledged"] == 4
+
+
+@pytest.mark.parametrize("receipt_id", [None, "  "])
+def test_accounting_acknowledged_without_receipt_is_not_success(day, app, receipt_id):
+    tamper(app, """
+        UPDATE export_queue SET status = 'acknowledged', receipt_id = :receipt_id
+        WHERE tenant_id = 't-a' AND destination = 'books'
+    """, receipt_id=receipt_id)
+    report = recon(day["m"])
+    check = by_check(report)["R8.books_export"]
+    assert not report["ok"] and not report["complete"]
+    assert check["status"] == "fail" and check["problem_count"] == 4
+    assert {problem["reason"] for problem in check["problems"]} == {"acknowledged without receipt id"}
+
+
 @pytest.mark.parametrize("sql, broken", [
     ("UPDATE drawer_sessions SET cash_sales_cents = cash_sales_cents + 100 WHERE id = :d1", "R1.drawer_cash"),
     ("UPDATE sale_lines SET gross_cents = gross_cents + 1 WHERE sale_id = :express AND line_no = 2",
@@ -200,6 +233,7 @@ def tamper(app, sql, **params):
      "R8.books_export"),
     ("DELETE FROM stock_movements WHERE ref_id = :table AND item_id = :bun", "R9.stock_consumption"),
     ("UPDATE stock_balances SET qty_micro = qty_micro + 1 WHERE item_id = :bun", "R10.stock_ledger"),
+    ("DELETE FROM stock_balances WHERE item_id = :bun", "R10.stock_ledger"),
     ("UPDATE order_lines SET sent_quantity = 1 WHERE order_id = :order", "R11.orders_kitchen"),
     ("UPDATE customer_invoices SET status = 'issued'", "R12.receivables"),
 ])

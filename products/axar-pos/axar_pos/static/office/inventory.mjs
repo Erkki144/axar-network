@@ -1,7 +1,12 @@
 // AXAR ONE — inventory screens (#14): invoice inbox, stock & stock card,
 // recipe editor with live cost. All amounts and costs come from the server;
 // the browser only parses what the user typed and formats what it received.
+import { press } from './once.mjs';
+import { createFileBox } from './file-box.mjs';
+import { enterPresses, nextField, onEnter, unsavedWork, wrong, wrongField } from './fill.mjs';
+import { said } from './stock-words.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
+import { pressOver } from '../one/press.mjs';
 
 const SCALE = 1_000_000n;
 const UOM_ET = { kg: 'kg', l: 'l', pcs: 'tk' };
@@ -9,9 +14,21 @@ const KIND_ET = {
   receipt: 'Vastuvõtt', supplier_return: 'Tagastus tarnijale', sale_consumption: 'Müük',
   production_consumption: 'Tootmisse', production_output: 'Toodang',
   invoice_adjustment: 'Arve hinnavahe (laos)', cogs_adjustment: 'Arve hinnavahe (kulu)',
+  refund_late_cost: 'Tagastus: arve hinnavahe tagasi lattu',
   refund_restock: 'Tagastus lattu (müügikõlblik)',   // #48
   transfer_out: 'Liikumine välja', transfer_in: 'Liikumine sisse',   // #14
+  write_off: 'Mahakandmine', count_gain: 'Inventuuri ülejääk', count_loss: 'Inventuuri puudujääk',   // #60 S1
 };
+const REASON_ET = { spoiled: 'Riknenud', damaged: 'Purunenud / kahjustatud', expired: 'Aegunud', staff: 'Töötaja toit',
+  sample: 'Degusteerimine / näidis', other: 'Muu (kirjuta selgitus)' };
+
+/** Counted quantity: like parseQty but 0 is a valid count; '' = not counted (undefined); null if invalid. */
+export function parseCount(text) {
+  const t = String(text).trim();
+  if (t === '') return undefined;
+  if (/^0+(?:[.,]0*)?$/.test(t)) return 0;
+  return parseQty(t);
+}
 const VAT_RATES = [[2400, '24 %'], [1300, '13 %'], [900, '9 %'], [0, '0 %']];
 
 /** "0,2" / "10" / "1.25" -> integer micro units (exact, no floats); null if invalid. */
@@ -23,21 +40,62 @@ export function parseQty(text) {
   return micro > 0n ? Number(micro) : null;
 }
 
-/** micro units -> "9,6 kg" (up to 3 decimals, Estonian format). */
+/** micro units -> "9,6 kg" (up to 3 decimals, Estonian format). Under one kilo or litre, what three
+ * decimals cannot hold is written in g/ml ("7,5 g"), so a small dose never looks like another one. */
 export function formatQty(micro, uom) {
   const neg = micro < 0; const v = BigInt(Math.abs(micro));
+  if (SMALL_UNIT[uom] && v < SCALE && v % 1000n) return `${neg ? '−' : ''}${inputQty(v, true)} ${SMALL_UNIT[uom]}`;
   const whole = v / SCALE; const frac = (v % SCALE).toString().padStart(6, '0').slice(0, 3).replace(/0+$/, '');
   return `${neg ? '−' : ''}${whole.toLocaleString('et-EE')}${frac ? `,${frac}` : ''} ${UOM_ET[uom] || uom}`;
 }
+
+/** Kitchen units: a thousandth of the stock unit. The stock itself is always kept in kg / l. */
+const SMALL_UNIT = { kg: 'g', l: 'ml' };
+
+/** Like parseQty, but ``small`` reads grams / millilitres ("7,5" -> 7500 micro kg). Exact; finer than
+ * the ledger can hold (0,001 g) is refused, not rounded. */
+export function parseQtyIn(text, small) {
+  if (!small) return parseQty(text);
+  const m = /^(\d{1,9})(?:\.(\d{1,3}))?$/.exec(String(text).trim().replace(/\s/g, '').replace(',', '.'));
+  if (!m) return null;
+  const micro = BigInt(m[1]) * 1000n + BigInt((m[2] || '').padEnd(3, '0'));
+  return micro > 0n ? Number(micro) : null;
+}
+
+/** micro units -> the exact text for an input field ("0,0075", or "7,5" when ``small``). An input is
+ * read back and saved, so it is never cut as for display; parseQtyIn(inputQty(x, s), s) === x. */
+export function inputQty(micro, small = false) {
+  const v = BigInt(micro); const one = small ? 1000n : SCALE;
+  const frac = (v % one).toString().padStart(small ? 3 : 6, '0').replace(/0+$/, '');
+  return `${v / one}${frac ? `,${frac}` : ''}`;
+}
+
+/** cents -> the exact text for an amount field: 12345 -> "123,45". */
+const euroInput = (cents) => `${Math.trunc(cents / 100)},${String(cents % 100).padStart(2, '0')}`;
+
+/** Whether a saved quantity is easier to read in g / ml: anything under one kilo or litre. */
+const readsSmall = (micro, uom) => Boolean(SMALL_UNIT[uom]) && micro < Number(SCALE);
+
+/** The exact quantity with its unit, in g / ml when that reads better: "7,5 g", "1,25 kg". */
+const exactQty = (micro, uom) => (readsSmall(micro, uom) ? `${inputQty(micro, true)} ${SMALL_UNIT[uom]}`
+  : `${inputQty(micro)} ${UOM_ET[uom] || uom}`);
 
 /** cents per base unit scaled by 1e6 -> "5,00 €/kg". */
 const unitCost = (scaled, uom) => `${formatEuro(Math.round(scaled / 1e6))}/${UOM_ET[uom] || uom}`;
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(new Date());
 const slug = (s) => s.normalize('NFKD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toUpperCase().slice(0, 24) || 'ITEM';
 
-export function createInventory({ api, el, stateBox, announce, ApiError }) {
-  const st = { tab: 'invoices', items: [], suppliers: [], warehouses: [], offers: [], recipeOffer: null, card: null };
-  let root = null;
+// crypto.randomUUID is missing where the office is opened without https (a local server by its address)
+export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join(''));
+
+export function createInventory({ api, el, stateBox, announce, ApiError, wholeCompany = () => true }) {
+  const st = { tab: 'invoices', items: [], suppliers: [], warehouses: [], offers: [], recipeOffer: null, card: null, count: null,
+    find: {},                                      // what is looked for among the invoices
+    last: {},                                      // the warehouses and the reason chosen last time in each form
+    ordered: new Map(), extra: new Map(), arriving: null,   // typed in the order list, goods added to it by hand; the order whose goods came
+    kept: new Map(), recipes: new Map() };         // unsaved work: a tab's page, and recipes by product
+  let root = null; let current = null;             // the page on screen: {tab, body}
+  const work = unsavedWork();
 
   async function loadMasters() {
     const [items, suppliers, warehouses, offers] = await Promise.all([
@@ -46,68 +104,613 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     st.items = items.data; st.suppliers = suppliers.data; st.warehouses = warehouses.data; st.offers = offers.data;
   }
   const item = (id) => st.items.find((x) => x.id === id);
+  /** Every list of the stock: on a phone a row is a card, and each value keeps the name of its column. On a
+   *  computer the name of a column of numbers stands above the numbers, at their edge. */
+  function rowsOf(table, th, tb) {
+    table.classList.add('stock-rows'); const heads = [...th.querySelectorAll('th')];
+    for (const tr of tb.rows) [...tr.cells].forEach((c, i) => {
+      if (c.colSpan !== 1 || !heads[i]?.textContent) return;
+      c.dataset.label = heads[i].textContent; if (c.classList.contains('num')) heads[i].classList.add('num');
+    });
+    table.append(th, tb);
+  }
+  /** The warehouses this person may act in; the server refuses the others (F114). Another place's warehouse is
+   *  offered only where goods are sent to. Returns false when there is none to choose. */
+  const ownWarehouses = () => st.warehouses.filter((w) => w.can_receive !== false);
+  function fillOwn(select, chosen = (w, i) => i === 0) {
+    const own = ownWarehouses();
+    select.append(...(own.length ? own.map((w, i) => option(w.id, w.name, chosen(w, i))) : [option('', 'Sinu kohal pole ladu')]));
+    select.disabled = !own.length;
+    return own.length > 0;
+  }
   const whName = (id) => st.warehouses.find((w) => w.id === id)?.name || `ladu ${id}`;
-  const errText = (e) => (e instanceof ApiError && e.code === 'duplicate_document' ? 'Selle tarnija sama numbriga arve on juba olemas.'
-    : e instanceof ApiError && e.code === 'already_posted' ? 'See arve on juba kinnitatud.' : e.message);
+  const errText = (e) => (e instanceof ApiError && e.status === 403 ? 'Selleks on vaja omanikku või kõigi asukohtade juhti.' : said(e));
+  /** The problem beside the form, and the person in the field that needs them. */
+  function refuse(msg, text, input) {
+    msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input);
+  }
+
+  // Goods with their groups, and recipes, from a file: the plan is seen before anything is written.
+  const fileUi = { el, stateBox, announce, errText: (e) => errText(e),
+    button: (text, cls, id, work) => { const b = el('button', cls, text); b.type = 'button'; b.id = id; press(b, 'click', work); return b; },
+    field: (label, input) => { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; } };
+  const goodsFile = createFileBox(fileUi, {
+    id: 'goods-file', title: 'Laokaubad ja lao rühmad failist', what: 'kaupa', column: 'Kaup', noNumber: 'kaubakood puudub', said: 'Laokaubad loetud sisse',
+    help: 'Laadi kaubad alla, muuda või lisa tabelis ridu ja vali fail siin. Enne sisselugemist näed kõiki muudatusi. Uuel kaubal on vaja nime ja ühikut (kg, l või tk); koodi võib jätta tühjaks. Rühma saab kirjutada kujul Kuivained > Jahud. Tühi lahter jätab olemasoleva kauba välja muutmata.',
+    download: ['Laadi laokaubad alla (CSV)', 'laokaubad.csv', () => api('/api/v1/inventory/items/export')],
+    look: (body) => api('/api/v1/inventory/items/import/preview', { method: 'POST', body }),
+    load: (body) => api('/api/v1/inventory/items/import', { method: 'POST', body }),
+  });
+  const recipeFile = createFileBox(fileUi, {
+    id: 'recipe-file', title: 'Retseptid failist', what: 'retsepti', column: 'Toode', noNumber: 'toode puudub', said: 'Retseptid loetud sisse',
+    help: 'Üks rida on üks koostisosa ühe portsjoni kohta: toode, koostisosa, kogus ja ühik (g, kg, ml, l või tk). Toote võib kirjutada ainult selle esimesele reale. Failis olev retsept asendab tänase; toodet, mida failis pole, ei muudeta. Uus retsept kehtib tänasest, varasemad müügid ei muutu.',
+    download: ['Laadi retseptid alla (CSV)', 'retseptid.csv', () => api('/api/v1/inventory/recipes/export')],
+    look: (body) => api('/api/v1/inventory/recipes/import/preview', { method: 'POST', body }),
+    load: (body) => api('/api/v1/inventory/recipes/import', { method: 'POST', body }),
+  });
+
+  const batchFile = createFileBox(fileUi, {
+    id: 'batch-file', title: 'Partii retseptid failist', what: 'retsepti', column: 'Valmib', noNumber: 'kaup puudub', said: 'Partii retseptid loetud sisse',
+    help: 'Üks rida on üks koostisosa ühe partii kohta: mis valmib, kui palju sellest valmib, koostisosa, kogus ja ühik (g, kg, ml, l või tk). Valmiva kauba ja selle koguse võib kirjutada ainult esimesele reale. Failis olev retsept asendab tänase; kaupa, mida failis pole, ei muudeta. Uus retsept kehtib tänasest, tehtud partiid ei muutu.',
+    download: ['Laadi partii retseptid alla (CSV)', 'partii-retseptid.csv', () => api('/api/v1/inventory/batch-recipes/export')],
+    look: (body) => api('/api/v1/inventory/batch-recipes/import/preview', { method: 'POST', body }),
+    load: (body) => api('/api/v1/inventory/batch-recipes/import', { method: 'POST', body }),
+  });
 
   function option(value, text, selected) { const o = el('option', null, text); o.value = String(value); if (selected) o.selected = true; return o; }
+  /** "g / kg" (or "ml / l") beside a quantity. Changing it never rewrites the number a person typed.
+   * It disappears for goods counted in pieces. ``set(uom, small)`` follows the chosen item. */
+  function unitPick(cls, startSmall) {
+    const sel = el('select', cls); sel.setAttribute('aria-label', 'Ühik'); let small = startSmall;
+    sel.addEventListener('change', () => { small = sel.value === 'small'; });
+    sel.set = (uom, want = small) => {
+      small = want; sel.hidden = !SMALL_UNIT[uom];
+      sel.replaceChildren(...(sel.hidden ? [] : [option('small', SMALL_UNIT[uom], small), option('base', UOM_ET[uom], !small)]));
+    };
+    sel.isSmall = () => !sel.hidden && sel.value === 'small';
+    sel.set(null);
+    return sel;
+  }
+  /** The same quantity in the other unit ("= 0,018 kg"), so a wrong g / kg is seen before saving. */
+  function unitEcho(input, unit, uomNow) {
+    const out = el('span', 'inv-qty-hint muted unit-echo'); out.setAttribute('aria-live', 'polite');
+    const show = () => {
+      const q = unit.hidden ? null : parseQtyIn(input.value, unit.isSmall());
+      out.textContent = q === null ? '' : unit.isSmall() ? `= ${inputQty(q)} ${UOM_ET[uomNow()]}` : `= ${inputQty(q, true)} ${SMALL_UNIT[uomNow()]}`;
+    };
+    input.addEventListener('input', show); unit.addEventListener('change', show);
+    return Object.assign(out, { show });
+  }
+  /** Cost preview while a person types. Only the answer to the LATEST input is shown: a slower answer
+   * to an earlier one (18 g after the unit became kg) is dropped, and the old sum goes away at once. */
+  // F119: the server gives a place manager no cost of another place (null). Such a cell is a dash, never 0 €.
+  const costCell = (cents, show = formatEuro) => el('td', 'num', cents == null ? '—' : show(cents));
+  const hiddenNote = (rows, key = 'value_cents') => (rows.some((r) => r[key] == null)
+    ? [el('p', 'muted costs-hidden', 'Teiste kohtade kogused on näha, omahinnad mitte.')] : []);
+  function costPreview(out, read, show) {
+    let gen = 0; let timer = null;
+    return () => {
+      const mine = ++gen; clearTimeout(timer);
+      out.replaceChildren(el('p', 'muted', 'Arvutan omahinda…'));
+      timer = setTimeout(async () => {
+        const { body, problems = [] } = read();
+        if (!body) { out.replaceChildren(...problems.map((x) => el('p', 'dialog-error', x))); return; }
+        let data = null; let error = null;
+        try { ({ data } = await api('/api/v1/inventory/recipes/preview', { method: 'POST', body })); } catch (e) { error = e; }
+        if (mine !== gen) return;
+        if (error) { out.replaceChildren(el('p', 'dialog-error', errText(error))); return; }
+        show(data);
+        if (!wholeCompany()) out.append(el('p', 'muted', 'Arvutatud sinu koha lao hindadega.'));
+      }, 150);
+    };
+  }
+  /** The options of a goods list. ``data-goods`` lets a page that comes back learn goods added meanwhile. */
+  const inUse = (goods, keep) => goods.filter((x) => x.active !== false || x.id === keep);
+  function goodsSelect(sel, goods, { prefix = '', into = sel, skip = null, keep = null } = {}) {
+    sel.dataset.goods = prefix; if (skip) sel.dataset.skip = String(skip);
+    into.append(...inUse(goods, keep).map((x) => option(`${prefix}${x.id}`, `${x.name} (${UOM_ET[x.uom] || x.uom})`)));
+  }
+  function addNewGoods(node) {
+    for (const sel of node.querySelectorAll('select[data-goods]')) {
+      const known = new Set([...sel.options].map((o) => o.value)); const into = sel.querySelector('optgroup') || sel;
+      const end = [...into.children].find((o) => o.value === 'new') || null;
+      for (const x of inUse(st.items)) {
+        const v = `${sel.dataset.goods}${x.id}`;
+        if (!known.has(v) && String(x.id) !== sel.dataset.skip) into.insertBefore(option(v, `${x.name} (${UOM_ET[x.uom] || x.uom})`), end);
+      }
+    }
+  }
+  /** Quantity with its unit; goods kept in kg or l may be written in g or ml too. ``read()`` gives micro units or null. */
+  function qtyBox(id, sel) {
+    const qty = el('input'); qty.id = `${id}-qty`; qty.inputMode = 'decimal'; qty.placeholder = 'nt 2 või 0,5';
+    const unit = unitPick(`${id}-unit`, false); unit.id = `${id}-unit`;
+    const uom = () => item(Number(sel.value))?.uom; const echo = unitEcho(qty, unit, uom);
+    const show = () => { unit.set(uom()); echo.show(); };
+    sel.addEventListener('change', show); show();
+    const box = el('span', 'qty-with-unit'); box.append(qty, unit, echo);
+    return { box, qty, read: () => parseQtyIn(qty.value, unit.isSmall()) };
+  }
+  /** Choices made last time stay chosen: the next line is usually for the same warehouse and reason. */
+  function remember(key, sel) {
+    const v = st.last[key];
+    if (v !== undefined && [...sel.options].some((o) => o.value === v)) sel.value = v;
+    sel.addEventListener('change', () => { st.last[key] = sel.value; });
+  }
+
+  // Nothing typed is lost (owner 25.12): a page with unsaved work is put aside when the person looks at
+  // another tab, and comes back as it was. A saved form is drawn again, so its fields are gone from the page.
+  function putAside() {
+    if (current && work.in(current.body)) st.kept.set(current.tab, { body: current.body, count: st.count, card: st.card, order: st.order });
+    current = null;
+    work.prune([...st.kept.values()].map((k) => k.body).concat([...st.recipes.values()]));
+  }
+  function keptBar(startOver) {
+    const bar = el('div', 'inv-kept'); bar.id = 'inv-kept'; bar.setAttribute('role', 'status');
+    const b = el('button', 'secondary-btn', 'Alusta uuesti'); b.type = 'button'; b.id = 'inv-start-over';
+    b.addEventListener('click', startOver);
+    bar.append(el('span', null, 'Sinu pooleli töö on alles. See ei ole veel salvestatud.'), b);
+    return bar;
+  }
+  /** Another person signed in: nothing of the previous one stays. */
+  function forget() { current = null; st.kept.clear(); st.recipes.clear(); work.clear(); st.last = {}; st.card = null; st.count = null; st.order = null; st.find = {};
+    st.ordered.clear(); st.extra.clear(); st.arriving = null; }
+
+  /** A box on a line of many: as field(), sized by what it holds. */
+  function cell(kind, label, input) { const w = el('label', `line-cell line-${kind}`); w.append(el('span', null, label), input); return w; }
   function field(label, input) { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; }
 
   async function render(container) {
+    putAside();
     root = container; root.replaceChildren();
+    const aside = st.kept.get(st.tab); st.kept.delete(st.tab);
+    const kept = aside && work.in(aside.body) ? aside : null;       // saved while the person was elsewhere: draw it anew
+    const open = (k) => work.in(st.kept.get(k)?.body) || (k === 'recipes' && st.recipes.size > 0);
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    for (const [k, label] of [['invoices', 'Arved'], ['stock', 'Laoseis'], ['transfers', 'Liikumised'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['warehouses', 'Laod']]) {
-      const b = el('button', `category-btn${st.tab === k ? ' active' : ''}`, label); b.type = 'button';
+    for (const [k, label] of [['invoices', 'Arved'], ['stock', 'Laoseis'], ['items', 'Kaubad'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'], ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['warehouses', 'Laod']]) {
+      const b = el('button', `category-btn${st.tab === k ? ' active' : ''}`, k !== st.tab && open(k) ? `${label} · pooleli` : label); b.type = 'button';
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k)); b.dataset.tab = k;
-      b.addEventListener('click', () => { st.tab = k; st.card = null; render(root); });
+      b.addEventListener('click', () => { putAside(); st.tab = k; st.card = null; st.count = null; st.order = null; render(root); });
       tabs.append(b);
     }
+    if (kept) {
+      const { body } = kept; current = { tab: st.tab, body }; st.count = kept.count; st.card = kept.card; st.order = kept.order;
+      body.querySelector('#inv-kept')?.remove();
+      body.prepend(keptBar(() => { work.settle(body); st.count = null; st.card = null; st.order = null; render(root); }));
+      root.append(tabs, body);
+      try { await loadMasters(); addNewGoods(body); } catch { /* the goods list stays as it was; saving still checks everything */ }
+      await refresh();                             // an open stock card: today's numbers beside the unsaved pack
+      return;
+    }
     const body = el('section', 'inv-body'); body.id = 'inv-body';
-    root.append(tabs, body);
+    root.append(tabs, body); current = { tab: st.tab, body }; work.watch(body);
     body.append(el('p', 'muted-p', 'Laadin…'));
-    try { await loadMasters(); } catch (e) { body.replaceChildren(stateBox('error', `Laoandmeid ei saanud laadida: ${e.message}`)); return; }
+    try { await loadMasters(); } catch (e) { body.replaceChildren(stateBox('error', `Laoandmeid ei saanud laadida: ${errText(e)}`)); return; }
+    if (!body.isConnected) return;                 // a newer tab took the screen while this one loaded
     if (st.tab === 'warehouses') { await renderWarehouses(body); return; }
+    if (st.tab === 'items') { await renderItems(body); return; }       // the register needs no warehouse
     if (!st.warehouses.length) {
       body.replaceChildren(stateBox('error', 'Ladu puudub. Lisa kõigepealt ladu.'));
       const go = el('button', 'primary-btn', 'Lisa ladu'); go.type = 'button'; go.id = 'wh-first';
       go.addEventListener('click', () => { st.tab = 'warehouses'; render(root); });
       body.append(go); return;
     }
-    if (st.tab === 'invoices') await renderInvoices(body);
-    else if (st.tab === 'stock') await (st.card ? renderCard(body) : renderStock(body));
+    if (st.tab === 'invoices') {
+      const came = st.arriving; st.arriving = null;
+      await (came ? renderInvoiceForm(body, null, came) : renderInvoices(body));
+    }
+    else if (st.tab === 'stock') await openStock(body);
     else if (st.tab === 'transfers') await renderTransfers(body);
+    else if (st.tab === 'writeoffs') await renderWriteOffs(body);
+    else if (st.tab === 'counts') await (st.count ? renderCount(body) : renderCounts(body));
     else if (st.tab === 'production') await renderProduction(body);
     else await renderRecipes(body);
   }
 
+  // ---------------------------------------------------------------- items (G1)
+
+  /** PRODUCT CORE G1: the stock item register. Group tree on the left, a searchable table on the
+   * right; a subgroup and a new item are made in the selected group; moving items shows exactly what
+   * changes first. Master data only: nothing here moves stock or changes a value. */
+  const ITEM_KIND_ET = { ingredient: 'tooraine', finished: 'valmistoode / pooltoode', resale: 'müügikaup', packaging: 'pakend' };
+  let itemsGen = 0;
+  async function renderItems(body, keep = {}) {
+    const sel = keep.sel ?? st.itemGroup ?? 'all';
+    st.itemGroup = sel;
+    const gen = ++itemsGen;                       // two quick clicks: only the last one draws
+    const query = keep.q ? `&q=${encodeURIComponent(keep.q)}` : '';
+    const [{ data: groups }, { data: found }] = await Promise.all([
+      api('/api/v1/inventory/item-groups'),
+      api(`/api/v1/inventory/items?in_use=${sel !== 'off'}${sel === 'none' ? '&ungrouped=true' : typeof sel === 'number' ? `&group_id=${sel}` : ''}${query}`)]);
+    // a large catalogue (100k items) is not drawn whole: the first ROW_CAP, then the server searches
+    const ROW_CAP = 500; const rows = found.slice(0, ROW_CAP); const capped = found.length > ROW_CAP;
+    if (gen !== itemsGen || !body.isConnected) return;
+    const byId = new Map(groups.map((g) => [g.id, g]));
+    const path = (id) => (id == null ? 'rühmata' : byId.get(id)?.path || '?');
+    const depth = (g) => { let d = 0; let x = g; while (x?.parent_id != null) { d += 1; x = byId.get(x.parent_id); } return d; };
+    const typed = (id) => { const x = body.querySelector(`#${id}`); return !keep.fresh && work.in(x?.closest('.grp-new-item, .grp-tools') || x?.parentElement) ? x?.value : null; };
+    const open = body.querySelector('#item-edit');      // a correction half done stays when another group is chosen
+    const editing = open && !keep.saved && work.in(open) ? open : null;
+    const was = Object.fromEntries(['item-new-name', 'item-new-kind', 'item-new-uom', 'grp-new-name'].map((id) => [id, typed(id)]));
+    body.replaceChildren();
+    const carry = (x) => { if (was[x.id]) { x.value = was[x.id]; if (!(keep.added && x.id !== 'grp-new-name')) work.add(x); } };      // typed before another group was chosen
+    const wrap = el('div', 'grp-wrap');
+    // left: the tree
+    const tree = el('nav', 'grp-tree'); tree.id = 'grp-tree'; tree.setAttribute('aria-label', 'Kaubarühmad');
+    const node = (key, label, cls) => {
+      const b = el('button', `grp-node${String(sel) === String(key) ? ' active' : ''}${cls ? ` ${cls}` : ''}`, label); b.type = 'button';
+      b.dataset.group = String(key); b.setAttribute('aria-current', String(String(sel) === String(key)));
+      b.addEventListener('click', () => renderItems(body, { sel: key }));
+      return b;
+    };
+    tree.append(node('all', 'Kõik kaubad'), node('none', 'Rühmata'));
+    for (const g of groups) {
+      const b = node(g.id, `${g.name} (${g.item_count})${g.active ? '' : ' – arhiivis'}`, g.active ? null : 'grp-archived');
+      b.style.paddingInlineStart = `${12 + depth(g) * 16}px`;
+      tree.append(b);
+    }
+    tree.append(node('off', 'Kasutusest väljas', 'grp-archived'));
+    // right: actions for the selected group, search, the table, moving
+    const pane = el('section', 'grp-pane');
+    const g = typeof sel === 'number' ? byId.get(sel) : null;
+    const msg = el('div', 'grp-msg'); msg.id = 'grp-msg'; msg.setAttribute('role', 'status');
+    const fail = (e) => msg.replaceChildren(stateBox('error', errText(e)));
+    pane.append(el('div', 'section-label', g ? g.path : sel === 'none' ? 'Rühmata kaubad' : sel === 'off' ? 'Kasutusest väljas kaubad' : 'Kõik kaubad'));
+    if (sel === 'off') pane.append(el('p', 'muted', 'Neid kaupu ei pakuta ostudel, retseptides ega müügis. Varasemad dokumendid ja liikumised on alles.'));
+    const tools = el('div', 'grp-tools');
+    const gName = el('input'); gName.id = 'grp-new-name'; gName.placeholder = g ? `${g.name} › …` : 'nt Kuivained'; gName.maxLength = 100;
+    const gAdd = el('button', 'secondary-btn', g ? '+ Alamrühm' : '+ Rühm'); gAdd.type = 'button'; gAdd.id = 'grp-add';
+    carry(gName); enterPresses([gName], gAdd);
+    press(gAdd, 'click', async () => {
+      if (!gName.value.trim()) { refuse(msg, 'Sisesta rühma nimi.', gName); return; }
+      try {
+        const { data } = await api('/api/v1/inventory/item-groups', { method: 'POST', body: { name: gName.value.trim(), parent_id: g ? g.id : null } });
+        announce(`Rühm ${data.name} loodud`); work.settle(tools); renderItems(body, { sel: data.id });
+      } catch (e) { fail(e); }
+    });
+    tools.append(field(g ? 'Alamrühma nimi' : 'Uue rühma nimi', gName), gAdd);
+    if (g) {
+      const ren = el('button', 'secondary-btn', 'Nimeta ümber'); ren.type = 'button'; ren.id = 'grp-rename';
+      press(ren, 'click', async () => {
+        if (!gName.value.trim()) { refuse(msg, 'Kirjuta uus nimi lahtrisse.', gName); return; }
+        try { await api(`/api/v1/inventory/item-groups/${g.id}`, { method: 'PUT', body: { name: gName.value.trim(), parent_id: g.parent_id, sort: g.sort, active: g.active } }); work.settle(tools); renderItems(body, { sel: g.id }); }
+        catch (e) { fail(e); }
+      });
+      const arc = el('button', 'secondary-btn', g.active ? 'Arhiveeri rühm' : 'Taasta rühm'); arc.type = 'button'; arc.id = 'grp-archive';
+      press(arc, 'click', async () => {
+        try { await api(`/api/v1/inventory/item-groups/${g.id}`, { method: 'PUT', body: { name: g.name, parent_id: g.parent_id, sort: g.sort, active: !g.active } }); renderItems(body, { sel: g.id }); }
+        catch (e) { fail(e); }
+      });
+      tools.append(ren, arc);
+    }
+    // new item straight into the selected group
+    const nf = el('form', 'grp-new-item'); nf.noValidate = true;
+    const nName = el('input'); nName.id = 'item-new-name'; nName.placeholder = g ? `rühma ${g.name}` : 'nt Jahu';
+    const nKind = el('select'); nKind.id = 'item-new-kind';
+    nKind.append(...Object.entries(ITEM_KIND_ET).map(([k, v]) => option(k, v)));
+    const nUom = el('select'); nUom.id = 'item-new-uom'; nUom.append(option('kg', 'kg'), option('l', 'l'), option('pcs', 'tk'));
+    const nGo = el('button', 'primary-btn', 'Lisa kaup'); nGo.type = 'submit'; nGo.id = 'item-new-add';
+    nf.append(field('Uue kauba nimi', nName), field('Liik', nKind), field('Ühik', nUom), nGo);
+    for (const x of [nName, nKind, nUom]) carry(x);
+    press(nf, 'submit', async (ev) => {
+      ev.preventDefault();
+      if (!nName.value.trim()) { refuse(msg, 'Sisesta kauba nimi.', nName); return; }
+      if (g && !g.active) { msg.replaceChildren(stateBox('error', 'Arhiveeritud rühma ei saa kaupa lisada.')); return; }
+      try {
+        const { data } = await api('/api/v1/inventory/items', { method: 'POST', body: {
+          name: nName.value.trim(), kind: nKind.value, uom: nUom.value, ...(g ? { group_id: g.id } : {}) } });
+        st.items.push(data); announce(`Kaup ${data.name} lisatud`); nName.value = '';     // the next one is often of the same kind
+        await renderItems(body, { sel, added: true, ok: `Lisatud: ${data.name}, kood ${data.sku}.` });
+        body.querySelector('#item-new-name')?.focus();
+      } catch (e) { fail(e); if (/exist already/.test(e.message)) wrongField(nName); }
+    });
+    const q = el('input'); q.id = 'item-q'; q.type = 'search'; q.placeholder = 'nimi või kood';
+    q.value = keep.q || '';
+    const capNote = el('p', 'muted grp-cap'); capNote.id = 'item-cap';
+    capNote.textContent = capped ? `Näitan ${ROW_CAP} / ${found.length}. Kirjuta otsingusse ja vajuta Enter või vali kitsam rühm.` : '';
+    const table = el('table', 'sales-table grp-items'); const th = el('thead'); const hr = el('tr');
+    const all = el('input'); all.type = 'checkbox'; all.id = 'item-pick-all'; all.setAttribute('aria-label', 'Vali kõik nähtavad');
+    const allLabel = el('label', 'grp-pick'); if (sel !== 'off') allLabel.append(all);
+    const h0 = el('th'); h0.append(allLabel); hr.append(h0);
+    for (const h of ['Kaup', 'Kood', 'Liik', 'Ühik', 'Rühm', '']) hr.append(el('th', null, h));
+    th.append(hr); const tb = el('tbody');
+    for (const r of rows) {
+      const tr = el('tr'); tr.dataset.item = r.sku; tr.dataset.name = `${r.name} ${r.sku}`.toLocaleLowerCase('et');
+      const pick = el('input', 'item-pick'); pick.type = 'checkbox'; pick.value = String(r.id); pick.setAttribute('aria-label', `Vali ${r.name}`);
+      const lab = el('label', 'grp-pick'); if (sel !== 'off') lab.append(pick); const c0 = el('td'); c0.append(lab);
+      tr.append(c0, el('td', null, r.name), el('td', null, r.sku), el('td', null, ITEM_KIND_ET[r.kind] || r.kind), el('td', null, UOM_ET[r.uom]), el('td', 'grp-path', path(r.group_id)));
+      const edit = el('button', 'secondary-btn item-edit-open', 'Muuda'); edit.type = 'button'; edit.setAttribute('aria-label', `Muuda: ${r.name}`);
+      edit.addEventListener('click', () => {
+        const now = pane.querySelector('#item-edit');
+        if (now && work.in(now)) { refuse(msg, 'Pooleli muudatus on salvestamata. Salvesta see või vajuta „Loobu“.', now.querySelector('input')); return; }
+        msg.replaceChildren(); now?.remove();
+        const form = itemForm(r, groups, (id) => path(id), (ok) => renderItems(body, { sel: st.itemGroup, q: q.value.trim(), ok, saved: true }));
+        msg.before(form); const name = form.querySelector('#item-edit-name'); name.focus(); name.select();
+      });
+      const back = el('button', 'secondary-btn item-back', 'Võta kasutusse'); back.type = 'button'; back.setAttribute('aria-label', `Võta kasutusse: ${r.name}`);
+      press(back, 'click', async () => {
+        msg.replaceChildren();
+        try {
+          const { data } = await setUse(r, true);
+          await renderItems(body, { sel, q: q.value.trim(), ok: `Kasutusel: ${data.name}, ${r.group_id && !data.group_id ? 'rühmata, sest vana rühm on arhiivis' : path(data.group_id)}.` });
+        } catch (e) { fail(e); }
+      });
+      const use = el('button', 'secondary-btn item-use-open', 'Kus kasutatakse'); use.type = 'button'; use.setAttribute('aria-label', `Kus kasutatakse: ${r.name}`);
+      use.addEventListener('click', () => {
+        if (work.in(body)) { refuse(msg, 'Pooleli muudatus on salvestamata. Salvesta see või vajuta „Loobu“.'); return; }
+        renderUse(body, r, () => renderItems(body, { sel, q: keep.q }));
+      });
+      const c6 = el('td', 'item-acts'); if (sel !== 'off') c6.append(use); if (wholeCompany()) c6.append(sel === 'off' ? back : edit); tr.append(c6);
+      tb.append(tr);
+    }
+    if (!rows.length) { const tr = el('tr'); const c = el('td', 'muted', sel === 'off' ? 'Kõik kaubad on kasutusel.' : 'Selles rühmas kaupu pole.'); c.colSpan = 7; tr.append(c); tb.append(tr); }
+    rowsOf(table, th, tb);
+    q.addEventListener('keydown', (ev) => {      // Enter: ask the server (the whole catalogue, not only the drawn rows)
+      if (ev.key === 'Enter') { ev.preventDefault(); renderItems(body, { sel, q: q.value.trim() }); }
+    });
+    q.addEventListener('input', () => {
+      if (capped) return;                          // only part is drawn: filtering it would mislead
+      const s = q.value.trim().toLocaleLowerCase('et');
+      for (const tr of tb.querySelectorAll('tr[data-item]')) tr.hidden = s !== '' && !tr.dataset.name.includes(s);
+    });
+    all.addEventListener('change', () => { for (const x of tb.querySelectorAll('tr:not([hidden]) .item-pick')) x.checked = all.checked; });
+    // moving: preview first, then confirm (one plan = one request)
+    const mv = el('div', 'grp-move');
+    const to = el('select'); to.id = 'move-to';
+    to.append(option('', '– vali sihtrühm –'), option('none', '– rühmata –'), ...groups.filter((x) => x.active).map((x) => option(x.id, x.path)));
+    const pv = el('button', 'secondary-btn', 'Tõsta valitud…'); pv.type = 'button'; pv.id = 'move-preview';
+    const plan = el('div', 'grp-plan'); plan.id = 'move-plan';
+    press(pv, 'click', async () => {
+      plan.replaceChildren(); msg.replaceChildren();
+      const ids = [...tb.querySelectorAll('.item-pick:checked')].map((x) => Number(x.value));
+      if (!ids.length) { msg.replaceChildren(stateBox('error', 'Vali enne kaubad.')); return; }
+      if (!to.value) { msg.replaceChildren(stateBox('error', 'Vali sihtrühm.')); return; }
+      const target = to.value === 'none' ? null : Number(to.value);
+      try {
+        const { data } = await api('/api/v1/inventory/items/regroup', { method: 'POST', body: { item_ids: ids, group_id: target, preview: true } });
+        if (!data.changes.length) { plan.append(el('p', 'muted', 'Valitud kaubad on juba selles rühmas.')); return; }
+        const ul = el('ul', 'grp-plan-list');
+        for (const c of data.changes) ul.append(el('li', null, `${c.name}: ${path(c.from)} → ${path(c.to)}`));
+        const ok = el('button', 'primary-btn', `Kinnita (${data.changes.length})`); ok.type = 'button'; ok.id = 'move-confirm';
+        press(ok, 'click', async () => {
+          ok.disabled = true;
+          try {
+            await api('/api/v1/inventory/items/regroup', { method: 'POST', body: { item_ids: data.changes.map((c) => c.item), group_id: target } });
+            announce(`${data.changes.length} kaupa tõstetud`); renderItems(body, { sel });
+          } catch (e) { ok.disabled = false; fail(e); }
+        });
+        plan.append(el('p', null, 'Muutub ainult rühm. Laoseis, väärtus ja kood jäävad samaks.'), ul, ok);
+      } catch (e) { fail(e); }
+    });
+    mv.append(field('Tõsta valitud kaubad rühma', to), pv);
+    if (keep.ok) msg.append(stateBox('ok', keep.ok));
+    for (const x of [mv, table]) x.dataset.noDraft = '';                   // ticks and the target group are not typing
+    for (const x of [tools, nf, mv, plan]) x.hidden = sel === 'off';         // what is typed there stays
+    pane.append(tools, nf, ...(editing ? [editing] : []), msg, field('Otsing', q), capNote, table, mv, plan);
+    wrap.append(tree, pane);
+    body.append(wrap);
+    if (wholeCompany()) body.append(goodsFile.box(async () => { await loadMasters(); await renderItems(body, { sel }); }));
+  }
+
+  async function setUse(r, active) {
+    const answer = await api(`/api/v1/inventory/items/${r.id}/in-use`, { method: 'PUT', body: { active } });
+    st.items = st.items.map((x) => (x.id === r.id ? { ...x, active: answer.data.active, group_id: answer.data.group_id } : x));
+    return answer;
+  }
+
+  /** Correct goods that exist. The unit is shown and locked: stock and recipes are counted in it. */
+  function itemForm(r, groups, path, done) {
+    const f = el('form', 'inv-form item-edit'); f.id = 'item-edit'; f.noValidate = true;
+    const name = el('input'); name.id = 'item-edit-name'; name.maxLength = 200; name.value = r.name;
+    const sku = el('input'); sku.id = 'item-edit-sku'; sku.maxLength = 64; sku.autocomplete = 'off'; sku.value = r.sku;
+    const kind = el('select'); kind.id = 'item-edit-kind';
+    kind.append(...Object.entries(ITEM_KIND_ET).map(([k, v]) => option(k, v, k === r.kind)));
+    const grp = el('select'); grp.id = 'item-edit-group';
+    grp.append(option('', '– rühmata –'), ...groups.filter((x) => x.active || x.id === r.group_id)
+      .map((x) => option(x.id, x.active ? x.path : `${x.path} – arhiivis`, x.id === r.group_id)));
+    const out = el('button', 'secondary-btn', 'Võta kasutusest'); out.type = 'button'; out.id = 'item-edit-out';
+    press(out, 'click', async () => {
+      const err = f.querySelector('#item-edit-err'); err.textContent = '';
+      if (work.in(f)) { err.textContent = 'Salvesta enne muudatus või vajuta „Loobu“.'; return; }
+      try {
+        const { data } = await setUse(r, false);
+        const ok = `Kasutusest väljas: ${data.name}. Tagasi saab selle vaatest „Kasutusest väljas“.`; announce(ok); await done(ok);
+      } catch (e) { err.textContent = errText(e); }
+    });
+    return editForm(f, { title: `Muuda kaupa: ${r.name}`, extra: out, fields: [['Nimi', name], ['Kood', sku], ['Liik', kind], ['Lao rühm', grp]],
+      note: `Ühik ${UOM_ET[r.uom]} jääb: laoseis ja retseptid on selles arvestatud. Uus nimi on ka vanadel dokumentidel; kogused, hinnad ja omahind ei muutu.`,
+      id: 'item-edit', done, save: async () => {
+        if (!name.value.trim()) throw wrong('Sisesta kauba nimi.', name);
+        if (!sku.value.trim()) throw wrong('Sisesta kauba kood.', sku);
+        const pick = (x) => ({ sku: x.sku, name: x.name, kind: x.kind, group_id: x.group_id ?? null });
+        const { data } = await api(`/api/v1/inventory/items/${r.id}`, { method: 'PUT', body: { was: pick(r),
+          sku: sku.value.trim(), name: name.value.trim(), kind: kind.value, group_id: grp.value ? Number(grp.value) : null } });
+        st.items = st.items.map((x) => (x.id === data.id ? { ...x, ...data } : x));
+        return `Salvestatud: ${data.name}, kood ${data.sku}, ${path(data.group_id)}.`;
+      },
+      field: (e) => (/goods with this name/.test(e.message) ? name : /this SKU exists/.test(e.message) ? sku : /sold directly|batch recipe/.test(e.message) ? kind : /archived|group/.test(e.message) ? grp : null) });
+  }
+
+  /** The frame of a short correction form: Enter goes on and saves, a refusal stands at its field. */
+  function editForm(f, { title, fields, note, id, save, done, field: at, extra = null }) {
+    const err = el('div', 'dialog-error'); err.id = `${id}-err`; err.setAttribute('role', 'alert');
+    const go = el('button', 'primary-btn', 'Salvesta'); go.type = 'submit'; go.id = `${id}-save`;
+    const off = el('button', 'secondary-btn', 'Loobu'); off.type = 'button'; off.id = `${id}-cancel`;
+    off.addEventListener('click', () => { work.settle(f); f.remove(); });
+    const grid = el('div', 'inv-grid'); grid.append(...fields.map(([label, input]) => field(label, input)));
+    const acts = el('div', 'edit-actions'); acts.append(go, off, ...(extra ? [extra] : []));
+    f.append(el('div', 'section-label', title), grid, err, el('p', 'muted', note), acts);
+    f.addEventListener('input', () => { err.textContent = ''; });
+    press(f, 'submit', async (ev) => {
+      ev.preventDefault(); err.textContent = '';
+      try { const ok = await save(); work.settle(f); announce(ok); await done(ok); }
+      catch (e) { err.textContent = errText(e); const x = e.input || at(e); if (x) wrongField(x); }
+    });
+    return f;
+  }
+
+  // ---------------------------------------------------------------- suppliers
+
+  /** A code made of the name; the server guards the name itself. A renamed supplier may still hold the plain one. */
+  function freeCode(name) {
+    const base = slug(name); const used = new Set(st.suppliers.map((x) => x.code.toLowerCase()));
+    let code = base; for (let n = 2; used.has(code.toLowerCase()); n += 1) code = `${base}-${n}`;
+    return code;
+  }
+
+  async function renderSuppliers(body, ok = '') {
+    const gen = ++docsGen;
+    try { st.suppliers = (await api('/api/v1/inventory/suppliers')).data; }
+    catch (e) { if (gen === docsGen) body.replaceChildren(stateBox('error', errText(e))); return; }
+    if (gen !== docsGen || !body.isConnected) return;
+    const back = el('button', 'secondary-btn inv-add', '← Kõik arved'); back.type = 'button'; back.id = 'sup-back';
+    const undone = () => {
+      const now = body.querySelector('#sup-edit'); if (!now || !work.in(now)) return false;
+      refuse(msg, 'Pooleli muudatus on salvestamata. Salvesta see või vajuta „Loobu“.', now.querySelector('input')); return true;
+    };
+    back.addEventListener('click', () => { if (!undone()) renderInvoices(body); });
+    const head = el('div', 'inv-head'); head.append(el('div', 'section-label', 'Tarnijad'), back);
+    const msg = el('div'); msg.id = 'sup-msg'; msg.setAttribute('role', 'status'); if (ok) msg.append(stateBox('ok', ok));
+    const tb = el('tbody');
+    const q = el('input'); q.id = 'sup-q'; q.type = 'search'; q.placeholder = 'nimi või kood';
+    q.addEventListener('input', () => {
+      const s = q.value.trim().toLocaleLowerCase('et');
+      for (const tr of tb.children) tr.hidden = s !== '' && !tr.dataset.name.includes(s);
+    });
+    for (const r of st.suppliers) {
+      const tr = el('tr'); tr.dataset.supplier = r.code; tr.dataset.name = `${r.name} ${r.code}`.toLocaleLowerCase('et');
+      const edit = el('button', 'secondary-btn sup-edit-open', 'Muuda'); edit.type = 'button'; edit.setAttribute('aria-label', `Muuda: ${r.name}`);
+      edit.addEventListener('click', () => {
+        if (undone()) return;
+        msg.replaceChildren(); body.querySelector('#sup-edit')?.remove();
+        const form = supplierForm(r, (text) => renderSuppliers(body, text)); msg.before(form);
+        const name = form.querySelector('#sup-edit-name'); name.focus(); name.select();
+      });
+      const c = el('td'); if (wholeCompany()) c.append(edit); tr.append(el('td', null, r.name), el('td', null, r.code), c); tb.append(tr);
+    }
+    const table = el('table', 'sales-table sup-list'); const th = el('thead'); const hr = el('tr');
+    for (const h of ['Tarnija', 'Kood', '']) hr.append(el('th', null, h));
+    th.append(hr); rowsOf(table, th, tb);
+    body.replaceChildren(head, el('p', 'muted', 'Uue tarnija saab lisada ostuarvet või saatelehte sisestades.'), msg, ...(st.suppliers.length ? [field('Otsi tarnijat', q), table] : [el('p', 'muted-p', 'Tarnijaid veel pole.')]));
+  }
+
+  function supplierForm(r, done) {
+    const f = el('form', 'inv-form sup-edit'); f.id = 'sup-edit'; f.noValidate = true;
+    const name = el('input'); name.id = 'sup-edit-name'; name.maxLength = 200; name.value = r.name;
+    const code = el('input'); code.id = 'sup-edit-code'; code.maxLength = 32; code.autocomplete = 'off'; code.value = r.code;
+    return editForm(f, { title: `Muuda tarnijat: ${r.name}`, fields: [['Nimi', name], ['Kood', code]], id: 'sup-edit', done,
+      note: 'Uus nimi on ka vanadel arvetel; arvete numbrid ja summad ei muutu.',
+      save: async () => {
+        if (!name.value.trim()) throw wrong('Sisesta tarnija nimi.', name);
+        if (!code.value.trim()) throw wrong('Sisesta tarnija kood.', code);
+        const { data } = await api(`/api/v1/inventory/suppliers/${r.id}`, { method: 'PUT',
+          body: { was: { code: r.code, name: r.name }, code: code.value.trim(), name: name.value.trim() } });
+        return `Salvestatud: ${data.name}.`;
+      },
+      field: (e) => (/with this name/.test(e.message) ? name : /with this code/.test(e.message) ? code : null) });
+  }
+
   // ---------------------------------------------------------------- invoices
 
-  async function renderInvoices(body) {
-    body.replaceChildren();
+  let docsGen = 0;                                 // a slow list never lands on the page opened after it
+  const LISTED = 200;                              // inventory.LISTED: the server sends no more at once
+  async function renderInvoices(body, openCheck, cancelled = false, find = st.find) {
+    st.find = { q: find.q, from: find.from, to: find.to };      // looked for: still so after a return or a posting
+    const gen = ++docsGen; body.replaceChildren();
     const head = el('div', 'inv-head');
     const add = el('button', 'primary-btn inv-add', 'Uus ostuarve'); add.type = 'button'; add.id = 'new-invoice';
     add.addEventListener('click', () => renderInvoiceForm(body));
-    head.append(el('div', 'section-label', 'Ostuarved'), add);
-    body.append(head, el('p', 'muted', 'Kaup võetakse lattu ostuarve alusel. Mustand ei muuda laoseisu; „Kinnita“ võtab kauba lattu.'));
-    const { data: docs } = await api('/api/v1/inventory/documents');
-    if (!docs.length) { body.append(el('p', 'muted-p', 'Arveid veel pole.')); return; }
+    const addNote = el('button', 'secondary-btn inv-add', 'Uus saateleht'); addNote.type = 'button'; addNote.id = 'new-note';
+    addNote.addEventListener('click', () => renderInvoiceForm(body, null, { type: 'delivery_note' }));
+    const canReceive = ownWarehouses().length > 0;
+    add.disabled = addNote.disabled = !canReceive;
+    head.append(el('div', 'section-label', 'Ostuarved ja saatelehed'), add, addNote);
+    if (!canReceive) head.append(el('span', 'muted', 'Sul pole kauba vastuvõtuks ühtegi lubatud ladu.'));
+    body.append(head, el('p', 'muted', 'Kaup võetakse lattu ostuarve või saatelehe alusel. Mustand ei muuda laoseisu; „Kinnita“ võtab kauba lattu. Kui arve tuleb hiljem, lisa see saatelehele – kaup teist korda lattu ei lähe.'));
+    const sups = el('button', 'secondary-btn inv-add', 'Tarnijad'); sups.type = 'button'; sups.id = 'inv-suppliers';
+    sups.addEventListener('click', () => renderSuppliers(body));
+    // old papers: by number, supplier, goods and date. Looking for something is not unsaved work.
+    const ff = el('form', 'inv-find'); ff.noValidate = true; ff.dataset.noDraft = ''; ff.setAttribute('role', 'search');
+    const fq = el('input'); fq.id = 'inv-find-q'; fq.type = 'search'; fq.maxLength = 100; fq.placeholder = 'number, tarnija või kaup'; fq.value = find.q || '';
+    const from = el('input'); from.id = 'inv-find-from'; from.type = 'date'; from.value = find.from || '';
+    const to = el('input'); to.id = 'inv-find-to'; to.type = 'date'; to.value = find.to || '';
+    const fgo = el('button', 'secondary-btn', 'Otsi'); fgo.type = 'submit'; fgo.id = 'inv-find-go';
+    ff.append(field('Otsi dokumenti', fq), field('Alates', from), field('Kuni', to), fgo);
+    const looking = Boolean(find.q || find.from || find.to);
+    if (looking) {
+      const all = el('button', 'secondary-btn', 'Näita kõiki'); all.type = 'button'; all.id = 'inv-find-clear';
+      all.addEventListener('click', () => renderInvoices(body, null, cancelled, {})); ff.append(all);
+    }
+    const fmsg = el('div'); fmsg.id = 'inv-find-msg'; fmsg.setAttribute('role', 'status');
+    ff.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      if (from.value && to.value && from.value > to.value) { refuse(fmsg, 'Alguskuupäev on lõpust hilisem.', from); return; }
+      renderInvoices(body, null, cancelled, { q: fq.value.trim(), from: from.value, to: to.value, again: true });
+    });
+    head.append(sups); body.append(ff, fmsg);
+    if (find.again) fq.focus();
+    const ask = new URLSearchParams(Object.entries({ status: cancelled ? 'cancelled' : '', q: find.q, date_from: find.from, date_to: find.to }).filter(([, v]) => v));
+    let docs;
+    try { docs = (await api(`/api/v1/inventory/documents${ask.size ? `?${ask}` : ''}`)).data; }
+    catch (e) { if (gen === docsGen) fmsg.replaceChildren(stateBox('error', errText(e))); return; }
+    if (gen !== docsGen || !body.isConnected) return;
+    const other = el('button', 'secondary-btn', cancelled ? '← Kõik arved' : 'Kustutatud mustandid'); other.type = 'button'; other.id = 'inv-cancelled';
+    other.addEventListener('click', () => renderInvoices(body, null, !cancelled));
+    head.append(other);
+    if (docs.length >= LISTED) fmsg.append(el('p', 'muted', `Näitan ${LISTED} viimast. Vanema leiad otsinguga.`));
+    if (!docs.length) { body.append(el('p', 'muted-p', looking ? 'Selliseid dokumente ei leitud.' : cancelled ? 'Kustutatud mustandeid pole.' : 'Arveid veel pole.')); return; }
     const table = el('table', 'sales-table inv-docs'); const tb = el('tbody');
-    const hr = el('tr'); for (const h of ['Tarnija', 'Nr', 'Kuupäev', 'Netto', 'Kokku', 'Olek', '']) hr.append(el('th', null, h));
+    const hr = el('tr'); for (const h of ['Tarnija', 'Nr', 'Kuupäev', 'Summa km-ta', 'Kaubad km-ga', 'Olek', '']) hr.append(el('th', null, h));
     const th = el('thead'); th.append(hr);
     for (const d of docs) {
       const tr = el('tr'); tr.dataset.doc = d.doc_no;
       const sup = st.suppliers.find((x) => x.id === d.supplier_id);
       const td = el('td');
-      if (d.status === 'draft') {
-        const post = el('button', 'secondary-btn inv-post', 'Kinnita ja võta lattu'); post.type = 'button';
-        post.addEventListener('click', async () => {
-          post.disabled = true;
-          try { await api(`/api/v1/inventory/documents/${d.id}/post`, { method: 'POST' }); announce(`Arve ${d.doc_no} kinnitatud`); renderInvoices(body); } catch (e) { post.disabled = false; td.append(stateBox('error', errText(e))); }
-        });
-        td.append(post);
-      }
       const extra = [];
-      if (d.status === 'posted' && !(d.doc_type === 'invoice' && d.matches_document_id)) {
+      const allChecked = !d.review || d.checked === d.lines.length;
+      if (d.status === 'draft' && d.review && !d.source_restricted) {   // S2: what arrived is checked line by line first
+        const chk = el('button', 'secondary-btn inv-check', `Kontrolli kaupa (${d.checked}/${d.lines.length})`); chk.type = 'button';
+        chk.addEventListener('click', () => {
+          const open = tb.querySelector(`tr.inv-check-row[data-doc="${CSS.escape(d.doc_no)}"]`);
+          if (open) { open.remove(); return; }
+          tr.after(checkRow(d, body));
+        });
+        td.append(chk);
+        if (openCheck === d.id) extra.push(checkRow(d, body));
+      }
+      if (d.status === 'draft' && !d.source_restricted) {
+        const post = el('button', 'secondary-btn inv-post', d.matches_document_id ? 'Kinnita arve' : 'Kinnita ja võta lattu'); post.type = 'button';
+        post.disabled = !allChecked;
+        if (!allChecked) post.title = 'Kontrolli enne iga rida';
+        press(post, 'click', async () => {
+          post.disabled = true;
+          try { await api(`/api/v1/inventory/documents/${d.id}/post`, { method: 'POST' }); announce(`${d.doc_type === 'invoice' ? 'Arve' : 'Saateleht'} ${d.doc_no} kinnitatud`); renderInvoices(body); } catch (e) { post.disabled = false; td.append(stateBox('error', errText(e))); }
+        });
+        const edit = el('button', 'secondary-btn inv-edit', 'Muuda'); edit.type = 'button';
+        press(edit, 'click', async () => {
+          edit.disabled = true;
+          try { await renderInvoiceForm(body, d, { type: d.doc_type }); } catch (e) { edit.disabled = false; td.append(stateBox('error', errText(e))); }
+        });
+        const drop = el('button', 'secondary-btn inv-cancel', 'Kustuta mustand'); drop.type = 'button';
+        press(drop, 'click', async () => {
+          if (!window.confirm(`Kustutada mustand ${d.doc_no}? Laoseis ei muutu. Kirje jääb kustutatud mustandite alla.`)) return;
+          drop.disabled = true;
+          try { await api(`/api/v1/inventory/documents/${d.id}/cancel`, { method: 'POST' }); announce(`Mustand ${d.doc_no} kustutatud`); renderInvoices(body); } catch (e) { drop.disabled = false; td.append(stateBox('error', errText(e))); }
+        });
+        const acts = el('div', 'inv-draft-actions'); acts.append(post, edit, drop); td.append(acts);
+      }
+      if (d.source_restricted) td.append(el('p', 'muted', 'Algne saateleht on teise lao õigustes. Selle dokumendi toimingud teeb kontori üldõigusega kasutaja.'));
+      else td.append(documentMovements(d));
+      if (d.review && d.status === 'posted') {          // the claim: what the supplier owes back
+        const diffs = d.lines.filter((l) => l.difference && (l.difference.qty_micro || l.difference.net_cents));
+        if (diffs.length) {
+          const cr = el('tr', 'inv-claim'); cr.dataset.doc = d.doc_no;
+          const c = el('td', null, `Pretensioon: ${diffs.map((l) => `${item(l.item_id)?.name || l.item_id} ${
+            formatQty(l.difference.qty_micro, item(l.item_id)?.uom)} (${CHECK_ET[l.check.status]}${l.check.note ? `: ${l.check.note}` : ''})`).join('; ')} · kokku ${
+            formatEuro(diffs.reduce((a, l) => a + l.difference.net_cents, 0))}`);
+          c.colSpan = 7; cr.append(c); extra.push(cr);
+        }
+      }
+      if (d.status === 'posted' && !d.source_restricted && !(d.doc_type === 'invoice' && d.matches_document_id)) {
         const back = el('button', 'secondary-btn inv-return', 'Tagasta tarnijale'); back.type = 'button';
         back.addEventListener('click', () => {
           const open = tb.querySelector(`tr.inv-return-row[data-doc="${CSS.escape(d.doc_no)}"]`);
@@ -116,17 +719,206 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         });
         td.append(back);
       }
+      if (d.status === 'posted' && d.doc_type === 'delivery_note' && !d.linked_no && !d.linked_restricted) {
+        const inv = el('button', 'secondary-btn inv-from-note', 'Lisa arve'); inv.type = 'button';
+        press(inv, 'click', async () => {
+          inv.disabled = true;
+          try { await renderInvoiceForm(body, null, { type: 'invoice', note: d }); } catch (e) { inv.disabled = false; td.append(stateBox('error', errText(e))); }
+        });
+        td.append(inv);
+      }
       for (const r of d.returns || []) {
         const rr = el('tr', 'inv-returned'); rr.dataset.doc = d.doc_no; rr.dataset.return = r.return_no;
         const c = el('td', 'muted', `↩ Tagastus ${r.return_no} (${r.business_date}): ${r.name} ${formatQty(r.qty_micro, r.uom)}, laost välja ${formatEuro(r.value_cents)}`);
         c.colSpan = 7; rr.append(c); extra.push(rr);
       }
-      tr.append(el('td', null, sup ? sup.name : '?'), el('td', null, d.doc_no), el('td', null, d.doc_date),
-        el('td', 'num', formatEuro(d.net_cents)), el('td', 'num', formatEuro(d.gross_cents)),
-        el('td', null, d.status === 'draft' ? 'Mustand' : 'Kinnitatud'), td);
+      tr.append(el('td', null, sup ? sup.name : '?'), numberCell(d), el('td', null, d.doc_date),
+        netCell(d), el('td', 'num', formatEuro(d.gross_cents)),
+        el('td', null, ({ draft: 'Mustand', cancelled: 'Kustutatud' }[d.status] || 'Kinnitatud') + (d.review && d.status === 'draft' ? ` · kontrollitud ${d.checked}/${d.lines.length}` : '')), td);
       tb.append(tr, ...extra);
     }
-    table.append(th, tb); body.append(table);
+    rowsOf(table, th, tb); body.append(table);
+  }
+
+  /** What the paper says before VAT: the goods and the freight, as the form added them up. */
+  function netCell(d) {
+    const td = el('td', 'num', formatEuro(d.net_cents + d.freight_cents));
+    if (d.freight_cents) td.append(el('div', 'muted inv-freight-in', `sh transport ${formatEuro(d.freight_cents)}`));
+    return td;
+  }
+
+  /** The number, what kind of paper it is, and the paper it belongs with. */
+  function numberCell(d) {
+    const td = el('td', null, d.doc_no);
+    if (d.doc_type === 'delivery_note') td.append(el('div', 'muted inv-kind', d.linked_restricted ? 'saateleht · seotud arve teise lao õigustes' :
+      d.linked_no ? `saateleht · arve ${d.linked_no}` : 'saateleht · arve puudub'));
+    else if (d.source_restricted) td.append(el('div', 'muted inv-kind', 'arve · saateleht teise lao õigustes'));
+    else if (d.matches_document_id) td.append(el('div', 'muted inv-kind', `arve saatelehele ${d.linked_no || ''}`.trim()));
+    return td;
+  }
+
+  function documentMovements(d) {
+    return stockEntriesDetails({
+      css: 'purchase-stock-movements', path: `/api/v1/inventory/documents/${encodeURIComponent(d.id)}/stock-entries` +
+        (d.doc_type === 'invoice' && d.matches_document_id ? '?include_cost_evidence=true' : ''),
+      empty: d.status === 'draft' ? 'Mustandil pole laokandeid.' : 'Sellel dokumendil pole seotud laokandeid.',
+    });
+  }
+
+  function stockEntriesDetails({ css, path, empty, recipeVersion, showCogs = true }) {
+    const details = el('details', css);
+    details.append(el('summary', null, 'Laokanded'));
+    const output = el('div'); output.setAttribute('aria-live', 'polite'); details.append(output);
+    let generation = 0;
+    details.addEventListener('toggle', async () => {
+      const current = ++generation;
+      if (!details.open) return;
+      output.replaceChildren(el('p', 'muted', 'Laadin laokandeid…'));
+      try {
+        const { data } = await api(path);
+        if (current !== generation || !details.isConnected) return;
+        const moves = Array.isArray(data) ? data : data.movements;
+        output.replaceChildren();
+        if (data.cost_evidence && data.cost_evidence.status !== 'not_applicable') {
+          output.append(purchaseCostEvidence(data.cost_evidence));
+        }
+        if (!moves.length) {
+          output.append(el('p', 'muted', empty));
+          return;
+        }
+        if (recipeVersion != null) output.append(el('p', 'muted', `Kasutatud retsepti versioon: ${recipeVersion}`));
+        output.append(stockEntriesList(moves, showCogs));
+      } catch (e) {
+        if (current !== generation || !details.isConnected) return;
+        output.replaceChildren(stateBox('error', e.status === 403
+          ? 'Selle lao laokannete vaatamiseks pole õigust.'
+          : `Laokandeid ei saanud laadida. Sulge ja ava uuesti. ${errText(e)}`));
+      }
+    });
+    return details;
+  }
+
+  function purchaseCostEvidence(evidence) {
+    const box = el('div', 'purchase-cost-evidence');
+    box.append(el('strong', null, 'Hinnavahe kontroll'));
+    if (evidence.status === 'pending') {
+      box.append(el('p', 'muted', 'Ostuarve on kinnitamata. Hinnavahet ei ole laos kajastatud.'));
+    } else if (evidence.status === 'held') {
+      const reasons = {
+        source_document: 'Algne saateleht ei ole tõendatud.',
+        duplicate_link: 'Saatelehega on seotud mitu ostudokumenti.',
+        quantity: 'Arve ja saatelehe kogused ei klapi.',
+        freight: 'Transpordikulu ei ole võimalik netohinna põhjal jaotada.',
+        receipt: 'Saatelehe algsed laokanded ei klapi.',
+        warehouse: 'Lao seos ei ole tõendatud.',
+        posting_sequence: 'Hinnavahe kannete järjekord ei klapi.',
+        movement: 'Hinnavahe laokanded on vastuolus.',
+        variance: 'Avatud hinnavahe on vastuolus.',
+        cogs_shares: 'Müüdud kauba kulu seosed ei klapi.',
+        sum: 'Hinnavahe kogusumma ei klapi.',
+        offsetting_rows: 'Vastassuunalised hinnavahed ei klapi.',
+      };
+      box.append(stateBox('error', reasons[evidence.reason] || 'Hinnavahe vajab kontrolli.'));
+    } else {
+      box.append(el('p', null, `Saateleht ${evidence.delivery_note_no} · algne kaubaväärtus ${formatEuro(evidence.received_cost_cents)} · ` +
+        `arvestuslik kaubaväärtus arvel ${formatEuro(evidence.invoiced_cost_cents)} · hinnavahe ${formatEuro(evidence.difference_cents)}`));
+      box.append(el('p', null, `Laoväärtuse muutus ${formatEuro(evidence.stock_cents)} · ` +
+        `müüdud kauba kulu muutus ${formatEuro(evidence.cogs_cents)} · avatud hinnavahe ${formatEuro(evidence.open_cents)}`));
+      box.append(stateBox(evidence.status === 'balanced_open' ? 'warning' : 'ok',
+        evidence.status === 'balanced_open' ? `Summad klapivad, kuid ${evidence.open_count} hinnavahe(t) vajab lahendamist.` : 'Hinnavahe summa klapib.'));
+      box.append(el('p', 'muted', 'Summa kontroll, mitte raamatupidamise vastuvõtukinnitus.'));
+    }
+    return box;
+  }
+
+  function stockEntriesList(moves, showCogs) {
+    const list = el('ul', 'trace-list');
+    for (const m of moves) {
+      const product = item(m.item_id);
+      const qty = m.qty_micro === 0 ? 'Kogus ei muutunud' : formatQty(m.qty_micro, product?.uom || '');
+      const row = el('li', null, `${KIND_ET[m.kind] || m.kind} · ${m.business_date} · ${product?.name || 'Kaup nr ' + m.item_id} · ` +
+        `${whName(m.warehouse_id)} · ${qty} · laoväärtuse muutus ${formatEuro(m.value_cents)}` +
+        (showCogs ? ` · müüdud kauba kulu muutus ${formatEuro(m.cogs_cents)}` : '') +
+        (m.negative_stock ? ' · Koostisosa laoseis läks miinusesse' : ''));
+      row.dataset.kind = m.kind;
+      list.append(row);
+    }
+    return list;
+  }
+
+  /** S2 receiving check: per line, what actually arrived – OK, short, damaged or extra. Each
+   * answer is stored at once (append-only, newest wins); the invoice posts what arrived. */
+  const CHECK_ET = { ok: 'OK', short: 'puudu', damaged: 'kahjustatud', extra: 'üle' };
+  function checkRow(d, body) {
+    const row = el('tr', 'inv-check-row'); row.dataset.doc = d.doc_no;
+    const cell = el('td'); cell.colSpan = 7;
+    const msg = el('div'); msg.setAttribute('role', 'status'); msg.className = 'chk-msg';
+    const send = async (lineNo, payload) => {
+      await api(`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`, { method: 'POST', body: payload });
+    };
+    const list = el('div', 'chk-lines');
+    for (const l of d.lines) {
+      const x = item(l.item_id);
+      const box = el('div', 'chk-line'); box.dataset.line = String(l.line_no);
+      const paper = l.pack_id ? `${l.pack_count} pakki = ${formatQty(l.qty_micro, x?.uom)}` : formatQty(l.qty_micro, x?.uom);
+      const state = el('span', 'chk-state', l.check ? `✓ ${CHECK_ET[l.check.status]}${
+        l.check.status === 'ok' ? '' : `: saabus ${formatQty(l.check.received_qty_micro, x?.uom)}, ${formatEuro(l.check.received_net_cents)}`}` : 'kontrollimata');
+      if (!l.check) state.classList.add('chk-open');
+      const qty = el('input', 'chk-qty'); qty.inputMode = 'decimal'; qty.hidden = true;
+      qty.placeholder = l.pack_id ? 'Saabus pakke' : `Saabus (${UOM_ET[x?.uom || 'kg']})`; qty.setAttribute('aria-label', qty.placeholder);
+      const note = el('input', 'chk-note'); note.placeholder = 'Märkus (kahjustuse korral kohustuslik)'; note.maxLength = 200; note.hidden = true;
+      note.setAttribute('aria-label', 'Märkus');
+      const save = el('button', 'primary-btn chk-save', 'Salvesta'); save.type = 'button'; save.hidden = true;
+      let status = null;
+      const btns = ['ok', 'short', 'damaged', 'extra'].map((k) => {
+        const b = el('button', `secondary-btn chk-${k}`, CHECK_ET[k] === 'OK' ? 'OK' : CHECK_ET[k][0].toUpperCase() + CHECK_ET[k].slice(1));
+        b.type = 'button';
+        press(b, 'click', async () => {
+          msg.replaceChildren();
+          if (k === 'ok') {
+            b.disabled = true;
+            try { await send(l.line_no, { status: 'ok' }); renderInvoices(body, d.id); } catch (e) { b.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
+            return;
+          }
+          status = k; qty.hidden = note.hidden = save.hidden = false; qty.focus();
+          for (const o of btns) o.classList.toggle('chk-on', o === b);
+        });
+        return b;
+      });
+      enterPresses([qty, note], save);
+      press(save, 'click', async () => {
+        const payload = { status };
+        if (l.pack_id) {
+          if (!/^\d{1,7}$/.test(qty.value.trim())) { refuse(msg, 'Pakkide arv peab olema täisarv (nt 3 või 0).', qty); return; }
+          payload.received_pack_count = Number(qty.value.trim());
+        } else {
+          const q = qty.value.trim() === '0' ? 0 : parseQty(qty.value);
+          if (q === null) { refuse(msg, 'Kogus on vigane (nt 7,5 või 0).', qty); return; }
+          payload.received_qty_micro = q;
+        }
+        if (note.value.trim()) payload.note = note.value.trim();
+        else if (status === 'damaged') { refuse(msg, 'Kirjuta, mis on kahjustatud.', note); return; }
+        save.disabled = true;
+        try { await send(l.line_no, payload); renderInvoices(body, d.id); }
+        catch (e) { save.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
+      });
+      box.append(el('span', 'chk-name', `${l.line_no}. ${x ? x.name : l.item_id}${l.supplier_name ? ` („${l.supplier_name}“)` : ''} – arvel ${paper}`),
+        state, ...btns, qty, note, save);
+      list.append(box);
+    }
+    const allOk = el('button', 'secondary-btn chk-all-ok', 'Kõik ülejäänud OK'); allOk.type = 'button';
+    allOk.hidden = d.lines.every((l) => l.check);
+    press(allOk, 'click', async () => {
+      allOk.disabled = true;
+      try {
+        for (const l of d.lines) if (!l.check) await send(l.line_no, { status: 'ok' });
+        renderInvoices(body, d.id);
+      } catch (e) { allOk.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
+    });
+    cell.append(el('p', 'muted', 'Võrdle saabunud kaupa arvega. Puudu ja kahjustatud kaup jääb laost välja ja läheb pretensiooni; lattu läheb see, mis saabus.'),
+      list, allOk, msg);
+    row.append(cell);
+    return row;
   }
 
   /** Return to the supplier (G8): goods of a posted receipt go back at average cost. The return
@@ -140,14 +932,15 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       const gone = (d.returns || []).filter((r) => r.item_id === id).reduce((a, r) => a + r.qty_micro, 0);
       itSel.append(option(id, `${x ? x.name : `kaup ${id}`} (saadud ${formatQty(got, x?.uom)}, tagastatud ${formatQty(gone, x?.uom)})`));
     }
-    const qty = el('input'); qty.id = 'ret-qty'; qty.inputMode = 'decimal'; qty.placeholder = 'nt 2 või 0,5';
+    const amount = qtyBox('ret', itSel); const { qty } = amount;
     const no = el('input'); no.id = 'ret-no'; no.autocomplete = 'off'; no.placeholder = 'tagastuslehe nr';
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'ret-msg';
     const go = el('button', 'primary-btn', 'Kinnita tagastus'); go.type = 'button'; go.id = 'ret-save';
-    go.addEventListener('click', async () => {
-      const q = parseQty(qty.value);
-      if (q === null) { msg.replaceChildren(stateBox('error', 'Kogus on vigane (nt 2 või 0,5).')); return; }
-      if (!no.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta tagastuslehe number.')); return; }
+    enterPresses([qty, no], go);
+    press(go, 'click', async () => {
+      const q = amount.read();
+      if (q === null) { refuse(msg, 'Kogus on vigane (nt 2 või 0,5).', qty); return; }
+      if (!no.value.trim()) { refuse(msg, 'Sisesta tagastuslehe number.', no); return; }
       go.disabled = true;
       try {
         await api(`/api/v1/inventory/documents/${d.id}/returns`, { method: 'POST',
@@ -156,23 +949,34 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         renderInvoices(body);
       } catch (e) {
         go.disabled = false;
-        msg.replaceChildren(stateBox('error', e instanceof ApiError && e.code === 'invalid_inventory'
-          ? (/more than was received/.test(e.message) ? 'Rohkem kui sellelt arvelt saadi, tagastada ei saa.' : 'Kontrolli kogust ja numbrit.')
-          : e instanceof ApiError && e.status === 409 ? 'See tagastuslehe number on selle kauba jaoks juba teise kogusega kasutatud.'
-          : e.message));
+        refuse(msg, errText(e), /return number/.test(e.message) ? no : /more than was received/.test(e.message) ? qty : null);
       }
     });
     const form = el('div', 'inv-form transfer-form');
-    form.append(field('Kaup', itSel), field('Kogus', qty), field('Tagastuslehe nr', no), go, msg);
+    form.append(field('Kaup', itSel), field('Kogus', amount.box), field('Tagastuslehe nr', no), go, msg);
     cell.append(el('p', 'muted', 'Kaup läheb laost välja keskmise omahinnaga; kulusse ei lähe midagi. Tarnija kreeditarve tuleb eraldi.'), form);
     row.append(cell);
     return row;
   }
 
-  function renderInvoiceForm(body) {
-    body.replaceChildren();
+  /** ``draft``: correct a saved draft. The server cancels it and stores the corrected one in one step.
+   * ``note``: the invoice of a delivery note already in stock. Goods and quantities come from what was
+   * received and stay locked; only the prices are the invoice's own (the server adjusts the cost).
+   * ``order``: goods of a sent order came. Supplier, warehouse, goods and what is still missing are filled in. */
+  async function renderInvoiceForm(body, draft, { type = 'invoice', note = null, order = null } = {}) {
+    const isNote = type === 'delivery_note'; const what = isNote ? 'Saatelehe' : 'Arve';
+    const matches = note ? note.id : draft?.matches_document_id || null;
+    const received = (l) => (l.check ? { ...l, qty_micro: l.check.received_qty_micro, net_cents: l.check.received_net_cents } : l);
+    const start = note ? { ...note, lines: note.lines.map(received).filter((l) => l.qty_micro > 0)
+      .map((l) => ({ ...l, pack_id: null, pack_count: null })) } : order ? { ...order, freight_cents: 0, lines: order.lines.filter((l) => l.left_qty_micro)
+      .map((l) => { const whole = l.pack_qty_micro && l.left_qty_micro % l.pack_qty_micro === 0;
+        return { item_id: l.item_id, qty_micro: l.left_qty_micro, net_cents: null, vat_recoverable: true,
+          pack_id: whole ? l.pack_id : null, pack_count: whole ? l.left_qty_micro / l.pack_qty_micro : null }; }) } : draft;
+    const filled = [];                             // read the packs first: a failure leaves the list in place
+    for (const l of start?.lines || []) { const r = lineRow(); await r.fill(l); if (matches) r.lockGoods(); filled.push(r); }
+    docsGen += 1; body.replaceChildren();
     const form = el('form', 'inv-form'); form.noValidate = true;
-    const title = el('div', 'section-label', 'Uus ostuarve');
+    const title = el('div', 'section-label', draft ? `Muuda mustandit ${draft.doc_no}` : note ? `Arve saatelehele ${note.doc_no}` : order ? `${isNote ? 'Saateleht' : 'Ostuarve'} tellimusele ${dayOf(order.ordered_at)}` : isNote ? 'Uus saateleht' : 'Uus ostuarve');
     const supSel = el('select'); supSel.id = 'inv-supplier';
     supSel.append(option('', '– vali tarnija –'), ...st.suppliers.map((x) => option(x.id, x.name)), option('new', '+ uus tarnija…'));
     const newSup = el('input'); newSup.id = 'inv-new-supplier'; newSup.placeholder = 'Tarnija nimi'; newSup.hidden = true;
@@ -180,79 +984,391 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const no = el('input'); no.id = 'inv-no'; no.autocomplete = 'off';
     const dt = el('input'); dt.id = 'inv-date'; dt.type = 'date'; dt.value = today();
     const whSel = el('select'); whSel.id = 'inv-warehouse';
-    whSel.append(...st.warehouses.map((w) => option(w.id, w.name, w.is_default)));
+    fillOwn(whSel, (w) => w.is_default);
     const freight = el('input'); freight.id = 'inv-freight'; freight.inputMode = 'decimal'; freight.placeholder = '0,00';
+    const review = el('label', 'inv-review'); const reviewc = el('input'); reviewc.type = 'checkbox'; reviewc.id = 'inv-review';
+    review.append(reviewc, el('span', null, 'Kontrolli kaup enne lattu võtmist (rida-realt: OK / puudu / kahjustatud / üle)'));
     const lines = el('div', 'inv-lines'); lines.id = 'inv-lines';
+    const scan = el('input'); scan.id = 'inv-scan'; scan.autocomplete = 'off';
+    scan.placeholder = 'Skanni pakendi ribakood või sisesta tarnija kood + Enter';
+    const scanMsg = el('div', 'muted'); scanMsg.id = 'inv-scan-msg'; scanMsg.setAttribute('aria-live', 'polite');
+    // A scanner fires codes faster than a lookup answers: take each code off the field at once (the
+    // next one may already be arriving) and handle the codes one after another, in order, so none is
+    // lost and the same pack never gets two lines.
+    let scanQueue = Promise.resolve();
+    async function handleScan(code) {
+      const sup = Number(supSel.value);
+      const q = /^\d+$/.test(code) ? `barcode=${encodeURIComponent(code)}`
+        : sup ? `supplier_id=${sup}&supplier_sku=${encodeURIComponent(code)}` : null;
+      if (!q) { scanMsg.textContent = `${code}: tarnija koodi otsimiseks vali enne tarnija.`; return; }
+      try {
+        const { data: pk } = await api(`/api/v1/inventory/packs/lookup?${q}`);
+        if (pk.supplier_id && !supSel.value) supSel.value = String(pk.supplier_id);   // the pack knows its supplier
+        const rows = [...lines.querySelectorAll('.inv-line')];
+        const same = rows.find((r) => r.packId() === pk.id);
+        if (same) {                                   // the same pack again: one more pack, no new line
+          const qn = same.querySelector('.inv-qty'); qn.value = String((Number(qn.value) || 0) + 1);
+          qn.dispatchEvent(new Event('input'));
+        } else {
+          const target = rows.find((r) => r.isEmpty()) || lines.appendChild(lineRow());
+          if (!(await target.usePack(pk))) { scanMsg.textContent = 'Kauba valik muutus. Loe pakend uuesti.'; return; }
+        }
+        scanMsg.textContent = `${item(pk.item_id)?.name || 'Kaup'}: ${pk.name}`;
+      } catch (e) {
+        scanMsg.textContent = e instanceof ApiError && e.status === 404
+          ? `${code}: seda koodi ei leitud. Vali kaup ja pakend reale käsitsi.` : errText(e);
+      }
+    }
+    scan.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      const code = scan.value.trim(); scan.value = '';
+      if (!code) return;
+      scanQueue = scanQueue.then(() => handleScan(code));
+    });
     const addLine = el('button', 'secondary-btn', '+ rida'); addLine.type = 'button'; addLine.id = 'inv-add-line';
     addLine.addEventListener('click', () => lines.append(lineRow()));
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const save = el('button', 'primary-btn', 'Salvesta mustandina'); save.type = 'submit'; save.id = 'inv-save';
-    const cancel = el('button', 'secondary-btn', 'Tühista'); cancel.type = 'button'; cancel.addEventListener('click', () => renderInvoices(body));
+    const cancel = el('button', 'secondary-btn', 'Loobu'); cancel.type = 'button'; cancel.addEventListener('click', () => renderInvoices(body));
     const grid = el('div', 'inv-grid');
-    grid.append(field('Tarnija', supSel), field('Uus tarnija', newSup), field('Arve number', no), field('Arve kuupäev', dt),
-      field('Ladu', whSel), field('Transport (€, jagatakse ridadele)', freight));
+    grid.append(field('Tarnija', supSel), field('Uus tarnija', newSup), field(`${what} number`, no), field(`${what} kuupäev`, dt),
+      field('Ladu', whSel), field('Transport (€, jagatakse ridadele)', freight), review);
     newSup.parentElement.hidden = true;
     supSel.addEventListener('change', () => { newSup.parentElement.hidden = supSel.value !== 'new'; });
-    form.append(title, grid, el('div', 'section-label', 'Read'), lines, addLine, msg, save, cancel);
-    lines.append(lineRow());
-    form.addEventListener('submit', async (ev) => {
+    if (start) {
+      supSel.value = String(start.supplier_id); whSel.value = String(start.warehouse_id);
+      freight.value = start.freight_cents ? euroInput(start.freight_cents) : '';
+    }
+    if (order) {
+      supSel.disabled = whSel.disabled = true;
+      grid.append(el('p', 'inv-order-info', 'Read on tellimusest. Paranda kogus, kui tuli teisiti, ja eemalda rida, mis ei tulnud. Puuduolev jääb tellimusse ootele.'));
+    }
+    if (matches) {
+      supSel.disabled = whSel.disabled = true; review.hidden = true;
+      grid.append(el('p', 'inv-from-note-info', 'Kaup on saatelehega juba laos ja teist korda sinna ei lähe. Kontrolli ainult hindu: vahe läheb kauba omahinda. Kui arvel on teine kogus, küsi tarnijalt õige arve.'));
+    } else if (isNote) {
+      grid.append(el('p', 'muted inv-note-info', 'Kui saatelehel hinda pole, kirjuta netosummaks 0. Kauba omahind on siis 0 €, kuni lisad arve.'));
+    }
+    if (draft) {
+      no.value = draft.doc_no; dt.value = draft.doc_date;
+      reviewc.checked = draft.review;
+      if (draft.checked) grid.append(el('p', 'inv-recheck', 'Kauba kontroll algab pärast muutmist otsast peale.'));
+    }
+    // What the lines add up to, beside what the paper says. The server compares the same two numbers once more.
+    const sums = el('p', 'inv-sums'); sums.id = 'inv-sums';
+    const paper = el('input'); paper.id = 'inv-paper'; paper.inputMode = 'decimal'; paper.autocomplete = 'off'; paper.placeholder = 'võib jääda tühjaks';
+    const fits = el('span', 'inv-fits'); fits.id = 'inv-fits'; fits.setAttribute('aria-live', 'polite');
+    function addUp() {
+      const cents = (x) => (x.value.trim() ? parseEuroInput(x.value) : 0);
+      const rows = [...lines.querySelectorAll('.inv-line')].map((r) => ({ net: cents(r.querySelector('.inv-net')), bp: Number(r.querySelector('.inv-vat').value) }));
+      const carriage = cents(freight); const said = paper.value.trim() ? cents(paper) : null;
+      const unread = carriage === null || rows.some((r) => r.net === null);
+      const goods = rows.reduce((a, r) => a + (r.net || 0), 0); const total = goods + (carriage || 0);
+      const vat = rows.reduce((a, r) => a + Math.round((r.net || 0) * r.bp / 10000), 0);
+      sums.replaceChildren(unread ? 'Mõni summa ei ole loetav (nt 12,50).' : el('strong', null, `Kokku km-ta ${formatEuro(total)}`),
+        unread ? '' : `${carriage ? ` · sh transport ${formatEuro(carriage)}` : ''} · kaubad km-ga ${formatEuro(goods + vat)}`);
+      const gap = unread || said === null ? null : said - total;
+      fits.dataset.fits = gap === null ? '' : gap === 0 ? 'yes' : 'no';
+      fits.textContent = gap === null ? '' : gap === 0 ? '✓ Klapib' : `Paberil on ${formatEuro(Math.abs(gap))} ${gap > 0 ? 'rohkem' : 'vähem'}`;
+    }
+    for (const kind of ['input', 'change', 'click']) form.addEventListener(kind, addUp);        // click: a line was taken away
+    const check = el('div', 'inv-check'); check.append(sums, field(`${what} summa km-ta (paberilt)`, paper), fits);
+    const acts = el('div', 'q-actions'); acts.append(save, cancel);
+    form.append(title, grid, el('div', 'section-label', 'Read'), ...(matches ? [lines] : [field('Skanner', scan), scanMsg, lines, addLine]), check, msg, acts);
+    lines.append(...(filled.length ? filled : [lineRow()])); addUp();
+    press(form, 'submit', async (ev) => {
       ev.preventDefault(); msg.textContent = '';
       try {
+        // Everything is looked at first: a wrong line below never leaves a new supplier or new goods behind.
         let supplierId = Number(supSel.value);
-        if (supSel.value === 'new') {
-          if (!newSup.value.trim()) throw new Error('Sisesta tarnija nimi.');
-          const { data } = await api('/api/v1/inventory/suppliers', { method: 'POST', body: { code: slug(newSup.value), name: newSup.value.trim() } });
-          supplierId = data.id;
-        }
-        if (!supplierId) throw new Error('Vali tarnija.');
-        if (!no.value.trim()) throw new Error('Sisesta arve number.');
+        if (supSel.value === 'new' ? !newSup.value.trim() : !supplierId) throw supSel.value === 'new' ? wrong('Sisesta tarnija nimi.', newSup) : wrong('Vali tarnija.', supSel);
+        if (!no.value.trim()) throw wrong(isNote ? 'Sisesta saatelehe number.' : 'Sisesta arve number.', no);
+        if (!Number(whSel.value)) throw wrong('Vali vastuvõtuks lubatud ladu.', whSel);
         const fc = freight.value.trim() ? parseEuroInput(freight.value) : 0;
-        if (fc === null) throw new Error('Transpordi summa on vigane.');
-        const body2 = { supplier_id: supplierId, doc_type: 'invoice', doc_no: no.value.trim(), doc_date: dt.value,
-          warehouse_id: Number(whSel.value), freight_cents: fc, lines: [] };
-        for (const row of lines.querySelectorAll('.inv-line')) body2.lines.push(await row.read());
-        if (!body2.lines.length) throw new Error('Lisa vähemalt üks rida.');
+        if (fc === null) throw wrong('Transpordi summa on vigane.', freight);
+        const said = paper.value.trim() ? parseEuroInput(paper.value) : null;
+        if (paper.value.trim() && said === null) throw wrong('Paberil olev summa on vigane (nt 125,40).', paper);
+        const rows = [...lines.querySelectorAll('.inv-line')]; const used = rows.filter((x) => !x.isEmpty());
+        const toRead = used.length ? used : rows;    // an empty row left over is not a mistake
+        if (!toRead.length) throw new Error('Lisa vähemalt üks rida.');
+        for (const row of toRead) await row.check();
+        if (fits.dataset.fits === 'no') throw wrong(`${fits.textContent} kui ridadel ja transpordil kokku. Paranda summa või jäta see lahter tühjaks.`, paper);
+        if (supSel.value === 'new') {
+          const { data } = await api('/api/v1/inventory/suppliers', { method: 'POST', body: { code: freeCode(newSup.value), name: newSup.value.trim() } });
+          supplierId = data.id;
+          // keep it: if a line below is refused, the next save must not create the supplier again
+          st.suppliers.push(data);
+          supSel.insertBefore(option(data.id, data.name), supSel.lastElementChild); supSel.value = String(data.id);
+          newSup.value = ''; newSup.parentElement.hidden = true;
+        }
+        const body2 = { supplier_id: supplierId, doc_type: type, doc_no: no.value.trim(), doc_date: dt.value,
+          warehouse_id: Number(whSel.value), freight_cents: fc, lines: [], ...(reviewc.checked ? { review: true } : {}),
+          ...(said === null ? {} : { paper_net_cents: said }),
+          ...(matches ? { matches_document_id: matches } : {}), ...(order ? { order_id: order.id } : {}), ...(draft ? { replaces_document_id: draft.id } : {}) };
+        for (const row of toRead) body2.lines.push(await row.read());
         save.disabled = true;
         await api('/api/v1/inventory/documents', { method: 'POST', body: body2 });
-        announce('Arve salvestatud mustandina');
-        renderInvoices(body);
-      } catch (e) { save.disabled = false; msg.textContent = errText(e); }
+        announce(isNote ? 'Saateleht salvestatud mustandina' : 'Arve salvestatud mustandina');
+        renderInvoices(body, null, false, {});         // the new paper is seen whatever was looked for before
+      } catch (e) {
+        save.disabled = false; msg.textContent = errText(e);
+        const field_ = e.input || (e.code === 'duplicate_document' && !matches ? no : null); if (field_) wrongField(field_);
+      }
     });
+    // Enter goes on to the next field; after the sum of a line, to the next line. Saving has its own button.
+    onEnter(form, (from) => {
+      const row = from.closest('.inv-line');
+      if (row && !matches && row.isEmpty() && lines.children.length > 1) { paper.focus(); return; }
+      if (row && from.classList.contains('inv-net')) {
+        if (matches) { (row.nextElementSibling?.querySelector('.inv-net') || paper).focus(); return; }
+        const next = row.nextElementSibling || lines.appendChild(lineRow());
+        next.querySelector('.inv-sup-name').focus(); return;
+      }
+      (nextField(form, from) || save).focus();
+    });
+    supSel.addEventListener('change', () => { for (const row of lines.querySelectorAll('.inv-line')) row.supplierChanged(); });
     body.append(form);
-    supSel.focus();
+    (matches || order ? no : supSel).focus();
   }
 
-  function lineRow() {
+  // P1 (#60 product chain): an item is bought in packs ("Kott 25 kg"). The line takes the pack
+  // and how many came; the server derives the kilos, so nobody converts by hand.
+  const packCache = new Map();
+  async function packsOf(itemId) {
+    if (!packCache.has(itemId)) packCache.set(itemId, (await api(`/api/v1/inventory/items/${itemId}/packs`)).data);
+    return packCache.get(itemId);
+  }
+
+  function lineRow(preset) {
     const row = el('div', 'inv-line');
     const itSel = el('select', 'inv-item'); itSel.setAttribute('aria-label', 'Kaup');
-    itSel.append(option('', '– kaup –'), ...st.items.map((x) => option(x.id, `${x.name} (${UOM_ET[x.uom]})`)), option('new', '+ uus kaup…'));
+    itSel.append(option('', '– kaup –')); goodsSelect(itSel, st.items); itSel.append(option('new', '+ uus kaup…'));
     const newName = el('input', 'inv-new-item'); newName.placeholder = 'Uue kauba nimi'; newName.hidden = true;
     const newUom = el('select', 'inv-new-uom'); newUom.append(option('kg', 'kg'), option('l', 'l'), option('pcs', 'tk')); newUom.hidden = true;
-    itSel.addEventListener('change', () => { newName.hidden = newUom.hidden = itSel.value !== 'new'; });
-    const qty = el('input', 'inv-qty'); qty.inputMode = 'decimal'; qty.placeholder = 'Kogus'; qty.setAttribute('aria-label', 'Kogus');
-    const net = el('input', 'inv-net'); net.inputMode = 'decimal'; net.placeholder = 'Netosumma €'; net.setAttribute('aria-label', 'Rea netosumma');
+    const newKind = el('select', 'inv-new-kind'); newKind.setAttribute('aria-label', 'Kauba liik'); newKind.hidden = true;
+    newKind.append(option('ingredient', 'tooraine'), option('resale', 'müügikaup (nt pudel)'));
+    const unit = el('select', 'inv-unit'); unit.setAttribute('aria-label', 'Ühik või pakend');
+    const packName = el('input', 'inv-new-pack'); packName.placeholder = 'Pakendi nimi (nt Kott 25 kg)'; packName.hidden = true;
+    packName.setAttribute('aria-label', 'Uue pakendi nimi');
+    const packSize = el('input', 'inv-new-pack-size'); packSize.inputMode = 'decimal'; packSize.hidden = true;
+    const packUnit = unitPick('inv-new-pack-unit', false);
+    const newPackSize = () => parseQtyIn(packSize.value, packUnit.isSmall());
+    const qty = el('input', 'inv-qty'); qty.inputMode = 'decimal'; qty.placeholder = 'nt 10'; qty.setAttribute('aria-label', 'Kogus');
+    const hint = el('span', 'inv-qty-hint muted'); hint.setAttribute('aria-live', 'polite');
+    const net = el('input', 'inv-net'); net.inputMode = 'decimal'; net.placeholder = '0,00'; net.setAttribute('aria-label', 'Rea netosumma');
     const vat = el('select', 'inv-vat'); vat.setAttribute('aria-label', 'Käibemaks');
     vat.append(...VAT_RATES.map(([bp, t]) => option(bp, t)));
     const nr = el('label', 'inv-nonrec'); const nrc = el('input'); nrc.type = 'checkbox'; nr.append(nrc, el('span', null, 'KM ei ole tagasinõutav'));
     const del = el('button', 'qty-btn', '×'); del.type = 'button'; del.setAttribute('aria-label', 'Eemalda rida');
     del.addEventListener('click', () => row.remove());
-    row.append(itSel, newName, newUom, qty, net, vat, nr, del);
-    row.read = async () => {
+    const uomNow = () => (itSel.value === 'new' ? newUom.value : item(Number(itSel.value))?.uom) || 'kg';
+    let packs = []; let supplierCode = null; let unitsGen = 0;
+    const qtyCell = cell('qty', 'Kogus', qty);
+    const packNow = () => packs.find((x) => String(x.id) === unit.value);
+    function showUnit() {
+      const inPacks = unit.value !== 'base';
+      packName.hidden = packSize.hidden = unit.value !== 'new-pack';
+      packUnit.set(unit.value === 'new-pack' ? uomNow() : null);
+      packSize.placeholder = `Mitu ${packUnit.isSmall() ? SMALL_UNIT[uomNow()] : UOM_ET[uomNow()]} on pakis`; packSize.setAttribute('aria-label', packSize.placeholder);
+      qtyCell.firstChild.textContent = inPacks ? 'Pakkide arv' : 'Kogus'; qty.setAttribute('aria-label', qtyCell.firstChild.textContent);
+      const n = /^\d{1,7}$/.test(qty.value.trim()) ? Number(qty.value.trim()) : 0;
+      const size = unit.value === 'new-pack' ? newPackSize() : packNow()?.qty_micro;
+      hint.textContent = inPacks && n > 0 && size ? `= ${formatQty(size * n, uomNow())}` : '';
+      showPrice();
+    }
+    const currentUnits = (gen, key) => gen === unitsGen && key === itSel.value;
+    async function refreshUnits(selectPack) {
+      const key = itSel.value, id = Number(key), gen = ++unitsGen;
+      packs = [];
+      unit.replaceChildren(option('base', UOM_ET[uomNow()])); // never offer the previous item's packs
+      readPrices().catch(() => {});                // only a help: the line is filled without it too
+      showUnit();
+      let found;
+      try { found = id ? await packsOf(id) : []; }
+      catch (e) {
+        if (!currentUnits(gen, key)) return false; // a stale error must not cover the current hint either
+        hint.textContent = errText(e);
+        throw e;
+      }
+      if (!currentUnits(gen, key)) return false;
+      packs = found;
+      unit.replaceChildren(option('base', UOM_ET[uomNow()]),
+        ...packs.map((x) => option(x.id, `${x.name} (${formatQty(x.qty_micro, uomNow())})`, x.id === selectPack)),
+        ...(itSel.value ? [option('new-pack', '+ uus pakend…')] : []));
+      showUnit();
+      return gen;
+    }
+    itSel.addEventListener('change', () => {
+      newName.hidden = newUom.hidden = newKind.hidden = itSel.value !== 'new';
+      refreshUnits().catch(() => {});             // the current error is already shown by refreshUnits
+    });
+    newKind.addEventListener('change', () => { if (newKind.value === 'resale') newUom.value = 'pcs'; refreshUnits().catch(() => {}); });   // sold by the piece
+    newUom.addEventListener('change', () => refreshUnits().catch(() => {}));
+    unit.addEventListener('change', () => { showUnit(); if (unit.value === 'new-pack') packName.focus(); });
+    for (const x of [qty, packSize]) x.addEventListener('input', showUnit);
+    packUnit.addEventListener('change', showUnit);
+    // PRODUCT CORE S1: the supplier's own wording. A known code/name fills the line; a similar
+    // name is only offered (a click is the person's choice); nothing is learned unless ticked.
+    const supName = el('input', 'inv-sup-name'); supName.placeholder = 'võib jääda tühjaks';
+    supName.setAttribute('aria-label', 'Tarnija nimetus arvel'); supName.maxLength = 200;
+    const rem = el('label', 'inv-remember'); const remc = el('input'); remc.type = 'checkbox';
+    rem.append(remc, el('span', null, 'Jäta meelde'));
+    const sugg = el('div', 'inv-suggest'); sugg.setAttribute('aria-live', 'polite');
+    // What one unit costs on this line, beside what it cost the last time (this supplier's price before others').
+    const price = el('div', 'inv-price'); price.setAttribute('aria-live', 'polite');
+    let priced = null; let priceGen = 0;
+    const lineQty = () => {
+      if (unit.value === 'base') return parseQty(qty.value);
+      const size = unit.value === 'new-pack' ? newPackSize() : packNow()?.qty_micro;
+      return size && /^[1-9]\d{0,6}$/.test(qty.value.trim()) ? size * Number(qty.value.trim()) : null;
+    };
+    function showPrice() {
+      const q = lineQty(); const cents = net.value.trim() ? parseEuroInput(net.value) : null;
+      const now = q && cents ? Number((BigInt(cents) * 2n * SCALE * SCALE + BigInt(q)) / (2n * BigInt(q))) : null;
+      const supplier = Number(row.closest('form')?.querySelector('#inv-supplier')?.value);
+      const old = priced?.find((x) => x.supplier_id === supplier) || priced?.[0];
+      const far = Boolean(now && old) && (now >= 2 * old.unit_cost_micro || 2 * now <= old.unit_cost_micro);
+      const from = old && old.supplier_id !== supplier ? `, ${st.suppliers.find((x) => x.id === old.supplier_id)?.name || 'teine tarnija'}` : '';
+      price.classList.toggle('inv-price-far', far);
+      price.textContent = [now ? `Ühiku hind ${unitCost(now, uomNow())}` : '',
+        old ? `eelmine ost ${unitCost(old.unit_cost_micro, uomNow())} (${old.doc_date}${from})` : ''].filter(Boolean).join(' · ')
+        + (far ? ' · Hind erineb palju: kontrolli kogust ja summat.' : '');
+    }
+    async function readPrices() {
+      const id = Number(itSel.value); const gen = ++priceGen; priced = null; showPrice();
+      if (!id) return;
+      const { data } = await api(`/api/v1/inventory/items/${id}/last-prices`);
+      if (gen === priceGen) { priced = data; showPrice(); }                     // the goods may have changed meanwhile
+    }
+    for (const kind of ['input', 'change']) row.addEventListener(kind, showPrice);
+    // AION #197: every answer belongs to one context (row, supplier, wording). Any change to that
+    // context makes older answers stale and withdraws the "remember" consent given for it.
+    let matchGen = 0; let pending = null;
+    function invalidate() { matchGen += 1; remc.checked = false; sugg.replaceChildren(); }
+    async function choose(itemId, packId, gen) {
+      try { await packsOf(itemId); }             // load first, so the line is set in one step
+      catch (e) { if (gen !== matchGen || !row.isConnected) return false; throw e; }
+      if (gen !== matchGen || !row.isConnected) return false;
+      itSel.value = String(itemId); newName.hidden = newUom.hidden = newKind.hidden = true;
+      if (!(await refreshUnits(packId ?? undefined)) || gen !== matchGen || !row.isConnected) return false;
+      unit.value = packId ? String(packId) : 'base'; showUnit();
+      return true;
+    }
+    async function matchName() {
+      const gen = ++matchGen;                      // before any early return: blanks cancel too
+      const supplierId = Number(row.closest('form')?.querySelector('#inv-supplier')?.value);
+      const name = supName.value.trim();
+      sugg.replaceChildren();
+      if (!supplierId || !name) return;
+      const { data } = await api('/api/v1/inventory/receiving/match', { method: 'POST',
+        body: { supplier_id: supplierId, lines: [{ name }] } });
+      if (gen !== matchGen || !row.isConnected) return;   // the context changed: the answer is stale
+      const r = data[0];
+      if (r.status === 'matched') {
+        if (await choose(r.item_id, r.pack_id, gen)) sugg.append(el('span', 'inv-known', '✓ tuntud nimetus'));
+      } else if (r.status === 'conflict') {
+        sugg.append(el('span', 'inv-conflict', 'Vastuolu: tarnija kood ja nimetus näitavad eri kaupu – vali ise.'));
+      } else if (r.status === 'suggested') {
+        sugg.append(el('span', 'muted', 'Kas see on:'));
+        for (const c of r.candidates) {
+          const b = el('button', 'inv-cand', c.label); b.type = 'button';
+          if (c.relation === 'differs') {
+            b.classList.add('inv-differs');
+            b.textContent = `${c.label} ⚠ ${c.differs.map((d) => `${d.line} ≠ ${d.ours}`).join(', ')}`;
+          }
+          press(b, 'click', async () => {
+            const g = matchGen;                    // a choice is not consent to learn: the person ticks it
+            if (!(await choose(c.item_id, c.pack_id, g))) return;
+            remc.checked = false; sugg.replaceChildren(
+              el('span', 'inv-known', 'Valitud. Märgi „Jäta meelde“, kui see nimetus on alati see kaup.'));
+          });
+          sugg.append(b);
+        }
+      } else {
+        sugg.append(el('span', 'muted', 'Tundmatu – vali kaup või loo uus.'));
+      }
+    }
+    supName.addEventListener('input', () => { supplierCode = null; invalidate(); });   // the code belonged to the old wording
+    supName.addEventListener('change', () => {
+      pending = matchName().catch((e) => { sugg.textContent = errText(e); });
+    });
+    itSel.addEventListener('change', invalidate);
+    unit.addEventListener('change', invalidate);
+    row.supplierChanged = () => { supplierCode = null; invalidate(); showPrice(); };
+    row.append(cell('sup', 'Nimetus arvel', supName), cell('item', 'Kaup', itSel), newName, newKind, newUom, cell('unit', 'Ühik või pakend', unit),
+      packName, packSize, packUnit, qtyCell, hint, cell('net', 'Summa km-ta €', net), cell('vat', 'Käibemaks', vat), nr, rem, del, price, sugg);
+    row.packId = () => packNow()?.id;
+    row.isEmpty = () => !itSel.value && !qty.value.trim() && !net.value.trim() && !supName.value.trim();
+    row.usePack = async (pk) => {                  // from a scan: item and pack chosen, one pack
+      itSel.value = String(pk.item_id); newName.hidden = newUom.hidden = newKind.hidden = true;
+      if (!(await refreshUnits(pk.id))) return false;
+      unit.value = String(pk.id); qty.value = '1'; showUnit();
+      return true;
+    };
+    row.fill = async (l) => {                      // a saved line, exactly as it was entered
+      if (![...itSel.options].some((o) => o.value === String(l.item_id))) {      // on an old paper: goods out of use by now
+        const x = item(l.item_id); if (x) itSel.append(option(x.id, `${x.name} (${UOM_ET[x.uom] || x.uom})`));
+      }
+      itSel.value = String(l.item_id); newName.hidden = newUom.hidden = newKind.hidden = true;
+      const gen = await refreshUnits(l.pack_id ?? undefined);
+      if (!gen) return;
+      if (l.pack_id && !packNow()) {               // a pack no longer in use still belongs to this line
+        const { data: oldPacks } = await api(`/api/v1/inventory/items/${l.item_id}/packs?include_inactive=true`);
+        if (!currentUnits(gen, String(l.item_id))) return;
+        packs.push(oldPacks.find((x) => x.id === l.pack_id));
+        unit.insertBefore(option(l.pack_id, packs.at(-1).name), unit.lastElementChild);
+      }
+      unit.value = l.pack_id ? String(l.pack_id) : 'base';
+      qty.value = l.pack_id ? String(l.pack_count) : inputQty(l.qty_micro);
+      net.value = l.net_cents === null ? '' : euroInput(l.net_cents);      // from an order: the price is on the paper
+      if (l.vat_rate_bp !== undefined && ![...vat.options].some((o) => Number(o.value) === l.vat_rate_bp)) vat.append(option(l.vat_rate_bp, `${l.vat_rate_bp / 100} %`));
+      if (l.vat_rate_bp !== undefined) vat.value = String(l.vat_rate_bp); nrc.checked = !l.vat_recoverable;
+      supName.value = l.supplier_name || ''; supplierCode = l.supplier_code; showUnit(); showPrice();
+    };
+    row.lockGoods = () => { for (const x of [supName, itSel, unit, qty, remc]) x.disabled = true; rem.hidden = del.hidden = true; };
+    row.check = async () => {                      // everything this line needs; writes nothing
+      if (pending) await pending;                  // a save waits for the answer it may depend on
+      if (itSel.value === 'new') {
+        const twin = sameName(newName.value);
+        if (!newName.value.trim()) throw wrong('Sisesta uue kauba nimi.', newName);
+        if (twin) throw wrong(`Laokaup „${twin.name}“ on juba olemas: vali see nimekirjast.`, itSel);
+      } else if (!itSel.value) throw wrong('Vali igale reale kaup.', itSel);
+      if (unit.value === 'base' ? parseQty(qty.value) === null : !/^\d{1,7}$/.test(qty.value.trim()) || Number(qty.value.trim()) < 1) {
+        throw wrong(unit.value === 'base' ? 'Kogus on vigane (nt 10 või 0,5).' : 'Pakkide arv peab olema täisarv (nt 4).', qty);
+      }
+      if (unit.value === 'new-pack' && (!packName.value.trim() || newPackSize() === null)) {
+        throw wrong('Sisesta uue pakendi nimi ja suurus (nt 25).', packName.value.trim() ? packSize : packName);
+      }
+      if (parseEuroInput(net.value) === null) throw wrong('Rea netosumma on vigane (nt 50,00).', net);
+      if (remc.checked && !supName.value.trim()) throw wrong('Meelde jätmiseks kirjuta tarnija nimetus arvelt.', supName);
+    };
+    row.read = async () => {                       // after check(): makes what is new and gives the line
       let itemId = Number(itSel.value);
       if (itSel.value === 'new') {
-        if (!newName.value.trim()) throw new Error('Sisesta uue kauba nimi.');
         const { data } = await api('/api/v1/inventory/items', { method: 'POST', body: {
-          sku: `${slug(newName.value)}-${Date.now().toString(36).slice(-4).toUpperCase()}`, name: newName.value.trim(),
-          kind: 'ingredient', uom: newUom.value } });
+          name: newName.value.trim(), kind: newKind.value, uom: newUom.value } });
         st.items.push(data); itemId = data.id;
-        itSel.append(option(data.id, `${data.name} (${UOM_ET[data.uom]})`)); itSel.value = String(data.id);
-        newName.hidden = newUom.hidden = true;
+        addNewGoods(row.parentElement); itSel.value = String(data.id);
+        newName.hidden = newUom.hidden = newKind.hidden = true;
       }
-      if (!itemId) throw new Error('Vali igale reale kaup.');
-      const q = parseQty(qty.value); if (q === null) throw new Error('Kogus on vigane (nt 10 või 0,5).');
-      const c = parseEuroInput(net.value); if (c === null) throw new Error('Rea netosumma on vigane (nt 50,00).');
-      return { item_id: itemId, qty_micro: q, net_cents: c, vat_rate_bp: Number(vat.value), vat_recoverable: !nrc.checked };
+      const c = parseEuroInput(net.value);
+      const out = { item_id: itemId, net_cents: c, vat_rate_bp: Number(vat.value), vat_recoverable: !nrc.checked };
+      if (supplierCode) out.supplier_code = supplierCode;
+      if (supName.value.trim()) Object.assign(out, { supplier_name: supName.value.trim(), remember_name: remc.checked });
+      if (unit.value === 'base') return { ...out, qty_micro: parseQty(qty.value) };
+      if (unit.value === 'new-pack') {
+        const size = newPackSize();
+        const known = await packsOf(itemId);       // asked before the pack is made: a failure leaves the line as it was typed
+        const { data } = await api(`/api/v1/inventory/items/${itemId}/packs`, { method: 'POST',
+          body: { name: packName.value.trim(), qty_micro: size } });
+        packCache.set(itemId, [...known, data]);   // no second question that could fail and turn 2 packs into 2 kg (F113)
+        if (!(await refreshUnits(data.id))) throw wrong('Kauba valik muutus. Kontrolli pakendit.', itSel);
+        unit.value = String(data.id); showUnit();
+      }
+      return { ...out, pack_id: Number(unit.value), pack_count: Number(qty.value.trim()) };
     };
+    refreshUnits(preset?.id).then((gen) => { if (gen && preset) return row.usePack(preset); }).catch(() => {});
     return row;
   }
 
@@ -264,12 +1380,19 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   // append their table to the same view).
   let stockGen = 0;
 
+  // F69: both wait for a press to end before they touch the page (one/press.mjs).
+
   async function renderStock(body) {
     const gen = ++stockGen;
-    const { data: rows } = await api('/api/v1/inventory/stock');
+    const [{ data: rows }, { data: variances }, { data: low }] = await Promise.all([
+      api('/api/v1/inventory/stock'), api('/api/v1/inventory/price-variances'), api('/api/v1/inventory/to-order')]);
+    await pressOver();
     if (gen !== stockGen) return;
     body.replaceChildren(el('div', 'section-label', 'Laoseis'),
-      el('p', 'muted', 'Väärtus on liikuva kaalutud keskmise omahinnaga (km-ta). Müügid kantakse laost maha automaatselt.'));
+      el('p', 'muted', 'Väärtus on liikuva kaalutud keskmise omahinnaga (km-ta). Müügid kantakse laost maha automaatselt.'), ...hiddenNote(rows));
+    const order = el('button', 'secondary-btn', low.lines.length ? `Tellimine (${low.lines.length})` : 'Tellimine'); order.type = 'button'; order.id = 'ord-open';
+    order.addEventListener('click', () => { st.order = 'list'; renderOrder(body); });
+    body.append(order);
     if (!rows.length) { body.append(el('p', 'muted-p', 'Laos pole veel midagi. Kinnita esimene ostuarve.')); return; }
     const table = el('table', 'sales-table inv-stock'); const th = el('thead'); const hr = el('tr');
     const many = st.warehouses.length > 1;
@@ -284,32 +1407,693 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
       const td = el('td'); td.append(open);
       tr.append(el('td', null, r.name), ...(many ? [el('td', 'inv-wh', whName(r.warehouse_id))] : []),
         el('td', 'num', formatQty(r.qty_micro, r.uom) + (r.negative ? ' ⚠' : '')),
-        el('td', 'num', formatEuro(r.value_cents)), el('td', 'num', r.unit_cost_micro ? unitCost(r.unit_cost_micro, r.uom) : '—'), td);
+        costCell(r.value_cents), el('td', 'num', r.unit_cost_micro ? unitCost(r.unit_cost_micro, r.uom) : '—'), td);
       tb.append(tr);
     }
-    table.append(th, tb);
-    body.append(table, el('p', 'inv-total', `Laovaru kokku ${formatEuro(total)}`));
+    rowsOf(table, th, tb);
+    body.append(table, el('p', 'inv-total', `${wholeCompany() ? 'Laovaru' : 'Sinu koha laovaru'} kokku ${formatEuro(total)}`));
+    if (variances.length) body.append(varianceBox(variances));
+  }
+
+  const openStock = (body) => (st.card ? renderCard(body) : st.order === 'levels' ? renderLevels(body)
+    : st.order ? renderOrder(body) : renderStock(body));
+
+  // ---------------------------------------------------------------- ordering (roadmap 3.6)
+  // What is below its minimum, by warehouse and supplier, and the orders on their way. The person sends the order
+  // themselves; "Märgi tellituks" only remembers it, so that the same goods are not asked for again.
+
+  const dayOf = (at) => new Date(at).toLocaleDateString('et-EE', { day: 'numeric', month: 'numeric', year: 'numeric' });
+  const orderQty = (x) => (x.pack_count ? `${x.pack_count} × ${x.pack_name}` : formatQty(x.order_qty_micro ?? x.qty_micro, x.uom));
+  const supplierName = (id) => st.suppliers.find((x) => x.id === id)?.name || `Tarnija nr ${id}`;
+  function copyBar(text) {
+    const note = el('span', 'muted'); note.setAttribute('role', 'status');
+    const copy = el('button', 'secondary-btn', 'Kopeeri'); copy.type = 'button';
+    press(copy, 'click', async () => {
+      try { await navigator.clipboard.writeText(text.value); note.textContent = 'Kopeeritud. Kleebi see kirja või sõnumisse.'; }
+      catch { text.focus(); text.select(); note.textContent = 'Tekst on valitud: kopeeri see ise.'; }
+    });
+    const row = el('div', 'ord-bar'); row.append(copy, note); return row;
+  }
+  /** The words for the supplier. ``write(lines)`` keeps them the same as the quantities above. */
+  function orderText(who, wh, open) {
+    const more = el('details', 'ord-text'); more.open = open;
+    const text = el('textarea'); text.readOnly = true; text.setAttribute('aria-label', `Tellimuse tekst: ${who}`);
+    more.append(el('summary', null, 'Tellimuse tekst'), field('Saada see tarnijale', text), copyBar(text));
+    more.write = (lines) => {
+      text.rows = lines.length + 2;
+      text.value = [`Tellimus · ${whName(wh)}`, ...lines.map((x) => `${x.name}${x.supplier_code ? ` (kood ${x.supplier_code})` : ''}: ${orderQty(x)}`)].join('\n');
+    };
+    return more;
+  }
+  function orderTable(heads) {
+    const table = el('table', 'ord-lines'); const th = el('thead'); const hr = el('tr'); const tb = el('tbody');
+    heads.forEach((h, i) => hr.append(el('th', i ? 'num' : null, h)));
+    th.append(hr); table.append(th, tb);
+    table.row = (...cells) => {
+      const tr = el('tr'); tr.append(...cells); tb.append(tr);
+      cells.forEach((td, i) => { td.dataset.label = heads[i]; });        // on a phone each number says what it is
+      return tr;
+    };
+    return table;
+  }
+
+  /** One order on its way: what is still missing, and one press when goods come. */
+  function sentOrder(o, body, open) {
+    const box = el('section', 'ord-group ord-sent'); box.dataset.order = o.id; box.dataset.state = o.state;
+    box.append(el('h3', null, `${supplierName(o.supplier_id)} · ${whName(o.warehouse_id)}`), el('p', 'muted', `Tellitud ${dayOf(o.ordered_at)}`));
+    const table = orderTable(['Kaup', 'Tellitud', 'Saabunud', 'Tulemata']);
+    for (const x of o.lines) {
+      const left = el('td', 'num'); left.append(el('strong', null, x.left_qty_micro ? formatQty(x.left_qty_micro, x.uom) : '✓'));
+      const asked = el('td', 'num'); asked.append(el('span', null, orderQty(x)));
+      if (x.pack_count) asked.append(el('div', 'muted', `= ${formatQty(x.qty_micro, x.uom)}`));
+      table.row(el('td', null, x.name), asked, el('td', 'num', formatQty(x.arrived_qty_micro, x.uom)), left);
+    }
+    box.append(table);
+    const waiting = o.papers.filter((p) => p.status === 'draft').map((p) => p.doc_no);
+    if (waiting.length) box.append(el('p', 'ord-draft', `Kinnitamata dokument: ${waiting.join(', ')}. Kaup jõuab lattu, kui selle „Arved“ lehel kinnitad.`));
+    const msg = el('div'); msg.setAttribute('role', 'alert');
+    const act = el('div', 'ord-bar');
+    const button = (cls, label, name, go) => { const b = el('button', cls, label); b.type = 'button'; b.dataset.act = name; press(b, 'click', go); act.append(b); };
+    const close = (closed) => async () => {
+      try { await api(`/api/v1/inventory/orders/${o.id}`, { method: 'PUT', body: { closed } }); await renderOrder(body); } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+    };
+    if (o.state === 'open') {
+      const came = (type) => () => {
+        if (work.in(st.kept.get('invoices')?.body)) { msg.replaceChildren(stateBox('error', 'Lehel „Arved“ on pooleli dokument. Salvesta see enne või alusta seda uuesti.')); return; }
+        st.arriving = { type, order: o }; st.kept.delete('invoices'); st.tab = 'invoices'; st.order = null; render(root);
+      };
+      button('primary-btn', 'Saabus arvega', 'invoice', came('invoice'));
+      button('secondary-btn', 'Saabus saatelehega', 'note', came('delivery_note'));
+      button('secondary-btn', o.lines.some((x) => x.arrived_qty_micro) ? 'Rohkem ei tule' : 'Tühista tellimus', 'close', close(true));
+      const more = orderText(supplierName(o.supplier_id), o.warehouse_id, open); more.write(o.lines); box.append(act, msg, more);
+    } else {
+      act.append(el('span', 'muted', o.state === 'arrived' ? 'Kõik on saabunud.' : 'Lõpetatud: rohkem ei oodata.'));
+      if (o.state === 'closed') button('secondary-btn', 'Võta tagasi', 'reopen', close(false));
+      box.append(act, msg);
+    }
+    return box;
+  }
+
+  const orderKey = (wh, sid) => `${wh}/${sid || ''}`;
+  /** The pack and the price are the supplier's own: from anybody else the goods are ordered in their own unit. */
+  const fromSupplier = (x, sid) => (x.supplier_id === sid ? x : { ...x, supplier_id: sid, pack_id: null, pack_name: null, pack_count: null,
+    pack_qty_micro: null, supplier_code: null, unit_cost_micro: null });
+
+  /** What to order from one supplier: ``advised`` lines and the goods added by hand (st.extra) out of ``goods``.
+   * The quantities can be changed; an empty one is left out. */
+  function adviceGroup(key, { made, sid, wh, advised, goods }, body, open) {
+    const added = new Set((st.extra.get(key) || []).filter((id) => goods.some((x) => x.item_id === id) && !advised.some((x) => x.item_id === id)));
+    const lines = [...advised, ...[...added].map((id) => fromSupplier(goods.find((x) => x.item_id === id), sid))];
+    const redraw = (focus) => {
+      const now = adviceGroup(key, { made, sid, wh, advised, goods }, body, more.open); box.replaceWith(now);
+      const to = now.querySelector(focus); to?.focus(); to?.select?.();
+    };
+    const who = made ? 'Toodetakse ise' : sid ? supplierName(sid) : 'Pole veel ostetud: tarnija teadmata';
+    const box = el('section', 'ord-group'); box.dataset.order = key; box.dataset.noDraft = '';      // typed quantities stay in st.ordered
+    box.append(el('h3', null, `${who} · ${whName(wh)}`));
+    const table = orderTable(['Kaup', 'Laos', 'Miinimum', made ? 'Valmista' : 'Telli', ...(made ? [] : ['Umbes km-ta'])]);
+    const rows = lines.map((x) => {
+      const name = el('td', null, x.name);
+      if (added.has(x.item_id)) {
+        const off = el('button', 'secondary-btn ord-off', '×'); off.type = 'button'; off.setAttribute('aria-label', `${x.name}: võta tellimusest ära`);
+        press(off, 'click', () => { st.extra.set(key, st.extra.get(key).filter((id) => id !== x.item_id)); st.ordered.delete(`${key}/${x.item_id}`); redraw('.ord-add'); });
+        const top = el('div', 'ord-name'); top.append(el('span', null, x.name), off); name.replaceChildren(top);
+      }
+      if (x.on_way_qty_micro) name.append(el('div', 'ord-draft', `Teel juba ${formatQty(x.on_way_qty_micro, x.uom)}`));
+      if (x.draft_qty_micro) name.append(el('div', 'ord-draft', `Kinnitamata ostudokumendil juba ${formatQty(x.draft_qty_micro, x.uom)}`));
+      const cells = [name, el('td', 'num', formatQty(x.qty_micro, x.uom)), el('td', 'num', x.min_qty_micro === null ? '—' : formatQty(x.min_qty_micro, x.uom))];
+      const want = el('td', 'num');
+      if (made) { want.append(el('strong', null, orderQty(x))); table.row(...cells, want).dataset.item = x.sku; return null; }
+      const input = el('input', 'ord-qty'); input.inputMode = x.pack_id ? 'numeric' : 'decimal'; input.autocomplete = 'off';
+      const at = `${key}/${x.item_id}`; const unit = x.pack_id ? `× ${x.pack_name}` : UOM_ET[x.uom] || x.uom;
+      input.setAttribute('aria-label', `${x.name}: telli (${x.pack_id ? x.pack_name : unit})`);
+      input.value = st.ordered.get(at) ?? (!x.order_qty_micro ? '' : x.pack_id ? String(x.pack_count) : inputQty(x.order_qty_micro));
+      input.dataset.item = x.item_id;
+      const box2 = el('span', 'ord-want'); box2.append(input, el('span', null, unit)); const hint = el('div', 'muted'); want.append(box2, hint);
+      const cost = el('td', 'num'); table.row(...cells, want, cost).dataset.item = x.sku;
+      const read = () => {                         // null: not a quantity; 0: not ordered this time
+        const n = parseCount(input.value); if (n === null) return null;
+        if (!n) return 0;
+        if (!x.pack_id) return { order_qty_micro: n };
+        return /^\d{1,6}$/.test(input.value.trim()) ? { pack_count: Number(input.value), order_qty_micro: Number(input.value) * x.pack_qty_micro } : null;
+      };
+      const net = (q) => (x.unit_cost_micro === null || !q ? null : Number((BigInt(x.unit_cost_micro) * BigInt(q.order_qty_micro) * 2n + SCALE * SCALE) / (2n * SCALE * SCALE)));
+      return { x, input, read, net, show: () => {
+        const q = read(); input.classList.toggle('invalid', q === null);
+        hint.textContent = q && x.pack_id ? `= ${formatQty(q.order_qty_micro, x.uom)}` : q === 0 ? 'ei telli' : q === null ? 'vigane kogus' : '';
+        cost.textContent = q === 0 || q === null ? '—' : x.unit_cost_micro === null ? 'hind teadmata' : formatEuro(net(q));
+      }, typed: () => st.ordered.set(at, input.value) };
+    });
+    if (lines.length) box.append(table);
+    if (made) return box;
+    const total = el('p', 'inv-total'); const more = orderText(who, wh, open); const msg = el('div'); msg.setAttribute('role', 'alert');
+    const wanted = () => rows.map((r) => ({ ...r, q: r.read() })).filter((r) => r.q);
+    const show = () => {
+      for (const r of rows) r.show();
+      const some = wanted(); const blank = some.filter((r) => r.x.unit_cost_micro === null).length;
+      total.hidden = !some.length; total.textContent = blank < some.length ? `Kokku umbes ${formatEuro(some.reduce((a, r) => a + (r.net(r.q) || 0), 0))}${blank ? ` · ${blank} kaubal pole hinda` : ''}` : '';
+      more.write(some.map((r) => ({ ...r.x, ...r.q })));
+    };
+    for (const r of rows) r.input.addEventListener('input', () => { r.typed(); show(); });
+    const act = el('div', 'ord-bar'); let from = null; let fresh = null;
+    if (!sid) {
+      from = el('select', 'ord-from'); from.append(option('', '– vali tarnija –'), ...st.suppliers.map((s) => option(s.id, s.name)), option('new', '+ uus tarnija…'));
+      fresh = el('input', 'ord-new-from'); fresh.placeholder = 'Tarnija nimi'; fresh.maxLength = 200; const named = field('Uus tarnija', fresh);
+      from.value = st.ordered.get(`${key}/from`) || ''; fresh.value = st.ordered.get(`${key}/new`) || ''; named.hidden = from.value !== 'new';
+      from.addEventListener('change', () => { st.ordered.set(`${key}/from`, from.value); named.hidden = from.value !== 'new'; if (!named.hidden) fresh.focus(); });
+      fresh.addEventListener('input', () => st.ordered.set(`${key}/new`, fresh.value));
+      act.append(field('Kellelt tellid?', from), named);
+    }
+    // Goods that are not below their minimum: this supplier's own first. The rest is ordered in kg, l or pieces.
+    const add = el('select', 'ord-add'); add.append(option('', '+ lisa kaup…'));
+    const free = goods.filter((x) => !lines.some((l) => l.item_id === x.item_id));
+    const own = sid ? free.filter((x) => x.supplier_id === sid) : [];
+    for (const [title, some] of [['Sellelt tarnijalt ostetud', own], [own.length ? 'Muud kaubad' : 'Kaubad', free.filter((x) => !own.includes(x))]]) {
+      if (!some.length) continue;
+      const part = el('optgroup'); part.label = title; part.append(...some.map((x) => option(x.item_id, x.name))); add.append(part);
+    }
+    add.addEventListener('change', () => {
+      const id = Number(add.value); if (!id) return;
+      st.extra.set(key, [...(st.extra.get(key) || []), id]); redraw(`.ord-qty[data-item="${id}"]`);
+    });
+    if (free.length) { const f = field('Lisa kaup', add); f.classList.add('ord-more'); box.append(f); }
+    const go = el('button', 'primary-btn', 'Märgi tellituks'); go.type = 'button'; go.dataset.act = 'ordered'; act.append(go);
+    if (st.extra.has(key) && !advised.length) {
+      const drop = el('button', 'secondary-btn', 'Loobu'); drop.type = 'button'; drop.dataset.act = 'drop'; act.append(drop);
+      press(drop, 'click', () => { forgetOrder(key); box.remove(); });
+    }
+    onEnter(table, (at) => { const next = nextField(table, at); if (next) { next.focus(); next.select(); } else go.focus(); });
+    press(go, 'click', async () => {
+      msg.replaceChildren();
+      const bad = rows.find((r) => r.read() === null); if (bad) { refuse(msg, `${bad.x.name}: kogus on vigane (nt ${bad.x.pack_id ? '3' : '10 või 0,5'}).`, bad.input); return; }
+      const some = wanted(); if (!some.length) { refuse(msg, rows.length ? 'Kirjuta vähemalt ühele kaubale kogus.' : 'Lisa vähemalt üks kaup.', rows[0]?.input || add); return; }
+      const isNew = !sid && from.value === 'new';
+      let supplier = sid || Number(from.value);
+      if (isNew && !fresh.value.trim()) { refuse(msg, 'Sisesta tarnija nimi.', fresh); return; }
+      if (!isNew && !supplier) { refuse(msg, 'Vali tarnija.', from); return; }
+      go.disabled = true;
+      try {
+        if (isNew) {
+          const { data } = await api('/api/v1/inventory/suppliers', { method: 'POST', body: { code: freeCode(fresh.value), name: fresh.value.trim() } });
+          supplier = data.id; st.suppliers.push(data);           // it exists now: a second press orders from it, not from one more
+          from.insertBefore(option(data.id, data.name), from.lastElementChild); from.value = String(data.id);
+          st.ordered.set(`${key}/from`, from.value); st.ordered.delete(`${key}/new`); fresh.value = ''; fresh.parentElement.hidden = true;
+        }
+        await api('/api/v1/inventory/orders', { method: 'POST', body: { supplier_id: supplier, warehouse_id: wh, lines: some.map(({ x, q }) => ({ item_id: x.item_id,
+          was_on_way_micro: x.on_way_qty_micro, ...(q.pack_count ? { pack_id: x.pack_id, pack_count: q.pack_count } : { qty_micro: q.order_qty_micro }) })) } });
+        forgetOrder(key);
+        await renderOrder(body, { ok: `Märgitud tellituks: ${supplierName(supplier)}.` });
+      } catch (e) {
+        go.disabled = false;
+        if (e instanceof ApiError && e.status === 409) await renderOrder(body, { error: errText(e) }); else msg.replaceChildren(stateBox('error', errText(e)));
+      }
+    });
+    show(); box.append(total, act, msg, more);
+    return box;
+  }
+
+  function forgetOrder(key) {
+    st.extra.delete(key);
+    for (const k of [...st.ordered.keys()]) if (k.startsWith(`${key}/`)) st.ordered.delete(k);
+  }
+
+  /** An order nobody advised: the supplier, and the warehouse when there are several. Then goods are added to it. */
+  function newOrder(places, body) {
+    const row = el('div', 'ord-bar'); row.id = 'ord-new'; row.dataset.noDraft = '';
+    const who = el('select'); who.id = 'ord-new-supplier';
+    who.append(option('', '– vali tarnija –'), ...st.suppliers.map((x) => option(x.id, x.name)), option('new', '+ uus tarnija…'));
+    const where = el('select'); where.id = 'ord-new-warehouse'; where.append(...places.map((x) => option(x.id, x.name)));
+    where.value = String((places.find((x) => String(x.id) === st.last.order) || places.find((x) => x.is_default) || places[0]).id);
+    where.addEventListener('change', () => { st.last.order = where.value; });
+    if (places.length > 1) row.append(field('Ladu', where));
+    row.append(field('Uus tellimus tarnijale', who));
+    who.addEventListener('change', async () => {
+      if (!who.value) return;
+      const key = orderKey(Number(where.value), who.value === 'new' ? null : Number(who.value));
+      if (!st.extra.has(key)) st.extra.set(key, []);
+      if (who.value === 'new') st.ordered.set(`${key}/from`, 'new');
+      st.orderAt = key;                            // whoever draws next goes there: a live update may come first (F123)
+      try { await renderOrder(body); } catch (e) { st.orderAt = null; body.querySelector('#ord-msg')?.replaceChildren(stateBox('error', errText(e))); }
+    });
+    return row;
+  }
+
+  async function renderOrder(body, flash = null) {
+    const gen = ++stockGen;
+    const [{ data }, { data: sent }] = await Promise.all([api('/api/v1/inventory/to-order'), api('/api/v1/inventory/orders')]);
+    const groups = new Map();
+    const group = (wh, sid, made = false) => {
+      const key = made ? `${wh}/made` : orderKey(wh, sid);
+      if (!groups.has(key)) groups.set(key, { wh, sid, made, advised: [], goods: [] });
+      return groups.get(key);
+    };
+    for (const x of data.lines) group(x.warehouse_id, x.supplier_id, x.made).advised.push(x);
+    for (const key of st.extra.keys()) { const [wh, sid] = key.split('/'); group(Number(wh), Number(sid) || null); }
+    const goods = new Map(await Promise.all([...new Set([...groups.values()].filter((g) => !g.made).map((g) => g.wh))].map(async (wh) =>
+      [wh, (await api(`/api/v1/inventory/orderable?warehouse_id=${wh}`)).data.lines])));
+    for (const g of groups.values()) if (!g.made) g.goods = goods.get(g.wh);
+    await pressOver();
+    if (gen !== stockGen) return;
+    const open = new Set([...body.querySelectorAll('.ord-text[open]')].map((d) => d.closest('section').dataset.order));
+    const seen = body.querySelector('#ord-done')?.open;
+    const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.id = 'ord-back';
+    back.addEventListener('click', () => { st.order = null; st.orderAt = null; renderStock(body); });
+    const set = el('button', 'secondary-btn', 'Määra miinimumid'); set.type = 'button'; set.id = 'ord-levels';
+    set.addEventListener('click', () => { st.order = 'levels'; renderLevels(body); });
+    const bar = el('div', 'ord-bar'); bar.append(back, set);
+    const said = el('div'); said.id = 'ord-msg'; said.setAttribute('role', flash?.error ? 'alert' : 'status');
+    if (flash) said.append(stateBox(flash.error ? 'error' : 'ok', flash.error || flash.ok));
+    body.replaceChildren(bar, said);
+    const places = st.warehouses.filter((w) => w.can_receive); if (places.length) body.append(newOrder(places, body));
+    for (const [key, g] of groups) if (!g.advised.length) body.append(adviceGroup(key, g, body, open.has(key)));
+    const coming = sent.filter((o) => o.state === 'open'); const done = sent.filter((o) => o.state !== 'open');
+    if (coming.length) body.append(el('div', 'section-label', 'Teel'), ...coming.map((o) => sentOrder(o, body, open.has(o.id))));
+    body.append(el('div', 'section-label', 'Vaja tellida'));
+    if (data.lines.length) body.append(el('p', 'muted', 'Siin on kaup, mida koos teel olevaga on alla sinu määratud miinimumi. Tarnija, pakend ja hind on viimaselt kinnitatud ostult. Programm ise tarnijale midagi ei saada: kopeeri tellimuse tekst, saada see ja vajuta „Märgi tellituks“.'));
+    if (!data.lines.length) body.append(el('p', 'muted-p', 'Midagi pole vaja tellida. Kui mõnel kaubal miinimumi veel pole, vajuta „Määra miinimumid“. Muud kaupa saad tellida, kui valid ülevalt tarnija.'));
+    for (const [key, g] of groups) if (g.advised.length) body.append(adviceGroup(key, g, body, open.has(key)));
+    if (done.length) {
+      const old = el('details'); old.id = 'ord-done'; old.open = Boolean(seen);
+      old.append(el('summary', null, `Lõpetatud tellimused (${done.length})`), ...done.map((o) => sentOrder(o, body, false))); body.append(old);
+    }
+    if (st.orderAt) {
+      const box = body.querySelector(`[data-order="${st.orderAt}"]`); st.orderAt = null;
+      box?.scrollIntoView({ block: 'center' }); box?.querySelector('.ord-add')?.focus();
+    }
+  }
+
+  /** Two numbers for each goods in one warehouse; Enter goes down the list. Only changed lines are sent. */
+  async function renderLevels(body, flash) {
+    const gen = ++stockGen;
+    const { data: { warehouses } } = await api('/api/v1/inventory/to-order');       // the ones this person looks after
+    const mine = st.warehouses.filter((w) => warehouses.includes(w.id));
+    const wh = mine.find((w) => String(w.id) === st.last['levels-wh']) || mine.find((w) => w.is_default) || mine[0];
+    const rows = wh ? (await api(`/api/v1/inventory/levels?warehouse_id=${wh.id}`)).data : [];
+    await pressOver();
+    if (gen !== stockGen || st.order !== 'levels') return;
+    const msg = el('div'); msg.id = 'lvl-msg'; msg.setAttribute('role', 'status');
+    if (flash) msg.append(stateBox('ok', flash));
+    const back = el('button', 'secondary-btn', '← Tellimine'); back.type = 'button'; back.id = 'lvl-back';
+    const head = el('div', 'ord-bar'); head.append(back);
+    const unsaved = () => { refuse(msg, 'Siin on salvestamata muudatusi. Vajuta enne „Salvesta miinimumid“.', lines.find((x) => x.changed()).low); };
+    back.addEventListener('click', () => { if (lines.some((x) => x.changed())) { unsaved(); return; } st.order = 'list'; renderOrder(body); });
+    const lines = [];
+    body.replaceChildren(head, el('div', 'section-label', 'Miinimumid'),
+      el('p', 'muted', 'Kirjuta, millisest kogusest allapoole on aeg juurde tellida ja kui palju peaks laos siis olema. Tühi lahter: seda kaupa ei jälgita. „Telli kuni“ võib jääda tühjaks, siis tellitakse miinimumini.'));
+    if (!wh) { body.append(el('p', 'muted-p', 'Sinu asukohal pole veel ladu.')); return; }
+    if (!rows.length) { body.append(el('p', 'muted-p', 'Laokaupu pole veel. Lisa need vahelehel „Kaubad“.')); return; }
+    const top = el('div', 'ord-bar');
+    if (mine.length > 1) {
+      const sel = el('select'); sel.id = 'lvl-wh'; sel.append(...mine.map((w) => option(w.id, w.name, w === wh)));
+      sel.addEventListener('change', () => {
+        if (lines.some((x) => x.changed())) { sel.value = String(wh.id); unsaved(); return; }
+        st.last['levels-wh'] = sel.value; renderLevels(body);
+      });
+      const f = field('Ladu', sel); f.dataset.noDraft = ''; top.append(f);
+    }
+    const find = el('input'); find.type = 'search'; find.id = 'lvl-find'; find.placeholder = 'nimi või kood';
+    top.append(field('Otsi kaupa', find));
+    const table = el('div', 'lvl-lines');
+    for (const x of rows) {
+      const unit = UOM_ET[x.uom] || x.uom; const tr = el('div', 'lvl-line'); tr.dataset.item = x.sku;
+      const box = (cls, label, v) => {
+        const i = el('input', cls); i.inputMode = 'decimal'; i.autocomplete = 'off'; i.value = v === null ? '' : inputQty(v);
+        i.setAttribute('aria-label', `${x.name}: ${label} (${unit})`);
+        return [i, field(`${label[0].toUpperCase()}${label.slice(1)} (${unit})`, i)];
+      };
+      const [low, a] = box('lvl-min', 'telli, kui alla', x.min_qty_micro); const [top2, b] = box('lvl-target', 'telli kuni', x.target_qty_micro);
+      const read = (i) => (i.value.trim() === '' || parseCount(i.value) === 0 ? null : parseQty(i.value) ?? undefined);   // undefined = not a quantity
+      lines.push({ x, tr, low, top: top2, read: () => [read(low), read(top2)],
+        changed: () => read(low) !== x.min_qty_micro || read(top2) !== x.target_qty_micro });
+      const what = el('div', 'lvl-what'); what.append(el('strong', null, x.name), el('span', 'muted', `laos ${formatQty(x.qty_micro, x.uom)}`));
+      tr.append(what, a, b); table.append(tr);
+    }
+    find.addEventListener('input', () => {
+      const q = find.value.trim().toLocaleLowerCase('et');
+      for (const { x, tr } of lines) tr.hidden = Boolean(q) && !`${x.name} ${x.sku}`.toLocaleLowerCase('et').includes(q);
+    });
+    const save = el('button', 'primary-btn', 'Salvesta miinimumid'); save.type = 'button'; save.id = 'lvl-save';
+    onEnter(table, (from) => { const next = nextField(table, from); if (next) { next.focus(); next.select(); } else save.focus(); });
+    press(save, 'click', async () => {
+      msg.replaceChildren();
+      const send = lines.filter((x) => x.changed());
+      const show = (ln, text, input) => { ln.tr.hidden = false; refuse(msg, `${ln.x.name}: ${text}`, input); };
+      for (const ln of send) {
+        const [low, target] = ln.read();
+        if (low === undefined || target === undefined) { show(ln, 'kogus on vigane (nt 10 või 0,5).', low === undefined ? ln.low : ln.top); return; }
+        if (target !== null && low === null) { show(ln, 'kirjuta ka, millisest kogusest alates tellida.', ln.low); return; }
+        if (target !== null && target < low) { show(ln, '„Telli kuni“ ei saa olla väiksem kui „Telli, kui alla“.', ln.top); return; }
+      }
+      if (!send.length) { msg.append(stateBox('ok', 'Midagi pole muudetud.')); return; }
+      try {
+        await api('/api/v1/inventory/levels', { method: 'PUT', body: { warehouse_id: wh.id, lines: send.map((ln) => {
+          const [low, target] = ln.read();
+          return { item_id: ln.x.item_id, min_qty_micro: low, target_qty_micro: target, was_min: ln.x.min_qty_micro, was_target: ln.x.target_qty_micro };
+        }) } });
+      } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); return; }
+      announce('Miinimumid salvestatud');
+      await renderLevels(body, `Salvestatud (${send.length}).`);
+    });
+    const foot = el('div', 'ord-bar lvl-foot'); foot.append(save, msg);
+    body.append(top, table, foot);
+  }
+
+  /** Owner gate 18.12: a late invoice difference whose goods could not be followed is never
+   * booked as cost of goods sold; it is shown here, open, until finance decides. */
+  const VARIANCE_REASON = {
+    mixed_stock: 'Kaup oli segatud vanema varuga ja läks mitmes suunas',
+    supplier_return: 'Osa kaubast tagastati tarnijale',
+    unexplained: 'Koguse vähenemine pole laoliikumistest jälitatav',
+    too_deep: 'Liikumiste ahel on liiga pikk',
+    production_output: 'Tootmise väljund pole üheselt määratud',
+    no_inflow: 'Laosse saabumist ei leitud',
+    mixed_refund: 'Segatud varust müüdud kaup tuli tagastusega lattu tagasi – pole teada, kumb partii',
+    ambiguous_sale_ref: 'Algne müügirida või selle laokanne ei ole üheselt tõendatud',
+  };
+  function varianceBox(rows) {
+    const box = el('section', 'inv-variances'); box.id = 'inv-variances';
+    const sum = rows.reduce((a, v) => a + v.amount_cents, 0);
+    box.append(el('div', 'section-label', 'Avatud hinnavahed'),
+      el('p', 'muted', `Hilinenud ostuarve hinnavahe ${formatEuro(sum)}, mida ei saanud kindlalt kaubaga siduda. `
+        + 'Seda ei ole kantud laoväärtusse ega müügikuluks – otsuse teeb raamatupidaja.'));
+    const table = el('table', 'sales-table'); const th = el('thead'); const hr = el('tr');
+    for (const h of ['Arve', 'Kaup', 'Ladu', 'Summa', 'Põhjus']) hr.append(el('th', null, h));
+    th.append(hr); const tb = el('tbody');
+    for (const v of rows) {
+      const tr = el('tr'); tr.dataset.variance = String(v.id);
+      tr.append(el('td', null, v.doc_no), el('td', null, item(v.item_id)?.name || `kaup ${v.item_id}`),
+        el('td', null, whName(v.warehouse_id)), el('td', 'num', formatEuro(v.amount_cents)),
+        el('td', null, VARIANCE_REASON[v.reason] || v.reason));
+      tb.append(tr);
+    }
+    rowsOf(table, th, tb); box.append(table);
+    return box;
+  }
+
+  function supplierSource(d, m, itemId) {
+    const supplier = st.suppliers.find(x => x.id === d.supplier_id);
+    const type = d.doc_type === 'delivery_note' ? 'Saateleht' : 'Ostuarve';
+    const panel = el('div', 'movement-document');
+    panel.append(el('strong', null, `${type} ${d.doc_no}`),
+      el('p', null, `${supplier?.name || 'Tarnija nr ' + d.supplier_id} · ${d.doc_date} · ${whName(d.warehouse_id)}`),
+      el('p', null, `Dokumendi netosumma ${formatEuro(d.net_cents)}`));
+    // Only a receipt's movement ref_line is a supplier line number.
+    // On a revaluation or return it identifies a posting, not an invoice row.
+    if (m.kind === 'receipt') {
+      const row = d.lines.find(l => l.line_no === m.ref_line && l.item_id === itemId);
+      if (row) {
+        const product = item(row.item_id);
+        panel.append(el('p', 'movement-document-line', `Rida ${row.line_no}: ${product?.name || 'Kaup nr ' + row.item_id} · ` +
+          `dokumendil ${formatQty(row.qty_micro, product?.uom || '')} · neto ${formatEuro(row.net_cents)}`));
+      } else {
+        panel.append(el('p', 'muted', 'Täpset dokumendirida ei leitud.'));
+      }
+    }
+    return panel;
+  }
+
+  function productionSource(batch) {
+    const panel = el('div', 'movement-production');
+    panel.dataset.batch = batch.id;
+    panel.append(el('strong', null, `Tootmispartii: ${batch.name}`),
+      el('p', null, `${when(batch.created_at)} · ${whName(batch.warehouse_id)} · Retsepti versioon ${batch.recipe_version}`),
+      el('p', null, `Toodetud ${formatQty(batch.output_qty_micro, batch.uom)} · partii omahind ${formatEuro(batch.cost_cents)}`));
+    if (batch.stock_entries.length) panel.append(stockEntriesList(batch.stock_entries, false));
+    else panel.append(el('p', 'muted', 'Selle partii laokandeid ei leitud.'));
+    return panel;
+  }
+
+  // The movement already records its exact source. Never search by price, date,
+  // or item name. Each source applies its own existing read permissions.
+  function movementSource(m, itemId) {
+    const sale = m.ref_type === 'sale' && m.kind === 'sale_consumption';
+    const refund = m.ref_type === 'refund' && ['refund_restock', 'refund_late_cost'].includes(m.kind);
+    const purchase = m.ref_type === 'supplier_document' &&
+      ['receipt', 'supplier_return', 'invoice_adjustment', 'cogs_adjustment'].includes(m.kind);
+    const production = m.ref_type === 'production' && ['production_consumption', 'production_output'].includes(m.kind);
+    if (!m.ref_id || (!sale && !refund && !purchase && !production)) return null;
+    const label = sale ? 'Müügitšekk' : refund ? 'Tagastustšekk' : production ? 'Tootmispartii' :
+      m.kind === 'supplier_return' ? 'Algne ostudokument' : 'Ostudokument';
+    const details = el('details', 'movement-receipt');
+    details.dataset.movement = String(m.id);
+    details.append(el('summary', null, label));
+    const output = el('div'); output.setAttribute('aria-live', 'polite'); details.append(output);
+    let loading = false;
+    async function load() {
+      if (loading) return;
+      loading = true;
+      output.replaceChildren(el('p', 'muted', 'Laadin dokumenti…'));
+      try {
+        const ref = encodeURIComponent(m.ref_id);
+        const path = purchase ? `/api/v1/inventory/documents/${ref}` :
+          production ? `/api/v1/inventory/production/${ref}` : `/api/v1/${sale ? 'sales' : 'refunds'}/${ref}/receipt.txt`;
+        const { data } = await api(path);
+        output.replaceChildren(purchase ? supplierSource(data, m, itemId) :
+          production ? productionSource(data) : el('pre', 'recon-detail', data));
+      } catch (e) {
+        const retry = el('button', 'secondary-btn', 'Proovi uuesti'); retry.type = 'button';
+        retry.addEventListener('click', load);
+        output.replaceChildren(stateBox('error', e.status === 403
+          ? 'Selle dokumendi vaatamiseks pole õigust.' : errText(e)), retry);
+      } finally { loading = false; }
+    }
+    details.addEventListener('toggle', () => { if (details.open) load(); });
+    return details;
   }
 
   async function renderCard(body) {
     const gen = ++stockGen;
     const r = st.card;
-    const { data: moves } = await api(`/api/v1/inventory/items/${r.item_id}/card`);
+    // A live redraw (a sale at the till) must not wipe the pack form someone is typing in: the panel
+    // of the same item is kept as it is (typed text, open state, messages); it is built only for a new item.
+    const kept = body.querySelector('#inv-packs');
+    const reuse = kept && kept.dataset.item === String(r.item_id);
+    const [{ data: moves }, packs, use] = await Promise.all([api(`/api/v1/inventory/items/${r.item_id}/card`),
+      reuse ? kept : packsPanel(r), reuse ? null : useFold(r)]);
+    await pressOver();
     if (gen !== stockGen) return;
-    body.replaceChildren();
-    const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.addEventListener('click', () => { st.card = null; renderStock(body); });
-    body.append(back, el('div', 'section-label', `Laokaart: ${r.name}`));
+    // The panel may have been replaced while the card was being read (a pack was just saved): the one
+    // on screen now is the current one, putting ``kept`` back would hide the new pack.
+    const shown = body.querySelector('#inv-packs');
+    const panel = shown && shown.dataset.item === String(r.item_id) ? shown : packs;
+    // Keep an open source document on a live stock refresh, like the pack editor.
+    const opened = new Map(reuse ? [...body.querySelectorAll('.movement-receipt[open]')]
+      .map(d => [d.dataset.movement, d]) : []);
+    // The same item's panel is not even moved: taking it out and putting it back would drop the keyboard
+    // focus, and the rest of a half-typed name would go nowhere (F69). Only the table below is new.
+    if (panel === shown) while (panel.nextSibling) panel.nextSibling.remove();
+    else {
+      const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.addEventListener('click', () => { st.card = null; renderStock(body); });
+      body.replaceChildren(back, el('div', 'section-label', `Laokaart: ${r.name}`), use, panel);
+    }
     const table = el('table', 'sales-table inv-card'); const th = el('thead'); const hr = el('tr');
-    for (const h of ['Kuupäev', 'Liik', 'Ladu', 'Kogus', 'Väärtus', 'Omahinda (kulu)']) hr.append(el('th', null, h));
+    for (const h of ['Kuupäev', 'Liik', 'Ladu', 'Kogus', 'Väärtus', 'Omahinda (kulu)', 'Alusdokument']) hr.append(el('th', null, h));
     th.append(hr); const tb = el('tbody');
     for (const m of moves) {
       const tr = el('tr'); tr.dataset.kind = m.kind;
       tr.append(el('td', null, m.business_date), el('td', null, KIND_ET[m.kind] || m.kind), el('td', null, whName(m.warehouse_id)),
-        el('td', 'num', m.qty_micro ? formatQty(m.qty_micro, r.uom) : '—'), el('td', 'num', formatEuro(m.value_cents)),
+        el('td', 'num', m.qty_micro ? formatQty(m.qty_micro, r.uom) : '—'), costCell(m.value_cents),
         el('td', 'num', m.cogs_cents ? formatEuro(m.cogs_cents) : ''));
+      const source = el('td');
+      // The papers of another place are refused to its neighbour: no link that only says no (F117).
+      const details = m.value_cents == null ? null : opened.get(String(m.id)) || movementSource(m, r.item_id);
+      if (details) source.append(details);
+      tr.append(source);
       tb.append(tr);
     }
-    table.append(th, tb); body.append(table);
+    rowsOf(table, th, tb); body.append(...hiddenNote(moves), table);
+  }
+
+  // Where goods are used, on a page of its own (from „Kaubad“) or folded on the stock card.
+  async function renderUse(body, r, goBack) {
+    const panel = await usePanel({ id: r.id, name: r.name, uom: r.uom });
+    if (!body.isConnected) return;
+    const back = el('button', 'secondary-btn', '← Kaubad'); back.type = 'button'; back.id = 'use-back';
+    back.addEventListener('click', () => {
+      if (work.in(panel)) { refuse(panel.querySelector('#use-msg'), 'Siin on salvestamata muudatusi. Salvesta need või vajuta „Loobu“.'); return; }
+      goBack();
+    });
+    body.replaceChildren(back, el('div', 'section-label', `Kus kasutatakse: ${r.name}`), panel);
+  }
+  async function useFold(r) {
+    const box = el('details', 'inv-packs'); box.id = 'inv-use'; const head = el('summary');
+    const count = (n) => { head.textContent = `Kus kasutatakse (${n})`; };
+    box.append(head, await usePanel({ id: r.item_id, name: r.name, uom: r.uom }, count));
+    return box;
+  }
+
+  /** Every recipe with these goods and the quantity in it. The quantity is corrected in place; other goods can take
+   * their place in all or some of the recipes. Saved together or not at all, as new versions of the recipes. */
+  async function usePanel(r, count = () => {}) {
+    const box = el('div', 'use-box');
+    const load = async () => (await api(`/api/v1/inventory/items/${r.id}/used-in`)).data;
+    const keyOf = (x) => `${x.product_id || ''}/${x.output_item_id || ''}/${x.valid_from}`;
+    const draw = (d, note = null, before = null) => {
+      count(d.recipes.length + d.offers.length);
+      const msg = el('div'); msg.id = 'use-msg'; msg.setAttribute('role', 'status'); if (note) msg.append(note);
+      if (d.offers.length) box.replaceChildren(el('p', null, `Müüakse otse laost: ${d.offers.join(', ')}.`)); else box.replaceChildren();
+      if (!d.recipes.length) { box.append(...(d.offers.length ? [] : [el('p', 'muted', 'Seda kaupa ei kasuta ükski retsept.')]), msg); return; }
+      const to = el('select'); to.id = 'use-to'; to.append(option('', `– ei vaheta, jääb ${r.name} –`));
+      goodsSelect(to, st.items.filter((x) => x.id !== r.id), { skip: r.id }); if (before) to.value = before.to;
+      const other = () => item(Number(to.value)) || null;
+      const table = el('table', 'ord-lines use-lines'); const hr = el('tr'); const tb = el('tbody');
+      hr.append(el('th', null, 'Retsept'), el('th', 'num', 'Kogus')); const th = el('thead'); th.append(hr);
+      const go = el('button', 'primary-btn', 'Salvesta'); go.type = 'button'; go.id = 'use-save';
+      let gen = 0; let timer = null;
+      const costs = () => {                        // only the answer to the latest quantities is shown; the old sum goes away at once
+        const mine = ++gen; clearTimeout(timer);
+        timer = setTimeout(async () => {
+          const lines = rows.map((x) => x.now()).filter(Boolean); let data = [];
+          if (lines.length) { try { ({ data } = await api(`/api/v1/inventory/items/${r.id}/used-in/preview`, { method: 'POST', body: { lines } })); } catch { /* saving tells what is wrong */ } }
+          if (mine === gen) for (const x of rows) { const c = data.find((y) => y.recipe_id === x.x.recipe_id); if (c) x.showCost(c); }
+        }, 150);
+        for (const x of rows) x.cost.textContent = '';
+      };
+      const rows = d.recipes.map((x) => {
+        const tr = el('tr'); tr.dataset.recipe = x.name;
+        const own = () => to.value !== '' && Number(to.value) === x.output_item_id;      // a recipe cannot take its own goods
+        const tick = el('input'); tick.type = 'checkbox'; tick.checked = true; tick.setAttribute('aria-label', `Vaheta: ${x.name}`);
+        const lab = el('label', 'grp-pick use-tick'); lab.append(tick);
+        const open = el('button', 'link-btn', x.name); open.type = 'button'; open.setAttribute('aria-label', `Ava retsept: ${x.name}`);
+        open.addEventListener('click', () => {
+          if (x.product_id) st.recipeOffer = x.product_id; else st.prodItem = x.output_item_id;
+          putAside(); st.tab = x.product_id ? 'recipes' : 'production'; st.card = null; render(root);
+        });
+        const name = el('div', 'use-name'); const c1 = el('td'); c1.append(name);
+        const made = x.product_id ? 'ühes portsjonis' : `partii, millest valmib ${exactQty(x.yield_micro, x.output_uom)}`;
+        const about = [made, x.later && `kehtib alates ${x.valid_from}`, !x.in_use && 'praegu seda retsepti ei kasutata'].filter(Boolean).join('; ');
+        if (about) c1.append(el('div', 'muted', about));
+        const c2 = el('td', 'num'); c1.dataset.label = 'Retsept'; c2.dataset.label = 'Kogus';
+        if (!x.in_use) { c2.append(el('span', null, exactQty(x.qty_micro, r.uom))); name.append(open); tr.append(c1, c2); tb.append(tr); return null; }
+        name.append(lab, open);
+        const qty = el('input', 'use-qty'); qty.inputMode = 'decimal'; qty.setAttribute('aria-label', `${x.name}: kogus`);
+        const unit = unitPick('use-unit', false); const want = el('span', 'ord-want'); want.append(qty, unit);
+        const hint = el('div', 'muted use-hint'); const cost = el('div', 'muted use-hint use-cost'); c2.append(want, hint, cost);
+        const uomNow = () => (other() && tick.checked ? other().uom : r.uom);
+        let uom = null; let wish = true;           // the person's own tick: it comes back when another goods is chosen
+        const read = () => parseQtyIn(qty.value, unit.isSmall());
+        const tell = () => {
+          const now = read(); const swap = other() && tick.checked; const has = swap && x.others.find((o) => o.item_id === other().id);
+          hint.textContent = own() ? 'See ongi kaup, mida siin tehakse.'
+            : has && now ? `${other().name} on selles juba ${exactQty(has.qty_micro, uom)}; kokku tuleb ${exactQty(has.qty_micro + now, uom)}.`
+              : uom !== r.uom || (now !== null && now !== x.qty_micro) ? `Seni ${exactQty(x.qty_micro, r.uom)}.` : '';
+        };
+        const sync = () => {
+          tick.disabled = own(); tick.checked = wish && !own();
+          if (uomNow() !== uom) {                  // a quantity in another unit is never guessed: it is asked for
+            uom = uomNow(); unit.set(uom, uom === r.uom && readsSmall(x.qty_micro, uom)); qty.value = uom === r.uom ? inputQty(x.qty_micro, unit.isSmall()) : '';
+          }
+          tell();
+        };
+        tick.addEventListener('change', () => { wish = tick.checked; sync(); costs(); });
+        qty.addEventListener('input', () => { tell(); costs(); }); unit.addEventListener('change', () => { tell(); costs(); });
+        sync();
+        const old = before?.rows.get(keyOf(x));
+        if (old) { wish = old.tick; sync(); if (old.was === x.qty_micro && old.uom === uom) { unit.set(uom, old.small); qty.value = old.text; tell(); } }
+        tr.append(c1, c2); tb.append(tr);
+        const per = x.product_id ? '' : `/${UOM_ET[x.output_uom]}`;
+        return { x, qty, sync, cost, showCost: (d) => {
+          const { now: was, then } = d;
+          if (then.cost_cents == null) { cost.textContent = `${then.no_price.join(', ')}: ostuhinda veel ei ole, omahinda ei saa arvutada.`; return; }
+          const step = (key, show) => (was[key] == null || was[key] === then[key] ? '' : `${show(was[key])} → `) + show(then[key]);
+          const pct = (bp) => `${(bp / 100).toLocaleString('et-EE', { maximumFractionDigits: 1 })}\u00a0%`;
+          cost.textContent = `Omahind ${step('cost_cents', (c) => formatEuro(c) + per)}${then.food_cost_bp == null ? '' : `, toorainekulu ${step('food_cost_bp', pct)}`}`;
+        }, now: () => { const q = read(); const swap = other() && tick.checked; return q === null ? null : { recipe_id: x.recipe_id, item_id: swap ? other().id : r.id, qty_micro: q }; },
+          state: () => ({ tick: wish, was: x.qty_micro, uom, small: unit.isSmall(), text: qty.value }),
+          line: () => {
+            const swap = other() && tick.checked; const q = read();
+            if (q === null) throw wrong(`${x.name}: ${qty.value.trim() ? `„${qty.value.trim()}“ ei ole kogus. Kirjuta näiteks 0,5.` : 'kogus puudub.'}`, qty);
+            return swap || q !== x.qty_micro ? { recipe_id: x.recipe_id, item_id: swap ? other().id : r.id, qty_micro: q } : null;
+          } };
+      }).filter(Boolean);
+      table.append(th, tb);
+      const ticks = () => { for (const c of table.querySelectorAll('.use-tick')) c.hidden = !other(); };      // only when there is a swap
+      to.addEventListener('change', () => { msg.replaceChildren(); ticks(); rows.forEach((x) => x.sync()); costs(); }); ticks(); costs();
+      onEnter(table, (from) => { const all = rows.map((x) => x.qty); const next = all[all.indexOf(from) + 1]; if (next) { next.focus(); next.select(); } else go.focus(); });
+      const off = el('button', 'secondary-btn', 'Loobu'); off.type = 'button'; off.id = 'use-cancel';
+      off.addEventListener('click', () => { work.settle(box); draw(d); });
+      press(go, 'click', async () => {
+        msg.replaceChildren();
+        try {
+          const lines = rows.map((x) => x.line()).filter(Boolean);
+          if (!lines.length) { refuse(msg, to.value ? 'Märgi vähemalt üks retsept.' : 'Midagi ei ole muudetud. Vali uus kaup või muuda kogust.', to.value ? null : to); return; }
+          const { data } = await api(`/api/v1/inventory/items/${r.id}/used-in`, { method: 'POST', body: { lines } });
+          const text = to.value && lines.some((x) => x.item_id !== r.id) ? `Vahetatud: ${r.name} → ${other().name}. ` : '';
+          const ok = `${text}Muudetud retsepte: ${data.changed}. Varasemad müügid ei muutu.`;
+          work.settle(box); announce(ok); draw(data, stateBox('ok', ok)); box.querySelector('#use-msg').scrollIntoView({ block: 'nearest' });
+        } catch (e) {
+          if (e instanceof ApiError && /a recipe was changed meanwhile/.test(e.message)) {      // fresh rows; what was typed for the others stays
+            const typed = { to: to.value, rows: new Map(rows.map((x) => [keyOf(x.x), x.state()])) };
+            try { draw(await load(), stateBox('error', errText(e)), typed); work.add(box.querySelector('.use-qty')); return; } catch { /* the first refusal is shown */ }
+          }
+          msg.replaceChildren(stateBox('error', errText(e))); if (e.input) wrongField(e.input);
+        }
+      });
+      const acts = el('div', 'edit-actions'); acts.append(go, ...(rows.length ? [off] : []));
+      const swap = el('div', 'ord-bar'); swap.append(field('Vaheta teise kauba vastu', to));
+      const fresh = newIngredient((made) => { addNewGoods(box); to.value = String(made.id); to.dispatchEvent(new Event('change', { bubbles: true })); });
+      swap.append(fresh);
+      if (rows.length) box.append(swap, table, msg, el('p', 'muted', 'Muudatus kehtib tänasest kõigis kohtades. Varem müüdu ja tehtu ei muutu.'),
+        ...(wholeCompany() ? [] : [el('p', 'muted', 'Omahind on arvutatud sinu koha lao hindadega.')]), acts);
+      else box.append(table, msg);
+    };
+    draw(await load());
+    return box;
+  }
+
+  // P1: how this item is bought. Folded away until needed (progressive disclosure); the size of
+  // a pack never changes once made (old invoice lines stay true), so only the name and "in use".
+  async function packsPanel(r) {
+    const { data: all } = await api(`/api/v1/inventory/items/${r.item_id}/packs?include_inactive=true`);
+    const box = el('details', 'inv-packs'); box.id = 'inv-packs'; box.dataset.item = String(r.item_id);
+    const live = all.filter((x) => x.active);
+    box.append(el('summary', null, `Pakendid ja koodid (${live.length})`));
+    const supName = (id) => st.suppliers.find((x) => x.id === id)?.name || '';
+    const list = el('ul', 'inv-pack-list');
+    for (const x of all) {
+      const li = el('li'); li.dataset.pack = x.name;
+      const codes = [x.barcode && `ribakood ${x.barcode}`, x.supplier_sku && `${supName(x.supplier_id)} kood ${x.supplier_sku}`]
+        .filter(Boolean).join(' · ');
+      li.append(el('span', x.active ? null : 'muted', `${x.name} = ${formatQty(x.qty_micro, r.uom)}${codes ? ` · ${codes}` : ''}${x.active ? '' : ' (ei kasutata)'}`));
+      const tog = el('button', 'secondary-btn', x.active ? 'Lõpeta kasutus' : 'Võta uuesti kasutusse'); tog.type = 'button';
+      press(tog, 'click', async () => {
+        await api(`/api/v1/inventory/packs/${x.id}`, { method: 'PUT', body: { active: !x.active } });
+        packCache.delete(r.item_id); box.replaceWith(await packsPanel(r)); document.getElementById('inv-packs').open = true;
+      });
+      li.append(tog); list.append(li);
+    }
+    if (!all.length) list.append(el('li', 'muted', 'Pakendeid pole. Lisa, kui kaup tuleb kotis, kastis või pudelis.'));
+    const f = el('form', 'inv-pack-form'); f.noValidate = true;
+    const name = el('input'); name.id = 'pack-name'; name.placeholder = 'nt Kott 25 kg';
+    const size = el('input'); size.id = 'pack-size'; size.inputMode = 'decimal';
+    const code = el('input'); code.id = 'pack-barcode'; code.inputMode = 'numeric'; code.autocomplete = 'off';
+    const sup = el('select'); sup.id = 'pack-supplier'; sup.append(option('', '– kõik tarnijad –'), ...st.suppliers.map((x) => option(x.id, x.name)));
+    const sku = el('input'); sku.id = 'pack-sku'; sku.autocomplete = 'off';
+    const err = el('div', 'dialog-error'); err.setAttribute('role', 'alert');
+    const sizeUnit = unitPick('pack-unit', false); sizeUnit.id = 'pack-unit'; sizeUnit.set(r.uom);
+    const sizeBox = el('span', 'qty-with-unit'); sizeBox.append(size, sizeUnit, unitEcho(size, sizeUnit, () => r.uom));
+    const add = el('button', 'primary-btn', 'Lisa pakend'); add.type = 'submit'; add.id = 'pack-add';
+    f.append(field('Nimi', name), field('Suurus', sizeBox), field('Ribakood (valikuline)', code),
+      field('Tarnija (valikuline)', sup), field('Tarnija tootekood (valikuline)', sku), err, add);
+    press(f, 'submit', async (ev) => {
+      ev.preventDefault(); err.textContent = '';
+      try {
+        const q = parseQtyIn(size.value, sizeUnit.isSmall());
+        if (!name.value.trim()) throw wrong('Sisesta pakendi nimi.', name);
+        if (q === null) throw wrong('Suurus on vigane (nt 25 või 0,5).', size);
+        if (code.value.trim() && !/^\d{1,32}$/.test(code.value.trim())) throw wrong('Ribakood koosneb ainult numbritest.', code);
+        if (sku.value.trim() && !sup.value) throw wrong('Tarnija koodi jaoks vali tarnija.', sup);
+        await api(`/api/v1/inventory/items/${r.item_id}/packs`, { method: 'POST', body: {
+          name: name.value.trim(), qty_micro: q, barcode: code.value.trim() || null,
+          supplier_id: sup.value ? Number(sup.value) : null, supplier_sku: sku.value.trim() || null } });
+        packCache.delete(r.item_id); announce('Pakend lisatud');
+        const fresh = await packsPanel(r); box.replaceWith(fresh); fresh.open = true;
+      } catch (e) {
+        err.textContent = errText(e); if (e.input) wrongField(e.input);
+      }
+    });
+    box.append(list, f);
+    return box;
   }
 
   // ------------------------------------------------------------- recipes
@@ -319,6 +2103,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   // hand. One Idempotency-Key per filled-in form: a retry after a lost answer moves nothing twice.
 
   let transferKey = null;
+  const refused = (e) => e instanceof ApiError && e.status > 0 && e.status < 500;      // the server answered: nothing was booked
 
   async function renderTransfers(body, flash) {
     const { data: done } = await api('/api/v1/inventory/transfers');
@@ -327,18 +2112,21 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         'Rohkem kui laos on, liigutada ei saa.'));
     if (flash) body.append(stateBox('ok', flash));
     if (st.warehouses.length < 2) { body.append(stateBox('ok', 'Liikumiseks on vaja vähemalt kahte ladu (iga uus koht saab oma lao).')); return; }
-    transferKey = transferKey || crypto.randomUUID();
+    transferKey = transferKey || newKey();
     const from = el('select'); from.id = 'tr-from'; const to = el('select'); to.id = 'tr-to';
-    st.warehouses.forEach((w, i) => { from.append(option(w.id, w.name, i === 0)); to.append(option(w.id, w.name, i === 1)); });
+    const mayAct = fillOwn(from);
+    const other = st.warehouses.find((w) => String(w.id) !== from.value);
+    to.append(...st.warehouses.map((w) => option(w.id, w.name, w === other)));
     const it = el('select'); it.id = 'tr-item';
-    for (const x of st.items) it.append(option(x.id, `${x.name} (${UOM_ET[x.uom] || x.uom})`));
-    const qty = el('input'); qty.id = 'tr-qty'; qty.inputMode = 'decimal'; qty.placeholder = 'nt 4 või 0,5';
+    goodsSelect(it, st.items); remember('tr-from', from); remember('tr-to', to);
+    const amount = qtyBox('tr', it); const { qty } = amount;
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'tr-msg';
-    const go = el('button', 'primary-btn', 'Liiguta'); go.type = 'button'; go.id = 'tr-save';
-    go.addEventListener('click', async () => {
-      const q = parseQty(qty.value);
-      if (from.value === to.value) { msg.replaceChildren(stateBox('error', 'Vali kaks erinevat ladu.')); return; }
-      if (q === null) { msg.replaceChildren(stateBox('error', 'Kogus on vigane (nt 4 või 0,5).')); return; }
+    const go = el('button', 'primary-btn', 'Liiguta'); go.type = 'button'; go.id = 'tr-save'; go.disabled = !mayAct;
+    enterPresses([qty], go);
+    press(go, 'click', async () => {
+      const q = amount.read();
+      if (from.value === to.value) { refuse(msg, 'Vali kaks erinevat ladu.', to); return; }
+      if (q === null) { refuse(msg, 'Kogus on vigane (nt 4 või 0,5).', qty); return; }
       go.disabled = true;
       try {
         const { data } = await api('/api/v1/inventory/transfers', { method: 'POST', headers: { 'Idempotency-Key': transferKey },
@@ -347,17 +2135,16 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         const ln = data.lines[0];
         announce('Kaup liigutatud');
         await renderTransfers(body, `Liigutatud ${formatQty(ln.qty_micro, ln.uom)} ${ln.name}: ${whName(data.from_warehouse_id)} → ${whName(data.to_warehouse_id)} (${formatEuro(data.value_cents)}).`);
+        body.querySelector('#tr-item')?.focus();
       } catch (e) {
         go.disabled = false;
-        // A refusal changes nothing; a new attempt with changed input gets a new key.
-        if (e instanceof ApiError && e.status && e.status < 500) transferKey = null;
-        msg.replaceChildren(stateBox('error', e instanceof ApiError && e.code === 'invalid_inventory'
-          ? (/not enough/.test(e.message) ? 'Laos pole nii palju. Vaata laoseisu.' : 'Kontrolli ladusid ja kogust.')
-          : e.message));
+        // A refusal changes nothing; a new attempt with changed input gets a new key (F94: at once, on this form).
+        if (refused(e)) transferKey = newKey();
+        refuse(msg, errText(e), /not enough/.test(e.message) ? qty : null);
       }
     });
     const form = el('div', 'inv-form transfer-form');
-    form.append(field('Kust', from), field('Kuhu', to), field('Kaup', it), field('Kogus', qty), go, msg);
+    form.append(field('Kust', from), field('Kuhu', to), field('Kaup', it), field('Kogus', amount.box), go, msg);
     body.append(form);
     if (!done.length) { body.append(el('p', 'muted-p', 'Liikumisi pole veel tehtud.')); return; }
     const table = el('table', 'sales-table inv-transfers'); const th = el('thead'); const hr = el('tr');
@@ -366,10 +2153,312 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     for (const t of done) {
       const tr = el('tr'); tr.dataset.transfer = t.id;
       tr.append(el('td', null, t.business_date), el('td', null, whName(t.from_warehouse_id)), el('td', null, whName(t.to_warehouse_id)),
-        el('td', null, t.lines.map((l) => `${l.name} ${formatQty(l.qty_micro, l.uom)}`).join(', ')), el('td', 'num', formatEuro(t.value_cents)));
+        el('td', null, t.lines.map((l) => `${l.name} ${formatQty(l.qty_micro, l.uom)}`).join(', ')), costCell(t.value_cents));
       tb.append(tr);
     }
-    table.append(th, tb); body.append(table);
+    rowsOf(table, th, tb); body.append(...hiddenNote(done), table);
+  }
+
+  // ---------------------------------------------------------------- write-offs (#60 S1)
+  // Goods off the stock without a sale (spoiled, broken, staff meal ...). They leave at average
+  // cost and are an expense, not cost of goods sold. One Idempotency-Key per filled-in form.
+
+  let writeOffKey = null;
+
+  async function renderWriteOffs(body, flash) {
+    const { data: done } = await api('/api/v1/inventory/write-offs');
+    body.replaceChildren(el('div', 'section-label', 'Mahakandmine'),
+      el('p', 'muted', 'Riknenud, purunenud või ära söödud kaup läheb laost välja keskmise omahinnaga. ' +
+        'See on kulu, mitte müüdud kauba kulu. Menüütoote mahakandmine võtab laost selle retsepti koostisosad.'));
+    if (flash) body.append(stateBox('ok', flash));
+    writeOffKey = writeOffKey || newKey();
+    const wh = el('select'); wh.id = 'wo-wh';
+    const mayAct = fillOwn(wh);
+    const what = el('select'); what.id = 'wo-item'; what.setAttribute('aria-label', 'Mahakantav kaup');
+    const g1 = el('optgroup'); g1.label = 'Laokaup';
+    goodsSelect(what, st.items, { prefix: 'i', into: g1 });
+    const g2 = el('optgroup'); g2.label = 'Menüütoode (portsjonid)';
+    for (const o of st.offers.filter((o) => o.stock_mode !== 'none')) g2.append(option(`p${o.id}`, `${o.name} (portsjon)`));
+    what.append(g1); if (g2.children.length) what.append(g2);
+    const qty = el('input'); qty.id = 'wo-qty'; qty.inputMode = 'decimal'; qty.placeholder = 'nt 2 või 0,5';
+    const unit = unitPick('wo-unit', false); unit.id = 'wo-unit';
+    const woUom = () => (what.value.startsWith('i') ? item(Number(what.value.slice(1)))?.uom : null);
+    const echo = unitEcho(qty, unit, woUom);
+    const showUnit = () => { unit.set(woUom()); echo.show(); };
+    what.addEventListener('change', showUnit); showUnit();
+    const qtyCell = el('span', 'qty-with-unit'); qtyCell.append(qty, unit, echo);
+    const reason = el('select'); reason.id = 'wo-reason';
+    for (const [k, label] of Object.entries(REASON_ET)) reason.append(option(k, label, k === 'spoiled'));
+    remember('wo-wh', wh); remember('wo-reason', reason);
+    const note = el('input'); note.id = 'wo-note'; note.maxLength = 300; note.placeholder = 'selgitus (muu puhul kohustuslik)';
+    const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'wo-msg';
+    const go = el('button', 'primary-btn', 'Kanna maha'); go.type = 'button'; go.id = 'wo-save'; go.disabled = !mayAct;
+    enterPresses([qty, note], go);
+    press(go, 'click', async () => {
+      const offer = what.value.startsWith('p'); const id = Number(what.value.slice(1));
+      let line;
+      if (offer) {
+        const n = Number(qty.value.trim());
+        if (!Number.isInteger(n) || n < 1) { refuse(msg, 'Portsjonite arv on täisarv (nt 2).', qty); return; }
+        line = { product_id: id, quantity: n };
+      } else {
+        const q = parseQtyIn(qty.value, unit.isSmall());
+        if (q === null) { refuse(msg, 'Kogus on vigane (nt 2 või 0,5).', qty); return; }
+        line = { item_id: id, qty_micro: q };
+      }
+      if (reason.value === 'other' && !note.value.trim()) { refuse(msg, 'Kirjuta, mis juhtus.', note); return; }
+      go.disabled = true;
+      try {
+        const { data } = await api('/api/v1/inventory/write-offs', { method: 'POST', headers: { 'Idempotency-Key': writeOffKey },
+          body: { warehouse_id: Number(wh.value), reason: reason.value, note: note.value.trim() || null, lines: [line] } });
+        writeOffKey = null;
+        announce('Kaup maha kantud');
+        const neg = data.lines.some((l) => l.negative_stock) ? ' Laoseis läks miinusesse – kontrolli laoseisu või tee inventuur.' : '';
+        await renderWriteOffs(body, `Maha kantud: ${data.lines.map((l) => `${l.name} ${formatQty(l.qty_micro, l.uom)}`).join(', ')} (${formatEuro(data.value_cents)}).${neg}`);
+        body.querySelector('#wo-item')?.focus();
+      } catch (e) {
+        go.disabled = false;
+        if (refused(e)) writeOffKey = newKey();
+        msg.replaceChildren(stateBox('error', errText(e)));
+      }
+    });
+    const form = el('div', 'inv-form transfer-form writeoff-form');
+    form.append(field('Ladu', wh), field('Kaup', what), field('Kogus', qtyCell), field('Põhjus', reason), field('Selgitus', note), go, msg);
+    body.append(form);
+    if (!done.length) { body.append(el('p', 'muted-p', 'Mahakandmisi pole veel tehtud.')); return; }
+    const table = el('table', 'sales-table inv-writeoffs'); const th = el('thead'); const hr = el('tr');
+    for (const h of ['Kuupäev', 'Ladu', 'Põhjus', 'Kaup', 'Väärtus', 'Kes']) hr.append(el('th', null, h));
+    th.append(hr); const tb = el('tbody');
+    for (const w of done) {
+      const tr = el('tr'); tr.dataset.writeOff = w.id;
+      tr.append(el('td', null, w.business_date), el('td', null, whName(w.warehouse_id)),
+        el('td', null, `${REASON_ET[w.reason] || w.reason}${w.note ? `: ${w.note}` : ''}`),
+        el('td', null, w.lines.map((l) => `${l.name} ${formatQty(l.qty_micro, l.uom)}`).join(', ')),
+        el('td', 'num', formatEuro(w.value_cents)), el('td', null, w.created_by));
+      tb.append(tr);
+    }
+    rowsOf(table, th, tb); body.append(table);
+  }
+
+  // ---------------------------------------------------------------- stocktake (#60 S1)
+  // A count of one warehouse at a moment. Counting is blind by default (the book quantity is not
+  // shown, so it does not lead the counter). Posting books counted − book-at-that-moment on the
+  // current stock; sales after the moment stay. Uncounted rows change nothing.
+
+  const STATUS_ET = { draft: 'Pooleli', posted: 'Kinnitatud', cancelled: 'Tühistatud' };
+  const when = (iso) => new Intl.DateTimeFormat('et-EE', { timeZone: 'Europe/Tallinn', dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso));
+
+  async function renderCounts(body, flash) {
+    const { data: counts } = await api('/api/v1/inventory/counts');
+    body.replaceChildren(el('div', 'section-label', 'Inventuur'),
+      el('p', 'muted', 'Loe kaup üle. Kinnitamisel kantakse vahe (ülejääk või puudujääk) lattu keskmise omahinnaga. ' +
+        'Pärast loendushetke tehtud müügid jäävad alles.'));
+    if (flash) body.append(stateBox('ok', flash));
+    const wh = el('select'); wh.id = 'cnt-wh';
+    const mayAct = fillOwn(wh);
+    const note = el('input'); note.id = 'cnt-note'; note.maxLength = 300; note.placeholder = 'nt kuu lõpp';
+    const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'cnt-msg';
+    const go = el('button', 'primary-btn', 'Alusta inventuuri'); go.type = 'button'; go.id = 'cnt-new'; go.disabled = !mayAct;
+    remember('cnt-wh', wh); enterPresses([note], go);
+    press(go, 'click', async () => {
+      go.disabled = true;
+      try {
+        const { data } = await api('/api/v1/inventory/counts', { method: 'POST', body: { warehouse_id: Number(wh.value), note: note.value.trim() || null } });
+        st.count = { id: data.id, blind: true };
+        announce('Inventuur alustatud');
+        await renderCount(body);
+      } catch (e) {
+        go.disabled = false;
+        msg.replaceChildren(stateBox('error', errText(e)));
+      }
+    });
+    const form = el('div', 'inv-form transfer-form count-form');
+    form.append(field('Ladu', wh), field('Märkus', note), go, msg);
+    body.append(form);
+    if (!counts.length) { body.append(el('p', 'muted-p', 'Inventuure pole veel tehtud.')); return; }
+    const table = el('table', 'sales-table inv-counts'); const th = el('thead'); const hr = el('tr');
+    for (const h of ['Loendushetk', 'Ladu', 'Olek', 'Ülejääk', 'Puudujääk', 'Märkus', '']) hr.append(el('th', null, h));
+    th.append(hr); const tb = el('tbody');
+    for (const c of counts) {
+      const tr = el('tr'); tr.dataset.count = c.id; tr.dataset.status = c.status;
+      const open = el('button', 'secondary-btn cnt-open', c.status === 'draft' ? 'Jätka' : 'Vaata'); open.type = 'button';
+      open.addEventListener('click', () => { st.count = { id: c.id, blind: c.status === 'draft' }; renderCount(body); });
+      const td = el('td'); td.append(open);
+      tr.append(el('td', null, when(c.as_of)), el('td', null, whName(c.warehouse_id)), el('td', null, STATUS_ET[c.status] || c.status),
+        el('td', 'num', c.status === 'posted' ? formatEuro(c.gain_cents) : '–'), el('td', 'num', c.status === 'posted' ? formatEuro(c.loss_cents) : '–'),
+        el('td', null, c.note || ''), td);
+      tb.append(tr);
+    }
+    rowsOf(table, th, tb); body.append(table);
+  }
+
+  const PENDING_POLL_MS = 1000; const PENDING_TRIES = 20;     // sales normally reach the stock within seconds
+  const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+
+  const orDash = (v, show) => (v === null || v === undefined ? '–' : show(v));
+  const bookCells = (ln) => [
+    el('td', 'num cnt-book', orDash(ln.book_qty_micro, (v) => formatQty(v, ln.uom))),
+    el('td', 'num cnt-diff', orDash(ln.adjustment_qty_micro, (v) => formatQty(v, ln.uom))),
+    el('td', 'num cnt-value', orDash(ln.adjustment_value_cents, formatEuro))];
+  const summaryText = (sum, blind) => `Ridu ${sum.lines}, loetud ${sum.counted}, lugemata ${sum.uncounted}` +
+    (blind ? '' : ` · ülejääk ${formatEuro(sum.gain_cents)}, puudujääk ${formatEuro(sum.loss_cents)}, kokku ${formatEuro(sum.net_cents)}`);
+
+  /** Sales made before the count are still on their way to the stock, so the shown differences are not
+   * final. Say so, and update only the book columns when they arrive: typed quantities stay. */
+  async function followBook(c, tb, sumLine) {
+    const note = stateBox('unconfirmed', 'Viimased müügid jõuavad alles laoseisu. Vahed uuenevad ise.');
+    note.classList.add('cnt-pending'); sumLine.after(note);
+    for (let i = 0; i < PENDING_TRIES; i += 1) {
+      await pause(PENDING_POLL_MS);
+      if (!note.isConnected) return;
+      let now;
+      try { ({ data: now } = await api(`/api/v1/inventory/counts/${c.id}`)); } catch { continue; }
+      if (!note.isConnected || now.status !== 'draft') return;
+      for (const ln of now.lines) {
+        const tr = [...tb.children].find((x) => x.dataset.item === ln.sku);
+        if (tr) bookCells(ln).forEach((cell) => tr.querySelector(`.${cell.classList[1]}`).replaceWith(cell));
+      }
+      sumLine.textContent = summaryText(now.summary, false);
+      if (!now.pending_stock_events) { note.remove(); return; }
+    }
+    note.textContent = 'Mõni müük pole ikka veel laoseisu jõudnud. Näidatud vahed ei ole lõplikud.';
+  }
+
+  let countGen = 0;
+
+  async function renderCount(body, flash) {
+    const gen = ++countGen; const opened = st.count;
+    const blind = opened.blind;
+    const { data: c } = await api(`/api/v1/inventory/counts/${opened.id}${blind ? '?blind=true' : ''}`);
+    if (gen !== countGen || st.count !== opened) return;           // F85: a newer view was opened meanwhile
+    const draft = c.status === 'draft';
+    body.replaceChildren();
+    const back = el('button', 'secondary-btn', '← Kõik inventuurid'); back.type = 'button'; back.id = 'cnt-back';
+    // What was counted goes into the count before the page changes; it moves no stock (a count in progress).
+    const leave = async () => {
+      if (!draft || !work.in(table)) return true;
+      try { return await save(); } catch (e) { msg.replaceChildren(stateBox('error', `${errText(e)} Loetud kogused on siin alles.`)); return false; }
+    };
+    press(back, 'click', async () => { if (await leave() && st.count === opened) { work.settle(body); st.count = null; await renderCounts(body); } });
+    body.append(back, el('div', 'section-label', `Inventuur: ${whName(c.warehouse_id)} · ${when(c.as_of)} · ${STATUS_ET[c.status] || c.status}`));
+    if (c.note) body.append(el('p', 'muted', c.note));
+    if (flash) body.append(stateBox('ok', flash));
+    const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'cnt-view-msg';
+    if (draft) {
+      const sw = el('label', 'inv-field cnt-blind'); const cb = el('input'); cb.type = 'checkbox'; cb.id = 'cnt-blind'; cb.checked = blind;
+      press(cb, 'change', async () => {
+        const want = cb.checked;
+        if (!(await leave())) { cb.checked = blind; return; }
+        if (st.count === opened) { st.count.blind = want; await renderCount(body); }
+      });
+      sw.dataset.noDraft = '';
+      sw.append(cb, el('span', null, 'Pime loendus (laoseisu ei näidata)'));
+      body.append(sw);
+    }
+    const table = el('table', 'sales-table inv-count-lines'); const th = el('thead'); const hr = el('tr');
+    const heads = ['Kaup', 'Loetud'];
+    if (!blind) heads.push('Arvel', 'Vahe', 'Väärtus');
+    for (const h of heads) hr.append(el('th', null, h));
+    th.append(hr); const tb = el('tbody');
+    for (const ln of c.lines) {
+      const tr = el('tr'); tr.dataset.item = ln.sku;
+      const cell = el('td');
+      if (draft) {
+        const inp = el('input'); inp.className = 'cnt-qty'; inp.inputMode = 'decimal'; inp.dataset.item = String(ln.item_id);
+        inp.setAttribute('aria-label', `${ln.name} loetud kogus (${UOM_ET[ln.uom] || ln.uom})`);
+        if (ln.counted_qty_micro !== null) inp.value = inputQty(ln.counted_qty_micro);
+        const zl = el('label', 'cnt-zero'); const z = el('input'); z.type = 'checkbox'; z.className = 'cnt-zero-ok'; z.checked = ln.confirm_zero;
+        zl.append(z, el('span', null, 'jah, 0'));
+        const sync = () => { zl.hidden = parseCount(inp.value) !== 0; };
+        inp.addEventListener('input', sync); sync();
+        cell.append(inp, el('span', 'muted', ` ${UOM_ET[ln.uom] || ln.uom}`), zl);
+      } else {
+        cell.textContent = ln.counted_qty_micro === null ? '–' : formatQty(ln.counted_qty_micro, ln.uom);
+      }
+      tr.append(el('td', null, ln.name), cell);
+      if (!blind) tr.append(...bookCells(ln));
+      tb.append(tr);
+    }
+    rowsOf(table, th, tb); body.append(table);
+    const sumLine = el('p', 'muted cnt-summary', summaryText(c.summary, blind));
+    body.append(sumLine);
+    if (!draft) return;
+    if (!blind && c.pending_stock_events) followBook(c, tb, sumLine);
+
+    function readLines() {
+      const out = []; const bad = [];
+      for (const tr of tb.querySelectorAll('tr')) {
+        const inp = tr.querySelector('.cnt-qty'); if (!inp) continue;
+        const q = parseCount(inp.value);
+        if (q === null) { bad.push(tr.firstChild.textContent); continue; }
+        out.push({ item_id: Number(inp.dataset.item), counted_qty_micro: q === undefined ? null : q,
+          confirm_zero: q === 0 && tr.querySelector('.cnt-zero-ok').checked });
+      }
+      return { out, bad };
+    }
+    function badCount(bad) {
+      refuse(msg, `Vigane kogus: ${bad.join(', ')}`, [...tb.querySelectorAll('.cnt-qty')].find((x) => parseCount(x.value) === null));
+    }
+    onEnter(table, (from) => {                     // down the shelf: the next goods, then the save button
+      const all = [...tb.querySelectorAll('.cnt-qty')]; const next = all[all.indexOf(from) + 1];
+      if (next) { next.focus(); next.select(); } else saveBtn.focus();
+    });
+    async function sendLines(out) {
+      if (out.length) await api(`/api/v1/inventory/counts/${c.id}/lines`, { method: 'PUT', body: { lines: out } });
+    }
+    async function save() {
+      const { out, bad } = readLines();
+      if (bad.length) { badCount(bad); return false; }
+      await sendLines(out);
+      return true;
+    }
+    const saveBtn = el('button', 'secondary-btn', 'Salvesta loendus'); saveBtn.type = 'button'; saveBtn.id = 'cnt-save';
+    press(saveBtn, 'click', async () => {
+      saveBtn.disabled = true;
+      try { if (await save()) { announce('Loendus salvestatud'); await renderCount(body, 'Salvestatud. Laoseisu see veel ei muuda.'); } }
+      catch (e) { saveBtn.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
+    });
+    const postBtn = el('button', 'primary-btn', 'Kinnita inventuur'); postBtn.type = 'button'; postBtn.id = 'cnt-post';
+    press(postBtn, 'click', async () => {
+      if (!window.confirm('Kinnitada inventuur? Vahed kantakse lattu ja seda enam muuta ei saa.')) return;
+      // What was confirmed is what gets posted: nothing may be typed while the request is on its way.
+      const { out, bad } = readLines();
+      if (bad.length) { badCount(bad); return; }
+      const held = [...body.querySelectorAll('.inv-count-lines input, #cnt-blind, #cnt-save, #cnt-post, #cnt-cancel')].filter((x) => !x.disabled);
+      held.forEach((x) => { x.disabled = true; });
+      const here = () => postBtn.isConnected && st.count?.id === c.id;
+      try {
+        await sendLines(out);
+        let data;
+        for (let left = PENDING_TRIES; ; left -= 1) {
+          if (!here()) return;                    // the person left the count: do not post behind their back
+          try { ({ data } = await api(`/api/v1/inventory/counts/${c.id}/post`, { method: 'POST' })); break; }
+          catch (e) {
+            if (!(e instanceof ApiError && e.code === 'pending_stock_events') || left <= 0) throw e;
+            if (left === PENDING_TRIES) msg.replaceChildren(stateBox('unconfirmed', 'Viimased müügid jõuavad alles laoseisu. Inventuur kinnitatakse ise, kui need on kirjas.'));
+            await pause(PENDING_POLL_MS);
+          }
+        }
+        if (!here()) return;
+        st.count.blind = false;
+        announce('Inventuur kinnitatud');
+        await renderCount(body, `Kinnitatud: ülejääk ${formatEuro(data.summary.gain_cents)}, puudujääk ${formatEuro(data.summary.loss_cents)}.`);
+      } catch (e) {
+        held.forEach((x) => { x.disabled = false; });
+        msg.replaceChildren(stateBox('error', e instanceof ApiError && e.code === 'pending_stock_events'
+          ? 'Mõni müük enne loendushetke on alles laoseisu jõudmas. Proovi mõne hetke pärast uuesti.'
+          : errText(e)));
+      }
+    });
+    const cancelBtn = el('button', 'secondary-btn', 'Tühista inventuur'); cancelBtn.type = 'button'; cancelBtn.id = 'cnt-cancel';
+    press(cancelBtn, 'click', async () => {
+      if (!window.confirm('Tühistada see inventuur? Laoseis ei muutu.')) return;
+      cancelBtn.disabled = true;
+      try { await api(`/api/v1/inventory/counts/${c.id}/cancel`, { method: 'POST' }); st.count = null; announce('Inventuur tühistatud'); await renderCounts(body, 'Inventuur tühistatud. Laoseis ei muutunud.'); }
+      catch (e) { cancelBtn.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
+    });
+    const bar = el('div', 'inv-form cnt-actions'); bar.append(saveBtn, postBtn, cancelBtn, msg);
+    body.append(bar);
   }
 
   async function renderRecipes(body) {
@@ -378,50 +2467,265 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const list = el('div', 'inv-offer-list'); list.setAttribute('role', 'list');
     for (const o of st.offers) {
       const b = el('button', `inv-offer${st.recipeOffer === o.id ? ' selected' : ''}`); b.type = 'button'; b.dataset.offer = o.name;
-      b.append(el('strong', null, o.name), el('small', null, o.stock_mode === 'recipe' ? 'retsept' : o.stock_mode === 'item' ? 'laokaup' : 'laoga sidumata'));
-      b.addEventListener('click', () => { st.recipeOffer = o.id; renderRecipes(body); });
+      const open = st.recipes.has(o.id) && o.id !== st.recipeOffer;
+      b.append(el('strong', null, o.name), el('small', null, open ? 'pooleli' : o.stock_mode === 'recipe' ? 'retsept' : o.stock_mode === 'item' ? 'laokaup' : 'laoga sidumata'));
+      b.addEventListener('click', () => {
+        const now = body.querySelector('#recipe-editor');
+        if (o.id !== st.recipeOffer && work.in(now)) st.recipes.set(st.recipeOffer, now);
+        else if (o.id === st.recipeOffer && work.in(now)) return;                      // already open, with work in it
+        st.recipeOffer = o.id; renderRecipes(body);
+      });
       list.append(b);
     }
-    const editor = el('div', 'inv-editor'); editor.id = 'recipe-editor';
-    wrap.append(list, editor); body.append(wrap);
-    if (!st.recipeOffer) { editor.append(el('p', 'muted-p', 'Vali vasakult menüütoode, et selle retsepti muuta.')); return; }
+    const kept = st.recipes.get(st.recipeOffer); st.recipes.delete(st.recipeOffer);
+    const editor = kept || el('div', 'inv-editor'); editor.id = 'recipe-editor';
+    wrap.append(list, editor);
+    body.append(wrap);
+    if (wholeCompany()) body.append(recipeFile.box(async () => { await loadMasters(); await renderRecipes(body); }));
+    if (!st.recipeOffer) { editor.append(el('p', 'muted-p', 'Vali vasakult menüütoode, et muuta selle retsepti või siduda see laokaubaga.')); return; }
+    if (kept) {
+      kept.querySelector('#inv-kept')?.remove(); addNewGoods(kept);
+      kept.prepend(keptBar(() => { work.settle(kept); renderRecipes(body); }));
+      return;
+    }
     const offer = st.offers.find((o) => o.id === st.recipeOffer);
-    if (offer.stock_mode === 'item') { editor.append(stateBox('unconfirmed', 'See toode müüb valmis laokaupa (nt partiitoodang); retsepti sellel pole.')); return; }
+    const redraw = async () => {                   // after a save; the person may have moved on meanwhile
+      work.settle(editor); await loadMasters();
+      if (st.recipeOffer !== offer.id) { st.recipes.delete(offer.id); return; }
+      if (current?.tab === 'recipes') await renderRecipes(current.body);
+    };
+    if (offer.stock_mode === 'item') { editor.append(el('div', 'section-label', `Laokaup: ${offer.name}`), stockLink(offer, redraw)); return; }
+    await recipeEditor(editor, offer, redraw);
+    editor.append(el('div', 'section-label', 'Või müü valmis laokaupa'), stockLink(offer, redraw));
+  }
+
+  /** The recipe of one offer, drawn into ``editor``; ``redraw`` runs after a new version is saved. */
+  async function recipeEditor(editor, offer, redraw) {
     const { data: current } = await api(`/api/v1/inventory/recipes?product_id=${offer.id}`);
     editor.append(el('div', 'section-label', `Retsept: ${offer.name}`),
-      el('p', 'muted', current ? `Kehtiv versioon ${current.version} (alates ${current.valid_from}). Salvestamine loob uue versiooni; vanad müügid ei muutu.` : 'Retsepti veel pole. Koostisosad ühe portsjoni kohta.'));
+      el('p', 'muted', current ? `Kehtiv versioon ${current.version} (alates ${current.valid_from}). Salvestamine loob uue versiooni; vanad müügid ei muutu.${offer.stock_mode === 'recipe' ? '' : ' Praegu müük seda ei kasuta; salvestamine võtab selle kasutusse.'}` : 'Retsepti veel pole. Koostisosad ühe portsjoni kohta.'));
     const rows = el('div', 'inv-lines'); rows.id = 'recipe-lines';
     const result = el('div', 'inv-cost'); result.id = 'recipe-cost'; result.setAttribute('role', 'status');
-    let timer = null;
-    const preview = () => { clearTimeout(timer); timer = setTimeout(async () => {
+    const preview = costPreview(result, () => {
       const { lines, problems } = readRecipeLines(rows);
-      if (problems.length) { result.replaceChildren(...problems.map((x) => el('p', 'dialog-error', x))); return; }
-      if (!lines.length) { result.replaceChildren(); return; }
-      try {
-        const { data } = await api('/api/v1/inventory/recipes/preview', { method: 'POST', body: { product_id: offer.id, lines } });
-        renderCost(result, data);
-      } catch (e) { result.replaceChildren(el('p', 'dialog-error', e.message)); }
-    }, 150); };
-    const addRow = rowAdder(rows, preview, st.items, 'Kogus portsjonis');
+      return { problems, body: problems.length || !lines.length ? null : { product_id: offer.id, lines } };
+    }, (data) => renderCost(result, data));
+    const addRow = rowAdder(rows, preview, st.items, 'Kogus portsjonis', true);
     for (const ln of current?.lines || []) addRow(ln.item_id, ln.qty_micro);
     if (!current) addRow();
     const add = el('button', 'secondary-btn', '+ koostisosa'); add.type = 'button'; add.id = 'recipe-add';
     add.addEventListener('click', () => addRow());
+    const fresh = newIngredient((made) => {
+      addNewGoods(rows);
+      const empty = [...rows.querySelectorAll('.recipe-line')].find((r) => !r.querySelector('.inv-item').value);
+      if (empty) { const sel = empty.querySelector('.inv-item'); sel.value = String(made.id); sel.dispatchEvent(new Event('change')); }
+      else addRow(made.id);
+      (empty || rows.lastElementChild).querySelector('.inv-qty').focus();
+    });
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const save = el('button', 'primary-btn', 'Salvesta uus versioon'); save.type = 'button'; save.id = 'recipe-save';
-    save.addEventListener('click', async () => {
+    press(save, 'click', async () => {
       const { lines, problems } = readRecipeLines(rows);
-      if (problems.length) { msg.textContent = `Salvestamata: ${problems.join(' ')}`; return; }
+      if (problems.length) { msg.textContent = `Salvestamata: ${problems.join(' ')}`; rows.querySelector('[aria-invalid]')?.focus(); return; }
       if (!lines.length) { msg.textContent = 'Lisa vähemalt üks koostisosa koos kogusega.'; return; }
       msg.textContent = '';
       save.disabled = true;
       try {
         await api('/api/v1/inventory/recipes', { method: 'POST', body: { product_id: offer.id, lines, valid_from: today() } });
-        announce('Retsept salvestatud'); await loadMasters(); renderRecipes(body);
-      } catch (e) { msg.textContent = e.message; save.disabled = false; }
+        announce('Retsept salvestatud'); await redraw();
+      } catch (e) { msg.textContent = errText(e); save.disabled = false; }
     });
-    editor.append(rows, add, result, msg, save);
+    editor.append(rows, add, fresh, result, msg, save);
     preview();
+  }
+
+  /** Stock group choice with „+ uus rühm“. ``resolve()`` gives the group id (null = none), making the new group first. */
+  function groupPick(id) {
+    const box = el('div', 'grp-choice');
+    const sel = el('select'); sel.id = id; sel.append(option('', 'rühmata'));
+    const name = el('input'); name.id = `${id}-name`; name.maxLength = 100; name.placeholder = 'nt Joogid'; name.hidden = true;
+    name.setAttribute('aria-label', 'Uue lao rühma nimi');
+    const fill = (async () => {
+      const { data } = await api('/api/v1/inventory/item-groups');
+      sel.append(...data.filter((g) => g.active).map((g) => option(g.id, g.path)), option('new', '+ uus rühm'));
+    })();
+    fill.catch(() => {});                          // told when the item is added; the goods themselves need no group
+    sel.addEventListener('change', () => { name.hidden = sel.value !== 'new'; if (!name.hidden) name.focus(); });
+    box.append(field('Lao rühm', sel), name);
+    box.resolve = async () => {
+      await fill;
+      if (sel.value !== 'new') return sel.value ? Number(sel.value) : null;
+      if (!name.value.trim()) throw new Error('Sisesta uue rühma nimi.');
+      const { data } = await api('/api/v1/inventory/item-groups', { method: 'POST', body: { name: name.value.trim(), parent_id: null } });
+      sel.insertBefore(option(data.id, data.name, true), sel.lastElementChild);     // kept if the next step fails
+      name.value = ''; name.hidden = true;
+      return data.id;
+    };
+    return box;
+  }
+  const sameName = (text) => inUse(st.items).find((x) => x.name.trim().toLocaleLowerCase('et') === text.trim().toLocaleLowerCase('et'));
+  const groupErr = (e) => (/a group with this name already exists here/.test(e.message) ? 'Sellise nimega lao rühm on juba olemas: vali see nimekirjast.' : errText(e));
+
+  /** „+ uus laokaup“ inside a recipe: the ingredient is made without leaving the recipe being written. */
+  function newIngredient(onMade) {
+    const box = el('details', 'new-item'); box.id = 'recipe-new-item';
+    const name = el('input'); name.id = 'ing-name'; name.maxLength = 200;
+    const uom = el('select'); uom.id = 'ing-uom'; uom.append(option('kg', 'kg'), option('l', 'l'), option('pcs', 'tk'));
+    const group = groupPick('ing-group');
+    const msg = el('div'); msg.id = 'ing-msg'; msg.setAttribute('role', 'status');
+    const go = el('button', 'secondary-btn', 'Lisa laokaup retsepti'); go.type = 'button'; go.id = 'ing-add';
+    enterPresses([name], go);
+    press(go, 'click', async () => {
+      const text = name.value.trim(); const twin = sameName(text);
+      if (!text) { refuse(msg, 'Sisesta laokauba nimi.', name); return; }
+      if (twin) { refuse(msg, `Laokaup „${twin.name}“ on juba olemas: vali see koostisosade nimekirjast.`, name); return; }
+      go.disabled = true;
+      try {
+        const group_id = await group.resolve();
+        const { data } = await api('/api/v1/inventory/items', { method: 'POST', body: {
+          name: text, kind: 'ingredient', uom: uom.value, group_id } });
+        st.items.push(data); name.value = ''; box.open = false;
+        msg.replaceChildren(); announce(`Laokaup ${data.name} lisatud`); onMade(data);
+      } catch (e) { msg.replaceChildren(stateBox('error', groupErr(e))); }
+      finally { go.disabled = false; }
+    });
+    box.append(el('summary', null, '+ uus laokaup'), field('Nimi', name), field('Ühik', uom), group, go, msg);
+    return box;
+  }
+
+  /** What a sale of this product takes from stock, for the product card in the office. The same editors as
+   * under „Retseptid“; choosing a way only shows it, nothing changes before it is saved.
+   * ``changed(version)``: the product's new version after a change that moved it. */
+  async function offerPanel(box, product, changed, flash) {
+    const head = el('div', 'section-label', 'Ladu: mida müük võtab');
+    box.replaceChildren(head, el('p', 'muted-p', 'Laadin…'));
+    if (!product.active) { box.replaceChildren(head, el('p', 'muted', 'Mitteaktiivset toodet ei müüda. Laoga sidumiseks tee toode aktiivseks ja salvesta kaart.')); return; }
+    let offer;
+    try {
+      const [items, offers] = await Promise.all([api('/api/v1/inventory/items'), api('/api/v1/inventory/offers')]);
+      st.items = items.data; st.offers = offers.data;
+      offer = st.offers.find((o) => o.id === product.id);
+      if (!offer) throw new Error('Toodet ei leitud. Ava tootekaart uuesti.');
+    } catch (e) {
+      box.replaceChildren(head, stateBox('error', e instanceof ApiError && e.status === 403 ? 'Laoga sidumiseks on vaja lao õigust.' : `Laoandmeid ei saanud laadida: ${errText(e)}`));
+      return;
+    }
+    const redraw = (text, version) => { if (version) changed(version); return offerPanel(box, product, changed, stateBox('ok', text)); };
+    const none = product.variant_of_id ? 'Nagu põhitoode' : 'Ei arvesta ladu';
+    const ways = [['recipe', 'Retsept'], ['item', 'Laokaup'], ['none', none]];
+    const pick = el('div', 'stock-ways'); pick.setAttribute('role', 'group'); pick.setAttribute('aria-label', 'Mida müük laost võtab');
+    const panes = {}; const buttons = {};
+    const show = async (way) => {
+      for (const [k] of ways) { buttons[k].setAttribute('aria-pressed', String(k === way)); if (panes[k]) panes[k].hidden = k !== way; }
+      if (panes[way]) return;                      // drawn before: what was typed there is kept
+      const pane = el('div', 'inv-editor'); pane.dataset.way = way; panes[way] = pane; area.append(pane);
+      if (way === 'recipe') {
+        if (offer.stock_mode === 'item') { pane.append(el('p', 'muted', 'Praegu müük võtab laokauba. Retsepti jaoks eemalda enne seos laokaubaga.')); return; }
+        try { await recipeEditor(pane, offer, () => redraw('Retsept salvestatud. Järgmised müügid võtavad laost selle koostisosad.')); }
+        catch (e) { panes[way] = null; pane.replaceChildren(stateBox('error', errText(e))); }
+      } else if (way === 'item') pane.append(stockLink(offer, (version) => redraw('Laokauba seos muudetud.', version)));
+      else pane.append(noStock(offer, product, none, redraw));
+    };
+    const area = el('div');
+    for (const [k, label] of ways) {
+      const b = el('button', 'category-btn', k === offer.stock_mode ? `${label} ✓` : label); b.type = 'button'; b.dataset.way = k;
+      b.addEventListener('click', () => show(k)); buttons[k] = b; pick.append(b);
+    }
+    box.replaceChildren(head, ...(flash ? [flash] : []), pick, area);
+    await show(offer.stock_mode);
+  }
+
+  const elsewhere = () => el('p', 'muted', 'See seos kehtib kõigis müügikohtades: seda muudab omanik või kõigi kohtade juht.');
+
+  function noStock(offer, product, label, redraw) {
+    const box = el('div', 'inv-form');
+    const base = Boolean(product.variant_of_id);
+    if (offer.stock_mode === 'none') {
+      box.append(el('p', 'muted', base ? 'Müük võtab laost sama, mis põhitoode. Kui variant vajab oma koostist, vali retsept või laokaup.'
+        : 'Müük ei muuda laoseisu. Sobib teenusele või kaubale, mille ladu sa ei jälgi.'));
+      return box;
+    }
+    if (!wholeCompany()) { box.append(elsewhere()); return box; }
+    const msg = el('div'); msg.id = 'stock-off-msg'; msg.setAttribute('role', 'status');
+    const go = el('button', 'secondary-btn', base ? 'Kasuta põhitoote seadet' : 'Ära arvesta ladu'); go.type = 'button'; go.id = 'stock-off';
+    press(go, 'click', async () => {
+      go.disabled = true;
+      try {
+        const { data } = await api(`/api/v1/catalog/products/${product.id}`, { method: 'PUT', body: { version: product.version, stock_mode: 'none' } });
+        announce(label); await redraw(base ? 'Variant võtab laost sama, mis põhitoode.' : 'Müük laoseisu enam ei muuda.', data.version);
+      } catch (e) { go.disabled = false; msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 409 ? 'Toodet on vahepeal muudetud. Ava tootekaart uuesti.' : errText(e))); }
+    });
+    box.append(el('p', 'muted', `${base ? 'Edaspidi võtab müük laost sama, mis põhitoode.' : 'Edaspidised müügid ei võta laost midagi.'}${offer.stock_mode === 'recipe' ? ' Retsept jääb alles.' : ''} Varasemad müügid ei muutu.`), go, msg);
+    return box;
+  }
+
+  /** G8: the offer sells a ready stock item (a bottle, a bun), one piece per sale. The server decides
+   * which items may be sold so; an item once entered as an ingredient is marked resale goods here. */
+  function stockLink(offer, redraw) {
+    const box = el('div', 'inv-form transfer-form'); box.id = 'stock-link';
+    const linked = offer.stock_mode === 'item' ? item(offer.stock_item_id) : null;
+    if (!wholeCompany()) {
+      if (linked) box.append(el('p', 'muted', `Iga müük võtab laost 1 tk: ${linked.name}.`));
+      box.append(elsewhere()); return box;
+    }
+    const msg = el('div'); msg.id = 'link-msg'; msg.setAttribute('role', 'status');
+    const pieces = inUse(st.items).filter((x) => x.uom === 'pcs' && x.kind !== 'packaging');
+    const sel = el('select'); sel.id = 'link-item';
+    sel.append(option('', '– vali laokaup –'));
+    for (const x of pieces) sel.append(option(x.id, x.kind === 'ingredient' ? `${x.name} (praegu tooraine, märgitakse müügikaubaks)` : x.name, x.id === linked?.id));
+    const go = el('button', linked ? 'secondary-btn' : 'primary-btn', linked ? 'Muuda laokaupa' : 'Seo laokaubaga'); go.type = 'button'; go.id = 'link-save';
+    const send = async (button, itemId) => {
+      button.disabled = true;
+      try {
+        const { data } = await api('/api/v1/inventory/sell-item', { method: 'POST', body: { product_id: offer.id, item_id: itemId,
+          as_resale: itemId !== null && item(itemId)?.kind === 'ingredient' } });
+        announce(itemId === null ? 'Seos laokaubaga eemaldatud' : 'Toode seotud laokaubaga');
+        await redraw(data.version);
+      } catch (e) { button.disabled = false; msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seos kehtib kõigis müügikohtades: seda saab muuta omanik või kogu ettevõtte juht.' : errText(e))); }
+    };
+    press(go, 'click', async () => {
+      if (!sel.value) { refuse(msg, 'Vali laokaup.', sel); return; }
+      await send(go, Number(sel.value));
+    });
+    box.append(el('p', 'muted', linked ? `Iga müük võtab laost 1 tk: ${linked.name}. Avamata kauba saab tagastusel lattu tagasi panna.`
+      : `Iga müük võtab laost 1 tk valitud kaupa.${offer.stock_mode === 'recipe' ? ' Retsept jääb alles, aga müük seda enam ei kasuta.' : ''}`));
+    if (pieces.length) box.append(field('Laokaup', sel), go);
+    if (linked) {
+      const off = el('button', 'secondary-btn', 'Eemalda seos'); off.type = 'button'; off.id = 'link-remove';
+      press(off, 'click', () => send(off, null));
+      box.append(off);
+    }
+    if (!linked) box.append(newSoldItem(offer, redraw, !pieces.length));
+    box.append(msg);
+    return box;
+  }
+
+  /** A drink or other goods sold as bought: the stock item is made and linked in one step, so it is entered once. */
+  function newSoldItem(offer, redraw, open) {
+    const box = el('details', 'new-item'); box.id = 'link-new-item'; box.open = open;
+    const name = el('input'); name.id = 'link-new-name'; name.maxLength = 200; name.value = offer.name;
+    const group = groupPick('link-new-group');
+    const msg = el('div'); msg.id = 'link-new-msg'; msg.setAttribute('role', 'status');
+    const go = el('button', 'primary-btn', 'Lisa lattu ja seo'); go.type = 'button'; go.id = 'link-new-save';
+    enterPresses([name], go);
+    press(go, 'click', async () => {
+      const text = name.value.trim(); const twin = sameName(text);
+      if (!text) { refuse(msg, 'Sisesta laokauba nimi.', name); return; }
+      if (twin) { msg.replaceChildren(stateBox('error', twin.uom === 'pcs' ? `Laokaup „${twin.name}“ on juba olemas: vali see nimekirjast.`
+        : `Laokaup „${twin.name}“ on juba olemas, aga ühikuga ${UOM_ET[twin.uom]}. Kasuta retsepti või anna uuele kaubale teine nimi.`)); return; }
+      go.disabled = true;
+      try {
+        const group_id = await group.resolve();
+        const { data } = await api('/api/v1/inventory/sell-item', { method: 'POST', body: { product_id: offer.id, item_id: null, new_item: { name: text, group_id } } });
+        announce('Laokaup lisatud ja seotud'); await redraw(data.version);
+      } catch (e) {
+        go.disabled = false;
+        msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seos kehtib kõigis müügikohtades: seda saab muuta omanik või kogu ettevõtte juht.'
+          : /an item with this SKU exists/.test(e.message) ? `Laokaup koodiga ${offer.sku} on juba olemas. Ava vaade uuesti ja vali see nimekirjast.` : groupErr(e)));
+      }
+    });
+    box.append(el('summary', null, '+ uus laokaup'), el('p', 'muted', 'Loeb tükkides. Kogus ja omahind tekivad ostuarvest.'), field('Nimi laos', name), group, go, msg);
+    return box;
   }
 
   // ---------------------------------------------------------------- warehouses (G8)
@@ -446,14 +2750,15 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         try {
           await api(`/api/v1/inventory/warehouses/${w.id}`, { method: 'PUT', body: bodyIn });
           announce(done); await loadMasters(); await renderWarehouses(body, done);
-        } catch (e) { msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seda ladu haldab tema oma koht.' : e.message)); }
+        } catch (e) { msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seda ladu haldab tema oma koht.' : errText(e))); }
       };
       if (mine && st.whEdit === w.id) {
         const name = el('input'); name.className = 'wh-edit-name'; name.value = w.name; name.maxLength = 100;
         const save = el('button', 'primary-btn wh-rename-save', 'Salvesta'); save.type = 'button';
-        save.addEventListener('click', () => { const n = name.value.trim(); if (!n) { msg.replaceChildren(stateBox('error', 'Nimi puudub.')); return; } st.whEdit = null; put({ name: n }, `Ladu ${n} salvestatud`); });
+        press(save, 'click', async () => { const n = name.value.trim(); if (!n) { refuse(msg, 'Nimi puudub.', name); return; } st.whEdit = null; await put({ name: n }, `Ladu ${n} salvestatud`); });
         const cancel = el('button', 'secondary-btn', 'Loobu'); cancel.type = 'button';
         cancel.addEventListener('click', () => { st.whEdit = null; renderWarehouses(body); });
+        enterPresses([name], save);
         act.append(name, save, cancel);
       } else if (mine) {
         const ren = el('button', 'secondary-btn wh-rename', 'Muuda nime'); ren.type = 'button';
@@ -461,7 +2766,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         act.append(ren);
         if (!w.is_default) {
           const def = el('button', 'secondary-btn wh-make-default', 'Müük võtab siit'); def.type = 'button';
-          def.addEventListener('click', () => put({ is_default: true }, `${placeName(w.location_id)}: müük võtab nüüd laost ${w.name}`));
+          press(def, 'click', () => put({ is_default: true }, `${placeName(w.location_id)}: müük võtab nüüd laost ${w.name}`));
           act.append(def);
         }
       }
@@ -470,7 +2775,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         el('td', null, w.is_default ? 'müük võtab siit' : '—'), act);
       tb.append(tr);
     }
-    table.append(th, tb);
+    rowsOf(table, th, tb);
     if (st.warehouses.length) body.append(table);
     if (!places.length) return;
     const name = el('input'); name.id = 'wh-name'; name.placeholder = 'nt Külmladu'; name.maxLength = 100;
@@ -478,18 +2783,20 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     places.forEach((x, i) => loc.append(option(x.id, x.name, i === 0)));
     const def = el('input'); def.type = 'checkbox'; def.id = 'wh-default';
     const defL = el('label', 'inv-field'); defL.append(def, el('span', null, ' Müük võtab siit'));
+    const mark = Date.now().toString(36).slice(-5).toUpperCase();        // of this form, not of this press: pressed again it is the same warehouse (F116)
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'wh-msg';
     const save = el('button', 'primary-btn', 'Lisa ladu'); save.type = 'button'; save.id = 'wh-save';
-    save.addEventListener('click', async () => {
+    enterPresses([name], save);
+    press(save, 'click', async () => {
       const n = name.value.trim();
-      if (!n) { msg.replaceChildren(stateBox('error', 'Kirjuta lao nimi.')); return; }
+      if (!n) { refuse(msg, 'Kirjuta lao nimi.', name); return; }
       save.disabled = true;
       try {
         await api('/api/v1/inventory/warehouses', { method: 'POST', body: {
           location_id: Number(loc.value), name: n, is_default: def.checked,
-          code: `${slug(n).slice(0, 20)}-${Date.now().toString(36).slice(-5).toUpperCase()}` } });
+          code: `${slug(n).slice(0, 20)}-${mark}` } });
         announce(`Ladu ${n} lisatud`); await loadMasters(); await renderWarehouses(body, `Ladu ${n} lisatud.`);
-      } catch (e) { save.disabled = false; msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Ladu saab lisada ainult oma kohta.' : e.message)); }
+      } catch (e) { save.disabled = false; msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Ladu saab lisada ainult oma kohta.' : errText(e))); }
     });
     const form = el('div', 'inv-form transfer-form');
     form.append(field('Uue lao nimi', name), field('Koht', loc), defL, save, msg);
@@ -497,18 +2804,29 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   }
 
   /** One ingredient row (select + quantity + remove) appended to ``rows``; ``onChange`` re-prices. */
-  function rowAdder(rows, onChange, choices, qtyLabel) {
-    return (itemId = '', qtyMicro = null) => {
+  function rowAdder(rows, onChange, choices, qtyLabel, startSmall, skip = null) {
+    const add = (itemId = '', qtyMicro = null) => {
       const row = el('div', 'inv-line recipe-line');
       const sel = el('select', 'inv-item'); sel.setAttribute('aria-label', 'Koostisosa');
-      sel.append(option('', '– koostisosa –'), ...choices.map((x) => option(x.id, `${x.name} (${UOM_ET[x.uom] || x.uom})`, x.id === itemId)));
-      const q = el('input', 'inv-qty'); q.inputMode = 'decimal'; q.placeholder = qtyLabel; q.setAttribute('aria-label', qtyLabel);
-      if (qtyMicro) q.value = formatQty(qtyMicro, '').trim();
+sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, keep: itemId }); if (itemId) sel.value = String(itemId);
+      const q = el('input', 'inv-qty'); q.inputMode = 'decimal'; q.placeholder = 'nt 0,5'; q.setAttribute('aria-label', qtyLabel);
+      const unit = unitPick('recipe-unit', startSmall);
+      const uomNow = () => item(Number(sel.value))?.uom;
+      if (qtyMicro) { unit.set(uomNow(), readsSmall(qtyMicro, uomNow())); q.value = inputQty(qtyMicro, unit.isSmall()); }
+      else if (itemId) unit.set(uomNow());         // a chosen item without a quantity: its unit is shown at once
+      row.readQty = () => parseQtyIn(q.value, unit.isSmall());
       const del = el('button', 'qty-btn', '×'); del.type = 'button'; del.setAttribute('aria-label', 'Eemalda koostisosa');
-      del.addEventListener('click', () => { row.remove(); onChange(); });
-      sel.addEventListener('change', onChange); q.addEventListener('input', onChange);
-      row.append(sel, q, del); rows.append(row);
+      del.addEventListener('click', () => { row.remove(); work.add(rows); onChange(); });      // a row taken out is work too
+      sel.addEventListener('change', () => { unit.set(uomNow()); onChange(); });
+      unit.addEventListener('change', onChange); q.addEventListener('input', onChange);
+      onEnter(row, () => {                         // the next ingredient without the mouse
+        if (!sel.value && !q.value.trim()) return;
+        if (!row.nextElementSibling) add();
+        row.nextElementSibling.querySelector('.inv-item').focus();
+      });
+      row.append(cell('item', 'Koostisosa', sel), cell('qty', qtyLabel, q), unit, del); rows.append(row);
     };
+    return add;
   }
 
   // ------------------------------------------------------------ production (G8)
@@ -524,7 +2842,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         '„Toota“ võtab koostisosad laost ja paneb valmistoote lattu täpselt nende omahinnaga. ' +
         'Menüütoode võtab valmistoodet laost, kui see on toote juures laokaubaga seotud.'));
     if (flash) body.append(flash);
-    const outputs = st.items.filter((x) => x.kind !== 'resale');
+    const outputs = inUse(st.items).filter((x) => x.kind !== 'resale');
     const pick = el('select'); pick.id = 'prod-item'; pick.setAttribute('aria-label', 'Mida toodetakse');
     pick.append(option('', '– vali valmistoode –'), ...outputs.map((x) => option(x.id, `${x.name} (${UOM_ET[x.uom] || x.uom})`, x.id === st.prodItem)),
       option('new', '+ uus valmistoode'));
@@ -537,6 +2855,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     });
     if (st.prodItem) await renderBatchRecipe(area, item(st.prodItem), body);
     await renderBatches(body);
+    if (wholeCompany()) body.append(batchFile.box(async () => { await loadMasters(); produceKey = null; await renderProduction(body); }));
   }
 
   function newOutputForm(area, body) {
@@ -545,15 +2864,16 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     for (const [v, t] of [['pcs', 'tk (portsjon)'], ['kg', 'kg'], ['l', 'l']]) uom.append(option(v, t));
     const msg = el('div'); msg.setAttribute('role', 'status');
     const save = el('button', 'primary-btn', 'Lisa valmistoode'); save.type = 'button'; save.id = 'prod-new-save';
-    save.addEventListener('click', async () => {
+    enterPresses([name], save);
+    press(save, 'click', async () => {
       const n = name.value.trim();
-      if (!n) { msg.replaceChildren(stateBox('error', 'Kirjuta valmistoote nimi.')); return; }
+      if (!n) { refuse(msg, 'Kirjuta valmistoote nimi.', name); return; }
       save.disabled = true;
       try {
         const { data } = await api('/api/v1/inventory/items', { method: 'POST',
-          body: { sku: `${slug(n).slice(0, 15)}-${Date.now().toString(36).slice(-6).toUpperCase()}`, name: n, kind: 'finished', uom: uom.value } });
+          body: { name: n, kind: 'finished', uom: uom.value } });
         announce(`${n} lisatud`); await loadMasters(); st.prodItem = data.id; renderProduction(body);
-      } catch (e) { save.disabled = false; msg.replaceChildren(stateBox('error', e.message)); }
+      } catch (e) { save.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
     });
     const form = el('div', 'inv-form transfer-form');
     form.append(field('Nimi', name), field('Ühik', uom), save, msg);
@@ -568,22 +2888,18 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         : 'Retsepti veel pole. Kirjuta, mis ühte partiisse kulub ja kui palju sellest valmib.'));
     const rows = el('div', 'inv-lines'); rows.id = 'prod-lines';
     const yieldIn = el('input'); yieldIn.id = 'prod-yield'; yieldIn.inputMode = 'decimal'; yieldIn.placeholder = `nt 10 (${u})`;
-    if (current) yieldIn.value = formatQty(current.yield_micro, '').trim();
+    if (current) yieldIn.value = inputQty(current.yield_micro);
     const cost = el('div', 'inv-cost'); cost.id = 'prod-cost'; cost.setAttribute('role', 'status');
-    let timer = null;
-    const preview = () => { clearTimeout(timer); timer = setTimeout(async () => {
+    const preview = costPreview(cost, () => {
       const { lines, problems } = readRecipeLines(rows); const y = parseQty(yieldIn.value);
-      if (problems.length) { cost.replaceChildren(...problems.map((x) => el('p', 'dialog-error', x))); return; }
-      if (!lines.length || y === null) { cost.replaceChildren(); return; }
-      try {
-        const { data } = await api('/api/v1/inventory/recipes/preview', { method: 'POST', body: { lines, yield_micro: y } });
-        const per = el('strong', null, `${formatEuro(data.cost_per_unit_cents)}/${u}`); per.id = 'prod-unit-cost';
-        const line = el('div', 'summary-line'); line.append(el('span', null, `Partii omahind ${formatEuro(data.batch_cost_cents)}, ühik`), per);
-        cost.replaceChildren(line);
-        if (data.lines.some((x) => x.no_cost_yet)) cost.append(el('p', 'muted', 'Osal koostisosadel pole veel ostuhinda – kinnita nende ostuarve.'));
-      } catch (e) { cost.replaceChildren(el('p', 'dialog-error', e.message)); }
-    }, 150); };
-    const addRow = rowAdder(rows, preview, st.items.filter((x) => x.id !== out.id), 'Kogus partiis');
+      return { problems, body: problems.length || !lines.length || y === null ? null : { lines, yield_micro: y } };
+    }, (data) => {
+      const per = el('strong', null, `${formatEuro(data.cost_per_unit_cents)}/${u}`); per.id = 'prod-unit-cost';
+      const line = el('div', 'summary-line'); line.append(el('span', null, `Partii omahind ${formatEuro(data.batch_cost_cents)}, ühik`), per);
+      cost.replaceChildren(line);
+      if (data.lines.some((x) => x.no_cost_yet)) cost.append(el('p', 'muted', 'Osal koostisosadel pole veel ostuhinda – kinnita nende ostuarve.'));
+    });
+    const addRow = rowAdder(rows, preview, st.items.filter((x) => x.id !== out.id), 'Kogus partiis', false, out.id);
     for (const ln of current?.lines || []) addRow(ln.item_id, ln.qty_micro);
     if (!current) addRow();
     yieldIn.addEventListener('input', preview);
@@ -591,16 +2907,17 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     add.addEventListener('click', () => addRow());
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const save = el('button', 'secondary-btn', 'Salvesta retsept'); save.type = 'button'; save.id = 'prod-recipe-save';
-    save.addEventListener('click', async () => {
+    enterPresses([yieldIn], save);
+    press(save, 'click', async () => {
       const { lines, problems } = readRecipeLines(rows); const y = parseQty(yieldIn.value);
-      if (problems.length) { msg.textContent = `Salvestamata: ${problems.join(' ')}`; return; }
+      if (problems.length) { msg.textContent = `Salvestamata: ${problems.join(' ')}`; rows.querySelector('[aria-invalid]')?.focus(); return; }
       if (!lines.length) { msg.textContent = 'Lisa vähemalt üks koostisosa koos kogusega.'; return; }
-      if (y === null) { msg.textContent = `Kirjuta, kui palju partiist valmib (${u}).`; return; }
+      if (y === null) { msg.textContent = `Kirjuta, kui palju partiist valmib (${u}).`; wrongField(yieldIn); return; }
       msg.textContent = ''; save.disabled = true;
       try {
         await api('/api/v1/inventory/recipes', { method: 'POST', body: { output_item_id: out.id, lines, yield_micro: y, valid_from: today() } });
         announce('Partii retsept salvestatud'); produceKey = null; renderProduction(body);
-      } catch (e) { msg.textContent = e.message; save.disabled = false; }
+      } catch (e) { msg.textContent = errText(e); save.disabled = false; }
     });
     area.append(rows, add, field(`Partiist valmib (${u})`, yieldIn), cost, msg, save);
     preview();
@@ -608,15 +2925,16 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   }
 
   function produceForm(out, recipe, body) {
-    produceKey = produceKey || crypto.randomUUID();
+    produceKey = produceKey || newKey();
     const wh = el('select'); wh.id = 'prod-wh';
-    st.warehouses.forEach((w, i) => wh.append(option(w.id, w.name, i === 0)));
+    const mayAct = fillOwn(wh);
     const n = el('input'); n.id = 'prod-batches'; n.inputMode = 'numeric'; n.value = '1';
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'prod-msg';
-    const go = el('button', 'primary-btn', 'Toota'); go.type = 'button'; go.id = 'prod-go';
-    go.addEventListener('click', async () => {
+    const go = el('button', 'primary-btn', 'Toota'); go.type = 'button'; go.id = 'prod-go'; go.disabled = !mayAct;
+    remember('prod-wh', wh); enterPresses([n], go);
+    press(go, 'click', async () => {
       const batches = /^\d{1,5}$/.test(n.value.trim()) ? Number(n.value.trim()) : 0;
-      if (batches < 1 || batches > 10000) { msg.replaceChildren(stateBox('error', 'Partiide arv on täisarv 1…10 000.')); return; }
+      if (batches < 1 || batches > 10000) { refuse(msg, 'Partiide arv on täisarv 1…10 000.', n); return; }
       go.disabled = true;
       try {
         const { data } = await api('/api/v1/inventory/production', { method: 'POST', headers: { 'Idempotency-Key': produceKey },
@@ -630,9 +2948,9 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
         await renderProduction(body, flash);
       } catch (e) {
         go.disabled = false;
-        if (e instanceof ApiError && e.status && e.status < 500) produceKey = null;   // refused: nothing moved
+        if (refused(e)) produceKey = newKey();   // nothing moved
         msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403
-          ? 'Toota saab ainult oma koha laos.' : e.message));
+          ? 'Toota saab ainult oma koha laos.' : errText(e)));
       }
     });
     const form = el('div', 'inv-form transfer-form produce-form');
@@ -648,12 +2966,17 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     th.append(hr); const tb = el('tbody');
     for (const b of done) {
       const tr = el('tr'); tr.dataset.batch = b.id;
-      tr.append(el('td', null, b.created_at.slice(0, 16).replace('T', ' ')), el('td', null, `${b.name}${b.short_ingredients ? ' ⚠' : ''}`),
+      const name = el('td', null, `${b.name}${b.short_ingredients ? ' ⚠' : ''}`);
+      if (b.cost_cents != null) name.append(stockEntriesDetails({
+        css: 'batch-stock-entries', path: `/api/v1/inventory/production/${encodeURIComponent(b.id)}/stock-entries`,
+        empty: 'Selle partii laokandeid ei leitud.', recipeVersion: b.recipe_version, showCogs: false,
+      }));
+      tr.append(el('td', null, b.created_at.slice(0, 16).replace('T', ' ')), name,
         el('td', null, whName(b.warehouse_id)), el('td', 'num', formatQty(b.output_qty_micro, b.uom)),
-        el('td', 'num', formatEuro(b.cost_cents)), el('td', 'num', `${formatEuro(b.unit_cost_cents)}/${UOM_ET[b.uom] || b.uom}`));
+        costCell(b.cost_cents), costCell(b.unit_cost_cents, (x) => `${formatEuro(x)}/${UOM_ET[b.uom] || b.uom}`));
       tb.append(tr);
     }
-    table.append(th, tb); body.append(el('div', 'section-label', 'Toodetud partiid'), table);
+    rowsOf(table, th, tb); body.append(el('div', 'section-label', 'Toodetud partiid'), ...hiddenNote(done, 'cost_cents'), table);
   }
 
   /** Recipe rows -> {lines, problems}. Every problem names its ingredient and
@@ -661,14 +2984,14 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   function readRecipeLines(rows) {
     const lines = []; const problems = [];
     for (const row of rows.querySelectorAll('.recipe-line')) {
-      const sel = row.querySelector('select'); const input = row.querySelector('input');
+      const sel = row.querySelector('.inv-item'); const input = row.querySelector('input');
       const id = Number(sel.value); const raw = input.value.trim();
       input.classList.remove('invalid'); input.removeAttribute('aria-invalid');
       sel.classList.remove('invalid'); sel.removeAttribute('aria-invalid');
       if (!id && !raw) continue;
       const name = id ? (item(id)?.name || 'Koostisosa') : 'Koostisosa';
       if (!id) { problems.push(`Vali koostisosa kogusele „${raw}“.`); sel.classList.add('invalid'); sel.setAttribute('aria-invalid', 'true'); continue; }
-      const q = parseQty(raw);
+      const q = row.readQty();
       if (q === null) {
         problems.push(raw ? `${name}: „${raw}“ ei ole kogus. Kirjuta näiteks 0,5.` : `${name}: kogus puudub.`);
         input.classList.add('invalid'); input.setAttribute('aria-invalid', 'true'); continue;
@@ -683,7 +3006,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
     const tbl = el('table', 'sales-table'); const tb = el('tbody');
     for (const ln of d.lines) {
       const tr = el('tr');
-      tr.append(el('td', null, ln.name), el('td', 'num', formatQty(ln.qty_micro, ln.uom)),
+      tr.append(el('td', null, ln.name), el('td', 'num', exactQty(ln.qty_micro, ln.uom)),
         el('td', 'num', ln.no_cost_yet ? 'hind puudub' : formatEuro(ln.cost_cents)));
       tb.append(tr);
     }
@@ -705,8 +3028,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError }) {
   async function refresh() {
     const body = root && root.querySelector('#inv-body');
     if (!body || st.tab !== 'stock') return;
-    try { await (st.card ? renderCard(body) : renderStock(body)); } catch { /* next event or reopen */ }
+    if (st.order === 'levels') return;             // a form: the person is typing in it
+    if (body.contains(document.activeElement) && document.activeElement.matches('.ord-qty, .ord-from, .ord-new-from, .ord-add, #ord-new select')) return;    // typing a quantity
+    try { await (st.card ? renderCard(body) : st.order ? renderOrder(body) : renderStock(body)); } catch { /* next event or reopen */ }
   }
 
-  return { render, refresh };
+  return { render, refresh, offerPanel, forget };
 }

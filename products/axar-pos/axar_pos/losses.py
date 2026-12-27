@@ -56,6 +56,7 @@ def losses(s: Session, tenant_id: str, first: date, last: date, settings: Settin
         if reg is None or not seen(reg.location_id):
             continue
         waste.append({"business_date": rf.business_date.isoformat(), "refund_no": rf.refund_no,
+                      "refund_label": rf.refund_label,
                       "sale_id": rf.original_sale_id, "sku": ln.sku, "name": ln.name, "quantity": ln.quantity,
                       "gross_cents": ln.gross_cents, "reason": ln.waste_reason or "", "refund_reason": rf.reason,
                       "register": reg.name, "location": places.get(reg.location_id, ""),

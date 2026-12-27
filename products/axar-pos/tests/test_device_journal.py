@@ -185,7 +185,6 @@ def test_parallel_appends_without_any_other_lock_stay_gap_free(a, app, settings)
     """Future writers (edge sync ingest) will not hold a drawer lock: the
     journal's own counter must serialize appends by itself."""
     from axar_pos.db import bind_tenant
-    from axar_pos.models import Tenant
 
     def one(i):
         with app.state.request_factory() as s:

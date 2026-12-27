@@ -30,11 +30,16 @@ from typing import Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import offline
+from . import authority, offline
 from .journal import entry_wire
 from .models import DeviceJournalEntry, EdgeSyncState, SyncOutbox
 
 Send = Callable[[dict], "tuple[int, dict | None]"]
+
+
+def _revoked(status: int, data) -> bool:
+    """Only the centre's own words count: a proxy's 401, or a centre that does not know this till, stops nothing."""
+    return status == 401 and isinstance(data, dict) and data.get("error") == "device_revoked"
 
 
 @dataclass
@@ -53,6 +58,7 @@ class SyncAgent:
     device_id: str
     send: Send
     clock: Callable[[], datetime]
+    central_public_key: str | None = None       # Settings.central_public_key
     batch_size: int = 50
     base_delay: timedelta = timedelta(seconds=2)
     max_delay: timedelta = timedelta(minutes=5)
@@ -105,26 +111,39 @@ class SyncAgent:
             status, data = self.send(body)
         except Exception as e:  # network down, timeout, connection reset - outcome unknown, resend later
             return self._failed(rows, f"{type(e).__name__}: {e}"[:300], now)
+        if _revoked(status, data):
+            return self._stopped()
         if status != 200 or not isinstance(data, dict):
             return self._failed(rows, f"HTTP {status}", now)
-        self._contact(data, now)
+        try:
+            self._contact(data, now)
+        except authority.UntrustedSnapshot as e:
+            return self._failed(rows, str(e), now)
         return self._apply_answer(rows, data, now)
 
     def _contact(self, data: dict, now: datetime) -> None:
-        """The central server answered: renew the offline window with its policy."""
-        hours = (data.get("policy") or {}).get("offline_limit_hours", offline.DEFAULT_OFFLINE_HOURS)
         with self.factory() as s:
-            offline.record_contact(s, tenant_id=self.tenant_id, device_id=self.device_id, now=now,
-                                   limit_hours=hours)
+            offline.take_contact(s, tenant_id=self.tenant_id, device_id=self.device_id, data=data, now=now,
+                                 public=self.central_public_key)
+
+    def _stopped(self) -> RoundResult:
+        with self.factory() as s:
+            offline.record_revoked(s, tenant_id=self.tenant_id, device_id=self.device_id)
+        return RoundResult("blocked", detail="a manager revoked this till at the centre")
 
     def _heartbeat(self, now: datetime) -> RoundResult:
         try:
             status, data = self.send({"device_id": self.device_id, "entries": []})
         except Exception as e:  # still offline: nothing to retry, the window keeps running
             return RoundResult("offline", detail=f"{type(e).__name__}: {e}"[:300])
+        if _revoked(status, data):
+            return self._stopped()
         if status != 200 or not isinstance(data, dict):
             return RoundResult("offline", detail=f"HTTP {status}")
-        self._contact(data, now)
+        try:
+            self._contact(data, now)
+        except authority.UntrustedSnapshot as e:
+            return RoundResult("offline", detail=str(e))
         return RoundResult("idle", detail="heartbeat")
 
     def _failed(self, rows, error: str, now: datetime) -> RoundResult:

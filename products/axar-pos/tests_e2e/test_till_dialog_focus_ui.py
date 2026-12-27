@@ -91,6 +91,7 @@ def test_payment_dialog_keeps_keyboard_and_basket_cannot_change_behind_it(browse
     p.locator("#tender-input").fill("20")
     p.locator("#confirm-payment").click()
     expect(p.locator("#modal-content")).to_contain_text("Makse kinnitatud")
+    expect(p.locator("#modal-content .receipt").first).to_contain_text("KOKKU")      # read from the server
     receipt = p.locator("#modal-content .receipt").first.inner_text()
     assert "KOKKU                             2,50 €" in receipt, receipt
     assert "Cappuccino" not in receipt
@@ -108,10 +109,30 @@ def test_pin_screen_keeps_keyboard_after_lock(till, auth_server):  # noqa: F811
     expect(till.locator("#auth-screen")).to_be_visible()
     expect(till.locator("#auth-title")).to_have_text("Sisselogimine")
     walk = tab_walk(till, 30)
-    print("DBG walk", walk[:6])
     assert all(w["inAuth"] or w["body"] for w in walk), walk
     assert till.evaluate("document.querySelector('.app-shell').inert") is True
     login(till, "Kati", "4829")
     expect(till.locator("#auth-screen")).to_be_hidden()
     assert till.evaluate("document.querySelector('.app-shell').inert") is False
     expect(till.locator("#basket-count")).to_have_text("1")             # nothing was added while locked
+
+
+def test_enter_in_a_dialog_is_not_pressed_again_on_the_button_that_opened_it(browser, srv):
+    """F131: the focus goes back to that button while the key is still being handled; the dialog opened again."""
+    ctx = browser.new_context(viewport={"width": 1024, "height": 768})
+    p = ctx.new_page()
+    p.goto(f"{srv.base}/one/")
+    p.locator("#product-grid .product", has_text="Vaba summa").first.click()
+    p.fill("#free-amount", "3,00")
+    p.press("#free-amount", "Enter")
+    expect(p.locator("#basket-count")).to_have_text("1")
+    p.wait_for_timeout(300)
+    expect(p.locator("#modal")).to_be_hidden()
+    p.locator("#product-grid .product", has_text="Kohv").first.click()
+    p.get_by_role("button", name="Märkus köögile: Kohv").click()
+    p.locator("#modal input").first.fill("kiire")
+    p.locator("#modal input").first.press("Enter")
+    p.wait_for_timeout(300)
+    expect(p.locator("#modal")).to_be_hidden()
+    expect(p.locator("#checkout-panel")).to_contain_text("kiire")
+    ctx.close()
