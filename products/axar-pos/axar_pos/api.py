@@ -858,7 +858,8 @@ class ReturnIn(Strict):
 
 
 class RecipeLineIn(Strict):
-    """What is taken from stock (``qty_micro``), or the clean quantity that must be left after the loss (``clean_micro``)."""
+    """What is taken from stock (``qty_micro``), or the clean quantity that must be left after the loss (``clean_micro``).
+    Both, as a recipe is read, only if they agree."""
     item_id: Id
     qty_micro: MicroQty | None = None
     clean_micro: MicroQty | None = None
@@ -866,8 +867,10 @@ class RecipeLineIn(Strict):
 
     @model_validator(mode="after")
     def _one_quantity(self):
-        if (self.qty_micro is None) == (self.clean_micro is None):
-            raise ValueError("give either qty_micro or clean_micro")
+        if self.qty_micro is None and self.clean_micro is None:
+            raise ValueError("give qty_micro or clean_micro")
+        if None not in (self.qty_micro, self.clean_micro) and self.clean_micro != inventory.clean_qty(self.qty_micro, self.loss_bp):
+            raise ValueError("qty_micro and clean_micro do not agree")
         if self.taken() > 10**15:
             raise ValueError("the quantity is too large")
         return self

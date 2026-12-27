@@ -31,6 +31,8 @@ def test_peeled_potatoes(page, width):  # noqa: F811
     boxes = [row.locator(x).bounding_box() for x in (".inv-qty", ".recipe-unit", ".inv-loss", ".qty-btn")]
     assert max(b["y"] + b["height"] for b in boxes) - min(b["y"] for b in boxes) < 60, "quantity, unit and loss stand on one line"
     expect(p.locator("#recipe-cost tbody tr").first).to_contain_text("250 g")
+    for figure in ("#cost-per-portion", "#food-cost", "#margin"):
+        expect(p.locator(figure)).to_have_text("—")                    # nobody has bought potatoes: no cost is made up
     row.locator(".inv-loss").press("Enter")                            # the next ingredient, without the mouse
     last = p.locator("#recipe-lines .recipe-line").last
     last.locator(".inv-item").select_option(label="Sool (kg)")

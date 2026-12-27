@@ -3010,10 +3010,11 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     const { data: current } = await api(`/api/v1/inventory/recipes?output_item_id=${out.id}`);
     const u = UOM_ET[out.uom] || out.uom;
     const showCost = (box) => (data) => {
-      const per = el('strong', null, `${formatEuro(data.cost_per_unit_cents)}/${u}`); per.id = 'prod-unit-cost';
-      const line = el('div', 'summary-line'); line.append(el('span', null, `Partii omahind ${formatEuro(data.batch_cost_cents)}, ühik`), per);
+      const part = data.lines.some((x) => x.no_cost_yet);
+      const per = el('strong', null, part ? '—' : `${formatEuro(data.cost_per_unit_cents)}/${u}`); per.id = 'prod-unit-cost';
+      const line = el('div', 'summary-line'); line.append(el('span', null, `Partii omahind ${part ? '—' : formatEuro(data.batch_cost_cents)}, ühik`), per);
       box.replaceChildren(line);
-      if (data.lines.some((x) => x.no_cost_yet)) box.append(el('p', 'muted', 'Osal koostisosadel pole veel ostuhinda – kinnita nende ostuarve.'));
+      if (part) box.append(noPrice());
     };
     if (!wholeCompany()) {                         // F125: what goes in and what comes out; making it stays open
       const seen = el('div', 'inv-cost'); seen.id = 'prod-cost';
@@ -3144,6 +3145,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
   }
 
   const linesOf = (recipe) => recipe.lines.map((x) => ({ item_id: x.item_id, qty_micro: x.qty_micro }));
+  const noPrice = () => el('p', 'muted', 'Osal koostisosadel pole veel ostuhinda, seepärast omahinda ei saa arvutada. Kinnita nende ostuarve.');
   const lossNote = () => el('p', 'muted', 'Kirjuta kogus, mis läheb toitu. Kui osa kaubast läheb koorimisel või puhastamisel kaotsi, lisa kadu: laost võetakse siis rohkem.');
   const lossText = (bp) => String(bp / 100).replace('.', ',');
   /** „20“, „12,5“ or „20 %“ -> hundredths of a per cent; empty = no loss; null = not a loss (0 to 90). */
@@ -3168,15 +3170,16 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
 
   function renderCost(box, d) {
     const sum = el('div', 'inv-summary');
-    const pct = d.food_cost_bp == null ? '—' : `${(d.food_cost_bp / 100).toLocaleString('et-EE', { maximumFractionDigits: 1 })} %`;
-    for (const [k, v, id] of [['Omahind portsjonis', formatEuro(d.cost_per_unit_cents), 'cost-per-portion'],
+    const part = d.lines.some((x) => x.no_cost_yet);                    // a sum with a price missing would look too good
+    const pct = part || d.food_cost_bp == null ? '—' : `${(d.food_cost_bp / 100).toLocaleString('et-EE', { maximumFractionDigits: 1 })} %`;
+    for (const [k, v, id] of [['Omahind portsjonis', part ? '—' : formatEuro(d.cost_per_unit_cents), 'cost-per-portion'],
       ['Müügihind (km-ta)', formatEuro(d.price_net_cents), 'price-net'], ['Toorainekulu %', pct, 'food-cost'],
-      ['Marginaal portsjonilt', formatEuro(d.margin_cents), 'margin']]) {
+      ['Marginaal portsjonilt', part ? '—' : formatEuro(d.margin_cents), 'margin']]) {
       const row = el('div', 'summary-line'); const val = el('strong', null, v); val.id = id;
       row.append(el('span', null, k), val); sum.append(row);
     }
     box.replaceChildren(costLines(d), sum);
-    if (d.lines.some((x) => x.no_cost_yet)) box.append(el('p', 'muted', 'Osal koostisosadel pole veel ostuhinda – kinnita nende ostuarve.'));
+    if (part) box.append(noPrice());
   }
 
   /** Live update (stock.changed): re-read the stock list or the open card;

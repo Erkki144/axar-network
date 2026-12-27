@@ -39,13 +39,16 @@ def test_stock_gives_more_than_the_food_gets(k):
     want = [{"item_id": k["potato"], "clean_micro": 200_000, "loss_bp": 2000}, {"item_id": k["salt"], "qty_micro": 5_000}]
     ok(save(k, want))
     assert lines(k) == [(k["potato"], 200_000, 2000, 250_000), (k["salt"], 5_000, 0, 5_000)]
+    read = ok(k["a"].get(f"{I}/recipes?product_id={k['product']}"))["lines"]
+    ok(save(k, read))                                                       # what is read can be sent back as it is
+    assert ok(k["a"].get(f"{I}/recipes?product_id={k['product']}"))["lines"] == read
     seen = ok(k["a"].post(f"{I}/recipes/preview", {"product_id": k["product"], "lines": want}))
     assert [x["qty_micro"] for x in seen["lines"]] == [250_000, 5_000]       # the cost is counted from the same quantity
     use = ok(k["a"].get(f"{I}/items/{k['potato']}/used-in"))["recipes"]
     assert [(x["qty_micro"], x["loss_bp"]) for x in use] == [(250_000, 2000)]
 
 
-@pytest.mark.parametrize("line", [{"qty_micro": 1, "clean_micro": 1}, {}, {"clean_micro": 1, "loss_bp": 9001},
+@pytest.mark.parametrize("line", [{"qty_micro": 200, "clean_micro": 200, "loss_bp": 2000}, {}, {"clean_micro": 1, "loss_bp": 9001},
                                   {"clean_micro": 1, "loss_bp": -1}, {"clean_micro": 10**15, "loss_bp": 9000}])
 def test_an_unclear_or_impossible_quantity_is_refused(k, line):
     assert save(k, [{"item_id": k["salt"], **line}]).status_code == 422
