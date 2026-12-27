@@ -2510,11 +2510,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth.require_admin(who, next(iter(who.location_ids), -1))
         return {x for x in who.location_ids if x is not None}
 
+    PlaceIds = Annotated[list[int] | None, Query(max_length=500)]        # given many times: those places together
+
+    def _chosen_places(s, who, scope: set[int] | None, ids: list[int] | None) -> set[int] | None:
+        """The places a view is narrowed to: none given = all the person may see. One wrong place refuses the question."""
+        if not ids:
+            return scope
+        chosen = set(ids)
+        if len(set(s.scalars(select(Location.id).where(Location.id.in_(chosen),
+                                                       Location.tenant_id == who.tenant_id)))) != len(chosen):
+            raise services.NotFound("location not found")
+        if scope is not None and not chosen <= scope:
+            raise services.Forbidden("managers may view only their own locations")
+        return chosen
+
     def _z_out(c, names: dict[str, str]) -> dict:
         return {**closing.closure_out(c), "created_by_name": names.get(c.created_by, c.created_by)}
 
     @app.get("/api/v1/admin/losses")
-    def admin_losses(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None):
+    def admin_losses(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,
+                     location_id: PlaceIds = None):
         """Written-off returns and voids after the kitchen for business days date_from..date_to (button audit G9).
         Default: the current business day. A location manager sees only their own places."""
         scope = _z_scope(who)
@@ -2524,13 +2539,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, "date_to is before date_from")
         if (last - first).days >= losses.MAX_DAYS:
             raise HTTPException(422, f"at most {losses.MAX_DAYS} days at a time")
-        return losses.losses(s, who.tenant_id, first, last, settings, scope, _names(s, who.tenant_id))
+        return losses.losses(s, who.tenant_id, first, last, settings,
+                             _chosen_places(s, who, scope, location_id), _names(s, who.tenant_id))
 
     @app.get("/api/v1/admin/today")
-    def admin_today(who: Who, s: Db):
+    def admin_today(who: Who, s: Db, location_id: PlaceIds = None):
         """The office's first page: today against the same weekday up to the same time, what is sold out and
         what waits for a person. A location manager sees only their own places. Read-only."""
-        scope = _z_scope(who)
+        scope = _chosen_places(s, who, _z_scope(who), location_id)
         return today_page.today(s, who.tenant_id, settings.clock(), settings, scope, who.staff_id)
 
     @app.get("/api/v1/admin/search")
@@ -2541,7 +2557,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/admin/sales-report")
     def admin_sales_report(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,
-                           location_id: Annotated[list[int] | None, Query(max_length=500)] = None, by: str = "product",
+                           location_id: PlaceIds = None, by: str = "product",
                            separate: bool = False, fmt: Annotated[str | None, Query(alias="format")] = None):
         """``location_id`` may be given many times: those places together; ``separate`` adds each on its own.
         Sales of business days date_from..date_to by product, hour, person and place, with the same
@@ -2558,14 +2574,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, "date_to is before date_from")
         if (last - first).days >= sales_report.MAX_DAYS:
             raise HTTPException(422, f"at most {sales_report.MAX_DAYS} days at a time")
-        if location_id:
-            chosen = set(location_id)
-            if len(set(s.scalars(select(Location.id).where(Location.id.in_(chosen),
-                                                           Location.tenant_id == who.tenant_id)))) != len(chosen):
-                raise services.NotFound("location not found")
-            if scope is not None and not chosen <= scope:
-                raise services.Forbidden("managers may view only their own locations")
-            scope = chosen
+        scope = _chosen_places(s, who, scope, location_id)
         data = sales_report.sales_report(s, who.tenant_id, first, last, settings, scope, _names(s, who.tenant_id))
         if separate:
             data["separate"] = sales_report.side_by_side(s, who.tenant_id, first, last, settings, scope,
@@ -2581,7 +2590,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/admin/sales")
     def admin_sales(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,
                     receipt: Annotated[str | None, Query(max_length=32)] = None,
-                    location_id: int | None = None, register_id: int | None = None,
+                    location_id: PlaceIds = None, register_id: int | None = None,
                     payment_method: str | None = None, status: str | None = None,
                     limit: Annotated[int, Query(ge=1, le=invoice_log.PAGE_MAX)] = invoice_log.PAGE_DEFAULT,
                     offset: Annotated[int, Query(ge=0)] = 0,
@@ -2602,19 +2611,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, "unknown payment_method")
         if status is not None and status not in invoice_log.STATUSES:
             raise HTTPException(422, "unknown status")
-        if location_id is not None:
-            if s.scalar(select(Location.id).where(Location.id == location_id,
-                                                  Location.tenant_id == who.tenant_id)) is None:
-                raise services.NotFound("location not found")
-            if scope is not None and location_id not in scope:
-                raise services.Forbidden("managers may view only their own locations")
+        chosen = _chosen_places(s, who, scope, location_id)
         if register_id is not None:
             reg = services.get_register(s, who.tenant_id, register_id)
             if scope is not None and reg.location_id not in scope:
                 raise services.Forbidden("managers may view only their own locations")
         data = invoice_log.invoice_log(
-            s, who.tenant_id, first, last, receipt=receipt, location_id=location_id,
-            register_id=register_id, payment_method=payment_method, status=status, scope=scope,
+            s, who.tenant_id, first, last, receipt=receipt,
+            register_id=register_id, payment_method=payment_method, status=status, scope=chosen,
             limit=limit, offset=offset, names=_names(s, who.tenant_id), export=fmt == "csv")
         if fmt == "csv":
             if data["has_more"]:

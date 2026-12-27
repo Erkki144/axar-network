@@ -11,17 +11,16 @@ const ROW = { product: 'product_id', group: 'group_id', profit: 'product_id', me
 const hourText = (h) => `${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00`;
 const METHOD_ET = { cash: 'Sularaha', card: 'Kaart', transfer: 'Ülekanne' };
 
-export function createSalesOffice({ call, el, stateBox, announce, button, field, errText }) {
+export function createSalesOffice({ call, el, stateBox, announce, button, field, errText, pick }) {
   const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
   const span = (r) => (r.from === r.to ? day(r.from) : `${day(r.from)}–${day(r.to)}`);
-  const st = { from: null, to: null, chosen: [], separate: false, split: 'product', places: null };   // chosen: none = every place
+  const st = { from: null, to: null, separate: false, split: 'product' };
   let asked = 0;                                   // only the answer to the last question is shown
 
-  const several = () => (st.chosen.length || st.places.length) > 1;
   const query = (extra = {}) => new URLSearchParams([['date_from', st.from], ['date_to', st.to],
-    ...st.chosen.map((id) => ['location_id', id]), ...(st.separate && several() ? [['separate', 'true']] : []), ...Object.entries(extra)]);
+    ...pick.query(), ...(st.separate && pick.several() ? [['separate', 'true']] : []), ...Object.entries(extra)]);
 
   async function render(body) {
     const mine = ++asked;
@@ -40,38 +39,28 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       button('See kuu', 'secondary-btn', 'sales-month', () => set(`${today.slice(0, 8)}01`, today)));
     const out = el('div'); out.id = 'sales-out'; out.append(el('p', 'muted-p', 'Laadin…'));
     body.replaceChildren(el('div', 'section-label', 'Müük'),
-      el('p', 'muted', 'Müük koos käibemaksuga, tagastused maha arvatud. Tagastus kuulub päeva, mil raha tagasi anti.'), nav, ...(st.places?.length > 1 ? [placesBox(body)] : []), out);
+      el('p', 'muted', 'Müük koos käibemaksuga, tagastused maha arvatud. Tagastus kuulub päeva, mil raha tagasi anti.'), nav, ...(pick.loaded() ? [placesBox(body)] : []), out);
     try {
-      st.places ??= (await call('/api/v1/admin/locations')).data.locations;
+      await pick.load();
       const { data } = await call(`/api/v1/admin/sales-report?${query()}`);
       if (mine === asked) draw(body, nav, out, data);
     } catch (e) { if (mine === asked) out.replaceChildren(stateBox('error', errText(e))); }
   }
 
-  /** One place, some or all of them; and whether they are added up or stand side by side. */
+  /** Which places; and whether they are added up or stand side by side. */
   function placesBox(body) {
-    const box = el('div', 'sales-places'); box.id = 'sales-places';
-    const group = (label) => { const g = el('div', 'day-nav'); g.setAttribute('role', 'group'); g.setAttribute('aria-label', label); return g; };
-    const choice = (label, id, on, go) => {
-      const b = button(label, `category-btn${on ? ' active' : ''}`, id, async () => { go(); await render(body); body.querySelector(`#${id}`)?.focus(); });
-      b.setAttribute('aria-pressed', String(on)); return b;
-    };
-    const which = group('Müügikohad');
-    which.append(choice('Kõik kohad', 'sales-place-all', !st.chosen.length, () => { st.chosen = []; }),
-      ...st.places.map((p) => choice(p.name, `sales-place-${p.id}`, st.chosen.includes(p.id),
-        () => { st.chosen = st.chosen.includes(p.id) ? st.chosen.filter((x) => x !== p.id) : [...st.chosen, p.id]; })));
-    box.append(el('p', 'sales-places-label', 'Müügikohad (vali üks või mitu)'), which);
-    if (several()) {
-      const how = group('Vaade');
-      how.append(choice('Koos', 'sales-together', !st.separate, () => { st.separate = false; }),
-        choice('Eraldi', 'sales-separate', st.separate, () => { st.separate = true; }));
+    const box = pick.box(() => render(body)) || el('div'); box.id = 'place-pick';
+    if (pick.several()) {
+      const how = pick.group('Vaade');
+      how.append(pick.choice('Koos', 'sales-together', !st.separate, () => { st.separate = false; }, () => render(body)),
+        pick.choice('Eraldi', 'sales-separate', st.separate, () => { st.separate = true; }, () => render(body)));
       box.append(how);
     }
     return box;
   }
 
   function draw(body, nav, out, rep) {
-    if (st.places.length > 1 && !body.querySelector('#sales-places')) out.before(placesBox(body));
+    if (!body.querySelector('#place-pick')) out.before(placesBox(body));
     const t = rep.totals;
     if (!t.sale_count && !t.refund_count) { out.replaceChildren(stateBox('ok', `${span(rep)}: müüki pole.`), compared(rep)); return; }
     const dl = el('dl', 'shift-figures'); dl.id = 'sales-totals';

@@ -10,10 +10,11 @@ import { formatEuro } from '../one/format.mjs';
 
 const VOID_ET = { CUSTOMER_CHANGED: 'Klient loobus', KITCHEN_ERROR: 'Köök tegi vea', WRONG_ITEM: 'Vale toode', OTHER: 'Muu põhjus' };
 
-export function createLossesOffice({ call, el, stateBox, button, field, errText }) {
+export function createLossesOffice({ call, el, stateBox, button, field, errText, pick }) {
   const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const st = { from: null, to: null };
+  let asked = 0;                                   // only the answer to the last question is shown
   const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
 
   async function render(body) {
@@ -34,17 +35,20 @@ export function createLossesOffice({ call, el, stateBox, button, field, errText 
       el('p', 'muted', 'Maha kantud tagastused (kaup ei läinud lattu tagasi) ja köögile saadetud, hiljem tühistatud road – ' +
         'põhjuse, kassapidaja ja kinnitanud juhiga. Tühistusel hinda ei salvestata, seepärast on see kogusena.'),
       quick, el('p', 'muted-p', 'Laadin…'));
-    let rep;
+    let rep; const mine = ++asked;
     try {
-      ({ data: rep } = await call(`/api/v1/admin/losses?date_from=${encodeURIComponent(st.from)}&date_to=${encodeURIComponent(st.to)}`));
-    } catch (e) { body.lastChild.replaceWith(stateBox('error', errText(e))); return; }
+      await pick.load();
+      const places = pick.box(() => render(body)); if (places && mine === asked) quick.after(places);
+      ({ data: rep } = await call(`/api/v1/admin/losses?date_from=${encodeURIComponent(st.from)}&date_to=${encodeURIComponent(st.to)}${pick.query().map(([k, v]) => `&${k}=${v}`).join('')}`));
+    } catch (e) { if (mine !== asked) return; body.lastChild.replaceWith(stateBox('error', errText(e))); return; }
+    if (mine !== asked) return;
     body.lastChild.remove();
     body.append(totals(rep));
     if (!rep.waste.length && !rep.voids.length) {
       body.append(stateBox('ok', rep.from === rep.to ? `${day(rep.from)}: kadusid pole.` : `${day(rep.from)}–${day(rep.to)}: kadusid pole.`));
       return;
     }
-    body.append(byProduct(rep), wasteList(rep), voidList(rep));
+    body.append(...(rep.by_place.length > 1 ? [byPlace(rep)] : []), byProduct(rep), wasteList(rep), voidList(rep));
   }
 
   function totals(rep) {
@@ -53,6 +57,17 @@ export function createLossesOffice({ call, el, stateBox, button, field, errText 
     add('waste', 'Maha kantud tagastused', `${formatEuro(rep.totals.waste_cents)} (${rep.totals.waste_qty} tk)`);
     add('voids', 'Tühistused pärast kööki', `${rep.totals.void_qty} tk (${rep.totals.voids} korda)`);
     return dl;
+  }
+
+  /** Each place on its own; all of them together are in the figures above. */
+  function byPlace(rep) {
+    const wrap = el('div', 'report-scroll'); const tb = el('table', 'report-table'); tb.id = 'losses-places';
+    const line = (tag, cells) => { const tr = el('tr'); cells.forEach((c, i) => { const x = el(i ? tag : 'th', i ? 'num' : null, c); if (!i || tag === 'th') x.scope = tag === 'th' ? 'col' : 'row'; tr.append(x); }); return tr; };
+    const head = el('thead'); head.append(line('th', ['Müügikoht', 'Maha kantud', 'Tühistatud']));
+    const rows = el('tbody');
+    for (const p of rep.by_place) rows.append(line('td', [p.name, `${formatEuro(p.waste_cents)} (${p.waste_qty} tk)`, `${p.void_qty} tk`]));
+    tb.append(head, rows); wrap.append(tb);
+    return wrap;
   }
 
   function byProduct(rep) {

@@ -164,7 +164,7 @@ def test_places_are_chosen_one_or_many_and_seen_together_or_side_by_side(page):
     old = next(n for n in places if n not in ("Aiakohvik", "Rannakohvik"))
     net = euro(httpx.get(f"{srv.base}/api/v1/admin/sales-report", headers=MGR).json()["totals"]["net_cents"])
     open_sales(page)
-    expect(page.locator("#sales-place-all")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#place-all")).to_have_attribute("aria-pressed", "true")
     page.click("#sales-separate")
     expect(page.locator("#sales-table thead th")).to_have_text(
         ["Toode", *sorted(places, key=str.lower), "Kokku"])
@@ -179,16 +179,47 @@ def test_places_are_chosen_one_or_many_and_seen_together_or_side_by_side(page):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
         if os.environ.get("AXAR_SHOTS"):
             page.screenshot(path=f"{os.environ['AXAR_SHOTS']}/places-{width}.png", full_page=True)
-    page.click(f"#sales-place-{places[old]}")                            # one: nothing to set side by side
+    page.click(f"#place-{places[old]}")                            # one: nothing to set side by side
     expect(page.locator("#sales-separate")).to_have_count(0)
     expect(page.locator('#sales-totals [data-fig="net"] dd')).to_have_text(net)
-    page.click(f"#sales-place-{places['Aiakohvik']}")                    # two of the three
+    page.click(f"#place-{places['Aiakohvik']}")                    # two of the three
     expect(page.locator("#sales-table thead th")).to_have_text(["Toode", *sorted(["Aiakohvik", old], key=str.lower), "Kokku"])
     with page.expect_request(re.compile(r"format=csv")) as asked, page.expect_download():
         page.click("#sales-csv")
     assert "separate=true" in asked.value.url and asked.value.url.count("location_id=") == 2
-    page.click(f"#sales-place-{places[old]}")                            # only the one without sales
+    page.click(f"#place-{places[old]}")                            # only the one without sales
     expect(page.locator("#sales-out")).to_contain_text("müüki pole")
-    page.click("#sales-place-all")
+    page.click("#place-all")
     page.click("#sales-together")
     expect(page.locator("#sales-table thead th")).to_have_count(3)
+
+
+def test_the_places_chosen_in_one_view_hold_in_the_others(page):
+    srv = page.srv
+    sold(srv)
+    r = httpx.post(f"{srv.base}/api/v1/admin/locations", headers=MGR, json={"code": "L-A", "name": "Aiakohvik"}, timeout=10)
+    assert r.status_code == 201, r.text
+    new = r.json()["id"]
+    old = next(p["id"] for p in httpx.get(f"{srv.base}/api/v1/admin/locations", headers=MGR).json()["locations"] if p["id"] != new)
+    open_sales(page)
+    page.click(f"#place-{new}")
+    expect(page.locator("#sales-out")).to_contain_text("müüki pole")
+    for tab in ("today", "invoices", "losses", "shifts"):
+        page.click(f"#office-tab-{tab}")
+        expect(page.locator(f"#place-{new}")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#place-all")).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("#office-body")).to_contain_text("ei avatud ühtegi kassasahtlit")
+    expect(page.locator(f'.z-place[data-location="{old}"]')).to_have_count(0)
+    page.click(f"#place-{old}")                                          # both of them, chosen here
+    expect(page.locator("#shift-list [data-drawer]")).to_have_count(2)
+    expect(page.locator(f"#place-{old}")).to_be_focused()
+    page.click("#office-tab-losses")
+    expect(page.locator("#place-pick")).to_be_visible()
+    page.click("#office-tab-today")
+    expect(page.locator('#today-figures [data-fig="count"] dd')).to_have_text("2")
+    page.click(f"#place-{old}")
+    expect(page.locator('#today-figures [data-fig="count"] dd')).to_have_text("0")
+    page.fill("#office-search", "#1")                                    # a number is looked for in every place
+    page.locator(".search-hit", has_text="#1").click()
+    expect(page.locator("#place-all")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#invoice-log > li")).to_have_count(1)

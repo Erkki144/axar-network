@@ -4,7 +4,7 @@
 // decided. Today is compared with the same weekday a week earlier up to the same time of day.
 import { formatEuro } from '../one/format.mjs';
 
-export function createTodayOffice({ call, el, stateBox, button, errText, open, openStock }) {
+export function createTodayOffice({ call, el, stateBox, button, errText, open, openStock, pick }) {
   const day = (iso, extra = {}) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE', { timeZone: 'UTC', ...extra });
   const clock = (iso) => new Date(iso).toLocaleTimeString('et-EE', { timeZone: 'Europe/Tallinn', hour: '2-digit', minute: '2-digit' });
   const signed = (cents) => `${cents > 0 ? '+' : ''}${formatEuro(cents)}`;
@@ -15,7 +15,8 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     const mine = ++asked;
     body.replaceChildren(el('div', 'section-label', 'Täna'), el('p', 'muted-p', 'Laadin…'));
     try {
-      const { data } = await call('/api/v1/admin/today');
+      await pick.load();
+      const { data } = await call(`/api/v1/admin/today?${new URLSearchParams(pick.query())}`);
       if (mine === asked && body.isConnected) draw(body, data);
     } catch (e) {
       if (mine !== asked) return;
@@ -29,7 +30,7 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     head.append(el('div', 'section-label', `Täna, ${day(d.business_date, { weekday: 'long', day: 'numeric', month: 'long' })}`),
       button('Värskenda', 'secondary-btn', 'today-refresh', () => render(body)));
     body.replaceChildren(head, el('p', 'muted', `Seis kell ${clock(d.at)}. Müük koos käibemaksuga, tagastused maha arvatud.`),
-      figures(d), el('h2', 'today-title', 'Ootab sind'), waiting(d.waiting));
+      ...[pick.box(() => render(body))].filter(Boolean), figures(d), el('h2', 'today-title', 'Ootab sind'), waiting(d.waiting));
     if (d.sold_out.length) body.append(el('h2', 'today-title', 'Otsas'), soldOut(d));
     if (d.places.length > 1) body.append(el('h2', 'today-title', 'Kohad'), places(d));
   }

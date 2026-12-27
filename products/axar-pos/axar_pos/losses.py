@@ -59,7 +59,7 @@ def losses(s: Session, tenant_id: str, first: date, last: date, settings: Settin
                       "refund_label": rf.refund_label,
                       "sale_id": rf.original_sale_id, "sku": ln.sku, "name": ln.name, "quantity": ln.quantity,
                       "gross_cents": ln.gross_cents, "reason": ln.waste_reason or "", "refund_reason": rf.reason,
-                      "register": reg.name, "location": places.get(reg.location_id, ""),
+                      "register": reg.name, "location_id": reg.location_id, "location": places.get(reg.location_id, ""),
                       "cashier": who(rf.cashier_id), "approved_by": who(rf.approved_by)})
 
     voids = []
@@ -75,7 +75,7 @@ def losses(s: Session, tenant_id: str, first: date, last: date, settings: Settin
         voids.append({"business_date": day.isoformat(), "at": v.created_at.isoformat(), "name": v.name,
                       "quantity": v.quantity,
                       "reason_code": v.reason_code, "reason_text": v.reason_text or "",
-                      "table": o.table.name if o.table else "", "location": places.get(o.location_id, ""),
+                      "table": o.table.name if o.table else "", "location_id": o.location_id, "location": places.get(o.location_id, ""),
                       "voided_by": who(v.voided_by), "approved_by": who(v.approved_by)})
 
     by_product: dict[str, dict] = defaultdict(lambda: {"waste_qty": 0, "waste_cents": 0, "void_qty": 0})
@@ -85,7 +85,14 @@ def losses(s: Session, tenant_id: str, first: date, last: date, settings: Settin
         by_product[v["name"]]["void_qty"] += v["quantity"]
     top = sorted(({"name": k, **v} for k, v in by_product.items()),
                  key=lambda x: (-(x["waste_qty"] + x["void_qty"]), -x["waste_cents"], x["name"]))
+    by_place = {k: {"location_id": k, "name": n, "waste_qty": 0, "waste_cents": 0, "void_qty": 0}
+                for k, n in places.items() if seen(k)}
+    for w in waste:
+        p = by_place[w["location_id"]]; p["waste_qty"] += w["quantity"]; p["waste_cents"] += w["gross_cents"]
+    for v in voids:
+        by_place[v["location_id"]]["void_qty"] += v["quantity"]
     return {"from": first.isoformat(), "to": last.isoformat(),
+            "by_place": sorted(by_place.values(), key=lambda x: (x["name"].casefold(), x["location_id"])),
             "totals": {"waste_lines": len(waste), "waste_qty": sum(w["quantity"] for w in waste),
                        "waste_cents": sum(w["gross_cents"] for w in waste),
                        "voids": len(voids), "void_qty": sum(v["quantity"] for v in voids)},

@@ -837,6 +837,19 @@ def test_the_first_page_is_back_office_only_and_a_place_manager_sees_only_their_
     assert [today(mgr)["waiting"][k] for k in ("prices", "own_prices")] == [1, 0]
 
 
+def test_a_place_manager_cannot_choose_a_strange_place_in_any_view(shop, world):
+    l2 = world.ids[("t-a", "L2")]
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                             {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)                      # manager of L1 only
+    for path in ("today", "losses", "sales", "sales-report"):
+        url = f"/api/v1/admin/{path}?location_id={shop['loc']}"
+        assert mgr.get(url).status_code == 200, path
+        assert mgr.get(f"{url}&location_id={l2}").status_code == 403, path
+        assert shop["adm"].get(f"{url}&location_id={l2}").status_code == 200, path
+        assert shop["adm"].get(f"{url}&location_id=999999").status_code == 404, path
+
+
 def test_the_office_search_is_back_office_only_and_names_people_only_to_the_whole_company(shop, world):
     url = "/api/v1/admin/search?q=mart"
     assert shop["till"].get(url).status_code == 403                                      # cashier till

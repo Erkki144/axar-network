@@ -18,6 +18,7 @@ import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
 import { createSalesOffice } from './office-sales.mjs';
 import { createTodayOffice } from './office-today.mjs';
+import { createPlacePick } from './place-pick.mjs';
 import { createInvoicesOffice } from './office-invoices.mjs';
 import { createDrafts, enterPresses, wrongField } from './fill.mjs';
 import { said } from './office-words.mjs';
@@ -79,14 +80,15 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const receivablesUi = createReceivablesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
-  const lossesUi = createLossesOffice({ call: (...a) => call(...a), el, stateBox, button, field,
+  const pick = createPlacePick({ call: (...a) => call(...a), el, button });      // one choice of places for every view
+  const lossesUi = createLossesOffice({ pick, call: (...a) => call(...a), el, stateBox, button, field,
     errText: (e) => errText(e) });
-  const salesUi = createSalesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
+  const salesUi = createSalesOffice({ pick, call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
-  const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock,
+  const todayUi = createTodayOffice({ pick, call: (...a) => call(...a), el, stateBox, button, openStock,
     errText: (e) => errText(e),
     open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } st.tab = tab; remember(tab); render(root); } });
-  const invoicesUi = createInvoicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
+  const invoicesUi = createInvoicesOffice({ pick, call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
 
   async function render(container) {
@@ -321,9 +323,12 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       el('p', 'muted', 'Iga kassasahtli avamine ja sulgemine: algsumma, sularahamüük, tagastused, sularaha sisse ja välja, oodatud ja loetud summa ning vahe.'),
       nav);
     let data;
+    try { await pick.load(); } catch (e) { body.append(stateBox('error', errText(e))); return; }
+    const which = pick.box(() => { st.shift = null; return renderShifts(body); }); if (which) nav.after(which);
     try { ({ data } = await call(`/api/v1/admin/drawers?business_date=${encodeURIComponent(st.shiftDay)}`)); }
     catch (e) { body.append(stateBox('error', errText(e))); return; }
     body.append(await dayClosing(body));
+    data.drawers = data.drawers.filter((d) => pick.shown(d.location.id));
     if (!data.drawers.length) { body.append(stateBox('ok', 'Sel päeval ei avatud ühtegi kassasahtlit.')); return; }
     const list = el('ul', 'recon-list'); list.id = 'shift-list';
     for (const d of data.drawers) {
@@ -382,7 +387,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     let places;
     try {
       const { data: regs } = await call('/api/v1/admin/registers');
-      places = [...new Map(regs.map((r) => [r.location.id, r.location])).values()];
+      places = [...new Map(regs.map((r) => [r.location.id, r.location])).values()].filter((x) => pick.shown(x.id));
     } catch (e) { box.append(stateBox('error', errText(e))); return box; }
     for (const loc of places) {
       const item = el('div', 'z-place recon-row'); item.dataset.location = String(loc.id);
