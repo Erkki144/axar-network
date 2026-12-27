@@ -136,3 +136,20 @@ def test_enter_in_a_dialog_is_not_pressed_again_on_the_button_that_opened_it(bro
     expect(p.locator("#modal")).to_be_hidden()
     expect(p.locator("#checkout-panel")).to_contain_text("kiire")
     ctx.close()
+
+
+def test_the_drawer_button_keeps_the_focus_when_its_state_is_read_again(browser, srv):
+    """F131: the state of the drawer comes back at any moment and draws its button anew (#330 CI 27.12)."""
+    ctx = browser.new_context(viewport={"width": 1024, "height": 768})
+    p = ctx.new_page()
+    p.goto(f"{srv.base}/one/")
+    p.wait_for_selector("#product-grid .product")
+    button = p.locator("#open-drawer, #drawer-menu")
+    button.click()
+    p.keyboard.press("Escape")
+    expect(button).to_be_focused()
+    with p.expect_response("**/drawer"):
+        p.evaluate("window.dispatchEvent(new Event('online'))")
+    p.wait_for_timeout(300)
+    expect(button).to_be_focused()
+    ctx.close()
