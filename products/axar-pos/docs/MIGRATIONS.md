@@ -48,5 +48,6 @@ number, so the history is one straight line.
 | 0064 | `form_answers` (one press in the office, one piece of work, F116) | `claude/office-form-check` | merged into PRIME (#353) |
 | 0065 | `purchase_orders`, `purchase_order_lines`, `supplier_documents.order_id` (what was ordered and is on its way) | `claude/purchase-orders` | merged into PRIME (#355) |
 | 0063 | `product_stock_settings`, `sales_warehouse_settings` (what a sale took from stock and from which warehouse, since when, F107) | `claude/nice-cray-ogg95m` | draft (#334); comes after 0065 |
+| 0061 | `bank_line_decisions` (what a person did with bank money no invoice took, F106) | `claude/nice-cray-4s2w74` | draft (#347); comes after 0063 |
 
 When a PR merges, update this table in the same PR.

@@ -34,13 +34,14 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import events, services
 from .config import Settings
 from .models import (
+    BankLineDecision,
     BankTransaction,
     CustomerInvoice,
     DiningTable,
@@ -62,6 +63,10 @@ class BillChanged(Conflict):
 
 class BillClosed(Conflict):
     code = "bill_closed"
+
+
+class BankLineChanged(Conflict):
+    code = "bank_line_changed"
 
 
 class Overpayment(DomainError):
@@ -737,6 +742,27 @@ class BankLine:
     payer: str
 
 
+def _lock_invoice(s: Session, tenant_id: str, inv: CustomerInvoice) -> tuple[Order, CustomerInvoice]:
+    """Same lock order as tenders (bill FIRST, then its invoices), so bank money and a settlement
+    of the same bill cannot deadlock."""
+    order = _lock_bill(s, tenant_id, inv.order_id)
+    return order, s.scalar(select(CustomerInvoice).where(CustomerInvoice.id == inv.id).with_for_update()
+                           .execution_options(populate_existing=True))
+
+
+def _receive(s: Session, tenant_id: str, order: Order, inv: CustomerInvoice, cents: int, now: datetime,
+             settings: Settings, actor: str) -> None:
+    """Bank money reaches a locked invoice; a fully paid one settles its transfer payment and bill."""
+    inv.paid_cents += cents
+    inv.status = invoice_status(inv)
+    if inv.status == "paid":
+        s.execute(update(Payment).where(Payment.invoice_id == inv.id, Payment.status == "pending")
+                  .values(status="captured", updated_at=now).execution_options(synchronize_session=False))
+        s.flush()
+        if order.sale_id:
+            _after_change(s, tenant_id, order, now, settings, register_id=0, actor=actor)
+
+
 def import_bank_lines(s: Session, *, tenant_id: str, lines: list[BankLine], settings: Settings,
                       now: datetime) -> list[dict]:
     """Sandbox bank statement import. A line is applied once (unique bank
@@ -755,24 +781,13 @@ def import_bank_lines(s: Session, *, tenant_id: str, lines: list[BankLine], sett
                                                          CustomerInvoice.reference_no == ln.reference.strip()))
         order = None
         if inv is not None:
-            # Same lock order as tenders (bill FIRST, then its invoices), so a
-            # bank import and a settlement of the same bill cannot deadlock.
-            order = _lock_bill(s, tenant_id, inv.order_id)
-            inv = s.scalar(select(CustomerInvoice).where(CustomerInvoice.id == inv.id).with_for_update()
-                           .execution_options(populate_existing=True))
+            order, inv = _lock_invoice(s, tenant_id, inv)
         allocated, status = 0, "unmatched"
         if inv is not None and invoice_open(inv) > 0:
             # #48: a credited part is not owed any more; money for it is a surplus for a person.
             allocated = min(ln.amount_cents, invoice_open(inv))
-            inv.paid_cents += allocated
-            inv.status = invoice_status(inv)
+            _receive(s, tenant_id, order, inv, allocated, now, settings, "bank")
             status = "overpaid" if ln.amount_cents > allocated else ("matched" if inv.status == "paid" else "partial")
-            if inv.status == "paid":
-                s.execute(update(Payment).where(Payment.invoice_id == inv.id, Payment.status == "pending")
-                          .values(status="captured", updated_at=now).execution_options(synchronize_session=False))
-                s.flush()
-                if order.sale_id:
-                    _after_change(s, tenant_id, order, now, settings, register_id=0, actor="bank")
         elif inv is not None:
             status = "overpaid"
         s.add(BankTransaction(tenant_id=tenant_id, bank_tx_id=ln.bank_tx_id, booked_date=ln.booked_date,
@@ -813,6 +828,17 @@ def _outstanding():
 BANK_REVIEW = ("overpaid", "unmatched")
 
 
+def _needs_a_person():
+    """Money of the line no invoice took, and nobody has yet put on one or closed with a reason."""
+    mine = (BankLineDecision.bank_transaction_id == BankTransaction.id) & (
+        BankLineDecision.tenant_id == BankTransaction.tenant_id)
+    placed = select(func.coalesce(func.sum(BankLineDecision.amount_cents), 0)).where(mine).correlate(
+        BankTransaction).scalar_subquery()
+    closed = exists().where(mine, BankLineDecision.kind == "closed").correlate(BankTransaction)
+    return (BankTransaction.status.in_(BANK_REVIEW) & ~closed
+            & (BankTransaction.amount_cents - BankTransaction.allocated_cents - placed != 0))
+
+
 def receivables_summary(s: Session, tenant_id: str, today: date) -> dict:
     """Full tenant-wide read model, independent of any document page."""
     due = _outstanding()
@@ -826,7 +852,7 @@ def receivables_summary(s: Session, tenant_id: str, today: date) -> dict:
         func.count(case((due <= 0, 1))),
     ).where(CustomerInvoice.tenant_id == tenant_id)).one()
     review = s.scalar(select(func.count()).select_from(BankTransaction).where(
-        BankTransaction.tenant_id == tenant_id, BankTransaction.status.in_(BANK_REVIEW)))
+        BankTransaction.tenant_id == tenant_id, _needs_a_person()))
     return dict(zip(("open_cents", "open_count", "overdue_cents", "overdue_count", "closed_count"), row)) | {
         "bank_review_count": review, "today": today.isoformat()}
 
@@ -851,7 +877,117 @@ def bank_transactions(s: Session, tenant_id: str, limit: int = 200, *, before: i
                     & (CustomerInvoice.tenant_id == tenant_id))
          .where(BankTransaction.tenant_id == tenant_id))
     if review_only:
-        q = q.where(BankTransaction.status.in_(BANK_REVIEW))
+        q = q.where(_needs_a_person())
     if before is not None:
         q = q.where(BankTransaction.id < before)
     return [(t, no) for t, no in s.execute(q.order_by(BankTransaction.id.desc()).limit(limit))]
+
+
+def line_decisions(s: Session, tenant_id: str, line_ids: list[int]) -> dict[int, list[tuple[BankLineDecision, int | None]]]:
+    """Every decision of these lines in order, each with the number of the invoice it paid (if any)."""
+    out: dict[int, list[tuple[BankLineDecision, int | None]]] = {i: [] for i in line_ids}
+    for d, no in s.execute(select(BankLineDecision, CustomerInvoice.invoice_no)
+                           .outerjoin(CustomerInvoice, (CustomerInvoice.id == BankLineDecision.invoice_id)
+                                      & (CustomerInvoice.tenant_id == tenant_id))
+                           .where(BankLineDecision.tenant_id == tenant_id,
+                                  BankLineDecision.bank_transaction_id.in_(line_ids))
+                           .order_by(BankLineDecision.bank_transaction_id, BankLineDecision.seq)):
+        out[d.bank_transaction_id].append((d, no))
+    return out
+
+
+def line_left(t: BankTransaction, decisions: list[tuple[BankLineDecision, int | None]]) -> int:
+    """Money of the line that is on no invoice (a closed line keeps it: closing moves no money)."""
+    return t.amount_cents - t.allocated_cents - sum(d.amount_cents for d, _ in decisions)
+
+
+def line_open(t: BankTransaction, decisions: list[tuple[BankLineDecision, int | None]]) -> bool:
+    """The same rule as ``_needs_a_person`` for a line already read."""
+    return (t.status in BANK_REVIEW and line_left(t, decisions) != 0
+            and not any(d.kind == "closed" for d, _ in decisions))
+
+
+def bank_line(s: Session, tenant_id: str, line_id: int) -> BankTransaction:
+    t = s.scalar(select(BankTransaction).where(BankTransaction.id == line_id, BankTransaction.tenant_id == tenant_id))
+    if t is None:
+        raise NotFound(f"bank line {line_id} not found")
+    return t
+
+
+def invoice_no_of(s: Session, tenant_id: str, invoice_id: str | None) -> int | None:
+    return s.scalar(select(CustomerInvoice.invoice_no).where(CustomerInvoice.id == invoice_id,
+                                                             CustomerInvoice.tenant_id == tenant_id))
+
+
+def invoices_for_line(s: Session, tenant_id: str, line_id: int, text: str = "", limit: int = 20) -> list[CustomerInvoice]:
+    """Unpaid invoices this money may be for, likeliest first: exactly this sum, then the payer's name,
+    then the oldest due date. ``text`` narrows by invoice number, reference number or customer."""
+    t = bank_line(s, tenant_id, line_id)
+    left = line_left(t, line_decisions(s, tenant_id, [t.id])[t.id])
+    q = select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id, _outstanding() > 0)
+    if text := text.strip():
+        by = [CustomerInvoice.customer_name.icontains(text, autoescape=True), CustomerInvoice.reference_no == text]
+        if text.isascii() and text.isdigit() and int(text) < 2 ** 31:
+            by.append(CustomerInvoice.invoice_no == int(text))
+        q = q.where(or_(*by))
+    named = func.lower(CustomerInvoice.customer_name) == func.lower(t.payer.strip())
+    return list(s.scalars(q.order_by(case((_outstanding() == left, 0), else_=1), case((named, 0), else_=1),
+                                     CustomerInvoice.due_date, CustomerInvoice.invoice_no).limit(limit)))
+
+
+def decide_bank_line(s: Session, *, tenant_id: str, line_id: int, version: int, invoice_id: str | None,
+                     amount_cents: int, note: str, idempotency_key: str, actor: str, settings: Settings,
+                     now: datetime, on_decided) -> tuple[BankLineDecision, bool]:
+    """A person puts the left-over money of a bank line on an unpaid invoice, or (no ``invoice_id``)
+    closes the line with a reason; closing moves no money. ``version`` (decisions seen) and
+    ``amount_cents`` are what the person saw: if the line or the invoice moved meanwhile, nothing is
+    written. ``on_decided`` writes the audit row in the same transaction."""
+    note = note.strip()
+    req = _hash({"op": "bank_line", "line": line_id, "version": version, "invoice": invoice_id,
+                 "amount": amount_cents, "note": note})
+
+    def earlier() -> BankLineDecision | None:
+        d = s.scalar(select(BankLineDecision).where(BankLineDecision.tenant_id == tenant_id,
+                                                    BankLineDecision.idempotency_key == idempotency_key))
+        if d is not None and d.request_hash != req:
+            raise IdempotencyConflict("bank line key already used for a different request")
+        return d
+
+    if (d := earlier()) is not None:
+        return d, True
+    t = bank_line(s, tenant_id, line_id)
+    order = inv = None
+    if invoice_id is not None:
+        inv = s.scalar(select(CustomerInvoice).where(CustomerInvoice.id == invoice_id,
+                                                     CustomerInvoice.tenant_id == tenant_id))
+        if inv is None:
+            raise NotFound("invoice not found")
+        order, inv = _lock_invoice(s, tenant_id, inv)
+    elif len(note) < 3:
+        raise InvalidPayment("a reason is required to close a bank line")
+    # Read after the invoice lock. A decision committed later than this read takes the same seq and
+    # is refused by uq_bank_line_decision_seq (the statement line itself is append-only: no row lock).
+    done = line_decisions(s, tenant_id, [t.id])[t.id]
+    if len(done) != version or not line_open(t, done):
+        if (d := earlier()) is not None:       # the same press, answered while this one waited
+            return d, True
+        raise BankLineChanged("the bank line was decided meanwhile")
+    if inv is not None:
+        fits = min(line_left(t, done), invoice_open(inv))
+        if fits <= 0 or fits != amount_cents:
+            raise BankLineChanged(f"this bank line and invoice now fit {max(fits, 0)} cents, not {amount_cents}")
+        _receive(s, tenant_id, order, inv, amount_cents, now, settings, actor)
+    d = BankLineDecision(tenant_id=tenant_id, bank_transaction_id=t.id, seq=version + 1,
+                         kind="invoice" if inv is not None else "closed", invoice_id=invoice_id,
+                         amount_cents=amount_cents if inv is not None else 0, note=note[:200],
+                         idempotency_key=idempotency_key, request_hash=req, created_by=actor, created_at=now)
+    on_decided(t, inv)
+    s.add(d)
+    try:
+        s.commit()
+    except IntegrityError:
+        s.rollback()
+        if (d := earlier()) is not None:
+            return d, True
+        raise BankLineChanged("the bank line was decided meanwhile") from None
+    return d, False
