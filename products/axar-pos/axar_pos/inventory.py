@@ -66,6 +66,7 @@ from .models import (
 from .journal import stock_kept_by_centre
 from .services import Conflict, DomainError, NotFound, keep_setting, set_stock_mode, stock_source, stock_source_at
 from .stock_refs import component_ref, plan_modes, StockReferenceError
+from .search_text import literal_contains
 
 ITEM_KINDS = ("ingredient", "finished", "resale", "packaging")
 UOMS = ("kg", "l", "pcs")
@@ -2436,7 +2437,7 @@ def list_documents(s: Session, tenant_id: str, status: str | None = None, *, q: 
         stmt = stmt.where(D.warehouse_id.in_(warehouse_ids))
     if q and q.strip():
         def has(column):
-            return func.lower(column).contains(q.strip().lower(), autoescape=True)
+            return literal_contains(s, column, q)
 
         goods = select(SupplierDocumentLine.document_id).join(Item, Item.id == SupplierDocumentLine.item_id).where(
             SupplierDocumentLine.tenant_id == tenant_id, Item.tenant_id == tenant_id, has(Item.name))

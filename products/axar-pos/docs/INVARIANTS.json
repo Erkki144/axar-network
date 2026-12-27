@@ -579,7 +579,8 @@
         "F29",
         "F61",
         "F95",
-        "F109"
+        "F109",
+        "F132"
       ],
       "backend": [
         {
@@ -621,6 +622,10 @@
         {
           "node": "tests/test_product_group_lifecycle.py::test_parallel_group_archive_and_product_creation_cannot_both_succeed",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_prime_literal_search.py::test_product_goods_and_paper_search_is_literal_and_case_insensitive",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -631,8 +636,8 @@
         {
           "node": "tests_e2e/test_office_receivables_ui.py::test_old_unpaid_invoice_stays_visible_after_200_paid",
           "minimum_cases": 1
-          },
-          {
+        },
+        {
           "node": "tests_e2e/test_purchase_total_ui.py::test_a_late_answer_never_puts_another_goods_pack_on_the_line",
           "minimum_cases": 2
         },
