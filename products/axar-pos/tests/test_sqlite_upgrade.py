@@ -74,3 +74,30 @@ def test_the_upgrade_keeps_what_stands_now_and_claims_nothing_earlier(tmp_path):
     with Session(old) as s:
         [row] = s.scalars(select(SalesWarehouseSetting))
         assert (row.location_id, row.warehouse_id) == (1, 1) and row.since >= before
+
+
+SHARES_0044 = """CREATE TABLE late_cost_shares (id INTEGER NOT NULL, tenant_id VARCHAR(64) NOT NULL, document_id VARCHAR(36) NOT NULL,
+  refund_id VARCHAR(36) NOT NULL, sale_id VARCHAR(36) NOT NULL, sale_ref_line INTEGER NOT NULL, item_id INTEGER NOT NULL,
+  warehouse_id INTEGER NOT NULL, qty_micro BIGINT NOT NULL, others_micro BIGINT NOT NULL, amount_cents BIGINT NOT NULL,
+  created_at DATETIME NOT NULL, PRIMARY KEY (id),
+  CONSTRAINT uq_late_cost_share UNIQUE (tenant_id, document_id, refund_id, sale_id, sale_ref_line));
+  CREATE INDEX ix_late_cost_shares_sale_id ON late_cost_shares (sale_id);
+  INSERT INTO late_cost_shares VALUES (7, 't-a', 'D', '', 'S', 100, 1, 1, 4000000, 1, 400, '2026-03-10 10:00:00.000000'),
+                                      (9, 't-a', 'D', 'R', 'S', 100, 1, 1, -1000000, 0, -100, '2026-03-11 10:00:00.000000');"""
+
+
+def test_the_shares_of_late_invoices_move_whole_and_may_then_have_parts(tmp_path):
+    """F146: SQLite cannot change the old rule, so the table is made again with every row in it."""
+    old = database(tmp_path / "old.db", SHARES_0044)
+    cols = "id, tenant_id, document_id, refund_id, sale_id, sale_ref_line, item_id, warehouse_id, qty_micro, others_micro, amount_cents, created_at"
+    with old.connect() as c:
+        before = c.exec_driver_sql(f"SELECT {cols} FROM late_cost_shares ORDER BY id").all()
+    db.migrate(old)
+    db.migrate(old)
+    with old.connect() as c:
+        assert c.exec_driver_sql(f"SELECT {cols} FROM late_cost_shares ORDER BY id").all() == before and len(before) == 2
+        assert c.exec_driver_sql("SELECT DISTINCT part FROM late_cost_shares").all() == [(0,)]
+    new = db.make_engine(f"sqlite:///{tmp_path / 'new.db'}")
+    db.migrate(new)
+    assert shape(old)["late_cost_shares"] == shape(new)["late_cost_shares"]
+    assert not [t for t in shape(old) if "before" in t]
