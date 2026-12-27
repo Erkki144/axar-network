@@ -4,9 +4,7 @@ bank-transfer receivables and bank matching. Runs on SQLite and PostgreSQL."""
 import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
 
-import pytest
 from sqlalchemy import select
 
 from axar_pos import payments

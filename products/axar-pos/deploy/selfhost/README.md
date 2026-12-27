@@ -56,7 +56,7 @@ Interneti katkemine müüki ei peata.
 8. Kassa avaneb aadressil `https://192.168.1.10/one/`, kontor aadressil `https://192.168.1.10/office/`.
 
 **Miks HTTPS kohtvõrgus.** Kassa saadab sisselogimise ja seansi võtme igas päringus. Ilma HTTPS-ita saaks sama WiFi kasutaja need pealt kuulata.
-Kontroll: `smoke.sh` kontrollid 10 ja 11. HTTPS töötab paigaldatud juursertifikaadiga ja seda ei usaldata ilma selleta.
+Kontroll: `smoke.sh` kontrollid 13 ja 14. HTTPS töötab paigaldatud juursertifikaadiga ja seda ei usaldata ilma selleta.
 
 **Kellaaeg.** Tšekid ja vahetuse sulgemine sõltuvad kellast. Hoia ajasünkroonimine sees (`timedatectl set-ntp true`).
 
@@ -71,8 +71,8 @@ Kontroll: `smoke.sh` kontrollid 10 ja 11. HTTPS töötab paigaldatud juursertifi
 **Kui arvuti läheb rikki:**
 1. Võta uus arvuti ja tee paigaldussammud 1–5.
 2. Kopeeri vana `.env`.
-3. Loo tühi andmebaas ja taasta viimane varukoopia: `docker compose run --rm backup restore --dump /backups/<fail>.dump`.
-4. Kontrolli taastet: `docker compose run --rm backup verify --dump /backups/<fail>.dump`.
+3. Kopeeri viimane varukoopia (`.dump`, `.sha256`, `.manifest.json`) kausta `backups/`.
+4. Käivita `./restore.sh backups/<fail>.dump`. See taastab andmed, võrdleb need tabel-tabelilt ja käivitab AXAR-i.
 - Taastamist harjutab iga öö `drill`.
 
 **Kontrollimata:** päris riistvara, UPS-iga seiskamine, sertifikaadi paigaldus päris tahvlitele ja WiFi koormus.
@@ -104,9 +104,12 @@ Porti 8000 ei avata kunagi otse internetti.
 
 ## Uuendamine
 ```sh
-git pull && docker compose up -d --build   # uus versioon migreerib käivitusel
+git pull && ./update.sh
 ```
-- Enne uuendamist käivita `./backup.sh`.
+- Uus versioon ehitatakse valmis, kuni vana veel töötab. Seejärel AXAR peatub, tehakse varukoopia ja käivitub uus versioon.
+- Kui uus versioon ei käivitu, pannakse vana versioon ja varukoopia andmed ise tagasi. Senine andmebaas jääb alles nimega `axar_before_<aeg>`.
+- Tee uuendus siis, kui restoran on kinni: peatumise ajal kassad serverit ei kasuta.
+- Ära uuenda käsuga `docker compose up -d --build`: see ei tee varukoopiat ega oska tagasi minna.
 - Andmemigratsioonid vaatab inimene enne üle (`docs/MIGRATIONS.md`).
 
 ## Turvalisus
@@ -134,9 +137,12 @@ git pull && docker compose up -d --build   # uus versioon migreerib käivitusel
 | 7 | andmed püsivad üle `down`/`up` |
 | 8 | varundus kontrollsummaga |
 | 9 | taastamisproov proovibaasi, tabel-tabelilt võrdlus |
-| 10 | kohtvõrgu HTTPS töötab eksporditud juursertifikaadiga |
-| 11 | kohtvõrgu HTTPS-i ei usaldata ilma juursertifikaadita |
-| 12 | ükski saladus ei ilmu konteinerite logidesse |
+| 10 | uuendamine: uus versioon töötab ja andmed on alles |
+| 11 | vigane uus versioon, mis rikub ka andmeid: vana versioon ja õiged andmed on tagasi |
+| 12 | asendatud andmebaas jääb alles |
+| 13 | kohtvõrgu HTTPS töötab eksporditud juursertifikaadiga |
+| 14 | kohtvõrgu HTTPS-i ei usaldata ilma juursertifikaadita |
+| 15 | ükski saladus ei ilmu konteinerite logidesse |
 
 Ettevõtte TLS-i kontrolliva puhverserveri taga anna pip-ile CA build-saladusena:
 `docker build --secret id=pip_ca,src=/tee/ca.crt ...`. Saladus ei jää image'isse.

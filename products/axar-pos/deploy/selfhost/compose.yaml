@@ -26,7 +26,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/selfhost/Dockerfile
-    image: axar-pos:local
+    image: ${AXAR_IMAGE:-axar-pos:local}
     restart: unless-stopped
     depends_on:
       db:
@@ -44,7 +44,7 @@ services:
   # Backups and restore drills (./backup.sh). Runs as the host user that owns ./backups.
   backup:
     profiles: ["tools"]
-    image: axar-pos:local
+    image: ${AXAR_IMAGE:-axar-pos:local}
     depends_on:
       db:
         condition: service_healthy

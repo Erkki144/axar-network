@@ -18,16 +18,17 @@ AXAR_BACKUP_UID=$(id -u)
 AXAR_BACKUP_DIR=$BK
 AXAR_LAN_NAMES=localhost 127.0.0.1
 AXAR_LAN_PORT=${SMOKE_LAN_PORT:-18443}
+AXAR_IMAGE=axar-smoke:$$
 ENV
-export AXAR_COMPOSE_ARGS="-p $P --env-file $ENVF" AXAR_BACKUP_DIR="$BK"
+export AXAR_COMPOSE_ARGS="-p $P --env-file $ENVF" AXAR_BACKUP_DIR="$BK" AXAR_IMAGE="axar-smoke:$$"
 dc() { docker compose $AXAR_COMPOSE_ARGS "$@"; }
 pass=0; fail=0
 ok()  { pass=$((pass+1)); echo "PASS $1"; }
 bad() { fail=$((fail+1)); echo "FAIL $1"; }
-cleanup() { dc --profile tools --profile lan down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$WORK"; }
+cleanup() { dc --profile tools --profile lan down -v --remove-orphans >/dev/null 2>&1 || true; docker image rm -f "axar-smoke:$$" axar-smoke:previous "axar-smoke-new:$$" "axar-smoke-bad:$$" >/dev/null 2>&1 || true; rm -rf "$WORK"; }
 trap cleanup EXIT
 
-if [ -z "${SMOKE_NO_BUILD:-}" ]; then dc build app; fi
+if [ -z "${SMOKE_NO_BUILD:-}" ]; then dc build app; else docker image tag axar-pos:local "$AXAR_IMAGE"; fi
 dc up -d --no-build --wait --wait-timeout 120 db app
 
 # 1 health
@@ -64,6 +65,28 @@ s=$(dc exec -T db psql -U axar_owner -d axar -tAc "select count(*) from tenants 
 # 7 backup + restore drill (scratch database, table-by-table compare)
 ./backup.sh >"$WORK/bk.log" 2>&1 && ls "$BK"/*.dump.sha256 >/dev/null 2>&1 && ok "backup written with checksum" || bad "backup: $(tail -2 "$WORK/bk.log")"
 ./backup.sh drill >"$WORK/drill.log" 2>&1 && grep -q "restore drill OK" "$WORK/drill.log" && ok "restore drill OK" || bad "drill: $(tail -3 "$WORK/drill.log")"
+
+# update.sh: a good version comes in and the data stays; a bad one, which also spoils data, goes out again
+label() { docker inspect --format '{{index .Config.Labels "axar.smoke"}}' "$(dc ps -q app)"; }
+tenant() { dc exec -T db psql -U axar_owner -d axar -tAc "select name from tenants where id='smoke'"; }
+health() { curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/health" || true; }
+printf 'FROM %s\nLABEL axar.smoke=new\n' "$AXAR_IMAGE" | docker build -q -t "axar-smoke-new:$$" - >/dev/null
+if AXAR_UPDATE_IMAGE="axar-smoke-new:$$" ./update.sh >"$WORK/up.log" 2>&1 && [ "$(label)" = new ] && [ "$(tenant)" = "Smoke OÜ" ] && [ "$(health)" = 200 ]
+then ok "update: the new version runs, the data is there"; else bad "update: $(tail -3 "$WORK/up.log")"; fi
+cat > "$WORK/bad.py" <<'PY'
+import os
+from sqlalchemy import create_engine, text
+with create_engine(os.environ["AXAR_POS_ADMIN_DATABASE_URL"]).begin() as c:
+    c.execute(text("UPDATE tenants SET name = 'spoiled' WHERE id = 'smoke'"))
+raise SystemExit("this version is broken")
+PY
+printf 'FROM %s\nLABEL axar.smoke=bad\nCOPY bad.py /app/bad.py\nCMD ["python", "/app/bad.py"]\n' "axar-smoke-new:$$" > "$WORK/Dockerfile.bad"
+docker build -q -t "axar-smoke-bad:$$" -f "$WORK/Dockerfile.bad" "$WORK" >/dev/null
+if AXAR_WAIT=45 AXAR_UPDATE_IMAGE="axar-smoke-bad:$$" ./update.sh >"$WORK/bad.log" 2>&1; then bad "a broken version was reported as updated"
+elif [ "$(label)" = new ] && [ "$(tenant)" = "Smoke OÜ" ] && [ "$(health)" = 200 ]; then ok "broken update: the old version and its data are back"
+else bad "broken update: label=$(label) tenant=$(tenant) health=$(health) $(tail -3 "$WORK/bad.log")"; fi
+k=$(dc exec -T db psql -U axar_owner -d postgres -tAc "select count(*) from pg_database where datname like 'axar_before_%'")
+[ "$k" = 1 ] && ok "the replaced database is kept" || bad "kept databases: $k"
 
 # 9 on-site HTTPS (Caddy internal CA): trusted with the exported root, refused without it
 dc --profile lan up -d --no-build caddy-lan >/dev/null 2>&1

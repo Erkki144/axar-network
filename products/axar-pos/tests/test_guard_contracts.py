@@ -106,22 +106,28 @@ TABLE_COVERAGE: dict[str, str] = {
     "refund_allocations": "R4.refunds", "sale_refund_state": "R4.refunds",
     "card_refund_attempts": "R4.refunds", "mock_terminal_refunds": "R4.refunds",
     "tenant_counters": "R5.numbering", "customer_invoices": "R12.receivables",
-    "bank_transactions": "R12.receivables", "mock_terminal_txns": "R3.tenders",
+    "bank_transactions": "R12.receivables", "bank_line_decisions": "R12.receivables", "mock_terminal_txns": "R3.tenders",
     # events and exports
     "outbox_events": "R6.events_per_document", "event_consumers": "R7.event_pipeline",
     "event_inbox": "R7.event_pipeline", "event_dead_letters": "R7.event_pipeline", "export_queue": "R8.books_export",
+    "books_deliveries": "R8.books_export",
     # stock
     "stock_movements": "R10.stock_ledger", "stock_balances": "R10.stock_ledger",
     "recipes": "R9.stock_consumption", "recipe_lines": "R9.stock_consumption",
-    "sale_consumption_plans": "R9.stock_consumption",
+    "sale_consumption_plans": "R9.stock_consumption", "product_stock_settings": "R9.stock_consumption",
+    "sales_warehouse_settings": "R9.stock_consumption",
     "production_batches": "R10.stock_ledger", "supplier_documents": "R10.stock_ledger",
     "drawer_cash_movements": "R1.drawer_cash",
     "day_closures": "R15.day_closures",
     "supplier_document_lines": "R10.stock_ledger", "supplier_returns": "R10.stock_ledger",
+    # #60 S1: document value = its own movements (inventory.reconcile)
+    "stock_write_offs": "R10.stock_ledger", "stock_counts": "R10.stock_ledger", "stock_count_lines": "R10.stock_ledger",
+    "price_variances": "R10.stock_ledger", "late_cost_shares": "R10.stock_ledger",
     # orders and kitchen
     "orders": "R11.orders_kitchen", "order_lines": "R11.orders_kitchen",
     "kitchen_tickets": "R11.orders_kitchen", "kitchen_ticket_lines": "R11.orders_kitchen",
     "order_voids": "R11.orders_kitchen", "order_line_moves": "R11.orders_kitchen",
+    "kitchen_line_moves": "R11.orders_kitchen", "kitchen_line_deliveries": "R11.orders_kitchen",
     # offline tills
     "device_journal": "R13.offline_sync", "device_inbox": "R13.offline_sync", "device_cursors": "R13.offline_sync",
     # prices (P1-1a)
@@ -134,6 +140,14 @@ NOT_A_LEDGER: dict[str, str] = {
     "kitchens": "reference data (owner 08.12); changes audited in auth_events",
     "kitchen_routes": "configuration (till -> kitchen); changes audited in auth_events",
     "product_availability": "sold-out marks; no money or stock", "warehouses": "reference data", "items": "reference data",
+    "item_packs": "reference data (P1): a pack only derives a document line's qty_micro; stock moves from that line",
+    "stock_levels": "advice when to order (roadmap 3.6): no money or stock; audited",
+    "purchase_orders": "what was asked from a supplier (roadmap 3.6): no money or stock; audited; what came is on the papers",
+    "purchase_order_lines": "the lines of it: append-only, no money or stock",
+    "form_answers": "the answer to one press in the office (F116): kept two days so that a repeated press does nothing twice",
+    "item_groups": "stock classification tree (PRODUCT CORE G1): master data, no money or stock; archived not deleted, audited",
+    "receiving_checks": "receiving review (PRODUCT CORE S2): what arrived per invoice line; append-only, audited; stock moves only when the invoice posts",
+    "supplier_item_names": "learned lookup (PRODUCT CORE S1): which item a supplier's wording means; no money or stock, audited",
     "suppliers": "reference data", "product_groups": "display tree; no money or stock",
     "product_barcodes": "lookup keys", "price_lists": "names only; prices live in price_versions (R14)",
     "staff": "identity; audited in auth_events", "staff_roles": "identity; audited in auth_events",
@@ -143,6 +157,7 @@ NOT_A_LEDGER: dict[str, str] = {
     "staff_register_grants": "identity (#81 till grants); audited in auth_events",
     "pos_settings": "configuration; changes audited",
     "edge_sync_state": "edge-node cursor; R13 checks the documents it produced",
+    "permission_snapshots": "identity (#81 O2b): who may work on a till; append-only, checked at ingest",
     "sync_outbox": "edge-node queue; R13 checks central effects",
     "ai_proposals": "proposals only; an approved one runs a domain command whose ledger is checked (R14 for prices)",
 }

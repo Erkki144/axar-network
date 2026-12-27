@@ -25,7 +25,7 @@ import pytest
 from sqlalchemy import func, select
 from test_catalog_pricing import approve, mgr, outlet_id, propose, till, two_outlets  # noqa: F401
 from test_e2e_chain_reconciliation import by_check, day, recon  # noqa: F401
-from test_inventory import KG, run_worker
+from test_inventory import run_worker
 
 from axar_pos.models import ExportQueue, OutboxEvent, PriceVersion, SaleLine, StockMovement
 

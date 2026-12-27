@@ -36,7 +36,7 @@ Kitsendused:
 2. UX-2: puutealad ≥ 48 px ja kontrasti värvitokenid (ühes kohas `styles.css`-is). Test: `measure.json` lävendid.
 3. Töövood koos vajutuste arvu, aja, eksimiskohtade ja taastumisega:
    - PIN → kassa automaatne tuvastus → müük → kombineeritud makse → tagastus → vahetuse sulgemine;
-   - köök (KDS);
+   - köök (KDS) → UX-4b, [ux4-kitchen/README.md](ux4-kitchen/README.md);
    - ladu: arve, tootmine, laod;
    - kontori seadistus ja aruanded.
 4. Olekud: laadimine, ühenduseta, viga, topeltvajutus, modaalide kattumine, klaviatuur ja fookus.

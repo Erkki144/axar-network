@@ -26,8 +26,8 @@ from sqlalchemy.orm import Session
 
 from . import events, services
 from .config import Settings
-from .models import (DiningTable, Kitchen, KitchenRoute, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderLineMove, OrderVoid, Product, Refund,
-                     Register, Sale, SaleLine)
+from .models import (DiningTable, Kitchen, KitchenLineDelivery, KitchenLineMove, KitchenRoute, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderLineMove, OrderVoid, Payment, Product,
+                     Refund, Register, Sale, SaleLine)
 from .services import Conflict, DomainError, IdempotencyConflict, NotFound
 
 
@@ -109,15 +109,9 @@ def floor_states(s: Session, tenant_id: str, orders_: list[Order]) -> dict[str, 
         return {}
     ready_to_take: set[str] = set()
     cooking: set[str] = set()
-    rows = s.execute(select(KitchenTicket.order_id, KitchenTicket.status, KitchenTicketLine.ready_at)
-                     .join(KitchenTicketLine, KitchenTicketLine.ticket_id == KitchenTicket.id)
-                     .where(KitchenTicket.tenant_id == tenant_id, KitchenTicket.order_id.in_(ids),
-                            KitchenTicket.kind != "void", KitchenTicket.status.in_(("new", "in_progress", "ready"))))
-    for oid, st, ready_at in rows:
-        if st == "ready" or ready_at is not None:
-            ready_to_take.add(oid)
-        else:
-            cooking.add(oid)
+    for ln, t, at in _lines_at(s, tenant_id, ids, KitchenTicket.kind != "void",
+                               KitchenTicket.status.in_(("new", "in_progress", "ready"))):
+        (ready_to_take if t.status == "ready" or ln.ready_at is not None else cooking).update(at)
     return {o.id: {"state": "ready" if o.id in ready_to_take else "kitchen" if o.id in cooking else "open",
                    "cooking": o.id in cooking, "partly_paid": o.status == "partially_paid"} for o in orders_}
 
@@ -162,6 +156,123 @@ def _ticket_event(s: Session, t: KitchenTicket, type_: str, now: datetime, versi
         location_id=t.location_id)
 
 
+# ------------------------------------------------ the kitchen follows the bill
+# F66: a merge or a split moves units the kitchen is making. The ticket never changes; append-only
+# ``kitchen_line_moves`` say which bill holds its units now, so the floor map and the kitchen
+# screen show the table the food goes to. Both bills' versions are locked while rows are added.
+
+
+def _placed(s: Session, tenant_id: str, lines: list[tuple[int, str | None, int]],
+            waiting: bool = False) -> dict[int, dict[str | None, int]]:
+    """(line id, its ticket's bill, quantity) -> {line id: {bill: units it holds now}}.
+    ``waiting``: without the units already taken to the table (F67)."""
+    at: dict[int, dict[str | None, int]] = {lid: {bill: q} for lid, bill, q in lines}
+    if at:
+        for m in s.execute(select(KitchenLineMove.ticket_line_id, KitchenLineMove.from_order_id,
+                                  KitchenLineMove.to_order_id, KitchenLineMove.quantity)
+                           .where(KitchenLineMove.tenant_id == tenant_id, KitchenLineMove.ticket_line_id.in_(at))
+                           .order_by(KitchenLineMove.id)):
+            here = at[m.ticket_line_id]
+            here[m.from_order_id] = here.get(m.from_order_id, 0) - m.quantity
+            here[m.to_order_id] = here.get(m.to_order_id, 0) + m.quantity
+    if at and waiting:
+        for d in s.execute(select(KitchenLineDelivery.ticket_line_id, KitchenLineDelivery.order_id, KitchenLineDelivery.quantity)
+                           .where(KitchenLineDelivery.tenant_id == tenant_id, KitchenLineDelivery.ticket_line_id.in_(at))):
+            at[d.ticket_line_id][d.order_id] = at[d.ticket_line_id].get(d.order_id, 0) - d.quantity
+    return {lid: {bill: q for bill, q in here.items() if q > 0} for lid, here in at.items()}
+
+
+def _lines_at(s: Session, tenant_id: str, order_ids: list[str], *where) -> list[tuple[KitchenTicketLine, KitchenTicket, dict]]:
+    """(line, ticket, {bill: units}) of every ticket line these bills still wait for, newest ticket first."""
+    came = select(KitchenLineMove.ticket_line_id).where(KitchenLineMove.tenant_id == tenant_id,
+                                                        KitchenLineMove.to_order_id.in_(order_ids))
+    found: dict[int, tuple] = {}
+    for here in (KitchenTicket.order_id.in_(order_ids), KitchenTicketLine.id.in_(came)):
+        for ln, t in s.execute(select(KitchenTicketLine, KitchenTicket)
+                               .join(KitchenTicket, KitchenTicket.id == KitchenTicketLine.ticket_id)
+                               .where(KitchenTicket.tenant_id == tenant_id, here, *where)
+                               .execution_options(populate_existing=True)):
+            found[ln.id] = (ln, t)
+    at = _placed(s, tenant_id, [(ln.id, t.order_id, ln.quantity) for ln, t in found.values()], waiting=True)
+    return [(ln, t, at[ln.id]) for ln, t in sorted(found.values(), key=lambda x: (-x[1].ticket_no, x[0].id))
+            if any(o in at[ln.id] for o in order_ids)]
+
+
+def _made_for(ln: OrderLine) -> tuple:
+    """The kitchen's ticket lines of this bill line: same product, note and course (both are locked
+    once sent, and no two lines of a bill share all three unless their typed price differs)."""
+    return (KitchenTicketLine.product_id == ln.product_id, KitchenTicketLine.note.is_not_distinct_from(ln.note),
+            KitchenTicketLine.course.is_not_distinct_from(ln.course), KitchenTicket.kind != "void")
+
+
+def _move_units(s: Session, tenant_id: str, from_id: str, to_id: str, now: datetime,
+                line: OrderLine | None = None, quantity: int | None = None) -> set[str]:
+    """Units the kitchen has go to another bill: all of them (a merge), or ``quantity`` of one
+    bill line (a split; the newest tickets first). Returns the tickets that changed."""
+    touched = set()
+    where = () if line is None else _made_for(line)
+    for ln, _t, at in _lines_at(s, tenant_id, [from_id], *where):
+        take = at[from_id] if quantity is None else min(quantity, at[from_id])
+        if take <= 0:
+            break
+        if quantity is not None:
+            quantity -= take
+        s.add(KitchenLineMove(tenant_id=tenant_id, ticket_line_id=ln.id, from_order_id=from_id, to_order_id=to_id,
+                              quantity=take, created_at=now))
+        touched.add(ln.ticket_id)
+    return touched
+
+
+def _tickets_moved(s: Session, tenant_id: str, ticket_ids: set[str], now: datetime) -> None:
+    """Tell the kitchen screens that these unfinished tickets now belong to another table."""
+    for t in s.scalars(select(KitchenTicket).where(
+            KitchenTicket.tenant_id == tenant_id, KitchenTicket.id.in_(ticket_ids),
+            KitchenTicket.status != "served").order_by(KitchenTicket.ticket_no)):
+        _ticket_event(s, t, "kitchen.ticket.moved", now, version=_ticket_version(s, t) + 1)
+
+
+def deliver_order(s: Session, tenant_id: str, order_id: str, actor: str, now: datetime) -> int:
+    """F67 ("toit on lauda viidud"): everything ready for this bill is at its table now; what is
+    still being made stays. Returns the units; tapping again finds nothing and changes nothing.
+    A ticket whose food has all been taken is ``served``."""
+    # The bill first (a second waiter, a move or a merge waits here), then its tickets.
+    status = s.scalar(select(Order.status).where(Order.id == order_id, Order.tenant_id == tenant_id).with_for_update())
+    if status not in ("open", "partially_paid"):
+        s.rollback()
+        raise OrderNotOpen(f"order is {status}")
+    mine = (KitchenTicket.kind != "void", KitchenTicket.status.in_(("new", "in_progress", "ready")))
+    ids = {t.id for _ln, t, _at in _lines_at(s, tenant_id, [order_id], *mine)}
+    s.execute(select(KitchenTicket.id).where(KitchenTicket.tenant_id == tenant_id, KitchenTicket.id.in_(ids))
+              .order_by(KitchenTicket.id).with_for_update()).all()
+    units, touched = 0, {}
+    for ln, t, at in _lines_at(s, tenant_id, [order_id], *mine):
+        if t.status != "ready" and ln.ready_at is None:
+            continue
+        s.add(KitchenLineDelivery(tenant_id=tenant_id, ticket_line_id=ln.id, order_id=order_id,
+                                  quantity=at[order_id], delivered_by=actor, created_at=now))
+        units += at[order_id]
+        touched[t.id] = t
+    s.flush()
+    for t in touched.values():
+        left = any(_placed(s, tenant_id, [(ln.id, t.order_id, ln.quantity) for ln in t.lines], waiting=True).values())
+        if not left:
+            t.status = "served"
+            _ticket_event(s, t, "kitchen.ticket.served", now, version=_ticket_version(s, t) + 1)
+        else:
+            _ticket_event(s, t, "kitchen.ticket.partly_served", now, version=_ticket_version(s, t) + 1)
+    s.commit()
+    return units
+
+
+def ticket_places(s: Session, tenant_id: str, tickets: list[KitchenTicket]) -> dict[int, list[tuple[str, int]]]:
+    """{ticket line id: [(table name now, units)]} for table tickets; a counter ticket has none."""
+    at = _placed(s, tenant_id, [(ln.id, t.order_id, ln.quantity) for t in tickets if t.order_id for ln in t.lines])
+    names = dict(s.execute(select(Order.id, DiningTable.name).join(DiningTable, DiningTable.id == Order.table_id)
+                           .where(Order.tenant_id == tenant_id, Order.id.in_({o for x in at.values() for o in x})))
+                 .all()) if at else {}
+    return {lid: [(names[o], q) for o, q in here.items()] for lid, here in at.items()}
+
+
 def open_order(s: Session, tenant_id: str, table_id: int, cashier_id: str, now: datetime) -> Order:
     """Get-or-create the open order of a table (safe to call from many devices)."""
     table = get_table(s, tenant_id, table_id, lock=True)
@@ -197,62 +308,107 @@ def _bump(s: Session, tenant_id: str, order_id: str, expected_version: int, now:
         raise OrderChanged(f"order changed on another device (version {current.version})")
 
 
+def _line(s: Session, order: Order, expected_version: int, product_id: int, line_id: int | None) -> OrderLine | None:
+    """The bill line a request means: by ``line_id``, or by its product alone (a till that does not
+    know line ids) while that names exactly one line. Never a guess between two."""
+    mine = [ln for ln in order.lines if ln.product_id == product_id and line_id in (None, ln.id)]
+    if len(mine) == 1:
+        return mine[0]
+    if (mine or line_id is not None) and order.version != expected_version:
+        version = order.version
+        s.rollback()
+        raise OrderChanged(f"order changed on another device (version {version})")
+    if mine:
+        raise InvalidOrder("this item is on the bill on several lines: say which line")
+    return None
+
+
+@dataclasses.dataclass
+class _Want:
+    """One line of the bill as the till wants it; ``line`` None = a new line."""
+    product_id: int
+    quantity: int
+    unit_price_cents: int | None = None
+    note: str | None = None
+    course: int | None = None
+    line_id: int | None = None
+    line: OrderLine | None = None
+
+
 def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
               lines: list[tuple], now: datetime) -> Order:
-    """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents[, note[, course]]])]``.
+    """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents[, note[, course[, line_id]]]])]``.
 
     The third element is the typed amount of an open-price product ("vaba
     summa"), the fourth a kitchen note ("ilma sibulata"). A product marked sold
     out at this place may not be ADDED or increased; a line already on the bill
     stays payable. The note of a line the kitchen already has is locked: the
-    kitchen would never see the change."""
-    from . import availability
+    kitchen would never see the change.
+
+    A product may be on several lines ("one without onion, one plain"), each different in note,
+    course or typed amount. ``line_id`` keeps an existing line. A row without it is the product's
+    only line, or a new line when the product is not on the bill yet or another row of the request
+    already names one of its lines.
+
+    F62: a product keeps the price it had when it was put on the bill, also when more of it is
+    added, on whichever line; taken off and put on again it gets the price of that moment. A
+    counter basket is written anew before it is paid, so it always takes the price of now."""
+    from . import availability, catalog
 
     order = get_order(s, tenant_id, order_id)
-    wanted: dict[int, int] = {}
-    prices: dict[int, int | None] = {}
-    notes: dict[int, str | None] = {}
-    courses: dict[int, int | None] = {}
-    for item in lines:
-        pid, qty = item[0], item[1]
-        if pid in wanted:
-            raise InvalidOrder(f"product {pid} listed twice")
-        wanted[pid] = qty
-        prices[pid] = item[2] if len(item) > 2 else None
-        notes[pid] = (item[3].strip() or None) if len(item) > 3 and item[3] else None
-        courses[pid] = item[4] if len(item) > 4 else None
-    for pid in wanted:
-        p = s.scalar(select(Product).where(Product.id == pid, Product.tenant_id == tenant_id,
-                                           Product.active.is_(True)))
+    want = [_Want(*item) for item in lines]
+    named = {w.product_id for w in want if w.line_id is not None}
+    for w in want:
+        w.note = (w.note or "").strip() or None
+        if w.line_id is not None or w.product_id not in named:
+            w.line = _line(s, order, expected_version, w.product_id, w.line_id)
+            if w.line is None and w.line_id is not None:
+                raise InvalidOrder("this line is not on the bill")
+    kept = {w.line.id: w for w in want if w.line is not None}
+    if (len(kept) != sum(w.line is not None for w in want)
+            or len({(w.product_id, w.note, w.course, w.unit_price_cents) for w in want}) != len(want)):
+        raise InvalidOrder("the same item is listed twice: raise its quantity, or give the lines different notes")
+    goods: dict[int, Product] = {}
+    for w in want:
+        goods[w.product_id] = p = s.scalar(select(Product).where(
+            Product.id == w.product_id, Product.tenant_id == tenant_id, Product.active.is_(True)))
         if p is None:
-            raise NotFound(f"product {pid} not found")
-        availability.check_open_price(s, tenant_id, p, prices[pid])
-    current = {ln.product_id: ln for ln in order.lines}
-    more = [pid for pid, q in wanted.items() if q > (current[pid].quantity if pid in current else 0)]
+            raise NotFound(f"product {w.product_id} not found")
+        availability.check_open_price(s, tenant_id, p, w.unit_price_cents)
+    now_on: dict[int, int] = {}
+    for ln in order.lines:
+        now_on[ln.product_id] = now_on.get(ln.product_id, 0) + ln.quantity
+    more = [pid for pid in goods if sum(w.quantity for w in want if w.product_id == pid) > now_on.get(pid, 0)]
     availability.require_available(s, tenant_id, order.location_id, more, now)
+    # The price each product already has on this bill, from a line that stays.
+    prices = {} if order.table.kind == "express" else {
+        ln.product_id: (ln.held_price_cents, ln.priced_at) for ln in order.lines if ln.id in kept}
+    for pid in goods:
+        if pid not in prices:
+            prices[pid] = (catalog.resolve(s, tenant_id, goods[pid], order.location_id, now)[0]
+                           if any(w.unit_price_cents is None for w in want if w.product_id == pid) else None, now)
     _bump(s, tenant_id, order_id, expected_version, now)
-    for pid, ln in current.items():
-        if wanted.get(pid, 0) < ln.sent_quantity:
+    for ln in order.lines:
+        w = kept.get(ln.id)
+        if (w.quantity if w else 0) < ln.sent_quantity:
             s.rollback()
             raise InvalidOrder(f"cannot go below {ln.sent_quantity} already sent to the kitchen")
-        if pid in wanted and ln.sent_quantity and notes[pid] != ln.note:
+        if w and ln.sent_quantity and w.note != ln.note:
             s.rollback()
             raise NoteLocked("the kitchen already has this item; its note can no longer change")
-        if pid in wanted and ln.sent_quantity and courses[pid] != ln.course:
+        if w and ln.sent_quantity and w.course != ln.course:
             s.rollback()
             raise CourseLocked("the kitchen already has this item; its course can no longer change")
-    for pid, ln in current.items():
-        if pid not in wanted:
+    for ln in list(order.lines):
+        if ln.id not in kept:
             s.delete(ln)
-        else:
-            ln.quantity = wanted[pid]
-            ln.unit_price_cents = prices[pid]
-            ln.note = notes[pid]
-            ln.course = courses[pid]
-    for pid, qty in wanted.items():
-        if pid not in current:
-            s.add(OrderLine(order_id=order_id, tenant_id=tenant_id, product_id=pid, quantity=qty, sent_quantity=0,
-                            unit_price_cents=prices[pid], note=notes[pid], course=courses[pid]))
+    for w in want:
+        ln = w.line
+        if ln is None:
+            ln = OrderLine(order_id=order_id, tenant_id=tenant_id, product_id=w.product_id, sent_quantity=0)
+            s.add(ln)
+        ln.quantity, ln.unit_price_cents, ln.note, ln.course = w.quantity, w.unit_price_cents, w.note, w.course
+        ln.held_price_cents, ln.priced_at = prices[w.product_id]
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     s.commit()
     return get_order(s, tenant_id, order_id)
@@ -517,23 +673,39 @@ def get_ticket(s: Session, tenant_id: str, ticket_id: str) -> KitchenTicket:
     return t
 
 
+def _makes(ln: KitchenTicketLine, kitchen_id: int | None, station: str | None) -> bool:
+    """Does this screen (its kitchen and/or its station view) show the line? A line without a
+    kitchen is on every kitchen's screen; one without a station is the kitchen's."""
+    return ((kitchen_id is None or ln.kitchen_id in (kitchen_id, None))
+            and (station is None or (ln.station or "kitchen") == station))
+
+
+def _own_lines(stmt, kitchen_id: int | None, station: str | None):
+    """The same rule as ``_makes`` for a bulk update."""
+    if kitchen_id is not None:
+        stmt = stmt.where((KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None))
+    if station is not None:
+        stmt = stmt.where(func.coalesce(KitchenTicketLine.station, "kitchen") == station)
+    return stmt
+
+
 def mark_ready(s: Session, tenant_id: str, ticket_id: str, now: datetime,
-               kitchen_id: int | None = None) -> KitchenTicket:
+               kitchen_id: int | None = None, station: str | None = None) -> KitchenTicket:
     """A kitchen finished its part. With ``kitchen_id`` only that kitchen's lines (and unrouted
     ones) are marked; the ticket is READY only when every line is done (#68: the bar does not
-    finish the kitchen's food). Without it, the whole ticket (one-screen places, as before).
+    finish the kitchen's food); ``station`` does the same for a "Köök" / "Baar" view of a place
+    without named kitchens. Without either, the whole ticket (one-screen places, as before).
     Idempotent; exactly one "ready" event per ticket even if two screens tap at once."""
     t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id, KitchenTicket.tenant_id == tenant_id))
     if t is None:
         raise NotFound("ticket not found")
-    if kitchen_id is not None and not any(ln.kitchen_id in (kitchen_id, None) for ln in t.lines):
+    if not any(_makes(ln, kitchen_id, station) for ln in t.lines):
         raise NotFound("this ticket has nothing for this kitchen")
     if t.status in TICKET_DONE:
         return t
     lines = update(KitchenTicketLine).where(KitchenTicketLine.ticket_id == t.id,
                                             KitchenTicketLine.ready_at.is_(None))
-    if kitchen_id is not None:
-        lines = lines.where((KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None))
+    lines = _own_lines(lines, kitchen_id, station)
     s.execute(lines.values(ready_at=now).execution_options(synchronize_session=False))
     left = s.scalar(select(func.count()).select_from(KitchenTicketLine).where(
         KitchenTicketLine.ticket_id == t.id, KitchenTicketLine.ready_at.is_(None)))
@@ -554,7 +726,7 @@ class TicketDone(Conflict):
 
 
 def start_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
-                 kitchen_id: int | None = None) -> KitchenTicket:
+                 kitchen_id: int | None = None, station: str | None = None) -> KitchenTicket:
     """Owner 08.12 ("töös"): a cook started the ticket. Its (this kitchen's) open lines get
     ``started_at``; a new ticket becomes ``in_progress`` with ONE started event, so the waiter
     and the pickup screen see that the kitchen is on it. Idempotent. A finished, handed-over
@@ -562,7 +734,7 @@ def start_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
     t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id, KitchenTicket.tenant_id == tenant_id))
     if t is None:
         raise NotFound("ticket not found")
-    if kitchen_id is not None and not any(ln.kitchen_id in (kitchen_id, None) for ln in t.lines):
+    if not any(_makes(ln, kitchen_id, station) for ln in t.lines):
         raise NotFound("this ticket has nothing for this kitchen")
     if t.kind == "void":
         raise TicketDone("a void ticket is not cooked")
@@ -571,8 +743,7 @@ def start_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
     lines = update(KitchenTicketLine).where(KitchenTicketLine.ticket_id == t.id,
                                             KitchenTicketLine.ready_at.is_(None),
                                             KitchenTicketLine.started_at.is_(None))
-    if kitchen_id is not None:
-        lines = lines.where((KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None))
+    lines = _own_lines(lines, kitchen_id, station)
     s.execute(lines.values(started_at=now).execution_options(synchronize_session=False))
     res = s.execute(update(KitchenTicket).where(KitchenTicket.id == t.id, KitchenTicket.status == "new")
                     .values(status="in_progress").execution_options(synchronize_session=False))
@@ -594,7 +765,7 @@ def _ticket_version(s: Session, t: KitchenTicket) -> int:
 
 
 def recall_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
-                  kitchen_id: int | None = None) -> KitchenTicket:
+                  kitchen_id: int | None = None, station: str | None = None) -> KitchenTicket:
     """Owner 08.12 ("kutsu tagasi"): a cook tapped "valmis" by mistake. The kitchen's lines are
     open again and a finished ticket goes back on the screen ("new": the cook starts it again),
     with one recalled event.
@@ -603,16 +774,20 @@ def recall_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
     t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id, KitchenTicket.tenant_id == tenant_id))
     if t is None:
         raise NotFound("ticket not found")
-    if kitchen_id is not None and not any(ln.kitchen_id in (kitchen_id, None) for ln in t.lines):
+    if not any(_makes(ln, kitchen_id, station) for ln in t.lines):
         raise NotFound("this ticket has nothing for this kitchen")
     if t.status == "served":
         raise TicketServed("the order was already handed over; it is not recalled")
     lines = update(KitchenTicketLine).where(KitchenTicketLine.ticket_id == t.id,
                                             KitchenTicketLine.ready_at.is_not(None))
-    if kitchen_id is not None:
-        lines = lines.where((KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None))
+    # F67: food already at a table is not cooked again.
+    taken = set(s.scalars(select(KitchenLineDelivery.ticket_line_id).where(
+        KitchenLineDelivery.tenant_id == tenant_id, KitchenLineDelivery.ticket_line_id.in_([ln.id for ln in t.lines]))))
+    if all(ln.id in taken for ln in t.lines if _makes(ln, kitchen_id, station)):
+        raise TicketServed("this food was already taken to the table; it is not recalled")
+    lines = _own_lines(lines.where(KitchenTicketLine.id.not_in(taken)), kitchen_id, station)
     reopened = s.execute(lines.values(ready_at=None, started_at=None).execution_options(synchronize_session=False)).rowcount
-    if reopened or kitchen_id is None:
+    if reopened or (kitchen_id is None and station is None):
         res = s.execute(update(KitchenTicket).where(KitchenTicket.id == t.id, KitchenTicket.status == "ready")
                         .values(status="new", ready_at=None).execution_options(synchronize_session=False))
         if res.rowcount == 1:
@@ -720,7 +895,7 @@ def operation_status(s: Session, tenant_id: str, idempotency_key: str) -> dict:
     refund = s.scalar(select(Refund).where(Refund.tenant_id == tenant_id, Refund.idempotency_key == idempotency_key))
     if refund is not None:
         return {"status": "recorded", "kind": "refund", "id": refund.id}
-    from .models import DrawerCashMovement, Payment
+    from .models import DrawerCashMovement
 
     cash = s.scalar(select(DrawerCashMovement).where(DrawerCashMovement.tenant_id == tenant_id,
                                                      DrawerCashMovement.idempotency_key == idempotency_key))
@@ -742,17 +917,18 @@ VOID_REASONS = ("CUSTOMER_CHANGED", "KITCHEN_ERROR", "WRONG_ITEM", "OTHER")
 
 
 def void_request_hash(order_id: str, product_id: int, quantity: int, reason_code: str,
-                      reason_text: str | None) -> str:
+                      reason_text: str | None, line_id: int | None = None) -> str:
     """What a manager approves: exactly this item, quantity and reason (not the bill version)."""
     return _hash({"order_id": order_id, "product_id": product_id, "quantity": quantity,
-                  "reason_code": reason_code, "reason_text": (reason_text or "").strip() or None})
+                  "reason_code": reason_code, "reason_text": (reason_text or "").strip() or None,
+                  **({} if line_id is None else {"line_id": line_id})})
 
 
 def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, *, product_id: int,
               quantity: int, reason_code: str, reason_text: str | None, actor: str,
               approved_by: str | None, approval_id: str | None, idempotency_key: str,
-              now: datetime, before_commit=None) -> tuple[OrderVoid, KitchenTicket, bool]:
-    """Take ``quantity`` sent units of a product off an open bill. Idempotent per key."""
+              now: datetime, before_commit=None, line_id: int | None = None) -> tuple[OrderVoid, KitchenTicket, bool]:
+    """Take ``quantity`` sent units of a bill line off an open bill. Idempotent per key."""
     ticket = s.scalar(select(KitchenTicket).where(KitchenTicket.tenant_id == tenant_id,
                                                   KitchenTicket.idempotency_key == idempotency_key))
     if ticket is not None:
@@ -766,7 +942,7 @@ def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, 
     if reason_code == "OTHER" and (text is None or len(text) < 3):
         raise InvalidOrder("describe the reason (at least 3 characters)")
     order = get_order(s, tenant_id, order_id)
-    line = next((ln for ln in order.lines if ln.product_id == product_id), None)
+    line = _line(s, order, expected_version, product_id, line_id)
     if line is None or line.sent_quantity <= 0:
         raise InvalidOrder("only an item the kitchen already has is voided; remove an unsent item instead")
     if quantity < 1 or quantity > line.sent_quantity:
@@ -780,6 +956,8 @@ def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, 
     s.add(ticket)
     reason_et = {"CUSTOMER_CHANGED": "klient loobus", "KITCHEN_ERROR": "köögi viga",
                  "WRONG_ITEM": "vale toode", "OTHER": text or "muu"}[reason_code]
+    # Which one to stop making: the cook has "ilma sibulata" and a plain one side by side.
+    stop = f"TÜHISTA ({line.note}) – {reason_et}" if line.note else f"TÜHISTA – {reason_et}"
     # The void goes to the kitchen that got the item (also when it came with a merged bill).
     holders = [order_id, *s.scalars(select(Order.id).where(Order.tenant_id == tenant_id,
                                                           Order.merged_into == order_id)),
@@ -787,11 +965,10 @@ def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, 
                    OrderLineMove.tenant_id == tenant_id, OrderLineMove.to_order_id == order_id,
                    OrderLineMove.product_id == product_id, OrderLineMove.sent_quantity > 0))]
     made_at = s.scalar(select(KitchenTicketLine.kitchen_id).join(KitchenTicket, KitchenTicket.id == KitchenTicketLine.ticket_id)
-                       .where(KitchenTicket.tenant_id == tenant_id, KitchenTicket.order_id.in_(holders),
-                              KitchenTicket.kind != "void", KitchenTicketLine.product_id == product_id)
+                       .where(KitchenTicket.tenant_id == tenant_id, KitchenTicket.order_id.in_(holders), *_made_for(line))
                        .order_by(KitchenTicket.ticket_no.desc()).limit(1))
     s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=product_id, name=product.name,
-                            quantity=quantity, station=product.prep_station, note=f"TÜHISTA – {reason_et}"[:140],
+                            quantity=quantity, station=product.prep_station, note=stop[:140],
                             kitchen_id=made_at))
     v = OrderVoid(id=str(uuid.uuid4()), tenant_id=tenant_id, order_id=order_id, ticket_id=ticket.id,
                   product_id=product_id, name=product.name, quantity=quantity, reason_code=reason_code,
@@ -833,15 +1010,16 @@ def discount_free_pct(s: Session, tenant_id: str) -> int:
 
 
 def discount_request_hash(order_id: str, product_id: int, pct: int, reason_code: str,
-                          reason_text: str | None) -> str:
+                          reason_text: str | None, line_id: int | None = None) -> str:
     """What a manager approves: this line, this percentage, this reason (not the bill version)."""
     return _hash({"order_id": order_id, "product_id": product_id, "pct": pct, "reason_code": reason_code,
-                  "reason_text": (reason_text or "").strip() or None})
+                  "reason_text": (reason_text or "").strip() or None,
+                  **({} if line_id is None else {"line_id": line_id})})
 
 
 def set_discount(s: Session, tenant_id: str, order_id: str, expected_version: int, *, product_id: int,
                  pct: int | None, reason_code: str | None, reason_text: str | None, actor: str,
-                 approved_by: str | None, now: datetime, before_commit=None) -> Order:
+                 approved_by: str | None, now: datetime, before_commit=None, line_id: int | None = None) -> Order:
     text = (reason_text or "").strip() or None
     if pct is not None:
         if not 1 <= pct <= 100 or reason_code not in services.DISCOUNT_REASONS:
@@ -849,11 +1027,10 @@ def set_discount(s: Session, tenant_id: str, order_id: str, expected_version: in
         if reason_code == "OTHER" and (text is None or len(text) < 3):
             raise services.InvalidDiscount("describe the reason (at least 3 characters)")
     order = get_order(s, tenant_id, order_id)
-    line = next((ln for ln in order.lines if ln.product_id == product_id), None)
+    line = _line(s, order, expected_version, product_id, line_id)
     if line is None:
         raise NotFound("this item is not on the bill")
     _bump(s, tenant_id, order_id, expected_version, now)       # open bill + version check
-    line = s.scalar(select(OrderLine).where(OrderLine.order_id == order_id, OrderLine.product_id == product_id))
     if pct is None:
         line.discount_pct = line.discount_reason = line.discount_text = None
         line.discount_by = line.discount_approved_by = None
@@ -931,6 +1108,7 @@ def move_order(s: Session, tenant_id: str, order_id: str, expected_version: int,
         "order_id": order_id, "table_id": target.id, "from_table_id": from_table, "status": order.status,
         "version": expected_version + 1}, aggregate_type="order", aggregate_id=order_id,
         aggregate_version=expected_version + 1, now=now, location_id=order.location_id)
+    _tickets_moved(s, tenant_id, {t.id for _ln, t, _at in _lines_at(s, tenant_id, [order_id])}, now)
     try:
         s.commit()
     except IntegrityError:   # another device opened a bill at that table at the same moment
@@ -939,14 +1117,55 @@ def move_order(s: Session, tenant_id: str, order_id: str, expected_version: int,
     return get_order(s, tenant_id, order_id)
 
 
+def release_order(s: Session, tenant_id: str, order_id: str, expected_version: int, now: datetime) -> Order:
+    """F63: a bill with nothing on it (a table tapped by mistake, or everything voided) is closed
+    as ``voided`` and its table is free again. Its kitchen tickets and void records stay. A bill
+    with goods or with money, also money whose answer is still open, is never closed this way."""
+    order = get_order(s, tenant_id, order_id)
+    _bump(s, tenant_id, order_id, expected_version, now)   # an item added at the same moment wins or loses here
+    if s.scalar(select(OrderLine.id).where(OrderLine.order_id == order_id, OrderLine.tenant_id == tenant_id).limit(1)):
+        s.rollback()
+        raise InvalidOrder("the bill has items: pay, move or merge it")
+    if s.scalar(select(Payment.id).where(Payment.order_id == order_id, Payment.tenant_id == tenant_id,
+                                         Payment.status != "declined").limit(1)):
+        s.rollback()
+        raise InvalidOrder("the bill has a payment: finish it first")
+    s.execute(update(Order).where(Order.id == order_id, Order.tenant_id == tenant_id)
+              .values(status="voided").execution_options(synchronize_session=False))
+    events.emit(s, tenant_id=tenant_id, type="order.changed", payload={
+        "order_id": order_id, "table_id": order.table_id, "status": "voided", "version": expected_version + 1},
+        aggregate_type="order", aggregate_id=order_id, aggregate_version=expected_version + 1, now=now,
+        location_id=order.location_id)
+    s.commit()
+    return get_order(s, tenant_id, order_id)
+
+
+def _partner(ln: OrderLine, there: list[OrderLine], doing: str) -> OrderLine | None:
+    """The line of the other bill that ``ln`` joins (a merge or a split); None = it stays a line of its own.
+
+    Note and course tell the lines of a product apart, as in ``set_lines``: "one without onion" goes
+    beside the plain one. Refused: two prices of one product on a bill (F62), two lines that only
+    their discount tells apart (``set_lines`` could not write them back), and a typed amount on both
+    bills (the till adds the next amount to the line it finds)."""
+    same = [x for x in there if x.product_id == ln.product_id]
+    if same and ln.unit_price_cents is not None:
+        raise LinesConflict("both bills have the same item with a typed amount: pay the bills separately")
+    if any(x.held_price_cents != ln.held_price_cents for x in same):
+        raise LinesConflict(f"{doing} would change the amount owed (an item has different prices): pay the bills separately")
+    other = next((x for x in same if (x.note, x.course) == (ln.note, ln.course)), None)
+    if other is not None and (other.discount_pct, other.discount_reason) != (ln.discount_pct, ln.discount_reason):
+        raise LinesConflict("the same item has a different discount on the two bills: align them first")
+    return other
+
+
 def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int, *, target_id: str,
                  target_version: int, now: datetime) -> Order:
     """All lines of the open ``source`` bill join the open ``target`` bill (same place).
 
-    The same product on both bills becomes one line (quantities and sent quantities add
-    up) when its note, discount and typed price agree; otherwise nothing is merged
-    (409 lines_conflict) – the waiter aligns them first. Bills with payments are not
-    merged: their money belongs to one bill."""
+    The same product with the same note and course becomes one line (quantities and sent
+    quantities add up); with another note or course it stays a line of its own. When only the
+    discount differs, the product has two prices or a typed amount is on both, nothing is merged
+    (409 lines_conflict). Bills with payments are not merged: their money belongs to one bill."""
     if source_id == target_id:
         raise InvalidOrder("a bill cannot be merged into itself")
     src, dst = get_order(s, tenant_id, source_id), get_order(s, tenant_id, target_id)
@@ -955,26 +1174,20 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
     for o in (src, dst):
         if o.status == "partially_paid":
             raise OrderNotOpen(f"{o.table.name}: a partly paid bill is not merged")
-    have = {ln.product_id: ln for ln in dst.lines}
-    for ln in src.lines:
-        other = have.get(ln.product_id)
-        if other is not None and ((ln.note, ln.discount_pct, ln.discount_reason, ln.unit_price_cents, ln.course)
-                                  != (other.note, other.discount_pct, other.discount_reason, other.unit_price_cents,
-                                      other.course)
-                                  or ln.unit_price_cents is not None):
-            raise LinesConflict("the same item differs on the two bills (note, discount, amount or course): align them first")
+    partner = {ln.id: _partner(ln, dst.lines, "merging") for ln in src.lines}
     # Money invariant (AION #126): the merged bill owes exactly what the two bills owed.
     # A discount is rounded per line, so 2 × (1,99 at 50 %) = 1,98 apart but 1,99 as one
     # line: such a merge would change the customer's debt and is refused, not re-priced.
     def owed(reqs):
         return sum(x.gross_cents for x in services._price_lines(s, tenant_id, reqs, now.date(), None,
                                                                  location_id=dst.location_id, at=now))
-    joined = {ln.product_id: services.line_request(ln) for ln in dst.lines}
+    joined = {ln.id: services.line_request(ln) for ln in dst.lines}
     for ln in src.lines:
-        req = services.line_request(ln)
-        if ln.product_id in joined:
-            req = dataclasses.replace(joined[ln.product_id], quantity=joined[ln.product_id].quantity + ln.quantity)
-        joined[ln.product_id] = req
+        other = partner[ln.id]
+        if other is None:
+            joined[ln.id] = services.line_request(ln)
+        else:
+            joined[other.id] = dataclasses.replace(joined[other.id], quantity=joined[other.id].quantity + ln.quantity)
     before = owed([services.line_request(ln) for ln in src.lines]) + owed([services.line_request(ln) for ln in dst.lines])
     if owed(list(joined.values())) != before:
         raise LinesConflict("merging would change the amount owed (discount rounding): pay the bills separately")
@@ -984,7 +1197,7 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
         _bump(s, tenant_id, oid, ver, now)
     moved = 0
     for ln in list(src.lines):
-        other = have.get(ln.product_id)
+        other = partner[ln.id]
         moved += ln.quantity
         if other is None:
             ln.order_id = target_id
@@ -992,6 +1205,7 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
             other.quantity += ln.quantity
             other.sent_quantity += ln.sent_quantity
             s.delete(ln)
+    _tickets_moved(s, tenant_id, _move_units(s, tenant_id, source_id, target_id, now), now)
     s.execute(update(Order).where(Order.id == source_id, Order.tenant_id == tenant_id)
               .values(status="merged", merged_into=target_id).execution_options(synchronize_session=False))
     s.execute(update(Order).where(Order.id == target_id, Order.tenant_id == tenant_id)
@@ -1006,21 +1220,19 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
 
 
 def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int, *, table_id: int,
-                lines: list[tuple[int, int]], actor: str, now: datetime) -> Order:
+                lines: list[tuple], actor: str, now: datetime) -> Order:
     """Owner 08.12 ("jaga arve toodete järgi"): some items of an open bill go to another table.
 
     A free table gets a new bill with them; a table with an open bill gets them added (the
     same rules as merging). Units the kitchen already has move first, so the moved items
-    stay "in the kitchen"; their tickets stay where they were printed and an
+    stay "in the kitchen": the kitchen screen names their new table (F66) and an
     ``order_line_moves`` row says where the units went. No money moves: a partly paid
     bill is not split, and the two bills together owe exactly what they owed before.
-    Moving every item is "Tõsta" (the whole bill) instead."""
-    want: dict[int, int] = {}
-    for pid, q in lines:
-        if q < 1:
-            raise InvalidOrder("move at least one of an item")
-        want[pid] = want.get(pid, 0) + q
-    if not want:
+    Moving every item is "Tõsta" (the whole bill) instead.
+    ``lines``: ``[(product_id, quantity[, line_id])]``."""
+    if any(item[1] < 1 for item in lines):
+        raise InvalidOrder("move at least one of an item")
+    if not lines:
         raise InvalidOrder("choose the items to move")
     src = get_order(s, tenant_id, order_id)
     if src.status != "open":
@@ -1030,25 +1242,22 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
         raise InvalidOrder("the table is in another place")
     if target.id == src.table_id:
         raise InvalidOrder("the items are already at this table")
-    have = {ln.product_id: ln for ln in src.lines}
-    for pid, q in want.items():
-        ln = have.get(pid)
+    have = {ln.id: ln for ln in src.lines}
+    want: dict[int, int] = {}                    # line id -> units that go
+    for pid, q, *line_id in lines:
+        ln = _line(s, src, expected_version, pid, line_id[0] if line_id else None)
         if ln is None:
             raise InvalidOrder("the item is not on this bill")
-        if q > ln.quantity:
+        want[ln.id] = want.get(ln.id, 0) + q
+        if want[ln.id] > ln.quantity:
             raise InvalidOrder(f"at most {ln.quantity} of this item is on the bill")
-    if all(want.get(ln.product_id, 0) == ln.quantity for ln in src.lines):
+    if all(want.get(ln.id, 0) == ln.quantity for ln in src.lines):
         raise InvalidOrder("all items chosen: move the whole bill instead")
     dst = open_order_for_table(s, tenant_id, target.id)
     if dst is not None and dst.status != "open":
         raise OrderNotOpen(f"{target.name}: a partly paid bill takes no items")
-    there = {ln.product_id: ln for ln in (dst.lines if dst is not None else [])}
-    for pid in want:
-        a, b = have[pid], there.get(pid)
-        if b is not None and ((a.note, a.discount_pct, a.discount_reason, a.unit_price_cents, a.course)
-                              != (b.note, b.discount_pct, b.discount_reason, b.unit_price_cents, b.course)
-                              or a.unit_price_cents is not None):
-            raise LinesConflict("the same item differs on the two bills (note, discount, amount or course): align them first")
+    there = list(dst.lines) if dst is not None else []
+    partner = {lid: _partner(have[lid], there, "splitting") for lid in want}
 
     # Money invariant (AION #126): a discount is rounded per line, so splitting a discounted
     # line could change what the table owes in total. Such a split is refused, not re-priced.
@@ -1057,13 +1266,16 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
         return sum(x.gross_cents for x in services._price_lines(
             s, tenant_id, reqs, now.date(), None, location_id=src.location_id, at=now)) if reqs else 0
     src_before = [services.line_request(ln) for ln in src.lines]
-    dst_before = [services.line_request(ln) for ln in there.values()]
-    src_after = [dataclasses.replace(r, quantity=r.quantity - want.get(r.product_id, 0)) for r in src_before]
-    dst_after = {r.product_id: r for r in dst_before}
-    for pid, q in want.items():
-        base = dst_after.get(pid) or services.line_request(have[pid])
-        dst_after[pid] = dataclasses.replace(base, quantity=(dst_after[pid].quantity if pid in dst_after else 0) + q)
-    if owed(src_after) + owed(list(dst_after.values())) != owed(src_before) + owed(dst_before):
+    dst_before = [services.line_request(ln) for ln in there]
+    src_after = [dataclasses.replace(services.line_request(ln), quantity=ln.quantity - want.get(ln.id, 0)) for ln in src.lines]
+    came: dict[int, int] = {}
+    for lid, q in want.items():
+        if partner[lid] is not None:
+            came[partner[lid].id] = came.get(partner[lid].id, 0) + q
+    dst_after = [dataclasses.replace(services.line_request(ln), quantity=ln.quantity + came.get(ln.id, 0)) for ln in there]
+    dst_after += [dataclasses.replace(services.line_request(have[lid]), quantity=q)
+                  for lid, q in want.items() if partner[lid] is None]
+    if owed(src_after) + owed(dst_after) != owed(src_before) + owed(dst_before):
         raise LinesConflict("splitting would change the amount owed (discount rounding): move the whole line or pay together")
 
     if dst is not None:
@@ -1078,25 +1290,29 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
         s.flush()
         dst_version = 0
         _order_event(s, dst, "order.opened", now, version=1)
-    for pid, q in want.items():
-        ln = have[pid]
+    touched: set[str] = set()
+    for lid, q in want.items():
+        ln = have[lid]
         moved_sent = min(q, ln.sent_quantity)
+        touched |= _move_units(s, tenant_id, order_id, dst.id, now, ln, moved_sent)
         ln.quantity -= q
         ln.sent_quantity -= moved_sent
-        other = there.get(pid)
+        other = partner[lid]
         if other is not None:
             other.quantity += q
             other.sent_quantity += moved_sent
         else:
-            s.add(OrderLine(order_id=dst.id, tenant_id=tenant_id, product_id=pid, quantity=q,
+            s.add(OrderLine(order_id=dst.id, tenant_id=tenant_id, product_id=ln.product_id, quantity=q,
                             sent_quantity=moved_sent, unit_price_cents=ln.unit_price_cents, note=ln.note, course=ln.course,
                             discount_pct=ln.discount_pct, discount_reason=ln.discount_reason,
                             discount_text=ln.discount_text, discount_by=ln.discount_by,
-                            discount_approved_by=ln.discount_approved_by))
+                            discount_approved_by=ln.discount_approved_by,
+                            held_price_cents=ln.held_price_cents, priced_at=ln.priced_at))
         if ln.quantity <= 0:
             s.delete(ln)
-        s.add(OrderLineMove(tenant_id=tenant_id, from_order_id=order_id, to_order_id=dst.id, product_id=pid,
+        s.add(OrderLineMove(tenant_id=tenant_id, from_order_id=order_id, to_order_id=dst.id, product_id=ln.product_id,
                             quantity=q, sent_quantity=moved_sent, moved_by=actor, created_at=now))
+    _tickets_moved(s, tenant_id, touched, now)
     for o, ver, extra in ((src, expected_version + 1, {"split_to": dst.id}),
                           (dst, dst_version + 1, {"split_from": order_id})):
         events.emit(s, tenant_id=tenant_id, type="order.changed", payload={

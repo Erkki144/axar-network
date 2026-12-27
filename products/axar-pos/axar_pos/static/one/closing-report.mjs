@@ -67,7 +67,10 @@ export function reportView(r, meta) {
     box.append(table('Sularaha kassas', ['', 'Summa'], rows.map(([k, v], i) => ({ key: `cash-${i}`, cells: [k, formatEuro(v)] }))));
   } else {
     box.append(table('Vahetused', ['Kassa', 'Müüke', 'Oodatud', 'Loetud', 'Vahe'], r.shifts.map((x) => ({
-      key: `shift-${x.drawer_id}`, cells: [`${x.register} #${x.drawer_id}`, String(x.sale_count), formatEuro(x.expected_cents),
+      // a shift of another day: its cash is counted in the Z of that day, so no sums here
+      key: `shift-${x.drawer_id}`, cells: x.cash_day
+        ? [`${x.register} #${x.drawer_id} (raha ${x.cash_day.split('-').reverse().join('.')} aruandes)`, String(x.sale_count), '—', '—', '—']
+        : [`${x.register} #${x.drawer_id}`, String(x.sale_count), formatEuro(x.expected_cents),
         x.counted_cents == null ? '—' : formatEuro(x.counted_cents), x.variance_cents == null ? '—' : formatEuro(x.variance_cents)] })),
     ['Kokku', '', formatEuro(r.expected_cash_cents), formatEuro(r.counted_cents), formatEuro(r.variance_cents)]));
   }

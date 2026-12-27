@@ -80,7 +80,7 @@ export function createLossesOffice({ call, el, stateBox, button, field, errText 
       const li = el('li', 'recon-row fail'); li.dataset.refund = String(w.refund_no);
       const top = el('div', 'recon-top');
       top.append(el('strong', null, `${w.name} × ${w.quantity} · ${formatEuro(w.gross_cents)}`),
-        el('small', null, `${day(w.business_date)} · tagastus nr ${w.refund_no} · ${w.location} · ${w.register} · ` +
+        el('small', null, `${day(w.business_date)} · tagastus nr ${w.refund_label || w.refund_no} · ${w.location} · ${w.register} · ` +
           `põhjus: ${w.reason}${w.refund_reason ? ` (tagastus: ${w.refund_reason})` : ''} · ` +
           `kassas ${w.cashier || '—'}, kinnitas ${w.approved_by || '—'}`));
       li.append(top); list.append(li);

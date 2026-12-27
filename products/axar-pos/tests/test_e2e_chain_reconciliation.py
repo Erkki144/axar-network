@@ -163,6 +163,12 @@ def test_trace_follows_a_table_sale_through_every_register(day):
     assert [x["consumer"] for x in sale_ev["applied_by"]] == ["books.export", "stock.consume"]
     assert sorted((mv["kind"], mv["item_id"]) for mv in tr["stock_movements"]) == sorted(
         [("sale_consumption", day["inv"]["potato"]), ("sale_consumption", day["bun"])])
+    assert [(m["item_name"], m["warehouse_name"], m["uom"], m["qty_micro"],
+             m["value_cents"], m["cogs_cents"], m["business_date"])
+            for m in sorted(tr["stock_movements"], key=lambda m: m["uom"])] == [
+        ("Kartul", "Ladu", "kg", -400_000, -200, 200, "2026-03-10"),
+        ("Saiake (ost)", "Ladu", "pcs", -4_000_000, -400, 400, "2026-03-10"),
+    ]
     assert [(x["event_type"], x["status"]) for x in tr["accounting_export"]] == [("pos.sale.completed", "pending")]
 
     ex = day["m"].get(f"/api/v1/admin/trace/sales/{day['express']['id']}").json()
@@ -186,6 +192,32 @@ def tamper(app, sql, **params):
     bypasses the ORM append-only guard and, on PostgreSQL, the app role)."""
     with app.state.admin_engine.begin() as c:
         c.execute(text(sql), params)
+
+
+def test_accounting_reconciliation_ignores_other_export_destinations(day, app):
+    tamper(app, """
+        INSERT INTO export_queue (tenant_id, destination, event_id, event_type, event_version,
+                                  recorded_seq, payload, payload_hash, status, created_at)
+        SELECT tenant_id, 'audit', event_id, event_type, event_version,
+               recorded_seq, payload, payload_hash, 'pending', created_at
+        FROM export_queue WHERE tenant_id = 't-a' AND destination = 'books'
+    """)
+    check = by_check(recon(day["m"]))["R8.books_export"]
+    assert check["status"] == "warning"
+    assert check["pending"][0]["export_rows_not_acknowledged"] == 4
+
+
+@pytest.mark.parametrize("receipt_id", [None, "  "])
+def test_accounting_acknowledged_without_receipt_is_not_success(day, app, receipt_id):
+    tamper(app, """
+        UPDATE export_queue SET status = 'acknowledged', receipt_id = :receipt_id
+        WHERE tenant_id = 't-a' AND destination = 'books'
+    """, receipt_id=receipt_id)
+    report = recon(day["m"])
+    check = by_check(report)["R8.books_export"]
+    assert not report["ok"] and not report["complete"]
+    assert check["status"] == "fail" and check["problem_count"] == 4
+    assert {problem["reason"] for problem in check["problems"]} == {"acknowledged without receipt id"}
 
 
 @pytest.mark.parametrize("sql, broken", [
