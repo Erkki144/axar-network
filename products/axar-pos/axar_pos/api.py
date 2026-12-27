@@ -2541,9 +2541,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/admin/sales-report")
     def admin_sales_report(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,
-                           location_id: int | None = None, by: str = "product",
-                           fmt: Annotated[str | None, Query(alias="format")] = None):
-        """Sales of business days date_from..date_to by product, hour, person and place, with the same
+                           location_id: Annotated[list[int] | None, Query(max_length=500)] = None, by: str = "product",
+                           separate: bool = False, fmt: Annotated[str | None, Query(alias="format")] = None):
+        """``location_id`` may be given many times: those places together; ``separate`` adds each on its own.
+        Sales of business days date_from..date_to by product, hour, person and place, with the same
         weekdays before. ``format=csv&by=…`` gives one split as a file. A location manager sees only
         their own places. Read-only."""
         if fmt is not None and fmt != "csv":
@@ -2557,14 +2558,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, "date_to is before date_from")
         if (last - first).days >= sales_report.MAX_DAYS:
             raise HTTPException(422, f"at most {sales_report.MAX_DAYS} days at a time")
-        if location_id is not None:
-            if s.scalar(select(Location.id).where(Location.id == location_id,
-                                                  Location.tenant_id == who.tenant_id)) is None:
+        if location_id:
+            chosen = set(location_id)
+            if len(set(s.scalars(select(Location.id).where(Location.id.in_(chosen),
+                                                           Location.tenant_id == who.tenant_id)))) != len(chosen):
                 raise services.NotFound("location not found")
-            if scope is not None and location_id not in scope:
+            if scope is not None and not chosen <= scope:
                 raise services.Forbidden("managers may view only their own locations")
-            scope = {location_id}
+            scope = chosen
         data = sales_report.sales_report(s, who.tenant_id, first, last, settings, scope, _names(s, who.tenant_id))
+        if separate:
+            data["separate"] = sales_report.side_by_side(s, who.tenant_id, first, last, settings, scope,
+                                                         _names(s, who.tenant_id))
         if fmt == "csv":
             return Response(content=sales_report.sales_report_csv(data, by), media_type="text/csv; charset=utf-8",
                             headers={"Content-Disposition":

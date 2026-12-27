@@ -122,7 +122,7 @@ def test_every_split_adds_up_to_the_daily_report_the_invoice_log_and_both_csv_fi
     accountant = list(csv.DictReader(io.StringIO(m.get("/api/v1/admin/sales", params={
         "date_from": first, "date_to": last, "format": "csv"}).text.lstrip("\ufeff")), delimiter=";"))
     assert total(accountant) == t["net_cents"]
-    for by in ("product", "group", "hour", "person", "place"):
+    for by in ("product", "group", "hour", "person", "place", "register"):
         rows = rep[f"by_{by}"]
         for key in ("sales_cents", "refunds_cents", "net_cents", "sales_vat_cents", "refunds_vat_cents", "net_vat_cents"):
             assert sum(r[key] for r in rows) == t[key], (by, key)
@@ -195,3 +195,39 @@ def test_bad_questions_are_refused_and_another_company_sees_nothing(a, b, days):
 def test_today_is_marked_as_unfinished(a, days):
     m = a.as_role("manager")
     assert report(m, NEXT)["complete"] is False and report(m, DAY)["complete"] is True
+
+
+def test_some_places_together_or_side_by_side(app, a, days):
+    m = a.as_role("manager")
+    with app.state.session_factory.begin() as s:
+        third = Location(tenant_id="t-a", code="L3", name="Aiakohvik")                    # has sold nothing
+        s.add(third)
+        s.flush()
+        three = third.id
+    one, two, both = (report(m, location_id=x) for x in (days["L1"], days["L2"], [days["L1"], days["L2"]]))
+    assert both["totals"]["net_cents"] == one["totals"]["net_cents"] + two["totals"]["net_cents"] == 1249
+    assert report(m, location_id=[three, days["L2"]])["totals"] == two["totals"] and "separate" not in both
+    rep = report(m, separate="true")
+    assert [p["name"] for p in rep["separate"]] == ["=Rannakohvik", "Aiakohvik", "Kohvik A kesklinn"]
+    by = {p["location_id"]: p for p in rep["separate"]}
+    assert by[three]["totals"]["net_cents"] == 0 and by[three]["by_product"] == []
+    for split, key in (("product", "product_id"), ("group", "group_id"), ("hour", "hour"), ("person", "staff_id"),
+                       ("method", "method"), ("register", "register_id")):
+        for row in rep[f"by_{split}"]:
+            assert row["net_cents"] == sum(r["net_cents"] for p in by.values() for r in p[f"by_{split}"]
+                                           if r[key] == row[key]), (split, row)
+    assert rep["money_cents"] == sum(p["money_cents"] for p in by.values())
+    assert [p["location_id"] for p in report(m, separate="true", location_id=[days["L1"]])["separate"]] == [days["L1"]]
+    rows = sheet(m, by="product", separate="true")
+    assert [(r["Kood"], r["'=Rannakohvik"], r["Aiakohvik"], r["Kohvik A kesklinn"], r["Kokku €"]) for r in rows] == [
+        ("KOHV", "5,50", "0,00", "5,00", "10,50"), ("SAI", "1,99", "0,00", "0,00", "1,99"), ("", "7,49", "0,00", "5,00", "12,49")]
+    for split in ("group", "profit", "method", "hour", "person", "place", "register"):
+        assert sheet(m, by=split, separate="true")[-1][{"group": "Tooterühm", "profit": "Toode", "method": "Makseviis",
+                                                        "hour": "Tund", "person": "Inimene", "place": "Müügikoht",
+                                                        "register": "Kassa"}[split]] == "KOKKU"
+
+
+def test_one_strange_place_among_the_chosen_refuses_the_whole_question(a, b, days):
+    assert b.as_role("manager").get("/api/v1/admin/sales-report", params={"location_id": [days["L1"]]}).status_code == 404
+    with_none = a.as_role("manager").get("/api/v1/admin/sales-report", params={"location_id": [days["L1"], 999999]})
+    assert with_none.status_code == 404

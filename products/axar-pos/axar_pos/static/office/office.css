@@ -281,3 +281,10 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .office-app .found-row { outline: 3px solid #3685c6; outline-offset: 2px; }
 @media (max-width: 640px) { .office-search { order: 6; flex-basis: 100%; max-width: none; } .office-nav { flex: 1; } }
 .report-table .no-cost { color: #b42318; }
+.sales-places { margin: 4px 0 14px; display: grid; gap: 8px; }
+.sales-places-label { margin: 0; font-size: 13px; font-weight: 700; color: #4a5a60; }
+/* Places side by side: the name stays in sight while the columns slide. */
+.report-beside { width: auto; min-width: min(100%, 760px); max-width: none; }
+.report-beside th:first-child { position: sticky; left: 0; background: #eef3f1; min-width: 130px; max-width: 220px; }
+.report-beside thead .num { white-space: normal; min-width: 96px; }
+.report-beside tfoot th, .report-beside tfoot td, .report-beside tbody td:last-child { font-weight: 700; }

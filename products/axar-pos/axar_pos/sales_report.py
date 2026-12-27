@@ -32,7 +32,9 @@ from .stock_refs import COMPACT_STRIDE, EXTENDED_BASE, EXTENDED_STRIDE
 
 MAX_DAYS = 92
 RETURNED = ("refund_restock", "refund_late_cost")
-SPLITS = {"product": "Toode", "group": "Tooterühm", "profit": "Toode", "method": "Makseviis", "hour": "Tund", "person": "Inimene", "place": "Müügikoht"}
+SPLITS = {"product": "Toode", "group": "Tooterühm", "profit": "Toode", "method": "Makseviis", "hour": "Tund", "person": "Inimene", "place": "Müügikoht", "register": "Kassa"}
+ROW = {"product": "product_id", "group": "group_id", "profit": "product_id", "method": "method", "hour": "hour",
+       "person": "staff_id", "place": "location_id", "register": "register_id"}      # what tells two rows of a split apart
 _ZERO = {"sale_count": 0, "refund_count": 0, "sales_cents": 0, "sales_vat_cents": 0, "refunds_cents": 0,
          "refunds_vat_cents": 0}
 
@@ -52,9 +54,9 @@ def _finish(row: dict) -> dict:
 
 
 def _documents(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None):
-    """(is it a sale, when, who, place, total, VAT) of every sale and refund, without loading their lines."""
+    """(is it a sale, when, who, place, till, total, VAT) of every sale and refund, without loading their lines."""
     for doc, sale in ((Sale, True), (Refund, False)):
-        q = (select(doc.created_at, doc.cashier_id, Register.location_id, doc.total_cents, doc.vat_cents)
+        q = (select(doc.created_at, doc.cashier_id, Register.location_id, Register.id, doc.total_cents, doc.vat_cents)
              .join(Register, Register.id == doc.register_id).where(*_in(doc, tenant_id, first, last, places)))
         for row in s.execute(q):
             yield (sale, *row)
@@ -212,7 +214,7 @@ def _later_cost(s: Session, tenant_id: str, first: date, last: date, places: set
 
 def _totals(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> dict:
     row = dict(_ZERO)
-    for sale, _at, _who, _place, total, vat in _documents(s, tenant_id, first, last, places):
+    for sale, _at, _who, _place, _till, total, vat in _documents(s, tenant_id, first, last, places):
         _add(row, sale, total, vat)
     return _finish(row)
 
@@ -221,10 +223,13 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
                  places: set[int] | None, names: dict[str, str]) -> dict:
     tz = ZoneInfo(settings.business_timezone)
     known = {x.id: x.name for x in s.scalars(select(Location).where(Location.tenant_id == tenant_id))}
-    totals, hours, people, outlets = dict(_ZERO), {}, {}, {}
-    for sale, at, who, place, total, vat in _documents(s, tenant_id, first, last, places):
+    tills = {r.id: f"{r.name} · {known.get(r.location_id, '')}" for r in s.scalars(select(Register).where(
+        Register.tenant_id == tenant_id))}
+    totals, hours, people, outlets, registers = dict(_ZERO), {}, {}, {}, {}
+    for sale, at, who, place, till, total, vat in _documents(s, tenant_id, first, last, places):
         for row in (totals, hours.setdefault(at.astimezone(tz).hour, dict(_ZERO)),
-                    people.setdefault(who, dict(_ZERO)), outlets.setdefault(place, dict(_ZERO))):
+                    people.setdefault(who, dict(_ZERO)), outlets.setdefault(place, dict(_ZERO)),
+                    registers.setdefault(till, dict(_ZERO))):
             _add(row, sale, total, vat)
     _finish(totals)
     # The day starts at the cut-off hour: 01:00 belongs to the end of the evening, not to the morning.
@@ -235,6 +240,7 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
     back = timedelta(days=(days + 6) // 7 * 7)
     before = _totals(s, tenant_id, first - back, last - back, places)
     products = _by_product(s, tenant_id, first, last, places)
+    methods = _by_method(s, tenant_id, first, last, places)
     profit = _profit({k: sum(r[k] for r in products) for k in ("net_cents", "net_vat_cents", "costed_net_cents",
                                                                "cost_cents")})
     return {
@@ -246,16 +252,43 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
         "by_product": products,
         "by_group": _by_group(s, tenant_id, products),
         "by_profit": sorted(products, key=lambda r: (-r["profit_cents"], r["name"], r["product_id"])),
-        "by_method": _by_method(s, tenant_id, first, last, places),
+        "by_method": methods,
+        "money_cents": sum(r["net_cents"] for r in methods),
         "by_hour": [{"hour": h, **_finish(hours[h])} for h in sorted(hours, key=lambda h: (h - starts) % 24)],
         "by_person": sorted(({"staff_id": k, "name": names.get(k, k), **_finish(v)} for k, v in people.items()),
                             key=by_net),
         "by_place": sorted(({"location_id": k, "name": known.get(k, ""), **_finish(v)} for k, v in outlets.items()),
                            key=by_net),
+        "by_register": sorted(({"register_id": k, "name": tills.get(k, ""), **_finish(v)}
+                               for k, v in registers.items()), key=by_net),
         "previous": {"from": (first - back).isoformat(), "to": (last - back).isoformat(), "totals": before,
                      "change_cents": totals["net_cents"] - before["net_cents"],
                      "change_pct": change_pct(totals["net_cents"], before["net_cents"])},
     }
+
+
+def side_by_side(s: Session, tenant_id: str, first: date, last: date, settings: Settings, places: set[int] | None,
+                 names: dict[str, str]) -> list[dict]:
+    """The same report of each place on its own, in the order of their names; also a place that sold nothing."""
+    q = select(Location.id, Location.name).where(Location.tenant_id == tenant_id)
+    chosen = [(k, n) for k, n in s.execute(q.order_by(func.lower(Location.name), Location.id))
+              if places is None or k in places]
+    return [{"location_id": k, "name": n,
+             **{x: v for x, v in sales_report(s, tenant_id, first, last, settings, {k}, names).items() if x != "previous"}}
+            for k, n in chosen]
+
+
+def _separate_csv(data: dict, split: str) -> str:
+    """One amount for every place, and all of them together in the last column."""
+    amount, key = "profit_cents" if split == "profit" else "net_cents", ROW[split]
+    each = [{r[key]: r[amount] for r in p[f"by_{split}"]} for p in data["separate"]]
+    rows = []
+    for r in data[f"by_{split}"]:
+        name = f"{r['hour']:02d}:00" if split == "hour" else METHOD_ET[r["method"]] if split == "method" else _csv_text(r["name"])
+        rows.append([name, _csv_text(r.get("sku", "")), *(_euro(x.get(r[key], 0)) for x in each), _euro(r[amount])])
+    rows.append(["KOKKU", "", *(_euro(sum(x.values())) for x in each), _euro(sum(r[amount] for r in data[f"by_{split}"]))])
+    return _sheet([SPLITS[split], "Kood", *(_csv_text(p["name"]) for p in data["separate"]),
+                   "Kasum kokku €" if split == "profit" else "Kokku €"], rows)
 
 
 def sales_report_csv(data: dict, split: str) -> str:
@@ -263,6 +296,8 @@ def sales_report_csv(data: dict, split: str) -> str:
     buf = io.StringIO()
     buf.write("\ufeff")
     w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+    if "separate" in data:
+        return buf.getvalue() + _separate_csv(data, split)
     if split == "profit":
         return buf.getvalue() + _profit_csv(data)
     if split == "method":

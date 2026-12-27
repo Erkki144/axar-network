@@ -152,3 +152,43 @@ def test_groups_profit_and_payment_methods_are_read_from_the_same_page(page):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
         if os.environ.get("AXAR_SHOTS"):
             page.screenshot(path=f"{os.environ['AXAR_SHOTS']}/profit-{width}.png", full_page=True)
+
+
+def test_places_are_chosen_one_or_many_and_seen_together_or_side_by_side(page):
+    srv = page.srv
+    sold(srv)
+    for code, name in (("L-A", "Aiakohvik"), ("L-R", "Rannakohvik")):
+        r = httpx.post(f"{srv.base}/api/v1/admin/locations", headers=MGR, json={"code": code, "name": name}, timeout=10)
+        assert r.status_code == 201, r.text
+    places = {p["name"]: p["id"] for p in httpx.get(f"{srv.base}/api/v1/admin/locations", headers=MGR).json()["locations"]}
+    old = next(n for n in places if n not in ("Aiakohvik", "Rannakohvik"))
+    net = euro(httpx.get(f"{srv.base}/api/v1/admin/sales-report", headers=MGR).json()["totals"]["net_cents"])
+    open_sales(page)
+    expect(page.locator("#sales-place-all")).to_have_attribute("aria-pressed", "true")
+    page.click("#sales-separate")
+    expect(page.locator("#sales-table thead th")).to_have_text(
+        ["Toode", *sorted(places, key=str.lower), "Kokku"])
+    foot = dict(zip(sorted(places, key=str.lower) + ["Kokku"], page.locator("#sales-table tfoot td").all_inner_texts()))
+    assert foot == {"Aiakohvik": euro(0), "Rannakohvik": euro(0), old: net, "Kokku": net}
+    for by in ("profit", "group", "method", "hour", "person", "place", "register"):
+        page.click(f"#sales-by-{by}")
+        expect(page.locator("#sales-table tbody tr").first).to_be_visible()
+    page.click("#sales-by-product")
+    for width in (390, 1280):                                            # the table slides, never the page
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        if os.environ.get("AXAR_SHOTS"):
+            page.screenshot(path=f"{os.environ['AXAR_SHOTS']}/places-{width}.png", full_page=True)
+    page.click(f"#sales-place-{places[old]}")                            # one: nothing to set side by side
+    expect(page.locator("#sales-separate")).to_have_count(0)
+    expect(page.locator('#sales-totals [data-fig="net"] dd')).to_have_text(net)
+    page.click(f"#sales-place-{places['Aiakohvik']}")                    # two of the three
+    expect(page.locator("#sales-table thead th")).to_have_text(["Toode", *sorted(["Aiakohvik", old], key=str.lower), "Kokku"])
+    with page.expect_request(re.compile(r"format=csv")) as asked, page.expect_download():
+        page.click("#sales-csv")
+    assert "separate=true" in asked.value.url and asked.value.url.count("location_id=") == 2
+    page.click(f"#sales-place-{places[old]}")                            # only the one without sales
+    expect(page.locator("#sales-out")).to_contain_text("müüki pole")
+    page.click("#sales-place-all")
+    page.click("#sales-together")
+    expect(page.locator("#sales-table thead th")).to_have_count(3)

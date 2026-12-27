@@ -5,7 +5,10 @@
 // weekdays earlier (a Monday against a Monday).
 import { formatEuro } from '../one/format.mjs';
 
-const SPLITS = [['product', 'Toode'], ['group', 'Tooterühm'], ['profit', 'Kasum'], ['method', 'Makseviis'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht']];
+const SPLITS = [['product', 'Toode'], ['group', 'Tooterühm'], ['profit', 'Kasum'], ['method', 'Makseviis'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['register', 'Kassa']];
+// What tells two rows of a split apart, the same as on the server.
+const ROW = { product: 'product_id', group: 'group_id', profit: 'product_id', method: 'method', hour: 'hour', person: 'staff_id' };
+const hourText = (h) => `${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00`;
 const METHOD_ET = { cash: 'Sularaha', card: 'Kaart', transfer: 'Ülekanne' };
 
 export function createSalesOffice({ call, el, stateBox, announce, button, field, errText }) {
@@ -13,11 +16,12 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
   const span = (r) => (r.from === r.to ? day(r.from) : `${day(r.from)}–${day(r.to)}`);
-  const st = { from: null, to: null, place: '', split: 'product', places: null };
+  const st = { from: null, to: null, chosen: [], separate: false, split: 'product', places: null };   // chosen: none = every place
   let asked = 0;                                   // only the answer to the last question is shown
 
-  const query = (extra = {}) => new URLSearchParams({ date_from: st.from, date_to: st.to,
-    ...(st.place ? { location_id: st.place } : {}), ...extra });
+  const several = () => (st.chosen.length || st.places.length) > 1;
+  const query = (extra = {}) => new URLSearchParams([['date_from', st.from], ['date_to', st.to],
+    ...st.chosen.map((id) => ['location_id', id]), ...(st.separate && several() ? [['separate', 'true']] : []), ...Object.entries(extra)]);
 
   async function render(body) {
     const mine = ++asked;
@@ -36,7 +40,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       button('See kuu', 'secondary-btn', 'sales-month', () => set(`${today.slice(0, 8)}01`, today)));
     const out = el('div'); out.id = 'sales-out'; out.append(el('p', 'muted-p', 'Laadin…'));
     body.replaceChildren(el('div', 'section-label', 'Müük'),
-      el('p', 'muted', 'Müük koos käibemaksuga, tagastused maha arvatud. Tagastus kuulub päeva, mil raha tagasi anti.'), nav, out);
+      el('p', 'muted', 'Müük koos käibemaksuga, tagastused maha arvatud. Tagastus kuulub päeva, mil raha tagasi anti.'), nav, ...(st.places?.length > 1 ? [placesBox(body)] : []), out);
     try {
       st.places ??= (await call('/api/v1/admin/locations')).data.locations;
       const { data } = await call(`/api/v1/admin/sales-report?${query()}`);
@@ -44,14 +48,30 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     } catch (e) { if (mine === asked) out.replaceChildren(stateBox('error', errText(e))); }
   }
 
-  function draw(body, nav, out, rep) {
-    if (st.places.length > 1) {
-      const place = el('select'); place.id = 'sales-place';
-      place.append(new Option('Kõik kohad', ''), ...st.places.map((p) => new Option(p.name, String(p.id))));
-      place.value = st.place;
-      place.addEventListener('change', () => { st.place = place.value; render(body); });
-      nav.append(field('Müügikoht', place));
+  /** One place, some or all of them; and whether they are added up or stand side by side. */
+  function placesBox(body) {
+    const box = el('div', 'sales-places'); box.id = 'sales-places';
+    const group = (label) => { const g = el('div', 'day-nav'); g.setAttribute('role', 'group'); g.setAttribute('aria-label', label); return g; };
+    const choice = (label, id, on, go) => {
+      const b = button(label, `category-btn${on ? ' active' : ''}`, id, async () => { go(); await render(body); body.querySelector(`#${id}`)?.focus(); });
+      b.setAttribute('aria-pressed', String(on)); return b;
+    };
+    const which = group('Müügikohad');
+    which.append(choice('Kõik kohad', 'sales-place-all', !st.chosen.length, () => { st.chosen = []; }),
+      ...st.places.map((p) => choice(p.name, `sales-place-${p.id}`, st.chosen.includes(p.id),
+        () => { st.chosen = st.chosen.includes(p.id) ? st.chosen.filter((x) => x !== p.id) : [...st.chosen, p.id]; })));
+    box.append(el('p', 'sales-places-label', 'Müügikohad (vali üks või mitu)'), which);
+    if (several()) {
+      const how = group('Vaade');
+      how.append(choice('Koos', 'sales-together', !st.separate, () => { st.separate = false; }),
+        choice('Eraldi', 'sales-separate', st.separate, () => { st.separate = true; }));
+      box.append(how);
     }
+    return box;
+  }
+
+  function draw(body, nav, out, rep) {
+    if (st.places.length > 1 && !body.querySelector('#sales-places')) out.before(placesBox(body));
     const t = rep.totals;
     if (!t.sale_count && !t.refund_count) { out.replaceChildren(stateBox('ok', `${span(rep)}: müüki pole.`), compared(rep)); return; }
     const dl = el('dl', 'shift-figures'); dl.id = 'sales-totals';
@@ -105,7 +125,28 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
   const pct = (n) => `${n < 0 ? '−' : ''}${Math.abs(n)} %`;
   const methodWords = (rep) => el('p', 'muted', `Päriselt liikunud raha. Sularaha on ümardatud 5 sendini, seepärast võib summa müügist erineda.${rep.by_method.some((r) => r.method === 'transfer') ? ' Ülekande all on ka arved, mille raha pole veel laekunud.' : ''}`);
 
+  /** Each chosen place in its own column, all of them together in the last one. */
+  function beside(rep, key) {
+    const amount = key === 'profit' ? 'profit_cents' : 'net_cents'; const id = ROW[key];
+    const known = (r) => r && (key !== 'profit' || r.costed_net_cents !== 0 || r.cost_cents !== 0);
+    const each = rep.separate.map((p) => new Map(p[`by_${key}`].map((r) => [r[id], r])));
+    const tb = el('table', 'report-table report-beside'); tb.id = 'sales-table';
+    const line = (tag, name, cells) => { const tr = el('tr'); const th = el('th', null, name); th.scope = tag === 'th' ? 'col' : 'row'; tr.append(th, ...cells.map((c) => { const x = el(tag, 'num', c); if (tag === 'th') x.scope = 'col'; return x; })); return tr; };
+    const thead = el('thead'); thead.append(line('th', SPLITS.find(([k]) => k === key)[1], [...rep.separate.map((p) => p.name), 'Kokku']));
+    const body = el('tbody');
+    for (const r of rep[`by_${key}`]) {
+      const name = key === 'hour' ? hourText(r.hour) : key === 'method' ? METHOD_ET[r.method] : r.name;
+      const tr = line('td', name, [...each.map((m) => m.get(r[id])), r].map((x) => (known(x) ? formatEuro(x[amount]) : '—')));
+      tr.dataset.row = name; body.append(tr);
+    }
+    const all = (p) => formatEuro(key === 'profit' ? p.profit.profit_cents : key === 'method' ? p.money_cents : p.totals.net_cents);
+    const foot = el('tfoot'); foot.append(line('td', 'Kokku', [...rep.separate, rep].map(all)));
+    tb.append(thead, body, foot);
+    return tb;
+  }
+
   function table(rep, key) {
+    if (rep.separate && ROW[key]) return beside(rep, key);
     if (key === 'profit' || key === 'method') return wide(rep, key);
     const rows = rep[`by_${key}`]; const goods = key === 'product' || key === 'group';
     const tb = el('table', 'report-table'); tb.id = 'sales-table';
@@ -117,7 +158,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     const body = el('tbody');
     const most = Math.max(1, ...rows.map((r) => r.net_cents));
     for (const r of rows) {
-      const name = key === 'hour' ? `${String(r.hour).padStart(2, '0')}:00–${String((r.hour + 1) % 24).padStart(2, '0')}:00` : r.name;
+      const name = key === 'hour' ? hourText(r.hour) : r.name;
       const tr = el('tr'); tr.dataset.row = name;
       const th = el('th', null, name); th.scope = 'row';
       if (r.refunds_cents) {

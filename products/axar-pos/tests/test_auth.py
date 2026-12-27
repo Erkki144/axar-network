@@ -798,6 +798,8 @@ def test_sales_report_is_back_office_only_and_a_place_manager_sees_only_their_pl
     assert {p["location_id"] for p in own["by_place"]} == {shop["loc"]}
     assert own["totals"]["sale_count"] == 1 and everything["totals"]["sale_count"] == 2
     assert mgr.get(f"{path}?location_id={l2}").status_code == 403
+    assert mgr.get(f"{path}?location_id={shop['loc']}&location_id={l2}").status_code == 403
+    assert [p["location_id"] for p in mgr.get(f"{path}?separate=true").json()["separate"]] == [shop["loc"]]
     assert "Liis" in [p["name"] for p in everything["by_person"]]                        # a name, not an id
 
 
