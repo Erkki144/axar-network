@@ -308,3 +308,44 @@ def test_a_half_filled_list_waits_on_its_tab_and_two_people_never_overwrite_each
     p.click("#lvl-save")
     expect(p.locator("#lvl-msg")).to_contain_text("Salvestatud (1).")
     expect(p.locator("#inv-kept")).to_have_count(0)
+
+
+def test_goods_on_their_way_stay_in_use_and_unasked_goods_are_said(page):  # noqa: F811
+    """F120, F121: ordered salt cannot be put out of use before it came; flour nobody ordered, on the paper of that
+    order, is said where flour is advised."""
+    p = page
+    open_inventory(p)
+    add_goods(p, "Jahu", "Sool")
+    ids = {x["name"]: x["id"] for x in api(p, "/api/v1/inventory/items")[1]}
+    wh = api(p, "/api/v1/inventory/warehouses")[1][0]["id"]
+    talu = send(p, "suppliers", {"code": "TALU", "name": "Talu OÜ"})["id"]
+    level = {"warehouse_id": wh, "lines": [{"item_id": ids["Jahu"], "min_qty_micro": 10 * KG, "target_qty_micro": None, "was_min": None, "was_target": None}]}
+    assert p.evaluate("""async (body) => (await fetch('/api/v1/inventory/levels', { method: 'PUT', body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', 'X-Tenant-ID': 'demo', 'X-Cashier-ID': 'kontor', 'X-Role': 'manager' } })).status""", level) == 200
+    o = send(p, "orders", {"supplier_id": talu, "warehouse_id": wh, "lines": [{"item_id": ids["Sool"], "qty_micro": 2 * KG, "was_on_way_micro": 0}]})
+    send(p, "documents", {"supplier_id": talu, "doc_type": "delivery_note", "doc_no": "SL-7", "doc_date": "2026-12-20", "warehouse_id": wh, "order_id": o["id"],
+                          "lines": [{"item_id": ids["Jahu"], "qty_micro": 3 * KG, "net_cents": 300, "vat_rate_bp": 2400}]})
+
+    tab(p, "items")
+    p.get_by_role("button", name="Muuda: Sool", exact=True).click()
+    p.click("#item-edit-out")
+    expect(p.locator("#item-edit-err")).to_contain_text("Kaup on tellitud ja teel (tarnija Talu OÜ)")
+    shot(p, "item-on-way")
+    p.click("#item-edit-cancel")
+
+    tab(p, "stock")
+    p.click("#ord-open")
+    expect(p.locator("tr[data-item]", has_text="Jahu")).to_contain_text("Kinnitamata ostudokumendil juba 3 kg")
+    p.locator(".ord-sent [data-act=close]").click()                    # the words of the refusal lead here
+    expect(p.locator(".ord-sent")).to_contain_text("Lõpetatud")
+    tab(p, "items")
+    p.get_by_role("button", name="Muuda: Sool", exact=True).click()
+    p.click("#item-edit-out")
+    expect(p.locator("#inv-body")).to_contain_text("Kasutusest väljas: Sool")
+
+    tab(p, "stock")
+    p.click("#ord-open")
+    p.click("#ord-done > summary")
+    p.locator(".ord-sent [data-act=reopen]").click()                   # salt cannot be awaited while it is out of use
+    expect(p.locator(".ord-sent")).to_contain_text("Kaup „Sool“ ei ole kasutusel")
+    assert api(p, "/api/v1/inventory/orders")[1][0]["state"] == "closed"
