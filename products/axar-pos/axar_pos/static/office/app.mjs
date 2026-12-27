@@ -77,6 +77,7 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
 
 const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false });
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
+  openStock: () => { inventoryUi.show('stock'); showArea('inventory'); },
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
 let officeUi = newOffice();

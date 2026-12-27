@@ -3033,5 +3033,8 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     try { await (st.card ? renderCard(body) : st.order ? renderOrder(body) : renderStock(body)); } catch { /* next event or reopen */ }
   }
 
-  return { render, refresh, offerPanel, forget };
+  /** The tab the next render opens; unsaved work of the one before is put aside there as always. */
+  function show(tab) { putAside(); st.tab = tab; st.card = null; st.count = null; st.order = null; }
+
+  return { render, refresh, offerPanel, forget, show };
 }

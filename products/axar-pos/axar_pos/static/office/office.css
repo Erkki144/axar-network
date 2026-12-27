@@ -243,3 +243,9 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 /* A tick and its words stand on one line. */
 .inv-field:has(> input[type=checkbox]) { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; min-height: 48px; }
 .inv-field > input[type=checkbox] { flex: none; width: 22px; height: 22px; min-height: 0; margin: 0; }
+/* The first page: what waits is one big button per row. */
+.today-title { font-size: 17px; margin: 22px 0 6px; color: #1b303c; }
+.office-app .cat-list .today-open { padding: 10px 14px; border-left: 4px solid #b7791f; }
+.today-open strong, .today-open small { display: block; }
+.today-open small { color: #4a5a60; margin-top: 2px; }
+.today-list { margin: 0; padding-left: 20px; line-height: 1.8; }
