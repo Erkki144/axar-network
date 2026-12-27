@@ -118,3 +118,20 @@ def test_a_migration_never_makes_a_clock_without_a_zone():
     steps = sorted((Path(axar_pos.__file__).parent / "migrations" / "versions").glob("0*.py"))
     assert len(steps) > 50
     assert [f.name for f in steps if "sa.DateTime()" in (t := f.read_text("utf-8")) or "sa.DateTime," in t or "sa.TIMESTAMP()" in t] == []
+
+
+def test_the_log_is_kept_row_by_row_when_its_table_is_made_again(tmp_path):
+    """F147: every row, its number and its text stay, and the next row takes the next number."""
+    old = database(tmp_path / "old.db", """
+        INSERT INTO auth_events (id, tenant_id, at, event, outcome, detail) VALUES
+          (3, NULL, '2026-03-10 10:00:00.000000', 'login', 'fail', NULL),
+          (8, NULL, '2026-03-10 10:00:01.000000', 'login', 'ok', '{"a": "õ"}');""")
+    q = "SELECT id, tenant_id, at, event, outcome, staff_id, device_id, session_id, ip, detail FROM auth_events ORDER BY id"
+    with old.connect() as c:
+        before = c.exec_driver_sql(q).all()
+    db.migrate(old)
+    db.migrate(old)
+    with old.begin() as c:
+        assert c.exec_driver_sql(q).all() == before and len(before) == 2
+        c.exec_driver_sql("INSERT INTO auth_events (at, event, outcome, detail) VALUES ('2026-03-11 10:00:00.000000', 'x', 'ok', ?)", ("x" * 5000,))
+        assert c.exec_driver_sql("SELECT id, length(detail) FROM auth_events ORDER BY id DESC LIMIT 1").one() == (9, 5000)

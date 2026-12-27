@@ -301,3 +301,4 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .search-hit small { color: #4a5a60; }
 .office-app .found-row { outline: 3px solid #3685c6; outline-offset: 2px; }
 @media (max-width: 640px) { .office-search { order: 6; flex-basis: 100%; max-width: none; } .office-nav { flex: 1; } }
+.log-info { overflow-wrap: anywhere; }

@@ -227,6 +227,13 @@ def _allow_a_discount_beside_its_invoice(conn) -> None:
             _made_again(conn, name, f"{name}_before_0081")
 
 
+def _let_the_log_tell_the_whole(conn) -> None:
+    """0079 on SQLite (F147): the log moves, with its ids, into a table whose detail has no length."""
+    detail = next(c for c in inspect(conn).get_columns("auth_events") if c["name"] == "detail")
+    if getattr(detail["type"], "length", None):
+        _made_again(conn, "auth_events", "auth_events_before_0079")
+
+
 def _made_again(conn, name: str, old: str) -> None:
     table, found = Base.metadata.tables[name], inspect(conn)
     cols = [c["name"] for c in found.get_columns(table.name) if c["name"] in table.columns]
@@ -292,6 +299,7 @@ def migrate(engine: Engine) -> None:
                 conn.exec_driver_sql("ALTER TABLE recipe_lines ADD COLUMN loss_bp INTEGER")
             _allow_an_invoice_twice_on_a_sale_line(conn)
             _allow_a_discount_beside_its_invoice(conn)
+            _let_the_log_tell_the_whole(conn)
             # 0077: an invoice made before it is for one delivery note or none.
             if "note_id" not in {c["name"] for c in inspect(conn).get_columns("supplier_document_lines")}:
                 conn.exec_driver_sql("ALTER TABLE supplier_document_lines ADD COLUMN note_id VARCHAR(36)")

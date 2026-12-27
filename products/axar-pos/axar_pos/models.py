@@ -1913,7 +1913,7 @@ class AuthEvent(Base):
     device_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     session_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    detail: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)     # whole, see auth.whole_detail
 
 
 class DeviceJournalEntry(Base):

@@ -2030,7 +2030,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             actor=who.cashier_id, settings=settings, now=now,
             on_decided=lambda t, inv: changed_by(s, who, "bank.line_decided", {
                 "line": t.id, "invoice": inv.invoice_no if inv else None, "cents": body.amount_cents,
-                "note": body.note.strip()[:100]}, now))
+                "note": body.note.strip()}, now))
         t = payments.bank_line(s, who.tenant_id, line_id)
         no = payments.invoice_no_of(s, who.tenant_id, t.invoice_id)
         return JSONResponse(status_code=200 if replayed else 201,
@@ -3377,10 +3377,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "active": it.active}
 
     def changed_fields(s: Session, who: auth.Principal, event: str, what: dict, changed: dict) -> None:
-        """One audit row for each field: a row holds 300 characters."""
+        """One audit row for each field."""
         for f, (was, now) in changed.items():
-            changed_by(s, who, event, {**what, "field": f, **{k: v[:100] if isinstance(v, str) else v
-                                                              for k, v in (("was", was), ("now", now))}})
+            changed_by(s, who, event, {**what, "field": f, "was": was, "now": now})
 
     @app.put("/api/v1/inventory/items/{item_id}")
     def inv_item_save(item_id: int, body: ItemEditIn, who: Stockkeeper, s: Db):
@@ -3432,7 +3431,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         done = stock_import.apply_goods(s, who.tenant_id, body.text, seen_hash=body.hash, actor=who.staff_id, now=settings.clock())
         changed_by(s, who, "stock.items_imported", {**done["counts"], "new_groups": len(done["new_groups"])})
         for r in done.pop("renamed"):              # one row each: an audit row holds 300 characters
-            changed_by(s, who, "stock.item_renamed", {"item": r["item"], "was": r["was"][:100], "now": r["now"][:100]})
+            changed_by(s, who, "stock.item_renamed", {"item": r["item"], "was": r["was"], "now": r["now"]})
         s.commit()
         return done
 
