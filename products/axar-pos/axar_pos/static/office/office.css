@@ -171,6 +171,7 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .cr-things { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
 .cr-thing { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 4px 16px; background: #fff; border: 1px solid #dfe7e6; border-radius: 12px; padding: 8px 12px; max-width: 980px; }
 .cr-pick { display: flex; align-items: center; gap: 8px; min-height: 44px; flex: 1 1 260px; min-width: 0; } .cr-thing .line-cell { flex: 0 0 140px; }
+.cr-off { justify-content: flex-start; } .cr-off .line-cell { flex: 1 1 180px; } .cr-off .line-cell.net, .cr-off .line-cell:nth-of-type(3) { flex: 0 0 160px; }
 .cr-total { font-weight: 700; } .cr-form { margin-bottom: 32px; }
 .inv-came:not(:empty) { border: 1px solid #e0b252; background: #fff8e8; border-radius: 12px; padding: 12px; margin: 12px 0; } .inv-came > p { margin: 0 0 8px; }
 /* Ingredients stand in columns: the words are over the first line only. */

@@ -57,5 +57,6 @@ number, so the history is one straight line.
 | 0077 | `supplier_invoice_notes`, `supplier_document_lines.note_id` (one invoice for several delivery notes) | `claude/collective-invoice` | draft; comes after 0076 |
 | 0078 | `supplier_credits`, `supplier_credit_lines` (a supplier's credit note for goods sent back or never delivered) | `claude/supplier-credit` | draft; comes after 0077 |
 | 0079 | `auth_events.detail` becomes text: a log row is kept whole (F147); rows cut before stay as they are | `claude/audit-whole` | draft; comes after 0078 |
+| 0081 | `late_cost_shares.credit_id`, `price_variances.credit_id` (which later discount of a supplier a difference comes from; 0 = the invoice itself) | `claude/supplier-discount` | draft; comes after 0079 (0080 is held by another draft) |
 
 When a PR merges, update this table in the same PR.

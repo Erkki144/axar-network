@@ -1118,15 +1118,29 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
     if {k: v[0] for k, v in invoiced.items()} != {k: v[0] for k, v in received.items()}:
         raise InvalidInventory("invoice quantities differ from the delivery note (credit note flow not built yet)")
 
+    def todo():
+        for item_id in sorted({i for _, i in invoiced}):
+            for wh_id, ids, ins in inflow_groups(s, tenant_id, item_id, [n for n in notes if (n.id, item_id) in invoiced]):
+                yield (item_id, wh_id, ins, sum(received[n, item_id][0] for n in ids),
+                       sum(invoiced[n, item_id][1] - received[n, item_id][1] for n in ids))
+
+    return _book_difference(s, tenant_id, todo, document_id=inv.id, bdate=bdate, now=now)
+
+
+def _book_difference(s: Session, tenant_id: str, todo, *, document_id: str, bdate: date, now: datetime,
+                     credit_id: int = 0, seq: int = 0) -> dict[int, list[int]]:
+    """Put differences of price where the goods are now. ``todo()`` gives (item, warehouse, receipts, quantity,
+    cents) of each inflow; it is asked again under the locks. ``credit_id``: a later discount of the invoice,
+    whose rows are kept apart from the invoice's own. Returns {warehouse: items} whose stock value changed."""
+    ref = ("supplier_credit", str(credit_id)) if credit_id else ("supplier_document", document_id)
+
     def plan(bal_of) -> list[tuple]:
         out: list[tuple] = []
         reference_proofs = {}
-        for item_id in sorted({i for _, i in invoiced}):
-            for wh_id, ids, ins in inflow_groups(s, tenant_id, item_id, [n for n in notes if (n.id, item_id) in invoiced]):
-                diff = sum(invoiced[n, item_id][1] - received[n, item_id][1] for n in ids)
-                if diff:
-                    _trace_difference(s, tenant_id, item_id, item_id, wh_id, ins, sum(received[n, item_id][0] for n in ids),
-                                      diff, bal_of, out, depth=0, reference_proofs=reference_proofs)
+        for item_id, wh_id, ins, qty, diff in todo():
+            if diff:
+                _trace_difference(s, tenant_id, item_id, item_id, wh_id, ins, qty, diff, bal_of, out, depth=0,
+                                  reference_proofs=reference_proofs)
         return out
 
     # 1) find every balance the difference reaches, 2) lock them in one ordered call, 3) plan again
@@ -1137,23 +1151,31 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
     postings = plan(lambda i, w: bals.get((i, w)) or StockBalance(qty_micro=0, value_cents=0))
     if sorted({(p[2], p[3]) for p in postings if p[0] in ("stock", "cogs")}) != keys:
         s.rollback()
-        raise Conflict("stock moved while the invoice was posted; retry")
-    seq = 0
+        raise Conflict("stock moved while the price was put right; retry")
     for kind, origin, item_id, wh_id, cents, reason, *per_sale in postings:
         if kind == "stock":
+            if credit_id and cents < -max(bals[(item_id, wh_id)].value_cents, 0):      # a discount never makes goods worth less than nothing
+                left = cents + max(bals[(item_id, wh_id)].value_cents, 0)
+                cents -= left
+                s.add(PriceVariance(tenant_id=tenant_id, document_id=document_id, credit_id=credit_id, seq=seq, item_id=origin,
+                                    at_item_id=item_id, warehouse_id=wh_id, amount_cents=left, reason="below_zero",
+                                    business_date=bdate, created_at=now))
+                seq += 1
+                if not cents:
+                    continue
             _move(s, bals[(item_id, wh_id)], kind="invoice_adjustment", qty=0, value=cents,
-                  ref_type="supplier_document", ref_id=inv.id, ref_line=seq, bdate=bdate, now=now)
+                  ref_type=ref[0], ref_id=ref[1], ref_line=seq, bdate=bdate, now=now)
         elif kind == "cogs":
             _move(s, bals[(item_id, wh_id)], kind="cogs_adjustment", qty=0, value=0, cogs=cents,
-                  ref_type="supplier_document", ref_id=inv.id, ref_line=seq, bdate=bdate, now=now)
+                  ref_type=ref[0], ref_id=ref[1], ref_line=seq, bdate=bdate, now=now)
             # #198 (PRIME 19.12): remember which sale line carries which part, so a later refund back
             # into stock brings that part back with the goods (restock_for_refund).
             for sale_id, ref_line, ours, others, part in (per_sale[0] if per_sale else []):
-                s.add(LateCostShare(tenant_id=tenant_id, document_id=inv.id, refund_id="", sale_id=sale_id,
+                s.add(LateCostShare(tenant_id=tenant_id, document_id=document_id, credit_id=credit_id, refund_id="", sale_id=sale_id,
                                     sale_ref_line=ref_line, part=seq, item_id=item_id, warehouse_id=wh_id, qty_micro=ours,
                                     others_micro=others, amount_cents=part, created_at=now))
         else:
-            s.add(PriceVariance(tenant_id=tenant_id, document_id=inv.id, seq=seq, item_id=origin, at_item_id=item_id,
+            s.add(PriceVariance(tenant_id=tenant_id, document_id=document_id, credit_id=credit_id, seq=seq, item_id=origin, at_item_id=item_id,
                                 warehouse_id=wh_id, amount_cents=cents, reason=reason, business_date=bdate,
                                 created_at=now))
         seq += 1
@@ -2377,12 +2399,12 @@ def _late_cost_back(s: Session, tenant_id: str, *, refund_id: str, sale_id: str,
     trace); the rest stays where the invoice put it. Rounding is cumulative (#195): after n of the N
     units the total back is round(share * n / N), so the last unit closes the share to the cent, also
     for a negative difference. Appends one row per share; returns the cents back."""
-    acc: dict[tuple, list[int]] = {}     # (invoice, part) -> [ours sold, others taken, amount, ours back, others back, back]
+    acc: dict[tuple, list[int]] = {}     # (invoice, discount, part) -> [ours sold, others taken, amount, ours back, others back, back]
     for r in s.scalars(select(LateCostShare).where(LateCostShare.tenant_id == tenant_id,
                                                    LateCostShare.sale_id == sale_id,
                                                    LateCostShare.sale_ref_line == ref_line)
                        .order_by(LateCostShare.id)):
-        x = acc.setdefault((r.document_id, r.part), [0, 0, 0, 0, 0, 0])
+        x = acc.setdefault((r.document_id, r.credit_id, r.part), [0, 0, 0, 0, 0, 0])
         if r.refund_id:
             x[3] -= r.qty_micro
             x[4] -= r.others_micro
@@ -2392,8 +2414,8 @@ def _late_cost_back(s: Session, tenant_id: str, *, refund_id: str, sale_id: str,
             x[1] += r.others_micro
             x[2] += r.amount_cents
     total = 0
-    for document_id, part_no in sorted(acc):
-        ours, others, amount, ours_back, others_back, back = acc[document_id, part_no]
+    for document_id, credit_id, part_no in sorted(acc):
+        ours, others, amount, ours_back, others_back, back = acc[document_id, credit_id, part_no]
         back_others = min(qty, max(others - others_back, 0))
         back_ours = min(qty - back_others, ours - ours_back)
         if ours <= 0 or (back_ours <= 0 and back_others <= 0):
@@ -2401,7 +2423,7 @@ def _late_cost_back(s: Session, tenant_id: str, *, refund_id: str, sale_id: str,
         # cumulative rounding (#195): after n of N units the total back is round(amount * n / N)
         n = ours_back + back_ours
         part = (amount if n == ours else muldiv(amount, n, ours)) - back
-        s.add(LateCostShare(tenant_id=tenant_id, document_id=document_id, refund_id=refund_id, sale_id=sale_id,
+        s.add(LateCostShare(tenant_id=tenant_id, document_id=document_id, credit_id=credit_id, refund_id=refund_id, sale_id=sale_id,
                             sale_ref_line=ref_line, part=part_no, item_id=item_id, warehouse_id=wh_id, qty_micro=-back_ours,
                             others_micro=-back_others, amount_cents=-part, created_at=now))
         total += part
@@ -2496,9 +2518,10 @@ def reconcile(s: Session, tenant_id: str) -> dict:
     # A stock balance can still sum exactly when an entire invoice adjustment
     # or two equal/opposite variance rows are missing. Reuse the same source
     # proof as the purchase-document detail; no separate accounting truth.
-    from .purchase_cost_evidence import inspect_all
+    from .purchase_cost_evidence import inspect_all, inspect_discounts
     purchase = inspect_all(s, tenant_id)
     mismatches.extend(purchase["held"])
+    mismatches.extend(inspect_discounts(s, tenant_id))
     return {"ok": not mismatches, "mismatches": mismatches, "negative_stock": negative,
             "stock_value_cents": value, "cogs_cents": cogs(s, tenant_id),
             "price_variance_open_cents": int(open_variance), "purchase_cost_evidence": purchase}

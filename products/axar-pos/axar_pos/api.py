@@ -3755,6 +3755,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return [{**x, "date": x["date"].isoformat()} for x in supplier_credits.owed(
             s, who.tenant_id, warehouse_ids=_purchase_warehouses(s, who))]
 
+    @app.get("/api/v1/inventory/credits/discountable")
+    def inv_credits_discountable(who: Stockkeeper, s: Db, supplier_id: int):
+        """Posted invoices whose price a credit note can still put down, and their goods."""
+        return supplier_credits.discountable(s, who.tenant_id, supplier_id=supplier_id, warehouse_ids=_purchase_warehouses(s, who))
+
     @app.get("/api/v1/inventory/credits")
     def inv_credits(who: Stockkeeper, s: Db):
         return supplier_credits.listed(s, who.tenant_id, warehouse_ids=_purchase_warehouses(s, who))
@@ -3767,7 +3772,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise services.NotFound("credit note not found")
             if not supplier_credits.listed(s, who.tenant_id, credit_id=credit_id, warehouse_ids=own):
                 raise services.Forbidden("purchase documents are managed in your own location's warehouse")
-        elif own is not None:
+            sources = [x["source"] for x in supplier_credits.listed(s, who.tenant_id, credit_id=credit_id)[0]["lines"]]
+        for doc_id in {x.split(":")[1] for x in sources if x.startswith("discount:")}:
+            _own_purchase_document(s, who, doc_id, check_source=True)      # its goods may lie in another place
+        if credit_id is None and own is not None:
             theirs = {x["source"] for x in supplier_credits.owed(s, who.tenant_id, settled=True)}
             theirs -= {x["source"] for x in supplier_credits.owed(s, who.tenant_id, settled=True, warehouse_ids=own)}
             if theirs & set(sources):
