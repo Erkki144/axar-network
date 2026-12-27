@@ -56,5 +56,6 @@ number, so the history is one straight line.
 | 0076 | `late_cost_shares.part` (one invoice may reach the same sale line more than once, F146) | `claude/late-cost-parts` | draft; comes after 0075 |
 | 0077 | `supplier_invoice_notes`, `supplier_document_lines.note_id` (one invoice for several delivery notes) | `claude/collective-invoice` | draft; comes after 0076 |
 | 0078 | `supplier_credits`, `supplier_credit_lines` (a supplier's credit note for goods sent back or never delivered) | `claude/supplier-credit` | draft; comes after 0077 |
+| 0079 | `auth_events.detail` becomes text: a log row is kept whole (F147); rows cut before stay as they are | `claude/audit-whole` | draft; comes after 0078 |
 
 When a PR merges, update this table in the same PR.

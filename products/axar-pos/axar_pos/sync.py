@@ -85,7 +85,7 @@ def _lock_cursor(s: Session, tenant_id: str, device_id: str, now: datetime) -> D
 
 
 def _audit(s: Session, now, tenant_id, device_id, event, detail) -> None:
-    auth.audit(s, now, event, "refused", tenant_id=tenant_id, device_id=device_id, detail=json.dumps(detail)[:300])
+    auth.audit(s, now, event, "refused", tenant_id=tenant_id, device_id=device_id, detail=json.dumps(detail))
 
 
 # ---------------------------------------------------------------- applying
@@ -690,11 +690,11 @@ def _apply_refund(s: Session, *, tenant_id: str, device_id: str, w: dict, payloa
         on_success(sess, refund.id)
         if not_moved:
             auth.audit(sess, now, "sync.refund_without_stock", "ok", tenant_id=tenant_id, device_id=device_id,
-                       detail=json.dumps({"seq": int(w["seq"]), "refund": refund.id, "lines": not_moved})[:300])
+                       detail=json.dumps({"seq": int(w["seq"]), "refund": refund.id, "lines": not_moved}))
         if given_up:
             by = sess.scalar(select(DeviceInbox.resolved_by).where(DeviceInbox.tenant_id == tenant_id, DeviceInbox.entry_id == w["id"]))
             auth.audit(sess, now, "sync.refund_money_only", "ok", tenant_id=tenant_id, device_id=device_id, staff_id=by,
-                       detail=json.dumps({"seq": int(w["seq"]), "refund": refund.id, "lines": given_up})[:300])
+                       detail=json.dumps({"seq": int(w["seq"]), "refund": refund.id, "lines": given_up}))
 
     try:
         if card is not None and not recorded:
