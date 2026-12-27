@@ -271,8 +271,9 @@ def side_by_side(s: Session, tenant_id: str, first: date, last: date, settings: 
                  names: dict[str, str]) -> list[dict]:
     """The same report of each place on its own, in the order of their names; also a place that sold nothing."""
     q = select(Location.id, Location.name).where(Location.tenant_id == tenant_id)
-    chosen = [(k, n) for k, n in s.execute(q.order_by(func.lower(Location.name), Location.id))
-              if places is None or k in places]
+    # Ordered here: a database orders names by its own language settings, and the columns must stand alike everywhere.
+    chosen = sorted(((k, n) for k, n in s.execute(q) if places is None or k in places),
+                    key=lambda x: (x[1].casefold(), x[0]))
     return [{"location_id": k, "name": n,
              **{x: v for x, v in sales_report(s, tenant_id, first, last, settings, {k}, names).items() if x != "previous"}}
             for k, n in chosen]
