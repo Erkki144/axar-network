@@ -94,10 +94,10 @@ def test_another_tables_bill_counts_and_a_lost_line_claims_nothing(few):
     api(p.srv, "PUT", f"/api/v1/orders/{o['id']}/lines", {"version": o["version"], "lines": [{"product_id": p.names["Päevasupp"], "quantity": 3}]})
     expect(soup).to_have_text("Jääb 3")                                 # a waiter's phone put them on a bill
     p.context.set_offline(True)
-    p.route("**/left", lambda r: r.abort())
+    p.route("**/left?*", lambda r: r.abort())
     add(p, "Päevasupp")
     expect(soup).to_be_hidden()                                         # not known now, so nothing is said
-    p.unroute("**/left")
+    p.unroute("**/left?*")
     p.context.set_offline(False)
     expect(soup).to_have_text("Jääb 2", timeout=20_000)
 

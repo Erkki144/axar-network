@@ -371,15 +371,15 @@ function showLeft(left) {
 /** Asked again when the basket, the bill or the till changes, and (``again``) when the stock or another bill does. */
 function askLeft({ again = false } = {}) {
   if (!['express', 'tables'].includes(S.mode) || !S.registerId) return;
-  const lines = S.mode === 'express' ? basketLines().map((ln) => ({ product_id: ln.product_id, quantity: ln.quantity })) : [];
-  const sig = JSON.stringify([S.registerId, S.mode, S.order?.id, S.order?.version, lines]);
+  const basket = S.mode === 'express' ? basketLines().map((ln) => `${ln.product_id}:${ln.quantity}`).join(',') : '';
+  const sig = JSON.stringify([S.registerId, S.mode, S.order?.id, S.order?.version, basket]);
   if (sig === LEFT.sig && !again) return;
   LEFT.sig = sig;
   const seq = ++LEFT.seq;     // an answer about an older basket is not shown
   clearTimeout(LEFT.timer);
   LEFT.timer = setTimeout(async () => {
     let left = {};
-    try { ({ data: { left } } = await api(`/api/v1/registers/${S.registerId}/left`, { method: 'POST', body: { lines } })); } catch { LEFT.sig = ''; }
+    try { ({ data: { left } } = await api(`/api/v1/registers/${S.registerId}/left?basket=${encodeURIComponent(basket)}`)); } catch { LEFT.sig = ''; }
     if (seq === LEFT.seq) showLeft(left);
   }, LEFT_WAIT_MS);
 }

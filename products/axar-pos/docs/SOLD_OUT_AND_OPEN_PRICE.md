@@ -33,7 +33,7 @@ Teine punkt Odoo ja Squarei õppetundide nimekirjast (07.12.2026).
   „Märgi otsas“.
 * **Kui ei tea, siis ei ütle:** kaup, mida selles laos pole kunagi vastu võetud, ei anna arvu. Kui ühendus
   katkeb, kaob arv nupult. Oma serveriga kassas (ilma laota) arvu ei ole.
-* **API:** `POST /api/v1/registers/{id}/left {lines}` ainult loeb.
+* **API:** `GET /api/v1/registers/{id}/left?basket=toode:kogus,…` ainult loeb.
 
 ## Vaba summa
 

@@ -92,16 +92,6 @@ class SoldOutIn(Strict):
     sold_out: bool
 
 
-class LeftLineIn(Strict):
-    product_id: Id
-    quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
-
-
-class LeftIn(Strict):
-    """The basket of a counter sale; a table's bill is known to the server."""
-    lines: Annotated[list[LeftLineIn], Field(max_length=200)] = []
-
-
 class OrderLinesIn(Strict):
     version: Version
     lines: Annotated[list[OrderLineIn], Field(max_length=200)]
@@ -1493,13 +1483,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                           device_id=who.device_id, session_id=who.session_id)
         return {"product_id": body.product_id, "location_id": reg.location_id, "sold_out": state}
 
-    @app.post("/api/v1/registers/{register_id}/left")
-    def register_left(register_id: int, body: LeftIn, who: Catalog, s: Db):
+    @app.get("/api/v1/registers/{register_id}/left")
+    def register_left(register_id: int, who: Catalog, s: Db,
+                      basket: Annotated[str, Query(max_length=4000, pattern=r"^(\d{1,9}:[1-9]\d{0,2}(,\d{1,9}:[1-9]\d{0,2})*)?$")] = ""):
         """How many more of each offer the goods at this till's place are enough for, where it is few.
+        ``basket``: the counter sale being entered, as product:quantity,…; a table's bill is known to the server.
         Advice: writes nothing and refuses nothing."""
         till_register(who, register_id)
         reg = services.get_register(s, who.tenant_id, register_id)
-        return {"left": portions.left(s, who.tenant_id, reg.location_id, [(ln.product_id, ln.quantity) for ln in body.lines],
+        return {"left": portions.left(s, who.tenant_id, reg.location_id, [tuple(map(int, x.split(":"))) for x in basket.split(",") if x],
                                       register_id=reg.id, day=services.business_date_for(settings.clock(), settings))}
 
     @app.post("/api/v1/sales/quote")

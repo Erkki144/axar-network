@@ -22,7 +22,7 @@ from test_variant_stock import G, _setup
 
 
 def left(api, *basket, register="R1"):
-    r = api.post(f"/api/v1/registers/{api.register_id(register)}/left", {"lines": [{"product_id": p, "quantity": q} for p, q in basket]})
+    r = api.get(f"/api/v1/registers/{api.register_id(register)}/left", params={"basket": ",".join(f"{p}:{q}" for p, q in basket)})
     assert r.status_code == 200, r.text
     return {int(k): v for k, v in r.json()["left"].items()}
 
@@ -182,7 +182,7 @@ def test_it_writes_nothing_and_wrong_input_is_refused(a, b, inv, app):  # noqa: 
     before = written()
     left(a, (inv["supp"], 1), (999_999, 3))                              # an unknown product is somebody's old basket: no claim
     url = f"/api/v1/registers/{a.register_id()}/left"
-    assert a.post(url, {"lines": [{"product_id": inv["supp"], "quantity": 0}]}).status_code == 422
-    assert a.post(url, {"lines": [], "location_id": 1}).status_code == 422
-    assert b.post(url, {"lines": []}).status_code == 404                 # another company's till
+    for wrong in ("1:0", "1:-2", "1", "a:1", "1:1,", "1:1000", "1:1;2:1"):
+        assert a.get(url, params={"basket": wrong}).status_code == 422, wrong
+    assert b.get(url).status_code == 404                                 # another company's till
     assert written() == before
