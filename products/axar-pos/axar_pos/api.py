@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync, today as today_page
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -2525,6 +2525,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if (last - first).days >= losses.MAX_DAYS:
             raise HTTPException(422, f"at most {losses.MAX_DAYS} days at a time")
         return losses.losses(s, who.tenant_id, first, last, settings, scope, _names(s, who.tenant_id))
+
+    @app.get("/api/v1/admin/today")
+    def admin_today(who: Who, s: Db):
+        """The office's first page: today against the same weekday up to the same time, what is sold out and
+        what waits for a person. A location manager sees only their own places. Read-only."""
+        scope = _z_scope(who)
+        return today_page.today(s, who.tenant_id, settings.clock(), settings, scope, who.staff_id)
 
     @app.get("/api/v1/admin/sales-report")
     def admin_sales_report(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,

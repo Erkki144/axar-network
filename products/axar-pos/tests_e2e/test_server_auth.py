@@ -267,6 +267,8 @@ def test_office_needs_a_back_office_login_and_keeps_the_till_session(till, auth_
     office.fill("#login-password", OWNER_PW)
     office.fill("#login-totp", auth.totp_at(auth_server.env["_TOTP"], step))
     office.click("#login-submit")
+    expect(office.locator("#today-figures")).to_be_visible()             # the first page after signing in
+    office.click("#office-tab-recon")
     office.click("#recon-run")
     expect(office.locator("#recon-list .recon-row")).to_have_count(len(reconcile.RULES))
     expect(office.locator("#recon-list .recon-row.fail")).to_have_count(0)

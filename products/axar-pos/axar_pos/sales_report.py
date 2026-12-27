@@ -59,6 +59,14 @@ def _add(row: dict, sale: bool, total: int, vat: int) -> None:
     row[f"{kind}_vat_cents"] += vat
 
 
+def change_pct(now_cents: int, before_cents: int) -> int | None:
+    """Whole per cent, half away from zero; nothing to compare with = no per cent."""
+    diff = now_cents - before_cents
+    if before_cents <= 0:
+        return None
+    return (1 if diff >= 0 else -1) * ((200 * abs(diff) + before_cents) // (2 * before_cents))
+
+
 def _by_product(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> list[dict]:
     rows: dict[int, dict] = {}
 
@@ -111,8 +119,6 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
     days = (last - first).days + 1
     back = timedelta(days=(days + 6) // 7 * 7)
     before = _totals(s, tenant_id, first - back, last - back, places)
-    diff = totals["net_cents"] - before["net_cents"]
-    base = before["net_cents"]
     return {
         "from": first.isoformat(), "to": last.isoformat(),
         "totals": {**totals, "average_sale_cents":
@@ -125,10 +131,8 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
         "by_place": sorted(({"location_id": k, "name": known.get(k, ""), **_finish(v)} for k, v in outlets.items()),
                            key=by_net),
         "previous": {"from": (first - back).isoformat(), "to": (last - back).isoformat(), "totals": before,
-                     "change_cents": diff,
-                     # whole per cent, half away from zero; nothing to compare with = no per cent
-                     "change_pct": (1 if diff >= 0 else -1) * ((200 * abs(diff) + base) // (2 * base))
-                     if base > 0 else None},
+                     "change_cents": totals["net_cents"] - before["net_cents"],
+                     "change_pct": change_pct(totals["net_cents"], before["net_cents"])},
     }
 
 

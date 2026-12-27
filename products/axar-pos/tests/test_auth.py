@@ -801,6 +801,40 @@ def test_sales_report_is_back_office_only_and_a_place_manager_sees_only_their_pl
     assert "Liis" in [p["name"] for p in everything["by_person"]]                        # a name, not an id
 
 
+def test_the_first_page_is_back_office_only_and_a_place_manager_sees_only_their_place(shop, world):
+    url = "/api/v1/admin/today"
+
+    def today(api):
+        r = api.get(url)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    l2 = world.ids[("t-a", "L2")]
+    assert shop["till"].get(url).status_code == 403                                      # cashier till
+    cash2 = world.staff(shop["adm"], "Liis", [("cashier", l2)], "6183")
+    till2 = world.till(world.device(shop["adm"], loc="L2"), cash2, "6183")
+    for till, reg in ((shop["till"], shop["reg"]), (till2, world.ids[("t-a", "L2", "R1")])):
+        open_drawer(till, reg)
+        assert till.sell(reg).status_code == 201
+    product = shop["adm"].get("/api/v1/catalog/products").json()
+    pid = (product["products"] if isinstance(product, dict) else product)[0]["id"]
+    assert till2.put(f"/api/v1/registers/{world.ids[('t-a', 'L2', 'R1')]}/sold-out",
+                     {"product_id": pid, "sold_out": True}).status_code == 200
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                             {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)                      # manager of L1 only
+    everything, own = today(shop["adm"]), today(mgr)
+    assert {p["location_id"] for p in everything["places"]} >= {shop["loc"], l2}
+    assert everything["totals"]["sale_count"] == 2 and len(everything["sold_out"]) == 1
+    assert {p["location_id"] for p in own["places"]} == {shop["loc"]}
+    assert own["totals"]["sale_count"] == 1 and own["sold_out"] == []
+    # A price waits for the other person, never for the one who set it.
+    r = shop["adm"].post("/api/v1/pricing/prices", {"product_id": pid, "price_cents": 990})
+    assert r.status_code == 201, r.text
+    assert [today(shop["adm"])["waiting"][k] for k in ("prices", "own_prices")] == [0, 1]
+    assert [today(mgr)["waiting"][k] for k in ("prices", "own_prices")] == [1, 0]
+
+
 def test_offline_limit_setting_needs_an_owner_or_tenant_wide_manager(shop, world):
     """POS settings apply to every location: a cashier till and a manager of one
     location may read nothing / change nothing; the owner may (audited)."""

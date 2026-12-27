@@ -76,6 +76,7 @@ def test_reconciliation_screen_names_a_tampered_register_and_traces_a_sale(offic
     sale = post(srv, "/api/v1/sales/cash", {"register_id": reg, "lines": [{"product_id": pid, "quantity": 2}],
                                             "tendered_cents": 5000})
     open_office(p)
+    p.click("#office-tab-recon")
     p.click("#recon-run")
     rows = p.locator("#recon-list .recon-row")
     expect(rows).to_have_count(len(reconcile.RULES))

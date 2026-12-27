@@ -17,19 +17,27 @@ import { createTablesOffice } from './office-tables.mjs';
 import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
 import { createSalesOffice } from './office-sales.mjs';
+import { createTodayOffice } from './office-today.mjs';
 import { createInvoicesOffice } from './office-invoices.mjs';
 import { createDrafts, enterPresses, wrongField } from './fill.mjs';
 import { said } from './office-words.mjs';
 import { press } from './once.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
-const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['losses', 'Kaod'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
-  ['places', 'Kohad ja kassad'], ['devices', 'Seadmed'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['settings', 'Kassa seaded'], ['log', 'Tegevuste logi'], ['quarantine', 'Võrguühenduseta kirjed']];
+// The menu: what belongs together stands together (owner 27.12). Every view stays one press away.
+const GROUPS = [
+  ['', [['today', 'Täna']]],
+  ['Müük ja raha', [['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['shifts', 'Vahetused'], ['losses', 'Kaod']]],
+  ['Tooted', [['catalog', 'Tooted ja hinnad']]],
+  ['Kohad ja inimesed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['staff', 'Töötajad'], ['devices', 'Seadmed']]],
+  ['Kontroll ja seaded', [['recon', 'Kooskõla'], ['quarantine', 'Võrguühenduseta kirjed'], ['log', 'Tegevuste logi'], ['settings', 'Kassa seaded']]],
+];
+const TABS = GROUPS.flatMap(([, tabs]) => tabs);
 const COMPANY_TABS = ['staff', 'devices', 'settings', 'receivables'];        // refused to the manager of one place (F117, F127)
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
 const TAB_KEY = 'axar.office.tab';
 function recalled() {
-  try { const t = localStorage.getItem(TAB_KEY); return TABS.some(([k]) => k === t) ? t : 'recon'; } catch { return 'recon'; }
+  try { const t = localStorage.getItem(TAB_KEY); return TABS.some(([k]) => k === t) ? t : 'today'; } catch { return 'today'; }
 }
 function remember(tab) { try { localStorage.setItem(TAB_KEY, tab); } catch { /* private mode: fine */ } }
 const SAID_ET = { restock: 'kassas „Tagasi lattu“', waste: 'kassas „Maha kanda“' };
@@ -38,7 +46,7 @@ const SOLD_AS_ET = { recipe: 'keskuses müüdud retseptitootena', item: 'keskuse
 const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus', drawer_open: 'Vahetuse avamine', cash_move: 'Sularaha liikumine', drawer_close: 'Vahetuse sulgemine' };
 const DRAWER_CASH_ET = { drawer_open: 'algraha', cash_move: 'summa', drawer_close: 'loetud raha' };
 
-export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, me = () => null }) {
+export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, openStock = () => {}, me = () => null }) {
   const st = { tab: recalled(), token: null, report: null, trace: null, busy: false };
   let root = null;
   const drafts = createDrafts(el);
@@ -75,29 +83,36 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const salesUi = createSalesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
+  const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock,
+    errText: (e) => errText(e),
+    open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } st.tab = tab; remember(tab); render(root); } });
   const invoicesUi = createInvoicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
 
   async function render(container) {
     root = container; root.replaceChildren();
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    // Daily checks first (reconciliation, shifts), set-up after, rare reviews last.
     // A tab the server would refuse is not offered at all (the server still decides).
-    const shown = TABS.filter(([k]) => (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false));
-    if (!shown.some(([k]) => k === st.tab)) st.tab = 'recon';
-    for (const [k, label] of shown) {
-      const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => {
-        st.tab = k; remember(k); render(root);
-      });
-      b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k));
-      tabs.append(b);
+    const offered = ([k]) => (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
+    if (!TABS.some((x) => x[0] === st.tab && offered(x))) st.tab = 'today';
+    for (const [group, all] of GROUPS) {
+      const shown = all.filter(offered);
+      if (group && shown.length) { const name = el('span', 'office-group', group); name.setAttribute('role', 'presentation'); tabs.append(name); }
+      for (const [k, label] of shown) {
+        const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => {
+          st.tab = k; remember(k); render(root);
+        });
+        b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k));
+        tabs.append(b);
+      }
     }
     tabs.classList.add('office-tabs');
     const body = el('section', 'inv-body'); body.id = 'office-body';
-    root.append(tabs, body);
+    const page = el('div', 'office-page'); page.append(tabs, body); root.append(page);
     tabs.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
     if (needsLogin()) { renderLogin(body); return; }
-    if (st.tab === 'recon') renderRecon(body);
+    if (st.tab === 'today') await todayUi.render(body);
+    else if (st.tab === 'recon') renderRecon(body);
     else if (st.tab === 'catalog') await catalogUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
     else if (st.tab === 'places') await placesUi.render(body);

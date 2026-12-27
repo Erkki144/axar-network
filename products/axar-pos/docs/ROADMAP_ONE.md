@@ -80,6 +80,9 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    salvestatud retsepti (F105).
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
    Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.
+   Avaleht „Täna“: tänane müük eelmise nädala sama päeva sama kellaajaga, mis ootab inimest, mis on otsas
+   ja iga koha seis; iga ootel rida avab vaate, kus see otsustatakse.
+   Kontori menüü seisab rühmades (müük ja raha, tooted, kohad ja inimesed, kontroll ja seaded), arvutis vasakul.
 3. Retsepti kaoprotsent ja allergeenid (allergeenide sisu kinnitab omanik).
 4. E-arve faili lugemine: originaal jääb alles, inimene kinnitab read.
 5. Koondarve mitmele saatelehele, kreeditarve, taara ja teenuse read.
