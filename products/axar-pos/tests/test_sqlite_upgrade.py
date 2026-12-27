@@ -82,6 +82,12 @@ SHARES_0044 = """CREATE TABLE late_cost_shares (id INTEGER NOT NULL, tenant_id V
   created_at DATETIME NOT NULL, PRIMARY KEY (id),
   CONSTRAINT uq_late_cost_share UNIQUE (tenant_id, document_id, refund_id, sale_id, sale_ref_line));
   CREATE INDEX ix_late_cost_shares_sale_id ON late_cost_shares (sale_id);
+  INSERT INTO locations (id, tenant_id, code, name) VALUES (1, 't-a', 'L', 'L');
+  INSERT INTO warehouses (id, tenant_id, location_id, code, name, is_default) VALUES (1, 't-a', 1, 'A', 'A', 1);
+  INSERT INTO items (id, tenant_id, sku, name, kind, uom, active) VALUES (1, 't-a', 'K', 'Kartul', 'ingredient', 'kg', 1);
+  INSERT INTO suppliers (id, tenant_id, code, name) VALUES (1, 't-a', 'T', 'T');
+  INSERT INTO supplier_documents (id, tenant_id, supplier_id, doc_type, doc_no, doc_date, warehouse_id, status, freight_cents, created_by, created_at)
+    VALUES ('D', 't-a', 1, 'invoice', '1', '2026-03-10', 1, 'posted', 0, 'x', '2026-03-10 10:00:00.000000');
   INSERT INTO late_cost_shares VALUES (7, 't-a', 'D', '', 'S', 100, 1, 1, 4000000, 1, 400, '2026-03-10 10:00:00.000000'),
                                       (9, 't-a', 'D', 'R', 'S', 100, 1, 1, -1000000, 0, -100, '2026-03-11 10:00:00.000000');"""
 
