@@ -10,7 +10,7 @@ import { formatEuro } from '../one/format.mjs';
 
 const VOID_ET = { CUSTOMER_CHANGED: 'Klient loobus', KITCHEN_ERROR: 'Köök tegi vea', WRONG_ITEM: 'Vale toode', OTHER: 'Muu põhjus' };
 
-export function createLossesOffice({ call, el, stateBox, button, field, errText, pick }) {
+export function createLossesOffice({ call, el, stateBox, button, field, errText, pick, failBox }) {
   const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const st = { from: null, to: null };
@@ -40,7 +40,7 @@ export function createLossesOffice({ call, el, stateBox, button, field, errText,
       await pick.load();
       const places = pick.box(() => render(body)); if (places && mine === asked) quick.after(places);
       ({ data: rep } = await call(`/api/v1/admin/losses?date_from=${encodeURIComponent(st.from)}&date_to=${encodeURIComponent(st.to)}${pick.query().map(([k, v]) => `&${k}=${v}`).join('')}`));
-    } catch (e) { if (mine !== asked) return; body.lastChild.replaceWith(stateBox('error', errText(e))); return; }
+    } catch (e) { if (mine !== asked) return; body.lastChild.replaceWith(failBox(e, () => render(body))); return; }
     if (mine !== asked) return;
     body.lastChild.remove();
     body.append(totals(rep));

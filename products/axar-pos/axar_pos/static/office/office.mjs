@@ -66,10 +66,15 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   function button(text, cls, id, onClick) {
     const b = el('button', cls, text); b.type = 'button'; if (id) b.id = id; press(b, 'click', onClick); return b;
   }
+  /** What went wrong and the way to try it again: no view is left without one. */
+  function failBox(e, again) {
+    const box = el('div'); box.append(stateBox('error', errText(e)), button('Proovi uuesti', 'secondary-btn view-retry', 'view-retry', again));
+    return box;
+  }
   function field(label, input) { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; }
   const catalogUi = createCatalogOffice({ wholeCompany: () => me()?.whole_company !== false, call: (...a) => call(...a), stockPanel, el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
-  const menuUi = createMenuStudio({ call: (...a) => call(...a), el, stateBox, button, field, errText });
+  const menuUi = createMenuStudio({ failBox, call: (...a) => call(...a), el, stateBox, button, field, errText });
   const staffUi = createStaffOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const devicesUi = createDevicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
@@ -83,9 +88,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const receivablesUi = createReceivablesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const pick = createPlacePick({ call: (...a) => call(...a), el, button });      // one choice of places for every view
-  const lossesUi = createLossesOffice({ pick, call: (...a) => call(...a), el, stateBox, button, field,
+  const lossesUi = createLossesOffice({ pick, failBox, call: (...a) => call(...a), el, stateBox, button, field,
     errText: (e) => errText(e) });
-  const salesUi = createSalesOffice({ pick, call: (...a) => call(...a), el, stateBox, announce, button, field,
+  const salesUi = createSalesOffice({ pick, failBox, call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const todayUi = createTodayOffice({ pick, call: (...a) => call(...a), el, stateBox, button, openStock,
     errText: (e) => errText(e),
@@ -332,10 +337,10 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       el('p', 'muted', 'Iga kassasahtli avamine ja sulgemine: algsumma, sularahamüük, tagastused, sularaha sisse ja välja, oodatud ja loetud summa ning vahe.'),
       nav);
     let data;
-    try { await pick.load(); } catch (e) { body.append(stateBox('error', errText(e))); return; }
+    try { await pick.load(); } catch (e) { body.append(failBox(e, () => renderShifts(body))); return; }
     const which = pick.box(() => { st.shift = null; return renderShifts(body); }); if (which) nav.after(which);
     try { ({ data } = await call(`/api/v1/admin/drawers?business_date=${encodeURIComponent(st.shiftDay)}`)); }
-    catch (e) { body.append(stateBox('error', errText(e))); return; }
+    catch (e) { body.append(failBox(e, () => renderShifts(body))); return; }
     body.append(await dayClosing(body));
     data.drawers = data.drawers.filter((d) => pick.shown(d.location.id));
     if (!data.drawers.length) { body.append(stateBox('ok', 'Sel päeval ei avatud ühtegi kassasahtlit.')); return; }

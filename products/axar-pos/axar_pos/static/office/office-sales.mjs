@@ -11,7 +11,9 @@ const ROW = { product: 'product_id', group: 'group_key', profit: 'product_id', m
 const hourText = (h) => `${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00`;
 const METHOD_ET = { cash: 'Sularaha', card: 'Kaart', transfer: 'Ülekanne' };
 
-export function createSalesOffice({ call, el, stateBox, announce, button, field, errText, pick }) {
+const LONG_MS = 60000;                              // three months of ten places side by side take a while
+
+export function createSalesOffice({ call, el, stateBox, announce, button, field, errText, pick, failBox }) {
   const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
@@ -46,9 +48,9 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       el('p', 'muted', 'Müük koos käibemaksuga, tagastused maha arvatud. Tagastus kuulub päeva, mil raha tagasi anti.'), nav, ...(pick.loaded() ? [placesBox(body)] : []), out);
     try {
       await pick.load();
-      const { data } = await call(`/api/v1/admin/sales-report?${query()}`);
+      const { data } = await call(`/api/v1/admin/sales-report?${query()}`, { timeout: LONG_MS });
       if (mine === asked) draw(body, nav, out, data);
-    } catch (e) { if (mine === asked) out.replaceChildren(stateBox('error', errText(e))); }
+    } catch (e) { if (mine === asked) out.replaceChildren(failBox(e, () => render(body))); }
   }
 
   /** Which places; and whether they are added up or stand side by side. */
@@ -203,7 +205,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
   async function download() {
     const split = st.split; const name = `myyk-${split}-${st.from}-${st.to}.csv`;
     try {
-      const { data } = await call(`/api/v1/admin/sales-report?${query({ format: 'csv', by: split })}`);
+      const { data } = await call(`/api/v1/admin/sales-report?${query({ format: 'csv', by: split })}`, { timeout: LONG_MS });
       const url = URL.createObjectURL(new Blob([data], { type: 'text/csv;charset=utf-8' }));
       const a = el('a'); a.href = url; a.download = name;
       document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);

@@ -41,7 +41,7 @@ function firstKey(what) {
   return unsure.get(what)?.key || newKey();
 }
 
-async function api(path, { method = 'GET', body, headers = {} } = {}) {
+async function api(path, { method = 'GET', body, headers = {}, timeout = TIMEOUT_MS } = {}) {
   const saves = method !== 'GET' && !LOOKS.test(path);
   const what = saves && `${S.person} ${method} ${path} ${JSON.stringify(body)}`;
   const key = saves && firstKey(what);
@@ -50,7 +50,7 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
     return new ApiError(0, 'network', saves ? `${text} Vajuta uuesti: topelt midagi ei salvestata.` : text);
   };
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => ctl.abort(), timeout);
   let res;
   try {
     res = await fetch(path, { method, cache: 'no-store', signal: ctl.signal,

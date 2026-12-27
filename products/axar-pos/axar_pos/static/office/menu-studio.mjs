@@ -1,5 +1,5 @@
 // G2 #40 first slice. Layout only: prices, stock and product identity remain authoritative in the catalog.
-export function createMenuStudio({ call, el, stateBox, button, field, errText }) {
+export function createMenuStudio({ failBox, call, el, stateBox, button, field, errText }) {
   const box = el('section', 'cat-box'); box.id = 'menu-studio';
   const header = el('div', 'section-label', 'Kassamenüü');
   const note = el('p', 'muted', 'Sea kassa nupud nii, nagu müüa on mugav. Hind, ladu ja müügirühm ei muutu. Kassa näeb muudatusi pärast avaldamist.');
@@ -24,7 +24,7 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
   async function load() {
     const turn=++epoch; busy=true; model=null; screen.replaceChildren(el('p','muted','Laadin…'));
     try { const r=await call(path()); if(turn!==epoch) return; model=r.data; model.ackPublishedRevision=model.published?.revision??null; draw(); }
-    catch(e) { if(turn===epoch) report('error',errText(e)); }
+    catch(e) { if(turn===epoch) screen.replaceChildren(failBox(e,load)); }
     finally { if(turn===epoch) busy=false; }
   }
   // Each edit is a persisted draft, not a local-only form. An exact retry is safe.
@@ -38,7 +38,14 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
       report('ok',back?'Viimane muudatus on tagasi võetud. Avaldatud menüü ei muutunud.':'Mustand salvestatud. Avaldatud menüü ei muutunud.');
       const again=focus&&screen.querySelector(`[data-focus="${focus}"]`); if(again)(again.disabled?again.parentElement.querySelector('button:not(:disabled)'):again)?.focus({preventScroll:true});
       return true;
-    } catch(e) { if(turn===epoch) report('error',errText(e)); }
+    } catch(e) {
+      if(turn===epoch&&e.status===409) {                       // somebody else arranges the same menu
+        const typed=screen.querySelector('#menu-group-label')?.value||'';
+        const look=button('Näita uut seisu','secondary-btn','menu-newer',async()=>{ undo=[]; message.replaceChildren(); await load(); const name=screen.querySelector('#menu-group-label'); if(name){name.value=typed; name.focus();} });
+        message.replaceChildren(stateBox('error','Keegi teine muutis seda menüüd samal ajal. Sinu viimane muudatus jäi salvestamata.'),look);
+        message.scrollIntoView({block:'center'});
+      } else if(turn===epoch) report('error',errText(e));
+    }
     finally { if(turn===epoch) busy=false; }
     return false;
   }
@@ -342,7 +349,7 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
     body.replaceChildren(box); box.replaceChildren(header,note,field('Müügikoht',outlet),message,screen);
     try { const r=await call('/api/v1/admin/locations'); if(turn!==epoch)return; const rows=r.data.locations; choice(outlet,rows.map(x=>[x.id,x.name]),loc);
       if(!outlet.value && rows.length)outlet.value=String(rows[0].id); loc=Number(outlet.value); if(loc) await load(); else report('error','Müügikohta ei ole.'); }
-    catch(e) {if(turn===epoch)report('error',errText(e));}
+    catch(e) {if(turn===epoch)screen.replaceChildren(failBox(e,()=>render(body)));}
   }
   return {render};
 }

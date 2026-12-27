@@ -241,19 +241,28 @@ def _later_cost(s: Session, tenant_id: str, first: date, last: date, places: set
 
 def _totals(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> dict:
     row = dict(_ZERO)
-    for sale, _at, _who, _place, _till, total, vat in _documents(s, tenant_id, first, last, places):
-        _add(row, sale, total, vat)
+    for doc, sale in ((Sale, True), (Refund, False)):          # added up by the database: nothing else is needed of them
+        n, total, vat = s.execute(select(func.count(), func.coalesce(func.sum(doc.total_cents), 0),
+                                         func.coalesce(func.sum(doc.vat_cents), 0)).select_from(doc)
+                                  .join(Register, Register.id == doc.register_id)
+                                  .where(*_in(doc, tenant_id, first, last, places))).one()
+        kind = "sales" if sale else "refunds"
+        row["sale_count" if sale else "refund_count"] = int(n)
+        row[f"{kind}_cents"], row[f"{kind}_vat_cents"] = int(total), int(vat)
     return _finish(row)
 
 
 def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: Settings,
-                 places: set[int] | None, names: dict[str, str]) -> dict:
+                 places: set[int] | None, names: dict[str, str], documents: list | None = None) -> dict:
+    """``documents``: these places' sales and refunds when they are read already (``side_by_side``)."""
     tz = ZoneInfo(settings.business_timezone)
     known = {x.id: x.name for x in s.scalars(select(Location).where(Location.tenant_id == tenant_id))}
     tills = {r.id: f"{r.name} · {known.get(r.location_id, '')}" for r in s.scalars(select(Register).where(
         Register.tenant_id == tenant_id))}
     totals, hours, people, outlets, registers = dict(_ZERO), {}, {}, {}, {}
-    for sale, at, who, place, till, total, vat in _documents(s, tenant_id, first, last, places):
+    if documents is None:
+        documents = _documents(s, tenant_id, first, last, places)
+    for sale, at, who, place, till, total, vat in documents:
         for row in (totals, hours.setdefault(at.astimezone(tz).hour, dict(_ZERO)),
                     people.setdefault(who, dict(_ZERO)), outlets.setdefault(place, dict(_ZERO)),
                     registers.setdefault(till, dict(_ZERO))):
@@ -301,9 +310,22 @@ def side_by_side(s: Session, tenant_id: str, first: date, last: date, settings: 
     # Ordered here: a database orders names by its own language settings, and the columns must stand alike everywhere.
     chosen = sorted(((k, n) for k, n in s.execute(q) if places is None or k in places),
                     key=lambda x: (x[1].casefold(), x[0]))
-    return [{"location_id": k, "name": n,
-             **{x: v for x, v in sales_report(s, tenant_id, first, last, settings, {k}, names).items() if x != "previous"}}
-            for k, n in chosen]
+    # Read once and dealt out: with ten places the same month was read ten times.
+    documents: dict[int, list] = {k: [] for k, _ in chosen}
+    for row in _documents(s, tenant_id, first, last, set(documents)):
+        documents[row[3]].append(row)
+
+    def short(split: str, rows: list[dict]) -> list[dict]:
+        """What a column shows of a row; the whole row stands in the common report."""
+        keep = (ROW[split], "name", "net_cents", *(("profit_cents", "costed_net_cents", "cost_cents") if split == "profit" else ()))
+        return [{key: r[key] for key in keep if key in r} for r in rows]
+
+    out = []
+    for k, n in chosen:
+        rep = sales_report(s, tenant_id, first, last, settings, {k}, names, documents[k])
+        out.append({"location_id": k, "name": n, **{x: rep[x] for x in ("totals", "profit", "money_cents")},
+                    **{f"by_{split}": short(split, rep[f"by_{split}"]) for split in SPLITS}})
+    return out
 
 
 def _separate_csv(data: dict, split: str) -> str:
