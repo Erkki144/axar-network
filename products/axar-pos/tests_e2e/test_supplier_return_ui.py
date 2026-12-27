@@ -54,7 +54,8 @@ def test_return_to_supplier_is_kept_and_taken_off_stock_once(page):  # noqa: F81
     expect(p.locator("tr[data-kind='supplier_return']")).to_contain_text("Tagastus tarnijale")
     # still there after a reload, and the form counts what already went back
     p.reload()
-    p.click("#area-inventory")
+    expect(p.locator("tr[data-item]:has(td:text-is('Kartul'))")).to_contain_text("8 kg")     # the same view is open again
+    p.locator('[data-tab="invoices"]').click()
     expect(p.locator("tr.inv-returned[data-return='TAG-1']")).to_contain_text("TAG-1")
     p.locator("tr[data-doc='A-2001'] .inv-return").click()
     expect(p.locator("#ret-item")).to_contain_text("saadud 10 kg, tagastatud 2 kg")

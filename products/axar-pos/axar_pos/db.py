@@ -285,7 +285,7 @@ def migrate(engine: Engine) -> None:
                     conn.exec_driver_sql(f"ALTER TABLE sync_outbox ADD COLUMN {col} {kind}")
             conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_sync_outbox_group_proof ON sync_outbox "
                                  "(tenant_id, device_id, group_proof_status, entry_type, seq)")
-            # 0067: older sales and orders have no table or stand number.
+            # 0071: older sales and orders have no table or stand number.
             for table in ("sales", "orders"):
                 if "marker" not in {c["name"] for c in inspect(conn).get_columns(table)}:
                     conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN marker VARCHAR(100)")

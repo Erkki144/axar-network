@@ -1,11 +1,11 @@
 """The table or stand number of a sale ("Laud / tunnus"), typed at the till or taken from the bill's table.
 
-Old sales and orders stay without one. 0066 is left for the PEOPLE work; whichever merges later re-points its
+Old sales and orders stay without one. 0066-0070 are left for the PEOPLE work; whichever merges later re-points its
 down_revision (docs/MIGRATIONS.md)."""
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0067"
+revision = "0071"
 down_revision = "0060"
 branch_labels = None
 depends_on = None
