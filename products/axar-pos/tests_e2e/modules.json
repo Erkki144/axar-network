@@ -55,6 +55,10 @@
    "kassa",
    "offline"
   ],
+  "test_till_recovery_ui.py": [
+   "kassa",
+   "offline"
+  ],
   "test_till_view_reload_ui.py": [
    "kassa",
    "kook"
@@ -67,6 +71,7 @@
   "test_receipt_lookup_ui.py": ["kassa"],
   "test_refund_limit_ui.py": ["kassa", "oigused", "finantsid"],
   "test_till_guide_ui.py": ["kassa"],
+  "test_pin_screen_recovery_ui.py": ["oigused", "offline"],
   "test_cashier_ui.py": [
    "kassa"
   ],
