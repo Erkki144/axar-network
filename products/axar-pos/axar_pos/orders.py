@@ -336,7 +336,7 @@ class _Want:
 
 
 def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
-              lines: list[tuple], now: datetime) -> Order:
+              lines: list[tuple], now: datetime, marker: str | None = None) -> Order:
     """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents[, note[, course[, line_id]]]])]``.
 
     The third element is the typed amount of an open-price product ("vaba
@@ -409,6 +409,8 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
             s.add(ln)
         ln.quantity, ln.unit_price_cents, ln.note, ln.course = w.quantity, w.unit_price_cents, w.note, w.course
         ln.held_price_cents, ln.priced_at = prices[w.product_id]
+    if order.table.kind == "express":         # a table bill has its table
+        order.marker = marker
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     s.commit()
     return get_order(s, tenant_id, order_id)
@@ -550,6 +552,9 @@ class CounterTicketPlan:
         return counter_ticket_in_tx(s, self.tenant_id, sale.id, now, plan=self, sale=sale)
 
 
+COUNTER = "Leti tellimus"            # a counter ticket without a table or stand number
+
+
 def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime, *,
                          plan: CounterTicketPlan | None = None, sale: Sale | None = None) -> KitchenTicket | None:
     """Add the kitchen / bar ticket of a counter sale to the CURRENT transaction (no commit).
@@ -585,7 +590,7 @@ def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime
     no = services.next_number(s, tenant_id, "kitchen_ticket", KitchenTicket, KitchenTicket.ticket_no)
     ticket = KitchenTicket(id=str(uuid.uuid4()), tenant_id=tenant_id, location_id=reg.location_id,
                            order_id=None, sale_id=sale_id, kind="counter", ticket_no=no,
-                           table_name=f"Leti tellimus · {reg.name}", status="new", idempotency_key=key,
+                           table_name=sale.marker or f"{COUNTER} · {reg.name}", status="new", idempotency_key=key,
                            created_at=now)
     s.add(ticket)
     for ln in made:
@@ -847,6 +852,11 @@ def pickup_board(s: Session, tenant_id: str, location_id: int | None, now: datet
     return {"preparing": preparing, "ready": ready}
 
 
+def order_marker(order: Order) -> str | None:
+    """What the receipt of this order says: its table, or the number typed for a counter order."""
+    return order.marker or (order.table.name if order.table.kind == "table" else None)
+
+
 def pay_order_cash(s: Session, *, tenant_id: str, order_id: str, expected_version: int, register_id: int,
                    cashier_id: str, tendered_cents: int, idempotency_key: str, settings: Settings,
                    now: datetime, actor_device_id: str | None = None,
@@ -879,7 +889,7 @@ def pay_order_cash(s: Session, *, tenant_id: str, order_id: str, expected_versio
         s, tenant_id=tenant_id, register_id=register_id, cashier_id=cashier_id,
         idempotency_key=idempotency_key, lines=lines, tendered_cents=tendered_cents,
         settings=settings, now=now, before_commit=close_order,
-        hash_extra={"order_id": order_id, "order_version": expected_version},
+        hash_extra={"order_id": order_id, "order_version": expected_version}, marker=order_marker(order),
         actor_device_id=actor_device_id, actor_session_id=actor_session_id,
     )
 

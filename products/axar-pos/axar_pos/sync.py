@@ -369,14 +369,16 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
                 made_at=made_at, total_cents=expected_total, cashier_id=cashier, before_commit=check_then_record,
                 discounts=discounts,
                 printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift,
-                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths)
+                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths,
+                marker=services.clean_marker(payload.get("marker")))
         else:
             sale, replayed = services.create_cash_sale(
                 s, tenant_id=tenant_id, register_id=reg.id, cashier_id=cashier,
                 idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=tendered,
                 settings=settings, now=now, occurred_at=made_at, before_commit=check_then_record,
                 printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift, hash_extra={"edge_device": device_id},
-                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths)
+                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths,
+                marker=services.clean_marker(payload.get("marker")))
     except services.DomainError as e:
         s.rollback()
         raise _Quarantine(f"{e.code}: {e}") from None

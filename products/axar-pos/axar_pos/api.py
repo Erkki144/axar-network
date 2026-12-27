@@ -10,7 +10,7 @@ import mimetypes
 
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.exc import TimeoutError as SAPoolTimeout
@@ -64,6 +64,10 @@ class Strict(BaseModel):
 Note = Annotated[str, Field(min_length=1, max_length=140, pattern=r"^[^\x00-\x1f\x7f]*\S[^\x00-\x1f\x7f]*$")] | None
 
 
+# The number of the table or of the stand the customer takes along (owner 27.12); spaces around it are not kept.
+Marker = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20, pattern=r"^[^\x00-\x1f\x7f]+$")] | None
+
+
 class SaleLineIn(Strict):
     product_id: Annotated[int, Field(strict=True, ge=1)]
     quantity: Qty
@@ -95,6 +99,7 @@ class SoldOutIn(Strict):
 class OrderLinesIn(Strict):
     version: Version
     lines: Annotated[list[OrderLineIn], Field(max_length=200)]
+    marker: Marker = None        # only for a counter order; a table bill has its table
 
 
 class OrderVersionIn(Strict):
@@ -262,6 +267,7 @@ class CashSaleIn(Strict):
     register_id: Id
     lines: Annotated[list[SaleLineIn], Field(min_length=1, max_length=200)]
     tendered_cents: Cents
+    marker: Marker = None
 
 
 class SyncEntryIn(Strict):
@@ -929,6 +935,7 @@ def _sale_out(sale: Sale) -> dict:
         "cash_due_cents": sale.cash_due_cents,
         "tendered_cents": sale.tendered_cents,
         "change_cents": sale.change_cents,
+        "marker": sale.marker,
         "lines": [
             {
                 "line_no": ln.line_no,
@@ -1499,7 +1506,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             now=sess_now,
             actor_device_id=who.device_id,
             actor_session_id=who.session_id,
-            refuse_sold_out=True,
+            refuse_sold_out=True, marker=body.marker,
+            hash_extra={"marker": body.marker} if body.marker else None,
             # #68 P0: the counter ticket is written in the sale's own transaction
             before_commit=lambda sess, sale: ticket_plan.write(sess, sale, sess_now),
         )
@@ -1684,6 +1692,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "moved_from": t.table_name if table_name != t.table_name else None,
                 "status": status, "ticket_status": t.status, "created_at": t.created_at.isoformat(),
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
+                "marker": t.table_name if t.kind == "counter" and not t.table_name.startswith(orders.COUNTER) else None,
                 "express": t.kind == "counter", "void": t.kind == "void", "sale_id": t.sale_id,
                 "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": quantity,
                            "station": ln.station, "note": ln.note, "kitchen_id": ln.kitchen_id, "course": ln.course,
@@ -1739,7 +1748,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         visible_order(s, who, order_id)
         o = orders.set_lines(s, who.tenant_id, order_id, body.version,
                              [(x.product_id, x.quantity, x.unit_price_cents, x.note, x.course, x.line_id) for x in body.lines],
-                             settings.clock())
+                             settings.clock(), marker=body.marker)
         return order_out(o)
 
     @app.post("/api/v1/orders/{order_id}/void")

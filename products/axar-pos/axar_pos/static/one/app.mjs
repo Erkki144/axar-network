@@ -136,6 +136,7 @@ const S = {
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
   tickets: [], kitchens: [], kdsKitchen: null, ticketsError: '', kdsActionError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
   walkin: {},                 // registerId -> basket lines (see ``basketLines``); this tab's copy in SS_BASKET
+  marker: {},                 // registerId -> table or stand number of the counter basket ("Laud / tunnus")
   soldOutMarks: 0,            // marks made on this till since it was opened (loadProducts)
   markSoldOut: false,         // "Märgi otsas" mode: a tap marks / unmarks a product sold out
   quote: null, quoteSig: '', quoteError: '', quoteSeq: 0, quoteTimer: null,
@@ -249,6 +250,7 @@ function storageWorks() {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isInt = (v, min, max) => Number.isSafeInteger(v) && v >= min && v <= max;
 const isText = (v, min, max) => typeof v === 'string' && v.trim().length >= min && [...v].length <= max;
+const MARKER_MAX = 20;          // the server's limit for a table or stand number
 const WASTE_REASON_MAX = 200;   // the server's limit for one line; the refund's own reason may be longer
 const onlyKeys = (o, keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every((k) => keys.includes(k));
 
@@ -266,7 +268,8 @@ function validRecord(rec) {
     if (rec.path === '/api/v1/sales/cash') {
       // 'table:r:i' = device-local demo bill of PR #12; accepted so an old
       // pending record can still be resolved after an upgrade.
-      return onlyKeys(b, ['register_id', 'lines', 'tendered_cents']) && okLines()
+      return onlyKeys(b, ['register_id', 'lines', 'tendered_cents', 'marker']) && okLines()
+        && (b.marker === undefined || isText(b.marker, 1, MARKER_MAX))
         && b.lines.every((l) => onlyKeys(l, ['product_id', 'quantity', 'unit_price_cents', 'note']) && isInt(l.product_id, 1, Number.MAX_SAFE_INTEGER) && isInt(l.quantity, 1, 999)
           && (l.unit_price_cents === undefined || isInt(l.unit_price_cents, 1, 10_000_000))
           && (l.note === undefined || isText(l.note, 1, 140)))
@@ -825,6 +828,50 @@ function submitVoid() {
   }).catch(() => { S.orderBusy = false; });
 }
 
+// ------------------------------------------- table or stand number ("Laud / tunnus")
+// Counter sale: where the goods are taken. It goes on the receipt and on the kitchen ticket. A table bill has its table.
+
+const markerText = (m) => (m.toLowerCase().startsWith('laud') ? m : `Laud / tunnus ${m}`);
+
+function openMarkerDialog() {
+  if (S.mode !== 'express' || !S.registerId || paymentLocked()) return;
+  const before = S.marker[S.registerId] || '';
+  const touch = matchMedia('(pointer: coarse)').matches;      // the tablet's keyboard would cover the keypad: it opens when the field is tapped
+  openModal((c) => {
+    const title = el('h2', null, 'Laud või tunnus'); title.id = 'dialog-title';
+    const label = el('label', 'section-label', 'Laua number või lauatunnus'); label.htmlFor = 'marker-input';
+    const input = el('input', 'tender-input'); input.id = 'marker-input'; input.maxLength = MARKER_MAX; input.autocomplete = 'off';
+    input.placeholder = 'nt 12 või A7'; input.value = before;
+    const pad = el('div', 'keypad'); pad.setAttribute('role', 'group'); pad.setAttribute('aria-label', 'Numbriklahvid');
+    let fresh = Boolean(before);                               // the first key replaces the old number, as on a calculator
+    for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫']) {
+      const b = el('button', 'key', k); b.type = 'button';
+      if (k === '⌫') b.setAttribute('aria-label', 'Kustuta viimane'); else if (k === 'C') b.setAttribute('aria-label', 'Tühjenda');
+      b.addEventListener('click', () => {
+        input.value = k === 'C' ? '' : k === '⌫' ? input.value.slice(0, -1) : ((fresh ? '' : input.value) + k).slice(0, MARKER_MAX);
+        fresh = false;
+      });
+      pad.append(b);
+    }
+    input.addEventListener('input', () => { fresh = false; });
+    const ok = el('button', 'primary-btn', 'Valmis'); ok.type = 'button'; ok.id = 'marker-save';
+    const save = (value) => {
+      S.marker[S.registerId] = value.trim() || undefined;
+      closeModal();                                            // draws and saves the basket
+      announce(value.trim() ? markerText(value.trim()) : 'Laud / tunnus eemaldatud');
+    };
+    ok.addEventListener('click', () => save(input.value));
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(input.value); } });
+    c.append(title, el('p', 'muted', 'Trükitakse tšekile ja läheb köögipiletile.'), label, input, pad, ok);
+    if (before) {
+      const off = el('button', 'secondary-btn', 'Eemalda'); off.type = 'button'; off.id = 'marker-remove';
+      off.addEventListener('click', () => save(''));
+      c.append(off);
+    }
+  });
+  if (touch) $('marker-save').focus(); else $('marker-input').select();
+}
+
 // ------------------------------------------- free amount ("vaba summa")
 // An open-price product: the cashier types the amount on a keypad. The server
 // checks it is a real open-price product and within the POS limit, and computes
@@ -953,7 +1000,8 @@ function saveBasket() {
   if (!S.registerId) return;
   try {
     const lines = S.walkin[S.registerId] || [];
-    if (!lines.length) { sessionStorage.removeItem(SS_BASKET); return; }
+    const marker = S.marker[S.registerId];
+    if (!lines.length && !marker) { sessionStorage.removeItem(SS_BASKET); return; }
     // A product's first line is saved under its id, the next ones under "id:2", "id:3".
     const qty = {}, price = {}, note = {}, seen = {};
     for (const ln of lines) {
@@ -963,7 +1011,7 @@ function saveBasket() {
       if (ln.unit_price_cents != null) price[k] = ln.unit_price_cents;
       if (ln.note) note[k] = ln.note;
     }
-    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty, price, note }));
+    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty, price, note, marker }));
   } catch { /* private mode / full: the basket stays in memory as before */ }
 }
 
@@ -1014,6 +1062,7 @@ function restoreBasket() {
     lines.push(ln);
   }
   S.walkin[S.registerId] = lines;
+  S.marker[S.registerId] = isText(rec.marker, 1, MARKER_MAX) ? rec.marker : undefined;
   return lines.length;
 }
 
@@ -1032,6 +1081,12 @@ function renderBasket() {
   const lines = cartLines();
   $('basket-title').textContent = !tableMode ? 'Kassamüük'
     : S.order ? `${S.order.table_name} · arve` : S.tableId ? 'Avan arvet…' : 'Vali laud';
+  const mark = S.marker[S.registerId];
+  const mb = $('marker-button');
+  mb.hidden = tableMode;
+  mb.textContent = mark || 'Laud / tunnus';
+  mb.classList.toggle('set', Boolean(mark));
+  mb.setAttribute('aria-label', mark ? `Laud / tunnus ${mark}; puuduta, et muuta` : 'Lisa laua number või tunnus');
   $('basket-count').textContent = String(lines.reduce((n, x) => n + x.quantity, 0));
   const box = $('basket-items');
   box.replaceChildren();
@@ -1878,7 +1933,7 @@ function renderTicketGrid() {
     const name = el('strong');
     if (tk.void) name.append(el('span', 'ticket-kind void', 'TÜHISTUS'));   // stop making these
     if (started) name.append(el('span', 'ticket-kind started', 'TÖÖS'));
-    if (tk.express) { const k = el('span', 'ticket-kind', 'LETT'); name.append(k, `Tellimus #${tk.ticket_no}`); }
+    if (tk.express) { const k = el('span', 'ticket-kind', 'LETT'); name.append(k, tk.marker ? `${markerText(tk.marker)} · #${tk.ticket_no}` : `Tellimus #${tk.ticket_no}`); }
     else name.append(`${tk.table_name} · #${tk.ticket_no}`);
     if (tk.moved_from) name.append(el('span', 'ticket-moved', `enne ${tk.moved_from}`));   // F66: the bill moved
     head.append(name, age);
@@ -2478,6 +2533,7 @@ function openPayment() {
     const order = S.mode === 'tables' ? S.order : null;
     if (S.mode === 'tables' && (!order || S.orderBusy)) return;
     S.payment = { sig, cartKey: cartKey(), lines: requestLines(lines), orderId: order?.id || null, version: order?.version || null,
+      marker: order ? undefined : S.marker[S.registerId],
       due: S.quote.cash_due_cents, key: null, bodySig: null, tendered: S.quote.cash_due_cents, state: 'input', error: '', sale: null };
   }
   openModal(renderPayment);
@@ -2539,7 +2595,7 @@ async function submitPayment() {
   // takes the lines from the order and closes it in the same transaction.
   const body = p.orderId
     ? { version: p.version, register_id: S.registerId, tendered_cents: p.tendered }
-    : { register_id: S.registerId, lines: p.lines, tendered_cents: p.tendered };
+    : { register_id: S.registerId, lines: p.lines, tendered_cents: p.tendered, marker: p.marker };   // no marker, no key
   const path = p.orderId ? `/api/v1/orders/${p.orderId}/pay-cash` : '/api/v1/sales/cash';
   const bodySig = JSON.stringify([path, body]);
   if (p.state === 'unconfirmed') {
@@ -2666,6 +2722,7 @@ async function openExpressBill(method = 'card', split = false) {
   if (S.mode !== 'express' || !S.registerId || S.orderBusy) return;
   if (S.bill?.state === 'unconfirmed' && S.bill.orderId === S.expressOrderId) { openModal(renderBill); await loadBill(); return; }
   const lines = requestLines(cartLines());
+  const marker = S.marker[S.registerId];
   S.orderBusy = true;
   openModal((c) => c.replaceChildren(stateBox('busy', 'Valmistan arvet…')));
   try {
@@ -2678,7 +2735,7 @@ async function openExpressBill(method = 'card', split = false) {
         const at = left.findIndex((x) => x.product_id === ln.product_id);
         return at < 0 ? ln : { ...ln, line_id: left.splice(at, 1)[0].line_id };
       });
-      ({ data: order } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines: named } }));
+      ({ data: order } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines: named, marker } }));
     }
     S.expressOrderId = order.id;
     S.bill = newBill(order.id, `order:${order.id}`, method, split || order.status === 'partially_paid', 'loading');
@@ -3107,6 +3164,7 @@ function clearPaidCart(key) {
     loadTables().then(drawTables);
   } else if (key.startsWith('walkin:')) {
     S.walkin[key.split(':')[1]] = [];
+    delete S.marker[key.split(':')[1]];
   } // legacy 'table:' keys (device-local demo bills of PR #12): nothing left to clean
   S.quote = null; S.quoteSig = '';
   if (S.mode === 'tables') drawTables();
@@ -4007,6 +4065,7 @@ document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('clic
 // pending tender) always continues in the split-payment dialog.
 const startPayment = () => withKitchenFirst(() => (S.mode === 'tables' && (S.order?.status === 'partially_paid' || S.bill?.state === 'unconfirmed')
   ? openBillPayment() : openPayment()));
+$('marker-button').addEventListener('click', openMarkerDialog);
 $('split-button').addEventListener('click', () => withKitchenFirst(() => (S.mode === 'express' ? openExpressBill('cash', true) : openBillPayment('cash', true))));
 $('card-button').addEventListener('click', () => withKitchenFirst(() => (S.mode === 'express' ? openExpressBill('card') : openBillPayment('card'))));
 $('pay-button').addEventListener('click', startPayment);

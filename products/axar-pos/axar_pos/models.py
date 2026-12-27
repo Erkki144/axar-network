@@ -445,6 +445,8 @@ class Sale(Base):
     # False on older sales and when the plan could not be resolved at sale time (no recipe yet …):
     # then the consumer resolves as before and blocks visibly until the setup is fixed.
     consumption_planned: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    # Owner 27.12: where the goods are taken: the table's name, or the table / stand number typed at the counter.
+    marker: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     lines: Mapped[list["SaleLine"]] = relationship(
         back_populates="sale", order_by="SaleLine.line_no", lazy="selectin"
@@ -804,6 +806,8 @@ class Order(Base):
     merged_into: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True)
     # Owner 08.12 (käigud): the highest course already called to the kitchen.
     fired_course: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # A counter order paid by card or in parts: the number typed for it, until the sale takes it over.
+    marker: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     lines: Mapped[list["OrderLine"]] = relationship(
         back_populates="order", order_by="OrderLine.id", lazy="selectin"

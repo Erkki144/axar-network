@@ -75,6 +75,8 @@ def sale_summary(sale: Sale, lines) -> dict:
             "register_id": sale.register_id, "total_cents": sale.total_cents, "vat_cents": sale.vat_cents,
             "cash_due_cents": sale.cash_due_cents, "payment_method": sale.payment_method,
             "lines": sorted([ln.line_no, ln.sku, ln.quantity, ln.gross_cents, ln.vat_rate_bp] for ln in lines),
+            # only when there is one: entries written before it existed must still verify
+            **({"marker": sale.marker} if sale.marker else {}),
             **({"reporting_groups": groups} if any(x[1] is not None for x in groups) else {})}
 
 

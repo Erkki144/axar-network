@@ -836,6 +836,7 @@ def create_cash_sale(
     prices_before: datetime | None = None,
     closed_shift_id: int | None = None,
     reporting_group_paths: list[str | None] | None = None,
+    marker: str | None = None,
 ) -> tuple[Sale, bool]:
     """Create a cash sale on one register. Returns ``(sale, replayed)``.
 
@@ -854,6 +855,8 @@ def create_cash_sale(
     (only ``sync``, after it proved the total).
 
     ``closed_shift_id``: record it in this closed shift (see ``add_to_closed_shift``).
+
+    ``marker``: the table or the stand the goods are taken to; printed on the receipt.
 
     A retry with the same key and identical body returns the original sale and
     creates nothing. The same key with a different body is a 409.
@@ -941,6 +944,7 @@ def create_cash_sale(
         cash_due_cents=cash_due,
         tendered_cents=tendered_cents,
         change_cents=tendered_cents - cash_due,
+        marker=marker,
         register_receipt_no=register_receipt_no,
         receipt_label=receipt_label,
         stock_warehouse_id=stock_wh,
@@ -959,7 +963,7 @@ def create_cash_sale(
                                 "tendered_cents": tendered_cents, "local_time": now.isoformat(),
                                 "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                                   else []) for ln, rq in zip(sale_lines, lines)],
-                                **stock_modes,
+                                **stock_modes, **({"marker": marker} if marker else {}),
                                 "reporting_group_paths": reporting_groups.wire(sale_lines),
                                 "expect": {"total_cents": total, "cash_due_cents": cash_due,
                                            "register_receipt_no": register_receipt_no,
@@ -1768,6 +1772,19 @@ def daily_summary(s: Session, tenant_id: str, business_date: date) -> dict:
 # ------------------------------------------------------------------------- receipt
 
 
+def marker_text(marker: str) -> str:
+    """"Laud / tunnus 12"; a name that says already that it is a table stands alone ("Laud 05")."""
+    return marker if marker.lower().startswith("laud") else f"Laud / tunnus {marker}"
+
+
+def clean_marker(value) -> str | None:
+    """What was typed, without spaces around it. Nothing, or something that is not a short plain text, is no marker:
+    it may come with money that is already taken (a till's entry), so it never refuses a sale."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 100 or any(ord(c) < 32 or ord(c) == 127 for c in value):
+        return None
+    return value.strip()
+
+
 def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashier_name: str | None = None) -> str:
     """``cashier_name``: the staff member's display name. The customer sees a
     name, never the internal staff ID (the ID stays on the sale for audit)."""
@@ -1781,6 +1798,7 @@ def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashie
         f"{sale.register.location.name} · {sale.register.name}"[:width],
         f"Aeg {local:%d.%m.%Y %H:%M}",
         f"Kassiir {cashier_name or sale.cashier_id}"[:width],
+        *([marker_text(sale.marker)[:width]] if sale.marker else []),
         "-" * width,
     ]
     for ln in sale.lines:

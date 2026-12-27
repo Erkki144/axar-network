@@ -407,3 +407,21 @@ def test_a_payment_the_centre_already_has_is_not_taken_again(shop, till, kati):
                            headers={"X-Device-Token": till.token}).json()
     assert out["results"][0]["status"] == "quarantined" and out["results"][0]["reason"].startswith("bill_duplicate")
     assert [len(central(shop, m)) for m in (Sale, Order, Payment)] == [1, 1, 1]
+
+
+def test_sales_made_without_the_centre_arrive_with_their_numbers(shop, till, kati):
+    open_drawer(kati, reg(till), 1_000)
+    till.up = False
+    coffee = [{"product_id": next(p.id for p in till.rows(Product) if p.sku == "KOHV"), "quantity": 1}]
+    r = kati.post("/api/v1/sales/cash", {"register_id": reg(till), "lines": coffee, "tendered_cents": 500, "marker": "B3"},
+                  {"Idempotency-Key": str(uuid.uuid4())})
+    assert r.status_code == 201, r.text
+    o = kati.post(f"/api/v1/registers/{reg(till)}/express-order", {}).json()
+    r = kati.put(f"/api/v1/orders/{o['id']}/lines", {"version": o["version"], "marker": "12", "lines": coffee})
+    assert r.status_code == 200, r.text
+    tender(kati, till, o["id"], "card", 250, 250)
+    till.up = True
+    deliver(till)
+    assert waiting(shop) == []
+    assert sorted(s.marker for s in central(shop, Sale)) == ["12", "B3"]
+    assert failed_checks(shop) == []

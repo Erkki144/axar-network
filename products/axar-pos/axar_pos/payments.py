@@ -574,6 +574,8 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     register_receipt_no, receipt_label = (
         journal.next_register_receipt(s, tenant_id, till) if printed_receipt is None
         else journal.keep_register_receipt(s, tenant_id, till, *printed_receipt))
+    from . import orders
+    marker = orders.order_marker(order)
     sale = Sale(id=sale_id, tenant_id=tenant_id, receipt_no=receipt_no, register_id=register_id,
                 register_receipt_no=register_receipt_no, receipt_label=receipt_label,
                 stock_warehouse_id=stock_wh,  # #69
@@ -584,7 +586,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                 # cash part only (amount + rounding of cash legs); the drawer
                 # ledger counts the cash payments themselves, not this sale.
                 cash_due_cents=sum(p.amount_cents + p.rounding_cents for p in cash), tendered_cents=sum(p.tendered_cents for p in cash),
-                change_cents=sum(p.change_cents for p in cash))
+                change_cents=sum(p.change_cents for p in cash), marker=marker)
     store_consumption_plan(s, tenant_id, sale, consumption, now)  # #69 part 2: writes only
     s.add(sale)
     s.add_all(lines)
@@ -597,7 +599,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                             "cashier_id": actor, "order_id": order.id, "local_time": now.isoformat(),
                             "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                               else []) for ln, rq in zip(lines, _lines(order))],
-                            **stock_modes, **({"held": held} if held else {}),
+                            **stock_modes, **({"held": held} if held else {}), **({"marker": marker} if marker else {}),
                             "reporting_group_paths": reporting_groups.wire(lines),
                             "tenders": [[p.method, p.amount_cents] for p in st.payments
                                         if p.status in ("captured", "pending")],
@@ -704,7 +706,7 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
                      closed_shift_id: int | None, before_commit, printed_receipt=None,
                      discounts: dict[int, TillDiscount] | None = None,       # by line number, from 1: a product may be on two lines
                      prices_before: datetime | None = None, actor_device_id: str | None = None,
-                     reporting_group_paths: list[str | None] | None = None) -> tuple[Sale, bool]:
+                     reporting_group_paths: list[str | None] | None = None, marker: str | None = None) -> tuple[Sale, bool]:
     """CENTRAL (only ``sync``): a bill that a till already settled in cash and / or by card, recorded
     as one closed bill with its tenders and its receipt, in one transaction. Nothing is asked from a
     terminal. Each cash tender goes into the shift that took it; the receipt into ``closed_shift_id``
@@ -722,7 +724,7 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
 
     order = Order(id=order_id, tenant_id=tenant_id, location_id=register.location_id,
                   table_id=_till_table(s, tenant_id, register, table_code), status="paid", version=1,
-                  opened_by=cashier_id, created_at=made_at, updated_at=made_at,
+                  opened_by=cashier_id, created_at=made_at, updated_at=made_at, marker=marker,
                   lines=[OrderLine(tenant_id=tenant_id, product_id=ln.product_id, quantity=ln.quantity,
                                    unit_price_cents=ln.unit_price_cents, held_price_cents=ln.held_price_cents,
                                    priced_at=ln.priced_at, **given(no)) for no, ln in enumerate(lines, start=1)])
