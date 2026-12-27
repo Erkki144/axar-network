@@ -1164,6 +1164,8 @@ class Item(Base):
     active: Mapped[bool] = mapped_column(default=True)
     # G1: where the item sits in the stock classification (NULL = not grouped); master data only
     group_id: Mapped[int | None] = mapped_column(ForeignKey("item_groups.id"), nullable=True, index=True)
+    # Codes of allergens.py with commas. NULL = nobody has checked; "" = checked, none.
+    allergens: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
 

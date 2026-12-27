@@ -9,7 +9,7 @@ const WORDS = {                                    // what people call it when t
   quarantine: 'offline karantiin', log: 'ajalugu kes tegi', settings: 'allahindlus piirmäär offline',
   'inventory:invoices': 'ostuarve saateleht tarnija', 'inventory:stock': 'laojääk tellimine miinimum', 'inventory:items': 'kaup tooraine rühm pakend',
   'inventory:transfers': 'ladude vahel', 'inventory:writeoffs': 'praak', 'inventory:counts': 'loendus', 'inventory:recipes': 'omahind koostis',
-  'inventory:production': 'partii', 'inventory:warehouses': 'ladu' };
+  'inventory:production': 'partii', 'inventory:allergens': 'gluteen laktoos piim pähkel koostis', 'inventory:warehouses': 'ladu' };
 const WAIT_MS = 220; const LEAST = 2;
 
 /** ``views()``: [{ key, label, group, go }] this person has now. ``open``: { product, item, person, place, register, receipt }. */

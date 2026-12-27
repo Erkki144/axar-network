@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync, today as today_page
+from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync, today as today_page
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -741,6 +741,12 @@ class ItemFields(Strict):
 
 class ItemEditIn(ItemFields):
     was: ItemFields
+
+
+class AllergensIn(Strict):
+    """None = not checked; an empty list = checked, contains none."""
+    was: Annotated[list[str], Field(max_length=14)] | None
+    now: Annotated[list[str], Field(max_length=14)] | None
 
 
 class ItemUseIn(Strict):
@@ -3362,6 +3368,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         changed_fields(s, who, "stock.item_changed", {"item": it.id}, changed)
         s.commit()
         return {"id": it.id, "sku": it.sku, "name": it.name, "active": it.active, "group_id": it.group_id}
+
+    @app.get("/api/v1/inventory/allergens")
+    def inv_allergens(who: Stockkeeper, s: Db):
+        return allergens.overview(s, who.tenant_id, services.business_date_for(settings.clock(), settings))
+
+    @app.put("/api/v1/inventory/items/{item_id}/allergens")
+    def inv_item_allergens(item_id: int, body: AllergensIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)                       # the same goods are eaten in every place
+        it, changed = allergens.mark(s, who.tenant_id, item_id, was=body.was, now=body.now)
+        changed_fields(s, who, "stock.item_changed", {"item": it.id}, changed)
+        s.commit()
+        return {"item_id": it.id, "name": it.name, "allergens": allergens.marked(it)}
 
     # Goods, stock groups and recipes from a file (owner 25.12). A file reaches every outlet: tenant-wide only.
     @app.get("/api/v1/inventory/items/export")

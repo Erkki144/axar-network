@@ -272,6 +272,14 @@ def goods_group(w):
     return "#grp-add"
 
 
+def allergens(w):
+    """The first goods nobody has checked are open: tick and save."""
+    w.api("POST", "/api/v1/inventory/items", {"name": f"Pakk {w.n}", "kind": "ingredient", "uom": "kg"})
+    stock(w, "allergens")
+    w.tap(".alg-tick:has([value=gluten])")
+    return "#alg-save"
+
+
 def pack(w):
     stock(w, "stock")
     w.tap(w.p.locator("#inv-body tbody tr", has_text="Jahu").get_by_role("button").first)
@@ -565,16 +573,16 @@ def bank_closed(w):
     return line.get_by_role("button", name="Märgi üle vaadatuks")
 
 
-JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, goods, goods_edit, goods_group, pack, transfer,
+JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, goods, goods_edit, allergens, goods_group, pack, transfer,
         write_off, count_start, recipe, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price,
         product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {goods_edit, recipe, swap_goods, ready_goods, product, product_new_group, product_card, variant, price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
+WHOLE_COMPANY = {goods_edit, allergens, recipe, swap_goods, ready_goods, product, product_new_group, product_card, variant, price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
-MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, goods: 2, goods_edit: 3, goods_group: 2,
+MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, goods: 2, goods_edit: 3, allergens: 2, goods_group: 2,
         pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
         product_new_group: 5, product_card: 3, variant: 4, price: 3, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
@@ -613,7 +621,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 106
+SAVES = 107
 PARTS = 4
 
 

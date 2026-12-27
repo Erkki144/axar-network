@@ -51,7 +51,7 @@ CC4000 võrdlus ei ole siin tõendatud. Avalikud CC5, Odoo ja Toasti juhendid on
 | Bruto, neto ja kadu % | **puudub** | `recipe_lines` hoiab ainult ühte kogust. |
 | Saagis ja tegelik partii väljund | **poolik** | `yield_micro` on fikseeritud ja tootmise väljund on alati `yield × partiid` (`produce`). Tegelikku väljundit ega erinevust ei salvestata. |
 | Modifikaatorid (lisa / ilma) laole | **puudub** | Tellimuse rea märkus läheb ainult kööki, laole ei mõju. |
-| Allergeenid | **puudub** | — |
+| Allergeenid | kauba juures märgitud, toote oma arvutatud retseptist (`allergens.py`, vaade „Allergeenid“) | kassas ja tšekil veel ei näe |
 | Kus kaupa kasutatakse | **puudub** | Kauba kaardil puudub vastupidine sõltuvus. Toote kaardil on `/impact`, kuid see näitab ainult avatud arveid. |
 | Muutumatu avaldamine | **olemas** | Retseptid on versioonitud (`valid_from`). Müük fikseerib plaani (#192). |
 
