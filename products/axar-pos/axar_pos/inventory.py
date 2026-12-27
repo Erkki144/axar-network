@@ -1844,9 +1844,29 @@ def list_counts(s: Session, tenant_id: str, location_ids: set[int] | None = None
 # ------------------------------------------------------------- recipes
 
 
+def with_loss(clean_micro: int, loss_bp: int) -> int:
+    """What is taken from stock so that ``clean_micro`` is left once ``loss_bp`` of it is thrown away."""
+    return muldiv(clean_micro, 10_000, 10_000 - loss_bp)
+
+
+def clean_qty(qty_micro: int, loss_bp: int | None) -> int:
+    return muldiv(qty_micro, 10_000 - (loss_bp or 0), 10_000)
+
+
+def keep_loss(lines, before: Recipe | None) -> list[tuple[int, int, int | None]]:
+    """A file or a change of goods says only what is taken from stock: goods that stay in the recipe keep their loss."""
+    was: dict[int, set] = {}
+    for ln in before.lines if before else ():
+        was.setdefault(ln.item_id, set()).add(ln.loss_bp)
+    return [(i, q, next(iter(was[i])) if len(was.get(i, ())) == 1 else None) for i, q in lines]
+
+
 def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_item_id: int | None,
-               lines: list[tuple[int, int]], yield_micro: int, valid_from: date, now: datetime, today: date) -> Recipe:
-    """New version of a menu-offer recipe (per portion) or a batch recipe. ``today`` = the running business day."""
+               lines: list[tuple], yield_micro: int, valid_from: date, now: datetime, today: date) -> Recipe:
+    """New version of a menu-offer recipe (per portion) or a batch recipe. ``today`` = the running business day.
+    ``lines``: goods, what is taken from stock and, if some of it is thrown away, that share."""
+    losses = [ln[2] if len(ln) > 2 else None for ln in lines]
+    lines = [(ln[0], ln[1]) for ln in lines]
     if (product_id is None) == (output_item_id is None):
         raise InvalidInventory("a recipe is either for a menu offer or produces an item")
     if not lines or yield_micro <= 0 or any(q <= 0 for _, q in lines):
@@ -1880,7 +1900,8 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
         Recipe.tenant_id == tenant_id, key)) or 0) + 1
     r = Recipe(tenant_id=tenant_id, product_id=product_id, output_item_id=output_item_id, version=version,
                valid_from=valid_from, yield_micro=yield_micro, created_at=now)
-    r.lines = [RecipeLine(tenant_id=tenant_id, item_id=i, qty_micro=q) for i, q in lines]
+    r.lines = [RecipeLine(tenant_id=tenant_id, item_id=i, qty_micro=q, loss_bp=x or None)
+               for (i, q), x in zip(lines, losses, strict=True)]
     s.add(r)
     s.flush()              # the caller commits, together with its audit row
     return r

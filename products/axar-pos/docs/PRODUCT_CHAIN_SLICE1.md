@@ -48,7 +48,7 @@ CC4000 võrdlus ei ole siin tõendatud. Avalikud CC5, Odoo ja Toasti juhendid on
 |---|---|---|
 | Pesastatud pooltoode | **poolik** | Pooltoode toodetakse (`produce`) ja kulub siis kui kaup. Variant „lahuta retsept müügil otse tooraineks ilma tootmiseta“ puudub. CC4000-s on see võimalik (gate'i viide). |
 | Tsüklite keeld | **poolik** | Ainult otsene `item_id == output_item_id` (`set_recipe`). Kaudset tsüklit A → B → A ei kontrollita. Täna on see kahjutu, sest tootmine kulutab laoseisu ega lahuta retsepti rekursiivselt. Ohtlikuks muutub see siis, kui lisandub otsene lahutamine. Seega tuleb keeld teha enne seda või sellega koos. |
-| Bruto, neto ja kadu % | **puudub** | `recipe_lines` hoiab ainult ühte kogust. |
+| Bruto, neto ja kadu % | **olemas** | `recipe_lines.qty_micro` on laost võetav kogus, `loss_bp` kadu; puhas kogus arvutatakse. |
 | Saagis ja tegelik partii väljund | **poolik** | `yield_micro` on fikseeritud ja tootmise väljund on alati `yield × partiid` (`produce`). Tegelikku väljundit ega erinevust ei salvestata. |
 | Modifikaatorid (lisa / ilma) laole | **puudub** | Tellimuse rea märkus läheb ainult kööki, laole ei mõju. |
 | Allergeenid | kauba juures märgitud, toote oma arvutatud retseptist (`allergens.py`, vaade „Allergeenid“) | kassas ja tšekil veel ei näe |

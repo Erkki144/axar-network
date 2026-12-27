@@ -428,7 +428,7 @@ def _recipes(s: Session, tenant_id: str, text: str, today: date, *, batch: bool 
                 notes.append("toode ei ole kasutusel; see jääb nii")
         shown.append({"line": b["line"], "sku": b["sku"], "name": b["name"], "action": action, "changes": changes,
                       "errors": b["errors"], "notes": notes})
-        todo.append({"made": p, "lines": list(b["lines"].items()), "yield": b["yield"] if batch else QTY_SCALE, "action": action})
+        todo.append({"made": p, "was": current, "lines": list(b["lines"].items()), "yield": b["yield"] if batch else QTY_SCALE, "action": action})
         seen.append([p.id if p else None, (p.kind if batch else p.stock_mode) if p else None, current.id if current else None,
                      list(b["lines"].items()), b["yield"]])
     plan = {"rows": shown, "counts": _counts(shown), "new_groups": [], "ignored_columns": ignored}
@@ -465,7 +465,7 @@ def apply_recipes(s: Session, tenant_id: str, text: str, *, seen_hash: str, now:
     _done(s, tenant_id, shown, seen_hash)
     for r in todo:
         if r["action"] in ("new", "change"):
-            inventory.set_recipe(s, tenant_id, **_key(r["made"], batch), lines=r["lines"], yield_micro=r["yield"],
+            inventory.set_recipe(s, tenant_id, **_key(r["made"], batch), lines=inventory.keep_loss(r["lines"], r["was"]), yield_micro=r["yield"],
                                  valid_from=today, now=now, today=today)
     return {"counts": shown["counts"], "new_groups": []}
 

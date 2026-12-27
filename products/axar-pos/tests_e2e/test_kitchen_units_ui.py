@@ -49,13 +49,13 @@ def test_recipe_in_grams_and_millilitres_takes_the_right_stock(page):  # noqa: F
         expect(row.locator(".recipe-unit")).to_be_hidden()               # no goods chosen, no unit yet
         row.locator(".inv-item").select_option(label=name)
         expect(row.locator(".recipe-unit option:checked")).to_have_text(unit)
-        row.locator("input").fill(qty)
+        row.locator(".inv-qty").fill(qty)
     expect(p.locator("#cost-per-portion")).to_have_text("0,47 €")
     first = p.locator("#recipe-lines .recipe-line").first
-    first.locator("input").fill("18,0001")                               # finer than the stock ledger holds
+    first.locator(".inv-qty").fill("18,0001")                               # finer than the stock ledger holds
     p.click("#recipe-save")
     expect(p.locator("#recipe-editor")).to_contain_text("ei ole kogus")
-    first.locator("input").fill("18")
+    first.locator(".inv-qty").fill("18")
     first.locator(".recipe-unit").select_option("base")                  # the number stays, its meaning is shown
     expect(p.locator("#recipe-cost")).to_contain_text("18 kg")
     first.locator(".recipe-unit").select_option("small")
@@ -64,11 +64,11 @@ def test_recipe_in_grams_and_millilitres_takes_the_right_stock(page):  # noqa: F
     cup = p.locator("#recipe-lines .recipe-line").nth(2)
     cup.locator(".inv-item").select_option(label="Tops (tk)")
     expect(cup.locator(".recipe-unit")).to_be_hidden()
-    cup.locator("input").fill("1")
+    cup.locator(".inv-qty").fill("1")
     p.click("#recipe-save")
     expect(p.locator("#recipe-editor")).to_contain_text("Kehtiv versioon 1")
     rows = p.locator("#recipe-lines .recipe-line")
-    assert [r.locator("input").input_value() for r in rows.all()] == ["18", "200", "1"]
+    assert [r.locator(".inv-qty").input_value() for r in rows.all()] == ["18", "200", "1"]
 
     open_till(p)
     open_drawer(p)
@@ -114,10 +114,10 @@ def test_a_slow_cost_answer_never_replaces_a_newer_one(page, batch):  # noqa: F8
     row.locator(".inv-item").select_option(label="Kohvioad (kg)")
     unit = row.locator(".recipe-unit")
     unit.select_option("small")
-    row.locator("input").fill("18")
+    row.locator(".inv-qty").fill("18")
     expect(p.locator(cost)).to_contain_text(f"{old} €")
     p.evaluate(HOLD)
-    row.locator("input").fill("018")                      # the same 18 g, asked again
+    row.locator(".inv-qty").fill("018")                      # the same 18 g, asked again
     p.wait_for_function("window.held.length === 1")
     unit.select_option("base")
     expect(p.locator(cost)).to_have_text("Arvutan omahinda…")   # the old sum is not left standing

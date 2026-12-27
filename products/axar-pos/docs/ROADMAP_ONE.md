@@ -84,7 +84,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    ja iga koha seis; iga ootel rida avab vaate, kus see otsustatakse.
    Kontori menüü seisab rühmades (müük ja raha, tooted, kohad ja inimesed, kontroll ja seaded), arvutis vasakul.
    Üks otsing üle kontori ja lao: vaated (ka märksõna järgi), tooted, kaubad, triipkood, inimesed, kohad, kassad, arve number.
-3. Retsepti kaoprotsent. Allergeenid: kauba juures märgib inimene 14 ELi allergeeni, toote oma arvutatakse retseptist
+3. Retsepti kaoprotsent: koostisosa juures kadu %, laost võetav kogus arvutatakse (`claude/recipe-loss`, mustand). Allergeenid: kauba juures märgib inimene 14 ELi allergeeni, toote oma arvutatakse retseptist
    (`claude/allergens`, mustand); kassas ja tšekil neid veel ei näe.
 4. E-arve faili lugemine: originaal jääb alles, inimene kinnitab read.
 5. Koondarve mitmele saatelehele, kreeditarve, taara ja teenuse read.

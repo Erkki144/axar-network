@@ -52,5 +52,6 @@ number, so the history is one straight line.
 | 0053 | legal receipt profile (#294) | reserved by AION | not published yet; its `down_revision` must be the head at that time |
 | 0054 | `order_lines` without "one line per product" (ROADMAP_ONE 1.4) | #330 (with #323, #315) | draft; comes after 0061 |
 | 0074 | `items.allergens` (which of the 14 allergens the goods contain; NULL = nobody has checked) | `claude/allergens` | draft; comes after 0054 (0066-0073 are held by other drafts); whichever merges later moves its `down_revision` |
+| 0075 | `recipe_lines.loss_bp` (the share of an ingredient that is thrown away; `qty_micro` stays what stock gives) | `claude/recipe-loss` | draft; comes after 0074 |
 
 When a PR merges, update this table in the same PR.

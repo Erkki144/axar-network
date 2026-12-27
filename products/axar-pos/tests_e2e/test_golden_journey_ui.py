@@ -106,7 +106,7 @@ def _recipe(office, offer, item_label, qty):
     rl.locator(".inv-item").select_option(label=item_label)
     if rl.locator(".recipe-unit").is_visible():                 # goods in pieces have no g / ml
         rl.locator(".recipe-unit").select_option("base")
-    rl.locator("input").fill(qty)
+    rl.locator(".inv-qty").fill(qty)
     office.click("#recipe-save")
     expect(office.locator("#recipe-editor")).to_contain_text("Kehtiv versioon 1")
 

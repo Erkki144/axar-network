@@ -858,8 +858,22 @@ class ReturnIn(Strict):
 
 
 class RecipeLineIn(Strict):
+    """What is taken from stock (``qty_micro``), or the clean quantity that must be left after the loss (``clean_micro``)."""
     item_id: Id
-    qty_micro: MicroQty
+    qty_micro: MicroQty | None = None
+    clean_micro: MicroQty | None = None
+    loss_bp: Annotated[int, Field(strict=True, ge=0, le=9000)] = 0
+
+    @model_validator(mode="after")
+    def _one_quantity(self):
+        if (self.qty_micro is None) == (self.clean_micro is None):
+            raise ValueError("give either qty_micro or clean_micro")
+        if self.taken() > 10**15:
+            raise ValueError("the quantity is too large")
+        return self
+
+    def taken(self) -> int:
+        return self.qty_micro if self.qty_micro is not None else inventory.with_loss(self.clean_micro, self.loss_bp)
 
 
 class RecipeIn(Strict):
@@ -3723,7 +3737,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if valid_from == now.astimezone(ZoneInfo(settings.business_timezone)).date():
             valid_from = today          # F70: "from today", after midnight, is the business day that still runs
         r = inventory.set_recipe(s, who.tenant_id, product_id=body.product_id, output_item_id=body.output_item_id,
-                                 lines=[(x.item_id, x.qty_micro) for x in body.lines], yield_micro=body.yield_micro,
+                                 lines=[(x.item_id, x.taken(), x.loss_bp) for x in body.lines], yield_micro=body.yield_micro,
                                  valid_from=valid_from, now=now, today=today)
         changed_by(s, who, "stock.recipe_saved", {"recipe": r.id, "version": r.version, "product": r.product_id,
                                                   "output_item": r.output_item_id, "lines": len(r.lines)})
@@ -4017,7 +4031,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return None
         return {"id": r.id, "version": r.version, "valid_from": r.valid_from.isoformat(), "product_id": r.product_id,
                 "output_item_id": r.output_item_id, "yield_micro": r.yield_micro,
-                "lines": [{"item_id": ln.item_id, "qty_micro": ln.qty_micro} for ln in r.lines]}
+                "lines": [{"item_id": ln.item_id, "qty_micro": ln.qty_micro, "loss_bp": ln.loss_bp or 0,
+                           "clean_micro": inventory.clean_qty(ln.qty_micro, ln.loss_bp)} for ln in r.lines]}
 
     @app.get("/api/v1/inventory/items")
     def inv_items(who: Stockkeeper, s: Db, group_id: Annotated[int | None, Query()] = None,
@@ -4096,7 +4111,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/inventory/recipes/preview")
     def inv_recipe_preview(body: RecipePreviewIn, who: Stockkeeper, s: Db):
         return inventory.preview_recipe(s, who.tenant_id, product_id=body.product_id,
-                                        lines=[(x.item_id, x.qty_micro) for x in body.lines],
+                                        lines=[(x.item_id, x.taken()) for x in body.lines],
                                         yield_micro=body.yield_micro,
                                         on=services.business_date_for(settings.clock(), settings),
                                         warehouse_ids=_purchase_warehouses(s, who))
