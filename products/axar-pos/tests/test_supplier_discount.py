@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from sqlalchemy import text
 
-from test_collective_invoice import DOCS, I, b, line, ok, paper, posted  # noqa: F401  (fixture)
+from test_collective_invoice import I, b, line, ok, paper, posted, proof  # noqa: F401  (fixture)
 from test_late_invoice_refund import PCS, k, refund, sell, stock  # noqa: F401  (fixture)
 from test_supplier_credit import CR, back, credit, owed
 
@@ -51,6 +51,9 @@ def test_the_same_note_twice_is_one_and_another_note_may_put_it_down_again(inv):
     ok(off(inv, inv["inv"], 200), (200,))
     ok(off(inv, inv["inv"], 200, item=inv["bottle"]), (200,))                # the invoice has only these goods
     assert off(inv, inv["inv"], 300).status_code == 409
+    other_day = {"supplier_id": inv["sup"], "credit_no": "KR-1", "credit_date": "2026-03-09",
+                 "lines": [{"source": f"discount:{inv['inv']}", "net_cents": 200}]}
+    assert inv["m"].post(CR, other_day).status_code == 409                  # the same number on another day is another paper
     assert books(inv)[0] == (10, 800)
     ok(off(inv, inv["inv"], 300, "KR-2"), (201,))
     assert books(inv)[0] == (10, 500)
@@ -156,3 +159,14 @@ def test_a_lost_part_of_a_discount_is_found_by_the_check(inv):
         s.execute(text("UPDATE late_cost_shares SET amount_cents = amount_cents + 1 WHERE credit_id <> 0"))
     r = ok(inv["m"].get(f"{I}/reconciliation"))
     assert not r["ok"] and [x["reason"] for x in r["mismatches"]] == ["supplier_discount"]
+
+
+def test_the_proof_of_the_invoice_is_not_mixed_with_its_discount(b):  # noqa: F811
+    note = b["came"]("SL-1", 10 * PCS, 900)
+    d = posted(b["m"], paper(b["m"], b["sup"], b["wh"], "A-1", [line(b["bottle"], 10 * PCS, 1_000)], doc_type="invoice",
+                             matches_document_id=note))
+    was = proof(b, d)
+    posted(b["m"], paper(b["m"], b["sup"], b["wh"], "A-0", [line(b["bottle"], 10 * PCS, 0)], doc_type="invoice"))
+    sell(b, 10)
+    assert was["status"] == "balanced" and ok(off(b, d, 800))["placed"]["open_cents"] == -300
+    assert proof(b, d) == was and books(b) == ((10, 0), 500, -300)
