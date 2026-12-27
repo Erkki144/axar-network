@@ -207,6 +207,8 @@ def orders(s: Session, tenant_id: str, *, warehouse_ids: set[int] | None = None,
 
 def set_closed(s: Session, tenant_id: str, order_id: str, closed: bool, *, actor: str, now: datetime) -> bool:
     """Nothing more comes, or that was a mistake. Returns whether it changed; does not commit."""
+    from . import catalog
+    catalog._turn(s, tenant_id, "orders")  # same on-way policy lock as placing/transfer review
     o = s.scalar(select(PurchaseOrder).where(PurchaseOrder.id == order_id, PurchaseOrder.tenant_id == tenant_id)
                  .with_for_update().execution_options(populate_existing=True))
     if o is None:

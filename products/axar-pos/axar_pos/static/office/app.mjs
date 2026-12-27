@@ -31,7 +31,7 @@ function authHeaders() {
   return S.token ? { Authorization: `Bearer ${S.token}` } : {};
 }
 
-const LOOKS = /\/(preview|match|last-prices)$|^\/api\/v1\/auth\//;      // asked with POST, saves nothing
+const LOOKS = /\/(preview|match|last-prices)$|^\/api\/v1\/auth\/|^\/api\/v1\/admin\/ai\/(read|receiving\/(prepare|archive|parse-text))$/;      // reads or domain-idempotent source archive; never retain source bytes in the generic form retry map
 /** Saves whose answer never came. Pressed again with the same content each goes with its own first key, and the server
  *  does it once (form_once.py, F116), also when something else was saved in between. After ten minutes the same
  *  content is a new piece of work: by then the person has looked, and may well mean a second one. */
@@ -41,7 +41,7 @@ function firstKey(what) {
   return unsure.get(what)?.key || newKey();
 }
 
-async function api(path, { method = 'GET', body, headers = {} } = {}) {
+async function api(path, { method = 'GET', body, headers = {}, binary = false } = {}) {
   const saves = method !== 'GET' && !LOOKS.test(path);
   const what = saves && `${S.person} ${method} ${path} ${JSON.stringify(body)}`;
   const key = saves && firstKey(what);
@@ -61,7 +61,7 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
   } finally { clearTimeout(timer); }
   const isJson = (res.headers.get('content-type') || '').includes('json');
   let data;
-  try { data = isJson ? await res.json() : await res.text(); }
+  try { data = res.ok && binary ? await res.blob() : isJson ? await res.json() : await res.text(); }
   catch { if (res.ok) throw lost('Serveri vastus katkes.'); data = null; }
   if (saves && res.status < 500) unsure.delete(what);
   else if (saves && !unsure.has(what)) unsure.set(what, { key, at: Date.now() });      // 502, 504: nobody knows whether it was saved
@@ -76,7 +76,9 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
 
 // --------------------------------------------------------------- screens
 
-const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false });
+const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false,
+  canRebalance: () => S.me?.demo === true || S.me?.roles?.includes('owner'),
+  openRebalance: () => toOffice('intelligence',{aiTool:'order_advice'}) });
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   openStock: () => { toInventory('stock'); },
   authMode: () => 'office-app',                                 // login is this app's job

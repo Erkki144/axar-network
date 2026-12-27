@@ -18,6 +18,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     TypeDecorator,
@@ -1232,9 +1233,33 @@ class SupplierDocument(Base):
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "supplier_id", "doc_type", "doc_no", name="uq_supplier_document"),
+        Index("uq_supplier_document_tenant_id", "tenant_id", "id", unique=True),
         # NULL means a standalone purchase; PostgreSQL and SQLite both allow
         # multiple NULLs in a unique index. A non-NULL delivery note is claimable once.
         Index("uq_supplier_document_note_link", "tenant_id", "matches_document_id", unique=True),
+    )
+
+
+class ReceivingSource(Base):
+    """Private original bytes and immutable reviewed OCR evidence, one source per draft."""
+    __tablename__ = "receiving_sources"
+    document_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    source_sha256: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    media_type: Mapped[str] = mapped_column(String(32))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    evidence_json: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "document_id"], ["supplier_documents.tenant_id", "supplier_documents.id"],
+                             name="fk_receiving_source_document_tenant"),
+        UniqueConstraint("tenant_id", "source_sha256", name="uq_receiving_source_hash"),
+        CheckConstraint("length(source_sha256) = 64 AND length(request_hash) = 64", name="ck_receiving_source_digest"),
+        CheckConstraint("size_bytes BETWEEN 1 AND 8388608 AND length(content) = size_bytes", name="ck_receiving_source_size"),
+        CheckConstraint("media_type IN ('image/png','image/jpeg','application/pdf')", name="ck_receiving_source_type"),
     )
 
 
@@ -1355,6 +1380,39 @@ class SupplierReturn(Base):
 
     __table_args__ = (UniqueConstraint("tenant_id", "document_id", "return_no", "item_id",
                                        name="uq_supplier_return"),)
+
+
+class StockTransferIntent(Base):
+    """Durably prepared, not posted. An exact reviewed transfer may be retried after a browser restart."""
+    __tablename__ = "stock_transfer_intents"
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    request_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    request_hash: Mapped[str] = mapped_column(String(64))
+    preview_hash: Mapped[str] = mapped_column(String(64))
+    plan_json: Mapped[str] = mapped_column(Text)
+    preview_json: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("length(request_hash)=64 AND length(preview_hash)=64",name="ck_transfer_intent_hash"),
+    )
+
+
+class StockTransferBatch(Base):
+    """One explicitly confirmed, ordered batch of existing paired transfers."""
+    __tablename__ = "stock_transfer_batches"
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"),index=True)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    preview_hash: Mapped[str] = mapped_column(String(64))
+    evidence_json: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        UniqueConstraint("tenant_id","request_key",name="uq_stock_transfer_batch_request"),
+        CheckConstraint("length(request_hash)=64 AND length(preview_hash)=64",name="ck_transfer_batch_hash"),
+    )
 
 
 class StockBalance(Base):
@@ -2335,7 +2393,7 @@ class PeoplePlanningSettings(Base):
     __table_args__=(CheckConstraint("default_start_minutes >= 0 AND default_start_minutes < 1440 AND default_duration_minutes > 0 AND default_duration_minutes <= 1440",name="ck_people_planning_defaults"),)
 
 
-APPEND_ONLY = (PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+APPEND_ONLY = (StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot)

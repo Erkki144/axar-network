@@ -30,3 +30,13 @@ def policy_for_inline(html: str) -> str:
             digest = base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
             rules[f"{tag}-src"] += f" 'sha256-{digest}'"
     return _policy(rules)
+
+
+def ocr_worker_policy(path: str) -> str | None:
+    """Only these exact static worker scripts can compile WASM; Office and till
+    document policies remain unchanged. No external origins or blob workers."""
+    if path == "/office/ocr-browser-worker.js":
+        return _policy({"default-src":"'none'","script-src":"'self'","worker-src":"'self'","connect-src":"'self'","base-uri":"'none'"})
+    if path == "/ocr-local/worker.min.js":
+        return _policy({"default-src":"'none'","script-src":"'self' 'wasm-unsafe-eval'","worker-src":"'none'","connect-src":"'self'","base-uri":"'none'"})
+    return None

@@ -31,7 +31,8 @@ KEEP = timedelta(days=2)
 AGAIN = {"/api/v1/admin/staff/{staff_id}/credentials", "/api/v1/admin/staff/{staff_id}/pin/generate",
          "/api/v1/admin/enrollment-codes", "/api/v1/admin/people/portal-invites"}
 # Domain-idempotent but state-bound: repeat must recheck the currently published revision.
-LIVE_CHECK = {"/api/v1/people/acknowledge"}
+LIVE_CHECK = {"/api/v1/people/acknowledge", "/api/v1/admin/ai/read",
+              "/api/v1/admin/ai/receiving/preview", "/api/v1/admin/ai/receiving/prepare", "/api/v1/admin/ai/receiving/parse-text", "/api/v1/admin/ai/transfers/parse-text", "/api/v1/admin/ai/transfers/preview", "/api/v1/admin/ai/transfers/prepare-intent", "/api/v1/admin/ai/transfers/confirm-intent", "/api/v1/admin/ai/transfers/confirm"}  # fresh evidence, never cached read
 # Shown once and never stored: the repeated answer comes without it.
 SECRET = {"/api/v1/admin/staff": ("pin",), "/api/v1/admin/staff/{staff_id}/return": ("pin",)}
 
@@ -51,6 +52,10 @@ class Form:
 
 async def form_key(request: Request) -> tuple[str, str] | None:
     """The key and what was asked with it; the body is part of it, so a key never answers for another work."""
+    # Archive uses its own source digest/domain idempotency. Do not read the
+    # large body before its streaming limit, even with a form key.
+    if request.url.path == "/api/v1/admin/ai/receiving/archive":
+        return None
     key = request.headers.get("x-form-key", "")
     if not key or request.method == "GET":
         return None
