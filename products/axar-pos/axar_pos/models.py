@@ -1596,7 +1596,8 @@ class RecipeLine(Base):
     recipe_id: Mapped[int] = mapped_column(ForeignKey("recipes.id"), index=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
-    qty_micro: Mapped[int] = mapped_column(BigInteger)
+    qty_micro: Mapped[int] = mapped_column(BigInteger)      # what is taken from stock, the loss included
+    loss_bp: Mapped[int | None] = mapped_column(Integer, nullable=True)     # the share of it that is thrown away
 
 
 class ProductionBatch(Base):

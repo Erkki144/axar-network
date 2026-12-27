@@ -34,7 +34,8 @@ def used_in(s: Session, tenant_id: str, item_id: int, today: date) -> dict:
         rows.append({"recipe_id": r.id, "version": r.version, "valid_from": r.valid_from.isoformat(), "later": r.valid_from > today,
                      "product_id": r.product_id, "output_item_id": r.output_item_id, "name": owner.name,
                      "output_uom": None if r.product_id is not None else owner.uom,
-                     "yield_micro": r.yield_micro, "qty_micro": qty, "in_use": _followed(owner),
+                     "yield_micro": r.yield_micro, "qty_micro": qty, "loss_bp": max((ln.loss_bp or 0 for ln in r.lines if ln.item_id == item_id), default=0),
+                     "in_use": _followed(owner),
                      "others": [{"item_id": ln.item_id, "qty_micro": ln.qty_micro} for ln in r.lines if ln.item_id != item_id]})
     rows.sort(key=lambda x: (x["product_id"] is None, x["name"].lower(), x["valid_from"], x["recipe_id"]))
     offers = s.scalars(select(Product.name).where(Product.tenant_id == tenant_id, Product.stock_mode == "item",
@@ -109,6 +110,6 @@ def change_use(s: Session, tenant_id: str, item_id: int, lines: list[dict], *, t
         if new == [(ln.item_id, ln.qty_micro) for ln in r.lines]:
             continue
         saved.append(inventory.set_recipe(s, tenant_id, product_id=r.product_id, output_item_id=r.output_item_id,
-                                          lines=new, yield_micro=r.yield_micro,
+                                          lines=inventory.keep_loss(new, r), yield_micro=r.yield_micro,
                                           valid_from=max(r.valid_from, today), now=now, today=today))
     return saved

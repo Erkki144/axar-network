@@ -272,6 +272,9 @@ def migrate(engine: Engine) -> None:
             # 0074: nobody has checked the goods made before it.
             if "allergens" not in {c["name"] for c in inspect(conn).get_columns("items")}:
                 conn.exec_driver_sql("ALTER TABLE items ADD COLUMN allergens VARCHAR(200)")
+            # 0075: nobody gave a loss before it.
+            if "loss_bp" not in {c["name"] for c in inspect(conn).get_columns("recipe_lines")}:
+                conn.exec_driver_sql("ALTER TABLE recipe_lines ADD COLUMN loss_bp INTEGER")
             # 0065: papers made before it came of no order.
             if "order_id" not in {c["name"] for c in inspect(conn).get_columns("supplier_documents")}:
                 conn.exec_driver_sql("ALTER TABLE supplier_documents ADD COLUMN order_id VARCHAR(36)")

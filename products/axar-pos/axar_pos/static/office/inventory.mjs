@@ -146,7 +146,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   });
   const recipeFile = createFileBox(fileUi, {
     id: 'recipe-file', title: 'Retseptid failist', what: 'retsepti', column: 'Toode', noNumber: 'toode puudub', said: 'Retseptid loetud sisse',
-    help: 'Üks rida on üks koostisosa ühe portsjoni kohta: toode, koostisosa, kogus ja ühik (g, kg, ml, l või tk). Toote võib kirjutada ainult selle esimesele reale. Failis olev retsept asendab tänase; toodet, mida failis pole, ei muudeta. Uus retsept kehtib tänasest, varasemad müügid ei muutu.',
+    help: 'Üks rida on üks koostisosa ühe portsjoni kohta: toode, koostisosa, kogus ja ühik (g, kg, ml, l või tk). Toote võib kirjutada ainult selle esimesele reale. Kogus on see, mis võetakse laost, koos kaoga; kao protsent jääb alles. Failis olev retsept asendab tänase; toodet, mida failis pole, ei muudeta. Uus retsept kehtib tänasest, varasemad müügid ei muutu.',
     download: ['Laadi retseptid alla (CSV)', 'retseptid.csv', () => api('/api/v1/inventory/recipes/export')],
     look: (body) => api('/api/v1/inventory/recipes/import/preview', { method: 'POST', body }),
     load: (body) => api('/api/v1/inventory/recipes/import', { method: 'POST', body }),
@@ -154,7 +154,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
 
   const batchFile = createFileBox(fileUi, {
     id: 'batch-file', title: 'Partii retseptid failist', what: 'retsepti', column: 'Valmib', noNumber: 'kaup puudub', said: 'Partii retseptid loetud sisse',
-    help: 'Üks rida on üks koostisosa ühe partii kohta: mis valmib, kui palju sellest valmib, koostisosa, kogus ja ühik (g, kg, ml, l või tk). Valmiva kauba ja selle koguse võib kirjutada ainult esimesele reale. Failis olev retsept asendab tänase; kaupa, mida failis pole, ei muudeta. Uus retsept kehtib tänasest, tehtud partiid ei muutu.',
+    help: 'Üks rida on üks koostisosa ühe partii kohta: mis valmib, kui palju sellest valmib, koostisosa, kogus ja ühik (g, kg, ml, l või tk). Valmiva kauba ja selle koguse võib kirjutada ainult esimesele reale. Kogus on see, mis võetakse laost, koos kaoga; kao protsent jääb alles. Failis olev retsept asendab tänase; kaupa, mida failis pole, ei muudeta. Uus retsept kehtib tänasest, tehtud partiid ei muutu.',
     download: ['Laadi partii retseptid alla (CSV)', 'partii-retseptid.csv', () => api('/api/v1/inventory/batch-recipes/export')],
     look: (body) => api('/api/v1/inventory/batch-recipes/import/preview', { method: 'POST', body }),
     load: (body) => api('/api/v1/inventory/batch-recipes/import', { method: 'POST', body }),
@@ -1965,7 +1965,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         });
         const name = el('div', 'use-name'); const c1 = el('td'); c1.append(name);
         const made = x.product_id ? 'ühes portsjonis' : `partii, millest valmib ${exactQty(x.yield_micro, x.output_uom)}`;
-        const about = [made, x.later && `kehtib alates ${x.valid_from}`, !x.in_use && 'praegu seda retsepti ei kasutata'].filter(Boolean).join('; ');
+        const about = [made, x.loss_bp && `koos kaoga ${lossText(x.loss_bp)} %`, x.later && `kehtib alates ${x.valid_from}`, !x.in_use && 'praegu seda retsepti ei kasutata'].filter(Boolean).join('; ');
         if (about) c1.append(el('div', 'muted', about));
         const c2 = el('td', 'num'); c1.dataset.label = 'Retsept'; c2.dataset.label = 'Kogus';
         if (!x.in_use || !wholeCompany()) { c2.append(el('span', null, exactQty(x.qty_micro, r.uom))); name.append(open); tr.append(c1, c2); tb.append(tr); return null; }
@@ -2525,7 +2525,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       return { problems, body: problems.length || !lines.length ? null : { product_id: offer.id, lines } };
     }, (data) => renderCost(result, data));
     const addRow = rowAdder(rows, preview, st.items, 'Kogus portsjonis', true);
-    for (const ln of current?.lines || []) addRow(ln.item_id, ln.qty_micro);
+    for (const ln of current?.lines || []) addRow(ln.item_id, ln.clean_micro, ln.loss_bp);
     if (!current) addRow();
     const add = el('button', 'secondary-btn', '+ koostisosa'); add.type = 'button'; add.id = 'recipe-add';
     add.addEventListener('click', () => addRow());
@@ -2549,7 +2549,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         announce('Retsept salvestatud'); await redraw();
       } catch (e) { msg.textContent = errText(e); save.disabled = false; }
     });
-    editor.append(rows, add, fresh, result, msg, save);
+    rows.addEventListener('input', () => { msg.textContent = ''; });      // what it said is being put right
+    editor.append(rows, add, lossNote(), fresh, result, msg, save);
     preview();
   }
 
@@ -2927,7 +2928,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
 
   /** One ingredient row (select + quantity + remove) appended to ``rows``; ``onChange`` re-prices. */
   function rowAdder(rows, onChange, choices, qtyLabel, startSmall, skip = null) {
-    const add = (itemId = '', qtyMicro = null) => {
+    const add = (itemId = '', qtyMicro = null, lossBp = 0) => {
       const row = el('div', 'inv-line recipe-line');
       const sel = el('select', 'inv-item'); sel.setAttribute('aria-label', 'Koostisosa');
 sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, keep: itemId }); if (itemId) sel.value = String(itemId);
@@ -2937,6 +2938,9 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
       if (qtyMicro) { unit.set(uomNow(), readsSmall(qtyMicro, uomNow())); q.value = inputQty(qtyMicro, unit.isSmall()); }
       else if (itemId) unit.set(uomNow());         // a chosen item without a quantity: its unit is shown at once
       row.readQty = () => parseQtyIn(q.value, unit.isSmall());
+      const loss = el('input', 'inv-loss'); loss.inputMode = 'decimal'; loss.placeholder = '0'; loss.setAttribute('aria-label', 'Kadu %');
+      if (lossBp) loss.value = lossText(lossBp);
+      loss.addEventListener('input', onChange);
       const del = el('button', 'qty-btn', '×'); del.type = 'button'; del.setAttribute('aria-label', 'Eemalda koostisosa');
       del.addEventListener('click', () => { row.remove(); work.add(rows); onChange(); });      // a row taken out is work too
       sel.addEventListener('change', () => { unit.set(uomNow()); onChange(); });
@@ -2946,7 +2950,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
         if (!row.nextElementSibling) add();
         row.nextElementSibling.querySelector('.inv-item').focus();
       });
-      row.append(cell('item', 'Koostisosa', sel), cell('qty', qtyLabel, q), unit, del); rows.append(row);
+      row.append(cell('item', 'Koostisosa', sel), cell('qty', qtyLabel, q), unit, cell('loss', 'Kadu %', loss), del); rows.append(row);
     };
     return add;
   }
@@ -3006,10 +3010,11 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     const { data: current } = await api(`/api/v1/inventory/recipes?output_item_id=${out.id}`);
     const u = UOM_ET[out.uom] || out.uom;
     const showCost = (box) => (data) => {
-      const per = el('strong', null, `${formatEuro(data.cost_per_unit_cents)}/${u}`); per.id = 'prod-unit-cost';
-      const line = el('div', 'summary-line'); line.append(el('span', null, `Partii omahind ${formatEuro(data.batch_cost_cents)}, ühik`), per);
+      const part = data.lines.some((x) => x.no_cost_yet);
+      const per = el('strong', null, part ? '—' : `${formatEuro(data.cost_per_unit_cents)}/${u}`); per.id = 'prod-unit-cost';
+      const line = el('div', 'summary-line'); line.append(el('span', null, `Partii omahind ${part ? '—' : formatEuro(data.batch_cost_cents)}, ühik`), per);
       box.replaceChildren(line);
-      if (data.lines.some((x) => x.no_cost_yet)) box.append(el('p', 'muted', 'Osal koostisosadel pole veel ostuhinda – kinnita nende ostuarve.'));
+      if (part) box.append(noPrice());
     };
     if (!wholeCompany()) {                         // F125: what goes in and what comes out; making it stays open
       const seen = el('div', 'inv-cost'); seen.id = 'prod-cost';
@@ -3031,7 +3036,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
       return { problems, body: problems.length || !lines.length || y === null ? null : { lines, yield_micro: y } };
     }, showCost(cost));
     const addRow = rowAdder(rows, preview, st.items.filter((x) => x.id !== out.id), 'Kogus partiis', false, out.id);
-    for (const ln of current?.lines || []) addRow(ln.item_id, ln.qty_micro);
+    for (const ln of current?.lines || []) addRow(ln.item_id, ln.clean_micro, ln.loss_bp);
     if (!current) addRow();
     yieldIn.addEventListener('input', preview);
     const add = el('button', 'secondary-btn', '+ koostisosa'); add.type = 'button'; add.id = 'prod-add';
@@ -3050,7 +3055,8 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
         announce('Partii retsept salvestatud'); produceKey = null; renderProduction(body);
       } catch (e) { msg.textContent = errText(e); save.disabled = false; }
     });
-    area.append(rows, add, field(`Partiist valmib (${u})`, yieldIn), cost, msg, save);
+    rows.addEventListener('input', () => { msg.textContent = ''; });      // what it said is being put right
+    area.append(rows, add, lossNote(), field(`Partiist valmib (${u})`, yieldIn), cost, msg, save);
     preview();
     if (current) area.append(produceForm(out, current, body));
   }
@@ -3117,45 +3123,63 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     for (const row of rows.querySelectorAll('.recipe-line')) {
       const sel = row.querySelector('.inv-item'); const input = row.querySelector('input');
       const id = Number(sel.value); const raw = input.value.trim();
-      input.classList.remove('invalid'); input.removeAttribute('aria-invalid');
+      const loss = row.querySelector('.inv-loss');
+      for (const x of [input, loss]) { x.classList.remove('invalid'); x.removeAttribute('aria-invalid'); }
       sel.classList.remove('invalid'); sel.removeAttribute('aria-invalid');
-      if (!id && !raw) continue;
+      if (!id && !raw && !loss.value.trim()) continue;
       const name = id ? (item(id)?.name || 'Koostisosa') : 'Koostisosa';
-      if (!id) { problems.push(`Vali koostisosa kogusele „${raw}“.`); sel.classList.add('invalid'); sel.setAttribute('aria-invalid', 'true'); continue; }
+      if (!id) { problems.push(raw ? `Vali koostisosa kogusele „${raw}“.` : 'Vali koostisosa, mille kadu on kirjas.'); sel.classList.add('invalid'); sel.setAttribute('aria-invalid', 'true'); continue; }
       const q = row.readQty();
       if (q === null) {
         problems.push(raw ? `${name}: „${raw}“ ei ole kogus. Kirjuta näiteks 0,5.` : `${name}: kogus puudub.`);
         input.classList.add('invalid'); input.setAttribute('aria-invalid', 'true'); continue;
       }
-      lines.push({ item_id: id, qty_micro: q });
+      const lost = readLoss(loss.value);
+      if (lost === null) {
+        problems.push(`${name}: kadu „${loss.value.trim()}“ ei sobi. Kirjuta protsent 0 kuni 90, näiteks 20.`);
+        loss.classList.add('invalid'); loss.setAttribute('aria-invalid', 'true'); continue;
+      }
+      lines.push({ item_id: id, clean_micro: q, loss_bp: lost });
     }
     return { lines, problems };
   }
 
   const linesOf = (recipe) => recipe.lines.map((x) => ({ item_id: x.item_id, qty_micro: x.qty_micro }));
+  const noPrice = () => el('p', 'muted', 'Osal koostisosadel pole veel ostuhinda, seepärast omahinda ei saa arvutada. Kinnita nende ostuarve.');
+  const lossNote = () => el('p', 'muted', 'Kirjuta kogus, mis läheb toitu. Kui osa kaubast läheb koorimisel või puhastamisel kaotsi, lisa kadu: laost võetakse siis rohkem.');
+  const lossText = (bp) => String(bp / 100).replace('.', ',');
+  /** „20“, „12,5“ or „20 %“ -> hundredths of a per cent; empty = no loss; null = not a loss (0 to 90). */
+  function readLoss(text) {
+    const m = /^(\d{1,2})(?:[.,](\d{1,2}))?\s*%?$/.exec(text.trim());
+    if (!m) return text.trim() ? null : 0;
+    const bp = Number(m[1]) * 100 + Number((m[2] || '').padEnd(2, '0'));
+    return bp <= 9000 ? bp : null;
+  }
 
   function costLines(d) {
-    const tbl = el('table', 'sales-table'); const tb = el('tbody');
+    const tbl = el('table', 'sales-table'); const tb = el('tbody'); const th = el('thead'); const hr = el('tr');
+    for (const [h, num] of [['Koostisosa'], ['Laost läheb', 1], ['Omahind', 1]]) hr.append(el('th', num ? 'num' : null, h)); th.append(hr);
     for (const ln of d.lines) {
       const tr = el('tr');
       tr.append(el('td', null, ln.name), el('td', 'num', exactQty(ln.qty_micro, ln.uom)),
         el('td', 'num', ln.no_cost_yet ? 'hind puudub' : formatEuro(ln.cost_cents)));
       tb.append(tr);
     }
-    tbl.append(tb); return tbl;
+    tbl.append(th, tb); return tbl;
   }
 
   function renderCost(box, d) {
     const sum = el('div', 'inv-summary');
-    const pct = d.food_cost_bp == null ? '—' : `${(d.food_cost_bp / 100).toLocaleString('et-EE', { maximumFractionDigits: 1 })} %`;
-    for (const [k, v, id] of [['Omahind portsjonis', formatEuro(d.cost_per_unit_cents), 'cost-per-portion'],
+    const part = d.lines.some((x) => x.no_cost_yet);                    // a sum with a price missing would look too good
+    const pct = part || d.food_cost_bp == null ? '—' : `${(d.food_cost_bp / 100).toLocaleString('et-EE', { maximumFractionDigits: 1 })} %`;
+    for (const [k, v, id] of [['Omahind portsjonis', part ? '—' : formatEuro(d.cost_per_unit_cents), 'cost-per-portion'],
       ['Müügihind (km-ta)', formatEuro(d.price_net_cents), 'price-net'], ['Toorainekulu %', pct, 'food-cost'],
-      ['Marginaal portsjonilt', formatEuro(d.margin_cents), 'margin']]) {
+      ['Marginaal portsjonilt', part ? '—' : formatEuro(d.margin_cents), 'margin']]) {
       const row = el('div', 'summary-line'); const val = el('strong', null, v); val.id = id;
       row.append(el('span', null, k), val); sum.append(row);
     }
     box.replaceChildren(costLines(d), sum);
-    if (d.lines.some((x) => x.no_cost_yet)) box.append(el('p', 'muted', 'Osal koostisosadel pole veel ostuhinda – kinnita nende ostuarve.'));
+    if (part) box.append(noPrice());
   }
 
   /** Live update (stock.changed): re-read the stock list or the open card;

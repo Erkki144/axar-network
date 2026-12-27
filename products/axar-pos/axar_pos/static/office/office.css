@@ -159,10 +159,11 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .line-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; font-weight: 700; color: #4f6460; }
 .office-app .inv-line .line-cell > :is(input, select) { width: 100%; flex: none; }
 .line-sup { flex: 2 1 200px; } .line-item { flex: 2 1 180px; } .line-unit { flex: 1 1 140px; }
-.line-qty, .line-net { flex: 1 1 110px; } .line-vat { flex: 0 1 100px; }
+.line-loss { flex: 0 1 84px; } .line-qty, .line-net { flex: 1 1 110px; } .line-vat { flex: 0 1 100px; }
 .office-app .inv-line { align-items: flex-end; }
 .office-app .inv-line .inv-qty-hint, .office-app .inv-line .inv-remember, .office-app .inv-line .inv-nonrec { min-height: 48px; display: inline-flex; align-items: center; font-size: 14px; color: #1b303c; }
 .office-app .inv-line .inv-qty-hint:empty, .office-app .inv-line [hidden] { display: none; }
+@media (max-width: 480px) { .recipe-line .line-item { flex: 1 1 100%; } .recipe-line .line-qty { flex: 1 1 70px; } .recipe-line .line-loss { flex: 0 0 72px; } }
 /* Ingredients stand in columns: the words are over the first line only. */
 .recipe-line:not(:first-child) .line-cell > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .office-app .grp-tools, .office-app .grp-new-item, .office-app .grp-move { align-items: flex-end; }

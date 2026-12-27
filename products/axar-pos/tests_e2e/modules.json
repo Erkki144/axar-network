@@ -159,6 +159,9 @@
   "test_allergens_ui.py": [
    "ladu"
   ],
+  "test_recipe_loss_ui.py": [
+   "ladu"
+  ],
   "test_phone_tables_ui.py": [
    "ladu"
   ],
