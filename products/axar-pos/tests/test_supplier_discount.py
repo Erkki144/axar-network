@@ -69,9 +69,33 @@ def test_one_of_the_goods_or_all_of_them_by_what_they_cost(b):  # noqa: F811
     ok(off(b, d, 100, "KR-1", item=salt))
     assert value() == {b["bottle"]: 1_000, salt: 400}
     c = ok(off(b, d, 150, "KR-2"))
-    assert sorted(x["net_cents"] for x in c["lines"]) == [50, 100] and value() == {b["bottle"]: 900, salt: 350}
+    assert sorted(x["net_cents"] for x in c["lines"]) == [43, 107] and value() == {b["bottle"]: 893, salt: 357}      # 10,00 and 4,00 were left
     both = credit(b, [(f"discount:{d}", 15), (f"discount:{d}:{salt}", 10)], "KR-3")
-    assert both.status_code in (400, 422) and value() == {b["bottle"]: 900, salt: 350}
+    assert both.status_code in (400, 422) and value() == {b["bottle"]: 893, salt: 357}
+
+
+def test_the_whole_invoice_is_put_down_by_what_is_left_of_each_price(b):  # noqa: F811
+    """The amount the office shows as left can be credited to the last cent, also after one of the goods was put down."""
+    salt = ok(b["m"].post(f"{I}/items", {"sku": "SOOL", "name": "Sool", "kind": "ingredient", "uom": "pcs"}))["id"]
+    d = posted(b["m"], paper(b["m"], b["sup"], b["wh"], "A-1", [line(b["bottle"], 10 * PCS, 1_000), line(salt, 3 * PCS, 500)],
+                             doc_type="invoice"))
+    ok(off(b, d, 400, "KR-1", item=salt))
+    ok(off(b, d, 550, "KR-2"), (201,))
+    value = {x["item_id"]: x["value_cents"] for x in ok(b["m"].get(f"{I}/stock"))}
+    assert value == {b["bottle"]: 500, salt: 50}
+    ok(off(b, d, 550, "KR-3"), (201,))
+    ok(off(b, d, 550, "KR-2"), (200,))                                      # sent again later: still the same paper
+    assert [x["value_cents"] for x in ok(b["m"].get(f"{I}/stock"))] == [0, 0] and books(b)[1:] == (0, 0)
+
+
+def test_vat_that_is_a_cost_goes_down_with_the_price(b):  # noqa: F811
+    d = posted(b["m"], paper(b["m"], b["sup"], b["wh"], "A-1", [line(b["bottle"], 10 * PCS, 1_000) | {"vat_recoverable": False}],
+                             doc_type="invoice"))
+    assert books(b)[0] == (10, 1_240)
+    c = ok(off(b, d, 100))
+    assert c["net_cents"] == 100 and books(b)[0] == (10, 1_116)
+    ok(b["m"].post(f"{CR}/{c['id']}/cancel"))
+    assert books(b)[0] == (10, 1_240)
 
 
 def test_goods_of_two_notes_that_never_met_keep_their_own_part(b):  # noqa: F811
@@ -92,7 +116,7 @@ def test_what_cannot_be_told_for_certain_stays_open(inv):
     assert c["placed"] == {"stock_cents": -500, "cogs_cents": 0, "open_cents": -300}    # never worth less than nothing
     assert books(inv) == ((10, 0), 500, -300)
     ok(inv["m"].post(f"{CR}/{c['id']}/cancel"))
-    assert sum((books(inv)[0][1], *books(inv)[1:])) == 1_000
+    assert books(inv) == ((10, 500), 500, 0)                                            # exactly as it stood
 
 
 def test_goods_sent_back_are_owed_at_the_price_that_was_put_down(inv):

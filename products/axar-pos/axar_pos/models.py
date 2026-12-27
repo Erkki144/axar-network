@@ -1412,7 +1412,7 @@ class SupplierCreditLine(Base):
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
     qty_micro: Mapped[int] = mapped_column(BigInteger)
     owed_cents: Mapped[int] = mapped_column(BigInteger)                      # at the price it was bought for
-    stock_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)   # what a return took off the stock
+    stock_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)   # what a return took off the stock, a discount off the cost
     net_cents: Mapped[int] = mapped_column(BigInteger)                       # what the supplier credited
     active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
 

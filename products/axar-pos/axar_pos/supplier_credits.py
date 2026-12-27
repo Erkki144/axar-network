@@ -5,7 +5,7 @@ invoice charged but the receiving check did not find (``receiving_checks`` of a 
 charges nothing, and its invoice is accepted for the received quantity only, so a note's own check owes nothing.
 
 A credit note names the things it settles, each with its own amount. Each thing is settled by one live credit note.
-Neither moves stock or cost: the goods left with the return, or never came. Where the credit differs from what
+That moves neither stock nor cost: the goods left with the return, or never came. Where the credit differs from what
 was owed, both amounts are kept and shown; the difference is not named a cost (owner gate 18.12).
 
 A credit note may also put down the price of goods of a posted invoice (``discount:<invoice>`` for all of it,
@@ -23,7 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import inventory
-from .inventory import Conflict, DuplicateDocument, InvalidInventory, NotFound
+from .inventory import Conflict, DuplicateDocument, InvalidInventory, NotFound, muldiv
 from .models import (Item, PriceVariance, StockMovement, Supplier, SupplierCredit, SupplierCreditLine, SupplierDocument,
                      SupplierReturn)
 from .money import allocate_half_up
@@ -118,20 +118,26 @@ def owed(s: Session, tenant_id: str, *, supplier_id: int | None = None, warehous
     return sorted(out, key=lambda x: (x["date"], x["doc_no"], x["source"]))
 
 
-def _thing(source: str) -> str:
-    """The source without its count: the same goods may be put down again by another credit note."""
-    return source.rsplit(":", 1)[0] if source.startswith("discount:") and source.count(":") == 3 else source
-
-
-def _says(credit_no: str, credit_date: date, lines) -> tuple:
-    return credit_no, credit_date, sorted((_thing(x), c) for x, c in lines)
+def _says_the_same(c: SupplierCredit, credit_date: date, lines: list[tuple[str, int]]) -> bool:
+    """The same paper sent again: the same day and the same amounts of the same things. An invoice put down as a
+    whole is kept by its goods, and the same goods may be put down again by another note (the count at the end)."""
+    kept: dict[str, int] = defaultdict(int)
+    for x in c.lines:
+        kept[x.source] += x.net_cents
+        if x.source.startswith("discount:"):
+            kept[x.source.rsplit(":", 1)[0]] += x.net_cents
+            kept[f"discount:{x.document_id}"] += x.net_cents
+    return (c.credit_date == credit_date and sum(x.net_cents for x in c.lines) == sum(v for _, v in lines)
+            and all(kept.get(x) == v for x, v in lines))
 
 
 def _spelled_out(s: Session, tenant_id: str, supplier_id: int, lines: list[tuple[str, int]]) -> tuple[list[tuple[str, int]], dict[str, dict]]:
-    """A discount of a whole invoice falls on its goods by what they cost. Returns the lines, one for each of the
-    goods, and what is known of the discounted ones."""
-    D = SupplierDocument
-    docs, out, known = {}, [], {}
+    """The discounts, one line for each of the goods: a discount of a whole invoice falls on them by what is left of
+    their price. Returns the lines and what is known of the discounted ones. The supplier is locked by now, so no
+    other credit note changes what is left."""
+    D, L = SupplierDocument, SupplierCreditLine
+    docs: dict[str, SupplierDocument] = {}
+    asked, out, known = set(), [], {}
     for source, cents in lines:
         if not source.startswith("discount:"):
             out.append((source, cents))
@@ -142,18 +148,31 @@ def _spelled_out(s: Session, tenant_id: str, supplier_id: int, lines: list[tuple
         if d is None or len(item) > 1:
             raise InvalidInventory("a discount is of a posted invoice of this supplier")
         docs[doc_id] = d
-        bought = _bought(s, d)
-        if item:
-            bought = {i: c for i, c in bought.items() if str(i) == item[0]}
-        if not bought:
+        gone = _discounts(s, tenant_id, [doc_id])
+        left = {i: c - gone.get((doc_id, i), 0) for i, c in _bought(s, d).items() if not item or str(i) == item[0]}
+        if not left:
             raise InvalidInventory("these goods are not on the invoice")
-        for (i, _), part in zip(bought.items(), inventory._split(cents, list(bought.values())), strict=True):
-            if part:
-                x = f"discount:{doc_id}:{i}"
-                out.append((x, part))
-                known[x] = {"document": d, "document_id": d.id, "item_id": i, "qty_micro": 0, "net_cents": part,
-                            "stock_cents": None, "bought": _bought(s, d)[i]}
+        if cents > sum(left.values()):
+            raise InvalidInventory("a discount is not more than the goods cost")
+        for i, part in zip(left, inventory._split(cents, list(left.values())), strict=True):
+            if not part:
+                continue
+            x = f"discount:{doc_id}:{i}"
+            if x in asked:
+                raise InvalidInventory("name each thing the credit note settles once")
+            asked.add(x)
+            n = s.scalar(select(func.count()).select_from(L).where(L.tenant_id == tenant_id, L.source.startswith(f"{x}:"))) or 0
+            out.append((f"{x}:{n + 1}", part))
+            known[out[-1][0]] = {"document_id": d.id, "item_id": i, "qty_micro": 0, "net_cents": part,
+                                 "stock_cents": _cost_of(s, d, i, part)}
     return out, known
+
+
+def _cost_of(s: Session, d: SupplierDocument, item_id: int, net: int) -> int:
+    """What a discount takes off the cost: also its VAT, where the VAT of the goods is a cost (``_line_costs``)."""
+    lines = [x for x in inventory.received_lines(s, d) if x.item_id == item_id]
+    return net + sum(muldiv(part, x.vat_rate_bp, 10000)
+                     for x, part in zip(lines, inventory._split(net, [x.net_cents for x in lines]), strict=True) if not x.vat_recoverable)
 
 
 def _place(s: Session, tenant_id: str, c: SupplierCredit, *, sign: int, now: datetime) -> None:
@@ -171,19 +190,29 @@ def _place(s: Session, tenant_id: str, c: SupplierCredit, *, sign: int, now: dat
             at = came[(paper.note_id or d.matches_document_id or d.id), ln.item_id]
             at[0] += ln.qty_micro
             at[1] += ln.net_cents
-
-        def todo(d=d, notes=notes, came=came, mine=tuple(by_doc[doc_id])):
-            for x in sorted(mine, key=lambda x: x.item_id):
-                groups = inventory.inflow_groups(s, tenant_id, x.item_id, [n for n in notes if came.get((n.id, x.item_id), (0,))[0]])
-                parts = inventory._split(x.net_cents, [sum(came[n, x.item_id][1] for n in ids) for _, ids, _ in groups])
-                for (wh_id, ids, ins), part in zip(groups, parts, strict=True):
-                    yield x.item_id, wh_id, ins, sum(came[n, x.item_id][0] for n in ids), sign * part
-
         s.flush()
         ref = (StockMovement.tenant_id == tenant_id, StockMovement.ref_type == "supplier_credit", StockMovement.ref_id == str(c.id))
         seq = (s.scalar(select(func.count()).select_from(StockMovement).where(*ref)) or 0) + (s.scalar(
             select(func.count()).select_from(PriceVariance).where(PriceVariance.tenant_id == tenant_id,
                                                                   PriceVariance.credit_id == c.id)) or 0)
+        back: dict[int, int] = defaultdict(int)          # what stayed open goes back as it stood, not to any goods
+        if sign > 0:
+            for v in list(s.scalars(select(PriceVariance).where(
+                    PriceVariance.tenant_id == tenant_id, PriceVariance.credit_id == c.id,
+                    PriceVariance.document_id == doc_id).order_by(PriceVariance.id))):
+                s.add(PriceVariance(tenant_id=tenant_id, document_id=doc_id, credit_id=c.id, seq=seq, item_id=v.item_id,
+                                    at_item_id=v.at_item_id, warehouse_id=v.warehouse_id, amount_cents=-v.amount_cents,
+                                    reason=v.reason, business_date=c.credit_date, created_at=now))
+                back[v.item_id] -= v.amount_cents
+                seq += 1
+
+        def todo(d=d, notes=notes, came=came, mine=tuple(by_doc[doc_id]), back=back):
+            for x in sorted(mine, key=lambda x: x.item_id):
+                groups = inventory.inflow_groups(s, tenant_id, x.item_id, [n for n in notes if came.get((n.id, x.item_id), (0,))[0]])
+                parts = inventory._split(x.stock_cents - back[x.item_id], [sum(came[n, x.item_id][1] for n in ids) for _, ids, _ in groups])
+                for (wh_id, ids, ins), part in zip(groups, parts, strict=True):
+                    yield x.item_id, wh_id, ins, sum(came[n, x.item_id][0] for n in ids), sign * part
+
         touched = inventory._book_difference(s, tenant_id, todo, document_id=d.id, credit_id=c.id, seq=seq,
                                              bdate=c.credit_date, now=now)
         for wh_id, item_ids in touched.items():
@@ -217,32 +246,19 @@ def create(s: Session, tenant_id: str, *, supplier_id: int, credit_no: str, cred
     if s.scalar(select(Supplier.id).where(Supplier.id == supplier_id, Supplier.tenant_id == tenant_id).with_for_update()) is None:
         raise NotFound("supplier not found")
 
+    asked = lines
+
     def same() -> SupplierCredit | None:
         c = s.scalar(select(SupplierCredit).where(
             SupplierCredit.tenant_id == tenant_id, SupplierCredit.supplier_id == supplier_id,
             SupplierCredit.credit_no == credit_no, SupplierCredit.cancelled_at.is_(None)))
-        if c is not None and _says(c.credit_no, c.credit_date, [(x.source, x.net_cents) for x in c.lines]) != _says(
-                credit_no, credit_date, lines):
+        if c is not None and not _says_the_same(c, credit_date, asked):
             raise DuplicateDocument("this credit note number of the supplier is already in use")
         return c
 
-    lines, known = _spelled_out(s, tenant_id, supplier_id, lines)
-    if len({x for x, _ in lines}) != len(lines):
-        raise InvalidInventory("name each thing the credit note settles once")
     if (c := same()) is not None:
         return c, False
-    if known:                              # by now no other note of this supplier is being written
-        gone = _discounts(s, tenant_id, [x["document_id"] for x in known.values()])
-        L, counted = SupplierCreditLine, []
-        for x, cents in lines:
-            if (k := known.get(x)) is not None:
-                if cents > k["bought"] - gone.get((k["document_id"], k["item_id"]), 0):
-                    raise InvalidInventory("a discount is not more than the goods cost")
-                n = s.scalar(select(func.count()).select_from(L).where(L.tenant_id == tenant_id, L.source.startswith(f"{x}:"))) or 0
-                known[f"{x}:{n + 1}"] = k
-                x = f"{x}:{n + 1}"
-            counted.append((x, cents))
-        lines = counted
+    lines, known = _spelled_out(s, tenant_id, supplier_id, lines)
     all_of = {x["source"]: x for x in owed(s, tenant_id, supplier_id=supplier_id, settled=True)} | known
     if any(x not in all_of for x, _ in lines):
         raise InvalidInventory("the supplier does not owe this")

@@ -268,7 +268,7 @@ def inspect_discounts(s, tenant):
     end. Its cost of sales is told sale line by sale line, as for an invoice."""
     says, moved, told, per_sale = Counter(), Counter(), Counter(), Counter()
     L = SupplierCreditLine
-    for credit, active, cents in s.execute(select(L.credit_id, L.active, func.sum(L.net_cents)).where(
+    for credit, active, cents in s.execute(select(L.credit_id, L.active, func.sum(L.stock_cents)).where(
             L.tenant_id == tenant, L.source.like("discount:%")).group_by(L.credit_id, L.active)):
         says[str(credit)] -= int(cents) if active else 0
     M = StockMovement
