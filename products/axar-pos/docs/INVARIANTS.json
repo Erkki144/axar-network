@@ -207,9 +207,18 @@
         "F49",
         "F51",
         "F64",
-        "F111"
+        "F111",
+        "F135"
       ],
       "backend": [
+        {
+          "node": "tests/test_prime_totp_replay.py::test_overlapping_totp_windows_never_accept_same_displayed_code_twice",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_prime_totp_replay.py::test_collision_after_clock_advances_is_not_a_replay_bypass",
+          "minimum_cases": 1
+        },
         {
           "node": "tests/test_revoked_till_stops.py::test_a_signed_in_cashier_can_neither_sell_nor_refund_any_more",
           "minimum_cases": 1
