@@ -227,3 +227,29 @@ def test_compare_flags_a_shorter_flow_elsewhere_as_better_ux(tmp_path):
     assert len(r["better_ux_elsewhere"]) == 2         # shallower and fewer interactions
     assert c["summary"]["better_ux_elsewhere"] == 1
     assert "Parem kasutuslahendus" in compare.to_markdown(c)
+
+
+TABS = """<!doctype html><meta charset="utf-8"><title>tabs</title><nav id="n"></nav><h1 id="h"></h1>
+<script>
+const top_ = ['Avaleht', 'Müük', 'Arved', 'Seaded', 'Ladu']; const store = ['Avaleht', 'Kaubad', 'Laod'];
+const show = (menu, at) => { document.getElementById('h').textContent = at; const n = document.getElementById('n'); n.replaceChildren();
+  for (const x of menu) { const b = document.createElement('button'); b.textContent = x; if (x === at) b.setAttribute('aria-current', 'page');
+    b.onclick = () => show(x === 'Ladu' || (menu === store && x !== 'Avaleht') ? store : top_, x); n.append(b); } };
+show(top_, 'Avaleht');
+</script>"""
+
+
+def test_the_same_menu_is_walked_once_and_another_menu_is_still_explored(browser, pages, tmp_path, monkeypatch):
+    """CI 27.12: every pair of the office's tabs was pressed, which took over seven minutes. Every screen is still found."""
+    from axar_scout import explore as module
+    d, base, *_ = pages
+    (d / "tabs.html").write_text(TABS, encoding="utf-8")
+    opened = []
+    real = module.Session
+    monkeypatch.setattr(module, "Session", lambda *a, **k: opened.append(1) or real(*a, **k))
+    t = from_dict({"id": "tabs", "name": "tabs", "base_url": base, "authorization": AUTH, "entry": ["/tabs.html"],
+                   "limits": {"delay_ms": 0, "settle_ms": 50, "max_depth": 2}})
+    m = explore(browser, t, tmp_path / "s", None)
+    assert {" > ".join(s["clicks"]) for s in m["states"]} == {
+        "", "Müük", "Arved", "Seaded", "Ladu", "Ladu > Kaubad", "Ladu > Laod"}
+    assert len(opened) == 1 + 4 + 3                                       # not 1 + 4 + 4 * 4: the store's menu only

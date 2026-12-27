@@ -3447,6 +3447,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.put("/api/v1/inventory/item-groups/{group_id}")
     def inv_item_group_save(group_id: int, body: ItemGroupIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)                       # F125: it holds in every place
         g, was = item_groups.save_group(s, who.tenant_id, group_id=group_id, actor=who.staff_id,
                                         now=settings.clock(), **body.model_dump())
         changed_by(s, who, "stock.item_group_saved", {"group": g.id, "was": was, "now": item_groups.group_out(g)})
@@ -3456,6 +3457,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/inventory/items/regroup")
     def inv_items_regroup(body: ItemMoveIn, who: Stockkeeper, s: Db):
         """Move items to a group (or out of every group). ``preview`` shows the same list, writes nothing."""
+        tenant_wide(who)                       # F125: it holds in every place
         changes = item_groups.move_items(s, who.tenant_id, body.item_ids, body.group_id, preview=body.preview)
         if body.preview:
             s.rollback()
@@ -3486,6 +3488,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.put("/api/v1/inventory/packs/{pack_id}")
     def inv_pack_update(pack_id: int, body: PackUpdateIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)                       # F125: it holds in every place
         p = s.scalar(select(inventory.ItemPack).where(inventory.ItemPack.id == pack_id,
                                                       inventory.ItemPack.tenant_id == who.tenant_id))
         was = None if p is None else {"name": p.name, "active": p.active}
@@ -3696,6 +3699,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/inventory/recipes", status_code=201)
     def inv_recipe(body: RecipeIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)                       # F125: it holds in every place
         now = settings.clock()
         today, valid_from = services.business_date_for(now, settings), body.valid_from
         if valid_from == now.astimezone(ZoneInfo(settings.business_timezone)).date():
@@ -3721,6 +3725,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/inventory/items/{item_id}/used-in")
     def inv_change_use(item_id: int, body: UsedInIn, who: Stockkeeper, s: Db):
         """Other goods or another quantity in many recipes at once: the same right as saving each of them."""
+        tenant_wide(who)                       # F125: it holds in every place
         now = settings.clock()
         today = services.business_date_for(now, settings)
         saved = recipe_use.change_use(s, who.tenant_id, item_id, [x.model_dump() for x in body.lines], today=today, now=now)

@@ -21,4 +21,4 @@ def test_a_cost_preview_goes_only_through_the_guard_against_late_answers():
     """F59: ``costPreview`` drops an answer to an earlier input; a second, unguarded call would not.
     The behaviour itself is proved in tests_e2e/test_kitchen_units_ui.py."""
     source = (OFFICE / "inventory.mjs").read_text(encoding="utf-8")
-    assert source.count("/recipes/preview") == 1 and source.count("costPreview(") == 3   # defined, recipe, batch
+    assert source.count("/recipes/preview") == 1 and source.count("costPreview(") == 5   # defined; recipe and batch, each filled in or only read
