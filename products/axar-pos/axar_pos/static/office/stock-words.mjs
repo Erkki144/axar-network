@@ -20,6 +20,7 @@ export const SAID = [
   [/nobody follows this recipe now: (.+)/, (m) => `Retsepti „${m[1]}“ praegu ei kasutata. Muuda seda retsepti lehel.`],
   [/the same recipe is given twice/, () => 'Sama retsept on nimekirjas kaks korda. Ava vaade uuesti.'],
   [/these goods are on a draft document: (.+)/, (m) => `Kaup on kinnitamata ostudokumendil ${m[1]}. Kinnita või kustuta see enne.`],
+  [/these goods are ordered and on their way: (.+)/, (m) => `Kaup on tellitud ja teel (tarnija ${m[1]}). Võta see enne vastu või vajuta tellimuse juures „Rohkem ei tule“ või „Tühista tellimus“: Laoseis → Tellimine.`],
   [/these goods are out of use: (.+)/, (m) => `Kaup „${m[1]}“ ei ole kasutusel. Võta see enne kasutusse: Kaubad → Kasutusest väljas.`],
   [/the same goods are given twice/, () => 'Sama kaup on nimekirjas kaks korda. Ava vaade uuesti.'],
   [/these goods were ordered or arrived meanwhile/, () => 'Seda kaupa telliti või võeti vastu vahepeal. Nimekiri on nüüd värske: vaata kogused üle.'],

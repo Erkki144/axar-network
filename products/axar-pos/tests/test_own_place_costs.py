@@ -169,6 +169,10 @@ def test_the_live_cost_of_a_recipe_is_counted_with_the_own_warehouse(three):
     body = {"product_id": k["product"], "lines": [{"item_id": k["meat"], "qty_micro": KG // 5}]}
     assert ok(k["m"].post(f"{I}/recipes/preview", body))["cost_per_unit_cents"] == 100          # 0.2 kg x 5 euros
     assert ok(k["adm"].post(f"{I}/recipes/preview", body))["cost_per_unit_cents"] > 1000        # the dearest place
+    used, = [x for x in ok(k["m"].get(f"{I}/items/{k['meat']}/used-in"))["recipes"] if x["product_id"]]
+    same = {"lines": [{"recipe_id": used["recipe_id"], "item_id": k["meat"], "qty_micro": KG // 5}]}
+    assert ok(k["m"].post(f"{I}/items/{k['meat']}/used-in/preview", same))[0]["then"]["cost_cents"] == 100
+    assert ok(k["adm"].post(f"{I}/items/{k['meat']}/used-in/preview", same))[0]["then"]["cost_cents"] > 1000
     only_there = ok(k["adm"].post(f"{I}/items", {"sku": "KALA", "name": "Kala", "kind": "ingredient", "uom": "kg"}))["id"]
     k["meat"] = only_there
     buy(k, "far", 7, 8_8887)

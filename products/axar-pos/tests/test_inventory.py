@@ -261,12 +261,14 @@ def test_failed_operations_write_nothing(a, inv):
 
 
 def test_sale_without_default_warehouse_blocks_consumer_instead_of_skipping(a, inv, app):
-    from axar_pos.models import EventConsumer, Warehouse
+    from axar_pos.models import EventConsumer, SalesWarehouseSetting, Warehouse
 
     deliver(inv)
     recipe(inv)
     with app.state.session_factory() as s:
-        s.get(Warehouse, inv["wh"]).is_default = False
+        w = s.get(Warehouse, inv["wh"])
+        w.is_default = False                     # and its history says so (the office cannot do this)
+        s.add(SalesWarehouseSetting(tenant_id="t-a", location_id=w.location_id, since=inv["settings"].clock()))
         s.commit()
     a.open_drawer()
     a.sell([("SUPP", 1)], GROSS_10_NET)

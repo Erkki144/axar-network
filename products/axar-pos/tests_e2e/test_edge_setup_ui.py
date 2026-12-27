@@ -12,7 +12,7 @@ from datetime import date, datetime, timezone
 import httpx
 import pytest
 from playwright.sync_api import expect
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from axar_pos import auth, catalog, inventory, services
@@ -255,7 +255,8 @@ def test_goods_returned_while_the_centre_is_down_go_back_to_stock(new_till, auth
 
 
 def test_a_return_the_centre_cannot_put_back_is_accepted_as_money_in_office(new_till, auth_server):
-    """#48: OFFICE made the product a recipe before the till's day arrived. "Proovi uuesti" could never help."""
+    """#48: OFFICE made the product a recipe and the till, cut off, still sold it as a sealed pack. "Proovi uuesti"
+    could never help. (Changed only after the sale, the return is simply put back: F107.)"""
     item = return_a_sealed_pack(new_till, auth_server)
     db = create_engine(auth_server.env["AXAR_POS_DATABASE_URL"])
     with Session(db) as s, s.begin():
@@ -264,6 +265,8 @@ def test_a_return_the_centre_cannot_put_back_is_accepted_as_money_in_office(new_
         services.set_stock_mode(s, coffee.tenant_id, coffee, "none", None, now)
         inventory.set_recipe(s, coffee.tenant_id, product_id=coffee.id, output_item_id=None, lines=[(item, 1_000_000)],
                              yield_micro=1_000_000, valid_from=date(2026, 1, 1), now=now, today=now.date())
+        s.flush()
+        s.execute(text("UPDATE product_stock_settings SET since = '2026-01-01 00:00:00.000000'"))    # before the sale
     db.dispose()
     auth_server.start()
     until(lambda: len(rows(auth_server, DeviceInbox)) == 3, 60)

@@ -88,6 +88,10 @@ class Work:
             self.doc(wh, post=True, qty=500)
         a("POST", "/api/v1/inventory/recipes", {"output_item_id": self.goods["Taigen"], "yield_micro": 1_000_000,
                                                 "valid_from": "2026-01-01", "lines": [{"item_id": self.goods["Jahu"], "qty_micro": 500_000}]})
+        # The very first recipe also changes what the product takes from stock (F107 keeps that); the job is a next version.
+        soup = next(o["id"] for o in a("GET", "/api/v1/inventory/offers") if o["name"] == "Päevasupp")
+        a("POST", "/api/v1/inventory/recipes", {"product_id": soup, "valid_from": "2026-01-01",
+                                                "lines": [{"item_id": self.goods["Kartul"], "qty_micro": 50_000}]})
         a("PUT", "/api/v1/admin/pos-settings", {"offline_limit_hours": 72})
         roles = [{"role": "owner"}] if self.role == "owner" else [{"role": "manager", "location_id": self.here["id"]}]
         who = a("POST", "/api/v1/admin/staff", {"display_name": "Kontor", "roles": roles})["id"]
@@ -451,6 +455,24 @@ def staff(w):
     return "#staff-new-save"
 
 
+def staff_change(w):
+    """A name with a typo and one more role: the same person (F112)."""
+    x = w.api("POST", "/api/v1/admin/staff", {"display_name": f"Mrai {w.n}", "roles": [{"role": "waiter", "location_id": w.here["id"]}]})
+    office(w, "staff")
+    w.tap(f"[data-staff='{x['id']}'] .staff-change-open")
+    w.type("#staff-change-name", f"Mari-Liis {w.n}")
+    w.tap("#staff-role-add")
+    return "#staff-change-save"
+
+
+def staff_return(w):
+    """Somebody who left comes back as the same person (F124)."""
+    x = w.api("POST", "/api/v1/admin/staff", {"display_name": f"Suvi {w.n}", "roles": [{"role": "waiter", "location_id": w.here["id"]}]})
+    w.api("POST", f"/api/v1/admin/staff/{x['id']}/deactivate")
+    office(w, "staff")
+    return f"[data-staff='{x['id']}'] .staff-return"
+
+
 def device(w):
     office(w, "devices")
     w.tap("#device-create > summary")
@@ -538,16 +560,16 @@ def bank_closed(w):
 
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, goods, goods_edit, goods_group, pack, transfer,
         write_off, count_start, recipe, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price,
-        product_group, price_list, staff, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
+        product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, price, product_group, price_list, staff, device, settings, place}
+WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, price, product_group, price_list, staff, staff_change, staff_return, device, settings, place}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, goods: 2, goods_edit: 3, goods_group: 2,
         pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
-        product_new_group: 5, product_card: 3, variant: 4, price: 3, product_group: 3, price_list: 2, staff: 3, device: 3, table: 3,
+        product_new_group: 5, product_card: 3, variant: 4, price: 3, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
 
 
@@ -584,7 +606,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 101
+SAVES = 105
 PARTS = 4
 
 
