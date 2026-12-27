@@ -727,9 +727,24 @@ def test_sync_push_only_for_the_devices_own_journal_and_quarantine_needs_a_manag
 
 def test_bank_lines_and_invoices_are_back_office_only(shop):
     """Button audit G3: the statement lines say who paid what - not for a till session."""
-    for path in ("/api/v1/receivables/bank-transactions", "/api/v1/receivables/invoices"):
+    for path in ("/api/v1/receivables/bank-transactions", "/api/v1/receivables/invoices",
+                 "/api/v1/receivables/summary", "/api/v1/receivables/invoices?view=open"):
         assert shop["till"].get(path).status_code == 403                  # cashier till
         assert shop["adm"].get(path).status_code == 200                   # owner back office
+
+
+def test_only_the_back_office_decides_what_a_bank_line_was_for(shop):
+    """F106: a cashier's till neither sees the unpaid invoices offered for a line nor closes it."""
+    path = "/api/v1/receivables/bank-transactions"
+    assert shop["adm"].post("/api/v1/receivables/bank-import", {"lines": [
+        {"bank_tx_id": "B-1", "booked_date": "2026-03-10", "amount_cents": 500, "reference": "", "payer": "X"}]}).status_code == 200
+    line = shop["adm"].get(path).json()[0]
+    ask = lambda who: who.post(f"{path}/{line['id']}/decisions", {"version": 0, "note": "Ei ole arve makse"},      # noqa: E731
+                               headers={"Idempotency-Key": "bank-line-decision-1"})
+    assert shop["till"].get(f"{path}/{line['id']}/invoices").status_code == 403
+    assert ask(shop["till"]).status_code == 403 and shop["adm"].get(path).json()[0]["needs_review"] is True
+    assert shop["adm"].get(f"{path}/{line['id']}/invoices").json() == []
+    assert ask(shop["adm"]).status_code == 201 and shop["adm"].get(path).json()[0]["needs_review"] is False
 
 
 def test_losses_report_is_back_office_only(shop):
