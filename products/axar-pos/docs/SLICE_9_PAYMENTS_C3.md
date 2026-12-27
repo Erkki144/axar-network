@@ -48,7 +48,9 @@ Bank lines are append-only (ORM guard + PostgreSQL grants: no UPDATE/DELETE).
 | GET | `/api/v1/orders/{id}/bill` | sale (cashier, waiter, manager) |
 | POST | `/api/v1/orders/{id}/payments` (`Idempotency-Key`) | sale; `method` = `cash` (`tendered_cents`) \| `card` (`simulate` = `approved`/`declined`/`timeout`) \| `transfer` (`customer_name`, `customer_code`, `due_days`) |
 | POST | `/api/v1/payments/{id}/reconcile` | sale; asks the MOCK provider about an `unknown` card payment (idempotent) |
-| GET | `/api/v1/receivables/invoices` | manager (`receivables`) |
+| GET | `/api/v1/receivables/summary` | manager (`receivables`) – whole-company balance, never a page |
+| GET | `/api/v1/receivables/invoices?view=all\|open\|closed&before=&limit=` | manager (`receivables`) |
+| GET | `/api/v1/receivables/bank-transactions?view=all\|review&before=&limit=` | manager (`receivables`) |
 | POST | `/api/v1/receivables/bank-import` | manager (`receivables`) |
 
 `/api/v1/operations/{key}` now also answers for payments (crash recovery).
