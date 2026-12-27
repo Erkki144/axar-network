@@ -435,6 +435,21 @@ def variant(w):
     return "#variant-add"
 
 
+def extra(w):
+    _card(w)
+    w.type("#extra-name", f"Siirup {w.n}")
+    w.type("#extra-price", "0,50")
+    return "#extra-add"
+
+
+def extra_known(w):
+    """The milk that another coffee has already."""
+    w.api("POST", "/api/v1/catalog/products", {"name": f"Piim {w.n}", "base_price_cents": 50})
+    _card(w)
+    w.type("#extra-name", f"Piim {w.n}")
+    return "#extra-add"
+
+
 def price(w):
     _card(w)
     w.type("tr[data-list=base] .cat-new-price", f"5,{w.n % 100:02d}")
@@ -566,17 +581,17 @@ def bank_closed(w):
 
 
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, goods, goods_edit, goods_group, pack, transfer,
-        write_off, count_start, recipe, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price,
+        write_off, count_start, recipe, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, extra, extra_known, price,
         product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
+WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, extra, extra_known, price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, goods: 2, goods_edit: 3, goods_group: 2,
         pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
-        product_new_group: 5, product_card: 3, variant: 4, price: 3, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
+        product_new_group: 5, product_card: 3, variant: 4, extra: 4, extra_known: 3, price: 3, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
 
 
@@ -613,7 +628,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 106
+SAVES = 108
 PARTS = 4
 
 
