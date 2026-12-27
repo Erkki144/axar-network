@@ -43,6 +43,7 @@ class NoCacheStatic(StaticFiles):
 
 from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync, today as today_page
 from . import setup as first_run
+from . import people_admin
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
@@ -1155,6 +1156,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             status = response.status_code
             response.headers["X-Request-ID"] = rid
+            if request.url.path.startswith("/api/v1/people/") or request.url.path=="/api/v1/admin/people/portal-invites":
+                response.headers["Cache-Control"]="no-store"
             for name, value in browser_guard.HEADERS.items():
                 response.headers.setdefault(name, value)
             return response
@@ -1291,6 +1294,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return RedirectResponse("/office/", status_code=307)
 
     app.mount("/office", NoCacheStatic(directory=STATIC / "office", html=True), name="office")
+    app.mount("/people", NoCacheStatic(directory=STATIC / "people", html=True), name="people")
+
 
     @app.get("/setup", include_in_schema=False)
     def ui_setup_slash():
@@ -2184,11 +2189,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def staff_out(st) -> dict:
         return {"id": st.id, "display_name": st.display_name, "active": st.active,
                 "roles": [{"role": r.role, "location_id": r.location_id} for r in st.roles],
-                "has_pin": st.pin_hash is not None, "login": st.login,
+                "has_pin": st.pin_hash is not None, "login": st.login if st.credential_kind == "admin" else None,
                 # #81: False = legacy PIN that PIN-only login cannot find yet
                 "pin_indexed": st.pin_index is not None,
                 "register_ids": sorted(g.register_id for g in st.register_grants),
-                "has_back_office_login": st.password_hash is not None, "version": auth.staff_version(st)}
+                "has_back_office_login": st.password_hash is not None and st.credential_kind == "admin",
+                "has_people_login": st.password_hash is not None and st.credential_kind == "people", "version": auth.staff_version(st)}
 
     def device_out(d) -> dict:
         return {"id": d.id, "name": d.name, "location_id": d.location_id, "register_id": d.register_id,
@@ -2538,6 +2544,193 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Products, goods, people, places and tills by name or code, a few of each, for the office's search box.
         A location manager finds only their own places and no people. Read-only."""
         return office_search.search(s, who.tenant_id, q, _z_scope(who))
+
+    # PEOPLE management costing: initially owner-only, not a POS permission.
+    def people_owner(who: Who) -> None:
+        auth.require_admin(who)
+        if not who.demo and "owner" not in who.roles:
+            raise services.Forbidden("employee compensation and cost details are owner-only")
+
+    def people_save(s, fn):
+        try:
+            row = fn()
+            s.commit()
+            return row
+        except IntegrityError:
+            s.rollback()
+            raise services.Conflict("PEOPLE evidence changed; refresh and retry with the same request key") from None
+
+    from . import people_portal
+
+    def portal_enabled():
+        if settings.demo_identity or settings.edge_device_id or settings.edge_state:
+            raise services.Forbidden("employee portal requires central secure authentication")
+
+    @app.post("/api/v1/admin/people/portal-invites", status_code=201)
+    def people_invite(body: people_portal.InviteIn, who: Who, s: Db):
+        portal_enabled()
+        return people_portal.invite(s,who,body,settings.clock())
+
+    @app.get("/api/v1/admin/people/portal-status")
+    def portal_status(who: Who, s: Db):
+        people_owner(who)
+        return people_portal.admin_status(s,who.tenant_id)
+
+    @app.post("/api/v1/people/activate", status_code=201)
+    def people_activate(body: people_portal.ActivateIn, request: Request, s: Db):
+        portal_enabled()
+        throttle(request,"people-activate")
+        return people_portal.activate(s,body,require_box(),settings.clock())
+
+    @app.post("/api/v1/people/login")
+    def people_login(body: people_portal.LoginIn, request: Request, s: Db):
+        portal_enabled()
+        throttle(request,"login")
+        email=people_portal.canonical_email(body.email)
+        sess,raw,st=auth.password_login(s,tenant_id=body.tenant_id,login=email,password=body.password,
+           totp=body.totp,box=require_box(),settings=settings,now=settings.clock(),ip=client_ip(request),kind="people")
+        return session_out(sess,raw,st)
+
+    @app.get("/api/v1/people/schedule")
+    def personal_schedule(who: Who, s: Db, date_from: date | None=None,
+                          days: Annotated[int, Query(ge=1,le=31)]=7):
+        portal_enabled()
+        from zoneinfo import ZoneInfo
+        now=settings.clock()
+        day=date_from or now.astimezone(ZoneInfo(settings.business_timezone)).date()
+        return people_portal.schedule(s,who,day,days,settings,now)
+
+    @app.post("/api/v1/people/acknowledge")
+    def personal_ack(body: people_portal.AckIn, who: Who, s: Db):
+        portal_enabled()
+        return people_portal.acknowledge(s,who,body,settings.clock())
+
+    from . import people_shared_cost
+
+    from . import people_zero_work
+
+    @app.post("/api/v1/admin/people/zero-work",status_code=201)
+    def people_zero_work_review(body: people_zero_work.ZeroWorkIn,who: Who,s: Db):
+        people_owner(who)
+        row=people_save(s,lambda:people_zero_work.save(s,who.tenant_id,body,who.staff_id,settings.clock(),settings))
+        return people_zero_work.out(row)
+
+    @app.get("/api/v1/admin/people/shared-costs")
+    def people_shared_costs(who: Who, s: Db, period: date | None=None):
+        people_owner(who)
+        month=period or services.business_date_for(settings.clock(),settings).replace(day=1)
+        if month.day!=1: raise services.DomainError("period must start on first day of month")
+        return [people_shared_cost.out(s,who.tenant_id,r) for r in people_shared_cost.latest(s,who.tenant_id,month).values()]
+
+    @app.post("/api/v1/admin/people/shared-costs",status_code=201)
+    def people_shared_cost_save(body: people_shared_cost.SharedIn,who: Who,s: Db):
+        people_owner(who)
+        r=people_save(s,lambda:people_shared_cost.save(s,who.tenant_id,body,who.staff_id,settings.clock()))
+        return people_shared_cost.out(s,who.tenant_id,r)
+
+    from . import people_positions
+
+    @app.get("/api/v1/admin/people/planning-settings")
+    def people_planning_get(who: Who,s: Db):
+        people_owner(who)
+        return people_positions.planning(s,who.tenant_id)
+
+    @app.put("/api/v1/admin/people/planning-settings")
+    def people_planning_put(body: people_positions.PlanningIn,who: Who,s: Db):
+        people_owner(who)
+        r=people_save(s,lambda:people_positions.save_planning(s,who.tenant_id,body,settings.clock(),who.staff_id))
+        return people_positions.planning_out(r)
+
+    @app.get("/api/v1/admin/people/positions")
+    def people_positions_list(who: Who,s: Db):
+        people_owner(who)
+        return people_positions.list_all(s,who.tenant_id)
+
+    @app.post("/api/v1/admin/people/positions",status_code=201)
+    def people_position_create(body: people_positions.CreateIn,who: Who,s: Db):
+        people_owner(who)
+        r=people_save(s,lambda:people_positions.create(s,who.tenant_id,body,settings.clock(),who.staff_id))
+        return people_positions.out(r)
+
+    @app.put("/api/v1/admin/people/positions/{position_id}")
+    def people_position_change(position_id:str,body:people_positions.ChangeIn,who:Who,s:Db):
+        people_owner(who)
+        r=people_save(s,lambda:people_positions.change(s,who.tenant_id,position_id,body,settings.clock(),who.staff_id))
+        return people_positions.out(r)
+
+    @app.get("/api/v1/admin/people/terms")
+    def people_terms(who: Who, s: Db, staff_id: str | None = None):
+        people_owner(who)
+        return people_admin.terms(s, who.tenant_id, staff_id)
+
+    @app.post("/api/v1/admin/people/terms", status_code=201)
+    def people_term_save(body: people_admin.TermIn, who: Who, s: Db):
+        people_owner(who)
+        row = people_save(s, lambda: people_admin.save_term(s, who.tenant_id, body, who.staff_id, settings.clock()))
+        return people_admin.term_out(row)
+
+    @app.get("/api/v1/admin/people/work")
+    def people_work(who: Who, s: Db, business_date: date | None = None,
+                    days: Annotated[int, Query(ge=1, le=31)] = 1, calendar: bool = False):
+        people_owner(who)
+        from datetime import timedelta
+        day = business_date or services.business_date_for(settings.clock(), settings)
+        if calendar:
+            from datetime import datetime, time
+            from zoneinfo import ZoneInfo
+            tz = ZoneInfo(settings.business_timezone)
+            start = datetime.combine(day, time.min, tzinfo=tz)
+            end = datetime.combine(day + timedelta(days=days), time.min, tzinfo=tz)
+        else:
+            start, _ = people_admin.business_window(day, settings)
+            _, end = people_admin.business_window(day + timedelta(days=days-1), settings)
+        rows=[r for r in people_admin.latest_work(s, who.tenant_id) if r.starts_at < end and (r.ends_at is None or r.ends_at > start)]
+        from . import people_positions
+        ids=people_positions.linked_ids(s,who.tenant_id,[r.id for r in rows],kind="work")
+        return [people_admin.work_out(r,ids.get(r.id)) for r in rows]
+
+    @app.post("/api/v1/admin/people/work", status_code=201)
+    def people_work_save(body: people_admin.WorkIn, who: Who, s: Db):
+        people_owner(who)
+        row = people_save(s, lambda: people_admin.save_work(s, who.tenant_id, body, who.staff_id, settings.clock()))
+        return people_admin.work_out(row)
+
+    @app.get("/api/v1/admin/people/day-costs")
+    def people_costs(who: Who, s: Db, business_date: date | None = None):
+        people_owner(who)
+        day = business_date or services.business_date_for(settings.clock(), settings)
+        return [people_admin.cost_out(r) for r in people_admin.day_costs(s, who.tenant_id, day).values()]
+
+    @app.post("/api/v1/admin/people/day-costs", status_code=201)
+    def people_cost_save(body: people_admin.DayCostIn, who: Who, s: Db):
+        people_owner(who)
+        row = people_save(s, lambda: people_admin.save_day_cost(s, who.tenant_id, body, who.staff_id, settings.clock()))
+        return people_admin.cost_out(row)
+
+    @app.get("/api/v1/admin/people/recurring-costs")
+    def people_recurring(who: Who, s: Db):
+        people_owner(who)
+        return [people_admin.recurring_out(r) for r in people_admin.recurring_costs(s, who.tenant_id).values()]
+
+    @app.post("/api/v1/admin/people/recurring-costs", status_code=201)
+    def people_recurring_save(body: people_admin.RecurringCostIn, who: Who, s: Db):
+        people_owner(who)
+        row = people_save(s, lambda: people_admin.save_recurring(s, who.tenant_id, body, who.staff_id, settings.clock()))
+        return people_admin.recurring_out(row)
+
+    @app.post("/api/v1/admin/people/day-result/close", status_code=201)
+    def people_result_close(body: people_admin.ResultCloseIn, who: Who, s: Db):
+        people_owner(who)
+        row = people_save(s, lambda: people_admin.save_result_close(s, who.tenant_id, body,
+                                                                  who.staff_id, settings.clock(), settings))
+        return people_admin.close_out(row)
+
+    @app.get("/api/v1/admin/people/day-result")
+    def people_day_result(who: Who, s: Db, business_date: date | None = None):
+        people_owner(who)
+        now = settings.clock()
+        day = business_date or services.business_date_for(now, settings)
+        return people_admin.day_profit(s, who.tenant_id, day, now, settings)
 
     @app.get("/api/v1/admin/sales-report")
     def admin_sales_report(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,

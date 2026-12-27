@@ -101,7 +101,8 @@ class Session:
         return f.name
 
     def inventory(self) -> dict:
-        return self.page.evaluate(JS, {"navSelectors": self.target.nav_selectors, "mark": None})
+        return self.page.evaluate(JS, {"navSelectors": self.target.nav_selectors, "mark": None,
+                                       "rootOnceSelector": self.target.limit.get("root_once_selector")})
 
     def stable_inventory(self, max_ms: int = 4000, step_ms: int = 200) -> dict:
         """The inventory once the screen stopped changing: no API call in flight and two reads ``step_ms``
@@ -290,6 +291,10 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
         return None, None
 
     path_sig: dict[tuple, str] = {}
+    # Opt-in only for an application's declared stable root navigation IDs.
+    # Do not prune anonymous, local or duplicate IDs in a different context.
+    root_once: dict[str, set[str]] = {}
+    root_pruned = 0
     deadline = time.monotonic() + lim["max_seconds"]
     while queue and len(states) < lim["max_states"] and time.monotonic() < deadline:
         entry, clicks = queue.popleft()
@@ -315,10 +320,22 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
             log(f"{sid} depth={len(clicks)} {' > '.join(state['clicks']) or entry}")
             if len(clicks) < lim["max_depth"]:
                 seen: dict[str, int] = {}
-                for n in inv["nav"][: lim["max_controls_per_state"]]:
+                nav = inv["nav"][: lim["max_controls_per_state"]]
+                ids = [n.get("root_once_id") for n in nav]
+                unique_ids = {k for k in ids if k and ids.count(k) == 1}
+                if not clicks:
+                    # Root-selected screen was observed; all other eligible IDs
+                    # are about to be queued from the root once.
+                    root_once[entry] = {n["root_once_id"] for n in nav
+                                        if n.get("root_once_id") in unique_ids and
+                                        (n["selected"] or (not n.get("disabled") and not target.skips(n["name"])))}
+                for n in nav:
                     occ = seen.get(n["name"], 0)
                     seen[n["name"]] = occ + 1
-                    if n["selected"] or target.skips(n["name"]):
+                    if n["selected"] or n.get("disabled") or target.skips(n["name"]):
+                        continue
+                    if clicks and n.get("root_once_id") in unique_ids and n["root_once_id"] in root_once.get(entry, set()):
+                        root_pruned += 1
                         continue
                     queue.append((entry, clicks + [(n["name"], occ)]))
             time.sleep(lim["delay_ms"] / 1000)
@@ -335,7 +352,8 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
     return {"states": sorted(states.values(), key=lambda s: s["id"]), "edges": edges,
             "blocked_requests": _dedupe(blocked), "page_errors": sorted(set(errors))[:50],
             "requests": requests, "seconds": round(time.perf_counter() - started, 1),
-            "truncated": bool(queue), "stopped_by_time": time.monotonic() >= deadline}
+            "truncated": bool(queue), "stopped_by_time": time.monotonic() >= deadline,
+            "root_navigation_revisits_pruned": root_pruned}
 
 
 def log(msg: str) -> None:

@@ -235,6 +235,16 @@ def migrate(engine: Engine) -> None:
         with engine.begin() as conn:
             had = set(inspect(conn).get_table_names())
             Base.metadata.create_all(conn)
+            # New PEOPLE references include tenant_id AND identity; existing SQLite
+            # parents need the composite unique indexes, not a row rewrite.
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_staff_tenant_id ON staff (tenant_id, id)")
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_location_tenant_id ON locations (tenant_id, id)")
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_people_work_staff_id ON people_work_revisions (tenant_id, staff_id, id)")
+            if "credential_kind" not in {c["name"] for c in inspect(conn).get_columns("staff")}:
+                conn.exec_driver_sql("ALTER TABLE staff ADD COLUMN credential_kind VARCHAR(8) NOT NULL DEFAULT 'admin'")
+            if "people_positions" not in had and "people_work_revisions" in had:
+                import importlib
+                importlib.import_module("axar_pos.migrations.versions.0070_people_positions").backfill(conn)
             # 0063: what stands now is known from now on; how it was before the upgrade is not claimed.
             if "products" in had and "product_stock_settings" not in had:
                 conn.exec_driver_sql("""INSERT INTO product_stock_settings (tenant_id, product_id, mode, item_id, since)
