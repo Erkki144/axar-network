@@ -78,6 +78,8 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    Ühendatud #325: müügikoha hinnakirjad failist ja tagasi.
    Ühendatud #337: partii retseptid failist ja tagasi; fail ei kirjuta üle samal hetkel käsitsi
    salvestatud retsepti (F105).
+   Kassamenüü vaates saab nuppe ja rühmi järjestada nooltega või lohistades, lisada mitu toodet korraga ja alustada
+   müügirühmadest ühe vajutusega; avaldamine on lehe ülaosas.
    G2 / #40 MS1a–i: eraldi müügikoha menüüpuu, sama toote mitu kuvamisnuppu, mustand ja muutmatu väljaanne,
    allkirjastatud offline-transport, tegelik kassavaade, seadme püsiva salvestuse kinnitus ja müügihetke rühmatee koos rühmaaruandega.
    Mahukas offline-rühmatõend jõuab eraldi algse räsiga kontrollitud tõendina; raha ja tšekk ei muutu.

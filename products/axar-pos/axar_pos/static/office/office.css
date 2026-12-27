@@ -288,3 +288,16 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .report-beside th:first-child { position: sticky; left: 0; background: #eef3f1; min-width: 130px; max-width: 220px; }
 .report-beside thead .num { white-space: normal; min-width: 96px; }
 .report-beside tfoot th, .report-beside tfoot td, .report-beside tbody td:last-child { font-weight: 700; }
+/* Till menu: groups are boxes, buttons are rows; what is dragged shows where it would land. */
+#menu-tree, #menu-tree ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.menu-group { border: 1px solid #c5d8d1; border-radius: 14px; background: #fff; padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.menu-group > strong { flex: 1 1 140px; overflow-wrap: anywhere; } .menu-group > ul { flex: 1 0 100%; }
+.menu-tile { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 8px; border-radius: 10px; background: #f3f8f6; overflow-wrap: anywhere; }
+.menu-tile > span:nth-child(2) { font-weight: 700; } .menu-tile > .muted { flex: 1 1 120px; }
+.menu-group[draggable=true], .menu-tile[draggable=true] { cursor: grab; }
+.menu-drop { outline: 3px solid #3685c6; outline-offset: 1px; }
+.menu-order { display: inline-flex; gap: 4px; }
+.office-app #menu-studio .secondary-btn { width: auto; margin-top: 0; } .office-app .menu-order .secondary-btn { min-width: 48px; padding: 0; }
+.menu-pick { max-height: 340px; overflow-y: auto; border: 1px solid #c5d8d1; border-radius: 12px; background: #fff; padding: 4px 12px; margin: 8px 0; max-width: 560px; }
+.office-app #menu-add-many, .office-app #menu-from-groups, .office-app #menu-publish { width: auto; min-width: 220px; }
+.menu-top { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; justify-content: space-between; margin: 8px 0; }

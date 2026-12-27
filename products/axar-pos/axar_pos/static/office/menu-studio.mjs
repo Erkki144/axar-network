@@ -19,11 +19,13 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
     finally { if(turn===epoch) busy=false; }
   }
   // Each edit is a persisted draft, not a local-only form. An exact retry is safe.
-  async function edit(layout, expected=model?.draft.version) {
+  // ``focus``: the button that is pressed again and again (order) keeps the focus after the redraw.
+  async function edit(layout, expected=model?.draft.version, focus=null) {
     if (busy || !model) return; busy=true; const turn=epoch;
     try {
       const r=await call(path(),{method:'PUT',body:{expected_version:expected,layout}});
       if(turn!==epoch) return; model.draft=r.data; draw(); report('ok','Mustand salvestatud. Avaldatud menüü ei muutunud.');
+      const again=focus&&screen.querySelector(`[data-focus="${focus}"]`); if(again)(again.disabled?again.parentElement.querySelector('button:not(:disabled)'):again)?.focus();
     } catch(e) { if(turn===epoch) report('error',errText(e)); }
     finally { if(turn===epoch) busy=false; }
   }
@@ -143,14 +145,91 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
       baseline,field('Avaldatud allika versioon',version),field('Taaskasutuse viis',mode),inspect,result);
     return host;
   }
+  // ---------------------------------------------------------------- order: the arrays are the order on the till
+  /** The next one before or after ``row`` that stands beside it, or null at the end. */
+  function beside(list, row, same, step) {
+    const near=list.filter(same); const other=near[near.indexOf(row)+step]; return other||null;
+  }
+  function swapped(list, a, b) { return list.map(x=>x===a?b:x===b?a:x); }
+  function orderButtons(kind, row, list, same, name) {
+    const box=el('span','menu-order');
+    for(const [step,sign,words] of [[-1,'▲','ettepoole'],[1,'▼','tahapoole']]) {
+      const other=beside(list,row,same,step); const id=`${row.key}:${step}`;
+      const b=button(sign,'secondary-btn',null,()=>edit({...model.draft.layout,[kind]:swapped(list,row,other)},undefined,id));
+      b.setAttribute('aria-label',`${name}: ${words}`); b.dataset.focus=id; b.disabled=!other; box.append(b);
+    }
+    return box;
+  }
+  // With a mouse the same is done by dragging: a button onto a button (before it) or onto a group (last in it),
+  // a group onto a group (before it, beside it). Fingers and the keyboard use the arrows and „Muuda rühma“.
+  let dragged=null;
+  function draggable(node, what) {
+    node.draggable=true;
+    node.addEventListener('dragstart',(ev)=>{ev.stopPropagation(); dragged=what; ev.dataTransfer.effectAllowed='move'; ev.dataTransfer.setData('text/plain',what.row.label);});
+    node.addEventListener('dragend',()=>{dragged=null; for(const x of screen.querySelectorAll('.menu-drop'))x.classList.remove('menu-drop');});
+  }
+  function dropTarget(node, plan) {
+    node.addEventListener('dragover',(ev)=>{ if(!dragged||!plan(dragged))return; ev.preventDefault(); ev.stopPropagation(); node.classList.add('menu-drop'); });
+    node.addEventListener('dragleave',()=>node.classList.remove('menu-drop'));
+    node.addEventListener('drop',(ev)=>{ const next=dragged&&plan(dragged); if(!next)return; ev.preventDefault(); ev.stopPropagation(); dragged=null; edit(next); });
+  }
+  function placeBefore(layout, row, group, before) {
+    if(row===before||layout.placements.some(x=>x!==row&&x.group_key===group&&x.product_id===row.product_id))return null;   // once in a group
+    const rest=layout.placements.filter(x=>x!==row); const at=before?rest.indexOf(before):rest.length;
+    return {...layout,placements:[...rest.slice(0,at),{...row,group_key:group},...rest.slice(at)]};
+  }
+  function groupBefore(layout, row, before) {
+    for(let g=before;g;g=layout.groups.find(x=>x.key===g.parent_key))if(g===row)return null;      // never into itself
+    const rest=layout.groups.filter(x=>x!==row); const at=rest.indexOf(before);
+    return {...layout,groups:[...rest.slice(0,at),{...row,parent_key:before.parent_key??null},...rest.slice(at)]};
+  }
+
+  /** Many products at once: found by name, number or group, ticked, added in this order. */
+  function manyPanel(layout, group) {
+    const host=el('section'); host.id='menu-many';
+    const find=el('input'); find.id='menu-find'; find.type='search'; find.placeholder='nimi, kood või müügirühm';
+    const list=el('div','menu-pick'); list.id='menu-pick'; const picked=new Set();
+    const add=button('Lisa valitud','primary-btn','menu-add-many',()=>{
+      const rows=model.products.filter(p=>picked.has(p.id)).map(p=>({key:crypto.randomUUID(),group_key:group.value,product_id:p.id,label:(p.short_name||p.name).slice(0,100)}));
+      if(rows.length)edit({...layout,placements:[...layout.placements,...rows]});
+    });
+    const count=()=>{add.textContent=picked.size?`Lisa valitud (${picked.size})`:'Lisa valitud'; add.disabled=!picked.size;};
+    function show() {
+      const q=find.value.trim().toLocaleLowerCase('et');
+      const there=new Set(layout.placements.filter(x=>x.group_key===group.value).map(x=>x.product_id));
+      const found=model.products.filter(p=>p.variant_of_id==null&&!there.has(p.id)&&`${p.name} ${p.sku} ${p.category||''}`.toLocaleLowerCase('et').includes(q));
+      list.replaceChildren(...found.slice(0,200).map(p=>{
+        const l=el('label','cat-check'); const c=el('input'); c.type='checkbox'; c.checked=picked.has(p.id); c.value=String(p.id);
+        c.addEventListener('change',()=>{c.checked?picked.add(p.id):picked.delete(p.id); count();});
+        l.append(c,el('span',null,`${p.name} · ${p.category||'rühmata'}`)); return l;
+      }));
+      if(!found.length)list.append(el('p','muted',q?'Ei leitud.':'Kõik tooted on selles rühmas olemas.'));
+      if(found.length>200)list.append(el('p','muted',`Näitan 200 / ${found.length}. Täpsusta otsingut.`));
+    }
+    find.addEventListener('input',show); group.addEventListener('change',()=>{picked.clear(); count(); show();});
+    show(); count();
+    host.append(el('h3',null,'Lisa mitu toodet korraga'),el('p','muted','Tooted lähevad ülal valitud kuvamisrühma.'),field('Otsi tooteid',find),list,add);
+    return host;
+  }
+  /** A first draft from the sales groups the products already have: nobody builds a menu from nothing. */
+  function fromGroups() {
+    const groups=new Map(); const placements=[];
+    for(const p of model.products.filter(x=>x.variant_of_id==null)) {
+      const label=(p.category||'').trim()||'Muud'; const id=label.toLocaleLowerCase('et');
+      if(!groups.has(id))groups.set(id,{key:crypto.randomUUID(),parent_key:null,label:label.slice(0,100)});
+      placements.push({key:crypto.randomUUID(),group_key:groups.get(id).key,product_id:p.id,label:(p.short_name||p.name).slice(0,100)});
+    }
+    return {groups:[...groups.values()],placements};
+  }
   function draw() {
     const d=model.draft, layout=d.layout;
     const status=el('p',null,`Mustand ${d.version} · ${model.published ? `avaldatud ${model.published.revision}` : 'veel avaldamata'}`); status.id='menu-version';
     const tree=el('ul','group-list'); tree.id='menu-tree';
     function branch(parent, host) {
       for(const g of layout.groups.filter(x=>(x.parent_key??null)===parent)) {
-        const li=el('li'); li.dataset.menuGroup=g.key;
-        li.append(el('strong',null,g.label),button('Muuda rühma','secondary-btn',null,()=>{
+        const li=el('li','menu-group'); li.dataset.menuGroup=g.key; draggable(li,{kind:'group',row:g});
+        dropTarget(li,(d)=>d.kind==='group'?groupBefore(layout,d.row,g):placeBefore(layout,d.row,g.key,null));
+        li.append(el('strong',null,g.label),orderButtons('groups',g,layout.groups,x=>(x.parent_key??null)===(g.parent_key??null),`Rühm ${g.label}`),button('Muuda rühma','secondary-btn',null,()=>{
           const rename=el('input'); rename.value=g.label; rename.maxLength=100;
           const move=el('select'); choice(move,[['','— juurrühm —'],...layout.groups.filter(x=>x.key!==g.key).map(x=>[x.key,x.label])],g.parent_key||'');
           li.append(field('Rühma nimi',rename),field('Ülemrühm',move),button('Salvesta rühm','secondary-btn',null,()=>edit({...layout,groups:layout.groups.map(x=>x.key===g.key?{...x,label:rename.value,parent_key:move.value||null}:x)})));
@@ -158,7 +237,9 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
         }));
         const placements=el('ul');
         for(const p of layout.placements.filter(x=>x.group_key===g.key)) {
-          const row=el('li'); row.append(el('span',null,p.label));
+          const row=el('li','menu-tile'); row.dataset.menuPlacement=p.key; draggable(row,{kind:'placement',row:p});
+          dropTarget(row,(d)=>d.kind==='placement'?placeBefore(layout,d.row,g.key,p):null);
+          row.append(orderButtons('placements',p,layout.placements,x=>x.group_key===g.key,`Nupp ${p.label}`),el('span',null,p.label));
           const product=model.products.find(x=>x.id===p.product_id);
           row.append(el('span','muted',product ? ` · ${product.name} (${product.sku})` : ' · pole praegu müüdav'));
           row.append(button('Muuda nimetust','secondary-btn',null,()=>{
@@ -176,6 +257,9 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
       }
     }
     branch(null,tree);
+    const start=[];
+    if(!layout.groups.length&&model.products.length)start.push(el('p','muted','Menüü on tühi. Võta alguseks müügirühmad ja muuda neid siis nii, nagu kassas mugav on.'),
+      button('Koosta menüü müügirühmadest','primary-btn','menu-from-groups',()=>edit(fromGroups())));
     const name=el('input'); name.id='menu-group-label'; name.maxLength=100;
     const parent=el('select'); parent.id='menu-parent'; choice(parent,[['','— juurrühm —'],...layout.groups.map(x=>[x.key,x.label])]);
     const group=el('select'); group.id='menu-placement-group'; choice(group,layout.groups.map(x=>[x.key,x.label]));
@@ -214,8 +298,16 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
       }} catch(e){if(turn===epoch)report('error',errText(e));}
       finally {if(turn===epoch)busy=false;}
     });
-    screen.replaceChildren(status,el('h3',null,'Seadmete viimati kinnitatud menüü'),acks,refresh,tree,field('Menüürühma nimi',name),field('Ülemrühm',parent),addGroup,
-      field('Kuvamisrühm',group),field('Toode',product),field('Nupu tekst',label),addProduct,publish,el('h3',null,'Avaldatud konfiguratsioon'),preview,field('Varasem versioon',older),restore,reusePanel());
+    // What is done every day comes first: the menu, adding to it, publishing. Versions, devices and copying stand below.
+    const top=el('div','menu-top'); top.append(status,publish);
+    const group1=el('div','cat-form'); group1.append(field('Menüürühma nimi',name),field('Ülemrühm',parent),addGroup);
+    const single=el('div','cat-form'); single.append(field('Kuvamisrühm',group),field('Toode',product),field('Nupu tekst',label),addProduct);
+    screen.replaceChildren(top,...start,
+      ...(layout.groups.length?[el('p','muted','Järjekord on sama mis kassas. Muuda seda nooltega või lohista hiirega: nupp teise nupu ette või teise rühma, rühm teise rühma ette.')]:[]),
+      tree,el('h3',null,'Lisa rühm'),group1,el('h3',null,'Lisa toode'),single,
+      ...(layout.groups.length&&model.products.length?[manyPanel(layout,group)]:[]),
+      el('h3',null,'Avaldatud menüü'),preview,field('Varasem versioon',older),restore,
+      el('h3',null,'Seadmete viimati kinnitatud menüü'),acks,refresh,reusePanel());
   }
   outlet.addEventListener('change',()=>{loc=Number(outlet.value); load();});
   async function render(body) {

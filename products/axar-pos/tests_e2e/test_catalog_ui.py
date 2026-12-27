@@ -284,7 +284,7 @@ def test_failed_initial_menu_read_never_guesses_a_legacy_layout(shop):
     p, srv = shop, shop.srv
     p.route('**/api/v1/menu?*',lambda route:route.fulfill(status=503,json={'error':'unavailable'}))
     p.goto(f'{srv.base}/one/')
-    expect(p.locator('#view-root')).to_contain_text('Menüüd ei saanud laadida')
+    expect(p.locator('#view-root')).to_contain_text('Viga 503')                 # said as every failed start (F128)
     expect(p.locator('#product-grid .product')).to_have_count(0)
     p.unroute('**/api/v1/menu?*')
     p.locator('#view-root button',has_text='Proovi uuesti').click()

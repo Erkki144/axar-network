@@ -2007,7 +2007,7 @@ async function applyLive() {
   if ((all || p.has('kitchen')) && S.mode === 'kitchen') await loadTickets();
   if ((all || p.has('kitchen')) && S.mode === 'pickup') await loadPickup();
   if (all || p.has('drawer')) await refreshDrawer();
-  if ((all || p.has('tables')) && S.bill && !$('modal').hidden && ['input', 'error'].includes(S.bill.state)) await loadBill({ background: true });
+  if ((all || p.has('tables')) && S.bill && !$('modal').hidden && ['input', 'error', 'refreshing', 'refresh_error'].includes(S.bill.state)) await loadBill({ background: true });
   if (all || p.has('catalog')) {
     try {
       if (!await loadProducts()) return;

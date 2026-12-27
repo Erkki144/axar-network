@@ -95,7 +95,7 @@ def test_groups_are_named_by_their_path_and_add_up(app, a, inv):  # noqa: F811
     rep = report(inv["m"])
     rows = by(rep, "group", "name")
     assert {k: (v["qty"], v["net_cents"]) for k, v in rows.items()} == {"Joogid › Kuumad": (2, 500), "Rühmata": (2, 1439)}
-    assert [r["Tooterühm"] for r in sheet(inv["m"], by="group")] == ["Rühmata", "Joogid › Kuumad", "KOKKU"]
+    assert [r["Müügirühm müügihetkel"] for r in sheet(inv["m"], by="group")] == ["Rühmata", "Joogid › Kuumad", "KOKKU"]
     text = inv["m"].get("/api/v1/admin/sales-report", params={"date_from": DAY, "format": "csv", "by": "method"}).text
     money = list(csv.DictReader(io.StringIO(text.lstrip("\ufeff")), delimiter=";"))
     assert [(r["Makseviis"], r["Kokku €"]) for r in money] == [("Sularaha", "19,40"), ("KOKKU", "19,40")]    # 19.39 rounded

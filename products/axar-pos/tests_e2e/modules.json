@@ -28,6 +28,7 @@
   "test_office_double_press_ui.py": ["kontor", "ladu"],
   "test_office_today_ui.py": ["kontor", "finantsid"],
   "test_office_search_ui.py": ["kontor", "ladu", "oigused"],
+  "test_office_menu_ui.py": ["kontor", "kassa"],
   "test_office_whole_job_ui.py": ["kontor", "ladu", "oigused"],
   "test_refused_money_ui.py": ["kassa", "finantsid"],
   "test_cash_drawer_ui.py": [

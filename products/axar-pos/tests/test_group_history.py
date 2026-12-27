@@ -86,6 +86,12 @@ def test_legacy_and_invalid_device_group_claims_are_unknown_not_missing_money(sh
     assert sum(r.gross_cents for r in rows)==1250
 
 
+@pytest.fixture(autouse=True)
+def small_entries(monkeypatch):
+    """A till's entry may be 150 000 characters long; the way past the limit is tried with a smaller one."""
+    monkeypatch.setattr(journal,"MAX_SYNC_PAYLOAD",20_000)
+
+
 def oversized_receipt(shop,till,kati,news):
     ids=[]
     with office(shop) as s:
