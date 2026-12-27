@@ -179,7 +179,7 @@ def _signature(s: Session, tenant_id: str) -> tuple:
                             .where(model.tenant_id == tenant_id))
         return hash(tuple(s.scalars(select(model.name).where(model.tenant_id == tenant_id).order_by(model.id))))
     return (str(s.get_bind().url),
-            agg(Item, func.sum(case((Item.active.is_(True), 1), else_=0))), names(Item),
+            agg(Item, func.sum(case((Item.active.is_(True), Item.id), else_=0))), names(Item),
             agg(ItemPack, func.sum(case((ItemPack.active.is_(True), 1), else_=0))), names(ItemPack),
             agg(SupplierItemName, func.max(SupplierItemName.changed_at)))
 
@@ -260,7 +260,11 @@ def match_lines(s: Session, tenant_id: str, supplier_id: int, lines: list[dict])
                 notes.append(f"barcode:{why}")
         p = by_code.get((x.get("code") or "").strip())
         if p is not None:
-            known.setdefault((p.item_id, p.id), []).append("supplier_code")
+            why = _target_ok(s, tenant_id, supplier_id, p.item_id, p.id)
+            if why is None:
+                known.setdefault((p.item_id, p.id), []).append("supplier_code")
+            else:
+                notes.append(f"supplier_code:{why}")
         n = learned.get(key) if key else None
         if n is not None:
             why = _target_ok(s, tenant_id, supplier_id, n.item_id, n.pack_id)

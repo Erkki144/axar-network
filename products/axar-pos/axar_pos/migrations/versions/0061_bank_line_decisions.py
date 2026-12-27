@@ -1,6 +1,6 @@
 """bank_line_decisions: what a person did with bank money no invoice took by itself (F106, 26.12)
 
-Additive and append-only: imported statement lines never change. 0053, 0054 and 0056-0060
+Additive and append-only: imported statement lines never change. 0053, 0054, 0056-0060 and 0063
 belong to open pull requests; whichever merges later re-points its down_revision (docs/MIGRATIONS.md).
 """
 
@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0061"
-down_revision = "0055"
+down_revision = "0065"
 branch_labels = None
 depends_on = None
 

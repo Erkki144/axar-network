@@ -63,7 +63,7 @@ def test_goods_are_corrected_and_nothing_booked_changes(inv):  # noqa: F811
     r = save(m, pot, name="  Kartul, pestud ", sku="K-1", kind="resale", group_id=group)
     assert r.status_code == 200, r.text
     assert item(m, pot) == r.json() == {"id": pot, "sku": "K-1", "name": "Kartul, pestud", "kind": "resale", "uom": "kg",
-                                        "group_id": group}
+                                        "group_id": group, "active": True}
     assert item(m, other)["name"] == "Sool"
     now = stock_of(inv, pot)
     assert booked() == before and all(now[k] == stock[k] for k in stock if k not in ("name", "sku", "kind", "group_id"))

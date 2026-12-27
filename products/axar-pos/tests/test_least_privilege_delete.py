@@ -16,7 +16,8 @@ from test_postgres import app_conn
 
 pytestmark = pytest.mark.skipif(not os.environ.get("AXAR_TEST_PG"), reason="PostgreSQL only (set AXAR_TEST_PG)")
 
-APP_DELETES = {"kitchen_routes", "order_lines", "product_availability", "product_barcodes", "staff_register_grants"}
+# form_answers (F116): a refused save frees its key, and answers older than two days go
+APP_DELETES = {"form_answers", "kitchen_routes", "order_lines", "product_availability", "product_barcodes", "staff_register_grants"}
 REVOKED = ("approvals", "dining_tables", "drawer_sessions", "kitchen_tickets", "locations", "orders", "products",
            "refund_allocations", "sale_refund_state", "staff", "staff_roles", "tenant_counters", "registers")
 
@@ -82,7 +83,7 @@ def test_downgrade_gives_delete_back_and_upgrade_takes_it_again(database_urls):
     migrate("head")
     assert deletable() == APP_DELETES
     migrate("0036", down=True)
-    assert deletable() == APP_DELETES | set(REVOKED)
+    assert deletable() == APP_DELETES - {"form_answers"} | set(REVOKED)          # that table came later (0064)
     migrate("head")
     assert deletable() == APP_DELETES
     eng.dispose()
