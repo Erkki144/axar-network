@@ -207,7 +207,8 @@
         "F49",
         "F51",
         "F64",
-        "F111"
+        "F111",
+        "F134"
       ],
       "backend": [
         {
@@ -316,6 +317,10 @@
         },
         {
           "node": "tests/test_correct_draft_permissions.py::test_last_price_source_respects_document_scope",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_prime_pilot_guard.py::test_pilot_demo_seed_is_refused_before_any_connection",
           "minimum_cases": 1
         }
       ],
