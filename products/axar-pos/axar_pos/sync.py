@@ -365,7 +365,7 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
             sale, replayed = _record_bill(
                 s, tenant_id, device_id, payload, reg, lines, late, idempotency_key=f"edge:{w['id']}", settings=settings, now=now,
                 made_at=made_at, total_cents=expected_total, cashier_id=cashier, before_commit=check_then_record,
-                discounts={lines[no - 1].product_id: d for no, d in discounts.items()},
+                discounts=discounts,
                 printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift,
                 actor_device_id=device_id if not settings.demo_identity else None)
         else:
@@ -526,8 +526,6 @@ def _record_bill(s: Session, tenant_id: str, device_id: str, payload: dict, reg:
                  now: datetime, made_at: datetime, settings, total_cents: int, closed_shift_id: int | None, before_commit, **kw):
     """One bill of a till with its tenders. A shift that took part of the cash and is closed at the
     centre changes only on a manager's retry, like every closed shift."""
-    if len({ln.product_id for ln in lines}) != len(lines):
-        raise _Quarantine("invalid payload: a bill has one row per product")
     order_id = _uuid(payload.get("order_id"), "order_id")
     table = payload.get("table")
     code = table.get("code") if isinstance(table, dict) and table.get("kind") == "table" else None

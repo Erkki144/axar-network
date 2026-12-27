@@ -698,7 +698,7 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
                      lines: list[services.LineRequest], tenders: list[TillTender], total_cents: int, cashier_id: str,
                      idempotency_key: str, settings: Settings, now: datetime, made_at: datetime,
                      closed_shift_id: int | None, before_commit, printed_receipt=None,
-                     discounts: dict[int, TillDiscount] | None = None,       # by product
+                     discounts: dict[int, TillDiscount] | None = None,       # by line number, from 1: a product may be on two lines
                      prices_before: datetime | None = None, actor_device_id: str | None = None) -> tuple[Sale, bool]:
     """CENTRAL (only ``sync``): a bill that a till already settled in cash and / or by card, recorded
     as one closed bill with its tenders and its receipt, in one transaction. Nothing is asked from a
@@ -710,8 +710,8 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
               else services.get_drawer(s, tenant_id, closed_shift_id))
     off = discounts or {}
 
-    def given(product_id: int) -> dict:
-        d = off.get(product_id)
+    def given(line_no: int) -> dict:
+        d = off.get(line_no)
         return {} if d is None else {"discount_pct": d.pct, "discount_reason": d.reason, "discount_text": d.text,
                                      "discount_by": d.by, "discount_approved_by": d.approved_by}
 
@@ -720,7 +720,7 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
                   opened_by=cashier_id, created_at=made_at, updated_at=made_at,
                   lines=[OrderLine(tenant_id=tenant_id, product_id=ln.product_id, quantity=ln.quantity,
                                    unit_price_cents=ln.unit_price_cents, held_price_cents=ln.held_price_cents,
-                                   priced_at=ln.priced_at, **given(ln.product_id)) for ln in lines])
+                                   priced_at=ln.priced_at, **given(no)) for no, ln in enumerate(lines, start=1)])
     s.add(order)
     s.flush()
     for d_id in sorted({drawer.id, *(t.drawer_id for t in tenders if t.method == "cash")}):

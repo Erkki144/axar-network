@@ -439,3 +439,34 @@ def test_a_discount_on_a_bill_that_keeps_its_own_price(shop, till, kati, pct, pa
     [ln] = central(shop, SaleLine)
     assert (ol.held_price_cents, ol.discount_pct, ln.unit_price_cents, ln.discount_cents, ln.gross_cents) == \
         (250, pct, 250, 500 - paid, paid)
+
+
+@pytest.mark.parametrize("which", [0, 1])
+def test_one_product_on_two_lines_keeps_the_discount_on_its_own_line(shop, till, kati, which):
+    """ROADMAP_ONE 1.4 with F64: one coffee plain and two without sugar; only one of the lines has 10 % off."""
+    till.up = False
+    order = start_bill(kati, till, 1)
+    o = kati.get(f"/api/v1/orders/{order}").json()
+    [plain] = o["lines"]
+    r = kati.put(f"/api/v1/orders/{order}/lines", {"version": o["version"], "lines": [
+        {"line_id": plain["line_id"], "product_id": plain["product_id"], "quantity": 1},
+        {"product_id": plain["product_id"], "quantity": 2, "note": "suhkruta"}]})
+    assert r.status_code == 200, r.text
+    o = r.json()
+    lines = sorted(o["lines"], key=lambda x: x["quantity"])
+    assert [(x["quantity"], x["note"]) for x in lines] == [(1, None), (2, "suhkruta")]
+    r = kati.c.put(f"/api/v1/orders/{order}/lines/{plain['product_id']}/discount", json={
+        "version": o["version"], "line_id": lines[which]["line_id"], "pct": 10, "reason_code": "REGULAR"}, headers=kati.h)
+    assert r.status_code == 200, r.text
+    off, total = [(25, 725), (50, 700)][which]
+    tender(kati, till, order, "cash", total, total)
+    till.up = True
+    deliver(till)
+    assert waiting(shop) == []
+    [s] = central(shop, Sale)
+    [there] = till.rows(Sale)
+    assert (s.total_cents, s.vat_cents, s.cash_due_cents) == (total, there.vat_cents, total)
+    want = sorted([(1, 25 if which == 0 else 0), (2, 50 if which == 1 else 0)])
+    assert sorted((x.quantity, x.discount_cents) for x in central(shop, SaleLine)) == want
+    assert sorted((x.quantity, x.discount_pct or 0) for x in central(shop, OrderLine)) == [(q, 10 if c else 0) for q, c in want]
+    assert failed_checks(shop) == []
