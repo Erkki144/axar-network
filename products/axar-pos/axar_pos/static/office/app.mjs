@@ -76,8 +76,25 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
 
 // --------------------------------------------------------------- screens
 
-const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false });
-const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
+// Every view has its own address: the browser's Back goes to the view before, a reload and a bookmark open the same one.
+let viewed = null;
+function onView(area, tab) {
+  const at = `#${area}/${tab}`;
+  if (location.hash !== at) history[viewed ? 'pushState' : 'replaceState'](null, '', at);
+  viewed = at;
+}
+/** Chooses the view of the address; false when there is none. */
+function fromAddress() {
+  const [, area, tab] = /^#(office|inventory)\/([a-z]+)$/.exec(location.hash) || [];
+  if (area === 'office') officeUi.choose(tab);
+  else if (area === 'inventory' && INVENTORY_TABS.some(([k]) => k === tab)) inventoryUi.show(tab);
+  else return false;
+  S.area = area; return true;
+}
+window.addEventListener('popstate', () => { if (S.me && fromAddress()) { viewed = location.hash; searchUi.clear(); showArea(S.area); } });
+
+const inventoryUi = createInventory({ onView: (tab) => onView('inventory', tab), api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false });
+const newOffice = () => createOffice({ onView: (tab) => onView('office', tab), api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   openStock: () => { toInventory('stock'); },
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
@@ -142,6 +159,7 @@ async function signedIn() {
   $('office-search-box').hidden = false; $('office-nav').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
   announce('Kontori sisselogimine õnnestus');
+  fromAddress();
   showArea(S.area);
   startLive();
 }
@@ -161,7 +179,8 @@ function signedOut(message) {
 async function logout(message) {
   const token = S.token;
   if (token) await api('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
-  S.person = null; forgetPerson();
+  S.person = null; forgetPerson(); S.area = 'office';
+  history.replaceState(null, '', location.pathname + location.search); viewed = null;      // the next person starts anew
   signedOut(message || 'Oled välja logitud.');
 }
 

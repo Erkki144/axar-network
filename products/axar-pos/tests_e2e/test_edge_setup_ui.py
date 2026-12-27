@@ -551,7 +551,7 @@ def test_signed_published_layout_is_used_by_the_real_offline_till_after_restart(
     login(p,'Kati','4829')
     expect(p.locator('#menu-revision')).to_contain_text('versioon 2',timeout=60_000)
     until(lambda:applied(2),60)
-    o.click('#menu-acks-refresh')
+    o.click('#menu-fold-devices > summary'); o.click('#menu-acks-refresh')
     expect(o.locator('#menu-device-acks')).to_contain_text('Avaldatud versioon kinnitatud')
     expect(o.locator('#menu-device-acks')).to_contain_text('v2')
     expect(o.locator('#menu-group-label')).to_have_value('Salvestamata nimi')

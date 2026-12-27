@@ -115,3 +115,45 @@ def test_a_product_stands_once_in_a_group_also_when_dragged(page):
     page.wait_for_timeout(300)
     version(page, 4)                                                     # nothing was saved
     assert len(tiles(page, morning)) == len(tiles(page, evening)) == 1
+
+
+def test_small_things_of_the_menu(page):
+    """What was wrong when it was used by hand (27.12): the chosen group jumped back, two presses made two forms."""
+    open_menu(page)
+    page.fill("#menu-group-label", "Hommik")
+    page.keyboard.press("Enter")
+    version(page, 1)
+    expect(page.locator("#menu-group-label")).to_be_focused()            # the next name can be typed at once
+    page.keyboard.type("Õhtu")
+    page.keyboard.press("Enter")
+    version(page, 2)
+    evening = state(page)["draft"]["layout"]["groups"][1]["key"]
+    expect(page.locator("#menu-placement-group")).to_have_value(evening)  # products go to the group just made
+    for n in (3, 4):
+        page.locator("#menu-pick input").first.check()
+        page.click("#menu-add-many")
+        version(page, n)
+        expect(page.locator("#menu-placement-group")).to_have_value(evening)
+    assert len(tiles(page, evening)) == 2
+    first = page.locator(f'[data-menu-group="{evening}"] .menu-tile').first
+    first.get_by_role("button", name="Muuda nimetust").click()
+    expect(first.locator("input")).to_have_count(1)
+    first.get_by_role("button", name="Muuda nimetust").click()           # pressed again it closes
+    expect(first.locator("input")).to_have_count(0)
+    first.get_by_role("button", name="Muuda nimetust").click()
+    page.keyboard.type("Uus nimi")                                       # the old one is selected
+    page.keyboard.press("Enter")
+    version(page, 5)
+    assert tiles(page, evening)[0] == "Uus nimi"
+    first.get_by_role("button", name="Eemalda nupp").click()
+    version(page, 6)
+    page.click("#menu-publish")
+    expect(page.locator("#menu-version")).to_contain_text("kassas on see menüü")
+    expect(page.locator("#menu-undo")).to_be_disabled()
+    page.locator(".menu-tile").first.get_by_role("button", name="Eemalda nupp").click()
+    version(page, 7)
+    expect(page.locator("#menu-version")).to_contain_text("muudatused on avaldamata")
+    page.click("#menu-undo")
+    version(page, 8)
+    assert len(tiles(page, evening)) == 1
+    expect(page.locator("#menu-version")).to_contain_text("kassas on see menüü")     # the same as published again

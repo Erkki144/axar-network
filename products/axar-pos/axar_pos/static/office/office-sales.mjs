@@ -26,17 +26,21 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     const mine = ++asked;
     st.to = st.to || localDay(); st.from = st.from || st.to;
     const today = localDay();
-    const set = (f, t) => { st.from = f; st.to = t; render(body); };
+    const set = (f, t, id = null) => { st.from = f; st.to = t; return pick.steady(() => render(body), id); };
+    const month = `${today.slice(0, 8)}01`; const before = shift(month, -1);
+    const period = (label, id, f, t) => {
+      const on = st.from === f && st.to === t; const b = button(label, `secondary-btn${on ? ' period-on' : ''}`, id, () => set(f, t, id));
+      b.setAttribute('aria-pressed', String(on)); return b;
+    };
     const from = el('input'); from.type = 'date'; from.id = 'sales-from'; from.value = st.from;
     const to = el('input'); to.type = 'date'; to.id = 'sales-to'; to.value = st.to;
     from.addEventListener('change', () => { if (from.value) set(from.value, to.value < from.value ? from.value : to.value); });
     to.addEventListener('change', () => { if (to.value) set(from.value > to.value ? to.value : from.value, to.value); });
     const nav = el('div', 'day-nav');
     nav.append(field('Alates', from), field('Kuni', to),
-      button('Täna', 'secondary-btn', 'sales-today', () => set(today, today)),
-      button('Eile', 'secondary-btn', 'sales-yesterday', () => set(shift(today, -1), shift(today, -1))),
-      button('7 päeva', 'secondary-btn', 'sales-week', () => set(shift(today, -6), today)),
-      button('See kuu', 'secondary-btn', 'sales-month', () => set(`${today.slice(0, 8)}01`, today)));
+      period('Täna', 'sales-today', today, today), period('Eile', 'sales-yesterday', shift(today, -1), shift(today, -1)),
+      period('7 päeva', 'sales-week', shift(today, -6), today), period('See kuu', 'sales-month', month, today),
+      period('Eelmine kuu', 'sales-last-month', `${before.slice(0, 8)}01`, before));
     const out = el('div'); out.id = 'sales-out'; out.append(el('p', 'muted-p', 'Laadin…'));
     body.replaceChildren(el('div', 'section-label', 'Müük'),
       el('p', 'muted', 'Müük koos käibemaksuga, tagastused maha arvatud. Tagastus kuulub päeva, mil raha tagasi anti.'), nav, ...(pick.loaded() ? [placesBox(body)] : []), out);
@@ -207,5 +211,8 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     } catch (e) { announce(errText(e)); }
   }
 
-  return { render };
+  /** The next render shows this one day. */
+  function show(day) { st.from = day; st.to = day; }
+
+  return { render, show };
 }

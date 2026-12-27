@@ -48,7 +48,7 @@ const SOLD_AS_ET = { recipe: 'keskuses müüdud retseptitootena', item: 'keskuse
 const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus', drawer_open: 'Vahetuse avamine', cash_move: 'Sularaha liikumine', drawer_close: 'Vahetuse sulgemine' };
 const DRAWER_CASH_ET = { drawer_open: 'algraha', cash_move: 'summa', drawer_close: 'loetud raha' };
 
-export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, openStock = () => {}, me = () => null }) {
+export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, openStock = () => {}, onView = () => {}, me = () => null }) {
   const st = { tab: recalled(), token: null, report: null, trace: null, busy: false };
   let root = null;
   const drafts = createDrafts(el);
@@ -89,7 +89,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const todayUi = createTodayOffice({ pick, call: (...a) => call(...a), el, stateBox, button, openStock,
     errText: (e) => errText(e),
-    open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } st.tab = tab; remember(tab); render(root); } });
+    open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } if (tab === 'sales') salesUi.show(day); st.tab = tab; remember(tab); render(root); } });
   const invoicesUi = createInvoicesOffice({ pick, call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
 
@@ -103,13 +103,19 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       if (group && shown.length) { const name = el('span', 'office-group', group); name.setAttribute('role', 'presentation'); tabs.append(name); }
       for (const [k, label] of shown) {
         const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => {
-          st.tab = k; remember(k); render(root);
+          st.tab = k; remember(k); window.scrollTo(0, 0); render(root); document.getElementById(`office-tab-${k}`)?.focus({ preventScroll: true });
         });
         b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k));
         tabs.append(b);
       }
     }
     tabs.classList.add('office-tabs');
+    tabs.addEventListener('keydown', (ev) => {                 // the arrows walk the menu, Enter opens
+      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[ev.key]; if (!step) return;
+      const all = [...tabs.querySelectorAll('[role=tab]')]; const next = all[all.indexOf(document.activeElement) + step];
+      ev.preventDefault(); next?.focus();
+    });
+    onView(st.tab);
     const body = el('section', 'inv-body'); body.id = 'office-body';
     const page = el('div', 'office-page'); page.append(tabs, body); root.append(page);
     tabs.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });

@@ -177,7 +177,7 @@ def test_menu_studio_one_product_many_groups_and_rollback(shop):
     expect(p.locator('#menu-version')).to_contain_text('Mustand 5')
     expect(p.locator('#menu-published')).to_contain_text('Kuum kohv')
     p.click('#menu-publish'); expect(p.locator('#menu-version')).to_contain_text('avaldatud 5')
-    p.select_option('#menu-history','4'); p.click('#menu-restore')
+    p.click('#menu-fold-published > summary'); p.select_option('#menu-history','4'); p.click('#menu-restore')
     expect(p.locator('#menu-version')).to_contain_text('Mustand 6')
     p.click('#menu-publish'); expect(p.locator('#menu-version')).to_contain_text('avaldatud 6')
     current=second(srv,'GET',f'/api/v1/catalog/menu/{loc}')['published']
@@ -368,6 +368,7 @@ def test_reuse_menu_preview_protects_local_draft_and_publication(shop):
     p.goto(f'{srv.base}/office/'); p.click('#office-tab-menu')
     p.select_option('#menu-outlet',str(target['id']))
     expect(p.locator('#menu-version')).to_contain_text('avaldatud 1')
+    p.click('#menu-fold-reuse > summary')
     p.select_option('#menu-reuse-source',str(origin['id']))
     p.select_option('#menu-reuse-version','1')
     p.click('#menu-reuse-inspect')
@@ -408,6 +409,7 @@ def test_linked_menu_update_keeps_local_button_and_requires_separate_publish(sho
     p.goto(f'{srv.base}/office/'); p.click('#office-tab-menu')
     p.select_option('#menu-outlet',str(target['id']))
     expect(p.locator('#menu-version')).to_contain_text('Mustand 0')
+    p.click('#menu-fold-reuse > summary')
     def preview(revision,mode):
         p.select_option('#menu-reuse-source',str(origin['id']))
         p.select_option('#menu-reuse-version',str(revision))

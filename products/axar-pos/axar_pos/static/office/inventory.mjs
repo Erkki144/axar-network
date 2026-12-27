@@ -91,7 +91,7 @@ export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : [...crypt
 export const INVENTORY_TABS = [['invoices', 'Arved'], ['stock', 'Laoseis'], ['items', 'Kaubad'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'],
   ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['warehouses', 'Laod']];
 
-export function createInventory({ api, el, stateBox, announce, ApiError, wholeCompany = () => true }) {
+export function createInventory({ onView = () => {}, api, el, stateBox, announce, ApiError, wholeCompany = () => true }) {
   const st = { tab: 'invoices', items: [], suppliers: [], warehouses: [], offers: [], recipeOffer: null, card: null, count: null,
     find: {},                                      // what is looked for among the invoices
     last: {},                                      // the warehouses and the reason chosen last time in each form
@@ -268,6 +268,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const aside = st.kept.get(st.tab); st.kept.delete(st.tab);
     const kept = aside && work.in(aside.body) ? aside : null;       // saved while the person was elsewhere: draw it anew
     const open = (k) => work.in(st.kept.get(k)?.body) || (k === 'recipes' && st.recipes.size > 0);
+    onView(st.tab);
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
     for (const [k, label] of INVENTORY_TABS) {
       const b = el('button', `category-btn${st.tab === k ? ' active' : ''}`, k !== st.tab && open(k) ? `${label} · pooleli` : label); b.type = 'button';
