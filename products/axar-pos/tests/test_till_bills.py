@@ -336,7 +336,7 @@ def twice(p):
     (lambda p: p.pop("payments"), "bill_not_described"),
     (lambda p: p.update(payments=[]), "invalid payload"),
     (lambda p: p.update(payments=["card"]), "invalid payload"),
-    (lambda p: p.update(discounts=[[1, 10, "STAFF"]]), "bill_discount"),
+    (lambda p: p.update(discounts=[[1, 10, "STAFF"]]), "bill_discount"),       # written before the till said who gave it
     (lambda p: payment(p, "card", amount_cents=199), "payment_mismatch"),
     (lambda p: payment(p, "card", amount_cents=200.0), "invalid payload"),
     (lambda p: payment(p, "card", status="unknown"), "invalid payload"),

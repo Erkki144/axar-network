@@ -132,8 +132,10 @@ class Server:
 
     def start(self):
         """Also after ``stop``: the same database and the same address again."""
+        # keep-alive: at uvicorn's 5 s an idle connection closes just as Playwright's route.fetch() reuses it
+        # ("socket hang up", #285 CI 27.12); a browser hides that by itself, route.fetch() does not.
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "axar_pos.main:app",
+            [sys.executable, "-m", "uvicorn", "axar_pos.main:app", "--timeout-keep-alive", "75",
              "--host", "127.0.0.1", "--port", str(self.port), "--log-level", "warning"],
             cwd=ROOT, env=self.env)
         deadline = time.time() + 20

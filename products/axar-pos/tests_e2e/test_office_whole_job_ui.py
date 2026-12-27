@@ -606,7 +606,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 105
+SAVES = 106
 PARTS = 4
 
 
@@ -782,7 +782,8 @@ def test_a_new_save_is_looked_at_here():
 
     Every save carries the key of F116 (app.mjs ``api``). Not walked through as a job yet: edits of a supplier, table,
     place, till and kitchen; the receiving check; minimum levels; counted lines and closing a count; the link of a sold
-    item and the batch recipe; grants, office access and leaving of staff; files; the bank statement; price approval; closing a
+    item and the batch recipe; grants, office access and leaving of staff; files; the bank statement; price approval;
+    the approval of a discount given without the centre (walked in test_edge_setup_ui.py); closing a
     shift or a day; receipt series; kitchen routes.
     """
     from pathlib import Path
