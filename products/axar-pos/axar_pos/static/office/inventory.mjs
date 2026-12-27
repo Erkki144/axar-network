@@ -1632,8 +1632,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       const key = orderKey(Number(where.value), who.value === 'new' ? null : Number(who.value));
       if (!st.extra.has(key)) st.extra.set(key, []);
       if (who.value === 'new') st.ordered.set(`${key}/from`, 'new');
-      try { await renderOrder(body); } catch (e) { body.querySelector('#ord-msg')?.replaceChildren(stateBox('error', errText(e))); return; }
-      const box = body.querySelector(`[data-order="${key}"]`); box?.scrollIntoView({ block: 'center' }); box?.querySelector('.ord-add')?.focus();
+      st.orderAt = key;                            // whoever draws next goes there: a live update may come first (F123)
+      try { await renderOrder(body); } catch (e) { st.orderAt = null; body.querySelector('#ord-msg')?.replaceChildren(stateBox('error', errText(e))); }
     });
     return row;
   }
@@ -1657,7 +1657,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const open = new Set([...body.querySelectorAll('.ord-text[open]')].map((d) => d.closest('section').dataset.order));
     const seen = body.querySelector('#ord-done')?.open;
     const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.id = 'ord-back';
-    back.addEventListener('click', () => { st.order = null; renderStock(body); });
+    back.addEventListener('click', () => { st.order = null; st.orderAt = null; renderStock(body); });
     const set = el('button', 'secondary-btn', 'Määra miinimumid'); set.type = 'button'; set.id = 'ord-levels';
     set.addEventListener('click', () => { st.order = 'levels'; renderLevels(body); });
     const bar = el('div', 'ord-bar'); bar.append(back, set);
@@ -1675,6 +1675,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     if (done.length) {
       const old = el('details'); old.id = 'ord-done'; old.open = Boolean(seen);
       old.append(el('summary', null, `Lõpetatud tellimused (${done.length})`), ...done.map((o) => sentOrder(o, body, false))); body.append(old);
+    }
+    if (st.orderAt) {
+      const box = body.querySelector(`[data-order="${st.orderAt}"]`); st.orderAt = null;
+      box?.scrollIntoView({ block: 'center' }); box?.querySelector('.ord-add')?.focus();
     }
   }
 
