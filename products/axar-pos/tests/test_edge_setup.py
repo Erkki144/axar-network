@@ -25,6 +25,7 @@ from axar_pos.config import Settings
 from axar_pos.models import (AuthEvent, Device, DeviceInbox, EnrollmentCode, Location, PosSettings, PriceList,
                              PriceVersion, Product, ProductBarcode, ProductGroup, Register, Sale, Staff, SyncOutbox,
                              TaxRate, Tenant)
+from roworder import as_written
 
 ENROLL = "/api/v1/auth/devices/enroll"
 
@@ -81,7 +82,7 @@ class Till:
 
     def rows(self, model):
         with self.f() as s:
-            return list(s.scalars(select(model)))
+            return list(s.scalars(select(model).order_by(*as_written(model))))
 
 
 @pytest.fixture
@@ -112,7 +113,7 @@ def code_for(shop, reg="R1", loc="L1"):
 
 def central(shop, model, *where):
     with shop["w"].app.state.session_factory() as s:
-        return list(s.scalars(select(model).where(*where)))
+        return list(s.scalars(select(model).where(*where).order_by(*as_written(model))))
 
 
 def refused(r, status, code):

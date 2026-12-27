@@ -34,6 +34,7 @@ def test_an_endpoint_no_test_exercises_fails_the_run(tmp_path, processes, covere
     tests = tmp_path / "tests"
     tests.mkdir()
     shutil.copy(HERE / "conftest.py", tests)
+    shutil.copy(HERE / "roworder.py", tests)
     (tests / "test_one.py").write_text(ONE)
     (tests / "test_other.py").write_text(OTHER % ('conftest._CALLED.add(("POST", "/api/b"))' if covered else "pass"))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "AXAR_"))}

@@ -106,6 +106,9 @@ def test_ui_has_no_client_side_money_authority():
         # P1 packs: made on an invoice line or on the stock card, retired/renamed there (no money; audited)
         "`/api/v1/inventory/items/${itemId}/packs`", "`/api/v1/inventory/items/${r.item_id}/packs`",
         "`/api/v1/inventory/packs/${x.id}`", "'/api/v1/inventory/receiving/match'",
+        "'/api/v1/inventory/suppliers'",  # a new supplier typed on the order page
+        "'/api/v1/inventory/orders'", "`/api/v1/inventory/orders/${o.id}`",  # what was asked from a supplier (audited; no money, no stock)
+        "'/api/v1/inventory/levels'",  # when goods are ordered, per warehouse (audited; no money, no stock)
         # PRODUCT CORE S2: what arrived per line (append-only, audited; the invoice posts only that)
         "`/api/v1/inventory/documents/${d.id}/cancel`", "`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`",
         # PRODUCT CORE G1: stock item groups and moving items between them (master data, audited, no stock)
@@ -115,8 +118,15 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/inventory/items'", "'/api/v1/inventory/recipes'", "'/api/v1/inventory/recipes/preview'",
         # G8 Laod: add a warehouse; rename it / make it the one the place's sales take stock from (audited)
         "'/api/v1/inventory/warehouses'", "`/api/v1/inventory/warehouses/${w.id}`",
+        # goods and suppliers that exist are corrected (names, numbers, kind, group; audited, no stock, no money)
+        "`/api/v1/inventory/items/${r.id}`", "`/api/v1/inventory/items/${r.id}/in-use`", "`/api/v1/inventory/suppliers/${r.id}`",
         "'/api/v1/inventory/recipes'",
+        "`/api/v1/inventory/items/${r.id}/used-in/preview`",  # what the recipes cost now and after; saves nothing
+        "`/api/v1/inventory/items/${r.id}/used-in`",  # other goods or another quantity in many recipes: new versions, audited
         "'/api/v1/inventory/sell-item'",  # G8: which stock item an offer takes (no money moves)
+        # the product card's stock part: a new ingredient or a ready item, its group, "takes nothing from stock"
+        "'/api/v1/inventory/items'", "'/api/v1/inventory/item-groups'", "'/api/v1/inventory/sell-item'",
+        "`/api/v1/catalog/products/${product.id}`",
         "'/api/v1/inventory/transfers'",  # #14 goods between warehouses (keyed, no money moves)
         # #60 S1: write-off (keyed; own place's warehouse; audited) and stocktake draft/lines/post/cancel
         "'/api/v1/inventory/write-offs'", "'/api/v1/inventory/counts'", "`/api/v1/inventory/counts/${c.id}/lines`",
@@ -134,22 +144,35 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`",  # 07.12: % off a line of an OPEN bill
         "`/api/v1/orders/${o.id}/move`", "`/api/v1/orders/${o.id}/merge`",  # 07.12: tables; no money moves
         "`/api/v1/orders/${o.id}/release`",  # F63: an EMPTY bill is closed; the server refuses goods or money
+        "`/api/v1/orders/${o.id}/delivered`",  # F67: ready food is at the table; repeatable, no money moves
         "`/api/v1/orders/${o.id}/split`",  # 08.12: some items to another table; no money moves
         "`/api/v1/sync/quarantine/${r.id}/retry`", "`/api/v1/sync/quarantine/${r.id}/dismiss`",
         "`/api/v1/sync/quarantine/${r.id}/accept-older-price`",      # the server proves the amount; only the change is named
         "`/api/v1/sync/quarantine/${r.id}/accept-discounts`",        # approves only what the till already gave
         "`/api/v1/sync/quarantine/${r.id}/accept-money-only`",       # the till's own amount; only what cannot move is left out
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
-        "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`", "'/api/v1/catalog/groups'",
+        "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`",
+        "'/api/v1/catalog/groups'", "'/api/v1/catalog/groups'", "`/api/v1/catalog/groups/${g.id}`",   # its own form, and beside a new product
+        # products from a file: a look (writes nothing), then exactly what was seen; prices stay proposals
+        "'/api/v1/catalog/import/preview'", "'/api/v1/catalog/import'",
+        "'/api/v1/pricing/lists/import/preview'", "'/api/v1/pricing/lists/import'",
+        "'/api/v1/inventory/items/import/preview'", "'/api/v1/inventory/items/import'",
+        "'/api/v1/inventory/recipes/import/preview'", "'/api/v1/inventory/recipes/import'",
+        "'/api/v1/inventory/batch-recipes/import/preview'", "'/api/v1/inventory/batch-recipes/import'",
+        "'/api/v1/pricing/prices/approve'",  # several proposals of somebody else at once (four eyes)
         "'/api/v1/pricing/prices'", "`/api/v1/pricing/prices/${v.id}/approve`",
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",
         "'/api/v1/pricing/lists'", "`/api/v1/pricing/outlets/${o.id}`",
         # staff, PINs and till grants (#81): the server generates the PIN; grants are office-only
         "'/api/v1/admin/staff'",  # button audit 13.12: person + grants + generated PIN in ONE call
         "`/api/v1/admin/staff/${s.id}/pin/generate`", "`/api/v1/admin/staff/${s.id}/registers`",
+        "`/api/v1/admin/staff/${s.id}`",  # F112: name, roles and tills of the same person; refused on an older picture
         # button audit G4/G7: devices (one-time enrolment code, revoke) and leaving staff
         "'/api/v1/admin/enrollment-codes'", "`/api/v1/admin/devices/${d.id}/revoke`",
         "`/api/v1/admin/staff/${s.id}/deactivate`",
+        "`/api/v1/admin/staff/${s.id}/return`",  # F124: the same person again, with a PIN the server draws
+        "`/api/v1/admin/staff/${s.id}/pin/generate`",  # F124: when the answer with that PIN was lost
+        "`/api/v1/admin/staff/${created.id}/pin/generate`",  # F116: the answer with the PIN was lost, so a new one
         "`/api/v1/admin/staff/${s.id}/credentials`",  # #60: owner gives a manager office access
         # Z report: closes a business day (office, freezes figures; moves no money)
         "'/api/v1/admin/day-closures'",
@@ -190,8 +213,9 @@ def test_till_and_office_are_separate_applications():
                       "/api/v1/auth/pin-login", "/api/v1/tables"):
         assert forbidden not in office_js, forbidden
     imports = [l for l in office_js.splitlines() if l.startswith("import ")]
-    # shared display-only helpers: money formatting and the X/Z report view
-    assert all("'./" in l or "'../one/format.mjs'" in l or "'../one/closing-report.mjs'" in l for l in imports), imports
+    # shared helpers that only draw: money formatting, the X/Z report view, waiting for a press to end
+    shared = ("'../one/format.mjs'", "'../one/closing-report.mjs'", "'../one/press.mjs'")
+    assert all("'./" in l or any(s in l for s in shared) for l in imports), imports
 
 
 def test_office_and_pos_urls(client):

@@ -248,11 +248,11 @@ def _bistro_day(browser, tmp_path, db):
         add(till, "Kartulisupp")
         pay(till, "6,20")
         till.click("#next-customer")
-        for sku, counted in (("KARTUL", "42,5"), ("SUPIP", "9,25"), ("COLA", "18")):
-            mart.locator(f".inv-count-lines tr[data-item^='{sku}'] .cnt-qty").fill(counted)
+        for name, counted in (("Kartul", "42,5"), ("Supipõhi", "9,25"), ("Cola pudel", "18")):
+            mart.locator(f".inv-count-lines tr[data-item]:has(td:text-is('{name}')) .cnt-qty").fill(counted)
         mart.click("#cnt-save")
         mart.uncheck("#cnt-blind")
-        expect(mart.locator(".inv-count-lines tr[data-item^='SUPIP'] .cnt-diff")).to_contain_text("0")
+        expect(mart.locator(".inv-count-lines tr[data-item]:has(td:text-is('Supipõhi')) .cnt-diff")).to_contain_text("0")
         waits = []
         def slow_post(route):                   # replay the slow CI runner every time (L13)
             time.sleep(1.2)

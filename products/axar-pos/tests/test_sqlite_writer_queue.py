@@ -51,6 +51,27 @@ def test_writers_get_the_lock_in_the_order_they_came(tmp_path):
     waiting(engines[0], 0)
 
 
+def test_forty_requests_outwait_one_slow_write(tmp_path):
+    """F68 (#288 CI): one write stood still; the first 15 tills could wait 10 s, the others were
+    refused after the connection pool's 5 s. The server runs at most 40 requests at once."""
+    e = db.make_engine(f"sqlite:///{tmp_path / 'x.db'}", 0.2)
+    done, refused = [], []
+
+    def write():
+        try:
+            with e.begin():
+                done.append(1)
+        except SATimeoutError as err:
+            refused.append(str(err))
+
+    with e.begin():
+        threads = [threading.Thread(target=write) for _ in range(40)]
+        [t.start() for t in threads]
+        time.sleep(0.6)                                      # longer than the pool would have let them wait
+    [t.join(10) for t in threads]
+    assert (len(done), refused) == (40, [])
+
+
 def test_whoever_gives_up_does_not_stop_the_others(tmp_path, monkeypatch):
     e = engine_for(tmp_path / "x.db")
     monkeypatch.setattr(db, "SQLITE_WAIT_S", 0.4)

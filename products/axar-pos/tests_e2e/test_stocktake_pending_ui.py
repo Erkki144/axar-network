@@ -144,3 +144,34 @@ def test_a_stopped_worker_ends_the_waiting_with_a_clear_message_and_a_working_bu
     p.click("#cnt-post")
     expect(p.locator("#inv-body .section-label")).to_contain_text("Kinnitatud")
     assert stock_of(p.srv, p.item) == [(6_000_000, 600)]
+
+
+@pytest.mark.parametrize("then", ["shows the stock", "goes back", "opens another tab"])
+def test_a_late_answer_never_replaces_what_was_opened_after_it(counting, then):
+    """F85: the reload after saving is still on its way when the person does the next thing. Before: the late
+    answer hid the stock again, or put the count over the page that was opened meanwhile."""
+    p = counting
+    p.check("#cnt-blind")
+    expect(p.locator(".cnt-diff")).to_have_count(0)
+    held = []
+    p.route("**/api/v1/inventory/counts/*blind=true", lambda route: held.append(route))
+    p.click("#cnt-save")
+    for _ in range(100):
+        if held:
+            break
+        p.wait_for_timeout(50)
+    (late,) = held
+    if then == "shows the stock":
+        p.uncheck("#cnt-blind")
+        opened = p.locator(".cnt-diff")
+    elif then == "goes back":
+        p.click("#cnt-back")
+        opened = p.locator('.inv-counts tr[data-status="draft"]')
+    else:
+        p.click('[data-tab="writeoffs"]')
+        opened = p.locator("#wo-save")
+    expect(opened).to_have_count(1)
+    with p.expect_response("**/api/v1/inventory/counts/*blind=true"):
+        late.continue_()
+    p.wait_for_timeout(300)                                         # it would have been drawn by now
+    expect(opened).to_have_count(1)

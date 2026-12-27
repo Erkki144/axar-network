@@ -176,9 +176,13 @@ def test_csv_export_has_numbers_totals_and_credit_notes(a):
     cols = lines[1].split(";")
     assert cols[:3] == ["K1-000007", str(sale["receipt_no"]), "10.03.2026"]
     assert cols[4:8] == ["Kohvik A kesklinn", "Kassa 1", "kassa1", "Sularaha"]
-    assert cols[8:13] == ["4,03", "0,97", "5,00", "Osaliselt tagastatud", "2,50"]
+    assert cols[8:13] == ["4,03", "0,97", "5,00", "Osaliselt tagastatud", ""]
     assert cols[13] == str(m.get(f"/api/v1/sales/{sale['id']}/refunds").json()[0]["refund_label"]) == "K1-000007/T1"
-    assert len(lines) == 2
+    assert (cols[17], cols[18]) == ("Arve", "10.03.2026")
+    note = lines[2].split(";")                                                 # the credit note is a row of its own
+    assert (note[0], note[8:13], note[17:]) == ("K1-000007/T1", ["-2,01", "-0,49", "-2,50", "", "K1-000007"],
+                                                ["Kreeditarve", "10.03.2026"])
+    assert len(lines) == 3
 
 
 def test_another_company_sees_none_of_it(a, b):
@@ -195,16 +199,16 @@ def test_csv_keeps_formula_like_labels_literal_and_amounts_numeric():
 
     from axar_pos.invoice_log import invoice_log_csv
 
-    sale = dict(created_at="2026-03-10T09:00:00+00:00", receipt_label="=1+1", receipt_no=17,
+    sale = dict(created_at="2026-03-10T09:00:00+00:00", business_date="2026-03-10", receipt_label="=1+1", receipt_no=17,
                 location={"name": "  +2"}, register={"name": "-3"}, cashier_name="\t@nimi",
                 payment_method="cash", net_cents=-100, vat_cents=-24, total_cents=-124,
                 status="paid", refunded_cents=0, refunds=[],
                 customer_invoices=[dict(invoice_no="=4", reference_no="+5", status="issued")])
     for name in ("\t@nimi", 'Mari; "Kassa"\nÕhtu', "Erkki", None):
         sale["cashier_name"] = name
-        raw = invoice_log_csv({"sales": [sale]})
+        raw = invoice_log_csv({"sales": [sale], "credit_notes": []})
         header, row = list(csv.reader(io.StringIO(raw), delimiter=";"))
-        assert len(row) == len(header) == 17
+        assert len(row) == len(header) == 19
         assert row[:2] == ["'=1+1", "17"]
         assert row[4:6] == ["'  +2", "'-3"]
         assert row[6] == ("'\t@nimi" if name == "\t@nimi" else (name or ""))

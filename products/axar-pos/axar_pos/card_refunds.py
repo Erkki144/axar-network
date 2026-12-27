@@ -85,7 +85,7 @@ def _create_card_refund(
     now: datetime, simulate: str = "approved", approved_by: str | None = None,
     actor_device_id: str | None = None, actor_session_id: str | None = None, before_commit=None,
 ) -> tuple[Refund, bool]:
-    from .payments import SIMULATE_TO_SCRIPT, card_terminal
+    from .payments import SIMULATE_TO_SCRIPT, card_terminal, require_card_terminal
     from .terminals import RefundRequest, flow
 
     if role not in services.REFUND_ROLES:
@@ -96,6 +96,8 @@ def _create_card_refund(
     done = services._find_refund_by_key(s, tenant_id, idempotency_key)
     if done is not None:
         return services._refund_replay_or_conflict(done, req_hash)
+    if attempt_by_key(s, tenant_id, idempotency_key) is None:   # one already sent out must still get its answer
+        require_card_terminal(settings)
 
     att, fresh = _attempt(s, tenant_id, register_id, cashier_id, role, approved_by, sale_id, idempotency_key,
                           req_hash, lines, settings, now, before_commit)

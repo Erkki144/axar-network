@@ -28,7 +28,7 @@ from datetime import datetime
 from difflib import SequenceMatcher
 from fractions import Fraction
 
-from sqlalchemy import case, func, select
+from sqlalchemy import BigInteger, case, cast, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -168,14 +168,19 @@ CACHE_SECONDS = 60.0
 
 
 def _signature(s: Session, tenant_id: str) -> tuple:
-    """Cheap fingerprint of what the index is built from: any new, retired or re-pointed row
-    changes it. (Item and pack names cannot be edited in place to a new meaning: a pack rename
-    only changes a label, and the cache also expires after CACHE_SECONDS.)"""
+    """Cheap fingerprint of what the index is built from: any new, retired, renamed or re-pointed row
+    changes it. The names themselves are in it, not their length: "Kartul" corrected to "Karpul" (F100)."""
     def agg(model, *extra):
         return tuple(s.execute(select(func.count(), func.max(model.id), *extra).where(model.tenant_id == tenant_id)).one())
+
+    def names(model):
+        if s.get_bind().dialect.name == "postgresql":      # the database adds up; no name travels
+            return s.scalar(select(func.sum(func.hashtextextended(model.name, cast(model.id, BigInteger))))
+                            .where(model.tenant_id == tenant_id))
+        return hash(tuple(s.scalars(select(model.name).where(model.tenant_id == tenant_id).order_by(model.id))))
     return (str(s.get_bind().url),
-            agg(Item, func.sum(case((Item.active.is_(True), 1), else_=0)), func.sum(func.length(Item.name))),
-            agg(ItemPack, func.sum(case((ItemPack.active.is_(True), 1), else_=0)), func.sum(func.length(ItemPack.name))),
+            agg(Item, func.sum(case((Item.active.is_(True), Item.id), else_=0))), names(Item),
+            agg(ItemPack, func.sum(case((ItemPack.active.is_(True), 1), else_=0))), names(ItemPack),
             agg(SupplierItemName, func.max(SupplierItemName.changed_at)))
 
 
@@ -255,7 +260,11 @@ def match_lines(s: Session, tenant_id: str, supplier_id: int, lines: list[dict])
                 notes.append(f"barcode:{why}")
         p = by_code.get((x.get("code") or "").strip())
         if p is not None:
-            known.setdefault((p.item_id, p.id), []).append("supplier_code")
+            why = _target_ok(s, tenant_id, supplier_id, p.item_id, p.id)
+            if why is None:
+                known.setdefault((p.item_id, p.id), []).append("supplier_code")
+            else:
+                notes.append(f"supplier_code:{why}")
         n = learned.get(key) if key else None
         if n is not None:
             why = _target_ok(s, tenant_id, supplier_id, n.item_id, n.pack_id)

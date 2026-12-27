@@ -20,6 +20,7 @@ from axar_pos.config import Settings
 from axar_pos.models import (AuthEvent, AuthSession, Device, Location, PermissionSnapshot, Product, Register, Sale,
                              Staff, SyncOutbox, Tenant)
 from axar_pos.sync_agent import SyncAgent
+from roworder import as_written
 
 TILL_KEY = base64.urlsafe_b64encode(b"t" * 32).decode()      # test-only key of the till's node
 KATI, MART, KOKK = "4829", "7351", "9164"
@@ -81,7 +82,7 @@ class Edge:
 
     def rows(self, model):
         with self.f() as s:
-            return list(s.scalars(select(model)))
+            return list(s.scalars(select(model).order_by(*as_written(model))))
 
 
 @pytest.fixture

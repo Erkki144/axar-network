@@ -12,7 +12,8 @@ from sqlalchemy import create_engine, event, inspect, null, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import QueuePool, StaticPool
+from sqlalchemy.util import queue as sqla_queue
 
 from .models import Base, DiningTable, Location, Product, Register, TaxRate, Tenant, Warehouse
 
@@ -79,14 +80,66 @@ def _writer_queue(database: str | None) -> _WriterQueue:
         return q
 
 
+class _FairQueue(sqla_queue.Queue):
+    """F88: a returned connection goes straight to whoever has waited longest. SQLAlchemy only wakes a waiter:
+    the thread that has just given its connection back asks again, takes it first, and the waiter starts over at
+    the end. One of 21 tills on 15 connections could wait until its time was over while the others kept selling."""
+
+    def __init__(self, maxsize: int = 0, use_lifo: bool = False) -> None:
+        super().__init__(maxsize, use_lifo)
+        self._waiting: deque[tuple[threading.Event, list]] = deque()      # each: "it is yours", [the connection]
+
+    def get(self, block: bool = True, timeout: float | None = None):
+        with self.mutex:                                # a free connection lies here only when nobody waits
+            if not self._empty():
+                return self._get()
+            if not block:
+                raise sqla_queue.Empty
+            me: tuple[threading.Event, list] = (threading.Event(), [])
+            self._waiting.append(me)
+        try:
+            me[0].wait(timeout)
+        except BaseException:
+            with self.mutex:
+                if me[1]:
+                    self.put(me[1].pop(), False)
+                else:
+                    self._waiting.remove(me)
+            raise
+        with self.mutex:
+            if me[1]:                                   # also when it came in the very last moment
+                return me[1].pop()
+            self._waiting.remove(me)
+            raise sqla_queue.Empty
+
+    def put(self, item, block: bool = True, timeout: float | None = None) -> None:
+        with self.mutex:
+            if self._waiting:
+                turn, box = self._waiting.popleft()
+                box.append(item)
+                turn.set()
+            else:
+                super().put(item, block, timeout)
+
+
+class _FairPool(QueuePool):
+    _queue_class = _FairQueue
+
+
 def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
     kwargs: dict = {}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
         if url in ("sqlite://", "sqlite:///:memory:"):
             kwargs["poolclass"] = StaticPool
-    if pool_timeout is not None and "poolclass" not in kwargs:
-        kwargs["pool_timeout"] = pool_timeout     # QueuePool: wait for a free connection, then TimeoutError
+        else:
+            # F68: more connections than the server has request threads (40), so everyone waits in the one
+            # fair writer queue below. With the default 15 the 16th till was refused after pool_timeout.
+            kwargs["max_overflow"] = 45
+    if "poolclass" not in kwargs:
+        kwargs["poolclass"] = _FairPool
+        if pool_timeout is not None:
+            kwargs["pool_timeout"] = pool_timeout     # wait for a free connection, then TimeoutError
     engine = create_engine(url, **kwargs)
 
     if url.startswith("sqlite"):
@@ -105,6 +158,8 @@ def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
             cur.execute("PRAGMA foreign_keys=ON")
             cur.execute(f"PRAGMA busy_timeout={int(SQLITE_WAIT_S * 1000)}")
             cur.close()
+            # SQLite's own lower() knows only a-z: on a local server a search for "Õun" found nothing (F101)
+            dbapi_conn.create_function("lower", 1, lambda x: x.lower() if isinstance(x, str) else x, deterministic=True)
 
         queue = _writer_queue(engine.url.database)
 
@@ -140,6 +195,17 @@ def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
 MIGRATIONS = Path(__file__).parent / "migrations"
 
 
+def _refuse_half_upgraded(conn) -> None:
+    """F73: a database older than the steps above would open, then fail at the first sale or stock movement.
+    Stop before that; the caller's transaction undoes what was begun, so the file stays as it was."""
+    found = inspect(conn)
+    missing = sorted(f"{t.name}.{c}" for t in Base.metadata.sorted_tables
+                     for c in {c.name for c in t.columns} - {c["name"] for c in found.get_columns(t.name)})
+    if missing:
+        raise RuntimeError("Andmebaas on liiga vanast versioonist ja seda ei saa automaatselt uuendada. Andmed on "
+                           "alles ja muutmata; ära kustuta faili. Puudu: " + ", ".join(missing))
+
+
 def migrate(engine: Engine) -> None:
     """PostgreSQL: Alembic ``upgrade head`` (owner connection). SQLite (local
     demo, fast tests): ``create_all`` — RLS and grants do not exist there."""
@@ -148,7 +214,17 @@ def migrate(engine: Engine) -> None:
         # existing demo DB. Use one transaction, so an upgrade conflict also
         # rolls back any new schema objects (BEGIN IMMEDIATE in make_engine).
         with engine.begin() as conn:
+            had = set(inspect(conn).get_table_names())
             Base.metadata.create_all(conn)
+            # 0063: what stands now is known from now on; how it was before the upgrade is not claimed.
+            if "products" in had and "product_stock_settings" not in had:
+                conn.exec_driver_sql("""INSERT INTO product_stock_settings (tenant_id, product_id, mode, item_id, since)
+                    SELECT tenant_id, id, stock_mode, stock_item_id, strftime('%Y-%m-%d %H:%M:%f000', 'now')
+                    FROM products ORDER BY id""")
+            if "warehouses" in had and "sales_warehouse_settings" not in had:
+                conn.exec_driver_sql("""INSERT INTO sales_warehouse_settings (tenant_id, location_id, warehouse_id, since)
+                    SELECT tenant_id, location_id, id, strftime('%Y-%m-%d %H:%M:%f000', 'now')
+                    FROM warehouses WHERE is_default ORDER BY id""")
             # 0047 adds a column as well as a table. create_all cannot add
             # columns to an existing inbox. Keep existing accepted/quarantined
             # entries unchanged; their missing original device time stays NULL.
@@ -168,6 +244,15 @@ def migrate(engine: Engine) -> None:
             for col, kind in (("held_price_cents", "BIGINT"), ("priced_at", "DATETIME")):
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE order_lines ADD COLUMN {col} {kind}")
+            # 0055: groups made before it say nothing about VAT or station; new products then get the usual ones.
+            have = {c["name"] for c in inspect(conn).get_columns("product_groups")}
+            for col, size in (("default_tax", 32), ("default_station", 16)):
+                if col not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE product_groups ADD COLUMN {col} VARCHAR({size})")
+            # 0065: papers made before it came of no order.
+            if "order_id" not in {c["name"] for c in inspect(conn).get_columns("supplier_documents")}:
+                conn.exec_driver_sql("ALTER TABLE supplier_documents ADD COLUMN order_id VARCHAR(36)")
+                conn.exec_driver_sql("CREATE INDEX ix_supplier_documents_order_id ON supplier_documents (order_id)")
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)
@@ -185,6 +270,7 @@ def migrate(engine: Engine) -> None:
                     raise RuntimeError("conflicting supplier invoice links; reconcile the historical documents before upgrading")
                 conn.exec_driver_sql("CREATE UNIQUE INDEX uq_supplier_document_note_link "
                                      "ON supplier_documents (tenant_id, matches_document_id)")
+            _refuse_half_upgraded(conn)
         return
     if engine.dialect.name != "postgresql":
         Base.metadata.create_all(engine)

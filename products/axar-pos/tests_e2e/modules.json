@@ -18,8 +18,15 @@
    "finantsid"
   ],
   "test_till_layout_ui.py": ["kassa"],
+  "test_till_press_ui.py": ["kassa", "kook"],
   "test_till_contrast_ui.py": ["kassa"],
+  "test_till_barcode_ui.py": ["kassa"],
   "test_views_contrast_ui.py": ["kassa", "kontor"],
+  "test_browser_guard_ui.py": ["kassa", "kontor", "oigused"],
+  "test_pilot_card_ui.py": ["kassa", "finantsid"],
+  "test_office_double_press_ui.py": ["kontor", "ladu"],
+  "test_office_whole_job_ui.py": ["kontor", "ladu", "oigused"],
+  "test_refused_money_ui.py": ["kassa", "finantsid"],
   "test_cash_drawer_ui.py": [
    "finantsid"
   ],
@@ -33,6 +40,7 @@
   "test_stocktake_ui.py": ["ladu"],
   "test_stocktake_pending_ui.py": ["ladu"],
   "test_item_packs_ui.py": ["ladu"],
+  "test_live_redraw_press_ui.py": ["ladu"],
   "test_receiving_names_ui.py": ["ladu"],
   "test_receiving_check_ui.py": ["ladu"],
   "test_item_groups_ui.py": ["ladu"],
@@ -53,6 +61,7 @@
   ],
   "test_pay_tap_ui.py": ["kassa"],
   "test_search_kept_ui.py": ["kassa"],
+  "test_menu_stays_current_ui.py": ["kassa"],
   "test_cash_suggestions_ui.py": ["kassa", "finantsid"],
   "test_invoice_credit_ui.py": ["kassa", "finantsid"],
   "test_receipt_lookup_ui.py": ["kassa"],
@@ -115,7 +124,8 @@
   ],
   "test_floor_map_ui.py": [
    "kontor",
-   "kassa"
+   "kassa",
+   "kook"
   ],
   "test_golden_journey_ui.py": [
    "kontor",
@@ -126,6 +136,37 @@
    "ladu",
    "retseptuur",
    "finantsid"
+  ],
+  "test_office_forms_ui.py": [
+   "kontor"
+  ],
+  "test_stock_forms_ui.py": [
+   "ladu",
+   "retseptuur"
+  ],
+  "test_office_harmony_ui.py": [
+   "kontor",
+   "ladu"
+  ],
+  "test_phone_tables_ui.py": [
+   "ladu"
+  ],
+  "test_purchase_total_ui.py": [
+   "ladu"
+  ],
+  "test_stock_order_ui.py": [
+   "ladu"
+  ],
+  "test_goods_used_in_ui.py": [
+   "ladu",
+   "retseptuur"
+  ],
+  "test_stock_corrections_ui.py": [
+   "ladu"
+  ],
+  "test_stock_file_ui.py": [
+   "ladu",
+   "retseptuur"
   ],
   "test_inventory_ui.py": [
    "ladu",
@@ -154,6 +195,29 @@
    "oigused"
   ],
   "test_office_invoices_ui.py": [
+   "kontor",
+   "finantsid"
+  ],
+  "test_product_card_stock_ui.py": [
+   "kontor",
+   "ladu",
+   "retseptuur",
+   "kassa"
+  ],
+  "test_fill_product_ui.py": [
+   "kontor"
+  ],
+  "test_office_live_stock_ui.py": [
+   "kontor",
+   "ladu"
+  ],
+  "test_price_file_ui.py": [
+   "kontor"
+  ],
+  "test_office_catalog_file_ui.py": [
+   "kontor"
+  ],
+  "test_office_sales_ui.py": [
    "kontor",
    "finantsid"
   ],

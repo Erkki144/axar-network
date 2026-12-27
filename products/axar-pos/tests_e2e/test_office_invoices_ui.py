@@ -107,7 +107,8 @@ def test_office_invoice_log_lists_searches_refunds_and_exports(office):
     text = open(dl.value.path(), encoding="utf-8-sig").read()
     lines = text.splitlines()
     assert lines[0].startswith("Arve number;Üldnumber;")
-    assert any("K1-000100" in ln and "Osaliselt tagastatud" in ln and "2,50" in ln for ln in lines[1:])
+    assert any("K1-000100" in ln and "Osaliselt tagastatud" in ln and "5,00" in ln for ln in lines[1:])
+    assert any("K1-000100/T1" in ln and "-2,50" in ln and "Kreeditarve" in ln for ln in lines[1:])   # a row of its own
     assert any("K1-000101" in ln and "Kehtiv" in ln for ln in lines[1:])
 
     # Numbering: refused below the last issued number, then a new prefix/number takes effect.
@@ -312,3 +313,23 @@ def test_a_real_alarm_is_shown_and_not_asked_again(office):
     assert len(asked) == 1
     row.get_by_role("button", name="Värskenda laokandeid").click()
     expect(row.locator(".invoice-stock-proof")).to_contain_text("Kontrollitud laokanded")
+
+
+def test_a_credit_note_whose_invoice_is_not_listed_is_shown_by_itself(office):
+    """F76: sold on one till and refunded on another. The other till's log has the credit note, not the invoice."""
+    p, srv = office, office.srv
+    tills = registers(srv)
+    other = next(code for code in tills if code != "KASSA1")
+    for code in ("KASSA1", other):
+        post(srv, "/api/v1/drawer/open", {"register_id": tills[code], "opening_float_cents": 5000}, key=False)
+    sold = sale(srv, "KOHV", 2)
+    post(srv, f"/api/v1/sales/{sold['id']}/refunds", {"register_id": tills[other], "reason": "klient tagastas",
+                                                     "lines": [{"line_no": 1, "quantity": 1}]})
+    open_tab(p)
+    expect(p.locator("#invoice-log > li")).to_have_count(1)
+    expect(p.locator("#invoice-other-credits")).to_have_count(0)               # its invoice is in the list
+    p.select_option("#invoices-register", str(tills[other]))
+    expect(p.locator("#invoice-other-credits li")).to_have_count(1)
+    expect(p.locator("#invoice-other-credits")).to_contain_text(f"arve {sold['receipt_label'] or '#' + str(sold['receipt_no'])}")
+    expect(p.locator("#invoice-log")).to_have_count(0)
+    expect(p.locator("#invoices-summary [data-fig='refunded'] dd")).to_have_text("2,50 € (1)")

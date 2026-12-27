@@ -33,6 +33,7 @@ from .models import (
     Sale,
     TenantCounter,
     SaleLine,
+    ProductStockSetting,
     SaleConsumptionPlan,
     SaleRefundState,
     TaxRate,
@@ -160,7 +161,42 @@ def set_stock_mode(s: Session, tenant_id: str, p: Product, mode: str, item_id: i
     if mode != "none":
         before = stock_source(s, tenant_id, p)
         p.stock_since = before.stock_since if before.stock_mode != "none" else now
+    keep_setting(s, ProductStockSetting, tenant_id, {"product_id": p.id}, now,
+                 {"mode": p.stock_mode, "item_id": p.stock_item_id}, {"mode": mode, "item_id": item_id})
     p.stock_mode, p.stock_item_id = mode, item_id
+
+
+def keep_setting(s: Session, model, tenant_id: str, owner: dict, now: datetime, was: dict, new: dict) -> None:
+    """F107: one more row of a stock setting's history. The caller holds the lock of the owner's row, so the rows
+    stand in the order of the changes; a clock read before waiting for that lock never puts one before the last."""
+    last = s.scalar(select(model.since).filter_by(tenant_id=tenant_id, **owner).order_by(model.id.desc()).limit(1))
+    if last is None:
+        last = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        s.add(model(tenant_id=tenant_id, **owner, **was, since=last))
+        s.flush()
+    s.add(model(tenant_id=tenant_id, **owner, **new, since=max(now, last)))
+
+
+def kept_setting(s: Session, model, tenant_id: str, owner: dict, at: datetime):
+    """The row in force at ``at``; before the first one, the first (R9 then says it is not proven); None = no rows."""
+    q = select(model).filter_by(tenant_id=tenant_id, **owner)
+    return (s.scalar(q.where(model.since <= at).order_by(model.id.desc()).limit(1))
+            or s.scalar(q.order_by(model.id).limit(1)))
+
+
+def stock_source_at(s: Session, tenant_id: str, p: Product, at: datetime) -> tuple[Product, str, int | None]:
+    """F107: (offer, mode, stocked item) a sale of ``p`` made at ``at`` takes from: like ``stock_source``,
+    but as it was set up then."""
+    def then(x: Product) -> tuple[str, int | None]:
+        row = kept_setting(s, ProductStockSetting, tenant_id, {"product_id": x.id}, at)
+        return (row.mode, row.item_id) if row else (x.stock_mode, x.stock_item_id)
+
+    mode, item_id = then(p)
+    if mode == "none" and p.variant_of_id is not None:
+        base = s.scalar(select(Product).where(Product.id == p.variant_of_id, Product.tenant_id == tenant_id))
+        if base is not None:
+            return (base, *then(base))
+    return p, mode, item_id
 
 
 def business_date_for(moment: datetime, settings: Settings) -> date:
@@ -168,20 +204,26 @@ def business_date_for(moment: datetime, settings: Settings) -> date:
     return (local - timedelta(hours=settings.business_day_cutoff_hour)).date()
 
 
-def next_number(s: Session, tenant_id: str, name: str, model, column) -> int:
-    """Next per-tenant document number (see ``TenantCounter``).
+def next_number(s: Session, tenant_id: str, name: str, model, column, count: int = 1) -> int:
+    """Next per-tenant document number (see ``TenantCounter``); with ``count`` the last of that many in a row.
 
     The first use seeds the counter from the existing documents, so databases
     created before counters existed continue their numbering.
+
+    F89: on PostgreSQL the tills first queue for the counter in an advisory lock, held until commit like the
+    row itself. A row alone keeps no order: when it is freed, whoever comes by takes it, and one till could
+    wait for seconds while the others went past again and again.
     """
     from sqlalchemy.dialects import postgresql, sqlite
 
+    if s.get_bind().dialect.name == "postgresql":
+        s.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"counter:{tenant_id}:{name}", 0))))
     ins = (postgresql.insert if s.get_bind().dialect.name == "postgresql" else sqlite.insert)(TenantCounter)
-    seed = (select(func.coalesce(func.max(column), 0) + 1).where(model.tenant_id == tenant_id)
+    seed = (select(func.coalesce(func.max(column), 0) + count).where(model.tenant_id == tenant_id)
             .scalar_subquery())
     stmt = ins.values(tenant_id=tenant_id, name=name, value=seed).on_conflict_do_update(
         index_elements=[TenantCounter.tenant_id, TenantCounter.name],
-        set_={"value": TenantCounter.value + 1},
+        set_={"value": TenantCounter.value + count},
     ).returning(TenantCounter.value)
     return s.execute(stmt).scalar_one()
 
@@ -362,8 +404,9 @@ def list_drawers_for_day(s: Session, tenant_id: str, day: date, settings: Settin
     from zoneinfo import ZoneInfo
 
     tz = ZoneInfo(settings.business_timezone)
-    start = datetime.combine(day, dtime.min, tzinfo=tz)
-    end = datetime.combine(day + timedelta(days=1), dtime.min, tzinfo=tz)
+    begins = dtime(settings.business_day_cutoff_hour)      # F74: as in business_date_for, not at midnight
+    start = datetime.combine(day, begins, tzinfo=tz)
+    end = datetime.combine(day + timedelta(days=1), begins, tzinfo=tz)
     return list(s.scalars(select(DrawerSession).where(
         DrawerSession.tenant_id == tenant_id, DrawerSession.opened_at >= start, DrawerSession.opened_at < end)
         .order_by(DrawerSession.register_id, DrawerSession.opened_at)))
@@ -851,10 +894,10 @@ def create_cash_sale(
     # before the drawer and receipt-counter locks; inside them only rows are written (#60 11.12).
     from .inventory import resolve_consumption_plan, store_consumption_plan
 
-    stock_wh = sales_warehouse_id(s, tenant_id, register.location_id)
+    stock_wh = sales_warehouse_id(s, tenant_id, register.location_id, made_at)
     consumption = resolve_consumption_plan(s, tenant_id, warehouse_id=stock_wh, business_date=bdate,
                                            register_id=register_id,
-                                           lines=[(ln.sku, ln.quantity) for ln in sale_lines])
+                                           lines=[(ln.sku, ln.quantity) for ln in sale_lines], sold_at=made_at)
     stock_modes = entry_stock_modes(s, tenant_id, settings, consumption, stock_wh, [ln.sku for ln in sale_lines])
 
     # The read above may be stale (another request may have closed the drawer
@@ -949,9 +992,13 @@ def create_cash_sale(
     return sale, False
 
 
-def sales_warehouse_id(s: Session, tenant_id: str, location_id: int) -> int | None:
-    """#69: the place's sales warehouse right now, fixed on the sale when it is made."""
-    from .models import Warehouse
+def sales_warehouse_id(s: Session, tenant_id: str, location_id: int, at: datetime) -> int | None:
+    """#69: the place's sales warehouse when the sale was made (F107: a till's late sale), fixed on the sale."""
+    from .models import SalesWarehouseSetting, Warehouse
+
+    row = kept_setting(s, SalesWarehouseSetting, tenant_id, {"location_id": location_id}, at)
+    if row is not None:
+        return row.warehouse_id
 
     return s.scalar(select(Warehouse.id).where(Warehouse.tenant_id == tenant_id, Warehouse.location_id == location_id,
                                                Warehouse.is_default.is_(True)))

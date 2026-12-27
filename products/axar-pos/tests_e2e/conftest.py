@@ -6,12 +6,14 @@ bound to 127.0.0.1 only. Run with:  python -m pytest tests_e2e
 
 from __future__ import annotations
 
+import fcntl
 import itertools
 import json
 import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -19,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error, Page, TimeoutError, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = json.loads((Path(__file__).with_name("modules.json")).read_text(encoding="utf-8"))
@@ -54,6 +56,25 @@ def pytest_collection_modifyitems(config, items):
         items[:] = keep
 
 
+def _wait_for_function(self, expression, *, arg=None, timeout=30_000, polling=None):
+    """Playwright's own version calls eval() in the page, which the till rightly forbids (F78). Asking from
+    outside needs no eval, so the tests keep running against the same guard as a real browser."""
+    end = time.monotonic() + timeout / 1000
+    while True:
+        try:
+            if self.evaluate(expression, arg):
+                return
+        except Error as e:
+            if "context was destroyed" not in str(e):     # the page is being reloaded: ask again
+                raise
+        if time.monotonic() > end:
+            raise TimeoutError(f"still not true after {timeout} ms: {expression}")
+        self.wait_for_timeout(20)
+
+
+Page.wait_for_function = _wait_for_function
+
+
 HEADERS = {"X-Tenant-ID": "demo", "X-Cashier-ID": "kassa1"}
 
 
@@ -62,8 +83,20 @@ HEADERS = {"X-Tenant-ID": "demo", "X-Cashier-ID": "kassa1"}
 _PORTS = itertools.count(20_000 + 1_000 * int((os.environ.get("PYTEST_XDIST_WORKER") or "gw0")[2:]))
 
 
+_TAKEN = []
+
+
 def _free_port() -> int:
+    """Two test runs started by themselves (both "gw0") found the same port free, and the second then talked to the
+    first one's server, whose data it changed. A lock file per port, held until this process ends, decides."""
     for port in _PORTS:
+        lock = open(Path(tempfile.gettempdir()) / f"axar-e2e-{port}.lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.close()
+            continue
+        _TAKEN.append(lock)
         with socket.socket() as s:
             try:
                 s.bind(("127.0.0.1", port))

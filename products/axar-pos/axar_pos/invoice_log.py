@@ -5,7 +5,11 @@ separate credit note (``Refund``) that references the original invoice and never
 edits it. This module answers the office's question - which invoices were issued
 in a period (or match a printed number), with their numbers, till, cashier,
 payment method, VAT, status and linked credit notes / transfer invoice - and
-renders the same rows as a CSV for the accountant.
+renders the documents of the period as a CSV for the accountant.
+
+F76: a credit note belongs to the period it was made in, not to that of its
+invoice. The CSV has it as a row of its own with negative amounts, so a period
+adds up to its Z reports and a later refund does not change an earlier period.
 
 Numbering (ADR-0012 §3, unchanged here): every sale carries the tenant-wide
 ``receipt_no`` and a gap-free per-register ``register_receipt_no``; when the
@@ -45,8 +49,11 @@ _TALLINN = ZoneInfo("Europe/Tallinn")
 
 def _filters(tenant_id: str, *, receipt: str | None, date_from: date, date_to: date,
              location_id: int | None, register_id: int | None, payment_method: str | None,
-             status: str | None, scope: set[int] | None):
-    """WHERE conditions on Sale (joined to Register), plus the per-sale quantity subqueries."""
+             status: str | None, scope: set[int] | None, doc=Sale):
+    """WHERE conditions on Sale (joined to Register), plus the per-sale quantity subqueries.
+
+    ``doc=Refund``: the credit notes of the same filter, by their own day, till and payment
+    method; a printed number and the status are those of the invoice."""
     sold_qty = select(func.coalesce(func.sum(SaleLine.quantity), 0)) \
         .where(SaleLine.sale_id == Sale.id).scalar_subquery()
     ref_qty = select(func.coalesce(func.sum(RefundAllocation.refunded_quantity), 0)) \
@@ -74,16 +81,16 @@ def _filters(tenant_id: str, *, receipt: str | None, date_from: date, date_to: d
         else:
             conds.append(Sale.id.is_(None))              # malformed search matches nothing
     else:
-        conds.append(Sale.business_date >= date_from)
-        conds.append(Sale.business_date <= date_to)
+        conds.append(doc.business_date >= date_from)
+        conds.append(doc.business_date <= date_to)
     if register_id is not None:
-        conds.append(Sale.register_id == register_id)
+        conds.append(Register.id == register_id)
     if location_id is not None:
         conds.append(Register.location_id == location_id)
     if scope is not None:
         conds.append(Register.location_id.in_(scope))
     if payment_method:
-        conds.append(Sale.payment_method == payment_method)
+        conds.append(doc.payment_method == payment_method)
     if status == "paid":
         conds.append(ref_qty == 0)
     elif status == "partially_refunded":
@@ -107,6 +114,24 @@ def _refund_out(r: Refund, names: dict[str, str]) -> dict:
             "register": {"id": reg.id, "code": reg.code, "name": reg.name}}
 
 
+def _credit_notes(tenant_id: str, filters: dict):
+    """Narrows a SELECT from Refund to the credit notes of the filter. Found by a printed
+    number they are all documents of that invoice, so the place is the invoice's."""
+    conds, _, _ = _filters(tenant_id, **filters, doc=Refund)
+    at = Sale if services.sale_number(filters["receipt"] or "") else Refund
+    return (lambda q: q.join(Sale, Sale.id == Refund.original_sale_id).join(Register, Register.id == at.register_id)
+            .where(Refund.tenant_id == tenant_id, *conds))
+
+
+def _credit_note_out(r: Refund, original, names: dict[str, str]) -> dict:
+    sale_id, receipt_no, receipt_label, business_date = original
+    loc = r.register.location
+    return {**_refund_out(r, names), "location": {"id": loc.id, "code": loc.code, "name": loc.name},
+            "cashier_name": names.get(r.cashier_id, r.cashier_id),
+            "original": {"sale_id": sale_id, "receipt_no": receipt_no, "receipt_label": receipt_label,
+                         "business_date": business_date.isoformat()}}
+
+
 def _invoice_out(i: CustomerInvoice) -> dict:
     return {"id": i.id, "invoice_no": i.invoice_no, "reference_no": i.reference_no,
             "customer_name": i.customer_name, "status": i.status, "amount_cents": i.amount_cents,
@@ -122,9 +147,10 @@ def invoice_log(s: Session, tenant_id: str, date_from: date, date_to: date, *,
                 names: dict[str, str] | None = None, export: bool = False) -> dict:
     """Invoices of the period (or the matching printed number) with totals and linked documents."""
     names = names or {}
-    conds, sold_qty, ref_qty = _filters(tenant_id, receipt=receipt, date_from=date_from, date_to=date_to,
-                                        location_id=location_id, register_id=register_id,
-                                        payment_method=payment_method, status=status, scope=scope)
+    filters = dict(receipt=receipt, date_from=date_from, date_to=date_to, location_id=location_id,
+                   register_id=register_id, payment_method=payment_method, status=status, scope=scope)
+    conds, sold_qty, ref_qty = _filters(tenant_id, **filters)
+    credited = _credit_notes(tenant_id, filters)
     # CSV only consumes sales and the overflow flag. Keep the same filtered
     # query and ordering, without materialising receipt lines or JSON totals.
     query = (select(Sale, sold_qty.label("sold_qty"), ref_qty.label("ref_qty"))
@@ -138,6 +164,13 @@ def invoice_log(s: Session, tenant_id: str, date_from: date, date_to: date, *,
     if export and has_more:
         return {"has_more": True, "sales": []}
     rows = rows[:limit]
+    note_max = EXPORT_MAX if export else PAGE_MAX
+    notes = s.execute(credited(select(Refund, Sale.id, Sale.receipt_no, Sale.receipt_label, Sale.business_date)
+                               .options(raiseload(Refund.lines), raiseload(Refund.original_sale)))
+                      .order_by(Refund.created_at.desc(), Refund.refund_no.desc()).limit(note_max + 1)).all()
+    if export and len(notes) > note_max:
+        return {"has_more": True, "sales": []}
+    credit_notes = [_credit_note_out(r, original, names) for r, *original in notes[:note_max]]
     sale_ids = [sale.id for sale, _, _ in rows]
 
     refunds_by_sale: dict[str, list[dict]] = {}
@@ -184,17 +217,15 @@ def invoice_log(s: Session, tenant_id: str, date_from: date, date_to: date, *,
             ],
         })
     if export:
-        return {"has_more": False, "sales": sales}
+        return {"has_more": False, "sales": sales, "credit_notes": credit_notes}
 
-    base = select(Sale.id).select_from(Sale).join(Register, Register.id == Sale.register_id)
     total, net, vat, gross = s.execute(
         select(func.count(), func.coalesce(func.sum(Sale.net_cents), 0),
                func.coalesce(func.sum(Sale.vat_cents), 0), func.coalesce(func.sum(Sale.total_cents), 0))
         .select_from(Sale).join(Register, Register.id == Sale.register_id).where(*conds)
     ).one()
-    refund_sums = s.execute(select(func.coalesce(func.sum(Refund.total_cents), 0), func.count(Refund.id))
-                            .where(Refund.tenant_id == tenant_id,
-                                   Refund.original_sale_id.in_(base.where(*conds)))).one()
+    refund_sums = s.execute(credited(select(func.coalesce(func.sum(Refund.total_cents), 0), func.count(Refund.id))
+                                     .select_from(Refund))).one()
     return {
         "date_from": None if (receipt or "").strip() else date_from.isoformat(),
         "date_to": None if (receipt or "").strip() else date_to.isoformat(),
@@ -202,7 +233,7 @@ def invoice_log(s: Session, tenant_id: str, date_from: date, date_to: date, *,
         "total": total, "offset": offset, "limit": limit, "has_more": has_more,
         "totals": {"count": total, "net_cents": net, "vat_cents": vat, "total_cents": gross,
                    "refunded_cents": refund_sums[0], "refund_count": refund_sums[1]},
-        "sales": sales,
+        "sales": sales, "credit_notes": credit_notes,
     }
 
 
@@ -229,14 +260,29 @@ def _csv_text(value: str | None) -> str:
 
 
 def invoice_log_csv(data: dict) -> str:
-    """The same rows as a semicolon CSV (UTF-8 with BOM) for the accountant."""
+    """The invoices and credit notes as a semicolon CSV (UTF-8 with BOM) for the accountant, newest first.
+
+    An invoice row names its credit notes but not their sum: that is in the credit notes' own rows."""
     buf = io.StringIO()
     buf.write("\ufeff")
     w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
     w.writerow(["Arve number", "Üldnumber", "Kuupäev", "Kellaaeg", "Müügikoht", "Kassa", "Kassapidaja",
-                "Makseviis", "Neto €", "Käibemaks €", "Kokku €", "Olek", "Tagastatud €", "Kreeditarved",
-                "Ülekandearve", "Viitenumber", "Ülekandearve olek"])
-    for x in data["sales"]:
+                "Makseviis", "Neto €", "Käibemaks €", "Kokku €", "Olek", "Algne arve", "Kreeditarved",
+                "Ülekandearve", "Viitenumber", "Ülekandearve olek", "Dokument", "Äripäev"])
+    documents = [(x, None) for x in data["sales"]] + [(x, x["original"]) for x in data["credit_notes"]]
+    for x, original in sorted(documents, key=lambda d: datetime.fromisoformat(d[0]["created_at"]), reverse=True):
+        business_day = date.fromisoformat(x["business_date"]).strftime("%d.%m.%Y")
+        if original:
+            day, clock = _local_parts(x["created_at"])
+            w.writerow([
+                _csv_text(x["refund_label"]) or str(x["refund_no"]), str(x["refund_no"]), day, clock,
+                _csv_text(x["location"]["name"]), _csv_text(x["register"]["name"]), _csv_text(x["cashier_name"]),
+                PAYMENT_ET.get(x["payment_method"], x["payment_method"]),
+                _euro(-x["net_cents"]), _euro(-x["vat_cents"]), _euro(-x["total_cents"]),
+                "", _csv_text(original["receipt_label"]) or str(original["receipt_no"]),
+                "", "", "", "", "Kreeditarve", business_day,
+            ])
+            continue
         day, clock = _local_parts(x["created_at"])
         refunds = x["refunds"]
         invoices = x["customer_invoices"]
@@ -245,10 +291,10 @@ def invoice_log_csv(data: dict) -> str:
             _csv_text(x["location"]["name"]), _csv_text(x["register"]["name"]), _csv_text(x["cashier_name"]),
             PAYMENT_ET.get(x["payment_method"], x["payment_method"]),
             _euro(x["net_cents"]), _euro(x["vat_cents"]), _euro(x["total_cents"]),
-            STATUS_ET.get(x["status"], x["status"]), _euro(x["refunded_cents"]),
+            STATUS_ET.get(x["status"], x["status"]), "",
             _csv_text(", ".join(r["refund_label"] or str(r["refund_no"]) for r in refunds)),
             _csv_text(", ".join(str(i["invoice_no"]) for i in invoices)),
             _csv_text(", ".join(i["reference_no"] for i in invoices)),
-            ", ".join(i["status"] for i in invoices),
+            ", ".join(i["status"] for i in invoices), "Arve", business_day,
         ])
     return buf.getvalue()

@@ -49,3 +49,26 @@ def test_the_till_shows_the_map_and_a_ready_table(phone, server):
     phone.click('[data-mode="tables"]')
     expect(card).to_have_attribute("data-state", "ready", timeout=10000)
     expect(card).to_contain_text("Valmis – vii lauda")
+
+
+def test_the_waiter_marks_the_food_taken_and_the_table_is_calm(phone, server):
+    """F67: the button is there only while something is ready, and the map follows at once."""
+    open_drawer(phone)
+    phone.click('[data-mode="tables"]')
+    card = phone.locator('#table-grid .table-card[data-table="L02"]')
+    card.click()
+    add(phone, "Päevasupp"); wait_quote(phone)
+    button = phone.locator("#table-delivered-button")
+    expect(button).to_be_hidden()
+    phone.click("#send-button")
+    expect(phone.locator("#send-button")).to_contain_text("kööki saadetud")
+    expect(button).to_be_hidden()                                         # still being made
+    tk = server.api("/api/v1/kitchen/tickets")[0]
+    call(server, "POST", f"/api/v1/kitchen/tickets/{tk['id']}/ready", {})
+    expect(button).to_have_text("Märgi toit lauda viiduks", timeout=10000)
+    expect(button).to_be_visible()
+    button.click()
+    expect(phone.locator("#order-message")).to_contain_text("toit on lauas")
+    expect(button).to_be_hidden()
+    expect(card).to_have_attribute("data-state", "open")
+    assert server.api("/api/v1/kitchen/tickets")[0]["status"] == "served"

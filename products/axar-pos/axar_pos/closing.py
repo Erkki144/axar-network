@@ -197,7 +197,9 @@ def _drawers_by_id(s: Session, tenant_id: str, ids) -> list[DrawerSession]:
 
 
 def _z_body(s: Session, tenant_id: str, location: Location, day: date, regs: list[Register], sales: list[Sale],
-            refunds: list[Refund], drawers: list[DrawerSession]) -> dict:
+            refunds: list[Refund], drawers: list[DrawerSession], cash_days: dict[int, str]) -> dict:
+    """``cash_days``: shifts of another business day that hold documents of this one -> that day (F74). They are
+    listed, but their cash is in the sums of the Z of that day only: one drawer is counted once."""
     by_drawer_sales: dict[int, int] = {}
     for x in sales:
         by_drawer_sales[x.drawer_session_id] = by_drawer_sales.get(x.drawer_session_id, 0) + 1
@@ -212,13 +214,15 @@ def _z_body(s: Session, tenant_id: str, location: Location, day: date, regs: lis
                        "opening_float_cents": d.opening_float_cents, "cash_in_cents": d.cash_in_cents,
                        "cash_out_cents": d.cash_out_cents, "cash_movements": moves,
                        "expected_cents": _expected(d), "counted_cents": d.counted_cents,
-                       "variance_cents": d.variance_cents})
+                       "variance_cents": d.variance_cents,
+                       **({"cash_day": cash_days[d.id]} if d.id in cash_days else {})})
+    counted_here = [x for x in shifts if "cash_day" not in x]
     return {"location": {"id": location.id, "code": location.code, "name": location.name},
             "business_date": day.isoformat(), **_figures(s, tenant_id, sales, refunds),
             "shifts": shifts,
-            "counted_cents": sum(x["counted_cents"] or 0 for x in shifts),
-            "expected_cash_cents": sum(x["expected_cents"] for x in shifts),
-            "variance_cents": sum(x["variance_cents"] or 0 for x in shifts)}
+            "counted_cents": sum(x["counted_cents"] or 0 for x in counted_here),
+            "expected_cash_cents": sum(x["expected_cents"] for x in counted_here),
+            "variance_cents": sum(x["variance_cents"] or 0 for x in counted_here)}
 
 
 def _live(s: Session, tenant_id: str, location: Location, day: date, settings: Settings) -> tuple[dict, list[str]]:
@@ -226,7 +230,9 @@ def _live(s: Session, tenant_id: str, location: Location, day: date, settings: S
     drawers, blocking = _day_drawers(s, tenant_id, regs, day, settings, sales, refunds)
     reg_name = {r.id: r.name for r in regs}
     blockers = [f"{reg_name.get(d.register_id, d.register_id)}: vahetus #{d.id} on avatud" for d in blocking]
-    return _z_body(s, tenant_id, location, day, regs, sales, refunds, drawers), blockers
+    opened = {d.id: services.business_date_for(d.opened_at, settings) for d in drawers}
+    cash_days = {i: x.isoformat() for i, x in opened.items() if x != day}
+    return _z_body(s, tenant_id, location, day, regs, sales, refunds, drawers, cash_days), blockers
 
 
 def _location(s: Session, tenant_id: str, location_id: int) -> Location:
@@ -316,7 +322,9 @@ def recompute(s: Session, tenant_id: str, c: DayClosure) -> tuple[str, str]:
     regs, sales, refunds = _day_documents(s, tenant_id, c.location_id, c.business_date)
     ids = {x["drawer_id"] for x in stored.get("shifts", [])}
     ids |= {x.drawer_session_id for x in sales} | {x.drawer_session_id for x in refunds if x.drawer_session_id}
-    body = _z_body(s, tenant_id, loc, c.business_date, regs, sales, refunds, _drawers_by_id(s, tenant_id, ids))
+    # as frozen: a Z made before F74 has no ``cash_day`` and still counts such a shift itself
+    cash_days = {x["drawer_id"]: x["cash_day"] for x in stored.get("shifts", []) if "cash_day" in x}
+    body = _z_body(s, tenant_id, loc, c.business_date, regs, sales, refunds, _drawers_by_id(s, tenant_id, ids), cash_days)
     return (hashlib.sha256(c.report_json.encode()).hexdigest(),
             hashlib.sha256(_canonical(body).encode()).hexdigest())
 

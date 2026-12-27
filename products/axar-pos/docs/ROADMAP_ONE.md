@@ -19,45 +19,100 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | 1 | Päris kaardimakse; terminal on simuleeritud. Eraldi seisva pangaterminali makset ei saa ausalt kirja panna | agendi leid | eraldi makseviis „kaart, eraldi terminal“ (väike töö); siis päris liides | omanik: terminali leping |
 | 2 | Tšeki ja köögipileti trükk puudub | agendi leid | trükijärjekord ja printeri sild | omanik: printeri mudel |
 | 3 | Tšekil on „SIMULEERITUD / DEMO“, puuduvad registrikood, KMKR ja aadress | koodist | ettevõtte andmed ja päris tšeki vorm | raamatupidaja: sisu |
-| 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | agendi leid | eraldi read oma märkuse, käigu ja soodustusega | – |
+| 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | koodist | eraldi read oma märkuse, käigu ja soodustusega | – |
 | 5 | Hinnaga lisandid ja kohustuslikud valikud puuduvad | agendi leid | lisandite rühmad hinna ja laomõjuga (vajab rida 4) | omanik: reeglid |
-| 6 | Paigaldus ja uuendamine puuduvad; varundus katkeb, kui andmebaas samal ajal muutub | koodist (varundus) | vaata mustandit #203, seejärel uuendus ja tagasipööramine | omanik: kus server asub |
+| 6 | Paigaldus ja uuendamine puuduvad; varundus katkes, kui andmebaas samal ajal muutus (F87) | varundus korratud ja parandatud, ühendatud #310 | vaata mustandit #203, seejärel uuendus ja tagasipööramine | omanik: kus server asub |
 | 7 | Üksi töötav omanik ei saa hinda kinnitada ega kaardimüüki tagastada, sest vaja on teist inimest | agendi leid | ühe inimese režiim, mis jätab jälje | omanik: kas lubada |
 
 ## 2. Vead, mis tuleb parandada
 
 | Viga | Kindlus | Olek |
 |---|---|---|
-| Baari vaade märkis valmis ka köögi toidu (F55) | korratud | mustand #277 |
-| Vastuseta müük märkusega või tagastus kauba käitlusega oli taastamisel „loetamatu“ (F56) | korratud | mustand #277 |
-| Kaarditšekil oli „Sularaha 0,00“ (F57) | korratud | mustand #277 |
-| Saatelehte ei saanud kontoris sisestada (F54) | koodist | mustand #276 |
-| Mustandi parandamine võis kaotada numbri või jätta arve kustutatud saatelehe külge (F58) | korratud | mustand `claude/draft-document-fixes` |
-| Omahinna eelvaade võis näidata varasema sisestuse hilinenud vastust (F59) | korratud | mustand `claude/draft-document-fixes` |
-| Avatud arve hind arvutatakse uuesti praeguse hinnaga; hinna langus pärast osamakset jätab miinusjäägi ja arvet ei saa lõpuni maksta | korratud | mustand `claude/open-bill-price` (F62) |
+| Baari vaade märkis valmis ka köögi toidu (F55) | korratud | ühendatud #277 |
+| Vastuseta müük märkusega või tagastus kauba käitlusega oli taastamisel „loetamatu“ (F56) | korratud | ühendatud #277 |
+| Kaarditšekil oli „Sularaha 0,00“ (F57) | korratud | ühendatud #277 |
+| Saatelehte ei saanud kontoris sisestada (F54) | koodist | ühendatud #276 |
+| Mustandi parandamine võis kaotada numbri või jätta arve kustutatud saatelehe külge (F58) | korratud | ühendatud |
+| Omahinna eelvaade võis näidata varasema sisestuse hilinenud vastust (F59) | korratud | ühendatud |
+| Avatud arve hind arvutatakse uuesti praeguse hinnaga; hinna langus pärast osamakset jätab miinusjäägi ja arvet ei saa lõpuni maksta | korratud | ühendatud (F62) |
 | Asukoha juht ei pääse päeva sulgemise, töötajate ja seadmete vaatesse | koodist | ootab omaniku luba (õiguste muudatus) |
-| Saalis jääb laud pärast toidu viimist olekusse „valmis“, kuni arve makstakse | koodist | |
-| Arvete ühendamine ja jagamine kaotab köögi oleku; tõstetud arve pilet kannab vana laua nime | agendi leid | |
-| Tühja lauda puudutades tekib arve, mida ei saa tühistada (F63) | korratud | mustand `claude/release-empty-table` |
-| Pärast südaööd (kui päeva lõpp on seatud hilisemaks) salvestatud esimene retsept võib peatada kogu lao mahakandmise | agendi leid | |
-| Retsepti hinnaeelvaade võib võtta vale lao hinna | agendi leid | |
-| Kassa andmebaasi uuendus jätab uued veerud lisamata | agendi leid (proovis mälus) | |
-| Üle südaöö kestnud vahetus võib olla kahes Z-aruandes | agendi leid | |
+| Saalis jääb laud pärast toidu viimist olekusse „valmis“, kuni arve makstakse (F67) | korratud | ühendatud #289 |
+| Arvete ühendamine ja jagamine kaotab köögi oleku; tõstetud arve pilet kannab vana laua nime (F66) | korratud | ühendatud #288 |
+| Tühja lauda puudutades tekib arve, mida ei saa tühistada (F63) | korratud | ühendatud |
+| Pärast südaööd (kui päeva lõpp on seatud hilisemaks) salvestatud esimene retsept võib peatada kogu lao mahakandmise; sama teeb võrguta müük enne esimest retsepti (F70) | korratud | ühendatud #292 |
+| Variandi võrguta müük enne variandi oma retsepti peatas kogu lao mahakandmise, kui põhitoode oli juba laos arvel (F103) | korratud | mustandis `claude/nice-cray-ogg95m` |
+| Kooskõlakontroll andis valehäire, kui ühel võrguta tšekil olid laos arvel kaup ja hiljem retsepti saanud toode (F104) | korratud | mustandis `claude/nice-cray-ogg95m` |
+| Hilinenud võrguta müük võttis laost praegu seotud kauba, mitte selle, mis oli seotud müügi hetkel (F107) | korratud | mustandis `claude/nice-cray-ogg95m` (#334) |
+| Retsepti hinnaeelvaade võib võtta vale lao hinna (F71) | korratud | ühendatud #295 |
+| Kassa andmebaasi uuendus jätab uued veerud lisamata (enne 0042 tehtud andmebaasid, F73) | korratud | ühendatud #297 |
+| Üle päevapiiri kestnud vahetuse sahtliraha loeti kahes Z-aruandes; pärast südaööd avatud vahetus oli vale päeva Z-s (F74) | korratud | ühendatud #298 |
+| Brauseril puudus keeld käivitada kassa lehel võõrast koodi või näidata kassat teise saidi sees (F78) | korratud | ühendatud #302 |
+| Kassa menüü näitas vana hinda, kuni viimati puudutatud toode oli valitud, ja laua juures alati; teise kassa märge „OTSAS“ jõudis kohale alles vaate vahetamisel (F79) | korratud | ühendatud #309 |
+| Mitme protsessiga serveris oli igal protsessil oma seadistuskood, ja pärast seadistamist suunas osa neist ikka seadistuse lehele (F81) | korratud | ühendatud #305 |
+| Pilootrežiim luges simuleeritud kaardimakse pärisrahaks (F82) | korratud | ühendatud #305 |
+| Kassa jäi lukku, kui teine seade samal hetkel sama arvet muutis või maksis (F83) | korratud | ühendatud #305 |
+| Kontoris tegi teine vajutus aeglase võrguga laokauba, tooterühma või PIN-i kaks korda (F86) | korratud | ühendatud #307 |
 | Võlgade kokkuvõte loeb ainult 200 viimast arvet | agendi leid | |
-| Perioodi CSV paneb tagastuse algse müügi perioodi | agendi leid | |
-| Tootekaardi triipkood ei tööta kassas | agendi leid | |
+| Perioodi CSV ja arvete kokkuvõte panid tagastuse algse müügi perioodi (F76) | korratud | ühendatud #300 |
+| Tootekaardi triipkood ei tööta kassas; skanneri Enter vajutas viimati puudutatud nuppu ja lisas vale toote (F80) | korratud | ühendatud #309 |
+| Makseaknas või muul summa väljal skaneeritud kood muutis summat: lühike kood sai saadud rahaks või lisas vaba summana 471,00 €, pikk kood jättis välja vigaseks (F84) | korratud | ühendatud #309 |
+| Palju kassasid korraga: üks jäi andmebaasi ühendust ootama ja sai „server hõivatud“, kuigi teised müüsid (F88) | korratud | ühendatud #311 |
+| Koormuse all ootas üksik kassa tšekinumbrit kuni 5–8 s, sest teised said vahele (F89) | korratud | ühendatud #312 |
+| Inventuuris tõi hilinenud vastus vana vaate tagasi (laoseis jälle peidus või loendus nimekirja asemel, F85) | korratud | ühendatud #309 |
 
 ## 3. Et igapäevane töö oleks mugav
 
 1. Toodete, retseptide ja hindade sisselugemine failist; hindade kinnitamine mitmekaupa.
+   Ühendatud #314: tooted ja põhihinnad CSV-failist eelvaatega ja tagasi, mitme hinna kinnitamine
+   korraga.
+   Ühendatud #316: tootekaardil valitakse, mida müük laost võtab, ja lisatakse sealsamas uus
+   laokaup koos lao rühmaga (F90). 
+   Ühendatud #317: uus toode saab käibemaksu ja köögi või baari oma rühmalt, tootenumber tuleb ise,
+   Enter ja skanner töötavad, trükitu ei kao (F92).
+   Ühendatud #318: laokaubad, lao rühmad ja menüütoodete retseptid failist ja tagasi, sama eelvaatega.
+   Ühendatud #320: laovormides viib Enter edasi, viga on oma lahtri juures ja eesti keeles, pooleli töö ei kao
+   vahelehe vahetamisel ja uue kauba kood tuleb ise (F94).
+   Ühendatud #324: sama mugavus töötajate, kohtade, kassade, seadmete, laudade, köökide ja kassa seadete
+   vormides (F98); väljalogimine ei jäta järgmisele inimesele PIN-i ega võtit nähtavale (F97).
+   Ühendatud #325: müügikoha hinnakirjad failist ja tagasi.
+   Ühendatud #337: partii retseptid failist ja tagasi; fail ei kirjuta üle samal hetkel käsitsi
+   salvestatud retsepti (F105).
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
+   Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.
 3. Retsepti kaoprotsent ja allergeenid (allergeenide sisu kinnitab omanik).
 4. E-arve faili lugemine: originaal jääb alles, inimene kinnitab read.
 5. Koondarve mitmele saatelehele, kreeditarve, taara ja teenuse read.
+   Ühendatud #340: kontori ja lao vormid täidetakse ühtemoodi, ka telefonis.
+   Ühendatud #343: ostuarve vorm näitab täitmise ajal kogusummat ja võrdleb seda paberiga.
+   Ühendatud #344: rida näitab ühiku hinda eelmise ostu kõrval ja hoiatab, kui see erineb palju.
+   Ühendatud #346: eelmise ostu hind on see, mis päriselt saabus (F108); hilinenud vastus ei too reale
+   teise kauba pakendit ega vana veateadet (F109).
+   Ühendatud #348: lao tabelid on telefonis kaardid, kus ükski veerg ei kao (F110).
+   Ühendatud #349 (F111): ostudokumentide ja hinnaviidete asukohapõhine õigus; vastuvõtul ainult lubatud ladu.
+   Ühendatud #352: hinnavahede loend järgib sama õigust (F115); uus pakend ei muutu tõrke järel kiloks (F113);
+   lao vormid pakuvad ainult oma koha ladusid (F114).
+   Ühendatud #353: kadunud vastuse järel uuesti vajutamine ei tee tööd kaks korda (F116);
+   koha juhile ei pakuta vormi ega vaadet, mille server lõpus keelab (F117); koha juht näeb ja sulgeb oma koha
+   vahetusi ja päeva (F118). Test teeb 31 kontoritööd algusest lõpuni omaniku ja koha juhina.
+   Mustand `claude/own-place-costs`: koha juht näeb teiste kohtade koguseid, aga mitte omahindu (F119).
 6. Tellimus tarnijale ja miinimumkogused.
+   Ühendatud #345: miinimum ja soovitud kogus lao kaupa, tellimisnimekiri tarnijate kaupa.
+   #355: tellimus on dokument (teel, osaliselt saabunud, lõpetatud); teel olevat kaupa ei
+   pakuta uuesti; saabunud kauba arve või saateleht on tellimusest ette täidetud.
+   Mustand `claude/order-any-goods`: tellida saab ka kaupa, mis ei ole alla miinimumi, ja teha tellimuse ilma puuduseta.
+   Mustand `claude/nice-cray-xbdsrh`: teel olevat kaupa ei saa kasutusest võtta (F120); tellimata kaup tellimuse
+   mustandil on tellimisnimekirjas näha (F121); kauba nupp „Muuda“ mahub telefoni ekraanile (F122).
+   Veel puudu: saatmine programmist.
 7. Arve dokument firmakliendile (PDF, saatmine).
 8. Raamatupidamise väljund valitud programmi.
 9. Kaubakaardi ja tarnija andmete parandamine; vanade ostuarvete otsing.
+   Ühendatud #329: laokauba nimi, kood, liik ja rühm ning tarnija nimi ja kood on parandatavad (ainult kogu
+   firma õigusega; ühik jääb); vana dokumendi leiab numbri, tarnija, kauba ja kuupäeva järgi (F100–F102).
+   Ühendatud #339: kauba saab kasutusest võtta ja tagasi tuua; seda ei lubata, kui kaupa on laos või
+   midagi seda kasutab. Veel puudu: kahe sama kauba kokkupanek.
+   Mustand `claude/goods-used-in`: kauba juures on näha, millistes retseptides seda kasutatakse ja kui palju; seal saab
+   koguse parandada või kauba kõigis või osas retseptides teise vastu vahetada (uued versioonid, müüdu ei muutu).
+   Mustand `claude/swap-cost`: enne salvestamist on iga retsepti juures näha senine ja uus omahind.
 
 ## 4. Suuremad otsused hiljemaks
 

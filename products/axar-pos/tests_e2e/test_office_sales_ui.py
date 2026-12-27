@@ -1,0 +1,121 @@
+"""Office „Müük“: sales of a period by product, hour, person and place, read in the browser.
+
+Two tills and two people sell, one coffee is paid back. The screen must show the same money as the
+„Arved“ tab, keep only the answer to the last question, give the shown split as a file and fit a phone."""
+
+from __future__ import annotations
+
+import re
+import uuid
+
+import httpx
+from playwright.sync_api import expect
+
+from conftest import HEADERS
+from test_inventory_ui import page  # noqa: F401 - fixture (server with the event worker)
+
+MGR = {**HEADERS, "X-Role": "manager"}
+
+
+def post(srv, path, body, who="anna", role="cashier"):
+    r = httpx.post(f"{srv.base}{path}", json=body, timeout=10, headers={
+        **HEADERS, "X-Cashier-ID": who, "X-Role": role, "Idempotency-Key": str(uuid.uuid4())})
+    assert r.status_code in (200, 201), r.text
+    return r.json()
+
+
+def sold(srv) -> dict:
+    regs = srv.api("/api/v1/registers")[:2]
+    assert len(regs) == 2
+    first, second = srv.api("/api/v1/products")[:2]
+    sales = []
+    for reg, who, lines in ((regs[0], "anna", [(first, 3), (second, 1)]), (regs[1], "mart", [(second, 2)])):
+        post(srv, "/api/v1/drawer/open", {"register_id": reg["id"], "opening_float_cents": 5000}, who)
+        sales.append(post(srv, "/api/v1/sales/cash", {"register_id": reg["id"], "tendered_cents": 50000, "lines": [
+            {"product_id": p["id"], "quantity": q} for p, q in lines]}, who))
+    post(srv, f"/api/v1/sales/{sales[0]['id']}/refunds", {"register_id": regs[0]["id"], "reason": "klient tagastas",
+                                                          "lines": [{"line_no": 1, "quantity": 1}]}, "juht", "manager")
+    rep = httpx.get(f"{srv.base}/api/v1/admin/sales-report", headers=MGR, timeout=10).json()
+    assert rep["totals"]["net_cents"] == 2 * first["price_cents"] + 3 * second["price_cents"]
+    return {"rep": rep, "first": first, "second": second}
+
+
+def euro(cents: int) -> str:
+    return f"{'−' if cents < 0 else ''}{abs(cents) // 100},{abs(cents) % 100:02d} €"
+
+
+def open_sales(page):
+    page.goto(f"{page.srv.base}/office/")
+    page.click("#office-tab-sales")
+    expect(page.locator("#sales-out")).not_to_contain_text("Laadin")
+
+
+def test_the_same_money_by_product_hour_person_and_place_and_in_the_invoice_tab(page, tmp_path):
+    made = sold(page.srv)
+    rep, first = made["rep"], made["first"]
+    open_sales(page)
+    net = euro(rep["totals"]["net_cents"])
+    expect(page.locator('#sales-totals [data-fig="net"] dd')).to_have_text(net)
+    expect(page.locator('#sales-totals [data-fig="count"] dd')).to_have_text("2")
+    row = page.locator(f'#sales-table tr[data-row="{first["name"]}"]')
+    expect(row.locator("td").nth(0)).to_have_text("2 tk")
+    expect(row).to_contain_text("tagastatud 1 tk")
+    expect(page.locator("#sales-compare")).to_contain_text("müüki polnud")
+
+    for by, rows in (("hour", rep["by_hour"]), ("person", rep["by_person"]), ("place", rep["by_place"])):
+        page.click(f"#sales-by-{by}")
+        expect(page.locator(f"#sales-by-{by}")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#sales-table tbody tr")).to_have_count(len(rows))
+        shown = page.locator("#sales-table tbody td:last-child").all_inner_texts()
+        assert shown == [euro(r["net_cents"]) for r in rows], by
+
+    page.click("#sales-by-person")
+    with page.expect_download() as d:
+        page.click("#sales-csv")
+    d.value.save_as(tmp_path / "x.csv")
+    text = (tmp_path / "x.csv").read_text(encoding="utf-8-sig")
+    assert d.value.suggested_filename.startswith("myyk-person-")
+    assert text.startswith("Inimene;") and net[:-2] in text.splitlines()[-1]
+
+    page.click("#office-tab-invoices")                                  # the same number in another place
+    figures = page.locator("#invoices-summary").inner_text()
+    total, back = rep["totals"]["sales_cents"], rep["totals"]["refunds_cents"]
+    assert euro(total) in figures and euro(back) in figures.replace("-", "−"), figures
+
+    page.click("#office-tab-sales")
+    page.click("#sales-yesterday")
+    expect(page.locator("#sales-out")).to_contain_text("müüki pole")
+    page.click("#sales-week")
+    expect(page.locator('#sales-totals [data-fig="net"] dd')).to_have_text(net)
+
+
+def test_a_late_answer_does_not_replace_the_period_asked_last(page):
+    made = sold(page.srv)
+    open_sales(page)
+    held = []
+    page.route(re.compile(r"/admin/sales-report"), lambda r: held.append(r))
+    page.click("#sales-yesterday")
+    expect(page.locator("#sales-out")).to_contain_text("Laadin")
+    page.click("#sales-today")
+    page.wait_for_timeout(200)
+    assert len(held) == 2
+    held[1].continue_()                                                 # today answers first
+    net = page.locator('#sales-totals [data-fig="net"] dd')
+    expect(net).to_have_text(euro(made["rep"]["totals"]["net_cents"]))
+    with page.expect_response(re.compile(r"/admin/sales-report")):
+        held[0].continue_()                                             # yesterday comes late
+    page.wait_for_timeout(200)
+    expect(net).to_have_text(euro(made["rep"]["totals"]["net_cents"]))
+
+
+def test_a_failure_is_said_and_the_screen_fits_a_phone(page):
+    sold(page.srv)
+    page.set_viewport_size({"width": 360, "height": 740})
+    open_sales(page)
+    for by in ("product", "hour", "person", "place"):
+        page.click(f"#sales-by-{by}")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), by
+        assert page.evaluate("(e => e.scrollWidth <= e.clientWidth)(document.querySelector('.report-scroll'))"), by
+    page.route(re.compile(r"/admin/sales-report"), lambda r: r.abort())
+    page.click("#sales-today")
+    expect(page.locator("#sales-out [role=alert]")).to_be_visible()

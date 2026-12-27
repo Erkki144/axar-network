@@ -113,6 +113,8 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
         body.append(el('p', 'muted', 'Kuvatakse esimesed 500 arvet – kitsenda perioodi või laadi CSV.'));
       }
     }
+    const others = otherCreditNotes();
+    if (others) body.append(others);
     body.append(seriesSection(body));
   }
 
@@ -227,6 +229,27 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     const list = el('ul', 'recon-list'); list.id = 'invoice-log';
     for (const x of st.data.sales) list.append(invoiceRow(x));
     return list;
+  }
+
+  /** Credit notes of the period whose invoice is not in the list (F76): they are in "Tagastatud" above. */
+  function otherCreditNotes() {
+    const listed = new Set(st.data.sales.map((x) => x.id));
+    const notes = st.data.credit_notes.filter((r) => !listed.has(r.original.sale_id));
+    if (!notes.length) return null;
+    const box = el('section'); box.id = 'invoice-other-credits';
+    box.append(el('div', 'section-label', 'Kreeditarved arvetele, mida selles loendis pole'));
+    const list = el('ul', 'recon-list');
+    for (const r of notes) {
+      const li = el('li', 'recon-row warning'); li.dataset.refund = String(r.refund_no);
+      const top = el('div', 'recon-top');
+      top.append(el('strong', null, `Kreeditarve nr ${r.refund_label || r.refund_no}`), el('small', null,
+        [stamp(r.created_at), formatEuro(r.total_cents), PAYMENT_ET[r.payment_method] || r.payment_method,
+          `kassa ${r.register.name}`, `arve ${r.original.receipt_label || `#${r.original.receipt_no}`} (${day(r.original.business_date)})`,
+          `põhjus: ${r.reason}`].join(' · ')));
+      li.append(top); list.append(li);
+    }
+    box.append(list);
+    return box;
   }
 
   function invoiceRow(x) {
