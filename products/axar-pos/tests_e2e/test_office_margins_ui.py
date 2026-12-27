@@ -1,4 +1,4 @@
-"""Office „Marjad“: a delivery gets dearer, the first page says so, and one press proposes the price that keeps the limit."""
+"""Office „Toorainekulu“: a delivery gets dearer, the first page says so, and one press proposes the price that keeps the limit."""
 
 from __future__ import annotations
 
@@ -81,10 +81,10 @@ def test_a_dearer_delivery_leads_from_the_first_page_to_a_proposed_price(m):
     open_margins(p)
     expect(p.locator("#cost-limit-hint")).to_have_text("Tühi: piiri ei ole.")
     p.fill("#cost-limit", "20")
-    expect(p.locator("#cost-limit-hint")).to_have_text("Marja jääb vähemalt 80 %.")
+    expect(p.locator("#cost-limit-hint")).to_have_text("Muuks jääb hinnast vähemalt 80 %.")
     p.press("#cost-limit", "Enter")
     expect(p.locator("#margins-ok")).to_be_visible()                    # 0.80 of 4.03 is 19.9 %; 1.20 of 6.45 is 18.6 %
-    shot(p, "marjad-korras")
+    shot(p, "toorainekulu-korras")
     p.click("#office-tab-today")
     expect(p.locator("#today-figures")).to_be_visible()
     expect(p.locator("[data-waits=over_cost]")).to_have_count(0)
@@ -100,7 +100,7 @@ def test_a_dearer_delivery_leads_from_the_first_page_to_a_proposed_price(m):
     expect(c.locator(".margin-why")).to_have_text(re.compile(r"Juust kallines: 8,00 € → 10,00 € / kg \(\+25 %\)\. Dokument J-2, "))
     expect(c.locator(".margin-price")).to_have_value("6,20")            # 1.00 / 20 % = 5.00; with VAT 6.20
     card(p, "Suur pitsa").locator(".margin-price").fill("9,90")          # typed, not sent yet
-    shot(p, "marjad-yle")
+    shot(p, "toorainekulu-yle")
     c.locator(".margin-send").click()
     expect(c.locator(".margin-waits")).to_have_text("Hind 6,20 € ootab teise inimese kinnitust.")
     expect(c.locator(".margin-send")).to_have_count(0)
@@ -120,7 +120,7 @@ def test_a_price_left_as_it_is_speaks_up_again_only_when_it_gets_worse(m):
     c.locator(".margin-keep").click()
     expect(p.locator("#margins")).to_contain_text("Selle toote oma piir on nüüd 20 %")
     expect(card(p, "Juustupitsa")).to_have_count(0)
-    shot(p, "marjad-oma-piir")
+    shot(p, "toorainekulu-oma-piir")
     p.buy(1, 8_10)
     p.click("#margins-refresh")
     expect(card(p, "Juustupitsa")).to_contain_text("Piir 20 % (oma piir)")
@@ -159,4 +159,4 @@ def test_missing_prices_are_named(m):
     open_margins(p)
     expect(p.locator("#margins-no-price")).to_contain_text("Suur pitsa: ostuhind puudub (Trühvel)")
     expect(p.locator("#margins-no-recipe > summary")).to_contain_text("Retsepti või laokaubata tooted")
-    shot(p, "marjad-puudu")
+    shot(p, "toorainekulu-puudu")

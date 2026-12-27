@@ -29,7 +29,7 @@ const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
 const GROUPS = [
   ['', [['today', 'Täna']]],
   ['Müük ja raha', [['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['shifts', 'Vahetused'], ['losses', 'Kaod']]],
-  ['Tooted', [['catalog', 'Tooted ja hinnad'], ['margins', 'Marjad']]],
+  ['Tooted', [['catalog', 'Tooted ja hinnad'], ['margins', 'Toorainekulu']]],
   ['Kohad ja inimesed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['staff', 'Töötajad'], ['devices', 'Seadmed']]],
   ['Kontroll ja seaded', [['recon', 'Kooskõla'], ['quarantine', 'Võrguühenduseta kirjed'], ['log', 'Tegevuste logi'], ['settings', 'Kassa seaded']]],
 ];

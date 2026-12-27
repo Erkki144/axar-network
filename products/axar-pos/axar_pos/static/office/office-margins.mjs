@@ -20,14 +20,14 @@ export function createMarginsOffice({ call, el, stateBox, announce, button, fiel
     if (!body.querySelector('#margins')) body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     let data;
     try { ({ data } = await call('/api/v1/pricing/margins')); } catch (e) {
-      body.replaceChildren(el('div', 'section-label', 'Marjad'), stateBox('error', errText(e)),
+      body.replaceChildren(el('div', 'section-label', 'Toorainekulu'), stateBox('error', errText(e)),
         button('Proovi uuesti', 'secondary-btn', 'margins-refresh', () => render(body)));
       return;
     }
     if (!body.isConnected) return;
     const box = el('div'); box.id = 'margins';
     const head = el('div', 'inv-head');
-    head.append(el('div', 'section-label', 'Marjad'), button('Värskenda', 'secondary-btn', 'margins-refresh', () => render(body)));
+    head.append(el('div', 'section-label', 'Toorainekulu'), button('Värskenda', 'secondary-btn', 'margins-refresh', () => render(body)));
     box.append(head, el('p', 'muted', 'Kui suure osa müügihinnast võtab tooraine. Hind on arvestatud ilma käibemaksuta, kulu on sama mis retsepti lehel.'));
     if (st.msg) { box.append(stateBox('ok', st.msg)); st.msg = null; }
     box.append(...limitForms(data, body));
@@ -69,7 +69,7 @@ export function createMarginsOffice({ call, el, stateBox, announce, button, fiel
     const msg = el('div'); msg.setAttribute('role', 'alert');
     const all = limitInput('cost-limit', data.limit_bp, 'limit/all', 'nt 30');
     const hint = el('small', 'muted'); hint.id = 'cost-limit-hint';
-    const tell = () => { const bp = limitOf(all); hint.textContent = bp ? `Marja jääb vähemalt ${pct(10000 - bp)}.` : 'Tühi: piiri ei ole.'; };
+    const tell = () => { const bp = limitOf(all); hint.textContent = bp ? `Muuks jääb hinnast vähemalt ${pct(10000 - bp)}.` : 'Tühi: piiri ei ole.'; };
     all.addEventListener('input', tell); tell();
     const save = button('Salvesta piir', 'primary-btn', 'cost-limit-save', async () => {
       const bp = limitOf(all);
