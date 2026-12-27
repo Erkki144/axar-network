@@ -564,7 +564,7 @@ JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_retu
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, price, product_group, price_list, staff, staff_change, staff_return, device, settings, place}
+WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, goods: 2, goods_edit: 3, goods_group: 2,
@@ -668,7 +668,7 @@ def test_no_tab_of_the_office_opens_only_to_refuse(browser, auth_server, role): 
             w.settle()
             seen += 1
             text = w.p.locator("main").inner_text()
-            for name, tab_id in (("Töötajad", "staff"), ("Seadmed", "devices"), ("Kassa seaded", "settings")):
+            for name, tab_id in (("Töötajad", "staff"), ("Seadmed", "devices"), ("Kassa seaded", "settings"), ("Ülekanded", "receivables")):
                 if area == "office" and f"({name})" in text and not w.p.locator(f"#office-tab-{tab_id}").count():
                     wrong.append(f"{tab.inner_text()}: sends the person to {name}, which they do not have")
             if said := w.p.evaluate(COMPLAINTS):

@@ -1861,7 +1861,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # ---------------------------------------------------------- bill payments (C3)
 
-    Receivables = Annotated[auth.Principal, Depends(need("receivables"))]
+    def company_money(who: Annotated[auth.Principal, Depends(need("receivables"))]) -> auth.Principal:
+        """F127 (owner 27.12): invoices, the bank statement and what is decided about it belong to the whole company,
+        and one bank line does not say which place it is for. A place manager neither sees nor decides them."""
+        if who.visible_locations() is not None:
+            raise services.Forbidden("bank money is for the owner or a tenant-wide manager")
+        return who
+
+    Receivables = Annotated[auth.Principal, Depends(company_money)]
 
     def invoice_out(i) -> dict:
         return {"id": i.id, "invoice_no": i.invoice_no, "reference_no": i.reference_no, "order_id": i.order_id,
