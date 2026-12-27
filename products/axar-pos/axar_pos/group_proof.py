@@ -128,7 +128,7 @@ def verify(s, tenant_id, device_id, proof):
         DeviceInbox.tenant_id == tenant_id, DeviceInbox.device_id == device_id,
         DeviceInbox.seq == w["seq"], DeviceInbox.entry_id == w["id"],
         DeviceInbox.entry_type == "sale", DeviceInbox.entry_hash == w["hash"],
-        DeviceInbox.status.in_(("accepted", "resolved"))).with_for_update())
+        DeviceInbox.status.in_(("accepted", "resolved"))).order_by(DeviceInbox.id).with_for_update())
     if inbox is None or not inbox.sale_id or journal._sha(inbox.payload) != inbox.payload_hash:
         _invalid()
     d = s.scalar(select(Device).where(Device.tenant_id == tenant_id, Device.id == device_id)
