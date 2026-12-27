@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import authority, edge_setup, edge_sync, events, menu_studio
-from .models import (Device, Location, MenuPublication, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductGroup,
+from .models import (Device, Location, MenuPublication, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductExtra, ProductGroup,
                      Register, TaxRate)
 
 log = logging.getLogger("axar.edge_catalog")
@@ -197,6 +197,15 @@ def store(s: Session, *, device: Device, goods: dict, now: datetime) -> int:
     s.expire_all()
     s.add_all(ProductBarcode(tenant_id=tid, **b) for b in wanted.values())
     n += len(wanted)
+
+    if "extras" in goods:                                    # an older centre says nothing about them
+        have = {(x.product_id, x.extra_id, x.sort): x for x in s.scalars(select(ProductExtra).where(ProductExtra.tenant_id == tid))}
+        want = {(x["product_id"], x["extra_id"], x["sort"]) for x in goods["extras"]}
+        for key in have.keys() - want:
+            s.delete(have[key])
+        s.flush()
+        s.add_all(ProductExtra(tenant_id=tid, product_id=p, extra_id=x, sort=i) for p, x, i in sorted(want - have.keys()))
+        n += len(have.keys() ^ want)
 
     # A decided price never changes, so only new ones are added; prices of a list this place no longer uses do no harm.
     known = set(s.scalars(select(PriceVersion.id).where(PriceVersion.tenant_id == tid)))

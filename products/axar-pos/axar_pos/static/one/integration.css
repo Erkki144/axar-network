@@ -508,3 +508,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .marker-button.set{border:1px solid #185c55;background:#185c55;color:#fff;font-size:17px}
 .marker-button[hidden]{display:none}
 .marker-button:not(.set){max-width:86px;white-space:normal;line-height:1.2}
+/* Paid extras: big switches in the note window. */
+.extra-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:0 0 14px}
+.extra-option{text-align:left;color:#193e49;font-size:16px;padding:0 14px}
+.extra-option[aria-pressed="true"]{background:#185c55;border-color:#185c55;color:#fff}

@@ -3,6 +3,7 @@ filters on it — there is no code path that reads business rows unscoped."""
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -667,6 +668,7 @@ class LineRequest:
     discount_reason: str | None = None
     held_price_cents: int | None = None   # F62: a bill line's own price; set by the server, never by a client
     priced_at: datetime | None = None
+    extras: tuple = ()                    # ``extras.Extra``: one of each goes with every unit
 
 
 DISCOUNT_REASONS = ("STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER")
@@ -688,9 +690,11 @@ def discount_cents(base_cents: int, pct: int | None) -> int:
 
 def line_request(ln) -> "LineRequest":
     """The pricing request for an order line (one place: payments, close, reconcile)."""
+    from . import extras
     return LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
                        getattr(ln, "discount_pct", None), getattr(ln, "discount_reason", None),
-                       getattr(ln, "held_price_cents", None), getattr(ln, "priced_at", None))
+                       getattr(ln, "held_price_cents", None), getattr(ln, "priced_at", None),
+                       extras.load(getattr(ln, "extras", None)))
 
 
 def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: int,
@@ -703,11 +707,32 @@ def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: in
         "lines": [[ln.product_id, ln.quantity] + ([ln.unit_price_cents] if ln.unit_price_cents is not None else [])
                   + ([{"note": ln.note}] if ln.note else [])   # only when present: old hashes unchanged
                   + ([{"discount": [ln.discount_pct, ln.discount_reason]}] if ln.discount_pct else [])
+                  + ([{"extras": [x.product_id for x in ln.extras]}] if ln.extras else [])
                   for ln in lines],
     }
     if extra:  # only added when present, so existing hashes are unchanged
         body["extra"] = extra
     return _sha256(_canonical(body))
+
+
+MAX_LINES = 200                 # of one sale with its extras: the centre and a refund take no more
+
+
+class TooManyLines(DomainError):
+    status_code = 422
+    code = "too_many_lines"
+
+
+def entry_lines(priced) -> list[list]:
+    """The lines of a till's journal entry: number, quantity and, for an open price, the typed amount."""
+    return [[ln.sku, ln.quantity] + ([ln.asked.unit_price_cents] if ln.asked.unit_price_cents is not None else [])
+            for ln in priced]
+
+
+def entry_extras(priced) -> dict:
+    """Which of those lines are extras of which, only when there are any."""
+    rows = [[ln.line_no, ln.extra_of] for ln in priced if ln.extra_of is not None]
+    return {"extra_of": rows} if rows else {}
 
 
 def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: date,
@@ -720,12 +745,24 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
     (``catalog.price_for``, P1-1a); ``at`` None = now. A bill line that holds its
     price (F62) is sold at that. Returns unsaved
     SaleLine snapshots (never added to the session here).
+
+    An extra of a line becomes a sale line of its own right after it, with the line's quantity and
+    discount. ``asked`` on each result is what was asked for that very line, ``asked_no`` the index
+    of its request in ``lines``.
     """
     from . import availability, catalog  # local: both import this module
 
     at = at or datetime.now(timezone.utc)
     out: list[SaleLine] = []
-    for i, req in enumerate(lines, start=1):
+    flat = [(n, req, extra) for n, line in enumerate(lines) for req, extra in (
+        (line, False),
+        *((dataclasses.replace(line, product_id=x.product_id, unit_price_cents=None, note=None, extras=(),
+                               held_price_cents=x.held_price_cents, priced_at=x.priced_at), True) for x in line.extras))]
+    if len(flat) > MAX_LINES:
+        raise TooManyLines(f"a sale has at most {MAX_LINES} lines, extras included")
+    item_no = 0
+    for i, (asked_no, req, extra) in enumerate(flat, start=1):
+        item_no = item_no if extra else i
         p = s.scalar(
             select(Product).where(
                 Product.id == req.product_id,
@@ -765,7 +802,9 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             vat_rate_bp=rate,
             vat_cents=vat,
             net_cents=gross - vat,
+            extra_of=item_no if extra else None,
         ))
+        out[-1].asked, out[-1].asked_no = req, asked_no
     return out
 
 
@@ -794,7 +833,7 @@ def quote_cash_sale(s: Session, *, tenant_id: str, lines: list[LineRequest],
              "name": ln.name, "unit_price_cents": ln.unit_price_cents,
              "quantity": ln.quantity, "gross_cents": ln.gross_cents,
              "discount_pct": ln.discount_pct, "discount_cents": ln.discount_cents,
-             "vat_rate_bp": ln.vat_rate_bp, "vat_cents": ln.vat_cents}
+             "vat_rate_bp": ln.vat_rate_bp, "vat_cents": ln.vat_cents, "extra_of": ln.extra_of}
             for ln in priced
         ],
         "binding": False,
@@ -872,8 +911,13 @@ def create_cash_sale(
 
     register = get_register(s, tenant_id, register_id)
     if refuse_sold_out:             # a new express sale; a bill already holding the product stays payable
-        from . import availability
-        availability.require_available(s, tenant_id, register.location_id, [ln.product_id for ln in lines], now)
+        from . import availability, extras
+        chosen: dict[int, set[int]] = {}
+        for ln in lines:
+            chosen.setdefault(ln.product_id, set()).update(x.product_id for x in ln.extras)
+        extras.require(s, tenant_id, chosen)
+        availability.require_available(s, tenant_id, register.location_id,
+                                       {*chosen, *(x for xs in chosen.values() for x in xs)}, now)
     drawer = (get_open_drawer(s, tenant_id, register_id) if closed_shift_id is None
               else get_drawer(s, tenant_id, closed_shift_id))
     if drawer is None:
@@ -961,8 +1005,7 @@ def create_cash_sale(
                        entity_id=sale_id, summary=journal.sale_summary(sale, sale_lines), now=now,
                        payload={"register_code": register.code, "cashier_id": cashier_id,
                                 "tendered_cents": tendered_cents, "local_time": now.isoformat(),
-                                "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
-                                                                  else []) for ln, rq in zip(sale_lines, lines)],
+                                "lines": entry_lines(sale_lines), **entry_extras(sale_lines),
                                 **stock_modes, **({"marker": marker} if marker else {}),
                                 "reporting_group_paths": reporting_groups.wire(sale_lines),
                                 "expect": {"total_cents": total, "cash_due_cents": cash_due,
@@ -1802,7 +1845,7 @@ def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashie
         "-" * width,
     ]
     for ln in sale.lines:
-        out.append(ln.name[:width])
+        out.append((f"+ {ln.name}" if ln.extra_of else ln.name)[:width])
         qty = f"  {ln.quantity} x {format_eur(ln.unit_price_cents)}"
         off = ln.discount_cents or 0
         out.append(f"{qty}{format_eur(ln.gross_cents + off):>{width - len(qty)}}")

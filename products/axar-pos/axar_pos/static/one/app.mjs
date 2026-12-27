@@ -178,20 +178,24 @@ const findLine = (id) => basketLines().find((ln) => ln.line_id === id) || null;
 /** Units of the line the kitchen already has. */
 const sentOf = (ln) => ln?.sent_quantity || 0;
 /** A line's name where two lines of one product must be told apart. */
-const lineName = (p, ln) => (ln?.note ? `${p.name} (${ln.note})` : p.name);
+const lineName = (p, ln) => { const more = [extrasText(ln), ln?.note].filter(Boolean).join(' · '); return more ? `${p.name} (${more})` : p.name; };
+/** Paid extras of a line, [{ id, name, price_cents }]: one of each goes with every unit. */
+const extrasOf = (ln) => ln?.extras || [];
+const extrasText = (ln) => extrasOf(ln).map((x) => `+ ${x.name}`).join(' ');
+const extrasKey = (xs) => (xs || []).map((x) => x.id).sort((a, b) => a - b).join();
 
-/** The line a tap on the menu adds to: the plain one. A line with a note grows only by its own "+". */
+/** The line a tap on the menu adds to: the plain one. A line with a note or extras grows only by its own "+". */
 function plainLine(lines, pid) {
-  const plain = lines.filter((ln) => ln.product_id === pid && !ln.note);
+  const plain = lines.filter((ln) => ln.product_id === pid && !ln.note && !extrasOf(ln).length);
   return plain.find((ln) => !ln.course) || plain[0] || null;
 }
 /** Another line that says exactly the same, so the two are one line (the server refuses such pairs). */
-const twinOf = (lines, ln, { note = ln.note, course = ln.course } = {}) => lines.find((x) => x.line_id !== ln.line_id
-  && x.product_id === ln.product_id && (x.note || null) === (note || null) && (x.course || null) === (course || null)
+const twinOf = (lines, ln, { note = ln.note, course = ln.course, extras = ln.extras } = {}) => lines.find((x) => x.line_id !== ln.line_id
+  && x.product_id === ln.product_id && (x.note || null) === (note || null) && (x.course || null) === (course || null) && extrasKey(x.extras) === extrasKey(extras)
   && (x.unit_price_cents ?? null) === (ln.unit_price_cents ?? null)) || null;
 
 /**
- * Give ``units`` of a line another note or course. Units the kitchen has stay as they are. The rest of the
+ * Give ``units`` of a line another note, course or extras. Units the kitchen has stay as they are. The rest of the
  * line keeps what it had, and units that now match another line join it. A discount is counted per line, so
  * units never move to or from a discounted line: that would change the sum without anybody deciding it.
  */
@@ -205,7 +209,7 @@ function changeUnits(lines, id, units, want) {
   if (ln.discount_pct || twin?.discount_pct) return { error: 'Soodustusega rida ei jagata ega liideta. Eemalda enne soodustus.' };
   if (twin && twin.quantity + n > 999) return { error: 'Ühel real saab olla kuni 999 tükki.' };
   if (twin) twin.quantity += n;
-  else lines.push({ product_id: ln.product_id, quantity: n, unit_price_cents: ln.unit_price_cents, note: ln.note, course: ln.course, ...want });
+  else lines.push({ product_id: ln.product_id, quantity: n, unit_price_cents: ln.unit_price_cents, note: ln.note, course: ln.course, extras: ln.extras, ...want });
   ln.quantity -= n;
   if (!ln.quantity) lines.splice(lines.indexOf(ln), 1);
   return {};
@@ -226,6 +230,7 @@ const lineBody = (ln) => ({
   product_id: ln.product_id, quantity: ln.quantity,
   ...(ln.unit_price_cents != null ? { unit_price_cents: ln.unit_price_cents } : {}),
   ...(ln.note ? { note: ln.note } : {}),
+  ...(extrasOf(ln).length ? { extras: ln.extras.map((x) => x.id) } : {}),
 });
 // Quote lines carry the bill line's discount (owner 07.12) so the till shows the server's discounted price.
 const requestLines = (lines) => lines.map(({ line: ln }) => (ln.discount_pct
@@ -250,6 +255,7 @@ function storageWorks() {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isInt = (v, min, max) => Number.isSafeInteger(v) && v >= min && v <= max;
 const isText = (v, min, max) => typeof v === 'string' && v.trim().length >= min && [...v].length <= max;
+const EXTRAS_MAX = 10;          // the server's limit for one line
 const MARKER_MAX = 20;          // the server's limit for a table or stand number
 const WASTE_REASON_MAX = 200;   // the server's limit for one line; the refund's own reason may be longer
 const onlyKeys = (o, keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every((k) => keys.includes(k));
@@ -270,8 +276,9 @@ function validRecord(rec) {
       // pending record can still be resolved after an upgrade.
       return onlyKeys(b, ['register_id', 'lines', 'tendered_cents', 'marker']) && okLines()
         && (b.marker === undefined || isText(b.marker, 1, MARKER_MAX))
-        && b.lines.every((l) => onlyKeys(l, ['product_id', 'quantity', 'unit_price_cents', 'note']) && isInt(l.product_id, 1, Number.MAX_SAFE_INTEGER) && isInt(l.quantity, 1, 999)
+        && b.lines.every((l) => onlyKeys(l, ['product_id', 'quantity', 'unit_price_cents', 'note', 'extras']) && isInt(l.product_id, 1, Number.MAX_SAFE_INTEGER) && isInt(l.quantity, 1, 999)
           && (l.unit_price_cents === undefined || isInt(l.unit_price_cents, 1, 10_000_000))
+          && (l.extras === undefined || (Array.isArray(l.extras) && l.extras.length <= EXTRAS_MAX && l.extras.every((x) => isInt(x, 1, Number.MAX_SAFE_INTEGER))))
           && (l.note === undefined || isText(l.note, 1, 140)))
         && typeof rec.cartKey === 'string' && /^(walkin:\d+|table:\d+:\d+)$/.test(rec.cartKey);
     }
@@ -439,13 +446,34 @@ async function openNoteDialog(p, lineId) {
   const line = findLine(lineId);
   if (!line) return;
   const sent = sentOf(line), free = line.quantity - sent;
+  // What is on the line stays in the list also when the office no longer offers it, or offers it at a new price.
+  const offer = [...extrasOf(line), ...(p.extras || []).filter((x) => !extrasOf(line).some((y) => y.id === x.id))];
+  const chosen = new Set(extrasOf(line).map((x) => x.id));
   openModal((c) => {
     c.replaceChildren();
-    const title = el('h2', null, `Märkus köögile`); title.id = 'dialog-title';
-    c.append(title, el('p', 'muted', sent ? `${p.name} – köögis on juba ${sent} tk, need jäävad nii. Märkus läheb järgmisele ${free} tükile.`
+    const title = el('h2', null, offer.length ? 'Lisandid ja märkus' : 'Märkus köögile'); title.id = 'dialog-title';
+    c.append(title, el('p', 'muted', sent ? `${p.name} – köögis on juba ${sent} tk, need jäävad nii. ${offer.length ? 'Muudatus' : 'Märkus'} läheb järgmisele ${free} tükile.`
       : `${p.name} – köök näeb seda piletil rea all.`));
+    if (offer.length) {
+      const list = el('div', 'extra-list'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Lisandid');
+      for (const x of offer) {
+        const b = el('button', 'variant-option extra-option'); b.type = 'button'; b.dataset.extra = String(x.id);
+        const show = () => { b.setAttribute('aria-pressed', String(chosen.has(x.id))); b.firstChild.textContent = `${chosen.has(x.id) ? '✓' : '+'} ${x.name}`; };
+        b.append(el('span', 'variant-name'), el('span', 'variant-price', x.sold_out ? `OTSAS · ${formatEuro(x.price_cents)}` : `+${formatEuro(x.price_cents)}`));
+        b.addEventListener('click', () => {
+          if (!chosen.delete(x.id)) {
+            if (chosen.size >= EXTRAS_MAX) { announce(`Ühel real saab olla kuni ${EXTRAS_MAX} lisandit.`); return; }
+            chosen.add(x.id);
+          }
+          show();
+        });
+        b.disabled = Boolean(x.sold_out) && !chosen.has(x.id);
+        show(); list.append(b);
+      }
+      c.append(list);
+    }
     const input = el('input', 'tender-input'); input.id = 'note-input'; input.maxLength = 140; input.autocomplete = 'off';
-    input.placeholder = 'nt ilma sibulata'; input.value = line.note || '';
+    input.placeholder = 'nt ilma sibulata'; input.value = line.note || ''; input.setAttribute('aria-label', 'Märkus köögile');
     const chips = el('div', 'note-chips');
     for (const t of NOTE_CHIPS) {
       const b = el('button', null, t); b.type = 'button';
@@ -456,20 +484,21 @@ async function openNoteDialog(p, lineId) {
       });
       chips.append(b);
     }
-    const save = el('button', 'primary-btn', free > 1 ? `Märkus kõigile (${free} tk)` : 'Salvesta märkus'); save.type = 'button'; save.id = 'note-save';
+    const save = el('button', 'primary-btn', offer.length ? (free > 1 ? `Kõigile (${free} tk)` : 'Valmis') : free > 1 ? `Märkus kõigile (${free} tk)` : 'Salvesta märkus'); save.type = 'button'; save.id = 'note-save';
     // "Üks burger sibulata, teine tavaline": one unit gets the note and a line of its own.
     const one = el('button', 'secondary-btn', 'Ainult ühele (1 tk)'); one.type = 'button'; one.id = 'note-one';
     one.hidden = free < 2;
     const clear = el('button', 'secondary-btn', 'Eemalda märkus'); clear.type = 'button'; clear.id = 'note-clear';
     clear.hidden = !line.note;
-    const apply = (value, units) => {
+    const apply = (value, units, extras = offer.filter((x) => chosen.has(x.id))) => {
       const note = value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 140) || null;
       editLines((lines) => {
-        if (note === (lines.find((x) => x.line_id === lineId)?.note || null)) return false;   // says the same already
-        const { error } = changeUnits(lines, lineId, units, { note });
+        const now = lines.find((x) => x.line_id === lineId);
+        if (note === (now?.note || null) && extrasKey(extras) === extrasKey(now?.extras)) return false;   // says the same already
+        const { error } = changeUnits(lines, lineId, units, { note, extras });
         if (error) soldOutNotice(error);
         return !error;
-      }, note ? `Märkus lisatud: ${note}` : 'Märkus eemaldatud');
+      }, offer.length ? `${p.name}: ${[extrasText({ extras }), note].filter(Boolean).join(' · ') || 'ilma lisanditeta'}` : note ? `Märkus lisatud: ${note}` : 'Märkus eemaldatud');
       closeModal();
     };
     save.addEventListener('click', () => apply(input.value, free));
@@ -478,7 +507,7 @@ async function openNoteDialog(p, lineId) {
     // The same key press must not reach the button that gets the focus back when the dialog closes (F131).
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(input.value, free); } });
     c.append(input, chips, save, one, clear);
-    input.focus();
+    if (offer.length) c.querySelector('.extra-option:not(:disabled)')?.focus(); else input.focus();
   });
 }
 
@@ -1003,15 +1032,16 @@ function saveBasket() {
     const marker = S.marker[S.registerId];
     if (!lines.length && !marker) { sessionStorage.removeItem(SS_BASKET); return; }
     // A product's first line is saved under its id, the next ones under "id:2", "id:3".
-    const qty = {}, price = {}, note = {}, seen = {};
+    const qty = {}, price = {}, note = {}, extras = {}, seen = {};
     for (const ln of lines) {
       const n = seen[ln.product_id] = (seen[ln.product_id] || 0) + 1;
       const k = n > 1 ? `${ln.product_id}:${n}` : String(ln.product_id);
       qty[k] = ln.quantity;
       if (ln.unit_price_cents != null) price[k] = ln.unit_price_cents;
       if (ln.note) note[k] = ln.note;
+      if (extrasOf(ln).length) extras[k] = ln.extras.map((x) => x.id);
     }
-    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty, price, note, marker }));
+    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty, price, note, extras, marker }));
   } catch { /* private mode / full: the basket stays in memory as before */ }
 }
 
@@ -1057,6 +1087,9 @@ function restoreBasket() {
     }
     const t = rec.note?.[k];
     if (typeof t === 'string' && t.trim() && t.length <= 200) ln.note = t;
+    // An extra that is no longer offered is left off; its price is always the one of now.
+    const chosen = rec.extras?.[k];
+    if (Array.isArray(chosen)) ln.extras = (p.extras || []).filter((x) => chosen.includes(x.id)).slice(0, EXTRAS_MAX);
     if (twinOf(lines, ln)) continue;
     ln.line_id = --lineIds;
     lines.push(ln);
@@ -1098,6 +1131,12 @@ function renderBasket() {
     empty.firstChild.setAttribute('aria-hidden', 'true');
     box.append(empty);
   }
+  // The quote answers line by line and gives every extra a line of its own: added to the item it belongs to.
+  let quoted = null;
+  if (S.quote && S.quoteSig === cartSig(lines)) {
+    quoted = [];
+    for (const q of S.quote.lines) { if (q.extra_of) quoted[quoted.length - 1] += q.gross_cents; else quoted.push(q.gross_cents); }
+  }
   for (const [i, { product: p, quantity, line }] of lines.entries()) {
     const name = lineName(p, line);
     const row = el('div', 'cart-row');
@@ -1114,10 +1153,11 @@ function renderBasket() {
     const acts = el('div', 'cart-actions');   // note / discount / void: own wrapping row (fits a phone)
     const sent = sentOf(line);
     const { note } = line;
-    if (p.prep_station) {     // only items someone makes take a kitchen note
-      const nb = el('button', `note-btn${note ? ' has-note' : ''}`, note ? '✎ Muuda' : '✎ Märkus'); nb.type = 'button';
+    const more = extrasOf(line).length > 0, offers = (p.extras || []).length > 0 || more;
+    if (p.prep_station || offers) {     // only items someone makes take a kitchen note; extras are chosen in the same window
+      const nb = el('button', `note-btn${note || more ? ' has-note' : ''}`, note || more ? '✎ Muuda' : offers ? '+ Lisandid' : '✎ Märkus'); nb.type = 'button';
       nb.dataset.note = String(p.id);
-      nb.setAttribute('aria-label', `Märkus köögile: ${name}`);
+      nb.setAttribute('aria-label', `${offers ? 'Lisandid ja märkus' : 'Märkus köögile'}: ${name}`);
       nb.disabled = quantity <= sent;   // units added after the send can still get a note
       if (nb.disabled) nb.title = 'Köök on selle juba saanud – märkust ei saa muuta';
       nb.addEventListener('click', () => openNoteDialog(p, line.line_id));
@@ -1158,6 +1198,7 @@ function renderBasket() {
     }
     const detail = p.open_price ? `vaba summa ${formatEuro(line.unit_price_cents)}` : `${formatEuro(line.held_price_cents ?? p.price_cents)} / tk`;
     body.append(el('div', 'cart-name', p.name));
+    if (more) body.append(el('div', 'cart-note cart-extras', extrasOf(line).map((x) => `+ ${x.name} ${formatEuro(x.price_cents)}`).join(' ')));
     if (note) body.append(el('div', 'cart-note', `↳ ${note}`));
     if (disc) body.append(el('div', 'cart-discount', `Soodustus −${disc.discount_pct} % · ${discountLabel(disc)}`));
     const waits = tableMode && line.held && quantity > sent ? ` · ootab käiku ${line.course}` : '';
@@ -1165,8 +1206,8 @@ function renderBasket() {
     if (acts.childElementCount) body.append(acts);
     body.classList.toggle('one-action', acts.childElementCount === 1);   // UX-1c: one action shares the quantity row
     // Line gross from the server quote when available (price × qty is display only).
-    const ql = S.quote && S.quoteSig === cartSig(lines) ? S.quote.lines[i] : null;   // the quote answers line by line
-    row.append(el('span', 'cart-icon', icon), body, el('strong', 'cart-price', ql ? formatEuro(ql.gross_cents) : '…'));
+    const ql = quoted?.[i];
+    row.append(el('span', 'cart-icon', icon), body, el('strong', 'cart-price', ql != null ? formatEuro(ql) : '…'));
     box.append(row);
   }
   $('send-button').hidden = !tableMode;
@@ -1746,7 +1787,7 @@ function mutateOrder(apply, okMsg = '') {
     const changed = basketLines();
     if (!apply(changed)) { refreshTableView(); return; }
     // ``line_id`` keeps a line; a row without it is a new one.
-    const lines = changed.sort((a, b) => a.product_id - b.product_id).map((ln) => ({ ...lineBody(ln),
+    const lines = changed.sort((a, b) => a.product_id - b.product_id).map((ln) => ({ extras: [], ...lineBody(ln),
       ...(ln.course ? { course: ln.course } : {}), ...(ln.line_id ? { line_id: ln.line_id } : {}) }));
     const order = S.order;
     S.orderBusy = true; drawBasket();
@@ -3328,7 +3369,7 @@ function renderRefund(c) {
   for (const ln of r.sale.lines) {
     const remaining = ln.quantity - (ln.refunded_quantity || 0);
     const row = el('div', 'refund-line');
-    const info = el('div'); info.append(el('strong', null, ln.name), el('br'), el('small', null, `Müüdud ${ln.quantity} · tagastatav ${remaining}`));
+    const info = el('div'); info.append(el('strong', null, ln.extra_of ? `+ ${ln.name}` : ln.name), el('br'), el('small', null, `Müüdud ${ln.quantity} · tagastatav ${remaining}`));
     const ctr = el('div', 'cart-controls');
     const n = r.qty[ln.line_no] || 0;
     const minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.disabled = locked || n <= 0; minus.setAttribute('aria-label', `Vähenda tagastust: ${ln.name}`);

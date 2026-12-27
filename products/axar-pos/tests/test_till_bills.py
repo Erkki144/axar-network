@@ -425,3 +425,47 @@ def test_sales_made_without_the_centre_arrive_with_their_numbers(shop, till, kat
     assert waiting(shop) == []
     assert sorted(s.marker for s in central(shop, Sale)) == ["12", "B3"]
     assert failed_checks(shop) == []
+
+
+def test_extras_sold_without_the_centre_come_back_to_their_items(shop, till, kati):
+    from axar_pos.edge_catalog import Refresher
+    from axar_pos.models import ProductExtra
+
+    with shop["w"].app.state.session_factory.begin() as s:
+        coffee = s.scalar(select(Product.id).where(Product.tenant_id == "t-a", Product.sku == "KOHV"))
+        milk = Product(tenant_id="t-a", sku="PIIM", name="Kaerapiim", price_cents=50, hidden_at_till=True)
+        s.add(milk)
+        s.flush()
+        s.add(ProductExtra(tenant_id="t-a", product_id=coffee, extra_id=milk.id, sort=0))
+        ids = {"KOHV": coffee, "PIIM": milk.id}
+    assert Refresher(till.app.state.request_factory, till.settings).round() > 0
+    [offer] = [p for p in kati.get("/api/v1/products").json() if p["sku"] == "KOHV"]
+    assert [(x["id"], x["price_cents"]) for x in offer["extras"]] == [(ids["PIIM"], 50)]
+    open_drawer(kati, reg(till), 1_000)
+    till.up = False
+    line = [{"product_id": ids["KOHV"], "quantity": 2, "extras": [ids["PIIM"]]}, {"product_id": ids["KOHV"], "quantity": 1, "extras": []}]
+    r = kati.post("/api/v1/sales/cash", {"register_id": reg(till), "lines": line, "tendered_cents": 5_000},
+                  {"Idempotency-Key": str(uuid.uuid4())})
+    assert r.status_code == 201, r.text
+    total = r.json()["total_cents"]
+    o = kati.post(f"/api/v1/registers/{reg(till)}/express-order", {}).json()
+    r = kati.put(f"/api/v1/orders/{o['id']}/lines", {"version": o["version"], "lines": line})
+    assert r.status_code == 200, r.text
+    tender(kati, till, o["id"], "card", total, total)
+    till.up = True
+    deliver(till)
+    assert waiting(shop) == []
+    for s in central(shop, Sale):
+        assert [(x.sku, x.quantity, x.extra_of) for x in s.lines] == [("KOHV", 2, None), ("PIIM", 2, 1), ("KOHV", 1, None)]
+        assert s.total_cents == total
+    assert failed_checks(shop) == []
+
+
+@pytest.mark.parametrize("rows", ["x", [[2]], [[1, 1]], [[2, 2]], [[3, 1]], [[2, 1], [2, 1]], [[4, 3]], [[9, 1]]])
+def test_extras_that_do_not_fit_their_items_wait_for_a_person(rows):
+    from axar_pos import sync
+
+    flat = [services.LineRequest(1, 2), services.LineRequest(5, 2), services.LineRequest(1, 1), services.LineRequest(5, 2)]
+    with pytest.raises(sync._Quarantine):
+        sync._with_extras({"extra_of": rows}, flat)
+    assert [len(x.extras) for x in sync._with_extras({"extra_of": [[2, 1]]}, flat)] == [1, 0, 0]

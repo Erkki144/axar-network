@@ -54,7 +54,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import auth, authority, card_refunds, catalog, drawer_sync, journal, offline, orders, payments, services
+from . import auth, authority, card_refunds, catalog, drawer_sync, extras, journal, offline, orders, payments, services
 from .journal import GENESIS, wire_hash_ok
 from .models import CardRefundAttempt, Device, DeviceCursor, DeviceInbox, DrawerSession, Location, PriceVersion, Product, Register, Staff
 from .money import round_cash
@@ -215,6 +215,30 @@ def _held_prices(s: Session, tenant_id: str, location_id: int, payload: dict, ma
     return out
 
 
+def _with_extras(payload: dict, flat: list) -> list:
+    """The till names every extra as a line of its own; here each goes back to the item it was sold with."""
+    rows = payload.get("extra_of")
+    if rows is None:
+        return flat
+    if not isinstance(rows, list) or not all(isinstance(r, list) and len(r) == 2 for r in rows):
+        raise _Quarantine("invalid payload: extras")
+    of = {_integer(no, "extra line", minimum=2, maximum=len(flat)): _integer(item, "item line", minimum=1, maximum=len(flat))
+          for no, item in rows}
+    out, item_no = [], 0
+    for no, ln in enumerate(flat, start=1):
+        if no not in of:
+            out.append(ln)
+            item_no = no
+        elif of[no] != item_no or ln.quantity != out[-1].quantity or ln.unit_price_cents is not None:
+            raise _Quarantine("invalid payload: an extra without its item")
+        else:
+            out[-1] = dataclasses.replace(out[-1], extras=(*out[-1].extras, extras.Extra(
+                ln.product_id, ln.held_price_cents, ln.priced_at)))
+    if len(of) != len(rows):
+        raise _Quarantine("invalid payload: extras")
+    return out
+
+
 def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
                prices_before: datetime | None = None, discounts: dict[int, payments.TillDiscount] | None = None,
                accepted_by: tuple[str, frozenset[int]] | None = None) -> tuple[Register, list, datetime, datetime | None, list[int]]:
@@ -242,6 +266,7 @@ def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dic
     held = _held_prices(s, tenant_id, reg.location_id, payload, made_at)
     lines = [dataclasses.replace(ln, held_price_cents=held[i][0], priced_at=held[i][1]) if i in held else ln
              for i, ln in enumerate(lines, start=1)]
+    lines = _with_extras(payload, lines)
     priced = services._price_lines(s, tenant_id, lines, services.business_date_for(made_at, settings), None,
                                    location_id=reg.location_id, at=made_at, prices_before=prices_before)
     central_total = sum(x.gross_cents for x in priced)
@@ -334,7 +359,8 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
     reg, lines, made_at, prices_before, accepted = _plan_sale(
         s, tenant_id, device_id, w, payload, settings, now, prices_before, discounts, discounts_by)
     from . import reporting_groups
-    group_paths = reporting_groups.received(s, tenant_id, payload.get("reporting_group_paths"), len(lines))
+    group_paths = reporting_groups.received(s, tenant_id, payload.get("reporting_group_paths"),
+                                            sum(1 + len(ln.extras) for ln in lines))
     tendered = None if bill else _integer(payload.get("tendered_cents"), "tendered_cents", minimum=0, maximum=MAX_CENTS)
     expected_total, expected_cash = _expect_money(payload, "cash_due_cents")
     printed = _printed_receipt(payload)

@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, menu_studio, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync, today as today_page
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, menu_studio, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync, today as today_page
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -68,12 +68,17 @@ Note = Annotated[str, Field(min_length=1, max_length=140, pattern=r"^[^\x00-\x1f
 Marker = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20, pattern=r"^[^\x00-\x1f\x7f]+$")] | None
 
 
+# The chosen extras of a line, one of each per unit (``extras``). On a bill None = the line keeps what it has.
+ExtraIds = Annotated[list[Annotated[int, Field(strict=True, ge=1)]], Field(max_length=extras.MAX_ON_LINE)] | None
+
+
 class SaleLineIn(Strict):
     product_id: Annotated[int, Field(strict=True, ge=1)]
     quantity: Qty
     # open-price product only ("vaba summa"); the server checks kind and limit
     unit_price_cents: Annotated[int, Field(strict=True, ge=1, le=10_000_000)] | None = None
     note: Note = None   # kitchen note ("ilma sibulata"); never changes the price
+    extras: ExtraIds = None
 
 
 Id = Annotated[int, Field(strict=True, ge=1)]
@@ -89,6 +94,7 @@ class OrderLineIn(Strict):
     note: Note = None
     course: Annotated[int, Field(strict=True, ge=1, le=4)] | None = None   # owner 08.12: käik; None = at once
     line_id: Id | None = None   # an existing line of the bill; see ``orders.set_lines``
+    extras: ExtraIds = None
 
 
 class SoldOutIn(Strict):
@@ -192,6 +198,15 @@ class VariantCreateIn(Strict):
     label: Annotated[str, Field(min_length=1, max_length=60)]
     base_price_cents: PriceCents
     sku: Annotated[str | None, Field(min_length=1, max_length=64)] = None
+
+
+class ExtrasIn(Strict):
+    extra_ids: Annotated[list[Annotated[int, Field(strict=True, ge=1)]], Field(max_length=extras.MAX_OFFERED)]
+
+
+class ExtraCreateIn(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=60)]
+    base_price_cents: PriceCents
 
 
 class ProductCreateIn(Strict):
@@ -942,6 +957,7 @@ def _sale_out(sale: Sale) -> dict:
                 "product_id": ln.product_id,
                 "sku": ln.sku,
                 "name": ln.name,
+                "extra_of": ln.extra_of,
                 "reporting_group_path": json.loads(ln.reporting_group_path) if ln.reporting_group_path is not None else None,
                 "reporting_group_source": ln.reporting_group_source,
                 "unit_price_cents": ln.unit_price_cents,
@@ -1469,14 +1485,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/sales/quote")
     def quote_sale(body: QuoteIn, who: Catalog, s: Db):
         """Non-binding server price preview for the basket. Writes nothing."""
-        held = {}
+        held, held_extras = {}, {}
         if body.order_id is not None:
-            held = {ln.product_id: ln.held_price_cents for ln in visible_order(s, who, body.order_id).lines}
+            on_bill = visible_order(s, who, body.order_id).lines
+            held = {ln.product_id: ln.held_price_cents for ln in on_bill}
+            held_extras = {x.product_id: x for ln in on_bill for x in extras.load(ln.extras)}
         return services.quote_cash_sale(
             s,
             tenant_id=who.tenant_id,
             lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
-                                        ln.discount_pct, ln.discount_reason, held.get(ln.product_id)) for ln in body.lines],
+                                        ln.discount_pct, ln.discount_reason, held.get(ln.product_id),
+                                        extras=tuple(held_extras.get(x) or extras.Extra(x) for x in sorted(set(ln.extras or ()))))
+                   for ln in body.lines],
             settings=settings,
             now=settings.clock(),
             location_id=outlet_of(who, s, body.register_id),
@@ -1500,7 +1520,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             register_id=body.register_id,
             cashier_id=who.cashier_id,
             idempotency_key=idempotency_key,
-            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note) for ln in body.lines],
+            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
+                                        extras=tuple(extras.Extra(x) for x in sorted(set(ln.extras or ())))) for ln in body.lines],
             tendered_cents=body.tendered_cents,
             settings=settings,
             now=sess_now,
@@ -1663,6 +1684,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "fired_course": o.fired_course,
             "lines": [{"line_id": ln.id, "product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
                        "unit_price_cents": ln.unit_price_cents, "held_price_cents": ln.held_price_cents, "note": ln.note,
+                       "extras": [{"id": x.product_id, "name": x.name, "price_cents": x.held_price_cents} for x in extras.load(ln.extras)],
                        "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
                        "discount_text": ln.discount_text, "course": ln.course, "held": orders.held(o, ln)}
                       for ln in o.lines],
@@ -1747,7 +1769,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def order_lines(order_id: str, body: OrderLinesIn, who: Waiter, s: Db):
         visible_order(s, who, order_id)
         o = orders.set_lines(s, who.tenant_id, order_id, body.version,
-                             [(x.product_id, x.quantity, x.unit_price_cents, x.note, x.course, x.line_id) for x in body.lines],
+                             [(x.product_id, x.quantity, x.unit_price_cents, x.note, x.course, x.line_id, x.extras) for x in body.lines],
                              settings.clock(), marker=body.marker)
         return order_out(o)
 
@@ -4275,6 +4297,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                       price_cents=body.base_price_cents, sku=body.sku)
         s.commit()
         return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v) if v else None}
+
+    @app.put("/api/v1/catalog/products/{product_id}/extras")
+    def cat_extras(product_id: int, body: ExtrasIn, who: CatalogWriter, s: Db):
+        """Which extras the till offers with this product, in this order (its variants offer them too)."""
+        tenant_wide(who)
+        was, now_ids = extras.save(s, who.tenant_id, product_id, body.extra_ids)
+        changed_by(s, who, "catalog.extras_saved", {"product": product_id, "was": was, "now": now_ids})
+        s.commit()
+        return catalog.product_card(s, who.tenant_id, product_id, settings.clock())
+
+    @app.post("/api/v1/catalog/products/{product_id}/extras", status_code=201)
+    def cat_extra_new(product_id: int, body: ExtraCreateIn, who: CatalogWriter, s: Db):
+        """A new extra with its price (a draft: four eyes), offered with this product."""
+        tenant_wide(who)
+        now = settings.clock()
+        x, v = catalog.create_extra(s, who.tenant_id, product_id, actor=who.staff_id, now=now, name=body.name.strip(),
+                                    price_cents=body.base_price_cents)
+        changed_by(s, who, "catalog.extra_added", {"product": product_id, "extra": x.id})
+        s.commit()
+        return {"product": catalog.product_card(s, who.tenant_id, product_id, now), "price_draft": catalog.version_out(v) if v else None}
 
     @app.get("/api/v1/catalog/export")
     def cat_export(who: CatalogWriter, s: Db):

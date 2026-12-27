@@ -285,6 +285,10 @@ def migrate(engine: Engine) -> None:
                     conn.exec_driver_sql(f"ALTER TABLE sync_outbox ADD COLUMN {col} {kind}")
             conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_sync_outbox_group_proof ON sync_outbox "
                                  "(tenant_id, device_id, group_proof_status, entry_type, seq)")
+            # 0072: older bills and receipts have no extras.
+            for table, col, kind in (("order_lines", "extras", "TEXT"), ("sale_lines", "extra_of", "INTEGER")):
+                if col not in {c["name"] for c in inspect(conn).get_columns(table)}:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
             # 0071: older sales and orders have no table or stand number.
             for table in ("sales", "orders"):
                 if "marker" not in {c["name"] for c in inspect(conn).get_columns(table)}:

@@ -31,7 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import case, exists, func, or_, select, update
@@ -547,7 +547,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     reporting_groups.attach(s, tenant_id, lines, reporting_group_paths)
     # F62: lines sold at an earlier price than today's; the centre proves each one from its own prices.
     from . import catalog
-    held = [[ln.line_no, rq.held_price_cents, rq.priced_at.isoformat()] for ln, rq in zip(lines, _lines(order))
+    held = [[ln.line_no, rq.held_price_cents, rq.priced_at.isoformat()] for ln in lines for rq in [ln.asked]
             if rq.held_price_cents is not None and rq.unit_price_cents is None and rq.priced_at is not None
             and catalog.resolve(s, tenant_id, s.get(Product, ln.product_id), order.location_id, made_at,
                                 before=prices_before)[0] != rq.held_price_cents]
@@ -597,8 +597,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                    entity_id=sale_id, summary=journal.sale_summary(sale, lines), now=now,
                    payload={"kind": "bill", "register_code": services.get_register(s, tenant_id, register_id).code,
                             "cashier_id": actor, "order_id": order.id, "local_time": now.isoformat(),
-                            "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
-                                                              else []) for ln, rq in zip(lines, _lines(order))],
+                            "lines": services.entry_lines(lines), **services.entry_extras(lines),
                             **stock_modes, **({"held": held} if held else {}), **({"marker": marker} if marker else {}),
                             "reporting_group_paths": reporting_groups.wire(lines),
                             "tenders": [[p.method, p.amount_cents] for p in st.payments
@@ -606,7 +605,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                             "table": {"kind": order.table.kind, "code": order.table.code, "name": order.table.name},
                             "payments": [_till_payment(s, settings, p) for p in st.payments
                                          if p.status in ("captured", "pending")],
-                            **({"discounts": [_till_discount(ln, ol) for ln, ol in zip(lines, order.lines) if ln.discount_pct]}
+                            **({"discounts": [_till_discount(ln, order.lines[ln.asked_no]) for ln in lines if ln.discount_pct]}
                                if any(ln.discount_pct for ln in lines) else {}),
                             "expect": {"total_cents": total, "cash_due_cents": sale.cash_due_cents,
                                        "register_receipt_no": register_receipt_no,
@@ -722,12 +721,21 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
         return {} if d is None else {"discount_pct": d.pct, "discount_reason": d.reason, "discount_text": d.text,
                                      "discount_by": d.by, "discount_approved_by": d.approved_by}
 
+    from . import extras
+    names = dict(s.execute(select(Product.id, Product.name).where(
+        Product.tenant_id == tenant_id, Product.id.in_({x.product_id for ln in lines for x in ln.extras}))).all())
+    numbered, no = [], 1                        # each line with its number on the receipt: extras have their own
+    for ln in lines:
+        numbered.append((no, ln))
+        no += 1 + len(ln.extras)
     order = Order(id=order_id, tenant_id=tenant_id, location_id=register.location_id,
                   table_id=_till_table(s, tenant_id, register, table_code), status="paid", version=1,
                   opened_by=cashier_id, created_at=made_at, updated_at=made_at, marker=marker,
                   lines=[OrderLine(tenant_id=tenant_id, product_id=ln.product_id, quantity=ln.quantity,
                                    unit_price_cents=ln.unit_price_cents, held_price_cents=ln.held_price_cents,
-                                   priced_at=ln.priced_at, **given(no)) for no, ln in enumerate(lines, start=1)])
+                                   priced_at=ln.priced_at, **given(no),
+                                   extras=extras.dump([replace(x, name=names[x.product_id]) for x in ln.extras]))
+                         for no, ln in numbered])
     s.add(order)
     s.flush()
     for d_id in sorted({drawer.id, *(t.drawer_id for t in tenders if t.method == "cash")}):

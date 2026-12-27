@@ -24,7 +24,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import events, services
+from . import events, extras, services
 from .config import Settings
 from .models import (DiningTable, Kitchen, KitchenLineDelivery, KitchenLineMove, KitchenRoute, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderLineMove, OrderVoid, Payment, Product,
                      Refund, Register, Sale, SaleLine)
@@ -199,9 +199,9 @@ def _lines_at(s: Session, tenant_id: str, order_ids: list[str], *where) -> list[
 
 
 def _made_for(ln: OrderLine) -> tuple:
-    """The kitchen's ticket lines of this bill line: same product, note and course (both are locked
+    """The kitchen's ticket lines of this bill line: same product, note with extras, and course (all are locked
     once sent, and no two lines of a bill share all three unless their typed price differs)."""
-    return (KitchenTicketLine.product_id == ln.product_id, KitchenTicketLine.note.is_not_distinct_from(ln.note),
+    return (KitchenTicketLine.product_id == ln.product_id, KitchenTicketLine.note.is_not_distinct_from(extras.line_note(ln)),
             KitchenTicketLine.course.is_not_distinct_from(ln.course), KitchenTicket.kind != "void")
 
 
@@ -332,12 +332,14 @@ class _Want:
     note: str | None = None
     course: int | None = None
     line_id: int | None = None
+    extras: list[int] | None = None      # product ids; None = the till says nothing: the line keeps its own
     line: OrderLine | None = None
+    chosen: tuple[int, ...] = ()
 
 
 def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
               lines: list[tuple], now: datetime, marker: str | None = None) -> Order:
-    """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents[, note[, course[, line_id]]]])]``.
+    """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents[, note[, course[, line_id[, extras]]]]])]``.
 
     The third element is the typed amount of an open-price product ("vaba
     summa"), the fourth a kitchen note ("ilma sibulata"). A product marked sold
@@ -346,7 +348,7 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
     kitchen would never see the change.
 
     A product may be on several lines ("one without onion, one plain"), each different in note,
-    course or typed amount. ``line_id`` keeps an existing line. A row without it is the product's
+    extras, course or typed amount. ``line_id`` keeps an existing line. A row without it is the product's
     only line, or a new line when the product is not on the bill yet or another row of the request
     already names one of its lines.
 
@@ -364,10 +366,14 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
             w.line = _line(s, order, expected_version, w.product_id, w.line_id)
             if w.line is None and w.line_id is not None:
                 raise InvalidOrder("this line is not on the bill")
+        before = extras.ids(w.line.extras) if w.line is not None else ()
+        w.chosen = before if w.extras is None or set(w.extras) == set(before) else tuple(sorted(set(w.extras)))
     kept = {w.line.id: w for w in want if w.line is not None}
     if (len(kept) != sum(w.line is not None for w in want)
-            or len({(w.product_id, w.note, w.course, w.unit_price_cents) for w in want}) != len(want)):
+            or len({(w.product_id, w.note, w.course, w.unit_price_cents, frozenset(w.chosen)) for w in want}) != len(want)):
         raise InvalidOrder("the same item is listed twice: raise its quantity, or give the lines different notes")
+    if sum(1 + len(w.chosen) for w in want) > services.MAX_LINES:      # it could never be paid
+        raise services.TooManyLines(f"a bill has at most {services.MAX_LINES} lines, extras included")
     goods: dict[int, Product] = {}
     for w in want:
         goods[w.product_id] = p = s.scalar(select(Product).where(
@@ -379,6 +385,20 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
     for ln in order.lines:
         now_on[ln.product_id] = now_on.get(ln.product_id, 0) + ln.quantity
     more = [pid for pid in goods if sum(w.quantity for w in want if w.product_id == pid) > now_on.get(pid, 0)]
+    # Extras: only what the office offers with the product now, or what is on the line already.
+    had: dict[int, int] = {}
+    kept_extras: dict[int, extras.Extra] = {}
+    for ln in order.lines:
+        for x in extras.load(ln.extras):
+            had[x.product_id] = had.get(x.product_id, 0) + ln.quantity
+            if ln.id in kept and order.table.kind != "express":
+                kept_extras.setdefault(x.product_id, x)
+    added: dict[int, set[int]] = {}
+    for w in want:
+        added.setdefault(w.product_id, set()).update(set(w.chosen) - set(extras.ids(w.line.extras) if w.line is not None else ()))
+    extras.require(s, tenant_id, added)
+    chosen = {x for w in want for x in w.chosen}
+    more += [x for x in chosen if sum(w.quantity for w in want if x in w.chosen) > had.get(x, 0)]
     availability.require_available(s, tenant_id, order.location_id, more, now)
     # The price each product already has on this bill, from a line that stays.
     prices = {} if order.table.kind == "express" else {
@@ -387,13 +407,18 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
         if pid not in prices:
             prices[pid] = (catalog.resolve(s, tenant_id, goods[pid], order.location_id, now)[0]
                            if any(w.unit_price_cents is None for w in want if w.product_id == pid) else None, now)
+    for x in sorted(chosen - set(kept_extras)):
+        p = s.scalar(select(Product).where(Product.id == x, Product.tenant_id == tenant_id, Product.active.is_(True)))
+        if p is None:
+            raise NotFound(f"product {x} not found")
+        kept_extras[x] = extras.Extra(x, catalog.resolve(s, tenant_id, p, order.location_id, now)[0], now, p.name)
     _bump(s, tenant_id, order_id, expected_version, now)
     for ln in order.lines:
         w = kept.get(ln.id)
         if (w.quantity if w else 0) < ln.sent_quantity:
             s.rollback()
             raise InvalidOrder(f"cannot go below {ln.sent_quantity} already sent to the kitchen")
-        if w and ln.sent_quantity and w.note != ln.note:
+        if w and ln.sent_quantity and (w.note != ln.note or w.chosen != extras.ids(ln.extras)):
             s.rollback()
             raise NoteLocked("the kitchen already has this item; its note can no longer change")
         if w and ln.sent_quantity and w.course != ln.course:
@@ -409,6 +434,7 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
             s.add(ln)
         ln.quantity, ln.unit_price_cents, ln.note, ln.course = w.quantity, w.unit_price_cents, w.note, w.course
         ln.held_price_cents, ln.priced_at = prices[w.product_id]
+        ln.extras = extras.dump([kept_extras[x] for x in w.chosen])
     if order.table.kind == "express":         # a table bill has its table
         order.marker = marker
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
@@ -496,7 +522,7 @@ def send_to_kitchen(s: Session, tenant_id: str, order_id: str, expected_version:
         name = s.scalar(select(Product.name).where(Product.id == ln.product_id))
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=name,
                                 quantity=ln.quantity - ln.sent_quantity, station=stations[ln.product_id],
-                                note=ln.note, kitchen_id=route(stations[ln.product_id]), course=ln.course))
+                                note=extras.line_note(ln), kitchen_id=route(stations[ln.product_id]), course=ln.course))
         ln.sent_quantity = ln.quantity
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
@@ -570,7 +596,8 @@ def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime
     key = f"sale:{sale_id}"
     if plan is not None and sale is not None and (plan.register is not None or not any(plan.stations.values())):
         stations, route, reg = plan.stations, plan.route, plan.register
-        made = [ln for ln in sale.lines if stations.get(ln.product_id)]
+        lines = sale.lines
+        made = [ln for ln in lines if stations.get(ln.product_id) and ln.extra_of is None]
         if not made:
             return None
     else:
@@ -582,7 +609,7 @@ def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime
         lines = list(s.scalars(select(SaleLine).where(SaleLine.sale_id == sale_id).order_by(SaleLine.line_no)))
         stations = dict(s.execute(select(Product.id, Product.prep_station).where(
             Product.tenant_id == tenant_id, Product.id.in_([ln.product_id for ln in lines]))).all())
-        made = [ln for ln in lines if stations.get(ln.product_id)]
+        made = [ln for ln in lines if stations.get(ln.product_id) and ln.extra_of is None]
         if not made:
             return None
         reg = s.scalar(select(Register).where(Register.id == sale.register_id))
@@ -595,7 +622,8 @@ def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime
     s.add(ticket)
     for ln in made:
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=ln.name,
-                                quantity=ln.quantity, station=stations[ln.product_id], note=ln.note,
+                                quantity=ln.quantity, station=stations[ln.product_id],
+                                note=extras.kitchen_note([x.name for x in lines if x.extra_of == ln.line_no], ln.note),
                                 kitchen_id=route(stations[ln.product_id])))
     _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
     return ticket
@@ -967,7 +995,8 @@ def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, 
     reason_et = {"CUSTOMER_CHANGED": "klient loobus", "KITCHEN_ERROR": "köögi viga",
                  "WRONG_ITEM": "vale toode", "OTHER": text or "muu"}[reason_code]
     # Which one to stop making: the cook has "ilma sibulata" and a plain one side by side.
-    stop = f"TÜHISTA ({line.note}) – {reason_et}" if line.note else f"TÜHISTA – {reason_et}"
+    made_with = extras.line_note(line)
+    stop = f"TÜHISTA ({made_with}) – {reason_et}" if made_with else f"TÜHISTA – {reason_et}"
     # The void goes to the kitchen that got the item (also when it came with a merged bill).
     holders = [order_id, *s.scalars(select(Order.id).where(Order.tenant_id == tenant_id,
                                                           Order.merged_into == order_id)),
@@ -978,7 +1007,7 @@ def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, 
                        .where(KitchenTicket.tenant_id == tenant_id, KitchenTicket.order_id.in_(holders), *_made_for(line))
                        .order_by(KitchenTicket.ticket_no.desc()).limit(1))
     s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=product_id, name=product.name,
-                            quantity=quantity, station=product.prep_station, note=stop[:140],
+                            quantity=quantity, station=product.prep_station, note=stop[:600],
                             kitchen_id=made_at))
     v = OrderVoid(id=str(uuid.uuid4()), tenant_id=tenant_id, order_id=order_id, ticket_id=ticket.id,
                   product_id=product_id, name=product.name, quantity=quantity, reason_code=reason_code,
@@ -1153,7 +1182,7 @@ def release_order(s: Session, tenant_id: str, order_id: str, expected_version: i
 def _partner(ln: OrderLine, there: list[OrderLine], doing: str) -> OrderLine | None:
     """The line of the other bill that ``ln`` joins (a merge or a split); None = it stays a line of its own.
 
-    Note and course tell the lines of a product apart, as in ``set_lines``: "one without onion" goes
+    Note, extras and course tell the lines of a product apart, as in ``set_lines``: "one without onion" goes
     beside the plain one. Refused: two prices of one product on a bill (F62), two lines that only
     their discount tells apart (``set_lines`` could not write them back), and a typed amount on both
     bills (the till adds the next amount to the line it finds)."""
@@ -1162,7 +1191,10 @@ def _partner(ln: OrderLine, there: list[OrderLine], doing: str) -> OrderLine | N
         raise LinesConflict("both bills have the same item with a typed amount: pay the bills separately")
     if any(x.held_price_cents != ln.held_price_cents for x in same):
         raise LinesConflict(f"{doing} would change the amount owed (an item has different prices): pay the bills separately")
-    other = next((x for x in same if (x.note, x.course) == (ln.note, ln.course)), None)
+    mine = {x.product_id: x.held_price_cents for x in extras.load(ln.extras)}
+    if any(mine.get(x.product_id, x.held_price_cents) != x.held_price_cents for o in there for x in extras.load(o.extras)):
+        raise LinesConflict(f"{doing} would change the amount owed (an extra has different prices): pay the bills separately")
+    other = next((x for x in same if (x.note, x.course, set(extras.ids(x.extras))) == (ln.note, ln.course, set(mine))), None)
     if other is not None and (other.discount_pct, other.discount_reason) != (ln.discount_pct, ln.discount_reason):
         raise LinesConflict("the same item has a different discount on the two bills: align them first")
     return other
@@ -1314,6 +1346,7 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
         else:
             s.add(OrderLine(order_id=dst.id, tenant_id=tenant_id, product_id=ln.product_id, quantity=q,
                             sent_quantity=moved_sent, unit_price_cents=ln.unit_price_cents, note=ln.note, course=ln.course,
+                            extras=ln.extras,
                             discount_pct=ln.discount_pct, discount_reason=ln.discount_reason,
                             discount_text=ln.discount_text, discount_by=ln.discount_by,
                             discount_approved_by=ln.discount_approved_by,

@@ -178,6 +178,17 @@ class Product(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
 
 
+class ProductExtra(Base):
+    """An extra ("kaerapiim +0,50") the till offers with a product; see ``extras``."""
+
+    __tablename__ = "product_extras"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    extra_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    sort: Mapped[int] = mapped_column(Integer)
+
+
 class ProductAvailability(Base):
     """A product marked sold out ("otsas") at one place. The row exists while
     it is sold out; marking it available again deletes the row. No money."""
@@ -488,6 +499,7 @@ class SaleLine(Base):
 
     reporting_group_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     reporting_group_source: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    extra_of: Mapped[int | None] = mapped_column(Integer, nullable=True)     # an extra: the line_no of its item
 
     sale: Mapped[Sale] = relationship(back_populates="lines")
 
@@ -848,6 +860,7 @@ class OrderLine(Base):
     discount_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     discount_approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     course: Mapped[int | None] = mapped_column(Integer, nullable=True)   # 1–4; NULL = at once
+    extras: Mapped[str | None] = mapped_column(Text, nullable=True)      # JSON, only through ``extras.load`` / ``dump``
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
@@ -893,7 +906,7 @@ class KitchenTicketLine(Base):
     name: Mapped[str] = mapped_column(String(200))
     quantity: Mapped[int] = mapped_column(Integer)
     station: Mapped[str | None] = mapped_column(String(16), nullable=True)   # kitchen | bar
-    note: Mapped[str | None] = mapped_column(String(140), nullable=True)     # "ilma sibulata"
+    note: Mapped[str | None] = mapped_column(String(600), nullable=True)     # "+ Kaerapiim · ilma sibulata"
     # Owner 08.12: the office decides which kitchen (and its printer) makes each line;
     # NULL = not routed (every screen of the place shows it, as before).
     kitchen_id: Mapped[int | None] = mapped_column(ForeignKey("kitchens.id"), nullable=True)
