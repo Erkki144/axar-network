@@ -221,12 +221,14 @@ def totp_match(secret_b32: str, code: str, now: datetime, last_step: int | None)
     if not (code.isdigit() and len(code) == 6):
         return None
     current = int(now.timestamp()) // 30
-    for step in (current - 1, current, current + 1):
-        if last_step is not None and step <= last_step:
-            continue
-        if hmac.compare_digest(totp_at(secret_b32, step), code):
-            return step
-    return None
+    # Six-digit outputs can collide across accepted clock windows. Treat the
+    # displayed value as already used if ANY matching window was consumed;
+    # otherwise consume through the newest matching window atomically.
+    matches = [step for step in (current - 1, current, current + 1)
+               if hmac.compare_digest(totp_at(secret_b32, step), code)]
+    if not matches or (last_step is not None and min(matches) <= last_step):
+        return None
+    return max(matches)
 
 
 def provisioning_uri(secret_b32: str, account: str, issuer: str = "AXAR POS") -> str:
