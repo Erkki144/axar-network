@@ -25,6 +25,7 @@
   "test_browser_guard_ui.py": ["kassa", "kontor", "oigused"],
   "test_pilot_card_ui.py": ["kassa", "finantsid"],
   "test_office_double_press_ui.py": ["kontor", "ladu"],
+  "test_office_whole_job_ui.py": ["kontor", "ladu", "oigused"],
   "test_refused_money_ui.py": ["kassa", "finantsid"],
   "test_cash_drawer_ui.py": [
    "finantsid"
@@ -147,7 +148,13 @@
    "kontor",
    "ladu"
   ],
+  "test_phone_tables_ui.py": [
+   "ladu"
+  ],
   "test_purchase_total_ui.py": [
+   "ladu"
+  ],
+  "test_stock_order_ui.py": [
    "ladu"
   ],
   "test_stock_corrections_ui.py": [

@@ -128,6 +128,29 @@ def test_there_and_back_again_each_sale_takes_what_stood_at_its_moment(shop, til
     assert failed_checks(shop) == []
 
 
+def test_a_link_repeated_with_its_form_key_is_not_a_second_change(shop, till, kati, settings, goods):
+    """F116 with F107: the answer about linking B was lost, A was linked back, and then the first press came again."""
+    inv, a, b = goods
+    adm, body, key = shop["w"].admin(), {"product_id": pid(shop), "item_id": b}, {"X-Form-Key": "seos-kaduma-lainud"}
+
+    def press():
+        return ok(adm.post("/api/v1/inventory/sell-item", body, headers=key))
+
+    first = press()
+    shop["w"].clock.at += timedelta(minutes=3)
+    link(shop, a)
+    shop["w"].clock.at += timedelta(minutes=3)
+    assert press() == first
+    shop["w"].clock.at += timedelta(minutes=3)
+    sell(kati, till, "cash")
+    arrive(shop, till, settings)
+    inv["m"] = shop["w"].admin()
+    assert (left(inv, a), left(inv, b), cost(inv)) == ((8, 800), (10, 3000), 200)
+    modes = [(x.mode, x.item_id) for x in sorted(central(shop, ProductStockSetting), key=lambda x: x.id)]
+    assert modes == [("none", None), ("item", a), ("item", b), ("item", a)]
+    assert failed_checks(shop) == []
+
+
 def test_a_recipe_rewritten_after_the_sale_the_same_day_does_not_change_it(shop, till, kati, settings, goods):
     inv, a, _b = goods
 

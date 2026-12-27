@@ -148,6 +148,8 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
         const { data: created } = await call('/api/v1/admin/staff', { method: 'POST', body: {
           display_name: name.value.trim(), roles: [{ role: role.value, location_id: everywhere ? null : Number(loc.value) }],
           register_ids: regs, generate_pin: true } });
+        // The answer with the PIN was lost and this is the repeated one: the server never keeps a PIN, so a new one is made (F116).
+        if (!created.pin) created.pin = (await call(`/api/v1/admin/staff/${created.id}/pin/generate`, { method: 'POST' })).data.pin;
         drafts.drop('new/'); st.shownPin = { name: created.display_name, pin: created.pin };
         announce(`Töötaja ${created.display_name} lisatud`);
         await render(body);

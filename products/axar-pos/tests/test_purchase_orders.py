@@ -1,0 +1,151 @@
+"""An order to a supplier is a document (roadmap 3.6): sent once, arriving in parts, and counted while on its way."""
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from sqlalchemy import func, select
+
+from axar_pos.models import AuthEvent, StockMovement
+from test_auth import settings, shop, world  # noqa: F401  (fixtures)
+from test_office_places import manager_office
+from test_production import KG, kitchen  # noqa: F401  (fixture)
+from test_stock_order import INV, buy, k, level, lines  # noqa: F401  (fixture)
+
+
+def order(k, qty=None, *, who=None, wh=None, sup=None, on_way=0, item=None, pack=None):  # noqa: F811
+    line = {"item_id": item or k["item"], "was_on_way_micro": on_way}
+    line |= {"pack_id": pack[0], "pack_count": pack[1]} if pack else {"qty_micro": qty}
+    return (who or k["adm"]).post(f"{INV}/orders", {"supplier_id": sup or k["sup"], "warehouse_id": wh or k["w1"], "lines": [line]})
+
+
+def orders(k, who=None):  # noqa: F811
+    r = (who or k["adm"]).get(f"{INV}/orders")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def arrive(k, order_id, no, qty, *, post=True, status=201, **more):  # noqa: F811
+    body = {"supplier_id": k["sup"], "doc_type": "invoice", "doc_no": no, "doc_date": "2026-03-10", "warehouse_id": k["w1"],
+            "order_id": order_id, "lines": [{"item_id": k["item"], "qty_micro": qty, "net_cents": 100, "vat_rate_bp": 2400}], **more}
+    r = k["adm"].post(f"{INV}/documents", body)
+    assert r.status_code == status, r.text
+    if status == 201 and post:
+        assert k["adm"].post(f"{INV}/documents/{r.json()['id']}/post").status_code == 200
+    return r.json()
+
+
+def test_what_is_on_its_way_is_not_advised_again_until_it_is_too_little(k, world):  # noqa: F811
+    level(k, 10 * KG, 20 * KG)
+    assert [x["order_qty_micro"] for x in lines(k)] == [20 * KG]
+    o = order(k, 8 * KG)
+    assert o.status_code == 201, o.text
+    x, = lines(k)                                                      # 8 of 10 on the way: still below the minimum
+    assert (x["on_way_qty_micro"], x["order_qty_micro"]) == (8 * KG, 12 * KG)
+    assert order(k, 2 * KG, on_way=8 * KG).status_code == 201
+    assert lines(k) == []                                              # exactly the minimum is on its way
+    with world.app.state.session_factory() as s:
+        assert s.scalar(select(func.count()).select_from(StockMovement).where(StockMovement.item_id == k["item"])) == 0
+        assert s.scalar(select(func.count()).select_from(AuthEvent).where(AuthEvent.event == "stock.order_placed")) == 2
+
+
+def test_an_order_arrives_in_parts_and_a_draft_is_not_an_arrival(k):  # noqa: F811
+    level(k, 10 * KG)
+    o = order(k, 10 * KG).json()
+    assert (o["state"], o["lines"][0]["left_qty_micro"]) == ("open", 10 * KG)
+    d = arrive(k, o["id"], "A-1", 4 * KG, post=False)
+    now, = orders(k)
+    assert (now["lines"][0]["arrived_qty_micro"], [(p["doc_no"], p["status"]) for p in now["papers"]]) == (0, [("A-1", "draft")])
+    assert lines(k) == []
+    assert k["adm"].post(f"{INV}/documents/{d['id']}/post").status_code == 200
+    now, = orders(k)
+    assert (now["state"], now["lines"][0]["arrived_qty_micro"], now["lines"][0]["left_qty_micro"]) == ("open", 4 * KG, 6 * KG)
+    assert lines(k) == []                                              # 4 here and 6 coming
+    arrive(k, o["id"], "A-2", 9 * KG)                                  # more than ordered
+    now, = orders(k)
+    assert (now["state"], now["lines"][0]["arrived_qty_micro"], now["lines"][0]["left_qty_micro"]) == ("arrived", 13 * KG, 0)
+
+
+def test_a_draft_is_said_once_as_on_its_way_or_as_a_draft(k):  # noqa: F811
+    level(k, 10 * KG)
+    o = order(k, 5 * KG).json()
+    arrive(k, o["id"], "A-1", 3 * KG, post=False)
+    assert [(x["on_way_qty_micro"], x["draft_qty_micro"]) for x in lines(k)] == [(5 * KG, 0)]
+    k["adm"].put(f"{INV}/orders/{o['id']}", {"closed": True})          # not on its way any more, but the paper still waits
+    assert [(x["on_way_qty_micro"], x["draft_qty_micro"]) for x in lines(k)] == [(0, 3 * KG)]
+
+
+def test_the_invoice_of_a_note_is_not_a_second_arrival(k):  # noqa: F811
+    o = order(k, 10 * KG).json()
+    note = arrive(k, o["id"], "S-1", 4 * KG, doc_type="delivery_note")
+    buy(k, "A-9", 4 * KG, 900, matches=note["id"])
+    assert orders(k)[0]["lines"][0]["arrived_qty_micro"] == 4 * KG
+    note = arrive(k, o["id"], "S-2", 1 * KG, doc_type="delivery_note")
+    assert "order" in arrive(k, o["id"], "A-10", 1 * KG, matches_document_id=note["id"], status=422)["message"]
+
+
+def test_the_rest_does_not_come_and_that_can_be_taken_back(k):  # noqa: F811
+    level(k, 10 * KG)
+    o = order(k, 10 * KG).json()
+    arrive(k, o["id"], "A-1", 4 * KG)
+    done = k["adm"].put(f"{INV}/orders/{o['id']}", {"closed": True})
+    assert done.status_code == 200 and done.json()["state"] == "closed"
+    assert [(x["on_way_qty_micro"], x["order_qty_micro"]) for x in lines(k)] == [(0, 6 * KG)]      # advised again
+    assert k["adm"].put(f"{INV}/orders/{o['id']}", {"closed": False}).json()["state"] == "open"
+    assert lines(k) == []
+    k["adm"].put(f"{INV}/orders/{o['id']}", {"closed": True})
+    arrive(k, o["id"], "A-2", 6 * KG)                                  # it came after all: the goods are never refused
+    assert orders(k)[0]["lines"][0]["left_qty_micro"] == 0
+
+
+def test_a_corrected_paper_stays_with_its_order(k):  # noqa: F811
+    o = order(k, 10 * KG).json()
+    d = arrive(k, o["id"], "A-1", 4 * KG, post=False)
+    new = arrive(k, None, "A-1", 5 * KG, replaces_document_id=d["id"])
+    assert new["order_id"] == o["id"] and orders(k)[0]["lines"][0]["arrived_qty_micro"] == 5 * KG
+    # corrected to be somebody else's paper: it was never this order
+    other = k["adm"].post(f"{INV}/suppliers", {"code": "TEINE", "name": "Teine"}).json()["id"]
+    d = arrive(k, o["id"], "A-2", 1 * KG, post=False)
+    assert arrive(k, None, "A-2", 1 * KG, replaces_document_id=d["id"], supplier_id=other)["order_id"] is None
+
+
+def test_two_people_do_not_order_the_same_twice(k):  # noqa: F811
+    level(k, 10 * KG)
+    assert order(k, 10 * KG).status_code == 201
+    again = order(k, 10 * KG)                                          # saw the list before the first one
+    assert again.status_code == 409 and "ordered" in again.json()["message"]
+    assert order(k, 10 * KG, on_way=10 * KG).status_code == 201        # knows, and wants more
+
+
+@pytest.mark.skipif(not os.environ.get("AXAR_TEST_PG"), reason="needs PostgreSQL")
+def test_two_people_at_the_same_moment(k):  # noqa: F811
+    with ThreadPoolExecutor(4) as pool:
+        got = sorted(r.status_code for r in pool.map(lambda _: order(k, 10 * KG), range(4)))
+    assert got == [201, 409, 409, 409] and len(orders(k)) == 1
+
+
+def test_a_place_manager_orders_for_the_own_warehouse_only(k, shop, world):  # noqa: F811
+    m = manager_office(shop, world, shop["manager"])
+    far = order(k, 5 * KG, wh=k["w2"]).json()
+    assert order(k, 5 * KG, wh=k["w2"], who=m, on_way=5 * KG).status_code == 403
+    assert orders(k, m) == [] and m.put(f"{INV}/orders/{far['id']}", {"closed": True}).status_code == 403
+    assert order(k, 5 * KG, who=m).status_code == 201
+    assert [o["warehouse_id"] for o in orders(k, m)] == [k["w1"]]
+    assert "cents" not in m.get(f"{INV}/orders").text
+
+
+def test_a_wrong_order_is_refused_and_leaves_nothing(k):  # noqa: F811
+    adm = k["adm"]
+    other = adm.post(f"{INV}/suppliers", {"code": "TEINE", "name": "Teine"}).json()["id"]
+    bag = adm.post(f"{INV}/items/{k['item']}/packs", {"name": "Kott", "qty_micro": 5 * KG, "supplier_id": other, "supplier_sku": "J"}).json()["id"]
+    assert order(k, None, pack=(bag, 2)).status_code == 422            # another supplier's bag
+    assert order(k, 0).status_code == 422 and order(k, KG, sup=999).status_code == 404 and order(k, KG, item=999).status_code == 404
+    twice = {"supplier_id": k["sup"], "warehouse_id": k["w1"], "lines": [{"item_id": k["item"], "qty_micro": KG, "was_on_way_micro": 0}] * 2}
+    assert adm.post(f"{INV}/orders", twice).status_code == 422
+    assert orders(k) == []
+    good = order(k, None, sup=other, pack=(bag, 2)).json()
+    assert [(x["pack_name"], x["pack_count"], x["qty_micro"]) for x in good["lines"]] == [("Kott", 2, 10 * KG)]
+    # a paper of another supplier, another warehouse or no order at all
+    assert arrive(k, good["id"], "V-1", KG, status=422) and arrive(k, "pole", "V-2", KG, status=404)
+    mine = order(k, KG, on_way=10 * KG).json()
+    assert arrive(k, mine["id"], "V-3", KG, warehouse_id=k["second"], status=422)
