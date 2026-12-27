@@ -577,6 +577,14 @@ class StaffIn(Strict):
     generate_pin: bool = False
 
 
+class StaffChangeIn(Strict):
+    """F112: all of it as it shall be; ``version`` = the person as the office last showed them."""
+    display_name: Annotated[str, Field(min_length=1, max_length=100)]
+    roles: Annotated[list[RoleIn], Field(min_length=1, max_length=20)]
+    register_ids: Annotated[list[Annotated[int, Field(strict=True, ge=1)]], Field(max_length=200)]
+    version: Annotated[str, Field(min_length=16, max_length=16)]
+
+
 class SetupIn(Strict):
     """First-run setup: company, first outlet and its tills, owner's office login."""
     setup_code: Annotated[str, Field(min_length=4, max_length=64)]
@@ -1585,7 +1593,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         staff = s.scalar(select(auth.Staff).where(auth.Staff.tenant_id == who.tenant_id,
                                                   auth.Staff.id == sale.cashier_id))
         return services.render_receipt_text(sale, who.tenant_name, settings,
-                                            cashier_name=staff.display_name if staff else None)
+                                            cashier_name=auth.name_at(s, staff, sale.created_at) if staff else None)
 
     @app.get("/api/v1/reports/daily")
     def daily(who: Reporter, s: Db, business_date: date | None = None):
@@ -2113,7 +2121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # #81: False = legacy PIN that PIN-only login cannot find yet
                 "pin_indexed": st.pin_index is not None,
                 "register_ids": sorted(g.register_id for g in st.register_grants),
-                "has_back_office_login": st.password_hash is not None}
+                "has_back_office_login": st.password_hash is not None, "version": auth.staff_version(st)}
 
     def device_out(d) -> dict:
         return {"id": d.id, "name": d.name, "location_id": d.location_id, "register_id": d.register_id,
@@ -2314,6 +2322,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                now=settings.clock(), pepper=pepper)
         return staff_out(st)
 
+    @app.put("/api/v1/admin/staff/{staff_id}")
+    def admin_change_staff(staff_id: str, body: StaffChangeIn, who: Who, s: Db):
+        return staff_out(auth.change_staff(s, who, staff_id, display_name=body.display_name,
+                                           roles=[(r.role, r.location_id) for r in body.roles],
+                                           register_ids=body.register_ids, version=body.version, now=settings.clock()))
+
     @app.put("/api/v1/admin/staff/{staff_id}/pin", status_code=204)
     def admin_set_pin(staff_id: str, body: PinIn, who: Who, s: Db):
         auth.set_pin(s, who, staff_id, body.pin, settings.clock(), pepper)
@@ -2338,6 +2352,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/admin/staff/{staff_id}/deactivate")
     def admin_deactivate(staff_id: str, who: Who, s: Db):
         return staff_out(auth.deactivate_staff(s, who, staff_id, settings.clock()))
+
+    @app.post("/api/v1/admin/staff/{staff_id}/return")
+    def admin_return(staff_id: str, who: Who, s: Db):
+        st, pin = auth.return_staff(s, who, staff_id, settings.clock(), pepper)
+        return {**staff_out(st), "pin": pin}           # shown ONCE, never stored in clear
 
     @app.post("/api/v1/admin/enrollment-codes", status_code=201)
     def admin_enroll_code(body: EnrollCodeIn, who: Who, s: Db):
@@ -3127,6 +3146,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         internal ids (approval) and modes left out. Unknown parts stay as they are."""
         if not detail:
             return detail
+        if detail.startswith('{"target": ') and '"was": ' in detail:      # staff.renamed
+            d = json.loads(detail)
+            return f"kellele: {names.get(d['target'], d['target'])} · endine nimi: {d['was']}"
         parts = re.findall(r"(\w+)=(\[[^\]]*\]|\S+)", detail)
         if not parts:
             return {"same person": "sama inimene ei saa ise kinnitada"}.get(detail, detail)
@@ -3139,8 +3161,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 out.append(_PIN_REASON.get(v, v))
             elif k in ("target", "new"):
                 out.append(f"{'kellele' if k == 'target' else 'uus'}: {names.get(v, v)}")
-            elif k == "roles":
-                out.append("rollid: " + ", ".join(_ROLE.get(r, r) for r in ids))
+            elif k in ("roles", "before"):
+                def role(x: str) -> str:
+                    name, _, at = x.partition("@")
+                    where = "" if not at else f" ({locs.get(int(at), at) if at.isdigit() else 'kõik asukohad'})"
+                    return _ROLE.get(name, name) + where
+                out.append(("rollid: " if k == "roles" else "enne: ") + ", ".join(role(r) for r in ids))
             elif k == "registers":
                 out.append("kassad: " + (", ".join(regs.get(int(i), i) if i.isdigit() else i for i in ids)
                                          if ids and ids != ["none"] else "mitte ühtegi"))
@@ -3396,7 +3422,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if vis is not None and body.location_id not in vis:
             raise services.Forbidden("a warehouse can be added only at your own location")
         w = inventory.create_warehouse(s, who.tenant_id, location_id=body.location_id, code=body.code,
-                                       name=body.name, is_default=body.is_default)
+                                       name=body.name, is_default=body.is_default, now=settings.clock())
         out = {"id": w.id, "code": w.code, "name": w.name, "location_id": w.location_id, "is_default": w.is_default}
         auth.audit(s, settings.clock(), "stock.warehouse_created", "ok", tenant_id=who.tenant_id,
                    staff_id=who.staff_id, device_id=who.device_id, session_id=who.session_id, detail=json.dumps(out))
@@ -3415,7 +3441,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if vis is not None and w.location_id not in vis:
             raise services.Forbidden("a warehouse is managed by its own location")
         w, was = inventory.update_warehouse(s, who.tenant_id, warehouse_id, name=body.name,
-                                            make_default=bool(body.is_default))
+                                            make_default=bool(body.is_default), now=settings.clock())
         now = {"name": w.name, "is_default": w.is_default}
         if now != was:
             auth.audit(s, settings.clock(), "stock.warehouse_changed", "ok", tenant_id=who.tenant_id,
@@ -3598,6 +3624,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/items/{item_id}/used-in")
     def inv_used_in(item_id: int, who: Stockkeeper, s: Db):
         return recipe_use.used_in(s, who.tenant_id, item_id, services.business_date_for(settings.clock(), settings))
+
+    @app.post("/api/v1/inventory/items/{item_id}/used-in/preview")
+    def inv_change_use_preview(item_id: int, body: UsedInIn, who: Stockkeeper, s: Db):
+        return recipe_use.cost_of_change(s, who.tenant_id, item_id, [x.model_dump() for x in body.lines],
+                                         today=services.business_date_for(settings.clock(), settings),
+                                         warehouse_ids=_purchase_warehouses(s, who))
 
     @app.post("/api/v1/inventory/items/{item_id}/used-in")
     def inv_change_use(item_id: int, body: UsedInIn, who: Stockkeeper, s: Db):

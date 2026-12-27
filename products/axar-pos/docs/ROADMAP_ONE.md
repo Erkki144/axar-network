@@ -40,6 +40,9 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Arvete ühendamine ja jagamine kaotab köögi oleku; tõstetud arve pilet kannab vana laua nime (F66) | korratud | ühendatud #288 |
 | Tühja lauda puudutades tekib arve, mida ei saa tühistada (F63) | korratud | ühendatud |
 | Pärast südaööd (kui päeva lõpp on seatud hilisemaks) salvestatud esimene retsept võib peatada kogu lao mahakandmise; sama teeb võrguta müük enne esimest retsepti (F70) | korratud | ühendatud #292 |
+| Variandi võrguta müük enne variandi oma retsepti peatas kogu lao mahakandmise, kui põhitoode oli juba laos arvel (F103) | korratud | mustandis `claude/nice-cray-ogg95m` |
+| Kooskõlakontroll andis valehäire, kui ühel võrguta tšekil olid laos arvel kaup ja hiljem retsepti saanud toode (F104) | korratud | mustandis `claude/nice-cray-ogg95m` |
+| Hilinenud võrguta müük võttis laost praegu seotud kauba, mitte selle, mis oli seotud müügi hetkel (F107) | korratud | mustandis `claude/nice-cray-ogg95m` (#334) |
 | Retsepti hinnaeelvaade võib võtta vale lao hinna (F71) | korratud | ühendatud #295 |
 | Kassa andmebaasi uuendus jätab uued veerud lisamata (enne 0042 tehtud andmebaasid, F73) | korratud | ühendatud #297 |
 | Üle päevapiiri kestnud vahetuse sahtliraha loeti kahes Z-aruandes; pärast südaööd avatud vahetus oli vale päeva Z-s (F74) | korratud | ühendatud #298 |
@@ -97,6 +100,8 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    #355: tellimus on dokument (teel, osaliselt saabunud, lõpetatud); teel olevat kaupa ei
    pakuta uuesti; saabunud kauba arve või saateleht on tellimusest ette täidetud.
    Mustand `claude/order-any-goods`: tellida saab ka kaupa, mis ei ole alla miinimumi, ja teha tellimuse ilma puuduseta.
+   Mustand `claude/nice-cray-xbdsrh`: teel olevat kaupa ei saa kasutusest võtta (F120); tellimata kaup tellimuse
+   mustandil on tellimisnimekirjas näha (F121); kauba nupp „Muuda“ mahub telefoni ekraanile (F122).
    Veel puudu: saatmine programmist.
 7. Arve dokument firmakliendile (PDF, saatmine).
 8. Raamatupidamise väljund valitud programmi.
@@ -107,6 +112,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    midagi seda kasutab. Veel puudu: kahe sama kauba kokkupanek.
    Mustand `claude/goods-used-in`: kauba juures on näha, millistes retseptides seda kasutatakse ja kui palju; seal saab
    koguse parandada või kauba kõigis või osas retseptides teise vastu vahetada (uued versioonid, müüdu ei muutu).
+   Mustand `claude/swap-cost`: enne salvestamist on iga retsepti juures näha senine ja uus omahind.
 
 ## 4. Suuremad otsused hiljemaks
 

@@ -31,7 +31,7 @@ KEEP = timedelta(days=2)
 AGAIN = {"/api/v1/admin/staff/{staff_id}/credentials", "/api/v1/admin/staff/{staff_id}/pin/generate",
          "/api/v1/admin/enrollment-codes"}
 # Shown once and never stored: the repeated answer comes without it.
-SECRET = {"/api/v1/admin/staff": ("pin",)}
+SECRET = {"/api/v1/admin/staff": ("pin",), "/api/v1/admin/staff/{staff_id}/return": ("pin",)}
 
 
 class AlreadyDone(Exception):

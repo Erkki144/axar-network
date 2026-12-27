@@ -2,7 +2,7 @@
 
 Found by reading every delete in the code (the per-statement recorder saw 4 of them; the 5th,
 product_barcodes, is exercised below): the app deletes in exactly 5 tables. staff_roles is not one:
-roles are only assigned to new staff, never replaced. Any other DELETE grant is unused attack surface (a bug or stolen
+a role taken away is marked ended, its row stays (F112). Any other DELETE grant is unused attack surface (a bug or stolen
 app credentials could erase drawer sessions, refund state or counters). This contract fails
 when a new table gets DELETE without being added here on purpose. PostgreSQL only."""
 

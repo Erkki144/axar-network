@@ -8,7 +8,7 @@ purchase; nothing is guessed when there was none. What is on its way counts as t
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import inventory
@@ -83,17 +83,21 @@ def _bought_last(s: Session, tenant_id: str, item_ids: list[int], warehouse_ids:
 
 def _on_drafts(s: Session, tenant_id: str, item_ids: list[int]) -> dict[tuple, int]:
     """(item, warehouse) -> on papers not posted yet. An invoice for a delivery note brings no new goods;
-    a line checked already counts what arrived."""
+    a line checked already counts what arrived. What an open order still waits for is said as on its way, not
+    here; what its papers bring besides that is said here (F121)."""
     check, came, _ = inventory._as_received(tenant_id)
-    return {(r.item_id, r.warehouse_id): int(r.qty) for r in s.execute(
-        select(SupplierDocumentLine.item_id, SupplierDocument.warehouse_id,
+    missing, out = _missing(s, tenant_id), {}
+    for r in s.execute(
+        select(SupplierDocument.order_id, SupplierDocumentLine.item_id, SupplierDocument.warehouse_id,
                func.sum(func.coalesce(came, SupplierDocumentLine.qty_micro)).label("qty"))
         .join(SupplierDocument, SupplierDocument.id == SupplierDocumentLine.document_id).outerjoin(*check)
-        .outerjoin(PurchaseOrder, PurchaseOrder.id == SupplierDocument.order_id)
         .where(SupplierDocument.tenant_id == tenant_id, SupplierDocument.status == "draft",
-               SupplierDocument.matches_document_id.is_(None), or_(PurchaseOrder.id.is_(None), PurchaseOrder.closed_at.isnot(None)),     # else: on its way
-               SupplierDocumentLine.item_id.in_(item_ids))
-        .group_by(SupplierDocumentLine.item_id, SupplierDocument.warehouse_id))}
+               SupplierDocument.matches_document_id.is_(None), SupplierDocumentLine.item_id.in_(item_ids))
+        .group_by(SupplierDocument.order_id, SupplierDocumentLine.item_id, SupplierDocument.warehouse_id)):
+        more = int(r.qty) - missing.get((r.order_id, r.item_id, r.warehouse_id), 0)
+        if more > 0:
+            out[r.item_id, r.warehouse_id] = out.get((r.item_id, r.warehouse_id), 0) + more
+    return out
 
 
 def _arrived(s: Session, tenant_id: str, order_ids) -> dict[tuple, int]:
@@ -107,18 +111,30 @@ def _arrived(s: Session, tenant_id: str, order_ids) -> dict[tuple, int]:
         .group_by(SupplierDocument.order_id, SupplierDocumentLine.item_id))}
 
 
-def _on_way(s: Session, tenant_id: str) -> dict[tuple, int]:
-    """(item, warehouse) -> ordered and not here yet, over the orders nobody closed."""
+def _missing(s: Session, tenant_id: str) -> dict[tuple, int]:
+    """(order, item, warehouse) -> ordered and not here yet, in the orders nobody closed."""
     rows = s.execute(select(PurchaseOrder.id, PurchaseOrder.warehouse_id, PurchaseOrderLine.item_id, PurchaseOrderLine.qty_micro)
                      .join(PurchaseOrderLine, PurchaseOrderLine.order_id == PurchaseOrder.id)
                      .where(PurchaseOrder.tenant_id == tenant_id, PurchaseOrder.closed_at.is_(None))).all()
     came = _arrived(s, tenant_id, {r.id for r in rows})
+    left = {(r.id, r.item_id, r.warehouse_id): r.qty_micro - came.get((r.id, r.item_id), 0) for r in rows}
+    return {k: qty for k, qty in left.items() if qty > 0}  # too much of one order does not eat into another
+
+
+def _on_way(s: Session, tenant_id: str) -> dict[tuple, int]:
+    """(item, warehouse) -> ordered and not here yet, over all orders."""
     out: dict[tuple, int] = {}
-    for r in rows:
-        left = r.qty_micro - came.get((r.id, r.item_id), 0)
-        if left > 0:                                       # too much of one order does not eat into another
-            out[r.item_id, r.warehouse_id] = out.get((r.item_id, r.warehouse_id), 0) + left
+    for (_, item_id, warehouse_id), qty in _missing(s, tenant_id).items():
+        out[item_id, warehouse_id] = out.get((item_id, warehouse_id), 0) + qty
     return out
+
+
+def still_ordered(s: Session, tenant_id: str, item_id: int) -> str | None:
+    """The supplier of an open order these goods have not come from yet: they stay in use until then (F120)."""
+    waits = [order_id for order_id, item, _ in _missing(s, tenant_id) if item == item_id]
+    return s.scalar(select(Supplier.name).join(PurchaseOrder, PurchaseOrder.supplier_id == Supplier.id).where(
+        PurchaseOrder.tenant_id == tenant_id, PurchaseOrder.id.in_(waits))
+        .order_by(PurchaseOrder.created_at, PurchaseOrder.id).limit(1)) if waits else None
 
 
 def place_order(s: Session, tenant_id: str, *, supplier_id: int, warehouse_id: int, lines: list[dict], actor: str,
@@ -199,6 +215,8 @@ def set_closed(s: Session, tenant_id: str, order_id: str, closed: bool, *, actor
         return False
     o.closed_at, o.closed_by = (now, actor) if closed else (None, None)
     s.flush()
+    if not closed:                                         # what comes after all must be goods in use (F120)
+        inventory._usable(s, tenant_id, [item for order, item, _ in _missing(s, tenant_id) if order == order_id])
     return True
 
 

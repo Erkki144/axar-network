@@ -42,6 +42,43 @@ def used_in(s: Session, tenant_id: str, item_id: int, today: date) -> dict:
     return {"item_id": item_id, "recipes": rows, "offers": list(offers)}
 
 
+def _lines_with(r: Recipe, item_id: int, x: dict) -> list[tuple[int, int]]:
+    """The lines of ``r`` after the change, in the old order; the same goods twice become one line."""
+    new: dict[int, int] = {}
+    put = False
+    for ln in r.lines:
+        if ln.item_id != item_id:
+            new[ln.item_id] = new.get(ln.item_id, 0) + ln.qty_micro
+        elif not put:
+            new[x["item_id"]] = new.get(x["item_id"], 0) + x["qty_micro"]
+            put = True
+    return list(new.items())
+
+
+def cost_of_change(s: Session, tenant_id: str, item_id: int, lines: list[dict], *, today: date,
+                   warehouse_ids: set[int] | None = None) -> list[dict]:
+    """What one portion (or one unit of the batch) costs now and after the change, counted as on the page of the
+    recipe. Goods with no purchase price yet are named instead of making the sum too small. Saves nothing."""
+    inventory._item(s, tenant_id, item_id)
+    ahead = {r.id: r for r in inventory._recipes_ahead(s, tenant_id, today)}
+
+    def cost(r: Recipe, ingredients: list[tuple[int, int]]) -> dict:
+        c = inventory.preview_recipe(s, tenant_id, product_id=r.product_id, lines=ingredients, yield_micro=r.yield_micro,
+                                     on=max(r.valid_from, today), warehouse_ids=warehouse_ids)
+        missing = [x["name"] for x in c["lines"] if x["no_cost_yet"]]
+        return {"no_price": missing, "cost_cents": None if missing else c["cost_per_unit_cents"],
+                "food_cost_bp": None if missing else c.get("food_cost_bp")}
+
+    out = []
+    for x in lines:
+        r = ahead.get(x["recipe_id"])
+        if r is None or all(ln.item_id != item_id for ln in r.lines):
+            raise Conflict("a recipe was changed meanwhile")
+        out.append({"recipe_id": r.id, "now": cost(r, [(ln.item_id, ln.qty_micro) for ln in r.lines]),
+                    "then": cost(r, _lines_with(r, item_id, x))})
+    return out
+
+
 def change_use(s: Session, tenant_id: str, item_id: int, lines: list[dict], *, today: date, now: datetime) -> list[Recipe]:
     """``lines``: recipe, the goods that take the place of ``item_id`` in it (or itself) and the quantity.
     All of them or none. Returns the new versions; does not commit."""
@@ -68,16 +105,10 @@ def change_use(s: Session, tenant_id: str, item_id: int, lines: list[dict], *, t
             raise Conflict("a recipe was changed meanwhile")
         if not _followed(_owner(s, r)):
             raise Conflict(f"nobody follows this recipe now: {_owner(s, r).name}")
-        new: dict[int, int] = {}                           # in the old order; the same goods twice become one line
-        for ln in r.lines:
-            if ln.item_id != item_id:
-                new[ln.item_id] = new.get(ln.item_id, 0) + ln.qty_micro
-            elif x is not None:
-                new[x["item_id"]] = new.get(x["item_id"], 0) + x["qty_micro"]
-                x = None
-        if list(new.items()) == [(ln.item_id, ln.qty_micro) for ln in r.lines]:
+        new = _lines_with(r, item_id, x)
+        if new == [(ln.item_id, ln.qty_micro) for ln in r.lines]:
             continue
         saved.append(inventory.set_recipe(s, tenant_id, product_id=r.product_id, output_item_id=r.output_item_id,
-                                          lines=list(new.items()), yield_micro=r.yield_micro,
+                                          lines=new, yield_micro=r.yield_micro,
                                           valid_from=max(r.valid_from, today), now=now, today=today))
     return saved
