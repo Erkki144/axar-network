@@ -299,6 +299,18 @@ def recipe(w):
     return "#recipe-save"
 
 
+def swap_goods(w):
+    """The old goods run out: the new ones take their place in every recipe, with the same quantities."""
+    old, _ = [w.api("POST", "/api/v1/inventory/items", {"name": f"{x} {w.n}", "kind": "ingredient", "uom": "kg"}) for x in ("Vana", "Uus")]
+    base = w.api("POST", "/api/v1/inventory/items", {"name": f"Põhi {w.n}", "kind": "finished", "uom": "kg"})
+    w.api("POST", "/api/v1/inventory/recipes", {"output_item_id": base["id"], "yield_micro": 1_000_000, "valid_from": "2026-01-01",
+                                                "lines": [{"item_id": old["id"], "qty_micro": 200_000}]})
+    stock(w, "items")
+    w.go(f"[aria-label='Kus kasutatakse: Vana {w.n}']")
+    w.pick("#use-to", label=f"Uus {w.n} (kg)")
+    return "#use-save"
+
+
 def ready_goods(w):
     stock(w, "production")
     w.pick("#prod-item", value="new")
@@ -337,6 +349,18 @@ def order_new_supplier(w):
     group = _advised(w)
     w.pick(group.locator(".ord-from"), value="new")
     w.type(group.locator(".ord-new-from"), f"Värske tarnija {w.n}")
+    return group.locator("[data-act=ordered]")
+
+
+def order_any_goods(w):
+    """Enough of it is left; it comes with the same van."""
+    w.api("POST", "/api/v1/inventory/items", {"name": f"Lisakaup {w.n}", "kind": "ingredient", "uom": "kg"})
+    stock(w, "stock")
+    w.go("#ord-open")
+    w.pick("#ord-new-supplier", label="Talu OÜ")
+    group = w.p.locator(f"[data-order='{w.wh}/{w.supplier}']")
+    w.pick(group.locator(".ord-add"), label=f"Lisakaup {w.n}")
+    w.type(group.locator(".ord-qty:focus"), "3")
     return group.locator("[data-act=ordered]")
 
 
@@ -475,7 +499,7 @@ def settings(w):
 
 
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, goods, goods_edit, goods_group, pack, transfer,
-        write_off, count_start, recipe, ready_goods, produce, order_sent, order_new_supplier, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price,
+        write_off, count_start, recipe, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price,
         product_group, price_list, staff, device, table, kitchen, timer, place, till, settings]
 
 
@@ -484,7 +508,7 @@ WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, 
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, goods: 2, goods_edit: 3, goods_group: 2,
-        pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_came: 4, order_off: 1, warehouse: 2, product: 3,
+        pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
         product_new_group: 5, product_card: 3, variant: 4, price: 3, product_group: 3, price_list: 2, staff: 3, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2}
 
@@ -522,7 +546,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 99
+SAVES = 100
 PARTS = 4
 
 
