@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
+from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, offline, orders, payments, portions, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -90,6 +90,16 @@ class OrderLineIn(Strict):
 class SoldOutIn(Strict):
     product_id: Id
     sold_out: bool
+
+
+class LeftLineIn(Strict):
+    product_id: Id
+    quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
+
+
+class LeftIn(Strict):
+    """The basket of a counter sale; a table's bill is known to the server."""
+    lines: Annotated[list[LeftLineIn], Field(max_length=200)] = []
 
 
 class OrderLinesIn(Strict):
@@ -1482,6 +1492,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                           actor=who.staff_id or who.cashier_id, now=settings.clock(),
                                           device_id=who.device_id, session_id=who.session_id)
         return {"product_id": body.product_id, "location_id": reg.location_id, "sold_out": state}
+
+    @app.post("/api/v1/registers/{register_id}/left")
+    def register_left(register_id: int, body: LeftIn, who: Catalog, s: Db):
+        """How many more of each offer the goods at this till's place are enough for, where it is few.
+        Advice: writes nothing and refuses nothing."""
+        till_register(who, register_id)
+        reg = services.get_register(s, who.tenant_id, register_id)
+        return {"left": portions.left(s, who.tenant_id, reg.location_id, [(ln.product_id, ln.quantity) for ln in body.lines],
+                                      register_id=reg.id, day=services.business_date_for(settings.clock(), settings))}
 
     @app.post("/api/v1/sales/quote")
     def quote_sale(body: QuoteIn, who: Catalog, s: Db):

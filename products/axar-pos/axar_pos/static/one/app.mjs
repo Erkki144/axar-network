@@ -135,6 +135,7 @@ const S = {
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
   tickets: [], kitchens: [], kdsKitchen: null, ticketsError: '', kdsActionError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
   walkin: {},                 // registerId -> basket lines (see ``basketLines``); this tab's copy in SS_BASKET
+  left: {},                   // {product id: how many more the goods here are enough for}, only where it is few
   soldOutMarks: 0,            // marks made on this till since it was opened (loadProducts)
   markSoldOut: false,         // "Märgi otsas" mode: a tap marks / unmarks a product sold out
   quote: null, quoteSig: '', quoteError: '', quoteSeq: 0, quoteTimer: null,
@@ -347,6 +348,40 @@ function setOnline(on) {
   pill.textContent = on ? (live ? '● Server ühendatud · reaalajas' : '● Server ühendatud') : '● Ühendus puudub';
   pill.classList.toggle('offline', !on);
   pill.classList.toggle('online', on);
+  if (!on) showLeft({});      // a number nobody keeps true any more is not shown
+}
+
+// --------------------------------------------------- how many more ("Jääb 4")
+// The server counts: what the place's stock holds, less every open bill and this basket. Shown only where it is
+// few. Advice: nothing is refused here ("Märgi otsas" does that), and without an answer nothing is claimed.
+const LEFT_WAIT_MS = 250;
+const LEFT = { timer: null, seq: 0, sig: '' };
+
+const leftText = (p) => {
+  const n = p.sold_out ? undefined : S.left[p.id];
+  return n === undefined ? '' : n > 0 ? `Jääb ${n}` : 'Laos 0';
+};
+
+function showLeft(left) {
+  if (JSON.stringify(left) === JSON.stringify(S.left)) return;
+  S.left = left;
+  S.products.forEach((p) => paintProduct(p));
+}
+
+/** Asked again when the basket, the bill or the till changes, and (``again``) when the stock or another bill does. */
+function askLeft({ again = false } = {}) {
+  if (!['express', 'tables'].includes(S.mode) || !S.registerId) return;
+  const lines = S.mode === 'express' ? basketLines().map((ln) => ({ product_id: ln.product_id, quantity: ln.quantity })) : [];
+  const sig = JSON.stringify([S.registerId, S.mode, S.order?.id, S.order?.version, lines]);
+  if (sig === LEFT.sig && !again) return;
+  LEFT.sig = sig;
+  const seq = ++LEFT.seq;     // an answer about an older basket is not shown
+  clearTimeout(LEFT.timer);
+  LEFT.timer = setTimeout(async () => {
+    let left = {};
+    try { ({ data: { left } } = await api(`/api/v1/registers/${S.registerId}/left`, { method: 'POST', body: { lines } })); } catch { LEFT.sig = ''; }
+    if (seq === LEFT.seq) showLeft(left);
+  }, LEFT_WAIT_MS);
 }
 
 // --------------------------------------------------------------- cart + quote
@@ -876,6 +911,7 @@ function openVariantDialog(p) {
     for (const v of variantsOf(p)) {
       const b = el('button', 'variant-option', null); b.type = 'button'; b.dataset.variant = v.variant_label || v.name;
       b.append(el('span', 'variant-name', v.variant_label || v.name), el('span', 'variant-price', v.sold_out ? `OTSAS · ${formatEuro(v.price_cents)}` : formatEuro(v.price_cents)));
+      if (leftText(v)) b.append(el('span', 'variant-left', leftText(v)));
       b.disabled = Boolean(v.sold_out) && !S.markSoldOut;   // in "Märgi otsas" mode a tap toggles it
       b.addEventListener('click', () => { closeModal(); if (S.markSoldOut) toggleSoldOut(v); else addProduct(v.id); });
       list.append(b);
@@ -1017,7 +1053,7 @@ function restoreBasket() {
 }
 
 // F75: while a finger or the mouse is on a button, the lists below are redrawn after it lifts (press.mjs).
-const drawBasket = () => whenReleased(renderBasket);
+const drawBasket = () => { askLeft(); whenReleased(renderBasket); };
 const drawTables = () => whenReleased(renderTableGrid);
 const drawTickets = () => whenReleased(renderTicketGrid);
 
@@ -1367,7 +1403,7 @@ function renderProductGrid(root) {
     b.dataset.sku = (p.sku || '').toLocaleLowerCase('et');
     b.dataset.codes = [p, ...(p.variants ? variantsOf(p) : [])].flatMap((x) => x.barcodes).join(' ');
     const media = el('div', `product-media ${tone}`, icon); media.setAttribute('aria-hidden', 'true');
-    b.append(media, el('span', 'product-name', p.name), el('span', 'product-price'));
+    b.append(media, el('span', 'product-name', p.name), el('span', 'product-price'), el('span', 'product-left'));
     b.addEventListener('click', () => addProduct(p.id));
     grid.append(b);
     paintProduct(p, b);
@@ -1404,9 +1440,11 @@ function paintProduct(p, b = document.querySelector(`#product-grid .product[data
   const price = p.open_price ? 'Vaba summa' : p.variants ? `alates ${formatEuro(p.price_cents)}` : formatEuro(p.price_cents);
   b.classList.toggle('sold-out', Boolean(p.sold_out));
   b.querySelector('.product-price').textContent = p.sold_out ? `OTSAS · ${price}` : price;
+  const few = leftText(p); const badge = b.querySelector('.product-left');
+  badge.textContent = few; badge.hidden = !few; badge.classList.toggle('none', few === 'Laos 0');
   b.setAttribute('aria-label', S.markSoldOut
     ? `${p.sold_out ? 'Märgi jälle müüki' : 'Märgi otsas'}: ${p.name}`
-    : `Lisa ostukorvi: ${p.name}, ${price}${p.sold_out ? ' (otsas)' : ''}`);
+    : `Lisa ostukorvi: ${p.name}, ${price}${p.sold_out ? ' (otsas)' : ''}${few ? `, ${few.toLowerCase()}` : ''}`);
 }
 
 /** Re-read sold-out marks (another till may have changed them). */
@@ -1960,6 +1998,7 @@ function liveFrame(frame) {
 
 async function applyLive() {
   const p = LIVE.pending; LIVE.pending = new Set();
+  askLeft({ again: true });     // any sale, bill or stock movement of this place may have changed it
   const all = p.has('snapshot');
   if ((all || p.has('tables')) && S.mode === 'tables') await refreshTables();
   if ((all || p.has('kitchen')) && S.mode === 'kitchen') await loadTickets();

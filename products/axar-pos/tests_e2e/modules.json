@@ -276,6 +276,9 @@
    "oigused",
    "kassa"
   ],
+  "test_portions_left_ui.py": [
+   "kassa"
+  ],
   "test_sold_out_open_price_ui.py": [
    "kassa"
   ],

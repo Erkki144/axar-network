@@ -22,6 +22,19 @@ Teine punkt Odoo ja Squarei õppetundide nimekirjast (07.12.2026).
   (kassa piirkond, ainult oma kassa). Kassa tootenimekiri näitab
   `sold_out`.
 
+## „Jääb 4“: mitu veel saab
+
+* **Kassas:** kui kaupa jätkub kuni 10 portsjoniks, on toote nupul arv, nt „Jääb 4“, või „Laos 0“.
+  Midagi vajutada ega seadistada ei ole vaja. Arv arvestab juba ka käesolevat ostukorvi.
+* **Arvutus (server, `axar_pos/portions.py`):** selle koha müügilao seis, millest on maha võetud kõigi laudade
+  avatud arved, makstud, aga laost veel võtmata müügid ja ostukorv. Määrab kaup, mida on kõige vähem.
+  Köögis tehtud poolvalmistis loeb nii palju, kui seda on valmis tehtud.
+* **See on nõuanne:** müüki ei keelata, sest kaup võib olla köögis enne, kui arve on sisestatud. Müügi peatab
+  „Märgi otsas“.
+* **Kui ei tea, siis ei ütle:** kaup, mida selles laos pole kunagi vastu võetud, ei anna arvu. Kui ühendus
+  katkeb, kaob arv nupult. Oma serveriga kassas (ilma laota) arvu ei ole.
+* **API:** `POST /api/v1/registers/{id}/left {lines}` ainult loeb.
+
 ## Vaba summa
 
 * **Toode:** toote tüüp on `open_price`. Kontoris valitakse uue toote juures
