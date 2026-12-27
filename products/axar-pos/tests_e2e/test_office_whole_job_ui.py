@@ -64,8 +64,11 @@ class Work:
         self.p.route("**/api/v1/**", self._wire)
 
     # ---------------------------------------------------------- the world: two places, goods in both
-    def api(self, method, path, body=None, ok=(200, 201), key=False):
-        head = {**self.head, **({"Idempotency-Key": str(uuid.uuid4())} if key else {})}
+    def till_api(self, method, path, body=None):
+        return self.api(method, path, body, key=True, head=self.till)
+
+    def api(self, method, path, body=None, ok=(200, 201), key=False, head=None):
+        head = {**(head or self.head), **({"Idempotency-Key": str(uuid.uuid4())} if key else {})}
         r = httpx.request(method, self.srv.base + path, headers=head, json=body, timeout=15)
         assert r.status_code in ok, f"{path}: {r.text}"
         return r.json()
@@ -494,9 +497,48 @@ def settings(w):
     return "#settings-save"
 
 
+def money_nobody_took(w):
+    """A table paid by bank transfer at the till, and the same sum in the bank without its reference number."""
+    if not getattr(w, "till", None):
+        got = httpx.post(f"{w.srv.base}/api/v1/auth/devices/enroll", json={"code": w.srv.enroll_code()}, timeout=15)
+        assert got.status_code == 201, got.text
+        w.till = {"X-Device-Token": got.json()["device_token"]}
+        got = httpx.post(f"{w.srv.base}/api/v1/auth/pin-login", headers=w.till, json={"pin": "7351"}, timeout=15)
+        assert got.status_code == 200, got.text
+        w.till["Authorization"] = f"Bearer {got.json()['token']}"
+        w.reg = next(r["id"] for r in w.api("GET", "/api/v1/admin/registers") if r["code"] == "KASSA1")
+        w.till_api("POST", "/api/v1/drawer/open", {"register_id": w.reg, "opening_float_cents": 0})
+    a = w.till_api
+    order = a("POST", f"/api/v1/tables/{a('GET', '/api/v1/tables')[0]['id']}/order")
+    coffee = next(x["id"] for x in a("GET", "/api/v1/products") if x["name"] == "Kohv")
+    order = a("PUT", f"/api/v1/orders/{order['id']}/lines", {"version": order["version"], "lines": [{"product_id": coffee, "quantity": 1}]})
+    total = a("GET", f"/api/v1/orders/{order['id']}/bill")["total_cents"]
+    who = f"Klient {w.n}"
+    a("POST", f"/api/v1/orders/{order['id']}/payments", {"method": "transfer", "register_id": w.reg, "expected_total_cents": total,
+                                                       "amount_cents": total, "customer_name": who})
+    inv = next(i["invoice_no"] for i in w.api("GET", "/api/v1/receivables/invoices") if i["customer_name"] == who)
+    tx = f"TX-{w.n}"
+    w.api("POST", "/api/v1/receivables/bank-import", {"lines": [{"bank_tx_id": tx, "booked_date": "2026-12-11", "amount_cents": total,
+                                                              "reference": "", "payer": who}]})
+    office(w, "receivables")
+    w.tap(w.p.locator(f'[data-bank-tx="{tx}"]').get_by_role("button", name="Lahenda"))
+    return w.p.locator(f'[data-bank-tx="{tx}"]'), inv
+
+
+def bank_to_invoice(w):
+    line, inv = money_nobody_took(w)
+    return line.locator(f'[data-candidate="{inv}"]').get_by_role("button")
+
+
+def bank_closed(w):
+    line, _ = money_nobody_took(w)
+    w.type(line.get_by_label("Põhjus"), f"Tagastatud {w.n}")
+    return line.get_by_role("button", name="Märgi üle vaadatuks")
+
+
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, goods, goods_edit, goods_group, pack, transfer,
         write_off, count_start, recipe, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price,
-        product_group, price_list, staff, device, table, kitchen, timer, place, till, settings]
+        product_group, price_list, staff, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
@@ -506,7 +548,7 @@ WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, 
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, goods: 2, goods_edit: 3, goods_group: 2,
         pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
         product_new_group: 5, product_card: 3, variant: 4, price: 3, product_group: 3, price_list: 2, staff: 3, device: 3, table: 3,
-        kitchen: 3, timer: 2, place: 3, till: 2, settings: 2}
+        kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
 
 
 def once(w, job, fault=None):
@@ -542,7 +584,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 100
+SAVES = 101
 PARTS = 4
 
 
@@ -718,7 +760,7 @@ def test_a_new_save_is_looked_at_here():
 
     Every save carries the key of F116 (app.mjs ``api``). Not walked through as a job yet: edits of a supplier, table,
     place, till and kitchen; the receiving check; minimum levels; counted lines and closing a count; the link of a sold
-    item and the batch recipe; grants, office access and leaving of staff; files; bank rows; price approval; closing a
+    item and the batch recipe; grants, office access and leaving of staff; files; the bank statement; price approval; closing a
     shift or a day; receipt series; kitchen routes.
     """
     from pathlib import Path
