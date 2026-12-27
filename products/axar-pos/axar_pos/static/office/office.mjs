@@ -24,8 +24,15 @@ import { said } from './office-words.mjs';
 import { press } from './once.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
-const TABS = [['today', 'Täna'], ['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['losses', 'Kaod'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
-  ['places', 'Kohad ja kassad'], ['devices', 'Seadmed'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['settings', 'Kassa seaded'], ['log', 'Tegevuste logi'], ['quarantine', 'Võrguühenduseta kirjed']];
+// The menu: what belongs together stands together (owner 27.12). Every view stays one press away.
+const GROUPS = [
+  ['', [['today', 'Täna']]],
+  ['Müük ja raha', [['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['shifts', 'Vahetused'], ['losses', 'Kaod']]],
+  ['Tooted', [['catalog', 'Tooted ja hinnad']]],
+  ['Kohad ja inimesed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['staff', 'Töötajad'], ['devices', 'Seadmed']]],
+  ['Kontroll ja seaded', [['recon', 'Kooskõla'], ['quarantine', 'Võrguühenduseta kirjed'], ['log', 'Tegevuste logi'], ['settings', 'Kassa seaded']]],
+];
+const TABS = GROUPS.flatMap(([, tabs]) => tabs);
 const COMPANY_TABS = ['staff', 'devices', 'settings', 'receivables'];        // refused to the manager of one place (F117, F127)
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
 const TAB_KEY = 'axar.office.tab';
@@ -85,20 +92,23 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   async function render(container) {
     root = container; root.replaceChildren();
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    // Today and the daily checks first (reconciliation, shifts), set-up after, rare reviews last.
     // A tab the server would refuse is not offered at all (the server still decides).
-    const shown = TABS.filter(([k]) => (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false));
-    if (!shown.some(([k]) => k === st.tab)) st.tab = 'today';
-    for (const [k, label] of shown) {
-      const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => {
-        st.tab = k; remember(k); render(root);
-      });
-      b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k));
-      tabs.append(b);
+    const offered = ([k]) => (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
+    if (!TABS.some((x) => x[0] === st.tab && offered(x))) st.tab = 'today';
+    for (const [group, all] of GROUPS) {
+      const shown = all.filter(offered);
+      if (group && shown.length) { const name = el('span', 'office-group', group); name.setAttribute('role', 'presentation'); tabs.append(name); }
+      for (const [k, label] of shown) {
+        const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => {
+          st.tab = k; remember(k); render(root);
+        });
+        b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k));
+        tabs.append(b);
+      }
     }
     tabs.classList.add('office-tabs');
     const body = el('section', 'inv-body'); body.id = 'office-body';
-    root.append(tabs, body);
+    const page = el('div', 'office-page'); page.append(tabs, body); root.append(page);
     tabs.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
     if (needsLogin()) { renderLogin(body); return; }
     if (st.tab === 'today') await todayUi.render(body);

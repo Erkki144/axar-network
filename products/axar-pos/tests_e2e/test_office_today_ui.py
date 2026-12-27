@@ -98,3 +98,19 @@ def test_nothing_runs_over_the_edge(page, width):
     page.set_viewport_size({"width": width, "height": 844})
     open_first(page)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_the_menu_stands_in_groups_at_the_side_and_slides_on_a_phone(page):
+    open_first(page)
+    expect(page.locator(".office-group")).to_have_text(["Müük ja raha", "Tooted", "Kohad ja inimesed", "Kontroll ja seaded"])
+    menu, body = page.locator(".office-tabs"), page.locator("#office-body")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    m, b = menu.bounding_box(), body.bounding_box()
+    assert m["x"] + m["width"] <= b["x"]
+    page.click("#office-tab-settings")                                   # the last one is one press away too
+    expect(page.locator("#office-tab-settings")).to_have_attribute("aria-selected", "true")
+    page.set_viewport_size({"width": 390, "height": 844})
+    m, b = menu.bounding_box(), body.bounding_box()
+    assert m["y"] + m["height"] <= b["y"] and m["height"] < 80
+    page.click("#office-tab-log" if page.locator("#office-tab-log").count() else "#office-tab-staff")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

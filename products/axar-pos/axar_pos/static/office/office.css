@@ -249,3 +249,20 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .today-open strong, .today-open small { display: block; }
 .today-open small { color: #4a5a60; margin-top: 2px; }
 .today-list { margin: 0; padding-left: 20px; line-height: 1.8; }
+/* The office menu in groups: a list at the side where there is room, one row to slide on a smaller screen. */
+.office-group { font-size: 12px; font-weight: 700; color: #4a5a60; align-self: center; flex-shrink: 0; }
+@media (max-width: 1099px) {
+  .office-tabs { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; }
+  .office-tabs .category-btn { flex-shrink: 0; }
+  .office-group { padding-left: 10px; border-left: 2px solid #c5d8d1; }
+}
+@media (min-width: 1100px) {
+  .office-page { display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: 28px; align-items: start; }
+  .office-main:has(.office-page) { max-width: 1500px; }
+  .office-tabs { position: sticky; top: 12px; flex-direction: column; flex-wrap: nowrap; gap: 0; margin: 0;
+    max-height: calc(100vh - 24px); overflow-y: auto; }
+  .office-tabs .category-btn { width: 100%; flex: 0 0 auto; padding: 0 14px; text-align: left; font-size: 14px; }
+  .office-tabs .category-btn:not(.active) { background: transparent; border-color: transparent; }
+  .office-tabs .category-btn:not(.active):hover { background: #fff; border-color: #c5d8d1; }
+  .office-group { align-self: flex-start; padding: 8px 14px 0; }
+}
