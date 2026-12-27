@@ -30,6 +30,7 @@ POS, OFFICE, READ, AUTH = "pos", "office", "read", "auth"
 ROUTE_REALMS: dict[str, str] = {
     # --- till: selling, tables, kitchen, drawer, payments, sync from edge tills
     "/api/v1/products": POS,
+    "/api/v1/menu": POS,
     "/api/v1/registers": POS,
     "/api/v1/registers/{register_id}/drawer": POS,
     "/api/v1/registers/{register_id}/express-order": POS,
@@ -70,6 +71,8 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/operations/{idempotency_key}": POS,
     "/api/v1/sync/push": POS,
     "/api/v1/sync/catalog": POS,
+    "/api/v1/sync/menu-applied": POS,
+    "/api/v1/sync/group-proof": POS,
     "/api/v1/sync/status": POS,
     "/api/v1/auth/approvals": POS,               # manager PIN step-up ON the till
     # --- both may read (handlers still apply location / register scope)

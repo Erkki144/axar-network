@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "axar://events/catalog.menu.published/1",
+  "title": "catalog.menu.published v1 payload",
+  "description": "A new immutable presentation revision was committed for one outlet. Tills re-read the published layout and canonical offers. This is invalidation, not device acknowledgement; no money or stock.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["location_id", "revision"],
+  "properties": {
+    "location_id": {"type": "integer", "minimum": 1},
+    "revision": {"type": "integer", "minimum": 1}
+  }
+}

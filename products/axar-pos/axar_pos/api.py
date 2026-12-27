@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync, today as today_page
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, menu_studio, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync, today as today_page
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -268,7 +268,7 @@ class SyncEntryIn(Strict):
     entry: dict
     # The longest bill a till may make (200 discounted lines with a text, 50 payments) is about 112 000
     # characters. A refused entry blocks every later one of that till, so none it can make may be refused here.
-    payload: Annotated[str, Field(max_length=150_000)]
+    payload: Annotated[str, Field(max_length=journal.MAX_SYNC_PAYLOAD)]
     payload_hash: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
@@ -935,6 +935,8 @@ def _sale_out(sale: Sale) -> dict:
                 "product_id": ln.product_id,
                 "sku": ln.sku,
                 "name": ln.name,
+                "reporting_group_path": json.loads(ln.reporting_group_path) if ln.reporting_group_path is not None else None,
+                "reporting_group_source": ln.reporting_group_source,
                 "unit_price_cents": ln.unit_price_cents,
                 "quantity": ln.quantity,
                 "gross_cents": ln.gross_cents,
@@ -1312,6 +1314,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def products(who: Catalog, s: Db, register_id: Annotated[int | None, Query()] = None):
         """What this till may sell, at this outlet's approved prices (P1-1a)."""
         return catalog.till_catalog(s, who.tenant_id, outlet_of(who, s, register_id), settings.clock())
+
+    @app.get("/api/v1/menu")
+    def till_menu(who: Catalog, s: Db, register_id: Annotated[int | None, Query()] = None, layout_only: bool = False):
+        location_id = outlet_of(who, s, register_id)
+        if location_id is None:
+            raise catalog.InvalidCatalog("Vali müügikoht.")
+        menu_studio.ensure_location(s, who.tenant_id, location_id)
+        if layout_only:
+            return {"location_id": location_id, "published": menu_studio._publication_out(
+                    menu_studio._publication(s, who.tenant_id, location_id))}
+        return menu_studio.till_state(s, who.tenant_id, location_id, settings.clock())
 
     @app.get("/api/v1/registers")
     def registers(who: Catalog, s: Db):
@@ -2575,6 +2588,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if (last - first).days >= sales_report.MAX_DAYS:
             raise HTTPException(422, f"at most {sales_report.MAX_DAYS} days at a time")
         scope = _chosen_places(s, who, scope, location_id)
+        # All report splits, totals and comparison must use one committed
+        # snapshot. Identity/location scope were already resolved in the
+        # request transaction; the report itself is read-only. PostgreSQL's
+        # usual READ COMMITTED could otherwise see a sale between two SELECTs.
+        # Release the previous read transaction before setting isolation;
+        # request_factory re-binds the verified tenant at the new begin.
+        if s.get_bind().dialect.name == "postgresql":
+            s.rollback()
+            s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         data = sales_report.sales_report(s, who.tenant_id, first, last, settings, scope, _names(s, who.tenant_id))
         if separate:
             data["separate"] = sales_report.side_by_side(s, who.tenant_id, first, last, settings, scope,
@@ -3143,6 +3165,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         out = edge_catalog.answer(s, s.get(auth.Device, device_id), body.have, settings.secret_key)
         s.commit()
         return out
+
+    @app.post("/api/v1/sync/menu-applied")
+    def sync_menu_applied(body: menu_studio.AppliedIn, s: Db,
+                          x_device_token: Annotated[str | None, Header()] = None):
+        # Device token, never Office/demo identity or a client-supplied device ID.
+        if settings.demo_identity or settings.edge_device_id or not settings.secret_key:
+            raise services.Forbidden("only the centre receives device menu acknowledgements")
+        d = the_device(s, x_device_token)
+        bind_tenant(s, d.tenant_id)
+        result = menu_studio.acknowledge(s, d.tenant_id, d.id, body, settings.clock())
+        s.commit()
+        return result
+
+    def proof_device(s: Db, x_device_token: Annotated[str | None, Header()] = None):
+        if settings.demo_identity or settings.edge_device_id or not settings.secret_key:
+            raise services.Forbidden("only the centre receives group evidence")
+        d = the_device(s, x_device_token)
+        ids = (d.tenant_id, d.id)
+        s.rollback()  # do not hold a DB connection while receiving the bounded body
+        return ids
+
+    async def proof_body(request: Request, device: Annotated[tuple, Depends(proof_device)]):
+        # Authenticate before reading. Bound actual bytes even for chunked
+        # input; never decompress an untrusted body or log its receipt content.
+        body = bytearray()
+        async for part in request.stream():
+            if len(body) + len(part) > group_proof.MAX_PROOF_BYTES:
+                raise HTTPException(413, "classification proof too large")
+            body.extend(part)
+        try:
+            proof = json.loads(body)
+        except (ValueError, RecursionError):
+            raise group_proof.InvalidProof("invalid JSON proof") from None
+        return device, proof
+
+    @app.post("/api/v1/sync/group-proof")
+    def sync_group_proof(body: Annotated[tuple, Depends(proof_body)], s: Db):
+        (tenant_id, device_id), proof = body
+        bind_tenant(s, tenant_id)
+        return group_proof.accept(s, tenant_id, device_id, proof, settings.clock())
 
     @app.get("/api/v1/sync/status")
     def sync_status(who: Seller, s: Db):
@@ -4104,6 +4166,55 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if who.visible_locations() is not None:
             raise services.Forbidden("catalog and prices are managed tenant-wide (owner or tenant-wide manager)")
 
+    @app.get("/api/v1/catalog/menu/{location_id}")
+    def menu_office(location_id: int, who: CatalogWriter, s: Db):
+        _admin_location(s, who, location_id)
+        return menu_studio.office_state(s, who.tenant_id, location_id, settings.clock(), who.visible_locations())
+
+    @app.put("/api/v1/catalog/menu/{location_id}")
+    def menu_save(location_id: int, body: menu_studio.SaveIn, who: CatalogWriter, s: Db):
+        _admin_location(s, who, location_id)
+        saved, changed = menu_studio.save(s, who.tenant_id, location_id, body, who.staff_id, settings.clock())
+        if changed:
+            changed_by(s, who, "menu.draft_saved", {"location_id": location_id, "version": saved["version"]})
+        s.commit()
+        return saved
+
+    @app.post("/api/v1/catalog/menu/{location_id}/publish")
+    def menu_publish(location_id: int, body: menu_studio.PublishIn, who: CatalogWriter, s: Db):
+        _admin_location(s, who, location_id)
+        published, changed = menu_studio.publish(s, who.tenant_id, location_id, body.version, who.staff_id, settings.clock())
+        if changed:
+            changed_by(s, who, "menu.published", {"location_id": location_id, "revision": published["revision"],
+                                                   "layout_hash": published["layout_hash"]})
+        s.commit()
+        return published
+
+    @app.get("/api/v1/catalog/menu/{location_id}/versions/{revision}")
+    def menu_version(location_id: int, revision: int, who: CatalogWriter, s: Db):
+        _admin_location(s, who, location_id)
+        return menu_studio.publication_version(s, who.tenant_id, location_id, revision)
+
+    @app.post("/api/v1/catalog/menu/{location_id}/reuse/preview")
+    def menu_reuse_preview(location_id: int, body: menu_studio.ReuseIn, who: CatalogWriter, s: Db):
+        _admin_location(s, who, location_id)
+        _admin_location(s, who, body.source_location_id)
+        return menu_studio.reuse_preview(s, who.tenant_id, location_id, body, settings.clock())
+
+    @app.post("/api/v1/catalog/menu/{location_id}/reuse")
+    def menu_reuse(location_id: int, body: menu_studio.ReuseConfirmIn, who: CatalogWriter, s: Db):
+        _admin_location(s, who, location_id)
+        _admin_location(s, who, body.source_location_id)
+        saved, changed = menu_studio.reuse(s, who.tenant_id, location_id, body, who.staff_id, settings.clock())
+        if changed:
+            changed_by(s, who, "menu.reused", {"location_id": location_id, "version": saved["version"],
+                                               "source_location_id": body.source_location_id,
+                                               "source_revision": body.source_revision,
+                                               "preview_hash": body.preview_hash,
+                                               **({"mode": body.mode} if body.mode != "copy" else {})})
+        s.commit()
+        return saved
+
     @app.get("/api/v1/catalog/groups")
     def cat_groups(who: Catalog, s: Db):
         return catalog.list_groups(s, who.tenant_id)
@@ -4181,6 +4292,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/catalog/products/{product_id}")
     def cat_product(product_id: int, who: CatalogWriter, s: Db):
         return catalog.product_card(s, who.tenant_id, product_id, settings.clock())
+
+    @app.get("/api/v1/catalog/products/{product_id}/menu-placements")
+    def cat_product_menu_placements(product_id: int, who: CatalogWriter, s: Db):
+        visible = who.visible_locations()
+        auth.require_admin(who, None if visible is None else next(iter(visible), -1))
+        return menu_studio.product_usage(s, who.tenant_id, product_id, visible, settings.clock())
 
     @app.get("/api/v1/catalog/products/{product_id}/impact")
     def cat_product_impact(product_id: int, who: CatalogWriter, s: Db):

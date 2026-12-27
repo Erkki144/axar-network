@@ -78,6 +78,10 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    Ühendatud #325: müügikoha hinnakirjad failist ja tagasi.
    Ühendatud #337: partii retseptid failist ja tagasi; fail ei kirjuta üle samal hetkel käsitsi
    salvestatud retsepti (F105).
+   G2 / #40 MS1a–i: eraldi müügikoha menüüpuu, sama toote mitu kuvamisnuppu, mustand ja muutmatu väljaanne,
+   allkirjastatud offline-transport, tegelik kassavaade, seadme püsiva salvestuse kinnitus ja müügihetke rühmatee koos rühmaaruandega.
+   Mahukas offline-rühmatõend jõuab eraldi algse räsiga kontrollitud tõendina; raha ja tšekk ei muutu.
+   Teise koha avaldatud versiooni saab kopeerida ainult teadlikult sihtkoha mustandiks; valikuline ühine alusversioon, kohalikud erandid ja kontrollitud uuendus; eraldi nimega mallide register, tegeliku ekraanikuva tõend ja nupupaigutuse ajalooline viide veel lahti; vt MENU_STUDIO_MS1.md.
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
    Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.
    Lisaks tooterühm, makseviis ja kasum (müük km-ta miinus kauba omahind); müük, mille omahind puudub, on eraldi.

@@ -223,3 +223,38 @@ def test_the_places_chosen_in_one_view_hold_in_the_others(page):
     page.locator(".search-hit", has_text="#1").click()
     expect(page.locator("#place-all")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#invoice-log > li")).to_have_count(1)
+
+
+def test_reporting_group_view_keeps_sale_time_path_after_regrouping(page,tmp_path):
+    srv=page.srv
+    first=srv.api("/api/v1/products")[0]
+    def group(name,parent=None):
+        return post(srv,"/api/v1/catalog/groups",{"name":name,"parent_id":parent},role="manager")
+    root=group("Joogid")
+    leaf=group("Kuumad",root["id"])
+    other=group("Teine müügirühm")
+    def move(to):
+        p=httpx.get(f"{srv.base}/api/v1/catalog/products/{first['id']}",headers=MGR).json()
+        r=httpx.put(f"{srv.base}/api/v1/catalog/products/{first['id']}",headers=MGR,
+                    json={"version":p["version"],"group_id":to})
+        assert r.status_code==200,r.text
+    move(leaf["id"])
+    made=sold(srv)
+    move(other["id"])
+    r=httpx.put(f"{srv.base}/api/v1/catalog/groups/{root['id']}",headers=MGR,
+                json={"name":"Muudetud joogid","active":True})
+    assert r.status_code==200,r.text
+    open_sales(page)
+    page.click("#sales-by-group")
+    row=page.locator('#sales-table tr[data-row="Joogid › Kuumad"]')
+    expect(row).to_contain_text("tagastatud 1 tk")
+    expect(row.locator("td").nth(0)).to_have_text("2 tk")
+    expect(row.locator("td").nth(1)).to_have_text(euro(2*first["price_cents"]))
+    expect(page.locator("#sales-table")).not_to_contain_text("Muudetud joogid")
+    expect(page.locator("#sales-table")).not_to_contain_text("Teine müügirühm")
+    with page.expect_download() as downloaded:
+        page.click("#sales-csv")
+    path=tmp_path/"groups.csv"; downloaded.value.save_as(path)
+    content=path.read_text(encoding="utf-8-sig")
+    assert "Joogid › Kuumad" in content and "Rühma ID-ahel" in content
+    assert euro(made["rep"]["totals"]["net_cents"])[:-2] in content.splitlines()[-1]
