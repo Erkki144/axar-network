@@ -530,5 +530,8 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     return li;
   }
 
-  return { render };
+  /** Look for one number from every day, as if it was typed into this view's own search. */
+  function find(body, number) { st.receipt = number.replace(/^#/, ''); st.expanded = null; st.limit = 200; return render(body, true); }
+
+  return { render, find };
 }

@@ -93,7 +93,6 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     root = container; root.replaceChildren();
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
     // A tab the server would refuse is not offered at all (the server still decides).
-    const offered = ([k]) => (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
     if (!TABS.some((x) => x[0] === st.tab && offered(x))) st.tab = 'today';
     for (const [group, all] of GROUPS) {
       const shown = all.filter(offered);
@@ -111,6 +110,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const page = el('div', 'office-page'); page.append(tabs, body); root.append(page);
     tabs.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
     if (needsLogin()) { renderLogin(body); return; }
+    const { receipt, row } = st; st.receipt = null; st.row = null;
     if (st.tab === 'today') await todayUi.render(body);
     else if (st.tab === 'recon') renderRecon(body);
     else if (st.tab === 'catalog') await catalogUi.render(body);
@@ -121,12 +121,14 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'kitchens') await kitchensUi.render(body);
     else if (st.tab === 'shifts') await renderShifts(body);
     else if (st.tab === 'sales') await salesUi.render(body);
-    else if (st.tab === 'invoices') await invoicesUi.render(body);
+    else if (st.tab === 'invoices') await (receipt ? invoicesUi.find(body, receipt) : invoicesUi.render(body));
     else if (st.tab === 'receivables') await receivablesUi.render(body);
     else if (st.tab === 'losses') await lossesUi.render(body);
     else if (st.tab === 'log') await renderLog(body);
     else if (st.tab === 'settings') await renderSettings(body);
     else await renderQuarantine(body);
+    const found = row && [...body.querySelectorAll(`[data-${row[0]}]`)].find((x) => x.dataset[row[0]] === row[1]);
+    if (found) { found.scrollIntoView({ block: 'center' }); found.classList.add('found-row'); found.tabIndex = -1; found.focus({ preventScroll: true }); }
   }
 
   // ------------------------------------------------------------------ login
@@ -700,5 +702,14 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     if (token) api('/api/v1/auth/logout', { method: 'POST', noLock: true, headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
   }
 
-  return { render, forget, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
+  const offered = ([k]) => (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
+  /** The views this person has, for the search box. */
+  const views = () => GROUPS.flatMap(([group, tabs]) => tabs.filter(offered).map(([key, label]) => ({ key, label, group: group || 'Kontor' })));
+  /** Chooses what the next render shows. ``at``: a product, an invoice number or the row to bring into sight. */
+  function choose(tab, at = {}) {
+    st.tab = tab; remember(tab); st.receipt = at.receipt || null; st.row = at.row || null;
+    if (at.product) catalogUi.show(at.product);
+  }
+
+  return { render, views, choose, forget, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
 }

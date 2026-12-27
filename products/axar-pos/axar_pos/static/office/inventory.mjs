@@ -88,6 +88,9 @@ const slug = (s) => s.normalize('NFKD').replace(/[^\w]+/g, '-').replace(/^-|-$/g
 // crypto.randomUUID is missing where the office is opened without https (a local server by its address)
 export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join(''));
 
+export const INVENTORY_TABS = [['invoices', 'Arved'], ['stock', 'Laoseis'], ['items', 'Kaubad'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'],
+  ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['warehouses', 'Laod']];
+
 export function createInventory({ api, el, stateBox, announce, ApiError, wholeCompany = () => true }) {
   const st = { tab: 'invoices', items: [], suppliers: [], warehouses: [], offers: [], recipeOffer: null, card: null, count: null,
     find: {},                                      // what is looked for among the invoices
@@ -252,7 +255,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     return bar;
   }
   /** Another person signed in: nothing of the previous one stays. */
-  function forget() { current = null; st.kept.clear(); st.recipes.clear(); work.clear(); st.last = {}; st.card = null; st.count = null; st.order = null; st.find = {};
+  function forget() { current = null; st.look = null; st.kept.clear(); st.recipes.clear(); work.clear(); st.last = {}; st.card = null; st.count = null; st.order = null; st.find = {};
     st.ordered.clear(); st.extra.clear(); st.arriving = null; }
 
   /** A box on a line of many: as field(), sized by what it holds. */
@@ -266,7 +269,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const kept = aside && work.in(aside.body) ? aside : null;       // saved while the person was elsewhere: draw it anew
     const open = (k) => work.in(st.kept.get(k)?.body) || (k === 'recipes' && st.recipes.size > 0);
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    for (const [k, label] of [['invoices', 'Arved'], ['stock', 'Laoseis'], ['items', 'Kaubad'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'], ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['warehouses', 'Laod']]) {
+    for (const [k, label] of INVENTORY_TABS) {
       const b = el('button', `category-btn${st.tab === k ? ' active' : ''}`, k !== st.tab && open(k) ? `${label} · pooleli` : label); b.type = 'button';
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k)); b.dataset.tab = k;
       b.addEventListener('click', () => { putAside(); st.tab = k; st.card = null; st.count = null; st.order = null; render(root); });
@@ -287,7 +290,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     try { await loadMasters(); } catch (e) { body.replaceChildren(stateBox('error', `Laoandmeid ei saanud laadida: ${errText(e)}`)); return; }
     if (!body.isConnected) return;                 // a newer tab took the screen while this one loaded
     if (st.tab === 'warehouses') { await renderWarehouses(body); return; }
-    if (st.tab === 'items') { await renderItems(body); return; }       // the register needs no warehouse
+    if (st.tab === 'items') { const look = st.look || {}; st.look = null; await renderItems(body, look); return; }       // the register needs no warehouse
     if (!st.warehouses.length) {
       body.replaceChildren(stateBox('error', 'Ladu puudub. Lisa kõigepealt ladu.'));
       const go = el('button', 'primary-btn', 'Lisa ladu'); go.type = 'button'; go.id = 'wh-first';
@@ -3034,7 +3037,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
   }
 
   /** The tab the next render opens; unsaved work of the one before is put aside there as always. */
-  function show(tab) { putAside(); st.tab = tab; st.card = null; st.count = null; st.order = null; }
+  function show(tab, look = null) { putAside(); st.tab = tab; st.look = look; st.card = null; st.count = null; st.order = null; }
 
   return { render, refresh, offerPanel, forget, show };
 }

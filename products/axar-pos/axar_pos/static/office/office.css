@@ -4,7 +4,7 @@ body.office-app { display: block; min-height: 100vh; }
   background: var(--surface, #fff); border-bottom: 1px solid var(--line, #e3e7ea); }
 .office-bar .brand { display: flex; align-items: center; gap: 8px; }
 .office-tag { font-weight: 700; letter-spacing: .08em; opacity: .7; }
-.office-nav { display: flex; gap: 8px; flex: 1; }
+.office-nav { display: flex; gap: 8px; }
 .office-who { opacity: .8; }
 .office-main { padding: 20px; max-width: 1280px; margin: 0 auto; }
 .office-login { max-width: 420px; margin: 40px auto; display: grid; gap: 12px; }
@@ -266,3 +266,17 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
   .office-tabs .category-btn:not(.active):hover { background: #fff; border-color: #c5d8d1; }
   .office-group { align-self: flex-start; padding: 8px 14px 0; }
 }
+/* One search over the whole office. */
+.office-search { position: relative; flex: 1 1 240px; max-width: 520px; margin-right: auto; }
+.office-search label { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; color: #4a5a60; }
+.office-search input { flex: 1; min-width: 0; min-height: 48px; padding: 0 14px; border: 1px solid #c5d8d1; border-radius: 12px; background: #fff; font-size: 16px; color: #1b303c; }
+.search-hits { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; right: 0; max-height: min(70vh, 560px); overflow-y: auto;
+  padding: 8px; background: #fff; border: 1px solid #c5d8d1; border-radius: 14px; box-shadow: 0 16px 40px rgba(17, 44, 55, .18); }
+.search-hits h2 { margin: 8px 8px 2px; font-size: 12px; color: #4a5a60; }
+.search-hits p { margin: 10px 8px; }
+.search-hit { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 48px; padding: 4px 10px; border: 0; border-radius: 10px;
+  background: transparent; text-align: left; font-size: 15px; color: #1b303c; overflow-wrap: anywhere; }
+.search-hit:hover, .search-hit:focus-visible { background: #eef7f2; }
+.search-hit small { color: #4a5a60; }
+.office-app .found-row { outline: 3px solid #3685c6; outline-offset: 2px; }
+@media (max-width: 640px) { .office-search { order: 6; flex-basis: 100%; max-width: none; } .office-nav { flex: 1; } }

@@ -18,6 +18,11 @@
       <button type="button" class="category-btn active" data-area="office" id="area-office">Kontor</button>
       <button type="button" class="category-btn" data-area="inventory" id="area-inventory">Ladu</button>
     </nav>
+    <div class="office-search" id="office-search-box" role="search" hidden>
+      <label title="Ctrl+K"><span>Otsi</span>
+        <input type="search" id="office-search" maxlength="100" autocomplete="off" placeholder="vaade, toode, inimene, arve…"></label>
+      <div class="search-hits" id="office-search-hits" hidden></div>
+    </div>
     <div class="office-who" id="office-who" hidden></div>
     <button type="button" class="secondary-btn" id="office-logout" hidden>Logi välja</button>
   </header>
