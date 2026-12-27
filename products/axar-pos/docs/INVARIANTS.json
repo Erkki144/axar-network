@@ -207,9 +207,18 @@
         "F49",
         "F51",
         "F64",
-        "F111"
+        "F111",
+        "F135"
       ],
       "backend": [
+        {
+          "node": "tests/test_prime_totp_replay.py::test_overlapping_totp_windows_never_accept_same_displayed_code_twice",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_prime_totp_replay.py::test_collision_after_clock_advances_is_not_a_replay_bypass",
+          "minimum_cases": 1
+        },
         {
           "node": "tests/test_revoked_till_stops.py::test_a_signed_in_cashier_can_neither_sell_nor_refund_any_more",
           "minimum_cases": 1
@@ -631,13 +640,204 @@
         {
           "node": "tests_e2e/test_office_receivables_ui.py::test_old_unpaid_invoice_stays_visible_after_200_paid",
           "minimum_cases": 1
-          },
-          {
+        },
+        {
           "node": "tests_e2e/test_purchase_total_ui.py::test_a_late_answer_never_puts_another_goods_pack_on_the_line",
           "minimum_cases": 2
         },
         {
           "node": "tests_e2e/test_fill_product_ui.py::test_product_group_archive_keeps_active_children_visible",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I10",
+      "rule": "Management labour and location results conserve approved pay and time across places, distinguish plan/actual/estimate, and preserve source evidence and closed snapshots without guessing missing costs.",
+      "failure_catalog_ids": [
+        "F136",
+        "F137",
+        "F138",
+        "F139",
+        "F140",
+        "F141",
+        "F142",
+        "F143",
+        "F145"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_people_costing.py::test_one_person_two_locations_different_jobs_and_rates",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_costing.py::test_monthly_pay_is_one_pool_not_duplicate_at_each_location",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_costing.py::test_rounding_across_locations_not_per_punch",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_costing.py::test_business_day_split_and_daylight_saving_use_elapsed_time",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_costing.py::test_missing_wage_and_employer_cost_are_not_zero",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_costing.py::test_calendar_rent_accrual_conserves_every_month_and_leap_day",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_admin.py::test_people_costs_link_to_existing_sale_and_stock_and_two_real_locations",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_admin.py::test_monthly_agreement_is_global_and_old_rate_is_linked",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_admin.py::test_database_rejects_cross_tenant_people_refs_even_without_api",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_admin.py::test_two_locations_cannot_concurrently_approve_overlapping_work",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_admin.py::test_monthly_rent_estimate_is_overridden_not_double_counted_and_plan_is_separate",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_admin.py::test_live_staff_observed_at_current_location_paid_break_and_plan_mismatch",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_auth.py::test_owner_only_payroll_permissions",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_admin.py::test_calendar_roster_keeps_early_shifts_separate_from_financial_day",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_portal.py::test_employee_invite_email_realm_and_exact_published_ack",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_portal.py::test_portal_invite_secret_is_not_saved_and_promotion_does_not_grant_office",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_portal.py::test_portal_publication_cannot_overlap_old_visible_shift",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_portal.py::test_portal_cross_staff_ack_db_and_downgrade_evidence",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_shared_cost.py::test_shared_month_matrix_conserves_both_axes_and_unassigned",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_shared_cost.py::test_seasonal_payment_is_not_automatically_monthly_accrual",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_shared_cost.py::test_matrix_exact_random_periods_and_signed_adjustments",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_shared_cost.py::test_actual_shared_cost_replaces_estimate_and_unallocated_is_visible",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_shared_cost.py::test_shared_cost_composite_fk_and_immutable_history",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_shared_cost.py::test_opening_contribution_is_not_full_day_result",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_zero_work.py::test_closed_kiosk_no_work_requires_evidence_and_late_work_reopens_review",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_zero_work.py::test_zero_work_and_concurrent_actual_attendance_never_hide_wages",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_zero_work.py::test_zero_work_foreign_location_and_downgrade_evidence",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_positions.py::test_position_rename_keeps_frozen_rate_and_shift_history",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_positions.py::test_planning_defaults_owner_setting_is_versioned",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_positions.py::test_populated_upgrade_links_old_names_without_rewriting",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_portal.py::test_portal_invite_alone_refuses_downgrade",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_positions.py::test_unknown_job_does_not_silently_create_or_fall_back_to_base_rate",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_prime_complete_site_day.py::test_site_day_profit_reconciles_every_source_and_immutable_close",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_positions.py::test_legacy_conflicting_job_rates_abort_upgrade_without_changing_history",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_people_costs_ui.py::test_people_work_two_places_rates_and_cost_result",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_costs_ui.py::test_people_planner_one_click_prefill_and_mobile_result_no_clipping",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_costs_ui.py::test_people_roster_ten_outlets_twenty_workers_filter_preserves_conflicts",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_portal_ui.py::test_people_employee_phone_invite_publish_change_and_ack",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_costs_ui.py::test_shared_rent_real_office_two_places_estimate_invoice_and_no_filter_reallocation",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_costs_ui.py::test_closed_site_can_record_cost_and_zero_work_without_any_staff",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_costs_ui.py::test_people_settings_names_and_defaults_are_editable_and_touch_targets_work",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_ux_quality.py::test_people_all_mobile_tables_and_controls_are_visible_and_reachable",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_costs_ui.py::test_unknown_job_requires_explicit_registry_action_and_preserves_input",
           "minimum_cases": 1
         }
       ]

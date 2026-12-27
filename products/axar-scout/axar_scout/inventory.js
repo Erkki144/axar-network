@@ -2,7 +2,7 @@
 // Returns the structure of what a user can see and do right now:
 // headings, menus, buttons, links, form fields, tables, dialogs. Only names and structure are
 // recorded — never field values, table cells or free text (no copying of the other system's content).
-({ navSelectors, mark }) => {
+({ navSelectors, mark, rootOnceSelector }) => {
   const MAX = 80;
   const clean = (s) => (s || "").replace(/\s+/g, " ").trim().slice(0, MAX);
   const visible = (el) => {
@@ -62,7 +62,8 @@
   }
   const nav = navEls.map((el, i) => ({ name: name(el), selected: selected(el), tag: el.tagName.toLowerCase(),
     group: clean(el.closest("nav,[role=navigation],[role=tablist],[role=menubar],[role=menu]")?.getAttribute("aria-label") || ""),
-    index: i })).filter((n) => n.name);
+    index: i, disabled: !!(el.disabled || el.getAttribute("aria-disabled") === "true"), ...(rootOnceSelector && el.matches(rootOnceSelector) && el.id
+      ? { root_once_id: el.id } : {}) })).filter((n) => n.name);
 
   const buttons = all("button,[role=button],input[type=button],input[type=submit]")
     .filter((el) => !navSet.has(el))

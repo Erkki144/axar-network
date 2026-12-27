@@ -29,7 +29,9 @@ from .models import FormAnswer
 KEEP = timedelta(days=2)
 # These give a new secret each time and the old one dies: doing them again is right, keeping the answer is not.
 AGAIN = {"/api/v1/admin/staff/{staff_id}/credentials", "/api/v1/admin/staff/{staff_id}/pin/generate",
-         "/api/v1/admin/enrollment-codes"}
+         "/api/v1/admin/enrollment-codes", "/api/v1/admin/people/portal-invites"}
+# Domain-idempotent but state-bound: repeat must recheck the currently published revision.
+LIVE_CHECK = {"/api/v1/people/acknowledge"}
 # Shown once and never stored: the repeated answer comes without it.
 SECRET = {"/api/v1/admin/staff": ("pin",), "/api/v1/admin/staff/{staff_id}/return": ("pin",)}
 
@@ -62,7 +64,7 @@ def begin(s: Session, request: Request, form: tuple[str, str] | None, *, tenant_
           now: datetime) -> None:
     """Claim the key before the work. A second request with it waits here until the first has ended."""
     route = getattr(request.scope.get("route"), "path", "")
-    if form is None or route in AGAIN or not isinstance(request.scope.get("route"), OnceRoute):
+    if form is None or route in AGAIN or route in LIVE_CHECK or not isinstance(request.scope.get("route"), OnceRoute):
         return
     key, asked = form
     f = Form({"tenant_id": tenant_id, "key": key, "staff_id": staff_id, "asked": asked, "created_at": now}, route)

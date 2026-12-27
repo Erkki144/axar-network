@@ -408,7 +408,12 @@ def test_snapshots_are_tenant_isolated_append_only_and_the_migration_goes_both_w
     old, before = _migrate(url, "0046", down=True)
     assert (old, tables - before, before - tables) == ("0046", {"permission_snapshots", "kitchen_line_moves", "kitchen_line_deliveries",
                                                         "stock_levels", "form_answers", "purchase_orders", "purchase_order_lines",
-                                                        "product_stock_settings", "sales_warehouse_settings", "bank_line_decisions"}, set())
+                                                        "product_stock_settings", "sales_warehouse_settings", "bank_line_decisions",
+                                                        "people_pay_terms", "people_work_revisions", "people_day_cost_revisions",
+                                                        "people_recurring_costs", "people_result_closes", "people_portal_invites",
+                                                        "people_schedule_acks", "people_shared_cost_revisions", "people_shared_cost_weights",
+                                                        "people_zero_work_reviews", "people_positions", "people_position_aliases",
+                                                        "people_position_links", "people_planning_settings"}, set())
     assert _migrate(url, "head") == (version, tables)
     [row] = inbox(shop)
     assert row.status == "accepted" and row.entry_at is None    # the entry survives; only the new column was reset

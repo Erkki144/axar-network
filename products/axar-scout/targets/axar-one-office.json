@@ -7,7 +7,7 @@
  "entry": ["/office/"],
  "mode": "demo_writes",
  "publish": {"screenshots": true, "aria": true},
- "limits": {"max_states": 30, "max_depth": 2, "delay_ms": 0, "settle_ms": 300},
+ "limits": {"max_states": 30, "max_depth": 2, "root_once_selector": "#office-nav button[id], [id^=office-tab-]", "delay_ms": 0, "settle_ms": 300},
  "notes": "Demo identity (manager). Exploration presses only menus and tabs; writes happen only in the flows.",
  "flows": [
   {"id": "offline-limit", "title": "Võrguühenduseta piiri muutmine (72 h → 24 h)", "capability": "offline.mode", "module": "offline",
