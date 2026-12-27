@@ -7,7 +7,7 @@
 // manager. A new till sells only after a device is enrolled on it (Seadmed) and staff are
 // granted to it (Töötajad). The server validates and audits everything.
 
-import { createDrafts, enterSteps, wrongField } from './fill.mjs';
+import { createDrafts, enterSteps, onEnter, wrongField } from './fill.mjs';
 
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 
@@ -18,6 +18,9 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
   const refuse = (msg, text, input) => { msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input); };
 
   const why = (e) => (e?.status === 422 ? 'Kontrolli välju: kood ainult tähed, numbrid, - ja _ (kuni 32), nimi ei tohi olla tühi.' : errText(e));
+
+  // devices and staff belong to the owner: the manager of one place has no such views (F117)
+  const READY = () => (st.canAdd ? 'sellele on seotud seade (Seadmed) ja töötajatele antud luba (Töötajad)' : 'omanik on sellele sidunud seadme ja andnud töötajatele loa');
 
   async function load() {
     const { data } = await call('/api/v1/admin/locations');
@@ -33,9 +36,9 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
   /** From what was read last: opening and closing a form asks nothing of the server and takes no time. */
   function draw(body) {
     body.replaceChildren(el('div', 'section-label', 'Kohad ja kassad'),
-      el('p', 'muted', 'Lisa müügikohad ja nende kassad. Kood on püsiv (aruanded, import); nime saab muuta. ' +
-        'Kassat ei kustutata, see lülitatakse välja – tšekid ja päevik jäävad alles. Uus koht saab kohe oma lao. Uus kassa müüb, kui sellele on ' +
-        'seotud seade (Seadmed) ja töötajatele antud luba (Töötajad).'));
+      el('p', 'muted', `${st.canAdd ? 'Lisa müügikohad ja nende kassad. Uus koht saab kohe oma lao.' : 'Siin on sinu koht ja selle kassad.'} ` +
+        'Kood on püsiv (aruanded, import); nime saab muuta. Kassat ei kustutata, see lülitatakse välja – tšekid ja päevik jäävad alles. ' +
+        `Uus kassa müüb, kui ${READY()}.`));
     if (st.flash) { body.append(stateBox('ok', st.flash)); st.flash = null; }
     if (st.canAdd) body.append(addPlaceForm(body));
     if (!st.locations.length) { body.append(stateBox('ok', 'Ühtegi kohta pole veel lisatud.')); return; }
@@ -54,10 +57,13 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
     return true;
   }
 
+  /** The first free code of a kind: what the program can count, nobody has to think of. */
+  function freeCode(used, make) { const taken = new Set(used.map((x) => x.toLowerCase())); let n = 1; while (taken.has(make(n).toLowerCase())) n += 1; return make(n); }
+
   function addPlaceForm(body) {
     const wrap = el('details', 'staff-create place-create'); wrap.id = 'place-create';
     wrap.append(el('summary', null, 'Lisa koht'));
-    const code = drafts.hold(input('place-new-code', '', 32, 'nt L2'), 'place/code');
+    const code = drafts.hold(input('place-new-code', freeCode(st.locations.map((p) => p.code), (n) => `L${n}`), 32), 'place/code');
     const name = drafts.hold(input('place-new-name', '', 120, 'nt Sadama kohvik'), 'place/name');
     const msg = el('div'); msg.setAttribute('role', 'status'); wrap.open = drafts.has('place/');
     const save = button('Lisa koht', 'primary-btn', 'place-add', async () => {
@@ -140,19 +146,21 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
     const wrap = el('details', 'staff-create register-create');
     wrap.append(el('summary', null, 'Lisa kassa'));
     const form = `p${p.id}/till/`;
-    const code = drafts.hold(input('register-new-code', '', 32, `nt ${p.code}K${p.registers.length + 1}`), `${form}code`);
-    const name = drafts.hold(input('register-new-name', '', 120, `nt Kassa ${p.registers.length + 1}`), `${form}name`);
+    const code = drafts.hold(input('register-new-code', freeCode(st.locations.flatMap((x) => x.registers.map((r) => r.code)), (n) => `${p.code.slice(0, 27)}K${n}`), 32), `${form}code`);
+    const offered = freeCode(p.registers.map((r) => r.name), (n) => `Kassa ${n}`);
+    const name = drafts.hold(input('register-new-name', offered, 120), `${form}name`);
     const msg = el('div'); msg.setAttribute('role', 'status'); wrap.open = drafts.has(form);
     const save = button('Lisa kassa', 'primary-btn register-add', null, async () => {
       const c = code.value.trim(); const n = name.value.trim();
       if (!checked(code, name, msg)) return;
       try {
         await call('/api/v1/admin/registers', { method: 'POST', body: { location_id: p.id, code: c, name: n } });
-        drafts.drop(form); st.flash = `Kassa ${n} lisatud kohta ${p.name}. Seo sellele seade (Seadmed) ja anna töötajatele luba (Töötajad).`;
+        drafts.drop(form); st.flash = `Kassa ${n} lisatud kohta ${p.name}. See müüb, kui ${READY()}.`;
         announce(`Kassa ${n} lisatud`); await render(body);
       } catch (e) { refuse(msg, why(e), e.status === 409 ? code : null); }
     });
-    enterSteps([code, name], save);
+    // the suggested name is looked at first; a name the person wrote stands already
+    onEnter(wrap, (from) => { if (from === code && name.value === offered) { name.focus(); name.select(); } else save.click(); });
     wrap.append(field('Kood', code), field('Nimi', name), save, drafts.mark(form), msg);
     return wrap;
   }

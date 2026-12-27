@@ -106,6 +106,9 @@ def test_ui_has_no_client_side_money_authority():
         # P1 packs: made on an invoice line or on the stock card, retired/renamed there (no money; audited)
         "`/api/v1/inventory/items/${itemId}/packs`", "`/api/v1/inventory/items/${r.item_id}/packs`",
         "`/api/v1/inventory/packs/${x.id}`", "'/api/v1/inventory/receiving/match'",
+        "'/api/v1/inventory/suppliers'",  # a new supplier typed on the order page
+        "'/api/v1/inventory/orders'", "`/api/v1/inventory/orders/${o.id}`",  # what was asked from a supplier (audited; no money, no stock)
+        "'/api/v1/inventory/levels'",  # when goods are ordered, per warehouse (audited; no money, no stock)
         # PRODUCT CORE S2: what arrived per line (append-only, audited; the invoice posts only that)
         "`/api/v1/inventory/documents/${d.id}/cancel`", "`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`",
         # PRODUCT CORE G1: stock item groups and moving items between them (master data, audited, no stock)
@@ -118,6 +121,7 @@ def test_ui_has_no_client_side_money_authority():
         # goods and suppliers that exist are corrected (names, numbers, kind, group; audited, no stock, no money)
         "`/api/v1/inventory/items/${r.id}`", "`/api/v1/inventory/items/${r.id}/in-use`", "`/api/v1/inventory/suppliers/${r.id}`",
         "'/api/v1/inventory/recipes'",
+        "`/api/v1/inventory/items/${r.id}/used-in`",  # other goods or another quantity in many recipes: new versions, audited
         "'/api/v1/inventory/sell-item'",  # G8: which stock item an offer takes (no money moves)
         # the product card's stock part: a new ingredient or a ready item, its group, "takes nothing from stock"
         "'/api/v1/inventory/items'", "'/api/v1/inventory/item-groups'", "'/api/v1/inventory/sell-item'",
@@ -164,6 +168,7 @@ def test_ui_has_no_client_side_money_authority():
         # button audit G4/G7: devices (one-time enrolment code, revoke) and leaving staff
         "'/api/v1/admin/enrollment-codes'", "`/api/v1/admin/devices/${d.id}/revoke`",
         "`/api/v1/admin/staff/${s.id}/deactivate`",
+        "`/api/v1/admin/staff/${created.id}/pin/generate`",  # F116: the answer with the PIN was lost, so a new one
         "`/api/v1/admin/staff/${s.id}/credentials`",  # #60: owner gives a manager office access
         # Z report: closes a business day (office, freezes figures; moves no money)
         "'/api/v1/admin/day-closures'",
