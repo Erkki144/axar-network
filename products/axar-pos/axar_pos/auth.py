@@ -328,11 +328,34 @@ class Principal:
         return self.demo or bool(self.roles & set(PERMISSIONS[permission]))
 
 
+MAX_DETAIL = 8000            # a guard against a runaway row, not a size anything is written to
+
+
+def whole_detail(detail: str | None) -> str | None:
+    """The text as it is. Past the ceiling a JSON row gives up its biggest parts and names them, so that
+    what is left still reads (F147: a row cut in the middle of its JSON could not be read at all)."""
+    if not detail or len(detail) <= MAX_DETAIL:
+        return detail or None
+    try:
+        d = json.loads(detail)
+    except ValueError:
+        d = None
+    if not isinstance(d, dict):
+        return detail[:MAX_DETAIL]
+    out: list[str] = []
+    for k in sorted(d, key=lambda k: -len(json.dumps(d[k]))):
+        del d[k]
+        out.append(k)
+        if len(text := json.dumps({**d, "left_out": out}, ensure_ascii=False)) <= MAX_DETAIL:
+            return text
+    return detail[:MAX_DETAIL]
+
+
 def audit(s: Session, now: datetime, event: str, outcome: str, *, tenant_id=None, staff_id=None,
           device_id=None, session_id=None, ip=None, detail=None) -> None:
     row = dict(tenant_id=tenant_id, at=now, event=event, outcome=outcome, staff_id=staff_id,
                device_id=device_id, session_id=session_id, ip=(ip or "")[:64] or None,
-               detail=(detail or "")[:300] or None)
+               detail=whole_detail(detail) if tenant_id else (detail or "")[:300] or None)    # a stranger writes little
     if tenant_id is None:
         # Row-level security lets the app role write a row of no company but never read it, and
         # the id an ORM insert asks back is a read: on PostgreSQL that refused the whole request.
