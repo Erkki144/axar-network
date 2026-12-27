@@ -25,7 +25,7 @@ import { press } from './once.mjs';
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
 const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['losses', 'Kaod'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
   ['places', 'Kohad ja kassad'], ['devices', 'Seadmed'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['settings', 'Kassa seaded'], ['log', 'Tegevuste logi'], ['quarantine', 'Võrguühenduseta kirjed']];
-const COMPANY_TABS = ['staff', 'devices', 'settings'];        // refused to the manager of one place (F117)
+const COMPANY_TABS = ['staff', 'devices', 'settings', 'receivables'];        // refused to the manager of one place (F117, F127)
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
 const TAB_KEY = 'axar.office.tab';
 function recalled() {
@@ -33,6 +33,7 @@ function recalled() {
 }
 function remember(tab) { try { localStorage.setItem(TAB_KEY, tab); } catch { /* private mode: fine */ } }
 const SAID_ET = { restock: 'kassas „Tagasi lattu“', waste: 'kassas „Maha kanda“' };
+const DISCOUNT_ET = { STAFF: 'töötaja', REGULAR: 'püsiklient', COMPLAINT: 'heastamine', PROMO: 'kampaania', OTHER: 'muu' };
 const SOLD_AS_ET = { recipe: 'keskuses müüdud retseptitootena', item: 'keskuses müüdud laokaubana' };
 const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus', drawer_open: 'Vahetuse avamine', cash_move: 'Sularaha liikumine', drawer_close: 'Vahetuse sulgemine' };
 const DRAWER_CASH_ET = { drawer_open: 'algraha', cash_move: 'summa', drawer_close: 'loetud raha' };
@@ -466,15 +467,15 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const EVENT_ET = {
     'bootstrap.owner': 'Omanik loodud', 'login.password': 'Kontori sisselogimine', 'login.pin': 'Kassa PIN-sisselogimine',
     logout: 'Väljalogimine', 'session.revoked': 'Sessioon lõpetatud', 'device.enroll': 'Seade seotud',
-    'device.revoke': 'Seade tühistatud', 'enroll_code.create': 'Sidumiskood loodud', 'staff.create': 'Töötaja lisatud',
+    'device.revoke': 'Seade tühistatud', 'enroll_code.create': 'Sidumiskood loodud', 'staff.create': 'Töötaja lisatud', 'staff.renamed': 'Töötaja nimi muudetud', 'staff.roles_set': 'Töötaja rollid muudetud',
     'staff.pin_set': 'PIN muudetud', 'staff.registers_set': 'Kassaõigused muudetud', 'staff.credentials_set': 'Kontori ligipääs antud',
-    'staff.deactivate': 'Töötaja deaktiveeritud', 'drawer.closed_in_office': 'Vahetus suletud OFFICE-is', 'pos_settings.changed': 'Kassa seaded muudetud',
+    'staff.deactivate': 'Töötaja deaktiveeritud', 'staff.return': 'Töötaja tagasi tööl', 'drawer.closed_in_office': 'Vahetus suletud OFFICE-is', 'pos_settings.changed': 'Kassa seaded muudetud',
     'stock.item_created': 'Laokaup lisatud', 'stock.supplier_created': 'Tarnija lisatud', 'stock.recipe_saved': 'Retsept salvestatud',
     'stock.warehouse_created': 'Ladu lisatud', 'stock.warehouse_changed': 'Ladu muudetud', 'stock.transferred': 'Kaup liigutatud',
     'stock.produced': 'Partii toodetud', 'pricing.list_created': 'Hinnakiri lisatud', 'catalog.imported': 'Tooted loetud sisse failist',
     'stock.offer_linked': 'Toote laokaup muudetud', 'receipt_series.changed': 'Tšekiseeria muudetud', 'card.late_approval': 'Kaardimakse hiline kinnitus',
     'card.provider_mismatch': 'Kaardimakse lahknevus', 'sync.conflict': 'Võrguühenduseta kirje konflikt',
-    'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.added_to_closed_shift': 'Ootel kirje lisati oma suletud vahetusse', 'sync.older_price_accepted': 'Kassa müük võeti vastu varasema kinnitatud hinnaga', 'sync.refund_without_stock': 'Kassa tagastus: raha kirjas, laoseis ei muutunud (müük ei võtnud laost)', 'sync.refund_money_only': 'Kassa tagastus võeti vastu ainult rahana, laoseis ei muutunud', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
+    'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.added_to_closed_shift': 'Ootel kirje lisati oma suletud vahetusse', 'sync.older_price_accepted': 'Kassa müük võeti vastu varasema kinnitatud hinnaga', 'sync.discount_accepted': 'Kassas antud soodustus kinnitati tagantjärele', 'sync.refund_without_stock': 'Kassa tagastus: raha kirjas, laoseis ei muutunud (müük ei võtnud laost)', 'sync.refund_money_only': 'Kassa tagastus võeti vastu ainult rahana, laoseis ei muutunud', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
   };
   const APPROVAL_ET = { refund: 'tagastus', drawer_close: 'kassa sulgemine vahega', drawer_cash_out: 'sularaha väljamakse' };
   const OUTCOME_ET = { ok: 'korras', fail: 'ebaõnnestus', locked: 'lukustatud', denied: 'keelatud', refused: 'tagasi lükatud',
@@ -601,7 +602,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         el('small', null, `${r.device_id} #${r.seq} · ${new Date(r.received_at).toLocaleString('et-EE')}`));
       const old = r.older_price;
       const plain = r.money_only;
-      if (!old && !plain) li.append(el('p', 'muted', r.reason || ''));
+      const off = r.discounts;
+      if (!old && !plain && !off) li.append(el('p', 'muted', r.reason || ''));
       if (!old && ['sale', 'refund'].includes(r.entry_type)) {
         li.append(el('p', 'muted', `Kassa väidetud ${r.entry_type === 'refund' ? 'väljamakse' : 'sularaha'}: ${shown(cash)} · kinnitamata`));
       }
@@ -612,7 +614,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         list.append(li);
         continue;
       }
-      const accept = old && button(`Võta vastu ${formatEuro(old.charged_cents)}`, 'primary-btn q-older-price', null, async () => {
+      const accept = old && !off && button(`Võta vastu ${formatEuro(old.charged_cents)}`, 'primary-btn q-older-price', null, async () => {
         accept.disabled = true;
         try { await call(`/api/v1/sync/quarantine/${r.id}/accept-older-price`, { method: 'POST', body: { replaced_at: old.replaced_at } }); st.report = null; announce('Müük võeti vastu kassa hinnaga'); await renderQuarantine(body); }
         catch (e) { accept.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
@@ -639,6 +641,24 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         }
         li.append(ul, el('p', 'muted', 'Kontrolli pärast kaup üle: Ladu → Inventuur.'));
       }
+      const asGiven = off && button('Kinnita soodustus ja võta müük vastu', 'primary-btn q-discounts', null, async () => {
+        asGiven.disabled = true;
+        try { await call(`/api/v1/sync/quarantine/${r.id}/accept-discounts`, { method: 'POST', body: { proof: off.proof, replaced_at: old ? old.replaced_at : null } }); st.report = null; announce('Soodustus kinnitatud, müük võeti vastu'); await renderQuarantine(body); }
+        catch (e) {
+          asGiven.disabled = false;
+          if (!(e instanceof ApiError && e.code === 'discounts_changed')) { msg.replaceChildren(stateBox('error', errText(e))); return; }
+          await renderQuarantine(body);
+          body.prepend(stateBox('error', 'Kinnitamist vajavad soodustused on vahepeal muutunud. Midagi ei kinnitatud; vaata uus nimekiri üle.'));
+        }
+      });
+      if (off) {
+        li.append(el('p', 'q-older', `Kassas anti soodustus üle piiri (${off.limit_pct} %) ja juhi kinnitust ei saa tõendada. Klient on juba maksnud; kinnitus läheb kirja sinu nimele.`));
+        const ul = el('ul', 'q-older-lines q-discount-lines');
+        for (const x of off.lines) {
+          ul.append(el('li', null, `${x.quantity} × ${x.name}: −${x.pct} % (${formatEuro(x.discount_cents)}), ${DISCOUNT_ET[x.reason_code] || x.reason_code}${x.reason_text ? ` „${x.reason_text}“` : ''}, andis ${x.given_by || 'teadmata'}`));
+        }
+        li.append(ul);
+      }
       const note = el('input'); note.placeholder = 'tagasilükkamise põhjus (vähemalt 5 märki)'; note.className = 'q-note';
       const msg = el('div'); msg.setAttribute('role', 'status');
       const retry = button('Proovi uuesti', 'primary-btn q-retry', null, async () => {
@@ -650,7 +670,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         try { await call(`/api/v1/sync/quarantine/${r.id}/dismiss`, { method: 'POST', body: { note: note.value.trim() } }); st.report = null; announce('Kirje tagasi lükatud; rahaline kontroll jääb avatuks'); await renderQuarantine(body); }
         catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
       });
-      const actions = el('div', 'q-actions'); actions.append(accept || asMoney || retry, note, dismiss);
+      const actions = el('div', 'q-actions'); actions.append(asGiven || accept || asMoney || retry, note, dismiss);
       li.append(actions, msg);
       list.append(li);
     }

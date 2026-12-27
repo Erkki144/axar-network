@@ -34,7 +34,14 @@ QUIET = """(() => { const real = window.fetch; window.busy = 0; window.lastDone 
   window.fetch = async (url, o = {}) => {
     if (String(url).includes('/events/stream')) return real(url, o);
     window.busy += 1;
-    try { return await real(url, o); } finally { window.busy -= 1; window.lastDone = performance.now(); }
+    try {
+      const r = await real(url, o);          // only the head of the answer: reading the rest is work as well (CI 27.12)
+      for (const m of ['text', 'json', 'blob', 'arrayBuffer']) {
+        const read = r[m].bind(r);
+        r[m] = async () => { window.busy += 1; try { return await read(); } finally { window.busy -= 1; window.lastDone = performance.now(); } };
+      }
+      return r;
+    } finally { window.busy -= 1; window.lastDone = performance.now(); }
   }; })()"""
 
 TYPED = """() => [...document.querySelectorAll('.office-main input, .office-main select, .office-main textarea')]
@@ -64,8 +71,11 @@ class Work:
         self.p.route("**/api/v1/**", self._wire)
 
     # ---------------------------------------------------------- the world: two places, goods in both
-    def api(self, method, path, body=None, ok=(200, 201), key=False):
-        head = {**self.head, **({"Idempotency-Key": str(uuid.uuid4())} if key else {})}
+    def till_api(self, method, path, body=None):
+        return self.api(method, path, body, key=True, head=self.till)
+
+    def api(self, method, path, body=None, ok=(200, 201), key=False, head=None):
+        head = {**(head or self.head), **({"Idempotency-Key": str(uuid.uuid4())} if key else {})}
         r = httpx.request(method, self.srv.base + path, headers=head, json=body, timeout=15)
         assert r.status_code in ok, f"{path}: {r.text}"
         return r.json()
@@ -299,6 +309,18 @@ def recipe(w):
     return "#recipe-save"
 
 
+def swap_goods(w):
+    """The old goods run out: the new ones take their place in every recipe, with the same quantities."""
+    old, _ = [w.api("POST", "/api/v1/inventory/items", {"name": f"{x} {w.n}", "kind": "ingredient", "uom": "kg"}) for x in ("Vana", "Uus")]
+    base = w.api("POST", "/api/v1/inventory/items", {"name": f"Põhi {w.n}", "kind": "finished", "uom": "kg"})
+    w.api("POST", "/api/v1/inventory/recipes", {"output_item_id": base["id"], "yield_micro": 1_000_000, "valid_from": "2026-01-01",
+                                                "lines": [{"item_id": old["id"], "qty_micro": 200_000}]})
+    stock(w, "items")
+    w.go(f"[aria-label='Kus kasutatakse: Vana {w.n}']")
+    w.pick("#use-to", label=f"Uus {w.n} (kg)")
+    return "#use-save"
+
+
 def ready_goods(w):
     stock(w, "production")
     w.pick("#prod-item", value="new")
@@ -337,6 +359,18 @@ def order_new_supplier(w):
     group = _advised(w)
     w.pick(group.locator(".ord-from"), value="new")
     w.type(group.locator(".ord-new-from"), f"Värske tarnija {w.n}")
+    return group.locator("[data-act=ordered]")
+
+
+def order_any_goods(w):
+    """Enough of it is left; it comes with the same van."""
+    w.api("POST", "/api/v1/inventory/items", {"name": f"Lisakaup {w.n}", "kind": "ingredient", "uom": "kg"})
+    stock(w, "stock")
+    w.go("#ord-open")
+    w.pick("#ord-new-supplier", label="Talu OÜ")
+    group = w.p.locator(f"[data-order='{w.wh}/{w.supplier}']")
+    w.pick(group.locator(".ord-add"), label=f"Lisakaup {w.n}")
+    w.type(group.locator(".ord-qty:focus"), "3")
     return group.locator("[data-act=ordered]")
 
 
@@ -428,6 +462,24 @@ def staff(w):
     return "#staff-new-save"
 
 
+def staff_change(w):
+    """A name with a typo and one more role: the same person (F112)."""
+    x = w.api("POST", "/api/v1/admin/staff", {"display_name": f"Mrai {w.n}", "roles": [{"role": "waiter", "location_id": w.here["id"]}]})
+    office(w, "staff")
+    w.tap(f"[data-staff='{x['id']}'] .staff-change-open")
+    w.type("#staff-change-name", f"Mari-Liis {w.n}")
+    w.tap("#staff-role-add")
+    return "#staff-change-save"
+
+
+def staff_return(w):
+    """Somebody who left comes back as the same person (F124)."""
+    x = w.api("POST", "/api/v1/admin/staff", {"display_name": f"Suvi {w.n}", "roles": [{"role": "waiter", "location_id": w.here["id"]}]})
+    w.api("POST", f"/api/v1/admin/staff/{x['id']}/deactivate")
+    office(w, "staff")
+    return f"[data-staff='{x['id']}'] .staff-return"
+
+
 def device(w):
     office(w, "devices")
     w.tap("#device-create > summary")
@@ -474,19 +526,58 @@ def settings(w):
     return "#settings-save"
 
 
+def money_nobody_took(w):
+    """A table paid by bank transfer at the till, and the same sum in the bank without its reference number."""
+    if not getattr(w, "till", None):
+        got = httpx.post(f"{w.srv.base}/api/v1/auth/devices/enroll", json={"code": w.srv.enroll_code()}, timeout=15)
+        assert got.status_code == 201, got.text
+        w.till = {"X-Device-Token": got.json()["device_token"]}
+        got = httpx.post(f"{w.srv.base}/api/v1/auth/pin-login", headers=w.till, json={"pin": "7351"}, timeout=15)
+        assert got.status_code == 200, got.text
+        w.till["Authorization"] = f"Bearer {got.json()['token']}"
+        w.reg = next(r["id"] for r in w.api("GET", "/api/v1/admin/registers") if r["code"] == "KASSA1")
+        w.till_api("POST", "/api/v1/drawer/open", {"register_id": w.reg, "opening_float_cents": 0})
+    a = w.till_api
+    order = a("POST", f"/api/v1/tables/{a('GET', '/api/v1/tables')[0]['id']}/order")
+    coffee = next(x["id"] for x in a("GET", "/api/v1/products") if x["name"] == "Kohv")
+    order = a("PUT", f"/api/v1/orders/{order['id']}/lines", {"version": order["version"], "lines": [{"product_id": coffee, "quantity": 1}]})
+    total = a("GET", f"/api/v1/orders/{order['id']}/bill")["total_cents"]
+    who = f"Klient {w.n}"
+    a("POST", f"/api/v1/orders/{order['id']}/payments", {"method": "transfer", "register_id": w.reg, "expected_total_cents": total,
+                                                       "amount_cents": total, "customer_name": who})
+    inv = next(i["invoice_no"] for i in w.api("GET", "/api/v1/receivables/invoices") if i["customer_name"] == who)
+    tx = f"TX-{w.n}"
+    w.api("POST", "/api/v1/receivables/bank-import", {"lines": [{"bank_tx_id": tx, "booked_date": "2026-12-11", "amount_cents": total,
+                                                              "reference": "", "payer": who}]})
+    office(w, "receivables")
+    w.tap(w.p.locator(f'[data-bank-tx="{tx}"]').get_by_role("button", name="Lahenda"))
+    return w.p.locator(f'[data-bank-tx="{tx}"]'), inv
+
+
+def bank_to_invoice(w):
+    line, inv = money_nobody_took(w)
+    return line.locator(f'[data-candidate="{inv}"]').get_by_role("button")
+
+
+def bank_closed(w):
+    line, _ = money_nobody_took(w)
+    w.type(line.get_by_label("Põhjus"), f"Tagastatud {w.n}")
+    return line.get_by_role("button", name="Märgi üle vaadatuks")
+
+
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, goods, goods_edit, goods_group, pack, transfer,
-        write_off, count_start, recipe, ready_goods, produce, order_sent, order_new_supplier, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price,
-        product_group, price_list, staff, device, table, kitchen, timer, place, till, settings]
+        write_off, count_start, recipe, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price,
+        product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, price, product_group, price_list, staff, device, settings, place}
+WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, goods: 2, goods_edit: 3, goods_group: 2,
-        pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_came: 4, order_off: 1, warehouse: 2, product: 3,
-        product_new_group: 5, product_card: 3, variant: 4, price: 3, product_group: 3, price_list: 2, staff: 3, device: 3, table: 3,
-        kitchen: 3, timer: 2, place: 3, till: 2, settings: 2}
+        pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
+        product_new_group: 5, product_card: 3, variant: 4, price: 3, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
+        kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
 
 
 def once(w, job, fault=None):
@@ -522,7 +613,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 99
+SAVES = 106
 PARTS = 4
 
 
@@ -584,7 +675,7 @@ def test_no_tab_of_the_office_opens_only_to_refuse(browser, auth_server, role): 
             w.settle()
             seen += 1
             text = w.p.locator("main").inner_text()
-            for name, tab_id in (("Töötajad", "staff"), ("Seadmed", "devices"), ("Kassa seaded", "settings")):
+            for name, tab_id in (("Töötajad", "staff"), ("Seadmed", "devices"), ("Kassa seaded", "settings"), ("Ülekanded", "receivables")):
                 if area == "office" and f"({name})" in text and not w.p.locator(f"#office-tab-{tab_id}").count():
                     wrong.append(f"{tab.inner_text()}: sends the person to {name}, which they do not have")
             if said := w.p.evaluate(COMPLAINTS):
@@ -698,7 +789,8 @@ def test_a_new_save_is_looked_at_here():
 
     Every save carries the key of F116 (app.mjs ``api``). Not walked through as a job yet: edits of a supplier, table,
     place, till and kitchen; the receiving check; minimum levels; counted lines and closing a count; the link of a sold
-    item and the batch recipe; grants, office access and leaving of staff; files; bank rows; price approval; closing a
+    item and the batch recipe; grants, office access and leaving of staff; files; the bank statement; price approval;
+    the approval of a discount given without the centre (walked in test_edge_setup_ui.py); closing a
     shift or a day; receipt series; kitchen routes.
     """
     from pathlib import Path

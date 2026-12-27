@@ -170,7 +170,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25   # green runs took 12.5-14.6 min (14.12); 15 cancelled one at the cap
+    timeout-minutes: 40   # 18-24 min green (27.12); 25 cancelled one at 85 % on a slow runner (#338)
     defaults:
       run:
         working-directory: products/axar-pos
@@ -186,9 +186,9 @@ jobs:
           # packages.microsoft.com answered apt 403 on 4 runs 15.12; Chromium deps come from Ubuntu
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           python -m playwright install --with-deps chromium
-      # -v names each test as it runs, --durations=10 shows where the time goes, and --timeout fails one
+      # -vv (addopts has -q) names each test as it runs, --durations=10 shows where the time goes, and --timeout fails one
       # stuck test with its stack instead of the job being cancelled with only dots in the log (14.12).
-      - run: python -m pytest tests_e2e -n 2 --dist worksteal -p no:cacheprovider -rA -v --durations=10 --timeout=420 --junitxml="$RUNNER_TEMP/axar-browser.xml"
+      - run: python -m pytest tests_e2e -n 2 --dist worksteal -p no:cacheprovider -rA -vv --durations=10 --timeout=420 --junitxml="$RUNNER_TEMP/axar-browser.xml"
       - name: Product Core invariant evidence (browser)
         run: python scripts/check_invariant_evidence.py --lane browser --report "$RUNNER_TEMP/axar-browser.xml"
 

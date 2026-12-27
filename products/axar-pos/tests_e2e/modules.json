@@ -20,6 +20,7 @@
   "test_till_layout_ui.py": ["kassa"],
   "test_till_press_ui.py": ["kassa", "kook"],
   "test_till_contrast_ui.py": ["kassa"],
+  "test_till_dialog_focus_ui.py": ["kassa", "oigused"],
   "test_till_barcode_ui.py": ["kassa"],
   "test_views_contrast_ui.py": ["kassa", "kontor"],
   "test_browser_guard_ui.py": ["kassa", "kontor", "oigused"],
@@ -55,6 +56,10 @@
    "kassa",
    "offline"
   ],
+  "test_till_recovery_ui.py": [
+   "kassa",
+   "offline"
+  ],
   "test_till_view_reload_ui.py": [
    "kassa",
    "kook"
@@ -67,6 +72,7 @@
   "test_receipt_lookup_ui.py": ["kassa"],
   "test_refund_limit_ui.py": ["kassa", "oigused", "finantsid"],
   "test_till_guide_ui.py": ["kassa"],
+  "test_pin_screen_recovery_ui.py": ["oigused", "offline"],
   "test_cashier_ui.py": [
    "kassa"
   ],
@@ -157,6 +163,10 @@
   "test_stock_order_ui.py": [
    "ladu"
   ],
+  "test_goods_used_in_ui.py": [
+   "ladu",
+   "retseptuur"
+  ],
   "test_stock_corrections_ui.py": [
    "ladu"
   ],
@@ -169,6 +179,8 @@
    "retseptuur",
    "kassa"
   ],
+  "test_kitchen_workflow_ui.py": ["kook", "oigused", "kassa"],
+  "test_kitchen_pending_lock_ui.py": ["kook"],
   "test_kitchen_routes_ui.py": [
    "kook",
    "kontor"
@@ -222,6 +234,10 @@
    "ladu",
    "kook"
   ],
+  "test_office_bank_lines_ui.py": [
+   "kontor",
+   "finantsid"
+  ],
   "test_office_receivables_ui.py": [
    "kontor",
    "finantsid"
@@ -258,6 +274,11 @@
    "kook"
   ],
   "test_void_ui.py": [
+   "kassa",
+   "kook",
+   "oigused"
+  ],
+  "test_same_item_two_lines_ui.py": [
    "kassa",
    "kook",
    "oigused"

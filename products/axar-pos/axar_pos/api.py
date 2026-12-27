@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated, Iterator, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Path as PathParam, Query, Request, Response
 import mimetypes
 
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, reconcile, sales_report, services, stock_import, stock_order, sync
+from . import __version__, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -52,6 +52,7 @@ from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Lo
 STATIC = Path(__file__).parent / "static"
 
 Cents = Annotated[int, Field(strict=True, ge=0, le=100_000_000)]
+DB_INT_MAX = 2**31 - 1   # the database's INTEGER: a larger page cursor is a 422, not a driver error
 Qty = Annotated[int, Field(strict=True, ge=1, le=999)]
 
 
@@ -83,6 +84,7 @@ class OrderLineIn(Strict):
     unit_price_cents: Annotated[int, Field(strict=True, ge=1, le=10_000_000)] | None = None
     note: Note = None
     course: Annotated[int, Field(strict=True, ge=1, le=4)] | None = None   # owner 08.12: käik; None = at once
+    line_id: Id | None = None   # an existing line of the bill; see ``orders.set_lines``
 
 
 class SoldOutIn(Strict):
@@ -134,6 +136,20 @@ class BankLineIn(Strict):
 
 class BankImportIn(Strict):
     lines: Annotated[list[BankLineIn], Field(min_length=1, max_length=1000)]
+
+
+class BankLineDecisionIn(Strict):
+    """What the person saw and chose: ``invoice_id`` + the sum that goes on it, or no invoice + a reason."""
+    version: Annotated[int, Field(strict=True, ge=0, le=DB_INT_MAX)]
+    invoice_id: Annotated[str, Field(min_length=1, max_length=36)] | None = None
+    amount_cents: Annotated[int, Field(strict=True, ge=0, le=100_000_000)] = 0
+    note: Annotated[str, Field(max_length=200)] = ""
+
+    @model_validator(mode="after")
+    def _one_choice(self):
+        if (self.invoice_id is None) != (self.amount_cents == 0):
+            raise ValueError("amount_cents goes with invoice_id")
+        return self
 
 
 class QuoteLineIn(SaleLineIn):
@@ -250,7 +266,9 @@ class CashSaleIn(Strict):
 
 class SyncEntryIn(Strict):
     entry: dict
-    payload: Annotated[str, Field(max_length=20_000)]
+    # The longest bill a till may make (200 discounted lines with a text, 50 payments) is about 112 000
+    # characters. A refused entry blocks every later one of that till, so none it can make may be refused here.
+    payload: Annotated[str, Field(max_length=150_000)]
     payload_hash: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
@@ -284,6 +302,11 @@ class DismissIn(Strict):
 
 class OlderPriceIn(Strict):
     replaced_at: AwareDatetime      # which price change the manager was shown
+
+
+class DiscountsAcceptIn(Strict):
+    proof: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]      # exactly which discounts and limit the manager was shown
+    replaced_at: AwareDatetime | None = None      # the older price shown together with the discounts, if any
 
 
 class ReceiptSeriesIn(Strict):
@@ -389,6 +412,7 @@ class OrderVoidIn(Strict):
     """Owner 07.12: take an item the kitchen already has off an open bill."""
     version: Version
     product_id: Id
+    line_id: Id | None = None   # the bill line; needed only when the product is on several lines
     quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
     reason_code: Literal["CUSTOMER_CHANGED", "KITCHEN_ERROR", "WRONG_ITEM", "OTHER"]
     reason_text: Annotated[str, Field(max_length=300)] | None = None
@@ -401,6 +425,7 @@ Pct = Annotated[int, Field(strict=True, ge=1, le=100)]
 class OrderDiscountIn(Strict):
     """Owner 07.12: % off one line of an open bill (null pct removes the discount)."""
     version: Version
+    line_id: Id | None = None   # the bill line; needed only when the product is on several lines
     pct: Pct | None
     reason_code: DiscountReason | None = None
     reason_text: Annotated[str, Field(max_length=140)] | None = None
@@ -520,6 +545,7 @@ class OrderMoveIn(Strict):
 
 class SplitLineIn(Strict):
     product_id: Id
+    line_id: Id | None = None   # the bill line; needed only when the product is on several lines
     quantity: Annotated[int, Field(ge=1, le=9999)]
 
 
@@ -540,6 +566,7 @@ class OrderMergeIn(Strict):
 class DiscountApprovalRequest(Strict):
     order_id: Annotated[str, Field(min_length=1, max_length=36)]
     product_id: Id
+    line_id: Id | None = None   # the bill line; needed only when the product is on several lines
     pct: Pct
     reason_code: DiscountReason
     reason_text: Annotated[str, Field(max_length=140)] | None = None
@@ -548,6 +575,7 @@ class DiscountApprovalRequest(Strict):
 class OrderVoidApprovalRequest(Strict):
     order_id: Annotated[str, Field(min_length=1, max_length=36)]
     product_id: Id
+    line_id: Id | None = None   # the bill line; needed only when the product is on several lines
     quantity: Annotated[int, Field(strict=True, ge=1, le=999)]
     reason_code: Literal["CUSTOMER_CHANGED", "KITCHEN_ERROR", "WRONG_ITEM", "OTHER"]
     reason_text: Annotated[str, Field(max_length=300)] | None = None
@@ -574,6 +602,14 @@ class StaffIn(Strict):
     # transaction (the office "Lisa töötaja"); register_ids [] = no till at all (#81, never "all").
     register_ids: Annotated[list[Annotated[int, Field(strict=True, ge=1)]] | None, Field(max_length=200)] = None
     generate_pin: bool = False
+
+
+class StaffChangeIn(Strict):
+    """F112: all of it as it shall be; ``version`` = the person as the office last showed them."""
+    display_name: Annotated[str, Field(min_length=1, max_length=100)]
+    roles: Annotated[list[RoleIn], Field(min_length=1, max_length=20)]
+    register_ids: Annotated[list[Annotated[int, Field(strict=True, ge=1)]], Field(max_length=200)]
+    version: Annotated[str, Field(min_length=16, max_length=16)]
 
 
 class SetupIn(Strict):
@@ -826,6 +862,16 @@ class RecipeIn(Strict):
     lines: Annotated[list[RecipeLineIn], Field(min_length=1, max_length=100)]
     yield_micro: MicroQty = 1_000_000
     valid_from: date
+
+
+class UsedInLineIn(Strict):
+    recipe_id: Id
+    item_id: Id
+    qty_micro: MicroQty
+
+
+class UsedInIn(Strict):
+    lines: Annotated[list[UsedInLineIn], Field(min_length=1, max_length=1000)]
 
 
 class NewSoldItemIn(Strict):
@@ -1574,7 +1620,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         staff = s.scalar(select(auth.Staff).where(auth.Staff.tenant_id == who.tenant_id,
                                                   auth.Staff.id == sale.cashier_id))
         return services.render_receipt_text(sale, who.tenant_name, settings,
-                                            cashier_name=staff.display_name if staff else None)
+                                            cashier_name=auth.name_at(s, staff, sale.created_at) if staff else None)
 
     @app.get("/api/v1/reports/daily")
     def daily(who: Reporter, s: Db, business_date: date | None = None):
@@ -1594,7 +1640,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id, "merged_into": o.merged_into,
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
             "fired_course": o.fired_course,
-            "lines": [{"product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
+            "lines": [{"line_id": ln.id, "product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
                        "unit_price_cents": ln.unit_price_cents, "held_price_cents": ln.held_price_cents, "note": ln.note,
                        "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
                        "discount_text": ln.discount_text, "course": ln.course, "held": orders.held(o, ln)}
@@ -1679,7 +1725,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def order_lines(order_id: str, body: OrderLinesIn, who: Waiter, s: Db):
         visible_order(s, who, order_id)
         o = orders.set_lines(s, who.tenant_id, order_id, body.version,
-                             [(x.product_id, x.quantity, x.unit_price_cents, x.note, x.course) for x in body.lines],
+                             [(x.product_id, x.quantity, x.unit_price_cents, x.note, x.course, x.line_id) for x in body.lines],
                              settings.clock())
         return order_out(o)
 
@@ -1700,13 +1746,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if replay is None:   # a replay was approved (and the approval consumed) the first time
                 a = auth.peek_approval(s, who, x_approval_id, "order_void",
                                        orders.void_request_hash(order_id, body.product_id, body.quantity,
-                                                                body.reason_code, body.reason_text), now)
+                                                                body.reason_code, body.reason_text, body.line_id), now)
                 approved_by, approval_id = a.approver_id, a.id
 
                 def before_commit(sess, approval_id=a.id):
                     auth.consume_approval(sess, approval_id, now)
         v, ticket, replayed = orders.void_sent(
-            s, who.tenant_id, order_id, body.version, product_id=body.product_id, quantity=body.quantity,
+            s, who.tenant_id, order_id, body.version, product_id=body.product_id, line_id=body.line_id, quantity=body.quantity,
             reason_code=body.reason_code, reason_text=body.reason_text, actor=who.staff_id or who.cashier_id,
             approved_by=approved_by, approval_id=approval_id, idempotency_key=idempotency_key, now=now,
             before_commit=before_commit)
@@ -1734,12 +1780,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 approved_by = who.staff_id or who.cashier_id
             else:
                 a = auth.peek_approval(s, who, x_approval_id, "discount", orders.discount_request_hash(
-                    order_id, product_id, body.pct, body.reason_code, body.reason_text), now)
+                    order_id, product_id, body.pct, body.reason_code, body.reason_text, body.line_id), now)
                 approved_by = a.approver_id
 
                 def before_commit(sess, approval_id=a.id):
                     auth.consume_approval(sess, approval_id, now)
-        o = orders.set_discount(s, who.tenant_id, order_id, body.version, product_id=product_id, pct=body.pct,
+        o = orders.set_discount(s, who.tenant_id, order_id, body.version, product_id=product_id, line_id=body.line_id, pct=body.pct,
                                 reason_code=body.reason_code, reason_text=body.reason_text,
                                 actor=who.staff_id or who.cashier_id, approved_by=approved_by, now=now,
                                 before_commit=before_commit)
@@ -1772,7 +1818,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         visible_order(s, who, order_id)
         orders.get_table(s, who.tenant_id, body.table_id)
         return order_out(orders.split_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
-                                            lines=[(x.product_id, x.quantity) for x in body.lines],
+                                            lines=[(x.product_id, x.quantity, x.line_id) for x in body.lines],
                                             actor=who.cashier_id, now=settings.clock()))
 
     @app.post("/api/v1/orders/{order_id}/merge")
@@ -1821,7 +1867,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # ---------------------------------------------------------- bill payments (C3)
 
-    Receivables = Annotated[auth.Principal, Depends(need("receivables"))]
+    def company_money(who: Annotated[auth.Principal, Depends(need("receivables"))]) -> auth.Principal:
+        """F127 (owner 27.12): invoices, the bank statement and what is decided about it belong to the whole company,
+        and one bank line does not say which place it is for. A place manager neither sees nor decides them."""
+        if who.visible_locations() is not None:
+            raise services.Forbidden("bank money is for the owner or a tenant-wide manager")
+        return who
+
+    Receivables = Annotated[auth.Principal, Depends(company_money)]
 
     def invoice_out(i) -> dict:
         return {"id": i.id, "invoice_no": i.invoice_no, "reference_no": i.reference_no, "order_id": i.order_id,
@@ -1881,8 +1934,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return payments.bill_out(o, payments.bill_state(s, who.tenant_id, o, settings.clock(), settings))
 
     @app.get("/api/v1/receivables/invoices")
-    def receivable_invoices(who: Receivables, s: Db):
-        return [invoice_out(i) for i in payments.invoices(s, who.tenant_id)]
+    def receivable_invoices(who: Receivables, s: Db, view: Literal["all", "open", "closed"] = "all",
+                            before: Annotated[int | None, Query(ge=1, le=DB_INT_MAX)] = None,
+                            limit: Annotated[int, Query(ge=1, le=200)] = 200):
+        return [invoice_out(i) for i in payments.invoices(s, who.tenant_id, view=view, before=before, limit=limit)]
+
+    @app.get("/api/v1/receivables/summary")
+    def receivable_summary(who: Receivables, s: Db):
+        # Due dates are calendar dates, not the till's configurable business-day cutoff.
+        today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
+        return payments.receivables_summary(s, who.tenant_id, today)
 
     @app.post("/api/v1/receivables/bank-import")
     def bank_import(body: BankImportIn, who: Receivables, s: Db):
@@ -1893,15 +1954,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    for x in body.lines])
 
     @app.get("/api/v1/receivables/bank-transactions")
-    def bank_transactions(who: Receivables, s: Db):
+    def bank_transactions(who: Receivables, s: Db, view: Literal["all", "review"] = "all",
+                          before: Annotated[int | None, Query(ge=1, le=DB_INT_MAX)] = None,
+                          limit: Annotated[int, Query(ge=1, le=200)] = 200):
         """What each imported statement line did: paid an invoice, part of it, more than it (surplus kept for a
-        person) or matched nothing. The office reads it back after an import (button audit G3)."""
-        return [{"id": t.id, "bank_tx_id": t.bank_tx_id, "booked_date": t.booked_date.isoformat(),
-                 "amount_cents": t.amount_cents, "reference": t.reference, "payer": t.payer,
-                 "invoice_id": t.invoice_id, "invoice_no": no, "allocated_cents": t.allocated_cents,
-                 "unallocated_cents": t.amount_cents - t.allocated_cents, "status": t.status,
-                 "created_at": t.created_at.isoformat()}
-                for t, no in payments.bank_transactions(s, who.tenant_id)]
+        person) or matched nothing - and what a person decided about the rest. The office reads it back after
+        an import (button audit G3)."""
+        rows = payments.bank_transactions(s, who.tenant_id, limit=limit, before=before, review_only=view == "review")
+        decided = payments.line_decisions(s, who.tenant_id, [t.id for t, _ in rows])
+        return [bank_line_out(t, no, decided[t.id]) for t, no in rows]
+
+    def bank_line_out(t, invoice_no: int | None, decided: list) -> dict:
+        return {"id": t.id, "bank_tx_id": t.bank_tx_id, "booked_date": t.booked_date.isoformat(),
+                "amount_cents": t.amount_cents, "reference": t.reference, "payer": t.payer,
+                "invoice_id": t.invoice_id, "invoice_no": invoice_no, "allocated_cents": t.allocated_cents,
+                "unallocated_cents": payments.line_left(t, decided), "status": t.status,
+                "needs_review": payments.line_open(t, decided), "version": len(decided),
+                "decisions": [{"kind": d.kind, "invoice_no": no, "amount_cents": d.amount_cents, "note": d.note,
+                               "created_by": d.created_by, "created_at": d.created_at.isoformat()}
+                              for d, no in decided],
+                "created_at": t.created_at.isoformat()}
+
+    LineId = Annotated[int, PathParam(ge=1, le=DB_INT_MAX)]
+
+    @app.get("/api/v1/receivables/bank-transactions/{line_id}/invoices")
+    def bank_line_invoices(line_id: LineId, who: Receivables, s: Db, q: Annotated[str, Query(max_length=100)] = ""):
+        """Unpaid invoices this money may be for, likeliest first (at most 20; ``q`` searches all of them)."""
+        return [invoice_out(i) for i in payments.invoices_for_line(s, who.tenant_id, line_id, q)]
+
+    @app.post("/api/v1/receivables/bank-transactions/{line_id}/decisions")
+    def bank_line_decide(line_id: LineId, body: BankLineDecisionIn, who: Receivables, s: Db,
+                         idempotency_key: Annotated[str, Header(min_length=8, max_length=128)]):
+        """Put the left-over money on an unpaid invoice, or close the line with a reason (moves no money)."""
+        now = settings.clock()
+        _, replayed = payments.decide_bank_line(
+            s, tenant_id=who.tenant_id, line_id=line_id, version=body.version, invoice_id=body.invoice_id,
+            amount_cents=body.amount_cents, note=body.note, idempotency_key=idempotency_key,
+            actor=who.cashier_id, settings=settings, now=now,
+            on_decided=lambda t, inv: changed_by(s, who, "bank.line_decided", {
+                "line": t.id, "invoice": inv.invoice_no if inv else None, "cents": body.amount_cents,
+                "note": body.note.strip()[:100]}, now))
+        t = payments.bank_line(s, who.tenant_id, line_id)
+        no = payments.invoice_no_of(s, who.tenant_id, t.invoice_id)
+        return JSONResponse(status_code=200 if replayed else 201,
+                            content=bank_line_out(t, no, payments.line_decisions(s, who.tenant_id, [t.id])[t.id]),
+                            headers={"Idempotent-Replayed": "true" if replayed else "false"})
 
     @app.get("/api/v1/kitchen/tickets")
     def kitchen_tickets(who: KitchenReader, s: Db, kitchen_id: int | None = None):
@@ -2091,7 +2188,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # #81: False = legacy PIN that PIN-only login cannot find yet
                 "pin_indexed": st.pin_index is not None,
                 "register_ids": sorted(g.register_id for g in st.register_grants),
-                "has_back_office_login": st.password_hash is not None}
+                "has_back_office_login": st.password_hash is not None, "version": auth.staff_version(st)}
 
     def device_out(d) -> dict:
         return {"id": d.id, "name": d.name, "location_id": d.location_id, "register_id": d.register_id,
@@ -2241,11 +2338,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif body.action == "order_void":
             r = OrderVoidApprovalRequest.model_validate(body.request)
             visible_order(s, who, r.order_id)
-            req_hash = orders.void_request_hash(r.order_id, r.product_id, r.quantity, r.reason_code, r.reason_text)
+            req_hash = orders.void_request_hash(r.order_id, r.product_id, r.quantity, r.reason_code, r.reason_text, r.line_id)
         elif body.action == "discount":
             r = DiscountApprovalRequest.model_validate(body.request)
             visible_order(s, who, r.order_id)
-            req_hash = orders.discount_request_hash(r.order_id, r.product_id, r.pct, r.reason_code, r.reason_text)
+            req_hash = orders.discount_request_hash(r.order_id, r.product_id, r.pct, r.reason_code, r.reason_text, r.line_id)
         elif body.action == "drawer_close":
             r = DrawerCloseApprovalRequest.model_validate(body.request)
             req_hash = drawer_close_hash(r.drawer_id, r.counted_cents)
@@ -2292,6 +2389,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                now=settings.clock(), pepper=pepper)
         return staff_out(st)
 
+    @app.put("/api/v1/admin/staff/{staff_id}")
+    def admin_change_staff(staff_id: str, body: StaffChangeIn, who: Who, s: Db):
+        return staff_out(auth.change_staff(s, who, staff_id, display_name=body.display_name,
+                                           roles=[(r.role, r.location_id) for r in body.roles],
+                                           register_ids=body.register_ids, version=body.version, now=settings.clock()))
+
     @app.put("/api/v1/admin/staff/{staff_id}/pin", status_code=204)
     def admin_set_pin(staff_id: str, body: PinIn, who: Who, s: Db):
         auth.set_pin(s, who, staff_id, body.pin, settings.clock(), pepper)
@@ -2316,6 +2419,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/admin/staff/{staff_id}/deactivate")
     def admin_deactivate(staff_id: str, who: Who, s: Db):
         return staff_out(auth.deactivate_staff(s, who, staff_id, settings.clock()))
+
+    @app.post("/api/v1/admin/staff/{staff_id}/return")
+    def admin_return(staff_id: str, who: Who, s: Db):
+        st, pin = auth.return_staff(s, who, staff_id, settings.clock(), pepper)
+        return {**staff_out(st), "pin": pin}           # shown ONCE, never stored in clear
 
     @app.post("/api/v1/admin/enrollment-codes", status_code=201)
     def admin_enroll_code(body: EnrollCodeIn, who: Who, s: Db):
@@ -3071,7 +3179,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/sync/quarantine")
     def sync_quarantine(who: Reporter, s: Db, include_dismissed: bool = False):
         return [{**inbox_out(r), "older_price": sync.older_price(s, r) if r.status == "quarantined" else None,
-                 "money_only": sync.money_only(s, r) if r.status == "quarantined" else None}
+                 "money_only": sync.money_only(s, r) if r.status == "quarantined" else None,
+                 "discounts": sync.open_discounts(s, r, settings) if r.status == "quarantined" else None}
                 for r in sync.quarantine(s, who.tenant_id, location_ids=review_scope(who),
                                          include_dismissed=include_dismissed)]
 
@@ -3085,6 +3194,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return inbox_out(sync.accept_older_price(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
                                                  replaced_at=body.replaced_at, settings=settings,
                                                  now=settings.clock(), location_ids=review_scope(who)))
+
+    @app.post("/api/v1/sync/quarantine/{row_id}/accept-discounts")
+    def sync_accept_discounts(row_id: int, body: DiscountsAcceptIn, who: Reporter, s: Db):
+        return inbox_out(sync.accept_discounts(s, tenant_id=who.tenant_id, row_id=row_id, actor=who.cashier_id,
+                                               proof=body.proof, replaced_at=body.replaced_at, settings=settings,
+                                               now=settings.clock(), location_ids=review_scope(who)))
 
     @app.post("/api/v1/sync/quarantine/{row_id}/accept-money-only")
     def sync_accept_money_only(row_id: int, who: Reporter, s: Db):
@@ -3105,6 +3220,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         internal ids (approval) and modes left out. Unknown parts stay as they are."""
         if not detail:
             return detail
+        if detail.startswith('{"target": ') and '"was": ' in detail:      # staff.renamed
+            d = json.loads(detail)
+            return f"kellele: {names.get(d['target'], d['target'])} · endine nimi: {d['was']}"
         parts = re.findall(r"(\w+)=(\[[^\]]*\]|\S+)", detail)
         if not parts:
             return {"same person": "sama inimene ei saa ise kinnitada"}.get(detail, detail)
@@ -3117,8 +3235,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 out.append(_PIN_REASON.get(v, v))
             elif k in ("target", "new"):
                 out.append(f"{'kellele' if k == 'target' else 'uus'}: {names.get(v, v)}")
-            elif k == "roles":
-                out.append("rollid: " + ", ".join(_ROLE.get(r, r) for r in ids))
+            elif k in ("roles", "before"):
+                def role(x: str) -> str:
+                    name, _, at = x.partition("@")
+                    where = "" if not at else f" ({locs.get(int(at), at) if at.isdigit() else 'kõik asukohad'})"
+                    return _ROLE.get(name, name) + where
+                out.append(("rollid: " if k == "roles" else "enne: ") + ", ".join(role(r) for r in ids))
             elif k == "registers":
                 out.append("kassad: " + (", ".join(regs.get(int(i), i) if i.isdigit() else i for i in ids)
                                          if ids and ids != ["none"] else "mitte ühtegi"))
@@ -3573,6 +3695,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return {"id": r.id, "version": r.version, "valid_from": r.valid_from.isoformat()}
 
+    @app.get("/api/v1/inventory/items/{item_id}/used-in")
+    def inv_used_in(item_id: int, who: Stockkeeper, s: Db):
+        return recipe_use.used_in(s, who.tenant_id, item_id, services.business_date_for(settings.clock(), settings))
+
+    @app.post("/api/v1/inventory/items/{item_id}/used-in/preview")
+    def inv_change_use_preview(item_id: int, body: UsedInIn, who: Stockkeeper, s: Db):
+        return recipe_use.cost_of_change(s, who.tenant_id, item_id, [x.model_dump() for x in body.lines],
+                                         today=services.business_date_for(settings.clock(), settings),
+                                         warehouse_ids=_purchase_warehouses(s, who))
+
+    @app.post("/api/v1/inventory/items/{item_id}/used-in")
+    def inv_change_use(item_id: int, body: UsedInIn, who: Stockkeeper, s: Db):
+        """Other goods or another quantity in many recipes at once: the same right as saving each of them."""
+        now = settings.clock()
+        today = services.business_date_for(now, settings)
+        saved = recipe_use.change_use(s, who.tenant_id, item_id, [x.model_dump() for x in body.lines], today=today, now=now)
+        for r in saved:
+            changed_by(s, who, "stock.recipe_goods_changed", {"recipe": r.id, "version": r.version, "product": r.product_id,
+                                                              "output_item": r.output_item_id, "item": item_id})
+        s.commit()
+        return {**recipe_use.used_in(s, who.tenant_id, item_id, today), "changed": len(saved)}
+
     @app.post("/api/v1/inventory/sell-item")
     def inv_sell_item(body: SellItemIn, who: Stockkeeper, s: Db):
         tenant_wide(who)              # like the product card: the link affects every outlet
@@ -3759,6 +3903,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """What is below its minimum in the caller's own warehouses. Read-only advice; nothing is ordered."""
         return stock_order.to_order(s, who.tenant_id, today=services.business_date_for(settings.clock(), settings),
                                     locations=who.visible_locations())
+
+    @app.get("/api/v1/inventory/orderable")
+    def inv_orderable(warehouse_id: int, who: Stockkeeper, s: Db):
+        """Goods to add to an order for one own warehouse, also when enough of them is left."""
+        _own_warehouse(s, who, warehouse_id, "goods are ordered for your own location's warehouse")
+        return stock_order.orderable(s, who.tenant_id, warehouse_id, scope=_purchase_warehouses(s, who),
+                                     today=services.business_date_for(settings.clock(), settings))
 
     @app.get("/api/v1/inventory/orders")
     def inv_orders(who: Stockkeeper, s: Db):

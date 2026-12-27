@@ -394,6 +394,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .stat p{color:#5a6e6a;font-size:11px}
 .kds-filter button,.ticket-ready{min-height:48px}
 .ticket-head small{color:#5a6e6a;font-size:11px}
+/* UX-4b (#60): a kitchen error spans the whole row instead of taking a ticket's place in the grid. */
+.kds-grid>.pay-state{grid-column:1/-1;margin:0}
 /* Till guide (#32): points at the next control, never presses it. */
 .guide-button{border:1px solid #b8d7ca;background:#f3faf5;color:#1d5a50;border-radius:12px;min-width:48px;min-height:48px;padding:0 12px;font-size:13px;font-weight:800;white-space:nowrap}
 .guide-panel{position:fixed;z-index:30;left:112px;bottom:20px;width:min(360px,calc(100vw - 32px));background:#112c37;color:#fff;border-radius:18px;padding:18px 18px 14px;box-shadow:0 18px 50px #0b1f2766}

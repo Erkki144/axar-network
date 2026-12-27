@@ -10,7 +10,8 @@
         "F03",
         "F04",
         "F28",
-        "F35"
+        "F35",
+        "F49"
       ],
       "backend": [
         {
@@ -36,6 +37,14 @@
         {
           "node": "tests/test_offline_sale_time.py::test_vat_rate_is_the_one_of_the_sale_day",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_a_discounted_bill_made_without_the_centre_is_recorded_there",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_a_wrong_discount_hidden_by_the_same_total_is_not_taken",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -58,7 +67,8 @@
         "F47",
         "F48",
         "F50",
-        "F56"
+        "F56",
+        "F106"
       ],
       "backend": [
         {
@@ -92,6 +102,14 @@
         {
           "node": "tests/test_till_card_refund.py::test_a_card_refund_made_without_the_centre_is_recorded_there",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_bank_line_decisions.py::test_many_at_once_spend_the_money_once",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_prime_resilience.py::test_killed_worker_process_never_leaves_half_a_stock_movement",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -106,6 +124,10 @@
         {
           "node": "tests_e2e/test_recovery_note_disposition_ui.py::test_an_unanswered_refund_with_goods_is_recovered",
           "minimum_cases": 2
+        },
+        {
+          "node": "tests_e2e/test_office_bank_lines_ui.py::test_a_lost_answer_pressed_again_puts_the_money_on_once",
+          "minimum_cases": 1
         }
       ]
     },
@@ -186,7 +208,9 @@
         "F32",
         "F33",
         "F34",
+        "F49",
         "F51",
+        "F64",
         "F111"
       ],
       "backend": [
@@ -271,6 +295,22 @@
           "minimum_cases": 1
         },
         {
+          "node": "tests/test_till_bill_discounts.py::test_above_the_limit_without_a_manager_it_waits_for_one",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_a_manager_the_centre_had_already_dismissed_does_not_count",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_an_approval_holds_only_for_the_lines_and_the_limit_that_were_shown",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_till_bill_discounts.py::test_two_people_who_are_managers_by_turns_do_not_make_one_approval",
+          "minimum_cases": 1
+        },
+        {
           "node": "tests/test_correct_draft_permissions.py::test_receipt_location_scope_prevents_every_foreign_warehouse_write",
           "minimum_cases": 1
         },
@@ -302,6 +342,10 @@
         },
         {
           "node": "tests_e2e/test_server_auth.py::test_office_generates_a_pin_and_limits_tills_and_the_till_obeys",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_setup_ui.py::test_a_discount_above_the_limit_is_approved_in_office",
           "minimum_cases": 1
         },
         {
@@ -562,6 +606,8 @@
         "F26",
         "F27",
         "F29",
+        "F61",
+        "F95",
         "F109"
       ],
       "backend": [
@@ -576,6 +622,38 @@
         {
           "node": "tests/test_books_stock.py::test_restaurant_day_receipt_to_cost",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_receivables_overview.py::test_overview_includes_old_unpaid_invoices_and_review_rows",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_receivables_overview.py::test_overview_empty_and_tallinn_calendar_day",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_receivables_overview.py::test_every_bank_line_behind_the_review_count_is_listed",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_receivables_overview.py::test_the_balance_follows_part_payment_surplus_and_credit",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_product_group_lifecycle.py::test_product_group_cannot_archive_a_parent_with_active_children",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_product_group_lifecycle.py::test_archived_product_group_cannot_receive_new_or_reactivated_products",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_product_group_lifecycle.py::test_parallel_group_archive_and_product_creation_cannot_both_succeed",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_prime_resilience.py::test_prime_twenty_tills_crash_replay_and_late_cost",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -584,8 +662,16 @@
           "minimum_cases": 1
         },
         {
+          "node": "tests_e2e/test_office_receivables_ui.py::test_old_unpaid_invoice_stays_visible_after_200_paid",
+          "minimum_cases": 1
+        },
+        {
           "node": "tests_e2e/test_purchase_total_ui.py::test_a_late_answer_never_puts_another_goods_pack_on_the_line",
           "minimum_cases": 2
+        },
+        {
+          "node": "tests_e2e/test_fill_product_ui.py::test_product_group_archive_keeps_active_children_visible",
+          "minimum_cases": 1
         }
       ]
     }

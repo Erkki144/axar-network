@@ -121,6 +121,8 @@ def test_ui_has_no_client_side_money_authority():
         # goods and suppliers that exist are corrected (names, numbers, kind, group; audited, no stock, no money)
         "`/api/v1/inventory/items/${r.id}`", "`/api/v1/inventory/items/${r.id}/in-use`", "`/api/v1/inventory/suppliers/${r.id}`",
         "'/api/v1/inventory/recipes'",
+        "`/api/v1/inventory/items/${r.id}/used-in/preview`",  # what the recipes cost now and after; saves nothing
+        "`/api/v1/inventory/items/${r.id}/used-in`",  # other goods or another quantity in many recipes: new versions, audited
         "'/api/v1/inventory/sell-item'",  # G8: which stock item an offer takes (no money moves)
         # the product card's stock part: a new ingredient or a ready item, its group, "takes nothing from stock"
         "'/api/v1/inventory/items'", "'/api/v1/inventory/item-groups'", "'/api/v1/inventory/sell-item'",
@@ -131,6 +133,8 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/inventory/counts/${c.id}/post`", "`/api/v1/inventory/counts/${c.id}/cancel`",
         # G3 sandbox bank statement: each line is applied once by its bank transaction id (server-side)
         "'/api/v1/receivables/bank-import'",
+        # F106: a person says what a bank line was for (keyed; the server finds the sum and refuses any other)
+        "`/api/v1/receivables/bank-transactions/${line.id}/decisions`",
         # C3: ask the (mock) provider about a lost card answer; creates no money
         "`/api/v1/payments/${paymentId}/reconcile`",
         # office (#60 P0-2): back-office login / logout, POS settings, offline review queue
@@ -146,6 +150,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/orders/${o.id}/split`",  # 08.12: some items to another table; no money moves
         "`/api/v1/sync/quarantine/${r.id}/retry`", "`/api/v1/sync/quarantine/${r.id}/dismiss`",
         "`/api/v1/sync/quarantine/${r.id}/accept-older-price`",      # the server proves the amount; only the change is named
+        "`/api/v1/sync/quarantine/${r.id}/accept-discounts`",        # approves only what the till already gave
         "`/api/v1/sync/quarantine/${r.id}/accept-money-only`",       # the till's own amount; only what cannot move is left out
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`",
@@ -163,9 +168,12 @@ def test_ui_has_no_client_side_money_authority():
         # staff, PINs and till grants (#81): the server generates the PIN; grants are office-only
         "'/api/v1/admin/staff'",  # button audit 13.12: person + grants + generated PIN in ONE call
         "`/api/v1/admin/staff/${s.id}/pin/generate`", "`/api/v1/admin/staff/${s.id}/registers`",
+        "`/api/v1/admin/staff/${s.id}`",  # F112: name, roles and tills of the same person; refused on an older picture
         # button audit G4/G7: devices (one-time enrolment code, revoke) and leaving staff
         "'/api/v1/admin/enrollment-codes'", "`/api/v1/admin/devices/${d.id}/revoke`",
         "`/api/v1/admin/staff/${s.id}/deactivate`",
+        "`/api/v1/admin/staff/${s.id}/return`",  # F124: the same person again, with a PIN the server draws
+        "`/api/v1/admin/staff/${s.id}/pin/generate`",  # F124: when the answer with that PIN was lost
         "`/api/v1/admin/staff/${created.id}/pin/generate`",  # F116: the answer with the PIN was lost, so a new one
         "`/api/v1/admin/staff/${s.id}/credentials`",  # #60: owner gives a manager office access
         # Z report: closes a business day (office, freezes figures; moves no money)

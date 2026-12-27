@@ -1,0 +1,92 @@
+{
+ "viewports": {
+  "till": "1024x768",
+  "kitchen": "1280x800",
+  "pickup": "1024x768"
+ },
+ "steps": {
+  "cook_login": {
+   "taps": 5,
+   "keys": 0,
+   "ms": 315
+  },
+  "counter_order": {
+   "taps": 4,
+   "keys": 0,
+   "ms": 374
+  },
+  "ticket_arrives": {
+   "taps": 0,
+   "keys": 0,
+   "ms": 466
+  },
+  "cook_start": {
+   "taps": 1,
+   "keys": 0,
+   "ms": 37
+  },
+  "cook_ready": {
+   "taps": 1,
+   "keys": 0,
+   "ms": 834
+  },
+  "recall_mistake": {
+   "taps": 2,
+   "keys": 0,
+   "ms": 1147
+  },
+  "hand_over": {
+   "taps": 1,
+   "keys": 0,
+   "ms": 828
+  },
+  "table_send": {
+   "taps": 4,
+   "keys": 0,
+   "ms": 448
+  },
+  "table_ready_offline": {
+   "taps": 2,
+   "keys": 0,
+   "ms": 153
+  }
+ },
+ "budget": {
+  "cook_login": [
+   5,
+   0
+  ],
+  "counter_order": [
+   4,
+   0
+  ],
+  "ticket_arrives": [
+   0,
+   0
+  ],
+  "cook_start": [
+   1,
+   0
+  ],
+  "cook_ready": [
+   1,
+   0
+  ],
+  "recall_mistake": [
+   2,
+   0
+  ],
+  "hand_over": [
+   1,
+   0
+  ],
+  "table_send": [
+   4,
+   0
+  ],
+  "table_ready_offline": [
+   2,
+   0
+  ]
+ }
+}

@@ -779,7 +779,9 @@ class OrderLine(Base):
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
-    __table_args__ = (UniqueConstraint("order_id", "product_id"),)
+    # 0054: a bill may hold a product on several lines ("one burger without onion, one plain"), so
+    # ``id`` is what names a line. SQLite must never give a removed line's id to another line.
+    __table_args__ = ({"sqlite_autoincrement": True},)
 
 
 class KitchenTicket(Base):
@@ -1025,6 +1027,35 @@ class BankTransaction(Base):
     created_at: Mapped[datetime]
 
     __table_args__ = (UniqueConstraint("tenant_id", "bank_tx_id", name="uq_bank_tx"),)
+
+
+class BankLineDecision(Base):
+    """What a person did with bank money no invoice took by itself (append-only): put it on an
+    invoice, or closed the line with a reason. ``seq`` numbers the decisions of one line, so two
+    people deciding at the same moment cannot both spend the same money."""
+
+    __tablename__ = "bank_line_decisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    bank_transaction_id: Mapped[int] = mapped_column(ForeignKey("bank_transactions.id"))
+    seq: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(8))             # invoice | closed
+    invoice_id: Mapped[str | None] = mapped_column(ForeignKey("customer_invoices.id"), nullable=True, index=True)
+    amount_cents: Mapped[int] = mapped_column(BigInteger)    # put on the invoice; 0 when closed
+    note: Mapped[str] = mapped_column(String(200), default="")
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (
+        CheckConstraint("(kind = 'invoice' AND invoice_id IS NOT NULL AND amount_cents > 0) OR "
+                        "(kind = 'closed' AND invoice_id IS NULL AND amount_cents = 0)",
+                        name="ck_bank_line_decision_kind"),
+        UniqueConstraint("bank_transaction_id", "seq", name="uq_bank_line_decision_seq"),
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_bank_line_decision_key"),
+    )
 
 
 class MockTerminalTxn(Base):
@@ -1675,7 +1706,10 @@ class Staff(Base):
     login_locked_until: Mapped[datetime | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime]
 
-    roles: Mapped[list["StaffRole"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+    # An ended role (F112) is nobody's right: it is left out here, in the one place every check reads from.
+    roles: Mapped[list["StaffRole"]] = relationship(
+        primaryjoin="and_(Staff.id == StaffRole.staff_id, StaffRole.role != 'ended')", order_by="StaffRole.id",
+        lazy="selectin", cascade="all, delete-orphan")
     register_grants: Mapped[list["StaffRegisterGrant"]] = relationship(lazy="selectin",
                                                                        cascade="all, delete-orphan")
 
@@ -1707,7 +1741,10 @@ class StaffRegisterGrant(Base):
 
 
 class StaffRole(Base):
-    """Role of a staff member, either tenant-wide (location NULL) or for one location."""
+    """Role of a staff member, either tenant-wide (location NULL) or for one location.
+
+    The application may not delete rows here (A1): a role taken away becomes ``ended`` without a place,
+    and the next role given reuses the row. Who had what and when is in the audit log."""
 
     __tablename__ = "staff_roles"
 
@@ -1981,7 +2018,7 @@ class DayClosure(Base):
 
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
-               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
+               BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot)
 
 

@@ -19,9 +19,9 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | 1 | Päris kaardimakse; terminal on simuleeritud. Eraldi seisva pangaterminali makset ei saa ausalt kirja panna | agendi leid | eraldi makseviis „kaart, eraldi terminal“ (väike töö); siis päris liides | omanik: terminali leping |
 | 2 | Tšeki ja köögipileti trükk puudub | agendi leid | trükijärjekord ja printeri sild | omanik: printeri mudel |
 | 3 | Tšekil on „SIMULEERITUD / DEMO“, puuduvad registrikood, KMKR ja aadress | koodist | ettevõtte andmed ja päris tšeki vorm | raamatupidaja: sisu |
-| 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | koodist | eraldi read oma märkuse, käigu ja soodustusega | – |
+| 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | koodist | eraldi read oma märkuse, käigu ja soodustusega. **Mustandis #323** (server #315 ja kassa ekraan koos); ühendamine ja jagamine lauda, kus sama toode on teise märkusega, mustandis `claude/nice-cray-fuhgkn` | – |
 | 5 | Hinnaga lisandid ja kohustuslikud valikud puuduvad | agendi leid | lisandite rühmad hinna ja laomõjuga (vajab rida 4) | omanik: reeglid |
-| 6 | Paigaldus ja uuendamine puuduvad; varundus katkes, kui andmebaas samal ajal muutus (F87) | varundus korratud ja parandatud, ühendatud #310 | vaata mustandit #203, seejärel uuendus ja tagasipööramine | omanik: kus server asub |
+| 6 | Paigaldus ja uuendamine: mustand #203 (oma serveri pakett, varundus, uuendus tagasipööramisega); varundus katkes, kui andmebaas samal ajal muutus (F87) | varundus korratud ja parandatud, ühendatud #310 | päris arvutis proovimata | omanik: kus server asub |
 | 7 | Üksi töötav omanik ei saa hinda kinnitada ega kaardimüüki tagastada, sest vaja on teist inimest | agendi leid | ühe inimese režiim, mis jätab jälje | omanik: kas lubada |
 
 ## 2. Vead, mis tuleb parandada
@@ -52,7 +52,8 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Pilootrežiim luges simuleeritud kaardimakse pärisrahaks (F82) | korratud | ühendatud #305 |
 | Kassa jäi lukku, kui teine seade samal hetkel sama arvet muutis või maksis (F83) | korratud | ühendatud #305 |
 | Kontoris tegi teine vajutus aeglase võrguga laokauba, tooterühma või PIN-i kaks korda (F86) | korratud | ühendatud #307 |
-| Võlgade kokkuvõte loeb ainult 200 viimast arvet | agendi leid | |
+| Võlgade kokkuvõte loeb ainult 200 viimast arvet (F61) | korratud | mustand `claude/nice-cray-x7lqut` (sisaldab #293) |
+| Valesti viidatud makset ja ülemakset ei saanud kontoris arvega siduda ega üle vaadatuks märkida (F106) | korratud | mustand `claude/nice-cray-4s2w74` (alus #338) |
 | Perioodi CSV ja arvete kokkuvõte panid tagastuse algse müügi perioodi (F76) | korratud | ühendatud #300 |
 | Tootekaardi triipkood ei tööta kassas; skanneri Enter vajutas viimati puudutatud nuppu ja lisas vale toote (F80) | korratud | ühendatud #309 |
 | Makseaknas või muul summa väljal skaneeritud kood muutis summat: lühike kood sai saadud rahaks või lisas vaba summana 471,00 €, pikk kood jättis välja vigaseks (F84) | korratud | ühendatud #309 |
@@ -97,9 +98,12 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    Mustand `claude/own-place-costs`: koha juht näeb teiste kohtade koguseid, aga mitte omahindu (F119).
 6. Tellimus tarnijale ja miinimumkogused.
    Ühendatud #345: miinimum ja soovitud kogus lao kaupa, tellimisnimekiri tarnijate kaupa.
-   Mustand `claude/purchase-orders`: tellimus on dokument (teel, osaliselt saabunud, lõpetatud); teel olevat kaupa ei
+   #355: tellimus on dokument (teel, osaliselt saabunud, lõpetatud); teel olevat kaupa ei
    pakuta uuesti; saabunud kauba arve või saateleht on tellimusest ette täidetud.
-   Veel puudu: saatmine programmist, miinimumita kauba lisamine tellimusele.
+   Mustand `claude/order-any-goods`: tellida saab ka kaupa, mis ei ole alla miinimumi, ja teha tellimuse ilma puuduseta.
+   Mustand `claude/nice-cray-xbdsrh`: teel olevat kaupa ei saa kasutusest võtta (F120); tellimata kaup tellimuse
+   mustandil on tellimisnimekirjas näha (F121); kauba nupp „Muuda“ mahub telefoni ekraanile (F122).
+   Veel puudu: saatmine programmist.
 7. Arve dokument firmakliendile (PDF, saatmine).
 8. Raamatupidamise väljund valitud programmi.
 9. Kaubakaardi ja tarnija andmete parandamine; vanade ostuarvete otsing.
@@ -107,6 +111,9 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    firma õigusega; ühik jääb); vana dokumendi leiab numbri, tarnija, kauba ja kuupäeva järgi (F100–F102).
    Ühendatud #339: kauba saab kasutusest võtta ja tagasi tuua; seda ei lubata, kui kaupa on laos või
    midagi seda kasutab. Veel puudu: kahe sama kauba kokkupanek.
+   Mustand `claude/goods-used-in`: kauba juures on näha, millistes retseptides seda kasutatakse ja kui palju; seal saab
+   koguse parandada või kauba kõigis või osas retseptides teise vastu vahetada (uued versioonid, müüdu ei muutu).
+   Mustand `claude/swap-cost`: enne salvestamist on iga retsepti juures näha senine ja uus omahind.
 
 ## 4. Suuremad otsused hiljemaks
 
@@ -124,3 +131,10 @@ broneeringud, QR- ja veebitellimus, püsikliendid ja kinkekaardid, tööaeg, tei
 
 Päris seadmed, kiirus koormuse all, Eesti õiguse nõuded, teiste kassade praegused funktsioonid. Väidet
 „parem kui maailma parimad kassad“ saab tõendada ainult päris restoranis, mõõdetud proovipäevaga.
+
+### G2 eristus – 25.12 PRIME sõltumatu kontroll
+- Laorühm (`item_groups`) klassifitseerib füüsilist kaupa; retsept ja laoarvestus viitavad kauba ID-le.
+- Müügitoodete rühm (`product_groups`) on põhiklassifikatsioon ja uue toote soovituslike maksu-/jaamaväärtuste allikas. Olemasolevat maksu ega valmistuskohta rühma muutus ei kirjuta üle. Arhiveerimise kaitsed peavad vastama laorühmadele.
+- Kassamenüü kolmas puu on seni **LÜNK**: `catalog.py` annab kassale `groups.get(p.group_id) or p.category`; `app.mjs` filtreerib üht category väärtust. Müügi põhirühma muutus muudab täna menüüd. #40 on olemasolev töö, mitte uus dubleeriv moodul.
+- #40 vastuvõtt: toote üks püsiv ID, kaks kuvamisrühma samal kassal ja kaks müügikohta (nt Illu Kuumad joogid, Vihmametsa Hommik), eraldi nuputekst/järjekord, avaldatud menüü versioon, offline viimane kinnitatud versioon. Rühma ümbertõstmine ei muuda kassamenüüd ega ajaloolist aruannet/laoväärtust; asukohale määratud menüü ei anna müügiõigust teise asukoha eest. Eelvaade enne avaldamist. Kassa sorteerimine ja otsing jäävad lihtsaks. Ei uut migratsiooni enne ühise 0053/0054/0055 järjekorra kontrolli.
+- Võrdlus: [Odoo 19 POS categories](https://www.odoo.com/documentation/19.0/applications/sales/point_of_sale/products.html) eraldi POS-kategooriad ja kassaspetsiifiline piirang. AXARi ärireeglid ja lojaalne tehinguajalugu jäävad eraldatuks; konkurendi koodi ei kopeerita.

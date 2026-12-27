@@ -18,7 +18,7 @@ const TILL_ROLES = ['cashier', 'waiter', 'kitchen', 'manager'];
 const OFFICE_ROLES = new Set(['manager', 'owner']);
 
 export function createStaffOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const st = { staff: [], registers: [], places: [], open: null, openAccess: null, shownPin: null, shownTotp: null, confirmOff: null };
+  const st = { staff: [], registers: [], places: [], open: null, openAccess: null, shownPin: null, shownTotp: null, confirmOff: null, change: null };
   const drafts = createDrafts(el);
   /** The reason beside the button; the field it is about is marked and gets the cursor. */
   const refuse = (msg, text, input) => { msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input); };
@@ -71,6 +71,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const pin = el('strong', 'pin-once'); pin.id = 'staff-pin-value'; pin.textContent = st.shownPin.pin;
     box.append(el('span', null, `Uus PIN töötajale ${st.shownPin.name}: `), pin,
       el('p', 'muted', 'Anna see töötajale isiklikult. Seda ei näidata enam kunagi ega salvestata loetaval kujul.'),
+      ...(st.shownPin.access ? [el('p', 'muted', 'Vana kontori ligipääs enam ei kehti. Vajaduse korral annab omanik uue.')] : []),
       button('Peida', 'secondary-btn', 'staff-pin-hide', () => { st.shownPin = null; box.remove(); }));
     return box;
   }
@@ -138,6 +139,10 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const msg = el('div'); msg.setAttribute('role', 'status');
     const save = button('Lisa ja genereeri PIN', 'primary-btn', 'staff-new-save', async () => {
       if (!name.value.trim()) { refuse(msg, 'Sisesta nimi.', name); return; }
+      if (st.staff.some((s) => !s.active && s.display_name === name.value.trim())) {
+        refuse(msg, `${name.value.trim()} on siin varem töötanud. Vajuta nimekirjas tema juures „Too tagasi tööle“. Kui see on teine inimene, lisa nimele täht või perekonnanimi.`, name);
+        return;
+      }
       try {
         const everywhere = loc.value === 'all';
         // #81 explicit grants: the new person may work on this location's tills (changeable under "Kassad").
@@ -160,6 +165,71 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     return wrap;
   }
 
+  // F112: a name with a typo, a promotion or a move to another place. It stays the same person: PIN and history.
+  const formOf = (s) => `c${s.id}/`;
+  function openChange(s) {
+    drafts.drop(formOf(s));
+    // What the person looked like when the form was opened: the server refuses a change based on an older picture.
+    st.change = { id: s.id, version: s.version, next: s.roles.length,
+      rows: s.roles.map((r, i) => ({ key: i, role: r.role, loc: r.location_id })) };
+  }
+  function closeChange(s) { drafts.drop(formOf(s)); st.change = null; }
+
+  /** The tills after the change: kept where a role remains; at a place that is new, all its tills, as for a new person. */
+  function tillsAfter(s, roles) {
+    const at = (rows, loc) => rows.some((r) => r.location_id === null || r.location_id === loc);
+    return st.registers.filter((r) => at(roles, r.location.id)
+      && (s.register_ids.includes(r.id) || (!at(s.roles, r.location.id) && r.active !== false))).map((r) => r.id);
+  }
+
+  function changeEditor(s, body, msg) {
+    const box = el('fieldset', 'staff-grants'); box.id = 'staff-change';
+    box.append(el('legend', null, `Muuda: ${s.display_name}`));
+    const name = el('input'); name.id = 'staff-change-name'; name.maxLength = 100; name.value = s.display_name;
+    drafts.hold(name, `${formOf(s)}name`);
+    box.append(field('Nimi', name));
+    const read = [];
+    for (const r of st.change.rows) {
+      const line = el('div', 'staff-role'); line.dataset.role = String(r.key);
+      const role = el('select'); role.className = 'staff-change-role';
+      // The owner's role is shown when the person has it; it is not offered to others here, as when adding.
+      for (const k of r.role === 'owner' ? ['owner', ...TILL_ROLES] : TILL_ROLES) { const o = el('option', null, ROLE_ET[k]); o.value = k; role.append(o); }
+      role.value = r.role;
+      const loc = el('select'); loc.className = 'staff-change-place';
+      for (const p of st.places) { const o = el('option', null, p.name); o.value = String(p.id); loc.append(o); }
+      const all = el('option', null, 'Kõik asukohad'); all.value = 'all'; loc.append(all);
+      loc.value = r.loc === null ? 'all' : String(r.loc);
+      drafts.hold(role, `${formOf(s)}${r.key}/role`); drafts.hold(loc, `${formOf(s)}${r.key}/loc`);
+      read.push(() => ({ role: role.value, location_id: loc.value === 'all' ? null : Number(loc.value) }));
+      line.append(field('Roll', role), field('Asukoht', loc));
+      if (st.change.rows.length > 1) {
+        line.append(button('Eemalda roll', 'secondary-btn staff-role-remove', null, () => {
+          st.change.rows = st.change.rows.filter((x) => x !== r); render(body);
+        }));
+      }
+      box.append(line);
+    }
+    const more = button('Lisa roll', 'secondary-btn', 'staff-role-add', () => {
+      st.change.rows.push({ key: st.change.next++, role: 'cashier', loc: st.places[0]?.id ?? null }); render(body);
+    });
+    const save = button('Salvesta muudatused', 'primary-btn', 'staff-change-save', async () => {
+      if (!name.value.trim()) { refuse(msg, 'Sisesta nimi.', name); return; }
+      const roles = read.map((x) => x());
+      try {
+        const { data } = await call(`/api/v1/admin/staff/${s.id}`, { method: 'PUT', body: {
+          display_name: name.value.trim(), roles, register_ids: tillsAfter(s, roles), version: st.change.version } });
+        closeChange(s); announce(`${data.display_name}: muudatused salvestatud`);
+        await render(body);
+      } catch (e) { refuse(msg, errText(e), /with this name already/.test(e.message) ? name : null); }
+    });
+    enterSteps([name], save);
+    const back = button('Loobu', 'secondary-btn', 'staff-change-cancel', () => { closeChange(s); render(body); });
+    const acts = el('div', 'q-actions'); acts.append(save, more, back, drafts.mark(formOf(s)));
+    box.append(el('p', 'muted', 'PIN jääb samaks. Uues kohas saab ta kõik sealsed kassad; täpsemalt saab valida nupu „Kassad“ alt. '
+      + 'Kui juhi roll kaob, lõpeb ka kontori ligipääs.'), acts);
+    return box;
+  }
+
   function row(s, body) {
     const li = el('li', `recon-row ${s.active ? 'ok' : 'warning'}`); li.dataset.staff = s.id;
     const roles = s.roles.map((r) => `${ROLE_ET[r.role] || r.role} · ${locName(r.location_id)}`).join(', ');
@@ -172,8 +242,23 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const office = s.has_back_office_login ? ` · Kontor: ${s.login}` : '';
     const info = el('p', 'muted staff-info', `${s.active ? '' : 'Deaktiveeritud · '}${pinState} · Kassad: ${granted}${office}`);
     li.append(top, info);
-    if (!s.active) return li;
     const msg = el('div'); msg.setAttribute('role', 'status');
+    if (!s.active) {
+      // F124: the same person again, with the roles and tills shown above; the PIN is always a new one.
+      const back = button('Too tagasi tööle', 'secondary-btn staff-return', null, async () => {
+        try {
+          const { data } = await call(`/api/v1/admin/staff/${s.id}/return`, { method: 'POST' });
+          // The repeated answer comes without the PIN, as when adding a person (F116).
+          if (!data.pin) data.pin = (await call(`/api/v1/admin/staff/${s.id}/pin/generate`, { method: 'POST' })).data.pin;
+          st.shownPin = { name: data.display_name, pin: data.pin, access: s.has_back_office_login };
+          announce(`${data.display_name} on tagasi tööl`);
+          await render(body);
+        } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+      });
+      const acts = el('div', 'q-actions'); acts.append(back);
+      li.append(acts, msg);
+      return li;
+    }
     const gen = button(s.has_pin ? 'Genereeri uus PIN' : 'Genereeri PIN', 'secondary-btn staff-gen-pin', null, async () => {
       try {
         const { data } = await call(`/api/v1/admin/staff/${s.id}/pin/generate`, { method: 'POST' });
@@ -193,13 +278,19 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
         } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
       })
       : button('Deaktiveeri', 'secondary-btn staff-deactivate', null, () => { st.confirmOff = s.id; render(body); });
-    const actions = el('div', 'q-actions'); actions.append(gen, edit);
+    const changing = st.change?.id === s.id;
+    const alter = button('Muuda', 'secondary-btn staff-change-open', null, () => {
+      if (changing) closeChange(s); else openChange(s);
+      render(body);
+    });
+    const actions = el('div', 'q-actions'); actions.append(alter, gen, edit);
     if (s.roles.some((r) => OFFICE_ROLES.has(r.role))) {
       actions.append(button(s.has_back_office_login ? 'Uus kontori parool' : 'Anna kontori ligipääs',
         'secondary-btn staff-office-access', null, () => { st.openAccess = st.openAccess === s.id ? null : s.id; render(body); }));
     }
     actions.append(off);
     li.append(actions);
+    if (changing) li.append(changeEditor(s, body, msg));
     if (st.open === s.id) li.append(grantsEditor(s, body, msg));
     if (st.openAccess === s.id) li.append(accessEditor(s, body, msg));
     li.append(msg);

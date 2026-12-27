@@ -1,6 +1,7 @@
 """An order to a supplier is a document (roadmap 3.6): sent once, arriving in parts, and counted while on its way."""
 
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -149,3 +150,118 @@ def test_a_wrong_order_is_refused_and_leaves_nothing(k):  # noqa: F811
     assert arrive(k, good["id"], "V-1", KG, status=422) and arrive(k, "pole", "V-2", KG, status=404)
     mine = order(k, KG, on_way=10 * KG).json()
     assert arrive(k, mine["id"], "V-3", KG, warehouse_id=k["second"], status=422)
+
+
+def goods(k, who=None, wh=None, status=200):  # noqa: F811
+    r = (who or k["adm"]).get(f"{INV}/orderable?warehouse_id={wh or k['w1']}")
+    assert r.status_code == status, r.text
+    return {x["item_id"]: x for x in r.json()["lines"]} if status == 200 else None
+
+
+def test_any_goods_can_be_ordered_with_what_is_known_of_them(k):  # noqa: F811
+    x = goods(k)[k["item"]]                                            # no minimum, never bought
+    assert (x["min_qty_micro"], x["supplier_id"], x["pack_id"], x["unit_cost_micro"], x["order_qty_micro"]) == (None, None, None, None, 0)
+    buy(k, "A-1", 4 * KG, 800)
+    order(k, 3 * KG)
+    x = goods(k)[k["item"]]
+    assert (x["qty_micro"], x["on_way_qty_micro"], x["supplier_id"]) == (4 * KG, 3 * KG, k["sup"])
+    assert x["unit_cost_micro"] is not None
+    there = goods(k, wh=k["w2"])[k["item"]]                            # the numbers of that warehouse, not of this one
+    assert (there["qty_micro"], there["on_way_qty_micro"]) == (0, 0)
+    level(k, 10 * KG)                                                  # the same goods say the same in both lists
+    low, = lines(k)
+    x = goods(k)[k["item"]]
+    assert {f: x[f] for f in low if f not in ("order_qty_micro", "pack_count", "net_cents")} \
+        == {f: low[f] for f in low if f not in ("order_qty_micro", "pack_count", "net_cents")}
+
+
+def test_goods_out_of_use_are_not_offered(k):  # noqa: F811
+    new = k["adm"].post(f"{INV}/items", {"name": "Vana kaup", "kind": "ingredient", "uom": "kg"}).json()["id"]
+    assert new in goods(k)
+    r = k["adm"].put(f"{INV}/items/{new}/in-use", {"active": False})
+    assert r.status_code == 200, r.text
+    assert new not in goods(k)
+
+
+def test_a_place_manager_is_offered_goods_for_the_own_warehouse_only(k, shop, world):  # noqa: F811
+    m = manager_office(shop, world, shop["manager"])
+    buy(k, "K-1", 4 * KG, 800, wh=k["w2"])
+    goods(k, m, k["w2"], status=403)
+    goods(k, wh=999, status=404)
+    x = goods(k, m)[k["item"]]                                         # where another place buys, and for how much, is not said
+    assert (x["supplier_id"], x["unit_cost_micro"]) == (None, None)
+
+
+def test_goods_the_kitchen_makes_are_not_bought(k):  # noqa: F811
+    dough = k["adm"].post(f"{INV}/items", {"name": "Tainas", "kind": "finished", "uom": "kg"}).json()["id"]
+    assert dough in goods(k)
+    r = k["adm"].post(f"{INV}/recipes", {"output_item_id": dough, "yield_micro": KG, "valid_from": "2026-03-01",
+                                         "lines": [{"item_id": k["item"], "qty_micro": KG}]})
+    assert r.status_code == 201, r.text
+    assert dough not in goods(k) and k["item"] in goods(k)
+
+
+def in_use(k, active, item=None):  # noqa: F811
+    return k["adm"].put(f"{INV}/items/{item or k['item']}/in-use", {"active": active})
+
+
+def test_goods_on_their_way_stay_in_use(k):  # noqa: F811
+    """F120: else the server refuses the paper of goods that did come."""
+    o = order(k, 10 * KG, wh=k["w1"]).json()
+    r = in_use(k, False)
+    assert r.status_code == 409 and "these goods are ordered and on their way" in r.text, r.text
+    assert k["adm"].put(f"{INV}/orders/{o['id']}", {"closed": True}).status_code == 200    # nothing more comes
+    assert in_use(k, False).status_code == 200
+    back = k["adm"].put(f"{INV}/orders/{o['id']}", {"closed": False})                      # it comes after all
+    assert back.status_code == 409 and "these goods are out of use" in back.text
+    assert orders(k)[0]["state"] == "closed"                                               # refused whole
+    assert in_use(k, True).status_code == 200
+    assert k["adm"].put(f"{INV}/orders/{o['id']}", {"closed": False}).json()["state"] == "open"
+
+
+def test_only_what_is_still_missing_holds_the_goods(k):  # noqa: F811
+    other = k["adm"].post(f"{INV}/items", {"sku": "SOOL", "name": "Sool", "kind": "ingredient", "uom": "kg"}).json()["id"]
+    line = {"was_on_way_micro": 0, "qty_micro": 2 * KG}
+    o = k["adm"].post(f"{INV}/orders", {"supplier_id": k["sup"], "warehouse_id": k["w1"], "lines": [
+        {"item_id": k["item"], **line}, {"item_id": other, **line}]}).json()
+    note = arrive(k, o["id"], "A-1", 2 * KG)
+    back = k["adm"].post(f"{INV}/documents/{note['id']}/returns", {"item_id": k["item"], "qty_micro": 2 * KG, "return_no": "T-1"})
+    assert back.status_code in (200, 201), back.text                                       # came, went back: none left
+    assert in_use(k, False).status_code == 200                                             # its line is done
+    assert in_use(k, False, other).status_code == 409                                      # this one still comes
+    # closing and reopening asks only about what is missing, not about the goods that came
+    for closed in (True, False):
+        assert k["adm"].put(f"{INV}/orders/{o['id']}", {"closed": closed}).status_code == 200
+
+
+@pytest.mark.skipif(not os.environ.get("AXAR_TEST_PG"), reason="needs PostgreSQL")
+def test_ordering_and_taking_out_of_use_at_the_same_moment(k):  # noqa: F811
+    for n in range(6):
+        item = k["adm"].post(f"{INV}/items", {"sku": f"K-{n}", "name": f"Kaup {n}", "kind": "ingredient", "uom": "kg"}).json()["id"]
+        with ThreadPoolExecutor(2) as pool:
+            a = pool.submit(order, k, KG, item=item)
+            time.sleep(n * 0.01)                                       # each of them comes first at times
+            b = pool.submit(in_use, k, False, item)
+            assert sorted((a.result().status_code, b.result().status_code)) in ([200, 409], [201, 409])
+
+
+def test_goods_nobody_ordered_on_the_paper_of_an_order_are_said(k):  # noqa: F811
+    """F121: the draft of an open order hides only what that order still waits for."""
+    level(k, 10 * KG)
+    other = k["adm"].post(f"{INV}/items", {"sku": "SOOL", "name": "Sool", "kind": "ingredient", "uom": "kg"}).json()["id"]
+    o = order(k, 5 * KG, item=other).json()
+    arrive(k, o["id"], "A-1", 3 * KG, post=False)                      # the supplier sent flour with the salt
+    assert [(x["on_way_qty_micro"], x["draft_qty_micro"]) for x in lines(k)] == [(0, 3 * KG)]
+
+
+def test_more_on_the_drafts_than_the_order_still_waits_for_is_said_once(k):  # noqa: F811
+    level(k, 20 * KG)
+    o = order(k, 5 * KG).json()
+    arrive(k, o["id"], "A-1", 2 * KG)
+    arrive(k, o["id"], "A-2", 2 * KG, post=False)                      # 3 still missing, 2 of them on paper
+    said = lambda: [(x["qty_micro"], x["on_way_qty_micro"], x["draft_qty_micro"]) for x in lines(k)]  # noqa: E731
+    assert said() == [(2 * KG, 3 * KG, 0)]
+    arrive(k, o["id"], "A-3", 4 * KG, post=False)                      # 6 on two papers: 3 more than missing
+    assert said() == [(2 * KG, 3 * KG, 3 * KG)]
+    k["adm"].put(f"{INV}/orders/{o['id']}", {"closed": True})
+    assert said() == [(2 * KG, 0, 6 * KG)]

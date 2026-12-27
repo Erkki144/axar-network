@@ -309,7 +309,7 @@ def set_item_use(s: Session, tenant_id: str, item_id: int, *, active: bool, toda
     late sale or a refund still moves them. Refused while there is stock, or something that would use them.
     The other side is ``_usable``: nothing new is tied to goods out of use, whichever comes first.
     Does not commit; returns the item and {field: [before, after]}."""
-    from . import catalog
+    from . import catalog, stock_order
 
     catalog._turn(s, tenant_id, "sku")                     # as update_item: number, tree, row
     it = _item(s, tenant_id, item_id, lock=True)
@@ -349,6 +349,9 @@ def set_item_use(s: Session, tenant_id: str, item_id: int, *, active: bool, toda
             SupplierDocumentLine.item_id == item_id).order_by(SupplierDocument.created_at, SupplierDocument.id).limit(1))
         if draft is not None:
             raise Conflict(f"these goods are on a draft document: {draft}")
+        ordered = stock_order.still_ordered(s, tenant_id, item_id)
+        if ordered is not None:
+            raise Conflict(f"these goods are ordered and on their way: {ordered}")
     it.active = active
     s.flush()
     return it, changed

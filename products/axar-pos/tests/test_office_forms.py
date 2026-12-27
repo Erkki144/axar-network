@@ -54,7 +54,7 @@ def test_every_refusal_of_the_stock_is_said_in_estonian():
     words = (ROOT / "static/office/stock-words.mjs").read_text(encoding="utf-8")
     said = re.findall(r"^  \[/(.+?)/, \(", words, re.M)
     assert len(said) > 60
-    server = _refusals("inventory.py") + _refusals("item_groups.py") + _refusals("stock_order.py")
+    server = _refusals("inventory.py") + _refusals("item_groups.py") + _refusals("stock_order.py") + _refusals("recipe_use.py")
     english = [(n, w) for n, w in server if not w.startswith(WORKER + ESTONIAN) and not any(re.search(r, w) for r in said)]
     assert not english, english
     lost = [r for r in said if r != "^Viga 422$" and not any(re.search(r, w) for _, w in server)]
@@ -83,7 +83,7 @@ def _said_in(name, functions):
                 continue
             kind = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
             if kind not in ("Conflict", "NotFound", "Forbidden", "InvalidGrant", "InvalidCredentials", "Locked", "WeakSecret",
-                            "BadMapCell", "InvalidRoute", "TableBusy"):
+                            "BadMapCell", "InvalidRoute", "TableBusy", "BankLineChanged", "InvalidPayment", "IdempotencyConflict"):
                 continue
             arms = [node.args[0].body, node.args[0].orelse] if isinstance(node.args[0], ast.IfExp) else [node.args[0]]
             for a in arms:
@@ -96,11 +96,13 @@ def _said_in(name, functions):
 SETUP = {
     "auth.py": ["password_login", "create_enrollment_code", "revoke_device", "require_admin", "_check_roles", "check_password",
                 "create_staff_ready", "_managed_staff", "generate_pin", "set_register_grants", "set_back_office_credentials",
-                "deactivate_staff"],
+                "change_staff", "_lock_managed",
+                "deactivate_staff", "return_staff"],
     "api.py": ["admin_location_create", "admin_location_update", "admin_register_create", "admin_register_update", "_admin_kitchen",
                "admin_kitchen_create", "admin_kitchen_update", "_cell_conflict", "_table_race", "admin_table_create",
                "admin_table_update", "admin_kitchen_timers", "admin_kitchen_routes", "pos_settings_put"],
     "orders.py": ["set_table_active"],
+    "payments.py": ["decide_bank_line", "bank_line"],
 }
 
 
