@@ -32,6 +32,7 @@ from sqlalchemy import func, null, or_, select
 from sqlalchemy.orm import Session
 
 from . import events
+from .search_text import literal_contains
 from .models import (
     Item,
     Location,
@@ -395,8 +396,7 @@ def list_products(s: Session, tenant_id: str, *, group_id: int | None = None, in
     if group_id is not None:
         q = q.where(Product.group_id == group_id)
     if query:
-        like = f"%{query.strip().lower()}%"
-        q = q.where(func.lower(Product.name).like(like) | func.lower(Product.sku).like(like))
+        q = q.where(literal_contains(s, Product.name, query) | literal_contains(s, Product.sku, query))
     return [_product_out(p) for p in s.scalars(q.order_by(Product.name).limit(500))]
 
 

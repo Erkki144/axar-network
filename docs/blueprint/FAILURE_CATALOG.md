@@ -157,6 +157,8 @@ Koodi teistest süsteemidest ei kopeerita. Võetakse ainult rikkeklass ja disain
 | F122 | Telefonis jäi kaubaloendi nupp „Muuda“ ekraani servast välja, sest „Kus kasutatakse“ võttis kogu rea | #357 ülevaatus 27.12, mõõdetud 390 px ekraanil | nupud jagavad rea või lähevad teineteise alla | `tests_e2e/test_phone_tables_ui.py::test_the_buttons_of_goods_fit_on_a_phone` |
 | F123 | Uue tellimuse tarnija valimisel ei viinud leht kaupade juurde, kui laoseis samal hetkel muutus: joonistas reaalajas uuendus ja fookuse soov kadus | CI #358 27.12, korratud testiga | soov jääb meelde ja selle täidab see, kes lehe joonistab | `tests_e2e/test_stock_order_ui.py::test_a_live_update_does_not_lose_the_way_to_the_new_order` |
 
+| F132 | PostgreSQL C-lokaadis kadusid ÕÄÖÜŠŽ sisaldavate nimetuste otsingutulemused; müügitoodete otsingus % ja _ toimisid metamärkidena | PRIME 27.12 100 000 lao- ja müügitoote sünteetiline registritest ning SQLite tegelik API: ÕUNA 0 / 1, % tagastas kõrvalised tooted | Ühine otsinguavaldis teisendab eesti tähestiku sõltumata PG lokaadist ning kasutab tekstiotsingu metamärkide escapingut; laokaubad, müügitooted, tarnijapaberid. Ei muuda tooteidentiteeti, ladu ega raha. | `tests/test_prime_literal_search.py::test_product_goods_and_paper_search_is_literal_and_case_insensitive` |
+
 ## Kontrollitavad esmased allikad
 
 - F01, F02, F18, F22, F26: [Fowler: Accounting Patterns](https://martinfowler.com/eaaDev/AccountingNarrative.html), [ERPNext immutable ledger](https://docs.frappe.io/erpnext/immutable-ledger-in-erpnext).

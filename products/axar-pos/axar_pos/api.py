@@ -45,6 +45,7 @@ from . import __version__, auth, authority, availability, browser_guard, card_re
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
+from .search_text import literal_contains
 from .money import format_eur
 from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Product, Refund, Register,
                      Sale, StockCount, Tenant)
@@ -3997,9 +3998,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if in_use is not None:
             stmt = stmt.where(inventory.Item.active.is_(in_use))
         if q and q.strip():
-            part = q.strip().lower()
-            stmt = stmt.where(func.lower(inventory.Item.name).contains(part, autoescape=True)
-                              | func.lower(inventory.Item.sku).contains(part, autoescape=True))
+            stmt = stmt.where(literal_contains(s, inventory.Item.name, q)
+                              | literal_contains(s, inventory.Item.sku, q))
         return [{"id": i.id, "sku": i.sku, "name": i.name, "kind": i.kind, "uom": i.uom, "group_id": i.group_id,
                  "active": i.active}
                 for i in s.scalars(stmt.order_by(inventory.Item.name))]
