@@ -121,6 +121,7 @@ def test_ui_has_no_client_side_money_authority():
         # goods and suppliers that exist are corrected (names, numbers, kind, group; audited, no stock, no money)
         "`/api/v1/inventory/items/${r.id}`", "`/api/v1/inventory/items/${r.id}/in-use`", "`/api/v1/inventory/suppliers/${r.id}`",
         "'/api/v1/inventory/recipes'",
+        "`/api/v1/inventory/items/${r.id}/used-in/preview`",  # what the recipes cost now and after; saves nothing
         "`/api/v1/inventory/items/${r.id}/used-in`",  # other goods or another quantity in many recipes: new versions, audited
         "'/api/v1/inventory/sell-item'",  # G8: which stock item an offer takes (no money moves)
         # the product card's stock part: a new ingredient or a ready item, its group, "takes nothing from stock"

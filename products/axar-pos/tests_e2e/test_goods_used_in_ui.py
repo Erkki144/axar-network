@@ -132,3 +132,29 @@ def test_on_the_stock_card_and_with_goods_made_on_the_way(page):  # noqa: F811
     p.click("#use-save")
     expect(p.locator("#use-msg")).to_contain_text("Kartul → Varajane kartul. Muudetud retsepte: 3.")
     expect(p.locator("#inv-use > summary")).to_have_text("Kus kasutatakse (0)")
+
+
+def test_the_cost_before_and_after_is_seen_before_saving(page):  # noqa: F811
+    p = page
+    ids, (a, b) = start(p)
+    invoice(p, "K-1", "Kartul")                                         # 2 euros a kilo
+    show(p)
+    expect(row(p, b).locator(".use-cost")).to_contain_text("Omahind 3,00 €")
+    expect(row(p, "Supipõhi").locator(".use-cost")).to_have_text("Omahind 0,40 €/kg")
+    expect(row(p, a).locator(".use-cost")).to_contain_text("Peet: ostuhinda veel ei ole")
+    p.select_option("#use-to", label="Peet (kg)")
+    expect(row(p, b).locator(".use-cost")).to_contain_text("Peet: ostuhinda veel ei ole")
+    p.click("#use-cancel")
+    p.click("#use-back")
+    invoice(p, "P-1", "Peet", net="50,00")                              # 5 euros a kilo
+    show(p)
+    p.select_option("#use-to", label="Peet (kg)")
+    expect(row(p, b).locator(".use-cost")).to_contain_text("Omahind 3,00 € → 7,50 €, toorainekulu ")
+    row(p, b).locator(".use-qty").fill("1")
+    expect(row(p, b).locator(".use-cost")).to_contain_text("Omahind 3,00 € → 5,00 €")
+    row(p, b).locator(".use-qty").fill("")
+    expect(row(p, b).locator(".use-cost")).to_have_text("")
+    expect(row(p, "Supipõhi").locator(".use-cost")).to_have_text("Omahind 0,40 €/kg → 1,00 €/kg")
+    row(p, b).locator(".use-qty").fill("1")
+    expect(row(p, b).locator(".use-cost")).to_contain_text("Omahind 3,00 € → 5,00 €")
+    shot(p, "use-cost")

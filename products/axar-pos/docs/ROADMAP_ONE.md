@@ -109,6 +109,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    midagi seda kasutab. Veel puudu: kahe sama kauba kokkupanek.
    Mustand `claude/goods-used-in`: kauba juures on näha, millistes retseptides seda kasutatakse ja kui palju; seal saab
    koguse parandada või kauba kõigis või osas retseptides teise vastu vahetada (uued versioonid, müüdu ei muutu).
+   Mustand `claude/swap-cost`: enne salvestamist on iga retsepti juures näha senine ja uus omahind.
 
 ## 4. Suuremad otsused hiljemaks
 
