@@ -88,7 +88,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 3. Retsepti kaoprotsent: koostisosa juures kadu %, laost võetav kogus arvutatakse (`claude/recipe-loss`, mustand). Allergeenid: kauba juures märgib inimene 14 ELi allergeeni, toote oma arvutatakse retseptist
    (`claude/allergens`, mustand); kassas ja tšekil neid veel ei näe.
 4. E-arve faili lugemine: originaal jääb alles, inimene kinnitab read.
-5. Koondarve mitmele saatelehele: programmeeritud ja testitud (`claude/collective-invoice`, migratsioon 0077), sõltumatult kontrollimata. Teha: kreeditarve, taara ja teenuse read.
+5. Koondarve mitmele saatelehele: programmeeritud ja testitud (`claude/collective-invoice`, migratsioon 0077), sõltumatult kontrollimata. Tarnija võlg ja kreeditarve tagastatud ning puudu tulnud kauba eest: programmeeritud ja testitud (`claude/supplier-credit`, migratsioon 0078). Teha: hilisem allahindlus kreeditarvega (muudab omahinda), taara ja teenuse read.
    Ühendatud #340: kontori ja lao vormid täidetakse ühtemoodi, ka telefonis.
    Ühendatud #343: ostuarve vorm näitab täitmise ajal kogusummat ja võrdleb seda paberiga.
    Ühendatud #344: rida näitab ühiku hinda eelmise ostu kõrval ja hoiatab, kui see erineb palju.

@@ -597,6 +597,103 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     body.replaceChildren(head, el('p', 'muted', 'Uue tarnija saab lisada ostuarvet või saatelehte sisestades.'), msg, ...(st.suppliers.length ? [field('Otsi tarnijat', q), table] : [el('p', 'muted-p', 'Tarnijaid veel pole.')]));
   }
 
+  /** What the suppliers owe back (goods sent back, goods that never came), and the credit notes that settled it.
+   * The accountant has the paper in hand: ticks what it is for, the amounts stand there already. */
+  async function renderCredits(body, ok = '') {
+    const gen = ++docsGen; let owed; let notes;
+    try {
+      [{ data: owed }, { data: notes }, { data: st.suppliers }] = await Promise.all(
+        ['credits/owed', 'credits', 'suppliers'].map((x) => api(`/api/v1/inventory/${x}`)));
+    } catch (e) { if (gen === docsGen) body.replaceChildren(stateBox('error', errText(e))); return; }
+    if (gen !== docsGen || !body.isConnected) return;
+    const nameOf = (id) => st.suppliers.find((x) => x.id === id)?.name || '?';
+    const back = el('button', 'secondary-btn inv-add', '← Kõik arved'); back.type = 'button'; back.id = 'cr-back';
+    back.addEventListener('click', () => renderInvoices(body));
+    const head = el('div', 'inv-head'); head.append(el('div', 'section-label', 'Tarnija võlgneb'), back);
+    const said_ = el('div'); said_.id = 'cr-said'; said_.setAttribute('role', 'status'); if (ok) said_.append(stateBox('ok', ok));
+    body.replaceChildren(head, el('p', 'muted', 'Tagastatud kaup ja kaup, mis oli arvel, aga ei tulnud. Kui tarnija saadab kreeditarve, linnuta, mille kohta see on. Laoseis siin ei muutu.'), said_);
+    if (owed.length) body.append(creditForm(body, owed, nameOf)); else body.append(el('p', 'muted-p', 'Ükski tarnija ei võlgne midagi.'));
+    if (!notes.length) return;
+    const table = el('table', 'sales-table cr-list'); const tb = el('tbody'); const th = el('thead'); const hr = el('tr');
+    for (const h of ['Tarnija', 'Kreeditarve', 'Kuupäev', 'Mille eest', 'Krediteeriti', 'Vahe', '']) hr.append(el('th', null, h));
+    th.append(hr);
+    for (const c of notes) {
+      const tr = el('tr'); tr.dataset.credit = c.credit_no; const td = el('td'); const less = c.net_cents - c.owed_cents;
+      if (c.cancelled) td.append(el('span', 'muted', 'Tühistatud'));
+      else {
+        const undo = el('button', 'secondary-btn cr-undo', 'Tühista'); undo.type = 'button'; undo.setAttribute('aria-label', `Tühista kreeditarve ${c.credit_no}`);
+        press(undo, 'click', async () => {
+          if (!window.confirm(`Tühistada kreeditarve ${c.credit_no}? Tarnija võlg tuleb tagasi; kirje jääb alles.`)) return;
+          undo.disabled = true;
+          try { await api(`/api/v1/inventory/credits/${c.id}/cancel`, { method: 'POST' }); await renderCredits(body, `Kreeditarve ${c.credit_no} on tühistatud.`); }
+          catch (e) { undo.disabled = false; td.append(stateBox('error', errText(e))); }
+        });
+        td.append(undo);
+      }
+      tr.append(el('td', null, nameOf(c.supplier_id)), el('td', null, c.credit_no), el('td', null, dayOf(c.credit_date)),
+        el('td', null, c.lines.map((l) => owedText(l)).join('; ')), el('td', 'num', formatEuro(c.net_cents)),
+        el('td', 'num', less ? formatEuro(less) : '—'), td);
+      tb.append(tr);
+    }
+    rowsOf(table, th, tb); body.append(el('div', 'section-label', 'Kreeditarved'), table);
+  }
+
+  const owedText = (x) => `${x.name}${x.qty_micro ? ` ${formatQty(x.qty_micro, x.uom)}` : ''} (${x.kind === 'return' ? 'tagastatud' : 'puudu'}, ${x.doc_no})`;
+
+  function creditForm(body, owed, nameOf) {
+    const f = el('form', 'inv-form cr-form'); f.id = 'cr-form'; f.noValidate = true;
+    const sup = el('select'); sup.id = 'cr-supplier';
+    const ids = [...new Set(owed.map((x) => x.supplier_id))].sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'et'));
+    const sum = (rows) => rows.reduce((a, x) => a + x.net_cents, 0);
+    for (const id of ids) sup.append(option(id, `${nameOf(id)}: ${formatEuro(sum(owed.filter((x) => x.supplier_id === id)))}`));
+    const no = el('input'); no.id = 'cr-no'; no.maxLength = 64; no.autocomplete = 'off';
+    const day = el('input'); day.id = 'cr-date'; day.type = 'date'; day.value = today();
+    const list = el('div', 'cr-things'); const total = el('p', 'cr-total'); total.id = 'cr-total'; total.setAttribute('role', 'status');
+    const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
+    const save = el('button', 'primary-btn', 'Salvesta kreeditarve'); save.type = 'submit'; save.id = 'cr-save';
+    const rows = () => [...list.children].filter((r) => r.querySelector('input[type="checkbox"]').checked);
+    const addUp = () => {
+      const all = rows().map((r) => parseEuroInput(r.querySelector('.cr-net').value));
+      total.textContent = !all.length ? 'Linnuta, mille kohta kreeditarve on.' : all.some((x) => x === null) ? 'Kokku km-ta —'
+        : `Kokku km-ta ${formatEuro(all.reduce((a, x) => a + x, 0))}`;
+    };
+    const draw = () => {
+      const mine = owed.filter((x) => x.supplier_id === Number(sup.value));
+      list.replaceChildren(...mine.map((x) => {
+        const r = el('div', 'cr-thing'); r.dataset.source = x.source;
+        const t = el('input'); t.type = 'checkbox'; t.checked = mine.length === 1;
+        const lab = el('label', 'cr-pick'); lab.append(t, el('span', null, `${owedText(x)} · ${dayOf(x.date)}${x.kind === 'return' ? ` · leht ${x.paper}` : ''}`));
+        const net = el('input', 'cr-net'); net.inputMode = 'decimal'; net.autocomplete = 'off'; net.value = euroInput(x.net_cents);
+        net.setAttribute('aria-label', `Krediteeriti km-ta €: ${x.name}`); net.disabled = !t.checked;
+        t.addEventListener('change', () => { net.disabled = !t.checked; msg.textContent = ''; addUp(); });
+        net.addEventListener('input', () => { msg.textContent = ''; addUp(); });
+        r.append(lab, cell('net', 'Summa km-ta €', net)); return r;
+      })); addUp();
+    };
+    sup.addEventListener('change', () => { msg.textContent = ''; draw(); });
+    draw();
+    const grid = el('div', 'inv-grid'); grid.append(field('Tarnija', sup), field('Kreeditarve number', no), field('Kuupäev', day));
+    f.append(grid, list, total, msg, save);
+    press(f, 'submit', async (ev) => {
+      ev.preventDefault(); msg.textContent = ''; save.disabled = true;
+      try {
+        const picked = rows();
+        if (!no.value.trim()) throw wrong('Sisesta kreeditarve number.', no);
+        if (!day.value) throw wrong('Vali kreeditarve kuupäev.', day);
+        if (!picked.length) throw wrong('Linnuta vähemalt üks asi, mille kohta kreeditarve on.', list.querySelector('input'));
+        const lines = picked.map((r) => {
+          const net = r.querySelector('.cr-net'); const cents = parseEuroInput(net.value);
+          if (!cents) throw wrong('Sisesta summa, mis on kreeditarvel (nt 8,00).', net);
+          return { source: r.dataset.source, net_cents: cents };
+        });
+        await api('/api/v1/inventory/credits', { method: 'POST',
+          body: { supplier_id: Number(sup.value), credit_no: no.value.trim(), credit_date: day.value, lines } });
+        await renderCredits(body, `Kreeditarve ${no.value.trim()} on salvestatud.`);
+      } catch (e) { save.disabled = false; refuse(msg, errText(e), e.input || (/number of the supplier/.test(e.message) ? no : null)); }
+    });
+    return f;
+  }
+
   function supplierForm(r, done) {
     const f = el('form', 'inv-form sup-edit'); f.id = 'sup-edit'; f.noValidate = true;
     const name = el('input'); name.id = 'sup-edit-name'; name.maxLength = 200; name.value = r.name;
@@ -650,7 +747,12 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       if (from.value && to.value && from.value > to.value) { refuse(fmsg, 'Alguskuupäev on lõpust hilisem.', from); return; }
       renderInvoices(body, null, cancelled, { q: fq.value.trim(), from: from.value, to: to.value, again: true });
     });
-    head.append(sups); body.append(ff, fmsg);
+    const owes = el('button', 'secondary-btn inv-add', 'Tarnija võlgneb'); owes.type = 'button'; owes.id = 'inv-credits';
+    owes.addEventListener('click', () => renderCredits(body));
+    api('/api/v1/inventory/credits/owed').then(({ data }) => {
+      if (data.length) owes.textContent = `Tarnija võlgneb ${formatEuro(data.reduce((a, x) => a + x.net_cents, 0))}`;
+    }).catch(() => {});                                // the list itself says what went wrong
+    head.append(sups, owes); body.append(ff, fmsg);
     if (find.again) fq.focus();
     const ask = new URLSearchParams(Object.entries({ status: cancelled ? 'cancelled' : '', q: find.q, date_from: find.from, date_to: find.to }).filter(([, v]) => v));
     let docs;
@@ -958,7 +1060,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     });
     const form = el('div', 'inv-form transfer-form');
     form.append(field('Kaup', itSel), field('Kogus', amount.box), field('Tagastuslehe nr', no), go, msg);
-    cell.append(el('p', 'muted', 'Kaup läheb laost välja keskmise omahinnaga; kulusse ei lähe midagi. Tarnija kreeditarve tuleb eraldi.'), form);
+    cell.append(el('p', 'muted', 'Kaup läheb laost välja keskmise omahinnaga; kulusse ei lähe midagi. Tarnija võlg jääb „Tarnija võlgneb“ alla ootama, kuni tuleb kreeditarve.'), form);
     row.append(cell);
     return row;
   }

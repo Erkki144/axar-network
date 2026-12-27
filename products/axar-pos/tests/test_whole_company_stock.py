@@ -12,7 +12,7 @@ from test_office_places import manager_office
 from test_own_place_costs import KG, I, ok, three  # noqa: F401  (fixture)
 
 # These check whose warehouse or paper it is,
-OWN_PLACE = re.compile(r"_own_(warehouse|count|purchase_document)\(|who\.visible_locations\(\)")
+OWN_PLACE = re.compile(r"_own_(warehouse|count|purchase_document|credit)\(|who\.visible_locations\(\)")
 # these add something new and change nothing for the others,
 NEW = {"POST /items", "POST /item-groups", "POST /items/{item_id}/packs", "POST /suppliers"}
 # and these only ask.

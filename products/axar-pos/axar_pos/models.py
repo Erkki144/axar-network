@@ -1380,6 +1380,46 @@ class SupplierReturn(Base):
                                        name="uq_supplier_return"),)
 
 
+class SupplierCredit(Base):
+    """A supplier's credit note (supplier_credits.py). Never rewritten: a wrong one is taken back and stays readable."""
+    __tablename__ = "supplier_credits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"))
+    credit_no: Mapped[str] = mapped_column(String(64))
+    credit_date: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    cancelled_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    lines: Mapped[list["SupplierCreditLine"]] = relationship(lazy="selectin", order_by="SupplierCreditLine.line_no")
+
+    __table_args__ = (Index("uq_supplier_credit_no", "tenant_id", "supplier_id", "credit_no", unique=True,
+                            postgresql_where=text("cancelled_at IS NULL"), sqlite_where=text("cancelled_at IS NULL")),)
+
+
+class SupplierCreditLine(Base):
+    """One thing the credit note settles: ``source`` is return:<id> or claim:<document>:<line>."""
+    __tablename__ = "supplier_credit_lines"
+
+    credit_id: Mapped[int] = mapped_column(ForeignKey("supplier_credits.id"), primary_key=True)
+    line_no: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    source: Mapped[str] = mapped_column(String(64))
+    document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"))
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    qty_micro: Mapped[int] = mapped_column(BigInteger)
+    owed_cents: Mapped[int] = mapped_column(BigInteger)                      # at the price it was bought for
+    stock_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)   # what a return took off the stock
+    net_cents: Mapped[int] = mapped_column(BigInteger)                       # what the supplier credited
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+
+    __table_args__ = (CheckConstraint("net_cents > 0", name="ck_supplier_credit_amount"),
+                      Index("uq_supplier_credit_source", "tenant_id", "source", unique=True,
+                            postgresql_where=text("active"), sqlite_where=text("active")))
+
+
 class StockBalance(Base):
     __tablename__ = "stock_balances"
 

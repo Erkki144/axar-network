@@ -107,3 +107,14 @@ def test_the_shares_of_late_invoices_move_whole_and_may_then_have_parts(tmp_path
     db.migrate(new)
     assert shape(old)["late_cost_shares"] == shape(new)["late_cost_shares"]
     assert not [t for t in shape(old) if "before" in t]
+
+
+def test_a_migration_never_makes_a_clock_without_a_zone():
+    """PostgreSQL keeps times with a zone. SQLite cannot tell the difference, so a missing one was seen only in CI."""
+    from pathlib import Path
+
+    import axar_pos
+
+    steps = sorted((Path(axar_pos.__file__).parent / "migrations" / "versions").glob("0*.py"))
+    assert len(steps) > 50
+    assert [f.name for f in steps if "sa.DateTime()" in (t := f.read_text("utf-8")) or "sa.DateTime," in t or "sa.TIMESTAMP()" in t] == []

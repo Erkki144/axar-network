@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync, today as today_page
+from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -851,6 +851,18 @@ class LineCheckIn(Strict):
     received_pack_count: Annotated[int, Field(strict=True, ge=0, le=1_000_000)] | None = None
     received_net_cents: Cents | None = None
     note: Annotated[str, Field(max_length=200)] | None = None
+
+
+class SupplierCreditLineIn(Strict):
+    source: Annotated[str, Field(min_length=1, max_length=64)]
+    net_cents: Annotated[int, Field(gt=0, le=10**11)]
+
+
+class SupplierCreditIn(Strict):
+    supplier_id: Annotated[int, Field(gt=0)]
+    credit_no: Annotated[str, Field(min_length=1, max_length=64)]
+    credit_date: date
+    lines: Annotated[list[SupplierCreditLineIn], Field(min_length=1, max_length=200)]
 
 
 class ReturnIn(Strict):
@@ -3737,6 +3749,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.status_code = 200      # the same return number again: nothing moved
         return {"return_no": r.return_no, "item_id": r.item_id, "qty_micro": -r.qty_micro,
                 "value_cents": -r.value_cents, "business_date": r.business_date.isoformat()}
+
+    # What the suppliers owe back, and their credit notes. No stock and no cost moves here.
+    @app.get("/api/v1/inventory/credits/owed")
+    def inv_credits_owed(who: Stockkeeper, s: Db):
+        return [{**x, "date": x["date"].isoformat()} for x in supplier_credits.owed(
+            s, who.tenant_id, warehouse_ids=_purchase_warehouses(s, who))]
+
+    @app.get("/api/v1/inventory/credits")
+    def inv_credits(who: Stockkeeper, s: Db):
+        return supplier_credits.listed(s, who.tenant_id, warehouse_ids=_purchase_warehouses(s, who))
+
+    def _own_credit(s, who, sources, credit_id: int | None = None) -> None:
+        """A place writes and takes back only what is wholly its own; another company's is not found."""
+        own = _purchase_warehouses(s, who)
+        if credit_id is not None:
+            if not supplier_credits.listed(s, who.tenant_id, credit_id=credit_id):
+                raise services.NotFound("credit note not found")
+            if not supplier_credits.listed(s, who.tenant_id, credit_id=credit_id, warehouse_ids=own):
+                raise services.Forbidden("purchase documents are managed in your own location's warehouse")
+        elif own is not None:
+            theirs = {x["source"] for x in supplier_credits.owed(s, who.tenant_id, settled=True)}
+            theirs -= {x["source"] for x in supplier_credits.owed(s, who.tenant_id, settled=True, warehouse_ids=own)}
+            if theirs & set(sources):
+                raise services.Forbidden("purchase documents are managed in your own location's warehouse")
+
+    @app.post("/api/v1/inventory/credits", status_code=201)
+    def inv_credit_new(body: SupplierCreditIn, who: Stockkeeper, s: Db, response: Response):
+        _own_credit(s, who, [x.source for x in body.lines])
+        c, created = supplier_credits.create(
+            s, who.tenant_id, supplier_id=body.supplier_id, credit_no=body.credit_no, credit_date=body.credit_date,
+            lines=[(x.source, x.net_cents) for x in body.lines], actor=who.staff_id, now=settings.clock())
+        if created:
+            changed_by(s, who, "stock.credit_saved", {"credit": c.id, "credit_no": c.credit_no, "supplier": c.supplier_id,
+                                                      "net_cents": sum(x.net_cents for x in c.lines), "lines": len(c.lines)})
+        else:
+            response.status_code = 200      # the same note again: nothing was added
+        s.commit()
+        return supplier_credits.listed(s, who.tenant_id, credit_id=c.id)[0]
+
+    @app.post("/api/v1/inventory/credits/{credit_id}/cancel")
+    def inv_credit_cancel(credit_id: int, who: Stockkeeper, s: Db):
+        _own_credit(s, who, (), credit_id)
+        c = supplier_credits.cancel(s, who.tenant_id, credit_id, actor=who.staff_id, now=settings.clock())
+        changed_by(s, who, "stock.credit_taken_back", {"credit": c.id, "credit_no": c.credit_no, "supplier": c.supplier_id})
+        s.commit()
+        return supplier_credits.listed(s, who.tenant_id, credit_id=credit_id)[0]
 
     @app.post("/api/v1/inventory/recipes", status_code=201)
     def inv_recipe(body: RecipeIn, who: Stockkeeper, s: Db):
