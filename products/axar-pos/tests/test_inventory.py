@@ -1,7 +1,6 @@
 """#14 vertical slice: goods receipt -> costing -> recipe -> sale -> COGS ->
 margin -> reconciliation. Runs on SQLite and PostgreSQL (AXAR_TEST_PG)."""
 
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -94,12 +93,34 @@ def test_late_invoice_price_difference_split_between_stock_and_cogs(a, inv):
     a.open_drawer()
     a.sell([("SUPP", 20)], 20 * GROSS_10_NET)
     run_worker(inv)
-    deliver(inv, doc_no="ARVE-77", net=5500, doc_type="invoice", matches=note)   # €5.50/kg invoiced
+    invoice = deliver(inv, doc_no="ARVE-77", net=5500, doc_type="invoice", matches=note)   # €5.50/kg invoiced
     st = stock_of(inv, inv["potato"])
     assert (st["qty_micro"], st["value_cents"]) == (6 * KG, 3300)               # +€3 on the 6 kg left
     assert recon(inv)["cogs_cents"] == 2200                                     # +€2 on the 4 kg consumed
     kinds = [x["kind"] for x in inv["m"].get(f"/api/v1/inventory/items/{inv['potato']}/card").json()]
     assert kinds == ["receipt", "sale_consumption", "invoice_adjustment", "cogs_adjustment"]  # history kept
+
+    def movements(doc):
+        response = inv["m"].get(f"/api/v1/inventory/documents/{doc}/stock-entries")
+        assert response.status_code == 200, response.text
+        return {(m["kind"], m["qty_micro"], m["value_cents"], m["cogs_cents"])
+                for m in response.json()}
+    assert movements(note) == {("receipt", 10 * KG, 5000, 0)}
+    assert movements(invoice) == {("invoice_adjustment", 0, 300, 0), ("cogs_adjustment", 0, 0, 200)}
+
+
+def test_supplier_document_movements_draft_and_scope(inv, b):
+    manager = inv["m"]
+    draft = manager.post("/api/v1/inventory/documents", {
+        "supplier_id": inv["sup"], "doc_type": "delivery_note", "doc_no": "DRAFT",
+        "doc_date": "2026-03-10", "warehouse_id": inv["wh"],
+        "lines": [{"item_id": inv["potato"], "qty_micro": KG, "net_cents": 500, "vat_rate_bp": 2400}],
+    })
+    assert draft.status_code == 201, draft.text
+    path = f"/api/v1/inventory/documents/{draft.json()['id']}/stock-entries"
+    response = manager.get(path)
+    assert response.status_code == 200 and response.json() == []
+    assert b.as_role("manager").get(path).status_code == 404
 
 
 def test_duplicate_document_and_double_post_are_refused(inv):
@@ -240,12 +261,14 @@ def test_failed_operations_write_nothing(a, inv):
 
 
 def test_sale_without_default_warehouse_blocks_consumer_instead_of_skipping(a, inv, app):
-    from axar_pos.models import EventConsumer, Warehouse
+    from axar_pos.models import EventConsumer, SalesWarehouseSetting, Warehouse
 
     deliver(inv)
     recipe(inv)
     with app.state.session_factory() as s:
-        s.get(Warehouse, inv["wh"]).is_default = False
+        w = s.get(Warehouse, inv["wh"])
+        w.is_default = False                     # and its history says so (the office cannot do this)
+        s.add(SalesWarehouseSetting(tenant_id="t-a", location_id=w.location_id, since=inv["settings"].clock()))
         s.commit()
     a.open_drawer()
     a.sell([("SUPP", 1)], GROSS_10_NET)
@@ -380,3 +403,56 @@ def test_sales_take_stock_from_the_warehouse_the_place_chose(a, inv):
             if x["item_id"] == inv["potato"]}
     assert rows == {inv["wh"]: 10 * KG, cold["id"]: 5 * KG - 2 * 200_000}
     recon(inv)
+
+
+def test_open_price_variances_are_tenant_scoped_and_append_only(a, b, inv, app):
+    """Owner gate 18.12: the open late-invoice variance list (Office > Laoseis) leaks nothing."""
+    note = deliver(inv, doc_no="SL-V", qty=10 * KG, net=1000)
+    r = inv["m"].post(f"/api/v1/inventory/documents/{note}/returns",
+                      {"item_id": inv["potato"], "qty_micro": 2 * KG, "return_no": "TAG-V"})
+    assert r.status_code == 201, r.text
+    deliver(inv, doc_no="ARVE-V", qty=10 * KG, net=2000, doc_type="invoice", matches=note)
+    rows = inv["m"].get("/api/v1/inventory/price-variances").json()
+    assert [(x["doc_no"], x["amount_cents"], x["reason"]) for x in rows] == [("ARVE-V", 200, "supplier_return")]
+    assert b.as_role("manager").get("/api/v1/inventory/price-variances").json() == []
+    from axar_pos.models import PriceVariance
+    with app.state.session_factory() as s:
+        v = s.scalar(select(PriceVariance))
+        v.amount_cents = 0
+        with pytest.raises(AppendOnlyViolation):
+            s.flush()
+
+
+def test_late_invoice_after_the_goods_were_sold_to_zero_is_cogs_not_the_next_deliverys_value(a, inv):
+    """AION review 18.12 (#198): delivery A 10 kg / 10 €, all 10 kg sold, then an independent delivery B
+    10 kg / 10 €, then A's invoice says 20 €. A's units were gone before B arrived, so A's +10 € is COGS;
+    B's 10 kg keep their own 10 €. Independent oracle: stock 10 kg / 10 €, COGS 10 + 10 = 20 €, no variance."""
+    note = deliver(inv, doc_no="SL-A", qty=10 * KG, net=1000)
+    recipe(inv)
+    a.open_drawer()
+    a.sell([("SUPP", 50)], 50 * GROSS_10_NET)                               # 50 x 0.2 kg = 10 kg
+    run_worker(inv)
+    deliver(inv, doc_no="SL-B", qty=10 * KG, net=1000)
+    deliver(inv, doc_no="ARVE-A", qty=10 * KG, net=2000, doc_type="invoice", matches=note)
+    st = stock_of(inv, inv["potato"])
+    assert (st["qty_micro"], st["value_cents"]) == (10 * KG, 1000)
+    r = recon(inv)
+    assert (r["stock_value_cents"], r["cogs_cents"], r["price_variance_open_cents"]) == (1000, 2000, 0)
+    assert inv["m"].get("/api/v1/inventory/price-variances").json() == []
+
+
+def test_cheaper_late_invoice_after_a_partial_sale_and_a_top_up(a, inv):
+    """AION review 18.12: negative difference, partial sale, later top-up. A 10 kg / 10 €, 4 kg sold, B 10 kg /
+    10 € arrives, A's invoice says 5 €. Oracle: of A's -5 €, 6/10 (-3 €) stays on the 6 kg of A on hand and
+    4/10 (-2 €) is COGS. Stock 16 kg / 6 + 10 - 3 = 13 €, COGS 4 - 2 = 2 €; difference conserved."""
+    note = deliver(inv, doc_no="SL-A", qty=10 * KG, net=1000)
+    recipe(inv)
+    a.open_drawer()
+    a.sell([("SUPP", 20)], 20 * GROSS_10_NET)                               # 4 kg
+    run_worker(inv)
+    deliver(inv, doc_no="SL-B", qty=10 * KG, net=1000)
+    deliver(inv, doc_no="ARVE-A", qty=10 * KG, net=500, doc_type="invoice", matches=note)
+    st = stock_of(inv, inv["potato"])
+    assert (st["qty_micro"], st["value_cents"]) == (16 * KG, 1300)
+    r = recon(inv)
+    assert (r["stock_value_cents"], r["cogs_cents"], r["price_variance_open_cents"]) == (1300, 200, 0)

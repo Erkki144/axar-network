@@ -48,6 +48,30 @@ Next.js marketing app; do not change that app from POS work.
 7. Every query on a tenant table filters on `tenant_id`; cross-tenant access
    returns 404, never 403 (no existence oracle).
 
+## Invariant-first development (Product Core)
+
+Before editing a feature, name the affected invariant IDs in
+`docs/INVARIANTS.json`, with concrete source documents, states, IDs, money and
+quantity conservation rules and affected consumers. Name boundaries (including
+zero, maximum, old schema/version), authority and tenant/location scope,
+duplicates/retries, concurrent writes and failure/recovery. State which facts
+are immutable historical evidence and which may be recalculated. Do not treat
+an unresolved claim, missing value, transport acceptance or dismissal as proof.
+
+For each changed rule give one deliberately failing counterexample before
+the fix, a regression that turns green after it, and an independent arithmetic
+or state oracle where applicable. Add the relevant rule/test to the existing
+manifest and failure catalogue; never remove a required selector, reduce its
+case floor or weaken its assertions to pass the gate. If no rule changes,
+explain why and still run the affected workflow.
+
+CI checks actual JUnit passes of the registered regressions in SQLite,
+PostgreSQL and Chromium; a selected test absent, skipped, xfailed or failed is
+not evidence. The full suites and money mutation guard remain required.
+This is a selected high-risk gate, not evidence that every workflow or device is
+fully validated. Independent reviewer checks coverage and human approval remains
+mandatory; no live integration, deployment or merge is authorised by green CI.
+
 ## Required before pushing
 
 ```bash
@@ -62,7 +86,7 @@ failing without the fix (mutation check) and say so in the PR.
 
 ## PR content
 
-Goal · non-goals · data/API contract changes · tests run with output ·
+Goal · non-goals · invariant IDs and impact (before/after) · data/API contract changes · tests run with output ·
 failure modes · security risks · rollback. Say plainly what was **not**
 verified. Do not claim results you did not run in your own session.
 

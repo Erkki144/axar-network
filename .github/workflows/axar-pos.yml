@@ -13,6 +13,7 @@ on:
       - "products/axar-one/**"
       - "products/axar-scout/**"
       - "products/axar-scout/**"
+      - "docs/blueprint/FAILURE_CATALOG.md"
 
 permissions:
   contents: read
@@ -35,7 +36,7 @@ jobs:
           if ! changed=$(git diff --name-only "$BASE" HEAD 2>/dev/null); then
             echo "pos=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if echo "$changed" | grep -qE '^(products/axar-scout/|products/axar-pos/|products/axar-one/|\.github/workflows/axar-pos\.yml$)'; then
+          if echo "$changed" | grep -qE '^(products/axar-scout/|products/axar-pos/|products/axar-one/|docs/blueprint/FAILURE_CATALOG\.md$|\.github/workflows/axar-pos\.yml$)'; then
             echo "pos=true" >> "$GITHUB_OUTPUT"
           else
             echo "pos=false" >> "$GITHUB_OUTPUT"
@@ -61,6 +62,22 @@ jobs:
         with:
           python-version: "3.12"
       - run: git fetch --no-tags origin main
+      - name: No silent reduction of invariant evidence floor
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          manifest=products/axar-pos/docs/INVARIANTS.json
+          git cat-file -e "$BASE^{commit}"
+          test -s "$manifest"
+          if git cat-file -e "$BASE:$manifest" 2>/dev/null; then
+            git show "$BASE:$manifest" > "$RUNNER_TEMP/axar-base-invariants.json"
+            python products/axar-pos/scripts/check_invariant_evidence.py --baseline "$RUNNER_TEMP/axar-base-invariants.json"
+          else
+            # Initial adoption only: validate manifest shape even without a prior baseline.
+            python products/axar-pos/scripts/check_invariant_evidence.py --baseline "$manifest"
+            echo "Invariant evidence floor first introduced on this base"
+          fi
       - run: python products/axar-pos/scripts/check_number_collisions.py
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -69,7 +86,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30   # 19.5 min on a slow runner (#254, 23.12), all green
     defaults:
       run:
         working-directory: products/axar-pos
@@ -81,7 +98,12 @@ jobs:
           cache: pip
           cache-dependency-path: products/axar-pos/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -p no:cacheprovider
+      # -n 4: the runner's four cores. Every test has its own database; worksteal keeps all four busy to the end.
+      - run: python -m pytest -n 4 --dist worksteal -p no:cacheprovider --junitxml="$RUNNER_TEMP/axar-sqlite.xml"
+      - name: Product Core invariant evidence (SQLite)
+        run: python scripts/check_invariant_evidence.py --lane sqlite --report "$RUNNER_TEMP/axar-sqlite.xml"
+      - name: Money mutation guard (three independent counterexamples)
+        run: python scripts/check_money_mutations.py
 
   test-postgres:
     # Whole suite on PostgreSQL 16 as the non-owner, RLS-bound role axar_app,
@@ -89,7 +111,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-24.04   # pinned: needs postgresql-client-16 (not packaged on 26.04)
-    timeout-minutes: 25   # the suite takes 10.5–13.5 min (12.2026); 15 cancelled a green run under load
+    timeout-minutes: 60   # 27 min usually (23.12); on slow runners all 1356 tests passed in 39 min and the 40-min cap then cut the job (#254)
     services:
       postgres:
         image: postgres:16
@@ -120,7 +142,20 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-16
           fi
           /usr/lib/postgresql/16/bin/pg_dump --version
-      - run: python -m pytest -p no:cacheprovider -rs
+      - name: Throwaway server - do not wait for the disk (only a power cut could show the difference)
+        run: |
+          python - <<'PY'
+          import os
+          import psycopg
+          url = os.environ["AXAR_TEST_PG"].replace("+psycopg", "") + "/postgres"
+          with psycopg.connect(url, autocommit=True) as c:
+              for name in ("fsync", "synchronous_commit", "full_page_writes"):
+                  c.execute(f"ALTER SYSTEM SET {name} = off")
+              c.execute("SELECT pg_reload_conf()")
+          PY
+      - run: python -m pytest -n 4 --dist worksteal -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/axar-postgres.xml"
+      - name: Product Core invariant evidence (PostgreSQL)
+        run: python scripts/check_invariant_evidence.py --lane postgres --report "$RUNNER_TEMP/axar-postgres.xml"
       - name: PostgreSQL-only tests must not be skipped (RLS/grants + backup/restore drill)
         run: |
           # -rA lists every result ("PASSED tests/...", "SKIPPED [1] ...") even with addopts=-q
@@ -135,7 +170,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25   # green runs took 12.5-14.6 min (14.12); 15 cancelled one at the cap
+    timeout-minutes: 40   # 18-24 min green (27.12); 25 cancelled one at 85 % on a slow runner (#338)
     defaults:
       run:
         working-directory: products/axar-pos
@@ -151,9 +186,11 @@ jobs:
           # packages.microsoft.com answered apt 403 on 4 runs 15.12; Chromium deps come from Ubuntu
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           python -m playwright install --with-deps chromium
-      # -v names each test as it runs, --durations=10 shows where the time goes, and --timeout fails one
+      # -vv (addopts has -q) names each test as it runs, --durations=10 shows where the time goes, and --timeout fails one
       # stuck test with its stack instead of the job being cancelled with only dots in the log (14.12).
-      - run: python -m pytest tests_e2e -p no:cacheprovider -rA -v --durations=10 --timeout=420
+      - run: python -m pytest tests_e2e -n 2 --dist worksteal -p no:cacheprovider -rA -vv --durations=10 --timeout=420 --junitxml="$RUNNER_TEMP/axar-browser.xml"
+      - name: Product Core invariant evidence (browser)
+        run: python scripts/check_invariant_evidence.py --lane browser --report "$RUNNER_TEMP/axar-browser.xml"
 
   dependency-audit:
     # #34 SEC-3: known vulnerabilities in pinned Python dependencies (PyPI/OSV advisories).

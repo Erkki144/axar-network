@@ -47,9 +47,9 @@ def test_return_to_supplier_is_kept_and_taken_off_stock_once(page):  # noqa: F81
     expect(done).to_contain_text("Kartul 2 kg, laost välja 10,00 €")
     expect(done).to_have_count(1)
     p.locator('[data-tab="stock"]').click()
-    expect(p.locator("tr[data-item^='KARTUL']")).to_contain_text("8 kg")
-    expect(p.locator("tr[data-item^='KARTUL']")).to_contain_text("40,00 €")
-    p.locator("tr[data-item^='KARTUL'] button").click()
+    expect(p.locator("tr[data-item]:has(td:text-is('Kartul'))")).to_contain_text("8 kg")
+    expect(p.locator("tr[data-item]:has(td:text-is('Kartul'))")).to_contain_text("40,00 €")
+    p.locator("tr[data-item]:has(td:text-is('Kartul')) button").click()
     expect(p.locator("tr[data-kind='supplier_return']")).to_have_count(1)
     expect(p.locator("tr[data-kind='supplier_return']")).to_contain_text("Tagastus tarnijale")
     # still there after a reload, and the form counts what already went back
@@ -64,4 +64,4 @@ def test_return_to_supplier_is_kept_and_taken_off_stock_once(page):  # noqa: F81
     p.click("#ret-save")
     expect(p.locator("#ret-msg")).to_contain_text("juba teise kogusega kasutatud")
     p.locator('[data-tab="stock"]').click()
-    expect(p.locator("tr[data-item^='KARTUL']")).to_contain_text("8 kg")
+    expect(p.locator("tr[data-item]:has(td:text-is('Kartul'))")).to_contain_text("8 kg")

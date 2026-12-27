@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "axar://events/catalog.availability.changed/1",
+  "title": "catalog.availability.changed v1 payload",
+  "description": "A till marked a product sold out at its place, or available again. Tills of that place re-read their menu (F79). No money and no stock.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["product_id", "location_id", "sold_out"],
+  "properties": {
+    "product_id": {"type": "integer", "minimum": 1},
+    "location_id": {"type": "integer", "minimum": 1},
+    "sold_out": {"type": "boolean"}
+  }
+}

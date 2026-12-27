@@ -123,6 +123,9 @@ class Session:
         return inv
 
     def click_nav(self, name: str, occurrence: int) -> bool:
+        # Replay starts in a fresh browser context. API-backed navigation may not yet be
+        # rendered after the fixed settle delay (especially on a loaded CI runner).
+        self.stable_inventory()
         if not self.page.evaluate(JS, {"navSelectors": self.target.nav_selectors,
                                        "mark": {"name": name, "occurrence": occurrence}})["marked"]:
             return False
@@ -236,6 +239,13 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
     errors: list[str] = []
     requests = 0
 
+    def collect_session(sess):
+        nonlocal requests
+        blocked.extend(sess.guard.blocked)
+        errors.extend(sess.errors)
+        requests += sess.guard.requests
+        sess.close()
+
     def open_path(entry, clicks) -> Session | None:
         sess = Session(browser, target, shots, allow_writes=False)
         try:
@@ -244,12 +254,11 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
             sess.settle()
             for name, occ in clicks:
                 if not sess.click_nav(name, occ):
-                    sess.close()
+                    collect_session(sess)
                     return None
             return sess
         except Exception:
-            errors.extend(sess.errors)
-            sess.close()
+            collect_session(sess)
             raise
 
     def reach(entry, clicks):
@@ -265,11 +274,17 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
                     return None, None
                 continue
             if sess is None:
+                if attempt == 1:
+                    continue
                 return None, None
-            inv = sess.stable_inventory()
+            try:
+                inv = sess.stable_inventory()
+            except Exception:
+                collect_session(sess)
+                raise
             parent = path_sig.get((entry, tuple(c[0] for c in clicks[:-1])))
             if attempt == 1 and clicks and signature(inv) == parent:
-                sess.close()
+                collect_session(sess)
                 continue
             return sess, inv
         return None, None
@@ -308,10 +323,7 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
                     queue.append((entry, clicks + [(n["name"], occ)]))
             time.sleep(lim["delay_ms"] / 1000)
         finally:
-            blocked += sess.guard.blocked
-            errors += sess.errors
-            requests += sess.guard.requests
-            sess.close()
+            collect_session(sess)
 
     # Edges: the last click of each state's path, from the state reached by the shorter path.
     by_path = {(s["entry"], tuple(s["clicks"])): s["id"] for s in states.values()}

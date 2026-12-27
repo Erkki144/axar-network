@@ -6,8 +6,13 @@
 // a lost or replaced one (its open sessions end at once). The server decides
 // and audits everything; this module only shows its answers.
 
+import { createDrafts, enterSteps, wrongField } from './fill.mjs';
+
 export function createDevicesOffice({ call, el, stateBox, announce, button, field, errText }) {
   const st = { devices: [], registers: [], code: null, confirm: null };
+  const drafts = createDrafts(el);
+  /** The reason beside the button; the field it is about is marked and gets the cursor. */
+  const refuse = (msg, text, input) => { msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input); };
 
   const when = (iso) => (iso ? new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'short' }) : '—');
   const regOf = (id) => st.registers.find((r) => r.id === id);
@@ -51,20 +56,22 @@ export function createDevicesOffice({ call, el, stateBox, announce, button, fiel
     for (const r of st.registers.filter((x) => x.active !== false)) {
       const o = el('option', null, `${r.location.name} · ${r.name}`); o.value = String(r.id); reg.append(o);
     }
+    drafts.hold(name, 'device/name'); drafts.hold(reg, 'device/register'); wrap.open = drafts.has('device/');
     const msg = el('div'); msg.setAttribute('role', 'status');
     const save = button('Loo sidumiskood', 'primary-btn', 'device-new-save', async () => {
       const r = regOf(Number(reg.value));
-      if (!name.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta seadme nimi.')); return; }
-      if (!r) { msg.replaceChildren(stateBox('error', 'Vali kassa.')); return; }
+      if (!name.value.trim()) { refuse(msg, 'Sisesta seadme nimi.', name); return; }
+      if (!r) { refuse(msg, st.registers.length ? 'Vali kassa.' : 'Lisa enne kassa: Kohad ja kassad.', reg); return; }
       try {
         const { data } = await call('/api/v1/admin/enrollment-codes', { method: 'POST', body: {
           location_id: r.location.id, register_id: r.id, device_name: name.value.trim() } });
-        st.code = { ...data, name: name.value.trim() };
+        drafts.drop('device/'); st.code = { ...data, name: name.value.trim() };
         announce('Sidumiskood loodud');
         await render(body);
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
-    wrap.append(field('Seadme nimi', name), field('Kassa', reg), save, msg);
+    enterSteps([name], save);
+    wrap.append(field('Seadme nimi', name), field('Kassa', reg), save, drafts.mark('device/'), msg);
     return wrap;
   }
 
@@ -91,6 +98,9 @@ export function createDevicesOffice({ call, el, stateBox, announce, button, fiel
         button('Loobu', 'secondary-btn', null, () => { st.confirm = null; render(body); }));
     } else {
       actions.append(button('Tühista seade', 'secondary-btn device-revoke', null, () => { st.confirm = d.id; render(body); }));
+    }
+    if (st.confirm === d.id) {
+      li.append(el('p', 'device-revoke-note', 'Pärast tühistamist ei võta keskserver sellelt seadmelt enam midagi vastu. Kui kassa veel töötab, lase tal enne saata kõik müügid ja tagastused. Selles kassas tehtud oste saab seejärel tagastada teises kassas.'));
     }
     li.append(actions, msg);
     return li;
