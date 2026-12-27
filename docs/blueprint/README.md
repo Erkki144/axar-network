@@ -12,6 +12,7 @@ GitHub on kanoniline; Notion võib olla ainult lugemiseks peegel.
 | POS-i reeglid ja rahainvariandid | [`products/axar-pos/AGENTS.md`](../../products/axar-pos/AGENTS.md) |
 | Agentide koordineerimine (claim, review, tõendid) | [ADR-0008](../../products/axar-one/architecture/adr/ADR-0008-agent-coordination.md) |
 | AI on ainult nõuandev | [ADR-0007](../../products/axar-one/architecture/adr/ADR-0007-ai-advisory-only.md); teostus `products/axar-pos/axar_pos/proposals.py` |
+| **Elupuu 2.0: mõõdetud nupu → õiguse → tabeli kaart, äriprotsess, puudujääkide register ja järjekord (#60)** | [`ELUPUU.md`](ELUPUU.md), andmed [`elupuu.json`](elupuu.json) (teeb `products/axar-pos/scripts/system_map.py`) |
 | **CORE protokoll: P0/P1/P2 lünkade maatriks koodi ja testide tõenditega (#60)** | [`CORE.md`](CORE.md) |
 
 ## 2. Arhitektuur

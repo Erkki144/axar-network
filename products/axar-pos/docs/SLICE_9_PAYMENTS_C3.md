@@ -24,7 +24,7 @@ VAT and revenue are recognized at the sale (receipt), not when the transfer arri
 
 ## Drawer (cash) ledger
 
-Only cash goes into the till. A captured cash tender adds `amount + rounding` to the drawer's running total and counts as one cash taking, at the register where it was taken (tenders of one bill may happen at different registers). `ledger_cash_sales` = direct cash sales (no payments) + captured cash payments; drawer close still refuses to close when the running total and the ledger disagree. The bill sale's `cash_due_cents` is the cash part only, so the daily report's cash column stays right. Sales paid with card/transfer (or mixed) **cannot be refunded in cash** (`422 invalid_refund`). Card-only sales are refunded to the card through the terminal adapter (#48 slice 2, `docs/CARD_REFUNDS.md`); mixed and transfer refunds are a later slice.
+Only cash goes into the till. A captured cash tender adds `amount + rounding` to the drawer's running total and counts as one cash taking, at the register where it was taken (tenders of one bill may happen at different registers). `ledger_cash_sales` = direct cash sales (no payments) + captured cash payments; drawer close still refuses to close when the running total and the ledger disagree. The bill sale's `cash_due_cents` is the cash part only, so the daily report's cash column stays right. Sales paid with card/transfer (or mixed) **cannot be refunded in cash** (`422 invalid_refund`). Card-only sales are refunded to the card through the terminal adapter (#48 slice 2); mixed cash + card sales card first, the rest in cash (#48 slice 3); see `docs/CARD_REFUNDS.md`. Transfer-only sales are refunded by crediting their unpaid invoice (`docs/INVOICE_CREDIT.md`).
 
 ## Bank matching (sandbox import)
 
@@ -41,6 +41,17 @@ Only cash goes into the till. A captured cash tender adds `amount + rounding` to
 
 Bank lines are append-only (ORM guard + PostgreSQL grants: no UPDATE/DELETE).
 
+### What a person does with the rest (F106)
+
+An `overpaid` or `unmatched` line waits for a person until its whole sum is on invoices or it is closed. Each decision is a new row in `bank_line_decisions` (append-only); the statement line never changes.
+
+- **Put on an invoice:** the sum is `min(left on the line, still owed on the invoice)`. The office sends the sum and the `version` (number of decisions) it showed; anything else is `409 bank_line_changed` and nothing is written. One line may pay several invoices. A fully paid invoice settles its transfer payment and bill exactly as an import does.
+- **Closed with a reason:** moves no money; `unallocated_cents` stays visible on the line. Money out of the account (negative lines) can only be closed.
+- `uq_bank_line_decision_seq` lets only one of two simultaneous decisions through; an `Idempotency-Key` makes a repeated press the same decision.
+- `R12.receivables` compares each invoice's `paid_cents` with the bank money that names it.
+
+Not done: taking a decision back, and repaying a customer from the bank account (closing only records that a person did it).
+
 ## API
 
 | Method | Path | Role |
@@ -48,8 +59,12 @@ Bank lines are append-only (ORM guard + PostgreSQL grants: no UPDATE/DELETE).
 | GET | `/api/v1/orders/{id}/bill` | sale (cashier, waiter, manager) |
 | POST | `/api/v1/orders/{id}/payments` (`Idempotency-Key`) | sale; `method` = `cash` (`tendered_cents`) \| `card` (`simulate` = `approved`/`declined`/`timeout`) \| `transfer` (`customer_name`, `customer_code`, `due_days`) |
 | POST | `/api/v1/payments/{id}/reconcile` | sale; asks the MOCK provider about an `unknown` card payment (idempotent) |
-| GET | `/api/v1/receivables/invoices` | manager (`receivables`) |
+| GET | `/api/v1/receivables/summary` | manager (`receivables`) – whole-company balance, never a page |
+| GET | `/api/v1/receivables/invoices?view=all\|open\|closed&before=&limit=` | manager (`receivables`) |
+| GET | `/api/v1/receivables/bank-transactions?view=all\|review&before=&limit=` | manager (`receivables`) |
 | POST | `/api/v1/receivables/bank-import` | manager (`receivables`) |
+| GET | `/api/v1/receivables/bank-transactions/{id}/invoices?q=` | manager (`receivables`) – unpaid invoices, likeliest first, at most 20 |
+| POST | `/api/v1/receivables/bank-transactions/{id}/decisions` (`Idempotency-Key`) | manager (`receivables`) |
 
 `/api/v1/operations/{key}` now also answers for payments (crash recovery).
 
@@ -70,4 +85,4 @@ Bank lines are append-only (ORM guard + PostgreSQL grants: no UPDATE/DELETE).
 
 ## Not in this slice
 
-Real card terminal / acquirer, real bank API (PSD2), card and transfer refunds, voiding a bill, tips, splitting by items or seats, dunning, invoice PDF / e-invoice, accounting postings for receivables (export carries the data; accountant decision on GRNI/receivables is still open).
+Real card terminal / acquirer, real bank API (PSD2), refunds of a PAID transfer invoice to the customer's bank account, voiding a bill, tips, splitting by items or seats, dunning, invoice PDF / e-invoice, accounting postings for receivables (export carries the data; accountant decision on GRNI/receivables is still open).

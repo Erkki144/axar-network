@@ -23,6 +23,7 @@
   .row button { min-height:40px; padding:6px 12px; }
   .total { font-size:22px; font-weight:700; }
   label { display:block; margin:12px 0 4px; color:var(--muted); }
+  label.first { margin-top:0; }
   input, select { font:inherit; width:100%; background:#fff; padding:12px; border:1px solid var(--line); border-radius:10px; }
   .msg { margin-top:12px; min-height:1.4em; } .msg.ok { color:var(--ok); } .msg.bad { color:var(--bad); }
   pre { background:#fafafa; border:1px dashed var(--line); padding:12px; overflow:auto; font-size:13px; }
@@ -40,7 +41,7 @@
     <div class="grid" id="products"></div>
   </section>
   <section class="stack">
-    <label for="register" style="margin-top:0">Kassa</label>
+    <label for="register" class="first">Kassa</label>
     <select id="register"></select>
     <div id="drawer" class="stack"></div>
     <h2>Ostukorv</h2>
@@ -169,7 +170,7 @@ $("refund").onclick = async () => {
     const rf = await api(`/api/v1/sales/${lastSaleId}/refunds`, { method: "POST",
       headers: { "Idempotency-Key": refundKey, "X-Role": "manager" },
       body: JSON.stringify({ register_id: registerId(), lines, reason: reason.trim() }) });
-    say(`Tagastus nr ${rf.refund_no} · sularahas välja ${eur(rf.cash_paid_cents)}`, true);
+    say(`Tagastus nr ${rf.refund_label || rf.refund_no} · sularahas välja ${eur(rf.cash_paid_cents)}`, true);
     const r = $("receipt"); r.textContent = await api(`/api/v1/refunds/${rf.id}/receipt.txt`); r.hidden = false;
     refundKey = null; $("refund").hidden = true;
     await renderDrawer();

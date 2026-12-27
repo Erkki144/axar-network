@@ -5,7 +5,9 @@ from __future__ import annotations
 
 from playwright.sync_api import expect
 
+from conftest import HEADERS
 from test_cashier_ui import add, open_drawer, wait_quote
+from test_kitchen_routes_ui import call
 from test_line_notes_ui import note
 
 
@@ -101,3 +103,33 @@ def test_split_some_items_to_a_free_table(tablet, server):
         tablet.locator(f'#modal-content .split-items [data-product="{name}"] button[aria-label^="Rohkem"]').click()
     tablet.locator('#modal-content .table-card', has_text="Laud 03").click()
     expect(tablet.locator("#table-move-confirm")).to_be_disabled()
+
+
+def test_the_kitchen_screen_names_the_table_the_food_goes_to(browser, tablet, server):
+    """F66: the cook sees the new table by itself, for a split and then for a merge."""
+    open_drawer(tablet)
+    tablet.click('[data-mode="tables"]')
+    open_table(tablet, "Laud 01", ["Päevasupp", "Päevasupp"])
+    tablet.click("#send-button")
+    expect(tablet.locator("#send-button")).to_contain_text("kööki saadetud")
+    kitchen = browser.new_context(extra_http_headers=HEADERS, viewport={"width": 1024, "height": 768}).new_page()
+    kitchen.goto(f"{server.base}/one/")
+    kitchen.click('[data-mode="kitchen"]')
+    ticket = kitchen.locator("#kds-grid .ticket").first
+    expect(ticket.locator(".ticket-head")).to_contain_text("Laud 01 · #")
+    order = next(t["open_order"] for t in server.api("/api/v1/tables") if t["name"] == "Laud 01")
+    tables = {t["name"]: t["id"] for t in server.api("/api/v1/tables")}
+    soup = server.api("/api/v1/kitchen/tickets")[0]["lines"][0]["product_id"]
+    call(server, "POST", f"/api/v1/orders/{order['id']}/split",
+         {"version": order["version"], "table_id": tables["Laud 02"], "lines": [{"product_id": soup, "quantity": 1}]})
+    expect(ticket.locator("li")).to_have_count(2, timeout=8000)
+    expect(ticket.locator(".to-table")).to_have_text("→ Laud 02")
+    expect(ticket.locator(".ticket-moved")).to_have_count(0)
+    rest, there = (next(t["open_order"] for t in server.api("/api/v1/tables") if t["name"] == n) for n in ("Laud 01", "Laud 02"))
+    call(server, "POST", f"/api/v1/orders/{rest['id']}/merge",
+         {"version": rest["version"], "target_order_id": there["id"], "target_version": there["version"]})
+    expect(ticket.locator(".ticket-head")).to_contain_text("Laud 02 · #", timeout=8000)
+    expect(ticket.locator(".ticket-moved")).to_have_text("enne Laud 01")
+    expect(ticket.locator("li")).to_have_text(["2 × PäevasuppKÖÖK"])
+    expect(card(tablet, "Laud 02")).to_contain_text("Köögis", timeout=8000)
+    kitchen.context.close()

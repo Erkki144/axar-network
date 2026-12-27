@@ -34,20 +34,24 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import events, services
 from .config import Settings
 from .models import (
+    BankLineDecision,
     BankTransaction,
     CustomerInvoice,
+    DiningTable,
     DrawerSession,
     Order,
+    OrderLine,
     Payment,
+    Product,
+    Register,
     Sale,
-    SaleLine,
 )
 from .money import round_cash
 from .services import Conflict, DomainError, IdempotencyConflict, NotFound
@@ -59,6 +63,10 @@ class BillChanged(Conflict):
 
 class BillClosed(Conflict):
     code = "bill_closed"
+
+
+class BankLineChanged(Conflict):
+    code = "bank_line_changed"
 
 
 class Overpayment(DomainError):
@@ -181,7 +189,7 @@ def valid_reference(ref: str) -> bool:
 
 
 def _common(s: Session, tenant_id: str, order_id: str, expected_total_cents: int, amount_cents: int, now: datetime,
-            settings: Settings, key: str, req_hash: str) -> tuple[Order, BillState, Payment | None]:
+            settings: Settings, key: str, req_hash: str, actor: str) -> tuple[Order, BillState, Payment | None]:
     order = _lock_bill(s, tenant_id, order_id)
     # Re-check the key under the bill lock: a parallel request with the same
     # key that committed first must be replayed, not judged as overpayment.
@@ -189,7 +197,7 @@ def _common(s: Session, tenant_id: str, order_id: str, expected_total_cents: int
         s.rollback()
         return order, None, p
     from . import offline  # edge node: no NEW bill payments past the offline limit (replays above still work)
-    offline.guard(s, settings, tenant_id, now)
+    offline.guard(s, settings, tenant_id, now, staff_id=actor)
     if order.status not in OPEN_STATES:
         raise BillClosed(f"bill is {order.status}")
     if not order.lines:
@@ -235,7 +243,7 @@ def pay_cash(s: Session, *, tenant_id: str, order_id: str, register_id: int, exp
     if (p := _existing(s, tenant_id, idempotency_key, req)) is not None:
         return p, True
     order, st, again = _common(s, tenant_id, order_id, expected_total_cents, amount_cents, now, settings,
-                               idempotency_key, req)
+                               idempotency_key, req, actor)
     if again is not None:
         return again, True
     final = amount_cents == st.remaining and st.reserved == 0
@@ -267,6 +275,17 @@ def card_terminal(s: Session, tenant_id: str, simulate: str = "approved"):
     from .terminals.recorded import RecordedSandboxTerminal
 
     return RecordedSandboxTerminal(s.get_bind(), tenant_id, SIMULATE_TO_SCRIPT[simulate])
+
+
+class CardTerminalMissing(Conflict):
+    code = "card_terminal_missing"
+
+
+def require_card_terminal(settings: Settings) -> None:
+    """F82: only the simulated terminal exists so far. With real customers its "approved" would close a
+    bill nobody paid, so the pilot profile takes no new card payment or card refund until a real one is here."""
+    if settings.profile == "pilot":
+        raise CardTerminalMissing("Kaarditerminali ei ole veel ühendatud. Võta sularaha või tee ülekandearve.")
 
 
 DISPATCH_LEASE = timedelta(minutes=2)          # how long a dispatcher owns a "sending" attempt
@@ -302,8 +321,9 @@ def pay_card(s: Session, *, tenant_id: str, order_id: str, register_id: int, exp
                  "amount": amount_cents, "simulate": simulate})
     if (p := _existing(s, tenant_id, idempotency_key, req)) is not None:
         return p, True
+    require_card_terminal(settings)
     order, st, again = _common(s, tenant_id, order_id, expected_total_cents, amount_cents, now, settings,
-                               idempotency_key, req)
+                               idempotency_key, req, actor)
     if again is not None:
         return again, True
     reg = services.get_register(s, tenant_id, register_id)
@@ -456,7 +476,7 @@ def pay_transfer(s: Session, *, tenant_id: str, order_id: str, register_id: int,
     if len(customer_name.strip()) < 2:
         raise InvalidPayment("customer name is required for an invoice")
     order, st, again = _common(s, tenant_id, order_id, expected_total_cents, amount_cents, now, settings,
-                               idempotency_key, req)
+                               idempotency_key, req, actor)
     if again is not None:
         return again, True
     services.get_register(s, tenant_id, register_id)
@@ -511,50 +531,79 @@ def _after_change(s: Session, tenant_id: str, order: Order, now: datetime, setti
 
 
 def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, register_id: int, actor: str,
-                now: datetime, settings: Settings) -> Sale:
-    """The immutable receipt for the whole bill (VAT recognized here)."""
-    drawer = _open_drawer(s, tenant_id, register_id)
-    bdate = services.business_date_for(now, settings)
+                now: datetime, settings: Settings, *, made_at: datetime | None = None, drawer: DrawerSession | None = None,
+                printed_receipt: tuple[int, str | None] | None = None, prices_before: datetime | None = None,
+                key: str | None = None, device_id: str | None = None) -> Sale:
+    """The immutable receipt for the whole bill (VAT recognized here). The keywords are for a till's
+    own bill that arrives later (``record_till_bill``); see ``services.create_cash_sale``."""
+    drawer = drawer or _open_drawer(s, tenant_id, register_id)
+    made_at = made_at or now
+    bdate = services.business_date_for(made_at, settings)
     sale_id = str(uuid.uuid4())
-    lines = services._price_lines(s, tenant_id, _lines(order), bdate, sale_id, location_id=order.location_id, at=now)
+    lines = services._price_lines(s, tenant_id, _lines(order), bdate, sale_id, location_id=order.location_id, at=made_at,
+                                  prices_before=prices_before)
+    # F62: lines sold at an earlier price than today's; the centre proves each one from its own prices.
+    from . import catalog
+    held = [[ln.line_no, rq.held_price_cents, rq.priced_at.isoformat()] for ln, rq in zip(lines, _lines(order))
+            if rq.held_price_cents is not None and rq.unit_price_cents is None and rq.priced_at is not None
+            and catalog.resolve(s, tenant_id, s.get(Product, ln.product_id), order.location_id, made_at,
+                                before=prices_before)[0] != rq.held_price_cents]
     total = sum(x.gross_cents for x in lines)
     if total != st.total:
         raise BillChanged("prices changed while settling; reload the bill")
     vat = sum(x.vat_cents for x in lines)
     tenders = sorted({p.method for p in st.payments if p.status in ("captured", "pending")})
     cash = [p for p in st.payments if p.method == "cash" and p.status == "captured"]
+    # #69: sales warehouse and (part 2) the consumption plan are read BEFORE the receipt counter
+    # lock; inside the window only rows are written (#60 11.12).
+    from .inventory import resolve_consumption_plan, store_consumption_plan
+
+    stock_wh = services.sales_warehouse_id(s, tenant_id, services.get_register(s, tenant_id, register_id).location_id, made_at)
+    consumption = resolve_consumption_plan(s, tenant_id, warehouse_id=stock_wh, business_date=bdate,
+                                           register_id=register_id, lines=[(ln.sku, ln.quantity) for ln in lines], sold_at=made_at)
+    stock_modes = services.entry_stock_modes(s, tenant_id, settings, consumption, stock_wh, [ln.sku for ln in lines])
     receipt_no = services.next_number(s, tenant_id, "receipt", Sale, Sale.receipt_no)
     from . import journal
 
     # Same numbering + journal as every other sale (O1a): per-register series,
     # hash-chained journal entry in this transaction.
-    register_receipt_no, receipt_label = journal.next_register_receipt(
-        s, tenant_id, services.get_register(s, tenant_id, register_id))
+    till = services.get_register(s, tenant_id, register_id)
+    register_receipt_no, receipt_label = (
+        journal.next_register_receipt(s, tenant_id, till) if printed_receipt is None
+        else journal.keep_register_receipt(s, tenant_id, till, *printed_receipt))
     sale = Sale(id=sale_id, tenant_id=tenant_id, receipt_no=receipt_no, register_id=register_id,
                 register_receipt_no=register_receipt_no, receipt_label=receipt_label,
-                drawer_session_id=drawer.id, cashier_id=actor, idempotency_key=f"bill:{order.id}",
-                request_hash=_hash({"bill": order.id}), correlation_id=str(uuid.uuid4()), created_at=now,
+                stock_warehouse_id=stock_wh,  # #69
+                drawer_session_id=drawer.id, cashier_id=actor, idempotency_key=key or f"bill:{order.id}", device_id=device_id,
+                request_hash=_hash({"bill": order.id}), correlation_id=str(uuid.uuid4()), created_at=made_at,
                 business_date=bdate, payment_method=tenders[0] if len(tenders) == 1 else "mixed",
                 net_cents=total - vat, vat_cents=vat, total_cents=total, cash_rounding_cents=st.rounding,
                 # cash part only (amount + rounding of cash legs); the drawer
                 # ledger counts the cash payments themselves, not this sale.
                 cash_due_cents=sum(p.amount_cents + p.rounding_cents for p in cash), tendered_cents=sum(p.tendered_cents for p in cash),
                 change_cents=sum(p.change_cents for p in cash))
+    store_consumption_plan(s, tenant_id, sale, consumption, now)  # #69 part 2: writes only
     s.add(sale)
     s.add_all(lines)
     s.flush()
-    # Same path as cash sales (O1b): on an edge node this also queues the entry
-    # for sync. Central ingest does not re-create bill sales (split tenders,
-    # card, transfer) automatically yet: they go to the manager's review queue.
+    # Same path as cash sales (O1b): on an edge node this also queues the entry for
+    # sync. The centre records it from ``payments`` (``record_till_bill``).
     journal.record(s, settings, tenant_id=tenant_id, register_id=register_id, entry_type="sale",
                    entity_id=sale_id, summary=journal.sale_summary(sale, lines), now=now,
                    payload={"kind": "bill", "register_code": services.get_register(s, tenant_id, register_id).code,
                             "cashier_id": actor, "order_id": order.id, "local_time": now.isoformat(),
                             "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                               else []) for ln, rq in zip(lines, _lines(order))],
+                            **stock_modes, **({"held": held} if held else {}),
                             "tenders": [[p.method, p.amount_cents] for p in st.payments
                                         if p.status in ("captured", "pending")],
-                            "expect": {"total_cents": total, "register_receipt_no": register_receipt_no,
+                            "table": {"kind": order.table.kind, "code": order.table.code, "name": order.table.name},
+                            "payments": [_till_payment(s, settings, p) for p in st.payments
+                                         if p.status in ("captured", "pending")],
+                            **({"discounts": [_till_discount(ln, ol) for ln, ol in zip(lines, order.lines) if ln.discount_pct]}
+                               if any(ln.discount_pct for ln in lines) else {}),
+                            "expect": {"total_cents": total, "cash_due_cents": sale.cash_due_cents,
+                                       "register_receipt_no": register_receipt_no,
                                        "receipt_label": receipt_label}})
     from .models import RefundAllocation, SaleRefundState
 
@@ -575,9 +624,134 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                   for ln in lines],
     }
     events.emit(s, tenant_id=tenant_id, type="pos.sale.completed", version=2, payload=payload,
-                aggregate_type="sale", aggregate_id=sale.id, aggregate_version=1, now=now,
+                aggregate_type="sale", aggregate_id=sale.id, aggregate_version=1, now=made_at,
                 correlation_id=sale.correlation_id, location_id=order.location_id)
     return sale
+
+
+# ------------------------------------------------------- a bill settled on a till
+
+
+def _till_payment(s: Session, settings: Settings, p: Payment) -> dict:
+    """EDGE: one settling tender as the centre needs it. ``shift`` is the journal entry that
+    opened the drawer the cash went into: a bill may be paid over two shifts."""
+    from . import journal
+    from .drawer_sync import OPEN
+
+    return {"id": p.id, "method": p.method, "status": p.status, "amount_cents": p.amount_cents,
+            "rounding_cents": p.rounding_cents, "tendered_cents": p.tendered_cents, "change_cents": p.change_cents,
+            "provider_ref": p.provider_ref, "by": p.created_by, "at": _aware(p.created_at).isoformat(),
+            "shift": journal.entry_id_for(s, p.tenant_id, settings, str(p.drawer_session_id), OPEN)
+            if p.drawer_session_id is not None else None}
+
+
+def _till_discount(ln, ol: OrderLine) -> dict:
+    """EDGE: one discounted line as the centre needs it: how much, why, who gave it and who approved it."""
+    return {"line_no": ln.line_no, "pct": ln.discount_pct, "discount_cents": ln.discount_cents, "reason": ln.discount_reason,
+            "text": ol.discount_text, "by": ol.discount_by, "approved_by": ol.discount_approved_by}
+
+
+@dataclass
+class TillDiscount:
+    pct: int
+    cents: int                      # what the till took off; the centre computes it again
+    reason: str
+    text: str | None
+    by: str
+    approved_by: str | None
+
+
+@dataclass
+class TillTender:
+    id: str
+    method: str                     # cash | card, always captured
+    amount: int
+    rounding: int
+    tendered: int
+    change: int
+    drawer_id: int | None           # cash only
+    provider_ref: str | None
+    by: str
+    at: datetime
+
+
+def _till_table(s: Session, tenant_id: str, register: Register, code: str | None) -> int:
+    """The real table with this code in the register's place, else the register's hidden counter
+    table (made here if missing; no commit, unlike ``orders.express_table``)."""
+    from sqlalchemy.dialects import postgresql, sqlite
+
+    if code is not None:
+        found = s.scalar(select(DiningTable.id).where(
+            DiningTable.tenant_id == tenant_id, DiningTable.location_id == register.location_id,
+            DiningTable.kind == "table", DiningTable.code == code))
+        if found is not None:
+            return found
+    ins = (postgresql.insert if s.get_bind().dialect.name == "postgresql" else sqlite.insert)(DiningTable)
+    s.execute(ins.values(tenant_id=tenant_id, location_id=register.location_id, code=f"EXPRESS-{register.id}",
+                         name=f"Kiirmüük · {register.name}", kind="express", register_id=register.id, active=True)
+              .on_conflict_do_nothing())
+    return s.scalar(select(DiningTable.id).where(DiningTable.tenant_id == tenant_id, DiningTable.kind == "express",
+                                                 DiningTable.register_id == register.id))
+
+
+def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id: str, table_code: str | None,
+                     lines: list[services.LineRequest], tenders: list[TillTender], total_cents: int, cashier_id: str,
+                     idempotency_key: str, settings: Settings, now: datetime, made_at: datetime,
+                     closed_shift_id: int | None, before_commit, printed_receipt=None,
+                     discounts: dict[int, TillDiscount] | None = None,       # by product
+                     prices_before: datetime | None = None, actor_device_id: str | None = None) -> tuple[Sale, bool]:
+    """CENTRAL (only ``sync``): a bill that a till already settled in cash and / or by card, recorded
+    as one closed bill with its tenders and its receipt, in one transaction. Nothing is asked from a
+    terminal. Each cash tender goes into the shift that took it; the receipt into ``closed_shift_id``
+    or the register's open drawer. A closed shift changes only as ``add_to_closed_shift`` allows."""
+    if (done := services._find_by_key(s, tenant_id, idempotency_key)) is not None:
+        return done, True
+    drawer = (_open_drawer(s, tenant_id, register.id) if closed_shift_id is None
+              else services.get_drawer(s, tenant_id, closed_shift_id))
+    off = discounts or {}
+
+    def given(product_id: int) -> dict:
+        d = off.get(product_id)
+        return {} if d is None else {"discount_pct": d.pct, "discount_reason": d.reason, "discount_text": d.text,
+                                     "discount_by": d.by, "discount_approved_by": d.approved_by}
+
+    order = Order(id=order_id, tenant_id=tenant_id, location_id=register.location_id,
+                  table_id=_till_table(s, tenant_id, register, table_code), status="paid", version=1,
+                  opened_by=cashier_id, created_at=made_at, updated_at=made_at,
+                  lines=[OrderLine(tenant_id=tenant_id, product_id=ln.product_id, quantity=ln.quantity,
+                                   unit_price_cents=ln.unit_price_cents, held_price_cents=ln.held_price_cents,
+                                   priced_at=ln.priced_at, **given(ln.product_id)) for ln in lines])
+    s.add(order)
+    s.flush()
+    for d_id in sorted({drawer.id, *(t.drawer_id for t in tenders if t.method == "cash")}):
+        cash = [t.amount + t.rounding for t in tenders if t.method == "cash" and t.drawer_id == d_id]
+        if services.get_drawer(s, tenant_id, d_id).status == "open":
+            for cents in cash:
+                _claim_cash(s, tenant_id, d_id, cents)
+        else:                       # also without cash: a shift in a Z report takes no receipt either
+            services.add_to_closed_shift(s, tenant_id, d_id, now, cash_sales_cents=sum(cash), sale_count=len(cash))
+    pays = [Payment(id=t.id, tenant_id=tenant_id, order_id=order.id, method=t.method, status="captured",
+                    amount_cents=t.amount, rounding_cents=t.rounding, tendered_cents=t.tendered, change_cents=t.change,
+                    register_id=register.id, drawer_session_id=t.drawer_id, provider_ref=t.provider_ref,
+                    idempotency_key=f"{idempotency_key}:{i}", request_hash=_hash([t.id, t.method, t.amount]),
+                    created_by=t.by, created_at=t.at, updated_at=t.at) for i, t in enumerate(tenders, start=1)]
+    paid, rounding = sum(t.amount for t in tenders), sum(t.rounding for t in tenders)
+    sale = _issue_sale(s, tenant_id, order, BillState(total_cents, paid, 0, 0, total_cents - paid, rounding, pays),
+                       register.id, cashier_id, now, settings, made_at=made_at, drawer=drawer,
+                       printed_receipt=printed_receipt, prices_before=prices_before, key=idempotency_key,
+                       device_id=actor_device_id)
+    order.sale_id = sale.id
+    for p in pays:
+        p.sale_id = sale.id
+    s.add_all(pays)
+    events.emit(s, tenant_id=tenant_id, type="order.closed", version=2,
+                payload={"order_id": order.id, "table_id": order.table_id, "status": "paid", "version": 1, "sale_id": sale.id},
+                aggregate_type="order", aggregate_id=order.id, aggregate_version=1, now=made_at,
+                location_id=order.location_id)
+    s.flush()
+    before_commit(s, sale)
+    s.commit()
+    return sale, False
 
 
 # ------------------------------------------------------------- bank matching
@@ -590,6 +764,27 @@ class BankLine:
     amount_cents: int
     reference: str
     payer: str
+
+
+def _lock_invoice(s: Session, tenant_id: str, inv: CustomerInvoice) -> tuple[Order, CustomerInvoice]:
+    """Same lock order as tenders (bill FIRST, then its invoices), so bank money and a settlement
+    of the same bill cannot deadlock."""
+    order = _lock_bill(s, tenant_id, inv.order_id)
+    return order, s.scalar(select(CustomerInvoice).where(CustomerInvoice.id == inv.id).with_for_update()
+                           .execution_options(populate_existing=True))
+
+
+def _receive(s: Session, tenant_id: str, order: Order, inv: CustomerInvoice, cents: int, now: datetime,
+             settings: Settings, actor: str) -> None:
+    """Bank money reaches a locked invoice; a fully paid one settles its transfer payment and bill."""
+    inv.paid_cents += cents
+    inv.status = invoice_status(inv)
+    if inv.status == "paid":
+        s.execute(update(Payment).where(Payment.invoice_id == inv.id, Payment.status == "pending")
+                  .values(status="captured", updated_at=now).execution_options(synchronize_session=False))
+        s.flush()
+        if order.sale_id:
+            _after_change(s, tenant_id, order, now, settings, register_id=0, actor=actor)
 
 
 def import_bank_lines(s: Session, *, tenant_id: str, lines: list[BankLine], settings: Settings,
@@ -610,23 +805,13 @@ def import_bank_lines(s: Session, *, tenant_id: str, lines: list[BankLine], sett
                                                          CustomerInvoice.reference_no == ln.reference.strip()))
         order = None
         if inv is not None:
-            # Same lock order as tenders (bill FIRST, then its invoices), so a
-            # bank import and a settlement of the same bill cannot deadlock.
-            order = _lock_bill(s, tenant_id, inv.order_id)
-            inv = s.scalar(select(CustomerInvoice).where(CustomerInvoice.id == inv.id).with_for_update()
-                           .execution_options(populate_existing=True))
+            order, inv = _lock_invoice(s, tenant_id, inv)
         allocated, status = 0, "unmatched"
-        if inv is not None and inv.status != "paid":
-            allocated = min(ln.amount_cents, inv.amount_cents - inv.paid_cents)
-            inv.paid_cents += allocated
-            inv.status = "paid" if inv.paid_cents == inv.amount_cents else "partially_paid"
+        if inv is not None and invoice_open(inv) > 0:
+            # #48: a credited part is not owed any more; money for it is a surplus for a person.
+            allocated = min(ln.amount_cents, invoice_open(inv))
+            _receive(s, tenant_id, order, inv, allocated, now, settings, "bank")
             status = "overpaid" if ln.amount_cents > allocated else ("matched" if inv.status == "paid" else "partial")
-            if inv.status == "paid":
-                s.execute(update(Payment).where(Payment.invoice_id == inv.id, Payment.status == "pending")
-                          .values(status="captured", updated_at=now).execution_options(synchronize_session=False))
-                s.flush()
-                if order.sale_id:
-                    _after_change(s, tenant_id, order, now, settings, register_id=0, actor="bank")
         elif inv is not None:
             status = "overpaid"
         s.add(BankTransaction(tenant_id=tenant_id, bank_tx_id=ln.bank_tx_id, booked_date=ln.booked_date,
@@ -644,22 +829,189 @@ def import_bank_lines(s: Session, *, tenant_id: str, lines: list[BankLine], sett
     return out
 
 
-def invoices(s: Session, tenant_id: str) -> list[CustomerInvoice]:
-    return list(s.scalars(select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id)
-                          .order_by(CustomerInvoice.invoice_no.desc()).limit(200)))
+def invoice_open(inv: CustomerInvoice) -> int:
+    """What the customer still owes: amount − paid − credited (credit notes, #48)."""
+    return inv.amount_cents - inv.paid_cents - inv.credited_cents
 
 
-def bank_transactions(s: Session, tenant_id: str, limit: int = 200) -> list[tuple[BankTransaction, str | None]]:
+def invoice_status(inv: CustomerInvoice) -> str:
+    """Status follows the money: fully credited → credited; nothing left to pay → paid;
+    something paid → partially_paid; else issued (also after a part was credited)."""
+    if inv.credited_cents == inv.amount_cents:
+        return "credited"
+    if invoice_open(inv) == 0:
+        return "paid"
+    return "partially_paid" if inv.paid_cents else "issued"
+
+
+def _outstanding():
+    return CustomerInvoice.amount_cents - CustomerInvoice.paid_cents - CustomerInvoice.credited_cents
+
+
+# Statement lines a person has to look at: money that no invoice took, or not all of it.
+BANK_REVIEW = ("overpaid", "unmatched")
+
+
+def _needs_a_person():
+    """Money of the line no invoice took, and nobody has yet put on one or closed with a reason."""
+    mine = (BankLineDecision.bank_transaction_id == BankTransaction.id) & (
+        BankLineDecision.tenant_id == BankTransaction.tenant_id)
+    placed = select(func.coalesce(func.sum(BankLineDecision.amount_cents), 0)).where(mine).correlate(
+        BankTransaction).scalar_subquery()
+    closed = exists().where(mine, BankLineDecision.kind == "closed").correlate(BankTransaction)
+    return (BankTransaction.status.in_(BANK_REVIEW) & ~closed
+            & (BankTransaction.amount_cents - BankTransaction.allocated_cents - placed != 0))
+
+
+def receivables_summary(s: Session, tenant_id: str, today: date) -> dict:
+    """Full tenant-wide read model, independent of any document page."""
+    due = _outstanding()
+    open_ = due > 0
+    overdue = open_ & (CustomerInvoice.due_date < today)
+    row = s.execute(select(
+        func.coalesce(func.sum(case((open_, due), else_=0)), 0),
+        func.count(case((open_, 1))),
+        func.coalesce(func.sum(case((overdue, due), else_=0)), 0),
+        func.count(case((overdue, 1))),
+        func.count(case((due <= 0, 1))),
+    ).where(CustomerInvoice.tenant_id == tenant_id)).one()
+    review = s.scalar(select(func.count()).select_from(BankTransaction).where(
+        BankTransaction.tenant_id == tenant_id, _needs_a_person()))
+    return dict(zip(("open_cents", "open_count", "overdue_cents", "overdue_count", "closed_count"), row)) | {
+        "bank_review_count": review, "today": today.isoformat()}
+
+
+def invoices(s: Session, tenant_id: str, *, view: str = "all", before: int | None = None,
+             limit: int = 200) -> list[CustomerInvoice]:
+    q = select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id)
+    if view == "open":
+        q = q.where(_outstanding() > 0)
+    elif view == "closed":
+        q = q.where(_outstanding() <= 0)
+    if before is not None:
+        q = q.where(CustomerInvoice.invoice_no < before)
+    return list(s.scalars(q.order_by(CustomerInvoice.invoice_no.desc()).limit(limit)))
+
+
+def bank_transactions(s: Session, tenant_id: str, limit: int = 200, *, before: int | None = None,
+                      review_only: bool = False) -> list[tuple[BankTransaction, str | None]]:
     """Imported statement lines, newest first, with the number of the invoice each one paid (if any)."""
     q = (select(BankTransaction, CustomerInvoice.invoice_no)
          .outerjoin(CustomerInvoice, (CustomerInvoice.id == BankTransaction.invoice_id)
                     & (CustomerInvoice.tenant_id == tenant_id))
-         .where(BankTransaction.tenant_id == tenant_id)
-         .order_by(BankTransaction.id.desc()).limit(limit))
-    return [(t, no) for t, no in s.execute(q)]
+         .where(BankTransaction.tenant_id == tenant_id))
+    if review_only:
+        q = q.where(_needs_a_person())
+    if before is not None:
+        q = q.where(BankTransaction.id < before)
+    return [(t, no) for t, no in s.execute(q.order_by(BankTransaction.id.desc()).limit(limit))]
 
 
-def cash_in_payments(s: Session, tenant_id: str, drawer_id: int) -> int:
-    return s.scalar(select(func.coalesce(func.sum(Payment.amount_cents + Payment.rounding_cents), 0)).where(
-        Payment.tenant_id == tenant_id, Payment.drawer_session_id == drawer_id, Payment.method == "cash",
-        Payment.status == "captured")) or 0
+def line_decisions(s: Session, tenant_id: str, line_ids: list[int]) -> dict[int, list[tuple[BankLineDecision, int | None]]]:
+    """Every decision of these lines in order, each with the number of the invoice it paid (if any)."""
+    out: dict[int, list[tuple[BankLineDecision, int | None]]] = {i: [] for i in line_ids}
+    for d, no in s.execute(select(BankLineDecision, CustomerInvoice.invoice_no)
+                           .outerjoin(CustomerInvoice, (CustomerInvoice.id == BankLineDecision.invoice_id)
+                                      & (CustomerInvoice.tenant_id == tenant_id))
+                           .where(BankLineDecision.tenant_id == tenant_id,
+                                  BankLineDecision.bank_transaction_id.in_(line_ids))
+                           .order_by(BankLineDecision.bank_transaction_id, BankLineDecision.seq)):
+        out[d.bank_transaction_id].append((d, no))
+    return out
+
+
+def line_left(t: BankTransaction, decisions: list[tuple[BankLineDecision, int | None]]) -> int:
+    """Money of the line that is on no invoice (a closed line keeps it: closing moves no money)."""
+    return t.amount_cents - t.allocated_cents - sum(d.amount_cents for d, _ in decisions)
+
+
+def line_open(t: BankTransaction, decisions: list[tuple[BankLineDecision, int | None]]) -> bool:
+    """The same rule as ``_needs_a_person`` for a line already read."""
+    return (t.status in BANK_REVIEW and line_left(t, decisions) != 0
+            and not any(d.kind == "closed" for d, _ in decisions))
+
+
+def bank_line(s: Session, tenant_id: str, line_id: int) -> BankTransaction:
+    t = s.scalar(select(BankTransaction).where(BankTransaction.id == line_id, BankTransaction.tenant_id == tenant_id))
+    if t is None:
+        raise NotFound(f"bank line {line_id} not found")
+    return t
+
+
+def invoice_no_of(s: Session, tenant_id: str, invoice_id: str | None) -> int | None:
+    return s.scalar(select(CustomerInvoice.invoice_no).where(CustomerInvoice.id == invoice_id,
+                                                             CustomerInvoice.tenant_id == tenant_id))
+
+
+def invoices_for_line(s: Session, tenant_id: str, line_id: int, text: str = "", limit: int = 20) -> list[CustomerInvoice]:
+    """Unpaid invoices this money may be for, likeliest first: exactly this sum, then the payer's name,
+    then the oldest due date. ``text`` narrows by invoice number, reference number or customer."""
+    t = bank_line(s, tenant_id, line_id)
+    left = line_left(t, line_decisions(s, tenant_id, [t.id])[t.id])
+    q = select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id, _outstanding() > 0)
+    if text := text.strip():
+        by = [CustomerInvoice.customer_name.icontains(text, autoescape=True), CustomerInvoice.reference_no == text]
+        if text.isascii() and text.isdigit() and int(text) < 2 ** 31:
+            by.append(CustomerInvoice.invoice_no == int(text))
+        q = q.where(or_(*by))
+    named = func.lower(CustomerInvoice.customer_name) == func.lower(t.payer.strip())
+    return list(s.scalars(q.order_by(case((_outstanding() == left, 0), else_=1), case((named, 0), else_=1),
+                                     CustomerInvoice.due_date, CustomerInvoice.invoice_no).limit(limit)))
+
+
+def decide_bank_line(s: Session, *, tenant_id: str, line_id: int, version: int, invoice_id: str | None,
+                     amount_cents: int, note: str, idempotency_key: str, actor: str, settings: Settings,
+                     now: datetime, on_decided) -> tuple[BankLineDecision, bool]:
+    """A person puts the left-over money of a bank line on an unpaid invoice, or (no ``invoice_id``)
+    closes the line with a reason; closing moves no money. ``version`` (decisions seen) and
+    ``amount_cents`` are what the person saw: if the line or the invoice moved meanwhile, nothing is
+    written. ``on_decided`` writes the audit row in the same transaction."""
+    note = note.strip()
+    req = _hash({"op": "bank_line", "line": line_id, "version": version, "invoice": invoice_id,
+                 "amount": amount_cents, "note": note})
+
+    def earlier() -> BankLineDecision | None:
+        d = s.scalar(select(BankLineDecision).where(BankLineDecision.tenant_id == tenant_id,
+                                                    BankLineDecision.idempotency_key == idempotency_key))
+        if d is not None and d.request_hash != req:
+            raise IdempotencyConflict("bank line key already used for a different request")
+        return d
+
+    if (d := earlier()) is not None:
+        return d, True
+    t = bank_line(s, tenant_id, line_id)
+    order = inv = None
+    if invoice_id is not None:
+        inv = s.scalar(select(CustomerInvoice).where(CustomerInvoice.id == invoice_id,
+                                                     CustomerInvoice.tenant_id == tenant_id))
+        if inv is None:
+            raise NotFound("invoice not found")
+        order, inv = _lock_invoice(s, tenant_id, inv)
+    elif len(note) < 3:
+        raise InvalidPayment("a reason is required to close a bank line")
+    # Read after the invoice lock. A decision committed later than this read takes the same seq and
+    # is refused by uq_bank_line_decision_seq (the statement line itself is append-only: no row lock).
+    done = line_decisions(s, tenant_id, [t.id])[t.id]
+    if len(done) != version or not line_open(t, done):
+        if (d := earlier()) is not None:       # the same press, answered while this one waited
+            return d, True
+        raise BankLineChanged("the bank line was decided meanwhile")
+    if inv is not None:
+        fits = min(line_left(t, done), invoice_open(inv))
+        if fits <= 0 or fits != amount_cents:
+            raise BankLineChanged(f"this bank line and invoice now fit {max(fits, 0)} cents, not {amount_cents}")
+        _receive(s, tenant_id, order, inv, amount_cents, now, settings, actor)
+    d = BankLineDecision(tenant_id=tenant_id, bank_transaction_id=t.id, seq=version + 1,
+                         kind="invoice" if inv is not None else "closed", invoice_id=invoice_id,
+                         amount_cents=amount_cents if inv is not None else 0, note=note[:200],
+                         idempotency_key=idempotency_key, request_hash=req, created_by=actor, created_at=now)
+    on_decided(t, inv)
+    s.add(d)
+    try:
+        s.commit()
+    except IntegrityError:
+        s.rollback()
+        if (d := earlier()) is not None:
+            return d, True
+        raise BankLineChanged("the bank line was decided meanwhile") from None
+    return d, False
