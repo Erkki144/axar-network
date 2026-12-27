@@ -31,20 +31,21 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .models import (
     QTY_SCALE,
     Item,
+    ItemGroup,
     ItemPack,
     LateCostShare,
     Location,
     PriceVariance,
     Product,
-    ProductionBatch,
+    ProductionBatch, PurchaseOrder,
     ReceivingCheck,
     Recipe,
     RecipeLine,
@@ -283,6 +284,85 @@ def create_supplier(s: Session, tenant_id: str, *, code: str, name: str) -> Supp
     return sp
 
 
+def set_item_use(s: Session, tenant_id: str, item_id: int, *, active: bool, today: date) -> tuple[Item, dict]:
+    """Take goods out of use, or back. They leave the lists people choose from; everything booked stays, and a
+    late sale or a refund still moves them. Refused while there is stock, or something that would use them.
+    The other side is ``_usable``: nothing new is tied to goods out of use, whichever comes first.
+    Does not commit; returns the item and {field: [before, after]}."""
+    from . import catalog
+
+    catalog._turn(s, tenant_id, "sku")                     # as update_item: number, tree, row
+    it = _item(s, tenant_id, item_id, lock=True)
+    if it.active == active:
+        return it, {}
+    changed = {"active": [it.active, active]}
+    if active:
+        for x in s.execute(select(Item.sku, Item.name).where(Item.tenant_id == tenant_id, Item.id != item_id,
+                                                             Item.active.is_(True)).order_by(Item.id)):
+            if _low(x.name) == _low(it.name):
+                raise Conflict(f"goods with this name exist already: {x.sku}")
+        for r in _recipes_ahead(s, tenant_id, today, output_item_id=item_id):
+            _usable(s, tenant_id, [ln.item_id for ln in r.lines])
+        group = s.get(ItemGroup, it.group_id) if it.group_id is not None else None
+        if group is not None and not group.active:         # archived meanwhile: an archived group holds nothing in use
+            changed["group_id"] = [it.group_id, None]
+            it.group_id = None
+    else:
+        left = s.scalar(select(Warehouse.name).join(StockBalance, StockBalance.warehouse_id == Warehouse.id).where(
+            StockBalance.tenant_id == tenant_id, StockBalance.item_id == item_id,
+            or_(StockBalance.qty_micro != 0, StockBalance.value_cents != 0)).order_by(Warehouse.id).limit(1))
+        if left is not None:
+            raise Conflict(f"there is still stock of these goods: {left}")
+        seller = s.scalar(select(Product.name).where(Product.tenant_id == tenant_id, Product.stock_mode == "item",
+                                                     Product.stock_item_id == item_id).order_by(Product.id).limit(1))
+        if seller is not None:
+            raise Conflict(f"an offer still sells these goods: {seller}")
+        for r in _recipes_ahead(s, tenant_id, today):
+            if all(ln.item_id != item_id for ln in r.lines):
+                continue
+            user = s.get(Product, r.product_id) if r.product_id is not None else s.get(Item, r.output_item_id)
+            if (user.stock_mode == "recipe") if r.product_id is not None else user.active:
+                raise Conflict(f"a recipe still uses these goods: {user.name}")
+        draft = s.scalar(select(SupplierDocument.doc_no).join(
+            SupplierDocumentLine, SupplierDocumentLine.document_id == SupplierDocument.id).where(
+            SupplierDocument.tenant_id == tenant_id, SupplierDocument.status == "draft",
+            SupplierDocumentLine.item_id == item_id).order_by(SupplierDocument.created_at, SupplierDocument.id).limit(1))
+        if draft is not None:
+            raise Conflict(f"these goods are on a draft document: {draft}")
+    it.active = active
+    s.flush()
+    return it, changed
+
+
+def _recipes_ahead(s: Session, tenant_id: str, today: date, **owner) -> list[Recipe]:
+    """The recipes that are, or will be, the valid one some day from ``today`` on: of one product, one made item, or all."""
+    q = select(Recipe).where(Recipe.tenant_id == tenant_id).order_by(Recipe.valid_from, Recipe.version, Recipe.id)
+    valid: dict[tuple, dict[date, Recipe]] = {}
+    for r in s.scalars(q.filter_by(**owner)):
+        days = valid.setdefault((r.product_id, r.output_item_id), {})
+        if r.valid_from <= today:                          # each later one takes over from those before it
+            days.clear()
+        days[r.valid_from] = r
+    return [r for days in valid.values() for r in days.values()]
+
+
+def _usable(s: Session, tenant_id: str, item_ids, *, besides=()) -> None:
+    """These goods are ours and in use, and stay so until we commit (set_item_use waits for this lock)."""
+    for item_id in sorted(set(item_ids)):
+        it = s.scalar(select(Item).where(Item.id == item_id, Item.tenant_id == tenant_id)
+                      .with_for_update(read=True).execution_options(populate_existing=True))
+        if it is None:
+            raise NotFound(f"item {item_id} not found")
+        if not it.active and item_id not in besides:
+            raise Conflict(f"these goods are out of use: {it.name}")
+
+
+def recipe_usable(s: Session, tenant_id: str, product_id: int, today: date) -> None:
+    """Before sales start to follow the recipe of an offer again."""
+    for r in _recipes_ahead(s, tenant_id, today, product_id=product_id):
+        _usable(s, tenant_id, [ln.item_id for ln in r.lines])
+
+
 def _item(s: Session, tenant_id: str, item_id: int, *, lock: bool = False) -> Item:
     q = select(Item).where(Item.id == item_id, Item.tenant_id == tenant_id)
     it = s.scalar(q.with_for_update(key_share=True).execution_options(populate_existing=True) if lock else q)
@@ -449,6 +529,61 @@ def list_packs(s: Session, tenant_id: str, item_id: int, *, include_inactive: bo
     return [_pack_out(p) for p in s.scalars(q.order_by(ItemPack.id))]
 
 
+def _as_received(tenant_id: str):
+    """(join, quantity, net) of a document line as it is booked (``received_lines``) for a query over
+    SupplierDocumentLine and SupplierDocument: a document checked line by line counts what its last check says
+    arrived, not what the paper says. F108."""
+    last = (select(func.max(ReceivingCheck.id)).where(
+        ReceivingCheck.tenant_id == tenant_id, ReceivingCheck.document_id == SupplierDocumentLine.document_id,
+        ReceivingCheck.line_no == SupplierDocumentLine.line_no)
+        .correlate(SupplierDocumentLine).scalar_subquery())
+    checked = SupplierDocument.review.is_(True)
+    return ((ReceivingCheck, ReceivingCheck.id == last),
+            case((checked, ReceivingCheck.received_qty_micro), else_=SupplierDocumentLine.qty_micro),
+            case((checked, ReceivingCheck.received_net_cents), else_=SupplierDocumentLine.net_cents))
+
+
+def _bought_for(tenant_id: str, warehouse_ids: set[int] | None) -> list:
+    """Conditions: the purchase was for one of these warehouses (None = any). An invoice of a delivery note is a
+    price for the goods of that note, so the note must be in scope as well (F111)."""
+    if warehouse_ids is None:
+        return []
+    notes = select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
+                                              SupplierDocument.warehouse_id.in_(warehouse_ids))
+    return [SupplierDocument.warehouse_id.in_(warehouse_ids),
+            or_(SupplierDocument.matches_document_id.is_(None), SupplierDocument.matches_document_id.in_(notes))]
+
+
+def last_prices(s: Session, tenant_id: str, item_id: int, *, warehouse_ids: set[int] | None = None) -> list[dict]:
+    """What these goods last cost on a posted document, before VAT and without the freight: one row per supplier,
+    the newest first. What did not arrive was not bought (F108), and goods that came for nothing (a note without
+    prices, a gift) say nothing about the price."""
+    _item(s, tenant_id, item_id)
+    return [{k: v for k, v in x.items() if k != "item_id"}
+            for x in last_prices_of(s, tenant_id, [item_id], warehouse_ids=warehouse_ids)]
+
+
+def last_prices_of(s: Session, tenant_id: str, item_ids: list[int], *,
+                   warehouse_ids: set[int] | None = None) -> list[dict]:
+    """``last_prices`` of several goods at once (the order list shows the same price as the purchase form)."""
+    newest = (SupplierDocument.doc_date.desc(), SupplierDocument.posted_at.desc(), SupplierDocument.id.desc(),
+              SupplierDocumentLine.line_no.desc())
+    check, qty, net = _as_received(tenant_id)
+    rows = (select(SupplierDocumentLine.item_id, SupplierDocument.supplier_id, SupplierDocument.doc_no, SupplierDocument.doc_date,
+                   net.label("net_cents"), qty.label("qty_micro"),
+                   func.row_number().over(partition_by=(SupplierDocumentLine.item_id, SupplierDocument.supplier_id),
+                                              order_by=newest).label("nth"),
+                   func.row_number().over(order_by=newest).label("place"))
+            .join(SupplierDocumentLine, SupplierDocumentLine.document_id == SupplierDocument.id)
+            .outerjoin(*check)
+            .where(SupplierDocument.tenant_id == tenant_id, SupplierDocumentLine.tenant_id == tenant_id,
+                   SupplierDocument.status == "posted", SupplierDocumentLine.item_id.in_(item_ids),
+                   net > 0, qty > 0, *_bought_for(tenant_id, warehouse_ids)).subquery())
+    return [{"item_id": r.item_id, "supplier_id": r.supplier_id, "doc_no": r.doc_no, "doc_date": r.doc_date.isoformat(),
+             "unit_cost_micro": _unit_cost_micro(r.net_cents, r.qty_micro)}
+            for r in s.execute(select(rows).where(rows.c.nth == 1).order_by(rows.c.place))]
+
+
 def update_pack(s: Session, tenant_id: str, pack_id: int, *, name: str | None = None,
                 active: bool | None = None) -> ItemPack:
     """Only the label and the active flag change; size, codes and item are history."""
@@ -479,6 +614,9 @@ def find_pack(s: Session, tenant_id: str, *, barcode: str | None = None, supplie
     p = s.scalar(q)
     if p is None:
         raise NotFound("no active pack with this code")
+    it = _item(s, tenant_id, p.item_id)
+    if not it.active:
+        raise Conflict(f"these goods are out of use: {it.name}")
     return _pack_out(p)
 
 
@@ -547,11 +685,13 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
                     matches_document_id: str | None = None,
                     on_learned: Callable[[dict], None] | None = None, review: bool = False,
                     replaces_document_id: str | None = None,
-                    on_replaced: Callable[[dict, str], None] | None = None) -> SupplierDocument:
+                    on_replaced: Callable[[dict, str], None] | None = None,
+                    paper_net_cents: int | None = None, order_id: str | None = None) -> SupplierDocument:
     """``on_learned`` is called for every supplier name a person confirmed on this document (new or
     re-pointed), BEFORE the single commit, so the caller's audit row joins the same transaction.
     ``replaces_document_id``: this is the corrected version of that draft. The old one is cancelled in
-    the same transaction, or - if this one is refused - stays exactly as it was."""
+    the same transaction, or - if this one is refused - stays exactly as it was.
+    ``paper_net_cents``: the total before VAT the person read from the paper; the lines must add up to it."""
     from . import receiving
     if doc_type not in ("delivery_note", "invoice"):
         raise InvalidInventory("doc_type must be delivery_note or invoice")
@@ -562,9 +702,12 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         raise InvalidInventory("a document needs lines; freight cannot be negative")
     if doc_no.strip().startswith(CANCELLED_KEY):
         raise InvalidInventory("this document number is reserved")
+    # the invoice of goods already received only adjusts their cost: it comes also after they went out of use
+    _usable(s, tenant_id, [ln.item_id for ln in lines], besides=() if matches_document_id is None else set(s.scalars(
+        select(SupplierDocumentLine.item_id).where(SupplierDocumentLine.tenant_id == tenant_id,
+                                                   SupplierDocumentLine.document_id == matches_document_id))))
     qtys = []
     for ln in lines:
-        _item(s, tenant_id, ln.item_id)
         qty = _resolve_line_qty(s, tenant_id, supplier_id, ln)
         if qty <= 0 or ln.net_cents < 0 or not 0 <= ln.vat_rate_bp <= 10000:
             raise InvalidInventory("invalid line quantity, amount or VAT rate")
@@ -575,6 +718,19 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         if ln.remember_name and not receiving.name_key(ln.supplier_name):
             raise InvalidInventory("to remember a supplier name, the line needs that name")
         qtys.append(qty)
+    if order_id is not None:                        # also a closed one: goods that did come are never refused
+        o = s.scalar(select(PurchaseOrder).where(PurchaseOrder.id == order_id, PurchaseOrder.tenant_id == tenant_id))
+        if o is None:
+            raise NotFound("order not found")
+        if matches_document_id is not None or (o.supplier_id, o.warehouse_id) != (supplier_id, warehouse_id):
+            raise InvalidInventory("this order was for another supplier or warehouse, or its goods came with the note")
+    elif replaces_document_id is not None and matches_document_id is None:      # a corrected paper stays with its order
+        order_id = s.scalar(select(SupplierDocument.order_id)
+                            .join(PurchaseOrder, PurchaseOrder.id == SupplierDocument.order_id)
+                            .where(SupplierDocument.id == replaces_document_id, SupplierDocument.tenant_id == tenant_id,
+                                   PurchaseOrder.supplier_id == supplier_id, PurchaseOrder.warehouse_id == warehouse_id))
+    if paper_net_cents is not None and paper_net_cents != sum(ln.net_cents for ln in lines) + freight_cents:
+        raise InvalidInventory("the lines and the freight do not add up to the paper")
     replaced = cancel_draft(s, tenant_id, replaces_document_id) if replaces_document_id is not None else None
     if replaced is not None and replaced["doc_type"] != doc_type:
         s.rollback()
@@ -601,7 +757,7 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     doc = SupplierDocument(id=str(uuid.uuid4()), tenant_id=tenant_id, supplier_id=supplier_id, doc_type=doc_type,
                            doc_no=doc_no.strip(), doc_date=doc_date, warehouse_id=warehouse_id, status="draft",
                            freight_cents=freight_cents, created_by=actor, created_at=now,
-                           matches_document_id=matches_document_id, review=review)
+                           matches_document_id=matches_document_id, order_id=order_id, review=review)
     doc.lines = [SupplierDocumentLine(tenant_id=tenant_id, line_no=i, item_id=ln.item_id, qty_micro=qty,
                                       net_cents=ln.net_cents, vat_rate_bp=ln.vat_rate_bp,
                                       vat_recoverable=ln.vat_recoverable, pack_id=ln.pack_id,
@@ -1121,11 +1277,16 @@ def _trace_difference(s: Session, tenant_id: str, origin: int, item_id: int, wh_
             out.append(("variance", origin, item_id, wh_id, cents, key[1][:32]))
 
 
-def price_variances(s: Session, tenant_id: str) -> list[dict]:
-    """Open late-invoice differences that need a finance decision (never COGS by default)."""
+def price_variances(s: Session, tenant_id: str, warehouse_ids: set[int] | None = None) -> list[dict]:
+    """Open late-invoice differences that need a finance decision (never COGS by default).
+    With ``warehouse_ids``: only when both the invoice and its delivery note are papers of these warehouses (F115)."""
+    note = aliased(SupplierDocument)
+    scope = [] if warehouse_ids is None else [
+        SupplierDocument.warehouse_id.in_(warehouse_ids), or_(note.id.is_(None), note.warehouse_id.in_(warehouse_ids))]
     rows = s.execute(select(PriceVariance, SupplierDocument.doc_no)
                      .join(SupplierDocument, SupplierDocument.id == PriceVariance.document_id)
-                     .where(PriceVariance.tenant_id == tenant_id, SupplierDocument.tenant_id == tenant_id)
+                     .outerjoin(note, (note.id == SupplierDocument.matches_document_id) & (note.tenant_id == tenant_id))
+                     .where(PriceVariance.tenant_id == tenant_id, SupplierDocument.tenant_id == tenant_id, *scope)
                      .order_by(PriceVariance.id))
     return [{"id": v.id, "document_id": v.document_id, "doc_no": doc_no, "seq": v.seq, "item_id": v.item_id,
              "at_item_id": v.at_item_id, "warehouse_id": v.warehouse_id, "amount_cents": v.amount_cents,
@@ -1189,10 +1350,13 @@ def return_to_supplier(s: Session, tenant_id: str, document_id: str, *, item_id:
     return r, True
 
 
-def supplier_returns(s: Session, tenant_id: str) -> dict[str, list[dict]]:
-    """Every return to a supplier, by receipt document, oldest first."""
-    rows = s.execute(select(SupplierReturn, Item).join(Item, Item.id == SupplierReturn.item_id).where(
-        SupplierReturn.tenant_id == tenant_id).order_by(SupplierReturn.id)).all()
+def supplier_returns(s: Session, tenant_id: str, document_ids: set[str] | None = None) -> dict[str, list[dict]]:
+    """Returns for the selected receipt documents, oldest first."""
+    q = select(SupplierReturn, Item).join(Item, Item.id == SupplierReturn.item_id).where(
+        SupplierReturn.tenant_id == tenant_id, Item.tenant_id == tenant_id)
+    if document_ids is not None:
+        q = q.where(SupplierReturn.document_id.in_(document_ids))
+    rows = s.execute(q.order_by(SupplierReturn.id)).all()
     out: dict[str, list[dict]] = {}
     for r, it in rows:
         out.setdefault(r.document_id, []).append(
@@ -1664,12 +1828,11 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
         raise InvalidInventory("a recipe is either for a menu offer or produces an item")
     if not lines or yield_micro <= 0 or any(q <= 0 for _, q in lines):
         raise InvalidInventory("recipe lines and yield must be positive")
-    for item_id, _ in lines:
-        _item(s, tenant_id, item_id)
-        if output_item_id is not None and item_id == output_item_id:
-            raise InvalidInventory("a recipe cannot consume its own output")
+    if output_item_id is not None and any(i == output_item_id for i, _ in lines):
+        raise InvalidInventory("a recipe cannot consume its own output")
     if product_id is not None:
-        p = s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id))
+        p = s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id)
+                     .with_for_update(key_share=True).execution_options(populate_existing=True))      # F105: one after another
         if p is None:
             raise NotFound("product not found")
         if p.stock_mode == "item":
@@ -1681,9 +1844,15 @@ def set_recipe(s: Session, tenant_id: str, *, product_id: int | None, output_ite
             set_stock_mode(s, tenant_id, p, "recipe", None, now)
         key = Recipe.product_id == product_id
     else:
-        if _item(s, tenant_id, output_item_id, lock=True).kind == "resale":      # the other side: update_item
+        # one order for everybody (by id), or two recipes made of each other's goods wait for each other forever
+        _usable(s, tenant_id, [i for i, _ in lines if i < output_item_id])
+        out = _item(s, tenant_id, output_item_id, lock=True)
+        if out.kind == "resale":                           # the other side: update_item
             raise InvalidInventory("these goods are bought and sold as they are")
+        if not out.active:
+            raise Conflict(f"these goods are out of use: {out.name}")
         key = Recipe.output_item_id == output_item_id
+    _usable(s, tenant_id, [i for i, _ in lines])           # after the product, as sell_item
     version = (s.scalar(select(func.coalesce(func.max(Recipe.version), 0)).where(
         Recipe.tenant_id == tenant_id, key)) or 0) + 1
     r = Recipe(tenant_id=tenant_id, product_id=product_id, output_item_id=output_item_id, version=version,
@@ -1727,9 +1896,13 @@ def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | Non
             return p, None
         has_recipe = s.scalar(select(Recipe.id).where(Recipe.tenant_id == tenant_id,
                                                       Recipe.product_id == product_id).limit(1)) is not None
+        if has_recipe:
+            recipe_usable(s, tenant_id, product_id, now.date())
         set_stock_mode(s, tenant_id, p, "recipe" if has_recipe else "none", None, now)
     else:
         it = _item(s, tenant_id, item_id, lock=True)       # its kind does not change under this link
+        if not it.active:
+            raise Conflict(f"these goods are out of use: {it.name}")
         if it.uom != "pcs":
             raise InvalidInventory("only items counted in pieces can be sold one to one; use a recipe instead")
         if it.kind not in ("finished", "resale"):
@@ -1777,7 +1950,7 @@ def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: in
     if batches <= 0:
         raise InvalidInventory("batches must be positive")
     _warehouse(s, tenant_id, warehouse_id)
-    _item(s, tenant_id, output_item_id)
+    _usable(s, tenant_id, [output_item_id])
     recipe = recipe_for(s, tenant_id, output_item_id=output_item_id, on=bdate)
     if recipe is None:
         raise InvalidInventory("no batch recipe for this item")
@@ -2195,11 +2368,14 @@ LISTED = 200                 # documents in one answer; older ones are found by 
 
 
 def list_documents(s: Session, tenant_id: str, status: str | None = None, *, q: str | None = None,
-                   date_from: date | None = None, date_to: date | None = None) -> list[SupplierDocument]:
+                   date_from: date | None = None, date_to: date | None = None,
+                   warehouse_ids: set[int] | None = None) -> list[SupplierDocument]:
     """Without ``status``: the live documents. Cancelled drafts are history, listed only when asked for.
     ``q`` is part of a document number, of a supplier's name or of the name of goods on the document."""
     D = SupplierDocument
     stmt = select(D).where(D.tenant_id == tenant_id, D.status == status if status else D.status != "cancelled")
+    if warehouse_ids is not None:
+        stmt = stmt.where(D.warehouse_id.in_(warehouse_ids))
     if q and q.strip():
         def has(column):
             return func.lower(column).contains(q.strip().lower(), autoescape=True)
@@ -2215,16 +2391,23 @@ def list_documents(s: Session, tenant_id: str, status: str | None = None, *, q: 
     return list(s.scalars(stmt.order_by(D.status, D.created_at.desc(), D.id).limit(LISTED)))
 
 
-def linked_numbers(s: Session, tenant_id: str, docs: list[SupplierDocument]) -> dict[str, str]:
-    """{document id: number of the paper it belongs with}: the invoice of a delivery note, the delivery note
-    of an invoice. Asked for by id, because the other paper need not be in the same list."""
+def linked_numbers(s: Session, tenant_id: str, docs: list[SupplierDocument],
+                   warehouse_ids: set[int] | None = None) -> dict[str, str | None]:
+    """Document -> linked paper number. A key with None means linked but outside scope.
+
+    Presence is important: an inaccessible invoice is not a missing invoice.
+    Never expose its number to a location-scoped manager.
+    """
     D = SupplierDocument
     notes = {d.matches_document_id: d.id for d in docs if d.matches_document_id}
     ids = [d.id for d in docs]
-    out = {note: no for note, no in s.execute(select(D.matches_document_id, D.doc_no).where(
+    def visible(no, wh):
+        return no if warehouse_ids is None or wh in warehouse_ids else None
+    out = {note: visible(no, wh) for note, no, wh in s.execute(select(D.matches_document_id, D.doc_no, D.warehouse_id).where(
         D.tenant_id == tenant_id, D.matches_document_id.in_(ids)))}
-    for note, no in s.execute(select(D.id, D.doc_no).where(D.tenant_id == tenant_id, D.id.in_(list(notes)))):
-        out[notes[note]] = no
+    for note, no, wh in s.execute(select(D.id, D.doc_no, D.warehouse_id).where(
+            D.tenant_id == tenant_id, D.id.in_(list(notes)))):
+        out[notes[note]] = visible(no, wh)
     return out
 
 
@@ -2247,9 +2430,10 @@ def offer_net_price(s: Session, tenant_id: str, product: Product, on: date) -> i
 
 
 def preview_recipe(s: Session, tenant_id: str, *, product_id: int | None, lines: list[tuple[int, int]],
-                   yield_micro: int, on: date) -> dict:
+                   yield_micro: int, on: date, warehouse_ids: set[int] | None = None) -> dict:
     """Live cost while editing: cost per portion at current average costs,
-    food cost % of the NET selling price, and contribution margin."""
+    food cost % of the NET selling price, and contribution margin.
+    ``warehouse_ids``: a place manager's own warehouses; other places' costs are not used (F119)."""
     if yield_micro <= 0:
         raise InvalidInventory("yield must be positive")
     # F71: what a sale would cost, so the warehouses sales take from decide; of several places the dearest
@@ -2258,7 +2442,8 @@ def preview_recipe(s: Session, tenant_id: str, *, product_id: int | None, lines:
     for item, sells, unit_cost in s.execute(
             select(StockBalance.item_id, Warehouse.is_default, StockBalance.last_unit_cost_micro)
             .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
-            .where(StockBalance.tenant_id == tenant_id, StockBalance.last_unit_cost_micro > 0)):
+            .where(StockBalance.tenant_id == tenant_id, StockBalance.last_unit_cost_micro > 0,
+                   *([] if warehouse_ids is None else [StockBalance.warehouse_id.in_(warehouse_ids)]))):
         best[item] = max(best.get(item, (False, 0)), (sells, unit_cost))
     wh_costs = {item: unit_cost for item, (_sells, unit_cost) in best.items()}
     out_lines, total = [], 0

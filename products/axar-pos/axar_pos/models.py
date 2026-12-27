@@ -1186,6 +1186,7 @@ class SupplierDocument(Base):
     cancelled_doc_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
     cancelled_matches_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     replaced_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)   # the corrected version
+    order_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)   # goods of this purchase order
     freight_cents: Mapped[int] = mapped_column(BigInteger, default=0)
     # PRODUCT CORE S2: received line by line; posting needs a check on every line
     review: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
@@ -1332,6 +1333,74 @@ class StockBalance(Base):
     qty_micro: Mapped[int] = mapped_column(BigInteger, default=0)
     value_cents: Mapped[int] = mapped_column(BigInteger, default=0)
     last_unit_cost_micro: Mapped[int] = mapped_column(BigInteger, default=0)  # cents per base unit * 1e6
+
+
+class StockLevel(Base):
+    """When goods are ordered (below ``min``) and up to how much (``target``, or the minimum), per warehouse.
+    Advice only (stock_order.py): no money, no stock."""
+
+    __tablename__ = "stock_levels"
+    __table_args__ = (
+        CheckConstraint("min_qty_micro IS NULL OR min_qty_micro > 0", name="ck_stock_level_min_positive"),
+        CheckConstraint("target_qty_micro IS NULL OR (min_qty_micro IS NOT NULL AND target_qty_micro >= min_qty_micro)",
+                        name="ck_stock_level_target"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), primary_key=True, autoincrement=False)
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), primary_key=True, autoincrement=False)
+    min_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    target_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    changed_by: Mapped[str] = mapped_column(String(64))
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PurchaseOrder(Base):
+    """What was ordered from a supplier for one warehouse (stock_order.py). No money, no stock: what arrived is
+    counted from the posted papers with this ``order_id``. ``closed``: a person said nothing more comes."""
+
+    __tablename__ = "purchase_orders"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"))
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    closed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    lines: Mapped[list["PurchaseOrderLine"]] = relationship(lazy="selectin", order_by="PurchaseOrderLine.line_no")
+
+
+class PurchaseOrderLine(Base):
+    __tablename__ = "purchase_order_lines"
+    __table_args__ = (
+        CheckConstraint("qty_micro > 0", name="ck_purchase_order_qty_positive"),
+        CheckConstraint("(pack_id IS NULL) = (pack_count IS NULL)", name="ck_purchase_order_pack_pair"),
+    )
+
+    order_id: Mapped[str] = mapped_column(ForeignKey("purchase_orders.id"), primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), primary_key=True, autoincrement=False)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    line_no: Mapped[int] = mapped_column(Integer)
+    qty_micro: Mapped[int] = mapped_column(BigInteger)
+    pack_id: Mapped[int | None] = mapped_column(ForeignKey("item_packs.id"), nullable=True)
+    pack_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class FormAnswer(Base):
+    """What the server answered to one press in the office (form_once.py). Written with the work; the person's own answers older than two days go when they next save."""
+
+    __tablename__ = "form_answers"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    staff_id: Mapped[str] = mapped_column(String(64))
+    asked: Mapped[str] = mapped_column(String(64))                   # sha256 of method, address and body
+    status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class StockMovement(Base):

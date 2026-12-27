@@ -535,6 +535,8 @@ def update_product(s: Session, tenant_id: str, product_id: int, *, now: datetime
     """Card fields only; prices never change here (propose_price). Optimistic
     lock on ``version``. Deactivating never touches stock (discovery L2)."""
     p = _product(s, tenant_id, product_id)
+    if "stock_mode" in fields:                             # as sell_item and set_recipe: the product, then its goods
+        s.refresh(p, with_for_update={"key_share": True})
     if p.version != expected_version:
         raise Conflict("someone else changed this product; reload it")
     allowed = {"name", "short_name", "group_id", "kind", "tax_category", "description", "hidden_at_till",
@@ -559,6 +561,12 @@ def update_product(s: Session, tenant_id: str, product_id: int, *, now: datetime
                                                                  Recipe.product_id == p.id).limit(1)) is None:
             # its sales would have nothing to take, and the stock queue would stop at the first one (like F70)
             raise InvalidCatalog("write the recipe first (inventory, recipes)")
+        from . import inventory
+
+        if mode == "item":
+            inventory._usable(s, tenant_id, [p.stock_item_id])
+        elif mode == "recipe":
+            inventory.recipe_usable(s, tenant_id, p.id, now.date())
         set_stock_mode(s, tenant_id, p, mode, p.stock_item_id, now)
     for k, v in fields.items():
         if k == "name":

@@ -6,7 +6,7 @@
 // Session token: memory only. A reload or closing the tab ends the office
 // session; nothing is shared with a till running in another tab.
 import { said } from './office-words.mjs';
-import { createInventory } from './inventory.mjs';
+import { createInventory, newKey } from './inventory.mjs';
 import { createOffice } from './office.mjs';
 import { press } from './once.mjs';
 
@@ -30,30 +30,52 @@ function authHeaders() {
   return S.token ? { Authorization: `Bearer ${S.token}` } : {};
 }
 
+const LOOKS = /\/(preview|match|last-prices)$|^\/api\/v1\/auth\//;      // asked with POST, saves nothing
+/** Saves whose answer never came. Pressed again with the same content each goes with its own first key, and the server
+ *  does it once (form_once.py, F116), also when something else was saved in between. After ten minutes the same
+ *  content is a new piece of work: by then the person has looked, and may well mean a second one. */
+const unsure = new Map(); const SAME_PRESS_MS = 10 * 60 * 1000;
+function firstKey(what) {
+  for (const [k, x] of unsure) if (Date.now() - x.at > SAME_PRESS_MS) unsure.delete(k);
+  return unsure.get(what)?.key || newKey();
+}
+
 async function api(path, { method = 'GET', body, headers = {} } = {}) {
+  const saves = method !== 'GET' && !LOOKS.test(path);
+  const what = saves && `${S.person} ${method} ${path} ${JSON.stringify(body)}`;
+  const key = saves && firstKey(what);
+  const lost = (text) => {
+    if (saves && !unsure.has(what)) unsure.set(what, { key, at: Date.now() });
+    return new ApiError(0, 'network', saves ? `${text} Vajuta uuesti: topelt midagi ei salvestata.` : text);
+  };
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   let res;
   try {
     res = await fetch(path, { method, cache: 'no-store', signal: ctl.signal,
-      headers: { ...authHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      headers: { ...authHeaders(), ...(saves ? { 'X-Form-Key': key } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined });
   } catch (e) {
-    throw new ApiError(0, 'network', e?.name === 'AbortError' ? 'Server ei vastanud õigeaegselt.' : 'Võrguühendus puudub.');
+    throw lost(e?.name === 'AbortError' ? 'Server ei vastanud õigeaegselt.' : 'Võrguühendus puudub.');
   } finally { clearTimeout(timer); }
   const isJson = (res.headers.get('content-type') || '').includes('json');
-  const data = isJson ? await res.json().catch(() => null) : await res.text();
+  let data;
+  try { data = isJson ? await res.json() : await res.text(); }
+  catch { if (res.ok) throw lost('Serveri vastus katkes.'); data = null; }
+  if (saves && res.status < 500) unsure.delete(what);
+  else if (saves && !unsure.has(what)) unsure.set(what, { key, at: Date.now() });      // 502, 504: nobody knows whether it was saved
   if (!res.ok) {
     const msg = (data && (data.message || (typeof data.detail === 'string' ? data.detail : null))) || `Viga ${res.status}`;
     if (res.status === 401 && S.mode === 'server' && !path.startsWith('/api/v1/auth/')) { signedOut('Sessioon lõppes. Logi uuesti sisse.'); }
-    throw new ApiError(res.status, data?.error, msg);
+    // may answer any save in any view (form_once.py), so it is said here
+    throw new ApiError(res.status, data?.error, /^this was already saved/.test(msg) ? 'See on juba salvestatud. Ava vaade uuesti, siis näed seda.' : msg);
   }
   return { data, status: res.status };
 }
 
 // --------------------------------------------------------------- screens
 
-const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError });
+const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false });
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
