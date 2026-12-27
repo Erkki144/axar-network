@@ -18,6 +18,7 @@ import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
 import { createSalesOffice } from './office-sales.mjs';
 import { createTodayOffice } from './office-today.mjs';
+import { createPeopleCostsOffice } from './office-people-costs.mjs';
 import { createInvoicesOffice } from './office-invoices.mjs';
 import { createDrafts, enterPresses, wrongField } from './fill.mjs';
 import { said } from './office-words.mjs';
@@ -29,7 +30,7 @@ const GROUPS = [
   ['', [['today', 'Täna']]],
   ['Müük ja raha', [['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['shifts', 'Vahetused'], ['losses', 'Kaod']]],
   ['Tooted', [['catalog', 'Tooted ja hinnad']]],
-  ['Kohad ja inimesed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['staff', 'Töötajad'], ['devices', 'Seadmed']]],
+  ['Kohad ja inimesed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['staff', 'Töötajad'], ['people-costs', 'Töö ja kulud'], ['devices', 'Seadmed']]],
   ['Kontroll ja seaded', [['recon', 'Kooskõla'], ['quarantine', 'Võrguühenduseta kirjed'], ['log', 'Tegevuste logi'], ['settings', 'Kassa seaded']]],
 ];
 const TABS = GROUPS.flatMap(([, tabs]) => tabs);
@@ -83,7 +84,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const salesUi = createSalesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
+  const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e) });
   const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock,
+    canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
     errText: (e) => errText(e),
     open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } st.tab = tab; remember(tab); render(root); } });
   const invoicesUi = createInvoicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
@@ -115,6 +118,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'recon') renderRecon(body);
     else if (st.tab === 'catalog') await catalogUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
+    else if (st.tab === 'people-costs') await peopleCostsUi.render(body);
     else if (st.tab === 'places') await placesUi.render(body);
     else if (st.tab === 'devices') await devicesUi.render(body);
     else if (st.tab === 'tables') await tablesUi.render(body);
@@ -702,7 +706,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     if (token) api('/api/v1/auth/logout', { method: 'POST', noLock: true, headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
   }
 
-  const offered = ([k]) => (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
+  const offered = ([k]) => (k !== 'people-costs' || me()?.demo === true || me()?.roles?.includes('owner')) && (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
   /** The views this person has, for the search box. */
   const views = () => GROUPS.flatMap(([group, tabs]) => tabs.filter(offered).map(([key, label]) => ({ key, label, group: group || 'Kontor' })));
   /** Chooses what the next render shows. ``at``: a product, an invoice number or the row to bring into sight. */
