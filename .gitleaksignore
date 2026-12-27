@@ -1,0 +1,5 @@
+# One finding, by exact commit, file, rule and line. Approved by the owner 2026-12-27.
+# The value is a made-up request key of a browser test ("ux-plan-row01"), not a credential; the branch
+# prime/people-day-cost-acceptance-20261227 (closed #370, replaced by #372) could not be deleted from the agent session.
+# Remove this line when that branch is gone.
+d45be2302377c28a5bcb68db87645461f257c34f:products/axar-pos/tests_e2e/test_people_ux_quality.py:generic-api-key:27

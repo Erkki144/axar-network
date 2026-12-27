@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from sqlalchemy import select, exists, or_
+from sqlalchemy.orm import lazyload
 
 from . import inventory
 from .models import LateCostShare, PriceVariance, StockMovement, SupplierDocument, SupplierInvoiceNote, Warehouse
@@ -47,15 +48,16 @@ def _load(s, tenant, invoices):
     note_ids = {n for i in invoices for n in i.note_ids}
     for batch in _batches(note_ids):
         for note in s.scalars(select(SupplierDocument).where(
-                SupplierDocument.tenant_id == tenant, SupplierDocument.id.in_(batch))):
+                SupplierDocument.tenant_id == tenant, SupplierDocument.id.in_(batch))
+                .options(lazyload(SupplierDocument.note_links))):          # a note is never the invoice of other notes
             notes[note.id] = note
         # Include every status/type. A legacy conflicting link must not disappear
         # just because the other document is still draft.
-        for note_id, child in s.execute(select(SupplierDocument.matches_document_id, SupplierDocument.id).where(
-                SupplierDocument.tenant_id == tenant, SupplierDocument.matches_document_id.in_(batch))):
-            linked[note_id].append(child)
-        for note_id, child in s.execute(select(SupplierInvoiceNote.note_id, SupplierInvoiceNote.invoice_id).where(
-                SupplierInvoiceNote.tenant_id == tenant, SupplierInvoiceNote.active.is_(True), SupplierInvoiceNote.note_id.in_(batch))):
+        one = select(SupplierDocument.matches_document_id, SupplierDocument.id).where(
+            SupplierDocument.tenant_id == tenant, SupplierDocument.matches_document_id.in_(batch))
+        several = select(SupplierInvoiceNote.note_id, SupplierInvoiceNote.invoice_id).where(
+            SupplierInvoiceNote.tenant_id == tenant, SupplierInvoiceNote.active.is_(True), SupplierInvoiceNote.note_id.in_(batch))
+        for note_id, child in s.execute(one.union_all(several)):
             linked[note_id].append(child)
     review_ids = [i.id for i in notes.values() if i.review]
     for batch in _batches(review_ids):
