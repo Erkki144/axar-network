@@ -20,7 +20,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | 2 | Tšeki ja köögipileti trükk puudub | agendi leid | trükijärjekord ja printeri sild | omanik: printeri mudel |
 | 3 | Tšekil on „SIMULEERITUD / DEMO“, puuduvad registrikood, KMKR ja aadress | koodist | ettevõtte andmed ja päris tšeki vorm | raamatupidaja: sisu |
 | 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | koodist | eraldi read oma märkuse, käigu ja soodustusega. **Mustandis #323** (server #315 ja kassa ekraan koos); ühendamine ja jagamine lauda, kus sama toode on teise märkusega, mustandis `claude/nice-cray-fuhgkn` | – |
-| 5 | Hinnaga lisandid ja kohustuslikud valikud puuduvad | agendi leid | lisandite rühmad hinna ja laomõjuga (vajab rida 4) | omanik: reeglid |
+| 5 | Hinnaga lisandid („kaerapiim +0,50“) ja kohustuslikud valikud | tehtud: valikud on variandid (#133), lisandid POS_PRAKTIKA 4.10a | veel puudu: sama lisand mitmekordselt ühel real, lisandite kohustuslik arv | – |
 | 6 | Paigaldus ja uuendamine: mustand #203 (oma serveri pakett, varundus, uuendus tagasipööramisega); varundus katkes, kui andmebaas samal ajal muutus (F87) | varundus korratud ja parandatud, ühendatud #310 | päris arvutis proovimata | omanik: kus server asub |
 | 7 | Üksi töötav omanik ei saa hinda kinnitada ega kaardimüüki tagastada, sest vaja on teist inimest | agendi leid | ühe inimese režiim, mis jätab jälje | omanik: kas lubada |
 

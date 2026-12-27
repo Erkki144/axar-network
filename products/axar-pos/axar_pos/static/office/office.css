@@ -312,3 +312,11 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .menu-edit { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; } .menu-edit .inv-field { flex: 1 1 200px; }
 .menu-fold { margin-top: 12px; } .office-app .menu-fold > summary { min-height: 48px; padding: 0 16px; border: 1px solid #c5d8d1; border-radius: 12px; background: #fff; font-weight: 700; cursor: pointer; }
 .menu-fold[open] > * + * { margin-top: 10px; }
+/* Variants and extras of a product: the name opens its card, "Eemalda" stands beside it. */
+.office-app .variant-admin-list, .office-app .extra-admin-list { list-style: none; padding: 0; gap: 6px; max-width: 592px; }
+.office-app .variant-admin-list li, .office-app .extra-admin-list li { display: flex; align-items: center; gap: 8px; }
+.office-app .variant-admin-list .link-btn, .office-app .extra-admin-list .link-btn { min-height: 48px; padding: 0 14px; border: 1px solid #c5d8d1;
+  border-radius: 12px; background: #fff; color: #193e49; font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+.office-app .variant-admin-list .link-btn:first-child, .office-app .extra-admin-list .link-btn:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.office-app .extra-admin-list .extra-off { color: #a53030; }
+#cat-extras { margin-bottom: 24px; }

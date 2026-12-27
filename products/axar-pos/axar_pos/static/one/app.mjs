@@ -458,7 +458,7 @@ async function openNoteDialog(p, lineId) {
       const list = el('div', 'extra-list'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Lisandid');
       for (const x of offer) {
         const b = el('button', 'variant-option extra-option'); b.type = 'button'; b.dataset.extra = String(x.id);
-        const show = () => { b.setAttribute('aria-pressed', String(chosen.has(x.id))); b.firstChild.textContent = `${chosen.has(x.id) ? '✓' : '+'} ${x.name}`; };
+        const show = () => { b.setAttribute('aria-pressed', String(chosen.has(x.id))); b.firstChild.textContent = `${chosen.has(x.id) ? '✓ ' : ''}${x.name}`; };
         b.append(el('span', 'variant-name'), el('span', 'variant-price', x.sold_out ? `OTSAS · ${formatEuro(x.price_cents)}` : `+${formatEuro(x.price_cents)}`));
         b.addEventListener('click', () => {
           if (!chosen.delete(x.id)) {

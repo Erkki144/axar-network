@@ -527,7 +527,7 @@ def test_legacy_menu_draft_upgrade_does_not_invent_source(a,app,database_urls,tw
     engine=app.state.admin_engine
     if engine.dialect.name=='postgresql':
         assert _migrate(database_urls[1],'0059',down=True)[0]=='0059'
-        assert _migrate(database_urls[1],'head')[0]=='0060'
+        assert _migrate(database_urls[1],'head')[0]=='0072'
     else:
         with engine.begin() as c:
             c.exec_driver_sql('ALTER TABLE menu_drafts RENAME TO legacy_menu_drafts')

@@ -407,7 +407,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       if (x.from_base) li.append(el('span', 'muted', ' põhitootelt'));
       else {
         const off = button('Eemalda', 'link-btn extra-off', null, () => save(mine.filter((y) => y !== x).map((y) => y.id), `Lisand „${x.name}“ eemaldatud sellelt tootelt.`));
-        off.setAttribute('aria-label', `Eemalda lisand: ${x.name}`); li.append(' ', off);
+        off.setAttribute('aria-label', `Eemalda lisand: ${x.name}`); li.append(off);
       }
       ul.append(li);
     }

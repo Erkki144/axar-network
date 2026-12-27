@@ -271,7 +271,7 @@ tšeki ja kontrollide (R11, R14) loogika jääb samaks: üks rida ühe toote koh
 - Keelatud on: sama nimega teine variant (`409`), tühi või üle 60 märgi pikk nimi (`422`),
   variandi variant (`422`) ja juba kasutusel olev tootenumber (`409`). Kassaseade varianti
   lisada ei saa (`wrong_realm`).
-- **Lisandid** (nt „+ espresso 0,60“) on tavalised tooted eraldi real. Märkus („ilma sibulata“)
+- **Lisandid** (nt „+ espresso 0,60“): vt 4.10a. Märkus („ilma sibulata“)
   töötab nagu varem.
 - **Selle etapi piirangud ja käitumine:**
   - ainult üks valikutase, kombinatsioone (suurus × piim) pole;
@@ -284,6 +284,22 @@ tšeki ja kontrollide (R11, R14) loogika jääb samaks: üks rida ühe toote koh
   retsept (nt kaerajoogiga), kulub ainult see. Varem müüdi uus variant ilma laokuluta ja R9 seda ei
   märganud. Tagastusel on põhitoote retseptiga variant valmistoit: ainult „maha kanda“, mitte lattu.
   Muudatus kehtib edaspidistele müükidele; juba töödeldud müüke tagantjärele ei muudeta.
+
+### 4.10a Lisandid – soovi korral, oma hinnaga (27.12)
+
+- **Kontor → Tooted → tootekaart → „Lisandid“:** kirjuta nimi ja hind (nt „Kaerapiim“, 0,50 €). Uue lisandi
+  hind hakkab kehtima, kui teine inimene selle kinnitab. Olemasoleva nime puhul pakutakse sama lisandit ka
+  selle toote juures: üks hind ja üks laoseis kõigi kohvide peale. Variandid pakuvad põhitoote lisandeid.
+- **Kassa:** toode läheb korvi ühe puudutusega nagu varem. Real on nupp **„+ Lisandid“**; samas aknas on ka
+  märkus köögile. „Ainult ühele“ teeb ühest tükist oma rea. Kuni 10 lisandit real, igaüht üks tüki kohta.
+- **Köök** näeb lisandeid toote all („+ Kaerapiim · ilma suhkruta“), eraldi piletirida neist ei tule. Pärast
+  kööki saatmist lisandeid ei muudeta.
+- **Tšekil** on igal lisandil oma rida, hind ja käibemaks. Rea soodustus kehtib ka lisanditele. Tagastada saab
+  toodet ja lisandit eraldi. Laost võtab lisand oma retsepti või laokauba.
+- **Lauaarve:** jagamisel, ühendamisel ja tühistamisel liiguvad lisandid tootega kaasa; hind jääb selleks, mis
+  see oli arvele lisamisel (F62). **Võrguta kassa** saadab need keskusesse koos tootega.
+- Ühel tšekil on kuni 200 rida koos lisanditega (`422 too_many_lines`). Pakkumata lisandist keeldutakse
+  (`422 extra_not_offered`). Migratsioon 0072.
 
 ### 4.11 Käigud – hoia / saada (08.12, PR pos-courses)
 

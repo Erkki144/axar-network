@@ -84,6 +84,7 @@ def test_somebody_else_decided_first_and_the_office_says_so(office):
     open_tab(p)
     p.click("#bank-line-review")
     row(p, "TX-1").get_by_role("button", name="Lahenda").click()
+    expect(row(p, "TX-1").get_by_role("button", name="Kanna 4,00 €")).to_be_visible()   # on this screen before the other decides
     line = next(x for x in call(srv, "GET", BANK) if x["bank_tx_id"] == "TX-1")
     call(srv, "POST", f"{BANK}/{line['id']}/decisions", {"version": 0, "note": "Ei ole arve makse"})
     row(p, "TX-1").get_by_role("button", name="Kanna 4,00 €").click()
