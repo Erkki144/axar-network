@@ -53,6 +53,9 @@ number, so the history is one straight line.
 | 0054 | `order_lines` without "one line per product" (ROADMAP_ONE 1.4) | #330 (with #323, #315) | draft; comes after 0061 |
 | 0074 | `items.allergens` (which of the 14 allergens the goods contain; NULL = nobody has checked) | `claude/allergens` | draft; comes after 0054 (0066-0073 are held by other drafts); whichever merges later moves its `down_revision` |
 | 0075 | `recipe_lines.loss_bp` (the share of an ingredient that is thrown away; `qty_micro` stays what stock gives) | `claude/recipe-loss` | draft; comes after 0074 |
-| 0079 | `auth_events.detail` becomes text: a log row is kept whole (F147); rows cut before stay as they are | `claude/audit-whole` | draft; 0076–0078 are other drafts, whoever merges later re-points |
+| 0076 | `late_cost_shares.part` (one invoice may reach the same sale line more than once, F146) | `claude/late-cost-parts` | draft; comes after 0075 |
+| 0077 | `supplier_invoice_notes`, `supplier_document_lines.note_id` (one invoice for several delivery notes) | `claude/collective-invoice` | draft; comes after 0076 |
+| 0078 | `supplier_credits`, `supplier_credit_lines` (a supplier's credit note for goods sent back or never delivered) | `claude/supplier-credit` | draft; comes after 0077 |
+| 0079 | `auth_events.detail` becomes text: a log row is kept whole (F147); rows cut before stay as they are | `claude/audit-whole` | draft; comes after 0078 |
 
 When a PR merges, update this table in the same PR.

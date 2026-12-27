@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, sync, today as today_page
+from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -789,6 +789,7 @@ class DocLineIn(Strict):
     supplier_name: Annotated[str, Field(max_length=200)] | None = None
     supplier_code: Annotated[str, Field(max_length=64)] | None = None
     remember_name: bool = False
+    note_id: Annotated[str, Field(max_length=36)] | None = None   # invoice of several delivery notes: whose goods
 
 
 class MatchLineIn(Strict):
@@ -837,6 +838,7 @@ class SupplierDocIn(Strict):
     lines: Annotated[list[DocLineIn], Field(min_length=1, max_length=500)]
     freight_cents: Cents = 0
     matches_document_id: Annotated[str | None, Field(max_length=36)] = None
+    matches_document_ids: Annotated[list[Annotated[str, Field(max_length=36)]], Field(min_length=1, max_length=60)] | None = None
     review: bool = False   # PRODUCT CORE S2: received line by line, posted only when every line is checked
     replaces_document_id: Annotated[str | None, Field(max_length=36)] = None   # the corrected version of this draft
     paper_net_cents: Cents | None = None   # the total before VAT on the paper: checked, not stored
@@ -849,6 +851,18 @@ class LineCheckIn(Strict):
     received_pack_count: Annotated[int, Field(strict=True, ge=0, le=1_000_000)] | None = None
     received_net_cents: Cents | None = None
     note: Annotated[str, Field(max_length=200)] | None = None
+
+
+class SupplierCreditLineIn(Strict):
+    source: Annotated[str, Field(min_length=1, max_length=64)]
+    net_cents: Annotated[int, Field(gt=0, le=10**11)]
+
+
+class SupplierCreditIn(Strict):
+    supplier_id: Annotated[int, Field(gt=0)]
+    credit_no: Annotated[str, Field(min_length=1, max_length=64)]
+    credit_date: date
+    lines: Annotated[list[SupplierCreditLineIn], Field(min_length=1, max_length=200)]
 
 
 class ReturnIn(Strict):
@@ -3329,7 +3343,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    "net_cents": ln.net_cents, "vat_rate_bp": ln.vat_rate_bp,
                    "vat_recoverable": ln.vat_recoverable, "pack_id": ln.pack_id,
                    "pack_count": ln.pack_count, "supplier_name": ln.supplier_name,
-                   "supplier_code": ln.supplier_code}
+                   "supplier_code": ln.supplier_code, "note_id": ln.note_id}
             if d.review:
                 out["check"] = check_out(c)
                 out["difference"] = None if c is None or c.status == "ok" else {
@@ -3338,6 +3352,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         res = {"id": d.id, "supplier_id": d.supplier_id, "doc_type": d.doc_type, "doc_no": d.cancelled_doc_no or d.doc_no,
                "doc_date": d.doc_date.isoformat(), "warehouse_id": d.warehouse_id, "status": d.status,
                "freight_cents": d.freight_cents, "matches_document_id": d.cancelled_matches_id or d.matches_document_id,
+               "matches_document_ids": d.note_ids,
                "replaced_by_id": d.replaced_by_id, "order_id": d.order_id, "review": d.review, "lines": lines}
         if d.review:
             res["checked"] = sum(1 for ln in d.lines if ln.line_no in checks)
@@ -3632,7 +3647,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise services.NotFound("document not found")
         _own_warehouse(s, who, row.warehouse_id, "purchase documents are managed in your own location's warehouse")
         if check_source and row.matches_document_id is not None and who.visible_locations() is not None:
-            _own_purchase_document(s, who, row.matches_document_id)
+            for note in s.get(D, document_id).note_ids:
+                _own_purchase_document(s, who, note)
 
     def _purchase_references(s, tenant_id, docs, warehouses):
         # Scope the referenced documents too. Return opaque flags, not another
@@ -3640,16 +3656,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # old tenant-wide accountant linked two places.
         if warehouses is None:
             return {}
-        refs = {ref for d in docs for ref in (d.matches_document_id or d.cancelled_matches_id, d.replaced_by_id) if ref}
+        refs = {ref for d in docs for ref in (*d.note_ids, d.replaced_by_id) if ref}
         allowed = set(s.scalars(select(inventory.SupplierDocument.id).where(
             inventory.SupplierDocument.tenant_id == tenant_id,
             inventory.SupplierDocument.id.in_(refs), inventory.SupplierDocument.warehouse_id.in_(warehouses))))
         out = {}
         for d in docs:
             fields = {}
-            source = d.matches_document_id or d.cancelled_matches_id
-            if source and source not in allowed:
-                fields.update(matches_document_id=None, source_restricted=True)
+            if not allowed.issuperset(d.note_ids):
+                fields.update(matches_document_id=None, matches_document_ids=[], source_restricted=True,
+                              lines=[{**x, "note_id": None} for x in doc_out(d)["lines"]])
             if d.replaced_by_id and d.replaced_by_id not in allowed:
                 fields.update(replaced_by_id=None, replacement_restricted=True)
             out[d.id] = fields
@@ -3661,16 +3677,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if who.visible_locations() is not None:
             if body.replaces_document_id is not None:
                 _own_purchase_document(s, who, body.replaces_document_id, check_source=True)
-            if body.matches_document_id is not None:
-                _own_purchase_document(s, who, body.matches_document_id)
+            for note in (body.matches_document_id, *(body.matches_document_ids or ())):
+                if note is not None:
+                    _own_purchase_document(s, who, note)
         d = inventory.create_document(
             s, who.tenant_id, supplier_id=body.supplier_id, doc_type=body.doc_type, doc_no=body.doc_no,
             doc_date=body.doc_date, warehouse_id=body.warehouse_id, freight_cents=body.freight_cents,
             lines=[inventory.DocLine(x.item_id, x.qty_micro, x.net_cents, x.vat_rate_bp, x.vat_recoverable,
                                      pack_id=x.pack_id, pack_count=x.pack_count, supplier_name=x.supplier_name,
-                                     supplier_code=x.supplier_code, remember_name=x.remember_name)
+                                     supplier_code=x.supplier_code, remember_name=x.remember_name, note_id=x.note_id)
                    for x in body.lines],
             actor=who.staff_id, now=settings.clock(), matches_document_id=body.matches_document_id,
+            note_ids=body.matches_document_ids,
             on_learned=lambda change: changed_by(s, who, "stock.supplier_name_learned", change), review=body.review,
             replaces_document_id=body.replaces_document_id,
             on_replaced=lambda was, new_id: changed_by(s, who, "stock.document_corrected", {**was, "now": new_id}),
@@ -3730,6 +3748,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.status_code = 200      # the same return number again: nothing moved
         return {"return_no": r.return_no, "item_id": r.item_id, "qty_micro": -r.qty_micro,
                 "value_cents": -r.value_cents, "business_date": r.business_date.isoformat()}
+
+    # What the suppliers owe back, and their credit notes. No stock and no cost moves here.
+    @app.get("/api/v1/inventory/credits/owed")
+    def inv_credits_owed(who: Stockkeeper, s: Db):
+        return [{**x, "date": x["date"].isoformat()} for x in supplier_credits.owed(
+            s, who.tenant_id, warehouse_ids=_purchase_warehouses(s, who))]
+
+    @app.get("/api/v1/inventory/credits")
+    def inv_credits(who: Stockkeeper, s: Db):
+        return supplier_credits.listed(s, who.tenant_id, warehouse_ids=_purchase_warehouses(s, who))
+
+    def _own_credit(s, who, sources, credit_id: int | None = None) -> None:
+        """A place writes and takes back only what is wholly its own; another company's is not found."""
+        own = _purchase_warehouses(s, who)
+        if credit_id is not None:
+            if not supplier_credits.listed(s, who.tenant_id, credit_id=credit_id):
+                raise services.NotFound("credit note not found")
+            if not supplier_credits.listed(s, who.tenant_id, credit_id=credit_id, warehouse_ids=own):
+                raise services.Forbidden("purchase documents are managed in your own location's warehouse")
+        elif own is not None:
+            theirs = {x["source"] for x in supplier_credits.owed(s, who.tenant_id, settled=True)}
+            theirs -= {x["source"] for x in supplier_credits.owed(s, who.tenant_id, settled=True, warehouse_ids=own)}
+            if theirs & set(sources):
+                raise services.Forbidden("purchase documents are managed in your own location's warehouse")
+
+    @app.post("/api/v1/inventory/credits", status_code=201)
+    def inv_credit_new(body: SupplierCreditIn, who: Stockkeeper, s: Db, response: Response):
+        _own_credit(s, who, [x.source for x in body.lines])
+        c, created = supplier_credits.create(
+            s, who.tenant_id, supplier_id=body.supplier_id, credit_no=body.credit_no, credit_date=body.credit_date,
+            lines=[(x.source, x.net_cents) for x in body.lines], actor=who.staff_id, now=settings.clock())
+        if created:
+            changed_by(s, who, "stock.credit_saved", {"credit": c.id, "credit_no": c.credit_no, "supplier": c.supplier_id,
+                                                      "net_cents": sum(x.net_cents for x in c.lines), "lines": len(c.lines)})
+        else:
+            response.status_code = 200      # the same note again: nothing was added
+        s.commit()
+        return supplier_credits.listed(s, who.tenant_id, credit_id=c.id)[0]
+
+    @app.post("/api/v1/inventory/credits/{credit_id}/cancel")
+    def inv_credit_cancel(credit_id: int, who: Stockkeeper, s: Db):
+        _own_credit(s, who, (), credit_id)
+        c = supplier_credits.cancel(s, who.tenant_id, credit_id, actor=who.staff_id, now=settings.clock())
+        changed_by(s, who, "stock.credit_taken_back", {"credit": c.id, "credit_no": c.credit_no, "supplier": c.supplier_id})
+        s.commit()
+        return supplier_credits.listed(s, who.tenant_id, credit_id=credit_id)[0]
 
     @app.post("/api/v1/inventory/recipes", status_code=201)
     def inv_recipe(body: RecipeIn, who: Stockkeeper, s: Db):
@@ -4086,6 +4150,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return [{**doc_out(d, checks.get(d.id)), **inventory.document_total(d), "returns": back.get(d.id, []),
                  "linked_no": other.get(d.id), **refs.get(d.id, {}),
                  **({"linked_restricted": True} if d.id in other and other[d.id] is None else {})} for d in docs]
+
+    @app.get("/api/v1/inventory/documents/open-notes")
+    def inv_open_notes(who: Stockkeeper, s: Db, supplier_id: int, invoice_id: Annotated[str | None, Query(max_length=36)] = None):
+        """Goods of this supplier that came with a delivery note and wait for an invoice."""
+        docs = inventory.open_notes(s, who.tenant_id, supplier_id, invoice_id=invoice_id,
+                                    warehouse_ids=_purchase_warehouses(s, who))
+        checks = inventory.latest_checks(s, who.tenant_id, [d.id for d in docs if d.review])
+        return [{**doc_out(d, checks.get(d.id)), **inventory.document_total(d)} for d in docs]
 
     @app.get("/api/v1/inventory/documents/{document_id}")
     def inv_doc_get(document_id: str, who: Stockkeeper, s: Db):

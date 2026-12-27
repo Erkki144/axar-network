@@ -252,6 +252,20 @@ def supplier_return(w):
     return "#ret-save"
 
 
+def supplier_credit(w):
+    no = w.doc(w.wh, post=True)
+    doc = next(d["id"] for d in w.api("GET", "/api/v1/inventory/documents") if d["doc_no"] == no)
+    item = next(d for d in w.api("GET", "/api/v1/inventory/documents") if d["id"] == doc)["lines"][0]["item_id"]
+    w.api("POST", f"/api/v1/inventory/documents/{doc}/returns", {"item_id": item, "qty_micro": 1_000_000, "return_no": f"TK-{w.n}"})
+    stock(w, "invoices")
+    w.tap("#inv-credits")
+    w.type("#cr-no", f"KR-{w.n}")
+    pick = f".cr-thing:has-text('TK-{w.n}') input[type=checkbox]"
+    if not w.p.is_checked(pick):                                # the only thing owed is ticked already
+        w.tap(pick)
+    return "#cr-save"
+
+
 def goods(w):
     stock(w, "items")
     w.type("#item-new-name", f"Suhkur {w.n}")
@@ -573,7 +587,7 @@ def bank_closed(w):
     return line.get_by_role("button", name="Märgi üle vaadatuks")
 
 
-JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, goods, goods_edit, allergens, goods_group, pack, transfer,
+JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, supplier_credit, goods, goods_edit, allergens, goods_group, pack, transfer,
         write_off, count_start, recipe, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price,
         product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
@@ -582,7 +596,7 @@ JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_retu
 WHOLE_COMPANY = {goods_edit, allergens, recipe, swap_goods, ready_goods, product, product_new_group, product_card, variant, price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
-MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, goods: 2, goods_edit: 3, allergens: 2, goods_group: 2,
+MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, supplier_credit: 4, goods: 2, goods_edit: 3, allergens: 2, goods_group: 2,
         pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
         product_new_group: 5, product_card: 3, variant: 4, price: 3, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
@@ -621,7 +635,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 107
+SAVES = 109
 PARTS = 4
 
 

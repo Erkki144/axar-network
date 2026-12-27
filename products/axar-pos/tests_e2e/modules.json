@@ -162,6 +162,12 @@
   "test_recipe_loss_ui.py": [
    "ladu"
   ],
+  "test_supplier_credit_ui.py": [
+   "ladu"
+  ],
+  "test_collective_invoice_ui.py": [
+   "ladu"
+  ],
   "test_phone_tables_ui.py": [
    "ladu"
   ],

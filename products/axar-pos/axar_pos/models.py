@@ -1229,6 +1229,14 @@ class SupplierDocument(Base):
     posted_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     lines: Mapped[list["SupplierDocumentLine"]] = relationship(lazy="selectin", order_by="SupplierDocumentLine.line_no")
+    note_links: Mapped[list["SupplierInvoiceNote"]] = relationship(
+        lazy="selectin", foreign_keys="SupplierInvoiceNote.invoice_id", order_by="SupplierInvoiceNote.note_id", viewonly=True)
+
+    @property
+    def note_ids(self) -> list[str]:
+        """The delivery notes this invoice is for, also of a cancelled draft. Empty = not an invoice of received goods."""
+        one = self.matches_document_id or self.cancelled_matches_id
+        return [x.note_id for x in self.note_links] or ([one] if one else [])
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "supplier_id", "doc_type", "doc_no", name="uq_supplier_document"),
@@ -1236,6 +1244,20 @@ class SupplierDocument(Base):
         # multiple NULLs in a unique index. A non-NULL delivery note is claimable once.
         Index("uq_supplier_document_note_link", "tenant_id", "matches_document_id", unique=True),
     )
+
+
+class SupplierInvoiceNote(Base):
+    """One invoice for several delivery notes: all of them (``matches_document_id`` holds the first).
+    An invoice of one note has no rows here. ``active`` is false once the draft was cancelled."""
+    __tablename__ = "supplier_invoice_notes"
+
+    invoice_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), primary_key=True)
+    note_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+
+    __table_args__ = (Index("uq_supplier_invoice_note", "tenant_id", "note_id", unique=True,
+                            postgresql_where=text("active"), sqlite_where=text("active")),)
 
 
 class SupplierDocumentLine(Base):
@@ -1256,6 +1278,7 @@ class SupplierDocumentLine(Base):
     # PRODUCT CORE slice 1: the line as the supplier wrote it (shown beside our item in review)
     supplier_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     supplier_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    note_id: Mapped[str | None] = mapped_column(String(36), nullable=True)   # invoice of several notes: whose goods
     __table_args__ = (CheckConstraint("(pack_id IS NULL AND pack_count IS NULL) OR (pack_id IS NOT NULL AND pack_count IS NOT NULL AND pack_count > 0)",
                                       name="ck_doc_line_pack_pair"),)
 
@@ -1355,6 +1378,46 @@ class SupplierReturn(Base):
 
     __table_args__ = (UniqueConstraint("tenant_id", "document_id", "return_no", "item_id",
                                        name="uq_supplier_return"),)
+
+
+class SupplierCredit(Base):
+    """A supplier's credit note (supplier_credits.py). Never rewritten: a wrong one is taken back and stays readable."""
+    __tablename__ = "supplier_credits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"))
+    credit_no: Mapped[str] = mapped_column(String(64))
+    credit_date: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    cancelled_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    lines: Mapped[list["SupplierCreditLine"]] = relationship(lazy="selectin", order_by="SupplierCreditLine.line_no")
+
+    __table_args__ = (Index("uq_supplier_credit_no", "tenant_id", "supplier_id", "credit_no", unique=True,
+                            postgresql_where=text("cancelled_at IS NULL"), sqlite_where=text("cancelled_at IS NULL")),)
+
+
+class SupplierCreditLine(Base):
+    """One thing the credit note settles: ``source`` is return:<id> or claim:<document>:<line>."""
+    __tablename__ = "supplier_credit_lines"
+
+    credit_id: Mapped[int] = mapped_column(ForeignKey("supplier_credits.id"), primary_key=True)
+    line_no: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    source: Mapped[str] = mapped_column(String(64))
+    document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"))
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    qty_micro: Mapped[int] = mapped_column(BigInteger)
+    owed_cents: Mapped[int] = mapped_column(BigInteger)                      # at the price it was bought for
+    stock_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)   # what a return took off the stock
+    net_cents: Mapped[int] = mapped_column(BigInteger)                       # what the supplier credited
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+
+    __table_args__ = (CheckConstraint("net_cents > 0", name="ck_supplier_credit_amount"),
+                      Index("uq_supplier_credit_source", "tenant_id", "source", unique=True,
+                            postgresql_where=text("active"), sqlite_where=text("active")))
 
 
 class StockBalance(Base):
@@ -1507,6 +1570,7 @@ class LateCostShare(Base):
     refund_id: Mapped[str] = mapped_column(String(36), default="")         # "" = written by the invoice
     sale_id: Mapped[str] = mapped_column(String(36), index=True)
     sale_ref_line: Mapped[int] = mapped_column(Integer)                    # the sale_consumption ref_line
+    part: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))    # which posting of the invoice (F146)
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
     qty_micro: Mapped[int] = mapped_column(BigInteger)                     # ours sold (+) / refunded (-)
@@ -1514,7 +1578,7 @@ class LateCostShare(Base):
     amount_cents: Mapped[int] = mapped_column(BigInteger)                  # COGS share (+/-) / back (opposite)
     created_at: Mapped[datetime]
 
-    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "refund_id", "sale_id", "sale_ref_line",
+    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "refund_id", "sale_id", "sale_ref_line", "part",
                                        name="uq_late_cost_share"),)
 
 
