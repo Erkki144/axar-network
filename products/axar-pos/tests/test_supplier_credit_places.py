@@ -29,3 +29,20 @@ def test_a_place_settles_only_what_is_its_own(kitchen, shop, world):  # noqa: F8
     ok(adm.post(f"{CR}/{both}/cancel"))
     ok(new(local, "OMA", "S-1"))
     assert [x["credit_no"] for x in ok(local.get(CR))] == ["OMA"]
+
+
+def test_a_place_puts_down_only_the_price_of_its_own_invoices(kitchen, shop, world):  # noqa: F811
+    adm, local = kitchen["adm"], manager_office(shop, world, shop["manager"])
+    sup, pot = ok(adm.get(f"{I}/suppliers"))[0]["id"], kitchen["pot"]
+    d = {no: posted(adm, paper(adm, sup, w, no, [line(pot, KG, 500)], doc_type="invoice"))
+         for w, no in ((kitchen["w1"], "A-1"), (kitchen["w2"], "A-2"))}
+    n1, n2 = (posted(adm, paper(adm, sup, w, no, [line(pot, KG, 500)])) for w, no in ((kitchen["w1"], "S-1"), (kitchen["w2"], "S-2")))
+    d["SEGA"] = posted(adm, paper(adm, sup, kitchen["w1"], "SEGA", [line(pot, KG, 500, n1), line(pot, KG, 500, n2)], [n1, n2]))
+    seen = lambda who: {x["doc_no"] for x in ok(who.get(f"{CR}/discountable?supplier_id={sup}"))}  # noqa: E731
+    assert seen(adm) == set(d) and seen(local) == {"A-1"}
+    new = lambda who, x: who.post(CR, {"supplier_id": sup, "credit_no": f"K-{x}", "credit_date": "2026-03-10",  # noqa: E731
+                                       "lines": [{"source": f"discount:{d[x]}", "net_cents": 50}]})
+    assert [new(local, x).status_code for x in ("A-2", "SEGA", "A-1")] == [403, 403, 201]
+    far = ok(new(adm, "SEGA"))["id"]
+    assert local.post(f"{CR}/{far}/cancel").status_code == 403
+    assert new(world.admin(tenant="t-b"), "A-1").status_code == 404

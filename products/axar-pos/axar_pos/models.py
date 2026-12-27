@@ -1400,7 +1400,8 @@ class SupplierCredit(Base):
 
 
 class SupplierCreditLine(Base):
-    """One thing the credit note settles: ``source`` is return:<id> or claim:<document>:<line>."""
+    """One thing the credit note settles: ``source`` is return:<id>, claim:<document>:<line> or
+    discount:<document>:<item>:<n> (a price put down after the invoice)."""
     __tablename__ = "supplier_credit_lines"
 
     credit_id: Mapped[int] = mapped_column(ForeignKey("supplier_credits.id"), primary_key=True)
@@ -1540,6 +1541,7 @@ class PriceVariance(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), index=True)   # the invoice
+    credit_id: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))    # 0 = the invoice itself, else a later discount
     seq: Mapped[int] = mapped_column(Integer)
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))           # invoiced item
     at_item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))        # where the trail stopped
@@ -1549,7 +1551,7 @@ class PriceVariance(Base):
     business_date: Mapped[date] = mapped_column(Date)
     created_at: Mapped[datetime]
 
-    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "seq", name="uq_price_variance_seq"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "credit_id", "seq", name="uq_price_variance_seq"),)
 
 
 class LateCostShare(Base):
@@ -1567,6 +1569,7 @@ class LateCostShare(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), index=True)   # the invoice
+    credit_id: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))    # 0 = the invoice itself, else a later discount
     refund_id: Mapped[str] = mapped_column(String(36), default="")         # "" = written by the invoice
     sale_id: Mapped[str] = mapped_column(String(36), index=True)
     sale_ref_line: Mapped[int] = mapped_column(Integer)                    # the sale_consumption ref_line
@@ -1578,7 +1581,7 @@ class LateCostShare(Base):
     amount_cents: Mapped[int] = mapped_column(BigInteger)                  # COGS share (+/-) / back (opposite)
     created_at: Mapped[datetime]
 
-    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "refund_id", "sale_id", "sale_ref_line", "part",
+    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "credit_id", "refund_id", "sale_id", "sale_ref_line", "part",
                                        name="uq_late_cost_share"),)
 
 

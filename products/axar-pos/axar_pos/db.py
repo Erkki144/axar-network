@@ -220,6 +220,13 @@ def _allow_an_invoice_twice_on_a_sale_line(conn) -> None:
         _made_again(conn, "late_cost_shares", "late_cost_shares_before_0076")
 
 
+def _allow_a_discount_beside_its_invoice(conn) -> None:
+    """0081 on SQLite: the shares and the open differences also tell which credit note they come from."""
+    for name in ("late_cost_shares", "price_variances"):
+        if "credit_id" not in {c["name"] for c in inspect(conn).get_columns(name)}:
+            _made_again(conn, name, f"{name}_before_0081")
+
+
 def _made_again(conn, name: str, old: str) -> None:
     table, found = Base.metadata.tables[name], inspect(conn)
     cols = [c["name"] for c in found.get_columns(table.name) if c["name"] in table.columns]
@@ -284,6 +291,7 @@ def migrate(engine: Engine) -> None:
             if "loss_bp" not in {c["name"] for c in inspect(conn).get_columns("recipe_lines")}:
                 conn.exec_driver_sql("ALTER TABLE recipe_lines ADD COLUMN loss_bp INTEGER")
             _allow_an_invoice_twice_on_a_sale_line(conn)
+            _allow_a_discount_beside_its_invoice(conn)
             # 0077: an invoice made before it is for one delivery note or none.
             if "note_id" not in {c["name"] for c in inspect(conn).get_columns("supplier_document_lines")}:
                 conn.exec_driver_sql("ALTER TABLE supplier_document_lines ADD COLUMN note_id VARCHAR(36)")

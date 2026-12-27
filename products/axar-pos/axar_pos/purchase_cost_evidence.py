@@ -7,11 +7,11 @@ their own status even if positive and negative variances net to zero.
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from sqlalchemy import select, exists, or_
+from sqlalchemy import select, exists, func, or_
 from sqlalchemy.orm import lazyload
 
 from . import inventory
-from .models import LateCostShare, PriceVariance, StockMovement, SupplierDocument, SupplierInvoiceNote, Warehouse
+from .models import LateCostShare, PriceVariance, StockMovement, SupplierCreditLine, SupplierDocument, SupplierInvoiceNote, Warehouse
 
 
 def _document(s, tenant, doc_id):
@@ -73,11 +73,12 @@ def _load(s, tenant, invoices):
             warehouse_ids.add(row.warehouse_id)
     for batch in _batches(invoice_ids):
         for row in s.scalars(select(PriceVariance).where(
-                PriceVariance.tenant_id == tenant, PriceVariance.document_id.in_(batch))):
+                PriceVariance.tenant_id == tenant, PriceVariance.credit_id == 0, PriceVariance.document_id.in_(batch))):
             variances[row.document_id].append(row)
             warehouse_ids.add(row.warehouse_id)
         for row in s.scalars(select(LateCostShare).where(
-                LateCostShare.tenant_id == tenant, LateCostShare.document_id.in_(batch), LateCostShare.refund_id == "")):
+                LateCostShare.tenant_id == tenant, LateCostShare.document_id.in_(batch),
+                LateCostShare.credit_id == 0, LateCostShare.refund_id == "")):
             shares[row.document_id].append(row)
             warehouse_ids.add(row.warehouse_id)
             sale_ids.add(row.sale_id)
@@ -252,10 +253,39 @@ def inspect_all(s, tenant):
     # actual posted document, not a stale set loaded before a concurrent post.
     for ref, kind in s.execute(select(StockMovement.ref_id, StockMovement.kind).where(
             StockMovement.tenant_id == tenant, StockMovement.kind.in_(("invoice_adjustment", "cogs_adjustment")),
-            or_(StockMovement.ref_type != "supplier_document", ~valid(StockMovement.ref_id))).distinct()):
+            or_(StockMovement.ref_type.not_in(("supplier_document", "supplier_credit")),
+                (StockMovement.ref_type == "supplier_document") & ~valid(StockMovement.ref_id))).distinct()):
         held.append({"purchase_invoice": ref, "kind": kind, "reason": "orphan_purchase_adjustment"})
     for model, kind in ((PriceVariance, "variance"), (LateCostShare, "cogs_share")):
         for ref in s.scalars(select(model.document_id).where(
-                model.tenant_id == tenant, ~valid(model.document_id)).distinct()):
+                model.tenant_id == tenant, model.credit_id == 0, ~valid(model.document_id)).distinct()):
             held.append({"purchase_invoice": ref, "kind": kind, "reason": "orphan_purchase_adjustment"})
     return {"checked": checked, "held": held, "open": open_rows}
+
+
+def inspect_discounts(s, tenant):
+    """A supplier's discount moved exactly what it says, invoice by invoice; one taken back moved nothing in the
+    end. Its cost of sales is told sale line by sale line, as for an invoice."""
+    says, moved, told, per_sale = Counter(), Counter(), Counter(), Counter()
+    L = SupplierCreditLine
+    for credit, active, cents in s.execute(select(L.credit_id, L.active, func.sum(L.net_cents)).where(
+            L.tenant_id == tenant, L.source.like("discount:%")).group_by(L.credit_id, L.active)):
+        says[str(credit)] -= int(cents) if active else 0
+    M = StockMovement
+    for ref, kind, item, wh, value, cost in s.execute(select(
+            M.ref_id, M.kind, M.item_id, M.warehouse_id, func.sum(M.value_cents), func.sum(M.cogs_cents)).where(
+            M.tenant_id == tenant, M.ref_type == "supplier_credit").group_by(M.ref_id, M.kind, M.item_id, M.warehouse_id)):
+        moved[ref] += int(value) + int(cost)
+        if kind == "cogs_adjustment":
+            told[ref, item, wh] += int(cost)
+    for credit, cents in s.execute(select(PriceVariance.credit_id, func.sum(PriceVariance.amount_cents)).where(
+            PriceVariance.tenant_id == tenant, PriceVariance.credit_id != 0).group_by(PriceVariance.credit_id)):
+        moved[str(credit)] += int(cents)
+    for credit, item, wh, cents in s.execute(select(
+            LateCostShare.credit_id, LateCostShare.item_id, LateCostShare.warehouse_id, func.sum(LateCostShare.amount_cents)).where(
+            LateCostShare.tenant_id == tenant, LateCostShare.credit_id != 0, LateCostShare.refund_id == "").group_by(
+            LateCostShare.credit_id, LateCostShare.item_id, LateCostShare.warehouse_id)):
+        per_sale[str(credit), item, wh] += int(cents)
+    wrong = {r for r in set(says) | set(moved) if says[r] != moved[r]}
+    wrong |= {k[0] for k in set(told) | set(per_sale) if told[k] != per_sale[k]}
+    return [{"supplier_credit": int(r), "reason": "supplier_discount"} for r in sorted(wrong)]
