@@ -54,4 +54,7 @@ number, so the history is one straight line.
 | 0071 | `sales.marker`, `orders.marker` (table or stand number on the receipt and the kitchen ticket) | #366 (owner 27.12) | comes after 0060; 0066-0070 are left for PEOPLE, whichever merges later re-points its `down_revision` |
 | 0072 | `product_extras`, `order_lines.extras`, `sale_lines.extra_of`; kitchen note up to 600 characters (paid extras) | `claude/nice-cray-6c6xba` (owner 08.12, 27.12) | comes after 0071 |
 
+0071 and 0072 refuse to go down once a sale, bill or product uses them (nothing is changed then): receipts would lose
+what they said. Go back by restoring the backup made before the upgrade.
+
 When a PR merges, update this table in the same PR.

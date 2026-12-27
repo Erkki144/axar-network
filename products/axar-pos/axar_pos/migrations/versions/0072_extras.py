@@ -33,9 +33,15 @@ def upgrade():
 
 
 def downgrade():
+    # Whose extra a receipt line is and what the cook was told are never thrown away: restore the backup instead.
+    for what, where in (("receipt lines of extras", "sale_lines WHERE extra_of IS NOT NULL"),
+                        ("bill lines with extras", "order_lines WHERE extras IS NOT NULL"),
+                        ("offered extras", "product_extras"),
+                        ("long kitchen notes", "kitchen_ticket_lines WHERE length(note) > 140")):
+        if op.get_bind().scalar(sa.text(f"SELECT EXISTS (SELECT 1 FROM {where})")):
+            raise RuntimeError(f"0072 downgrade refused: there are {what}; restore the backup instead")
     if op.get_bind().dialect.name == "postgresql":
-        op.alter_column("kitchen_ticket_lines", "note", type_=sa.String(140), existing_type=sa.String(600),
-                        postgresql_using="left(note, 140)")
+        op.alter_column("kitchen_ticket_lines", "note", type_=sa.String(140), existing_type=sa.String(600))
     op.drop_column("sale_lines", "extra_of")
     op.drop_column("order_lines", "extras")
     op.drop_table("product_extras")

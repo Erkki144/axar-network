@@ -17,5 +17,9 @@ def upgrade():
 
 
 def downgrade():
+    # What a printed receipt says is never thrown away: go back by restoring the backup made before the upgrade.
+    for table in ("sales", "orders"):
+        if op.get_bind().scalar(sa.text(f"SELECT EXISTS (SELECT 1 FROM {table} WHERE marker IS NOT NULL)")):
+            raise RuntimeError(f"0071 downgrade refused: {table} have table or stand numbers; restore the backup instead")
     op.drop_column("orders", "marker")
     op.drop_column("sales", "marker")
