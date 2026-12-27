@@ -578,6 +578,7 @@
         "F27",
         "F29",
         "F61",
+        "F95",
         "F109"
       ],
       "backend": [
@@ -608,6 +609,18 @@
         {
           "node": "tests/test_receivables_overview.py::test_the_balance_follows_part_payment_surplus_and_credit",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_product_group_lifecycle.py::test_product_group_cannot_archive_a_parent_with_active_children",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_product_group_lifecycle.py::test_archived_product_group_cannot_receive_new_or_reactivated_products",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_product_group_lifecycle.py::test_parallel_group_archive_and_product_creation_cannot_both_succeed",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -622,6 +635,10 @@
           {
           "node": "tests_e2e/test_purchase_total_ui.py::test_a_late_answer_never_puts_another_goods_pack_on_the_line",
           "minimum_cases": 2
+        },
+        {
+          "node": "tests_e2e/test_fill_product_ui.py::test_product_group_archive_keeps_active_children_visible",
+          "minimum_cases": 1
         }
       ]
     }
