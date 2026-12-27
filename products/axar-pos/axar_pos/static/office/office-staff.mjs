@@ -23,8 +23,8 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
   /** The reason beside the button; the field it is about is marked and gets the cursor. */
   const refuse = (msg, text, input) => { msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input); };
 
-  const locName = (id) => (id == null ? 'kõik asukohad'
-    : st.places.find((p) => p.id === id)?.name || `asukoht ${id}`);
+  const locName = (id) => (id == null ? 'kõik kohad'
+    : st.places.find((p) => p.id === id)?.name || `koht ${id}`);
 
   /** Registers at the locations where this person holds a role. */
   function eligible(s) {
@@ -53,7 +53,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     if (legacy.length) {
       const warn = stateBox('unconfirmed',
         `${legacy.length} töötaja PIN on vanast süsteemist ja ainult-PIN sisselogimine ei leia seda veel: ` +
-        `${legacy.map((s) => s.display_name).join(', ')}. Genereeri neile uus PIN.`);
+        `${legacy.map((s) => s.display_name).join(', ')}. Loo neile uus PIN.`);
       warn.id = 'staff-legacy-warning';
       body.append(warn);
     }
@@ -133,11 +133,11 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     for (const p of st.places) { const o = el('option', null, p.name); o.value = String(p.id); loc.append(o); }
     // #60: a manager for every location (approves base prices, sees the whole company). The server
     // allows it only to an owner or another all-locations manager.
-    const all = el('option', null, 'Kõik asukohad'); all.value = 'all'; loc.append(all);
+    const all = el('option', null, 'Kõik kohad'); all.value = 'all'; loc.append(all);
     for (const [k, x] of Object.entries({ name, role, loc })) drafts.hold(x, `new/${k}`);
     wrap.open = drafts.has('new/');
     const msg = el('div'); msg.setAttribute('role', 'status');
-    const save = button('Lisa ja genereeri PIN', 'primary-btn', 'staff-new-save', async () => {
+    const save = button('Lisa ja loo PIN', 'primary-btn', 'staff-new-save', async () => {
       if (!name.value.trim()) { refuse(msg, 'Sisesta nimi.', name); return; }
       if (st.staff.some((s) => !s.active && s.display_name === name.value.trim())) {
         refuse(msg, `${name.value.trim()} on siin varem töötanud. Vajuta nimekirjas tema juures „Too tagasi tööle“. Kui see on teine inimene, lisa nimele täht või perekonnanimi.`, name);
@@ -161,7 +161,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       } catch (e) { refuse(msg, errText(e), /with this name already/.test(e.message) ? name : null); }
     });
     enterSteps([name], save);
-    wrap.append(field('Nimi', name), field('Roll', role), field('Asukoht', loc), el('p', 'muted', 'Uus PIN on 4-kohaline.'), save, drafts.mark('new/'), msg);
+    wrap.append(field('Nimi', name), field('Roll', role), field('Koht', loc), el('p', 'muted', 'Uus PIN on 4-kohaline.'), save, drafts.mark('new/'), msg);
     return wrap;
   }
 
@@ -197,11 +197,11 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       role.value = r.role;
       const loc = el('select'); loc.className = 'staff-change-place';
       for (const p of st.places) { const o = el('option', null, p.name); o.value = String(p.id); loc.append(o); }
-      const all = el('option', null, 'Kõik asukohad'); all.value = 'all'; loc.append(all);
+      const all = el('option', null, 'Kõik kohad'); all.value = 'all'; loc.append(all);
       loc.value = r.loc === null ? 'all' : String(r.loc);
       drafts.hold(role, `${formOf(s)}${r.key}/role`); drafts.hold(loc, `${formOf(s)}${r.key}/loc`);
       read.push(() => ({ role: role.value, location_id: loc.value === 'all' ? null : Number(loc.value) }));
-      line.append(field('Roll', role), field('Asukoht', loc));
+      line.append(field('Roll', role), field('Koht', loc));
       if (st.change.rows.length > 1) {
         line.append(button('Eemalda roll', 'secondary-btn staff-role-remove', null, () => {
           st.change.rows = st.change.rows.filter((x) => x !== r); render(body);
@@ -240,7 +240,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const top = el('div', 'recon-top');
     top.append(el('strong', 'staff-name', s.display_name), el('small', null, roles || '—'));
     const office = s.has_back_office_login ? ` · Kontor: ${s.login}` : '';
-    const info = el('p', 'muted staff-info', `${s.active ? '' : 'Deaktiveeritud · '}${pinState} · Kassad: ${granted}${office}`);
+    const info = el('p', 'muted staff-info', `${s.active ? '' : 'Lahkunud · '}${pinState} · Kassad: ${granted}${office}`);
     li.append(top, info);
     const msg = el('div'); msg.setAttribute('role', 'status');
     if (!s.active) {
@@ -259,7 +259,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       li.append(acts, msg);
       return li;
     }
-    const gen = button(s.has_pin ? 'Genereeri uus PIN' : 'Genereeri PIN', 'secondary-btn staff-gen-pin', null, async () => {
+    const gen = button(s.has_pin ? 'Loo uus PIN' : 'Loo PIN', 'secondary-btn staff-gen-pin', null, async () => {
       try {
         const { data } = await call(`/api/v1/admin/staff/${s.id}/pin/generate`, { method: 'POST' });
         st.shownPin = { name: s.display_name, pin: data.pin };
@@ -271,13 +271,13 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     });
     // Leaving staff: two explicit steps; the server ends their sessions and frees the PIN.
     const off = st.confirmOff === s.id
-      ? button('Kinnita deaktiveerimine', 'primary-btn staff-deactivate-confirm', null, async () => {
+      ? button('Kinnita lahkumine', 'primary-btn staff-deactivate-confirm', null, async () => {
         try {
           await call(`/api/v1/admin/staff/${s.id}/deactivate`, { method: 'POST' });
-          st.confirmOff = null; announce(`${s.display_name} deaktiveeritud`); await render(body);
+          st.confirmOff = null; announce(`${s.display_name} on lahkunud, PIN enam ei kehti`); await render(body);
         } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
       })
-      : button('Deaktiveeri', 'secondary-btn staff-deactivate', null, () => { st.confirmOff = s.id; render(body); });
+      : button('Lahkus töölt', 'secondary-btn staff-deactivate', null, () => { st.confirmOff = s.id; render(body); });
     const changing = st.change?.id === s.id;
     const alter = button('Muuda', 'secondary-btn staff-change-open', null, () => {
       if (changing) closeChange(s); else openChange(s);
@@ -301,7 +301,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const box = el('fieldset', 'staff-grants'); box.id = 'staff-grants';
     box.append(el('legend', null, `Kassad, kus ${s.display_name} tohib töötada`));
     const regs = eligible(s);
-    if (!regs.length) { box.append(el('p', 'muted', 'Tal pole rolli üheski kassaga asukohas.')); return box; }
+    if (!regs.length) { box.append(el('p', 'muted', 'Tal pole rolli üheski kassaga kohas.')); return box; }
     const boxes = [];
     for (const r of regs) {
       const cb = el('input'); cb.type = 'checkbox'; cb.value = String(r.id); cb.dataset.register = r.code;
@@ -312,7 +312,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     box.append(el('p', 'muted', 'Ainult märgitud kassad. Hiljem lisatud kassa tuleb siin eraldi märkida.'));
     const save = button('Salvesta kassad', 'primary-btn', 'staff-grants-save', async () => {
       const chosen = boxes.filter((b) => b.checked).map((b) => Number(b.value));
-      if (!chosen.length) { msg.replaceChildren(stateBox('error', 'Vali vähemalt üks kassa (või deaktiveeri töötaja).')); return; }
+      if (!chosen.length) { msg.replaceChildren(stateBox('error', 'Vali vähemalt üks kassa (või märgi, et ta lahkus töölt).')); return; }
       try {
         await call(`/api/v1/admin/staff/${s.id}/registers`, { method: 'PUT', body: { register_ids: chosen } });
         drafts.drop(`g${s.id}/`); st.open = null; announce('Kassad salvestatud'); await render(body);

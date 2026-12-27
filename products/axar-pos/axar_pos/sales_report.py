@@ -192,7 +192,7 @@ def _by_group(s: Session, tenant_id: str, first: date, last: date, places: set[i
     out = []
     for raw, row in rows.items():
         path = json.loads(raw) if raw is not None else None
-        name = "Rühm teadmata (ajalooline viide puudub)" if path is None else (
+        name = "Rühm teadmata (vanem müük)" if path is None else (
             "Rühmata" if not path else " › ".join(part[1] for part in path))
         out.append(_finish({"path": path, "group_key": raw or "", "name": name, "qty": row["sold_qty"] - row["refunded_qty"], **row}))
     return sorted(out, key=lambda r: (-r["net_cents"], r["name"], json.dumps(r["path"])))
@@ -355,7 +355,7 @@ def sales_report_csv(data: dict, split: str) -> str:
     product = split == "product"
     quantity = split in ("product", "group")
     w.writerow([SPLITS[split], *(["Kood" if product else "Rühma ID-ahel", "Müüdud tk", "Tagastatud tk"] if quantity else ["Müüke", "Tagastusi"]),
-                "Müük €", "Tagastused €", "Kokku €", "sh käibemaks €", *(["Hilisem rühmatõend"] if split == "group" else [])])
+                "Müük €", "Tagastused €", "Kokku €", "sh käibemaks €", *(["Rühm selgus hiljem"] if split == "group" else [])])
 
     def row(name: str, r: dict, counts: list) -> None:
         w.writerow([name, *counts, _euro(r["sales_cents"]), _euro(-r["refunds_cents"]), _euro(r["net_cents"]),

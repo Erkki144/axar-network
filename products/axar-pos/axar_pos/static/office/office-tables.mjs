@@ -107,11 +107,11 @@ export function createTablesOffice({ call, el, stateBox, announce, button, field
     });
     enterPresses([name, seats], go);
     wrap.append(el('div', 'section-label', `${t.name} (${t.code})`),
-      el('p', 'muted', t.active ? 'Tõstmiseks puuduta kaardil tühja ruutu.' : 'Laud on välja lülitatud: kassa seda ei näita.'),
+      el('p', 'muted', t.active ? 'Tõstmiseks puuduta kaardil tühja ruutu.' : 'Laud on väljas: kassa seda ei näita.'),
       field('Nimi', name), field('Kohti', seats), go, drafts.mark(form));
     if (t.map_row) wrap.append(button('Eemalda kaardilt', 'secondary-btn table-unplace', null, () => save({ map_row: null, map_col: null }, `${t.name} eemaldatud kaardilt`)));
     wrap.append(button(t.active ? 'Lülita välja' : 'Lülita sisse', 'secondary-btn table-toggle', null,
-      () => save({ active: !t.active }, `${t.name} ${t.active ? 'välja lülitatud' : 'sisse lülitatud'}`)),
+      () => save({ active: !t.active }, `${t.name} ${t.active ? 'väljas' : 'jälle töös'}`)),
     button('Loobu', 'secondary-btn', null, () => { drafts.drop(form); st.sel = null; draw(body); }), msg);
     return wrap;
   }

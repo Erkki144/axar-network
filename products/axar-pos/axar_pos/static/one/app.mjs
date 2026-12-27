@@ -1338,7 +1338,7 @@ function renderProductGrid(root) {
   const toolbar = el('div', 'toolbar');
   const head = el('div'); head.append(el('div', 'section-label', 'Menüü'));
   const search = el('label', 'search-wrap');
-  const input = el('input'); input.id = 'product-search'; input.type = 'search'; input.placeholder = 'Nimi, SKU või triipkood (/)'; input.enterKeyHint = 'go';
+  const input = el('input'); input.id = 'product-search'; input.type = 'search'; input.placeholder = 'Nimi, kood või triipkood (/)'; input.enterKeyHint = 'go';
   input.setAttribute('aria-label', 'Otsi toodet'); input.autocomplete = 'off';
   search.append(el('span', null, '⌕'), input);
   const mark = el('button', `outline-button sold-out-toggle${S.markSoldOut ? ' active' : ''}`, S.markSoldOut ? 'Valmis' : 'Märgi otsas');
@@ -1352,7 +1352,7 @@ function renderProductGrid(root) {
   if (S.markSoldOut) grid.classList.add('marking');
   const revision = el('div', 'section-caption', S.menu
     ? `Avaldatud menüü · versioon ${S.menu.revision}`
-    : S.menuKnown ? 'Kohalik avaldatud menüü puudub · tooterühmade vaade' : 'Menüü seis pole veel teada');
+    : S.menuKnown ? 'Tooted müügirühmade järgi' : 'Menüü seis pole veel teada');
   revision.id = 'menu-revision'; head.append(revision);
   const warning = el('div', 'sold-out-note'); warning.id = 'menu-problem'; warning.setAttribute('role','status');
   warning.hidden = !S.menuProblem;
@@ -2103,8 +2103,8 @@ async function renderManager() {
       for (const [label, value, note] of [
         ['Müük', formatEuro(rep.total_cents), `${rep.sale_count} tšekki`],
         ['Tagastused', formatEuro(rep.refund_total_cents), `${rep.refund_count} tagastust`],
-        ['Sularaha neto', formatEuro(rep.net_cash_cents), 'laekunud − tagastatud'],
-        ['Käibemaks neto', formatEuro(rep.net_vat_cents), rep.business_date],
+        ['Sularaha', formatEuro(rep.net_cash_cents), 'laekunud − tagastatud'],
+        ['Käibemaks', formatEuro(rep.net_vat_cents), new Date(`${rep.business_date}T12:00:00Z`).toLocaleDateString('et-EE')],
       ]) {
         const d = el('div', 'stat'); d.append(el('small', null, label), el('strong', null, value), el('p', null, note)); stats.append(d);
       }
@@ -3569,7 +3569,7 @@ function hideAuth() { $('auth-screen').hidden = true; }
 function showEnroll(note = '') {
   showAuth((c) => {
     const h = el('h2', null, 'Seadme registreerimine'); h.id = 'auth-title';
-    c.append(h, el('p', 'muted', 'Sisesta juhi loodud ühekordne registreerimiskood. Seade seotakse ettevõtte, asukoha ja kassaga.'));
+    c.append(h, el('p', 'muted', 'Sisesta juhi loodud ühekordne registreerimiskood. Seade seotakse ettevõtte, koha ja kassaga.'));
     const input = el('input'); input.id = 'enroll-code'; input.autocomplete = 'off'; input.setAttribute('aria-label', 'Registreerimiskood');
     const msg = el('div', 'dialog-error', note); msg.setAttribute('role', 'alert');
     const ok = el('button', 'primary-btn', 'Registreeri seade'); ok.type = 'button'; ok.id = 'enroll-submit';
@@ -3655,7 +3655,7 @@ async function showPinLogin(note = '') {
       b.addEventListener('click', () => { chosen = st.id; grid.querySelectorAll('.staff-btn').forEach((x) => x.classList.toggle('selected', x === b)); pin.focus(); });
       grid.append(b);
     }
-    if (!pinOnly && !info.staff.length) grid.append(el('p', 'muted', 'Selles asukohas pole PIN-iga töötajaid. Lisa need juhi vaates.'));
+    if (!pinOnly && !info.staff.length) grid.append(el('p', 'muted', 'Selles kohas pole PIN-iga töötajaid. Lisa need juhi vaates.'));
     const pin = el('input'); pin.id = 'pin-input'; pin.type = 'password'; pin.inputMode = 'numeric'; pin.autocomplete = 'off';
     pin.maxLength = 8; pin.setAttribute('aria-label', 'PIN');
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');

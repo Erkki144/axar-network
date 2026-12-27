@@ -7,6 +7,7 @@
 // line by line. Read only; the server decides scope (a location manager sees
 // only their own places) and business days.
 import { formatEuro } from '../one/format.mjs';
+import { periodButtons } from './period.mjs';
 
 const VOID_ET = { CUSTOMER_CHANGED: 'Klient loobus', KITCHEN_ERROR: 'Köök tegi vea', WRONG_ITEM: 'Vale toode', OTHER: 'Muu põhjus' };
 
@@ -21,16 +22,13 @@ export function createLossesOffice({ call, el, stateBox, button, field, errText,
     st.to = st.to || localDay(); st.from = st.from || st.to;
     const from = el('input'); from.type = 'date'; from.id = 'losses-from'; from.value = st.from;
     const to = el('input'); to.type = 'date'; to.id = 'losses-to'; to.value = st.to;
-    const set = (f, t) => { st.from = f; st.to = t; render(body); };
+    const set = (f, t, id = null) => { st.from = f; st.to = t; return pick.steady(() => render(body), id); };
     from.addEventListener('change', () => set(from.value, to.value < from.value ? from.value : to.value));
     to.addEventListener('change', () => set(from.value > to.value ? to.value : from.value, to.value));
     const today = localDay();
     const quick = el('div', 'day-nav');
     quick.append(field('Alates', from), field('Kuni', to),
-      button('Täna', 'secondary-btn', 'losses-today', () => set(today, today)),
-      button('Eile', 'secondary-btn', 'losses-yesterday', () => set(shift(today, -1), shift(today, -1))),
-      button('7 päeva', 'secondary-btn', 'losses-week', () => set(shift(today, -6), today)),
-      button('See kuu', 'secondary-btn', 'losses-month', () => set(`${today.slice(0, 8)}01`, today)));
+      ...periodButtons({ button, prefix: 'losses', from: st.from, to: st.to, today, shift, set }));
     body.replaceChildren(el('div', 'section-label', 'Kaod'),
       el('p', 'muted', 'Maha kantud tagastused (kaup ei läinud lattu tagasi) ja köögile saadetud, hiljem tühistatud road – ' +
         'põhjuse, kassapidaja ja kinnitanud juhiga. Tühistusel hinda ei salvestata, seepärast on see kogusena.'),

@@ -289,7 +289,7 @@ def test_failed_initial_menu_read_never_guesses_a_legacy_layout(shop):
     p.unroute('**/api/v1/menu?*')
     p.locator('#view-root button',has_text='Proovi uuesti').click()
     expect(tile(p,'Kohv')).to_be_visible()
-    expect(p.locator('#menu-revision')).to_contain_text('tooterühmade vaade')
+    expect(p.locator('#menu-revision')).to_contain_text('Tooted müügirühmade järgi')
 
 
 
@@ -415,11 +415,11 @@ def test_linked_menu_update_keeps_local_button_and_requires_separate_publish(sho
         p.select_option('#menu-reuse-version',str(revision))
         p.select_option('#menu-reuse-mode',mode)
         p.click('#menu-reuse-inspect')
-        expect(p.locator('#menu-reuse-preview')).to_contain_text(f'Kopeeritav allika v{revision}')
+        expect(p.locator('#menu-reuse-preview')).to_contain_text(f'Uus menüü ({revision})')
     preview(1,'link')
     p.click('#menu-reuse-apply')
     expect(p.locator('#menu-version')).to_contain_text('Mustand 1')
-    expect(p.locator('#menu-reuse')).to_contain_text('Seotud alus:')
+    expect(p.locator('#menu-reuse')).to_contain_text('Aluseks on:')
     # Actual Office creates a local override.
     p.locator('#menu-tree').get_by_role('button',name='Muuda nimetust').click()
     p.get_by_label('Nupu tekst',exact=True).first.fill('Sadama kohv')
@@ -430,7 +430,7 @@ def test_linked_menu_update_keeps_local_button_and_requires_separate_publish(sho
     save(src,1,'Kuumad','Kohv');second(srv,'POST',src+'/publish',{'version':2})
     preview(2,'rebase')
     box=p.locator('#menu-reuse-preview')
-    expect(box).to_contain_text('Pakutav ühendatud mustand')
+    expect(box).to_contain_text('Nii jääks menüü pärast')
     expect(box).to_contain_text('Kuumad')
     expect(box).to_contain_text('Sadama kohv')
     p.click('#menu-reuse-apply')

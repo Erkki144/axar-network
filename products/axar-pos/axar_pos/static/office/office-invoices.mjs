@@ -10,6 +10,7 @@
 // manager sees only their own places), status and totals. The only writes are
 // the per-register series settings (prefix + next number, audited by the
 // server) and the journal check, which recomputes the hash-chained log.
+import { periodButtons } from './period.mjs';
 import { formatEuro } from '../one/format.mjs';
 
 const STATUS = {
@@ -113,7 +114,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
           st.limit = Math.min(st.limit + 200, 500); render(body);
         }));
       } else if (d.has_more) {
-        body.append(el('p', 'muted', 'Kuvatakse esimesed 500 arvet – kitsenda perioodi või laadi CSV.'));
+        body.append(el('p', 'muted', 'Kuvatakse esimesed 500 arvet – vali lühem aeg või laadi CSV.'));
       }
     }
     const others = otherCreditNotes();
@@ -124,16 +125,13 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
   function dateRow(body) {
     const from = el('input'); from.type = 'date'; from.id = 'invoices-from'; from.value = st.from;
     const to = el('input'); to.type = 'date'; to.id = 'invoices-to'; to.value = st.to;
-    const set = (f, t) => { st.from = f; st.to = t; st.receipt = ''; st.expanded = null; st.limit = 200; render(body); };
+    const set = (f, t, id = null) => { st.from = f; st.to = t; st.receipt = ''; st.expanded = null; st.limit = 200; return pick.steady(() => render(body), id); };
     from.addEventListener('change', () => set(from.value, to.value < from.value ? from.value : to.value));
     to.addEventListener('change', () => set(from.value > to.value ? to.value : from.value, to.value));
     const today = localDay();
     const row = el('div', 'day-nav');
     row.append(field('Alates', from), field('Kuni', to),
-      button('Täna', 'secondary-btn', 'invoices-today', () => set(today, today)),
-      button('Eile', 'secondary-btn', 'invoices-yesterday', () => set(shift(today, -1), shift(today, -1))),
-      button('7 päeva', 'secondary-btn', 'invoices-week', () => set(shift(today, -6), today)),
-      button('See kuu', 'secondary-btn', 'invoices-month', () => set(`${today.slice(0, 8)}01`, today)));
+      ...periodButtons({ button, prefix: 'invoices', from: st.receipt ? null : st.from, to: st.to, today, shift, set }));
     return row;
   }
 
@@ -459,7 +457,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     const li = el('li', `recon-row ${r.active ? 'ok' : 'warning'}`); li.dataset.register = r.code;
     const top = el('div', 'recon-top');
     top.append(el('strong', null, `${r.name} (${r.code})`),
-      el('small', null, `${r.place.name} · ${r.active ? 'töös' : 'välja lülitatud'}`));
+      el('small', null, `${r.place.name} · ${r.active ? 'töös' : 'väljas'}`));
     li.append(top);
     const next = s.prefix ? `${s.prefix}-${String(s.next_number).padStart(6, '0')}` : `kassanumber ${s.next_number}`;
     li.append(el('p', 'muted', s.prefix

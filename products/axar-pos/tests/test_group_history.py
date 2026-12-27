@@ -80,7 +80,7 @@ def test_legacy_and_invalid_device_group_claims_are_unknown_not_missing_money(sh
         assert forge("sale",**base,**claim)[0]=="accepted"
     rep=shop["adm"].get("/api/v1/admin/sales-report").json()
     assert {r["name"]:r["net_cents"] for r in rep["by_group"]}=={
-        "Rühm teadmata (ajalooline viide puudub)":1000,"Rühmata":250}
+        "Rühm teadmata (vanem müük)":1000,"Rühmata":250}
     rows=central(shop,SaleLine)
     assert sum(r.reporting_group_path is None for r in rows)==4
     assert sum(r.gross_cents for r in rows)==1250
@@ -286,7 +286,7 @@ def test_group_proof_delivery_is_later_idempotent_and_never_resells(shop,till,ka
     assert after["totals"]==original["totals"]
     assert sum(r["late_sales_cents"] for r in after["by_group"])==500
     assert all(r["late_evidence"] for r in after["by_group"])
-    assert "Hilisem rühmatõend" in shop["adm"].get("/api/v1/admin/sales-report?format=csv&by=group").text
+    assert "Rühm selgus hiljem" in shop["adm"].get("/api/v1/admin/sales-report?format=csv&by=group").text
     out=next(x for x in till.rows(SyncOutbox) if x.entry_id==entry_id)
     assert out.status=="acked" and out.group_proof_status == "pending" and out.group_proof_next_at
     till.start()

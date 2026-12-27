@@ -37,7 +37,7 @@ export function createKitchensOffice({ call, el, stateBox, announce, button, fie
     body.replaceChildren(el('div', 'section-label', 'Köögid ja printerid'),
       el('p', 'muted', 'Määra iga müügikoha köögid ja nende printerid ning see, millisest kassast lähevad köögi- ja ' +
         'baaritooted millisesse kööki. Tellimus jääb kliendile üheks numbriks; iga köök näeb ja prindib ainult oma ridu. ' +
-        'Rida, millele marsruuti pole, näevad kõik selle koha köögid.'));
+        'Rida, millele kööki pole määratud, näevad kõik selle koha köögid.'));
     for (const p of places()) body.append(placeBox(p, body));
     st.saved = null;
     if (st.next) { body.querySelector(st.next)?.focus(); st.next = null; }
@@ -102,13 +102,13 @@ export function createKitchensOffice({ call, el, stateBox, announce, button, fie
       return li;
     }
     const top = el('div', 'recon-top');
-    top.append(el('strong', null, k.name), el('small', null, k.active ? (k.printer_name ? `Printer: ${k.printer_name}` : 'printer määramata') : 'välja lülitatud'));
+    top.append(el('strong', null, k.name), el('small', null, k.active ? (k.printer_name ? `Printer: ${k.printer_name}` : 'printer määramata') : 'väljas'));
     const actions = el('div', 'q-actions');
     actions.append(button('Muuda', 'secondary-btn kitchen-edit', null, () => { st.edit = k.id; st.next = '.kitchen-edit-name'; draw(body); }),
       button(k.active ? 'Lülita välja' : 'Lülita sisse', 'secondary-btn kitchen-toggle', null, async () => {
         try {
           await call(`/api/v1/admin/kitchens/${k.id}`, { method: 'PUT', body: { active: !k.active } });
-          announce(`Köök ${k.name} ${k.active ? 'välja lülitatud' : 'sisse lülitatud'}`); await render(body);
+          announce(`Köök ${k.name} ${k.active ? 'väljas' : 'jälle töös'}`); await render(body);
         } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
       }));
     li.append(top, actions, msg);
@@ -159,7 +159,7 @@ export function createKitchensOffice({ call, el, stateBox, announce, button, fie
     }
     const msg = el('div'); msg.setAttribute('role', 'status');
     if (st.saved?.form === form) msg.append(stateBox('ok', st.saved.text));
-    wrap.append(table, button('Salvesta marsruudid', 'primary-btn route-save', null, async () => {
+    wrap.append(table, button('Salvesta, kuhu läheb', 'primary-btn route-save', null, async () => {
       const routes = selects.filter((x) => x.sel.value).map((x) => ({ register_id: x.register_id, station: x.station, kitchen_id: Number(x.sel.value) }));
       try {
         await call('/api/v1/admin/kitchen-routes', { method: 'PUT', body: { location_id: p.id, routes } });

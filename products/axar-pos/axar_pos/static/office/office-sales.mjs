@@ -4,6 +4,7 @@
 // and the invoice log; this screen adds nothing up. The comparison is the same
 // weekdays earlier (a Monday against a Monday).
 import { formatEuro } from '../one/format.mjs';
+import { periodButtons } from './period.mjs';
 
 const SPLITS = [['product', 'Toode'], ['group', 'Tooterühm'], ['profit', 'Kasum'], ['method', 'Makseviis'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['register', 'Kassa']];
 // What tells two rows of a split apart, the same as on the server.
@@ -29,20 +30,13 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     st.to = st.to || localDay(); st.from = st.from || st.to;
     const today = localDay();
     const set = (f, t, id = null) => { st.from = f; st.to = t; return pick.steady(() => render(body), id); };
-    const month = `${today.slice(0, 8)}01`; const before = shift(month, -1);
-    const period = (label, id, f, t) => {
-      const on = st.from === f && st.to === t; const b = button(label, `secondary-btn${on ? ' period-on' : ''}`, id, () => set(f, t, id));
-      b.setAttribute('aria-pressed', String(on)); return b;
-    };
     const from = el('input'); from.type = 'date'; from.id = 'sales-from'; from.value = st.from;
     const to = el('input'); to.type = 'date'; to.id = 'sales-to'; to.value = st.to;
     from.addEventListener('change', () => { if (from.value) set(from.value, to.value < from.value ? from.value : to.value); });
     to.addEventListener('change', () => { if (to.value) set(from.value > to.value ? to.value : from.value, to.value); });
     const nav = el('div', 'day-nav');
     nav.append(field('Alates', from), field('Kuni', to),
-      period('Täna', 'sales-today', today, today), period('Eile', 'sales-yesterday', shift(today, -1), shift(today, -1)),
-      period('7 päeva', 'sales-week', shift(today, -6), today), period('See kuu', 'sales-month', month, today),
-      period('Eelmine kuu', 'sales-last-month', `${before.slice(0, 8)}01`, before));
+      ...periodButtons({ button, prefix: 'sales', from: st.from, to: st.to, today, shift, set }));
     const out = el('div'); out.id = 'sales-out'; out.append(el('p', 'muted-p', 'Laadin…'));
     body.replaceChildren(el('div', 'section-label', 'Müük'),
       el('p', 'muted', 'Müük koos käibemaksuga, tagastused maha arvatud. Tagastus kuulub päeva, mil raha tagasi anti.'), nav, ...(pick.loaded() ? [placesBox(body)] : []), out);
@@ -120,7 +114,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
   const pct = (n) => `${n < 0 ? '−' : ''}${Math.abs(n)} %`;
   const methodWords = (rep) => el('p', 'muted', `Päriselt liikunud raha. Sularaha on ümardatud 5 sendini, seepärast võib summa müügist erineda.${rep.by_method.some((r) => r.method === 'transfer') ? ' Ülekande all on ka arved, mille raha pole veel laekunud.' : ''}`);
 
-  const groupWords = () => el('p', 'muted', 'Müügihetke rühmatee; tagastus järgib algset müüki. Kassaseadme kirje põhineb selle salvestatud rühmateel. Hilisem tõend võib täiendada rühmajaotust, mitte muuta tšekki ega rahasummat. Puuduvat rühma ei oletata.');
+  const groupWords = () => el('p', 'muted', 'Rühm on see, kus toode müügi hetkel oli. Kui tõstad toote hiljem teise rühma, siis vana müük ei muutu.');
 
   /** Each chosen place in its own column, all of them together in the last one. */
   function beside(rep, key) {
@@ -160,9 +154,9 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       const th = el('th', null, name); th.scope = 'row';
       if (key === 'group') { th.style.overflowWrap = 'anywhere'; th.style.maxWidth = 'min(65vw, 40rem)'; }
       if (key === 'group' && r.path?.length && rows.filter(x=>x.name===r.name).length>1)
-        th.append(el('small',null,`Rühma ID-ahel: ${r.path.map(part=>part[0]).join(' › ')}`));
+        th.append(el('small',null,`Rühma nr: ${r.path.map(part=>part[0]).join(' › ')}`));
       if (key === "group" && r.late_evidence)
-        th.append(el("small", null, "Hilisem rühmatõend: müük " + formatEuro(r.late_sales_cents) + ", tagastused " + formatEuro(r.late_refunds_cents) + (r.last_evidence_at ? " · " + new Date(r.last_evidence_at).toLocaleString("et-EE", {timeZone:"Europe/Tallinn"}) : "")));
+        th.append(el("small", null, "Rühm selgus hiljem: müük " + formatEuro(r.late_sales_cents) + ", tagastused " + formatEuro(r.late_refunds_cents) + (r.last_evidence_at ? " · " + new Date(r.last_evidence_at).toLocaleString("et-EE", {timeZone:"Europe/Tallinn"}) : "")));
       if (r.refunds_cents) {
         th.append(el('small', null, goods
           ? `tagastatud ${r.refunded_qty} tk, ${formatEuro(r.refunds_cents)}` : `tagastusi ${r.refund_count}, ${formatEuro(r.refunds_cents)}`));

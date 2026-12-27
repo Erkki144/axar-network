@@ -32,7 +32,7 @@ const GROUPS = [
   ['Müük ja raha', [['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['shifts', 'Vahetused'], ['losses', 'Kaod']]],
   ['Tooted', [['catalog', 'Tooted ja hinnad'], ['menu', 'Kassamenüü']]],
   ['Kohad ja inimesed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['staff', 'Töötajad'], ['devices', 'Seadmed']]],
-  ['Kontroll ja seaded', [['recon', 'Kooskõla'], ['quarantine', 'Võrguühenduseta kirjed'], ['log', 'Tegevuste logi'], ['settings', 'Kassa seaded']]],
+  ['Kontroll ja seaded', [['recon', 'Raha ja lao kontroll'], ['quarantine', 'Ootel kassakirjed'], ['log', 'Kes mida tegi'], ['settings', 'Kassa seaded']]],
 ];
 const TABS = GROUPS.flatMap(([, tabs]) => tabs);
 const COMPANY_TABS = ['staff', 'devices', 'settings', 'receivables'];        // refused to the manager of one place (F117, F127)
@@ -58,9 +58,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const call = (path, extra) => api(path, opts(extra));
   const needsLogin = () => authMode() === 'server' && !st.token;
   const errText = (e) => {
-    if (e instanceof ApiError && (e.code === 'mfa_required' || e.status === 401)) { st.token = null; return 'Vajab kontori sisselogimist (parool + TOTP).'; }
+    if (e instanceof ApiError && (e.code === 'mfa_required' || e.status === 401)) { st.token = null; return 'Logi kontorisse uuesti sisse.'; }
     const words = said(e); if (words) return words;
-    if (e instanceof ApiError && e.status === 403) return 'Selleks on vaja omanikku või kõigi asukohtade juhti.';
+    if (e instanceof ApiError && e.status === 403) return 'Selleks on vaja omanikku või kõigi kohtade juhti.';
     return e.message;
   };
   function button(text, cls, id, onClick) {
@@ -151,7 +151,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
 
   function renderLogin(body) {
     body.replaceChildren(el('div', 'section-label', 'Kontori sisselogimine'),
-      el('p', 'muted', 'Need toimingud kehtivad kõigis asukohtades: vaja on omanikku või kõigi asukohtade juhti, parooli ja ühekordset koodi.'));
+      el('p', 'muted', 'Need toimingud kehtivad kõigis kohtades: vaja on omanikku või kõigi kohtade juhti, parooli ja koodi telefonist.'));
     const login = el('input'); login.id = 'office-login'; login.autocomplete = 'username';
     const pw = el('input'); pw.id = 'office-password'; pw.type = 'password'; pw.autocomplete = 'current-password';
     const totp = el('input'); totp.id = 'office-totp'; totp.inputMode = 'numeric'; totp.maxLength = 6; totp.autocomplete = 'one-time-code';
@@ -166,7 +166,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       } catch (e) { msg.textContent = said(e) || e.message; pw.value = ''; totp.value = ''; }
     });
     const form = el('div', 'inv-form');
-    form.append(field('Kasutajanimi', login), field('Parool', pw), field('Kood (TOTP)', totp), go, msg);
+    form.append(field('Kasutajanimi', login), field('Parool', pw), field('Kood telefonist', totp), go, msg);
     body.append(form);
   }
 
@@ -175,7 +175,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   function renderRecon(body) {
     body.replaceChildren();
     const head = el('div', 'inv-head');
-    head.append(el('div', 'section-label', 'Registrite kooskõla'),
+    head.append(el('div', 'section-label', 'Raha ja lao kontroll'),
       button('Kontrolli', 'primary-btn inv-add', 'recon-run', () => runRecon(body)));
     body.append(head, el('p', 'muted', 'Võrdleb kassasahtlit, müüke, makseid, tagastusi, tšekinumbreid, sündmusi, ladu, kööki, arveid ja kassade sünkroonimist. Midagi ei muudeta.'));
     const out = el('div'); out.id = 'recon-out'; body.append(out);
@@ -192,8 +192,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
 
   function drawReport(out) {
     const r = st.report;
-    const verdict = r.ok ? (r.complete ? 'Kõik registrid on kooskõlas.' : 'Kinnitatud registrites vastuolu ei leitud; kontroll on veel pooleli (vt „Ootel“).')
-      : 'Registrid ei klapi: vaata punaseid ridu.';
+    const verdict = r.ok ? (r.complete ? 'Kõik klapib.' : 'Vigu ei leitud. Osa asju on veel ootel (vt „Ootel“).')
+      : 'Midagi ei klapi: vaata punaseid ridu.';
     out.replaceChildren(stateBox(!r.ok ? 'error' : r.complete ? 'ok' : 'unconfirmed', verdict));
     const list = el('ul', 'recon-list'); list.id = 'recon-list';
     for (const c of r.checks) {
@@ -211,7 +211,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       }
       if (c.check === 'R13.offline_sync' && c.pending_count) {
         li.append(el('p', 'muted', 'Kassade kinnitamata kirjed vajavad kontrolli. Tagasilükkamine ei tõenda raha liikumist.'));
-        li.append(button('Vaata võrguühenduseta kirjeid', 'secondary-btn', null, () => {
+        li.append(button('Vaata ootel kassakirju', 'secondary-btn', null, () => {
           st.tab = 'quarantine'; remember(st.tab); render(root);
         }));
       }
@@ -266,7 +266,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       try { drawTrace(out, (await call(`/api/v1/admin/trace/sales/${encodeURIComponent(input.value.trim())}`)).data); }
       catch (e) { out.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 404 ? 'Sellist müüki ei leitud.' : errText(e))); }
     });
-    box.append(el('div', 'section-label', 'Müügi teekond läbi registrite'), field('Müük', input), go, out);
+    box.append(el('div', 'section-label', 'Ühe müügi teekond'), field('Müük', input), go, out);
     return box;
   }
 
@@ -505,7 +505,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     logout: 'Väljalogimine', 'session.revoked': 'Sessioon lõpetatud', 'device.enroll': 'Seade seotud',
     'device.revoke': 'Seade tühistatud', 'enroll_code.create': 'Sidumiskood loodud', 'staff.create': 'Töötaja lisatud', 'staff.renamed': 'Töötaja nimi muudetud', 'staff.roles_set': 'Töötaja rollid muudetud',
     'staff.pin_set': 'PIN muudetud', 'staff.registers_set': 'Kassaõigused muudetud', 'staff.credentials_set': 'Kontori ligipääs antud',
-    'staff.deactivate': 'Töötaja deaktiveeritud', 'staff.return': 'Töötaja tagasi tööl', 'drawer.closed_in_office': 'Vahetus suletud OFFICE-is', 'pos_settings.changed': 'Kassa seaded muudetud',
+    'staff.deactivate': 'Töötaja lahkus töölt', 'staff.return': 'Töötaja tagasi tööl', 'drawer.closed_in_office': 'Vahetus suletud kontoris', 'pos_settings.changed': 'Kassa seaded muudetud',
     'stock.item_created': 'Laokaup lisatud', 'stock.supplier_created': 'Tarnija lisatud', 'stock.recipe_saved': 'Retsept salvestatud',
     'stock.warehouse_created': 'Ladu lisatud', 'stock.warehouse_changed': 'Ladu muudetud', 'stock.transferred': 'Kaup liigutatud',
     'stock.produced': 'Partii toodetud', 'pricing.list_created': 'Hinnakiri lisatud', 'catalog.imported': 'Tooted loetud sisse failist',
@@ -523,7 +523,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const only = el('input'); only.type = 'checkbox'; only.id = 'log-problems'; only.checked = !!st.logProblems;
     only.addEventListener('change', () => { st.logProblems = only.checked; renderLog(body); });
     const lab = el('label', 'staff-grant'); lab.append(only, el('span', null, 'Ainult probleemid (ebaõnnestunud, keelatud, lukustatud)'));
-    body.replaceChildren(el('div', 'section-label', 'Tegevuste logi'),
+    body.replaceChildren(el('div', 'section-label', 'Kes mida tegi'),
       el('p', 'muted', 'Sisselogimised, juhi kinnitused, PIN-i ja kassaõiguste muutused, seadmed ja seadete muudatused. ' +
         'Logi täieneb ainult juurde; seda ei saa muuta ega kustutada. Viimased 200 kirjet.'), lab);
     let rows;
@@ -619,9 +619,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     let rows;
     try { rows = (await call('/api/v1/sync/quarantine?include_dismissed=true')).data; }
     catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
-    body.replaceChildren(el('div', 'section-label', 'Läbivaatust ootavad kassade kirjed'),
+    body.replaceChildren(el('div', 'section-label', 'Ootel kassakirjed'),
       el('p', 'muted', 'Kassa saatis need kirjed, aga keskserver ei saanud neid rakendada. Paranda põhjus (nt ava kassa) ja proovi uuesti, või lükka tagasi koos põhjusega. Tagasilükkamine ei kinnita raha liikumist ega lahenda rahalist erinevust.'));
-    if (!rows.length) { body.append(stateBox('ok', 'Läbivaatust ootavaid kirjeid pole.')); return; }
+    if (!rows.length) { body.append(stateBox('ok', 'Midagi ei oota.')); return; }
     const list = el('ul', 'recon-list'); list.id = 'quarantine-list';
     for (const r of rows) {
       const li = el('li', 'recon-row warning'); li.dataset.row = String(r.id);

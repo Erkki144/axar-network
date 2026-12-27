@@ -80,6 +80,8 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    salvestatud retsepti (F105).
    Kassamenüü vaates saab nuppe ja rühmi järjestada nooltega või lohistades, lisada mitu toodet korraga ja alustada
    müügirühmadest ühe vajutusega; avaldamine on lehe ülaosas.
+   Sõnad: üks asi kannab igal pool üht nime (müügikoht, triipkood, rühm); vaated „Raha ja lao kontroll“ (enne „Kooskõla“),
+   „Ootel kassakirjed“ (enne „Võrguühenduseta kirjed“) ja „Kes mida tegi“ (enne „Tegevuste logi“). Otsing leiab ka vana nime järgi.
    G2 / #40 MS1a–i: eraldi müügikoha menüüpuu, sama toote mitu kuvamisnuppu, mustand ja muutmatu väljaanne,
    allkirjastatud offline-transport, tegelik kassavaade, seadme püsiva salvestuse kinnitus ja müügihetke rühmatee koos rühmaaruandega.
    Mahukas offline-rühmatõend jõuab eraldi algse räsiga kontrollitud tõendina; raha ja tšekk ei muutu.

@@ -220,7 +220,7 @@ def test_a_shift_closes_although_one_of_its_sales_waits_and_says_so(shop, till, 
     [c] = central(shop, DrawerSession)
     assert (c.status, c.expected_cents, c.counted_cents, c.variance_cents) == ("closed", 1_000, 1_500, 500)
     assert c.note == ("Kassa järgi pidi sahtlis olema 15,00 €, keskserveri järgi 10,00 €. "
-                      "Vaata võrguühenduseta kirjeid.")
+                      "Vaata kontoris „Ootel kassakirjed“.")
     d = open_drawer(kati, shop["reg"], 0)["id"]
     assert deliver(till)[-1] == "acked"
 

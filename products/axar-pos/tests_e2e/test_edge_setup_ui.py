@@ -543,7 +543,7 @@ def test_signed_published_layout_is_used_by_the_real_offline_till_after_restart(
     r=httpx.post(url+'/publish',json={'version':2},headers=headers); assert r.status_code==200,r.text
     assert applied(1) and not applied(2)
     o.click('#office-tab-menu')
-    expect(o.locator('#menu-device-acks')).to_contain_text('Vanem versioon kinnitatud')
+    expect(o.locator('#menu-device-acks')).to_contain_text('Kassas on veel vanem menüü')
     expect(o.locator('#menu-device-acks')).to_contain_text('v1')
     o.fill('#menu-group-label','Salvestamata nimi')
     p.srv.start()
@@ -552,12 +552,12 @@ def test_signed_published_layout_is_used_by_the_real_offline_till_after_restart(
     expect(p.locator('#menu-revision')).to_contain_text('versioon 2',timeout=60_000)
     until(lambda:applied(2),60)
     o.click('#menu-fold-devices > summary'); o.click('#menu-acks-refresh')
-    expect(o.locator('#menu-device-acks')).to_contain_text('Avaldatud versioon kinnitatud')
+    expect(o.locator('#menu-device-acks')).to_contain_text('Uusim menüü on kassas')
     expect(o.locator('#menu-device-acks')).to_contain_text('v2')
     expect(o.locator('#menu-group-label')).to_have_value('Salvestamata nimi')
     # The latest comparison remains even when a new draft edit redraws the view.
     o.click('#menu-add-group')
-    expect(o.locator('#menu-device-acks')).to_contain_text('Avaldatud versioon kinnitatud')
+    expect(o.locator('#menu-device-acks')).to_contain_text('Uusim menüü on kassas')
     expect(o.locator('#menu-device-acks')).to_contain_text('v2')
     o.close()
     expect(p.locator('#product-grid .product-name')).to_have_text('Kohv teine')
@@ -633,7 +633,7 @@ def test_large_offline_receipt_group_proof_is_visible_after_reconnect(new_till,a
     expect(o.locator("#sales-table tbody tr")).to_have_count(12)
     expect(o.locator("#sales-table")).to_contain_text("Katse0")
     expect(o.locator("#sales-table")).to_contain_text("Katse1")
-    assert o.locator("#sales-table small").filter(has_text="Hilisem rühmatõend").count()==12
+    assert o.locator("#sales-table small").filter(has_text="Rühm selgus hiljem").count()==12
     expect(o.locator("#sales-table")).not_to_contain_text("Rühm teadmata")
     assert errors==[]
     o.close()

@@ -123,7 +123,7 @@ function renderLogin(message) {
   const root = $('office-root');
   const form = el('form', 'office-login'); form.id = 'office-login-form';
   form.append(el('h1', null, 'Kontori sisselogimine'),
-    el('p', 'muted', 'Kontor on kassast eraldi. Kassa PIN siin ei kehti: vaja on kontori kasutajat, parooli ja ühekordset koodi.'));
+    el('p', 'muted', 'Kontor on kassast eraldi. Kassa PIN siin ei kehti: vaja on kontori kasutajat, parooli ja koodi telefonist.'));
   const field = (label, input) => { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; };
   const tenant = el('input'); tenant.id = 'login-tenant'; tenant.autocomplete = 'organization';
   try { tenant.value = localStorage.getItem(LS_TENANT) || ''; } catch { /* ignore */ }
@@ -133,7 +133,7 @@ function renderLogin(message) {
   const totp = el('input'); totp.id = 'login-totp'; totp.inputMode = 'numeric'; totp.maxLength = 6; totp.autocomplete = 'one-time-code';
   const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert'); if (message) msg.textContent = message;
   const go = el('button', 'primary-btn', 'Logi sisse'); go.type = 'submit'; go.id = 'login-submit';
-  form.append(field('Ettevõte', tenant), field('Kasutajanimi', login), field('Parool', pw), field('Kood (TOTP)', totp), go, msg);
+  form.append(field('Ettevõte', tenant), field('Kasutajanimi', login), field('Parool', pw), field('Kood telefonist', totp), go, msg);
   press(form, 'submit', async (ev) => {
     ev.preventDefault(); msg.textContent = '';
     try {
@@ -179,8 +179,8 @@ function signedOut(message) {
 async function logout(message) {
   const token = S.token;
   if (token) await api('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
-  S.person = null; forgetPerson(); S.area = 'office';
-  history.replaceState(null, '', location.pathname + location.search); viewed = null;      // the next person starts anew
+  S.person = null; forgetPerson();
+  history.replaceState(null, '', location.pathname + location.search); viewed = null;      // no address of the last person's view is left
   signedOut(message || 'Oled välja logitud.');
 }
 

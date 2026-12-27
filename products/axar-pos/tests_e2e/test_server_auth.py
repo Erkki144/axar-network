@@ -458,7 +458,7 @@ def test_office_enrols_and_revokes_a_device_and_deactivates_a_person(till, auth_
     kati = office.locator("#staff-list li", has_text="Kati")
     kati.locator(".staff-deactivate").click()
     office.locator("#staff-list li", has_text="Kati").locator(".staff-deactivate-confirm").click()
-    expect(office.locator("#staff-list li", has_text="Kati").locator(".staff-info")).to_contain_text("Deaktiveeritud")
+    expect(office.locator("#staff-list li", has_text="Kati").locator(".staff-info")).to_contain_text("Lahkunud")
     till.click('[data-mode="manager"]')
     expect(till.locator("#auth-title")).to_have_text("Sisselogimine")
     login(till, "Kati", "4829")
@@ -611,7 +611,7 @@ def test_a_person_is_renamed_and_given_another_role_and_stays_signed_in(till, au
     office.click("#staff-change-save")
     expect(office.locator("#staff-change")).to_have_count(0)
     expect(kati.locator(".staff-name")).to_have_text("Kati Kask")
-    expect(kati).to_contain_text("juht · kõik asukohad")
+    expect(kati).to_contain_text("juht · kõik kohad")
     expect(kati.locator(".staff-info")).to_contain_text("PIN korras · Kassad: Kassa 1, Kassa 2")
 
     # Given up: nothing is saved. A name that is taken: said beside the button, the field is marked.
@@ -658,7 +658,7 @@ def test_a_person_who_left_is_brought_back_with_one_press(till, auth_server, wid
     before = kati.locator(".staff-info").inner_text()
     kati.locator(".staff-deactivate").click()
     kati.locator(".staff-deactivate-confirm").click()
-    expect(kati.locator(".staff-info")).to_contain_text("Deaktiveeritud")
+    expect(kati.locator(".staff-info")).to_contain_text("Lahkunud")
 
     # Added anew under the same name: the form points at the person who is there already.
     office.click("#staff-create summary")
