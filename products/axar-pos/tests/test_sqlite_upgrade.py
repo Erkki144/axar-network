@@ -1,12 +1,15 @@
 """F73: a till's database made by an older release becomes exactly what a new one is, or the start is refused."""
 import hashlib
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import inspect, select
+from sqlalchemy.orm import Session
 
 from axar_pos import db
+from axar_pos.models import SalesWarehouseSetting
 
 OLDEST = Path(__file__).parent / "data" / "sqlite_schema_0042.sql"
 
@@ -56,3 +59,18 @@ def test_a_database_it_cannot_upgrade_is_refused_and_left_as_it_was(tmp_path):
     assert shape(engine) == before
     engine.dispose()
     assert hashlib.sha256(path.read_bytes()).hexdigest() == was
+
+
+def test_the_upgrade_keeps_what_stands_now_and_claims_nothing_earlier(tmp_path):
+    """F107: the stock histories begin with the upgrade; a second start adds nothing."""
+    old = database(tmp_path / "old.db")
+    with old.begin() as c:
+        c.exec_driver_sql("INSERT INTO locations (id, tenant_id, code, name) VALUES (1, 't-a', 'L', 'L')")
+        c.exec_driver_sql("INSERT INTO warehouses (id, tenant_id, location_id, code, name, is_default) "
+                          "VALUES (1, 't-a', 1, 'A', 'A', 1), (2, 't-a', 1, 'B', 'B', 0)")
+    before = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db.migrate(old)
+    db.migrate(old)
+    with Session(old) as s:
+        [row] = s.scalars(select(SalesWarehouseSetting))
+        assert (row.location_id, row.warehouse_id) == (1, 1) and row.since >= before

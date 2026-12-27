@@ -85,6 +85,10 @@ class Work:
             self.doc(wh, post=True, qty=500)
         a("POST", "/api/v1/inventory/recipes", {"output_item_id": self.goods["Taigen"], "yield_micro": 1_000_000,
                                                 "valid_from": "2026-01-01", "lines": [{"item_id": self.goods["Jahu"], "qty_micro": 500_000}]})
+        # The very first recipe also changes what the product takes from stock (F107 keeps that); the job is a next version.
+        soup = next(o["id"] for o in a("GET", "/api/v1/inventory/offers") if o["name"] == "Päevasupp")
+        a("POST", "/api/v1/inventory/recipes", {"product_id": soup, "valid_from": "2026-01-01",
+                                                "lines": [{"item_id": self.goods["Kartul"], "qty_micro": 50_000}]})
         a("PUT", "/api/v1/admin/pos-settings", {"offline_limit_hours": 72})
         roles = [{"role": "owner"}] if self.role == "owner" else [{"role": "manager", "location_id": self.here["id"]}]
         who = a("POST", "/api/v1/admin/staff", {"display_name": "Kontor", "roles": roles})["id"]
