@@ -25,7 +25,7 @@ import { press } from './once.mjs';
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
 const TABS = [['recon', 'Kooskõla'], ['shifts', 'Vahetused'], ['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['losses', 'Kaod'], ['catalog', 'Tooted ja hinnad'], ['staff', 'Töötajad'],
   ['places', 'Kohad ja kassad'], ['devices', 'Seadmed'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['settings', 'Kassa seaded'], ['log', 'Tegevuste logi'], ['quarantine', 'Võrguühenduseta kirjed']];
-const COMPANY_TABS = ['staff', 'devices', 'settings'];        // refused to the manager of one place (F117)
+const COMPANY_TABS = ['staff', 'devices', 'settings', 'receivables'];        // refused to the manager of one place (F117, F127)
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
 const TAB_KEY = 'axar.office.tab';
 function recalled() {

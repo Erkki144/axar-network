@@ -185,3 +185,29 @@ def test_sums_of_the_whole_company_are_for_the_whole_company(three):
     for what in ("reconciliation", "margin"):
         assert k["m"].get(f"{I}/{what}").status_code == 403
         assert k["adm"].get(f"{I}/{what}").status_code == 200
+
+
+def test_the_bank_and_the_invoices_of_the_company_are_not_for_a_place_manager(shop, world):
+    """F127 (owner 27.12): every address of the tab "Ülekanded", also one added later."""
+    adm = shop["adm"]
+    m = manager_office(shop, world, shop["manager"])
+    line = {"bank_tx_id": "TX-1", "booked_date": "2026-03-10", "amount_cents": 700, "reference": "", "payer": "Naaber"}
+    ok(adm.post("/api/v1/receivables/bank-import", {"lines": [line]}))
+    row = ok(adm.get("/api/v1/receivables/bank-transactions"))[0]
+    body = {"bank-import": {"lines": [{**line, "bank_tx_id": "TX-2"}]},
+            "decisions": {"version": row["version"], "note": "Tagastatud"}}
+    asked = 0
+    for route in list(world.app.routes):
+        path = getattr(route, "path", "")
+        if not path.startswith("/api/v1/receivables/"):
+            continue
+        url, last = path.replace("{line_id}", str(row["id"])), path.rsplit("/", 1)[-1]
+        for method in route.methods - {"HEAD"}:
+            r = m.get(url) if method == "GET" else m.post(url, body[last], key())
+            assert (r.status_code, r.json()["message"]) == (403, "bank money is for the owner or a tenant-wide manager"), path
+            asked += 1
+    assert asked >= 6
+    assert ok(adm.get("/api/v1/receivables/bank-transactions")) == [row]           # nothing was decided or imported
+    ok(adm.post(f"/api/v1/receivables/bank-transactions/{row['id']}/decisions", body["decisions"], key()))
+    chief = adm.post("/api/v1/admin/staff", {"display_name": "Juhataja", "roles": [{"role": "manager", "location_id": None}]}).json()["id"]
+    assert manager_office(shop, world, chief, login="juhataja").get("/api/v1/receivables/summary").status_code == 200
