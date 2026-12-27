@@ -95,3 +95,20 @@ def test_no_list_of_the_stock_loses_a_column_on_a_phone(filled):
     look("tarnijad")
     assert lists == 10
     assert not wrong, "\n".join(wrong)
+
+
+def test_the_buttons_of_goods_fit_on_a_phone(page):  # noqa: F811
+    """F122: "Muuda" stood beyond the edge of the screen, next to a button as wide as the row."""
+    p = page
+    open_inventory(p)
+    add_goods(p, "Jahu")
+    p.set_viewport_size({"width": 390, "height": 844})
+    tab(p, "items")
+    row = p.locator(".grp-items tbody tr")
+    expect(row).to_have_count(1)
+    boxes = [b.bounding_box() for b in row.get_by_role("button").all()]
+    assert len(boxes) == 2 and all(b["x"] >= 0 and b["x"] + b["width"] <= 390 and b["height"] >= 44 for b in boxes), boxes
+    a, b = boxes
+    assert a["x"] + a["width"] <= b["x"] or a["y"] + a["height"] <= b["y"], boxes      # not on top of each other
+    row.get_by_role("button", name="Muuda: Jahu").click()
+    expect(p.locator("#item-edit-name")).to_have_value("Jahu")

@@ -189,6 +189,10 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .ord-name .ord-off { flex: none; width: 44px; min-height: 44px; padding: 0; font-size: 20px; }
 .item-acts { white-space: nowrap; }
 .item-acts button + button { margin-left: 6px; }
+@media (max-width: 640px) {                       /* F122: a button as wide as the row pushed the next one off the screen */
+  .item-acts { display: flex; flex-wrap: wrap; gap: 8px; white-space: normal; }
+  .office-app .office-main .item-acts button { flex: 1 1 auto; width: auto; margin: 0; }
+}
 .use-lines { margin: 8px 0; max-width: 680px; }
 .use-name { display: flex; align-items: center; gap: 4px; min-height: 48px; }
 .use-lines .use-unit { min-height: 44px; padding: 8px 6px; border: 1px solid #c4d2cd; border-radius: 12px; background: #fff; color: inherit; font: inherit; font-size: 16px; }
