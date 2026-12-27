@@ -166,6 +166,8 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/pricing/prices/approve'",  # several proposals of somebody else at once (four eyes)
         "'/api/v1/pricing/prices'", "`/api/v1/pricing/prices/${v.id}/approve`",
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",
+        # margins: a price PROPOSAL (four eyes) and how much of a price the ingredients may cost (advice; audited)
+        "'/api/v1/pricing/prices'", "'/api/v1/pricing/cost-limits'",
         "'/api/v1/pricing/lists'", "`/api/v1/pricing/outlets/${o.id}`",
         # staff, PINs and till grants (#81): the server generates the PIN; grants are office-only
         "'/api/v1/admin/staff'",  # button audit 13.12: person + grants + generated PIN in ONE call

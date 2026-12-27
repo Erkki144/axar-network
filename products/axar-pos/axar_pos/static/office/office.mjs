@@ -16,6 +16,7 @@ import { createPlacesOffice } from './office-places.mjs';
 import { createTablesOffice } from './office-tables.mjs';
 import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
+import { createMarginsOffice } from './office-margins.mjs';
 import { createSalesOffice } from './office-sales.mjs';
 import { createTodayOffice } from './office-today.mjs';
 import { createInvoicesOffice } from './office-invoices.mjs';
@@ -28,7 +29,7 @@ const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
 const GROUPS = [
   ['', [['today', 'Täna']]],
   ['Müük ja raha', [['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['shifts', 'Vahetused'], ['losses', 'Kaod']]],
-  ['Tooted', [['catalog', 'Tooted ja hinnad']]],
+  ['Tooted', [['catalog', 'Tooted ja hinnad'], ['margins', 'Marjad']]],
   ['Kohad ja inimesed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['staff', 'Töötajad'], ['devices', 'Seadmed']]],
   ['Kontroll ja seaded', [['recon', 'Kooskõla'], ['quarantine', 'Võrguühenduseta kirjed'], ['log', 'Tegevuste logi'], ['settings', 'Kassa seaded']]],
 ];
@@ -81,6 +82,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const lossesUi = createLossesOffice({ call: (...a) => call(...a), el, stateBox, button, field,
     errText: (e) => errText(e) });
+  const marginsUi = createMarginsOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
+    errText: (e) => errText(e) });
   const salesUi = createSalesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock,
@@ -114,6 +117,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     if (st.tab === 'today') await todayUi.render(body);
     else if (st.tab === 'recon') renderRecon(body);
     else if (st.tab === 'catalog') await catalogUi.render(body);
+    else if (st.tab === 'margins') await marginsUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
     else if (st.tab === 'places') await placesUi.render(body);
     else if (st.tab === 'devices') await devicesUi.render(body);

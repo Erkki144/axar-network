@@ -302,3 +302,22 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .office-app .found-row { outline: 3px solid #3685c6; outline-offset: 2px; }
 @media (max-width: 640px) { .office-search { order: 6; flex-basis: 100%; max-width: none; } .office-nav { flex: 1; } }
 .log-info { overflow-wrap: anywhere; }
+/* Margins: the limit on one line, every offer over it a card with its new price filled in. */
+.margin-limit, .margin-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; }
+.margin-limit .inv-field { flex: 0 1 280px; margin: 0; }
+.margin-limit small { flex-basis: 100%; }
+.margin-groups { margin: 12px 0; }
+.margin-group-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 10px 14px; margin: 8px 0 12px; }
+.margin-group-grid .inv-field { margin: 0; justify-content: end; }
+.margin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.margin-card { padding: 14px 16px; border: 1px solid #d5e0dc; border-left: 4px solid #b7791f; border-radius: 12px; background: #fff; overflow-wrap: anywhere; }
+.margin-card > strong { font-size: 17px; }
+.margin-card p { margin: 4px 0; }
+.margin-form { margin-top: 10px; }
+.margin-form .inv-field { flex: 0 1 300px; margin: 0; }
+.office-app .margin-limit > button, .office-app .margin-form > button, .office-app .margin-own-off { width: auto; min-height: 48px; }
+@media (max-width: 640px) {
+  .margin-limit .inv-field, .margin-form .inv-field { flex-basis: 100%; }
+  .office-app .margin-form > button { flex: 1 1 140px; }
+}
+#margins > details { margin-top: 14px; }

@@ -268,6 +268,21 @@ class AiProposal(Base):
     )
 
 
+class CostLimit(Base):
+    """How much of the price (without VAT) the ingredients may cost (margin_guard.py). ``scope``: all, group:<id> or
+    product:<id>. NULL = taken back: the next one up counts. Advice only; no money, no price changes by itself."""
+
+    __tablename__ = "cost_limits"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(40), primary_key=True)
+    limit_bp: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (CheckConstraint("limit_bp IS NULL OR limit_bp > 0", name="ck_cost_limit_positive"),)
+
+
 class PriceVersion(Base):
     """One proposed or published price (ADR-0016). Never edited once decided:
     draft -> approved | rejected | withdrawn. A new price is a new row.

@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
+from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, margin_guard, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -234,6 +234,13 @@ class PriceProposalIn(Strict):
     price_cents: PriceCents | None  # None on a list = "not sold at these outlets"
     valid_from: datetime | None = None
     reason: Annotated[str | None, Field(max_length=200)] = None
+
+
+class CostLimitIn(Strict):
+    """For everything, or for one group or one product. ``None`` = no limit of its own."""
+    limit_bp: Annotated[int, Field(strict=True, ge=1, le=100_000)] | None
+    group_id: Annotated[int | None, Field(strict=True, ge=1)] = None
+    product_id: Annotated[int | None, Field(strict=True, ge=1)] = None
 
 
 class DecisionIn(Strict):
@@ -4371,6 +4378,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/pricing/prices/pending")
     def price_pending(who: CatalogWriter, s: Db):
         return catalog.pending_prices(s, who.tenant_id, now=settings.clock(), viewer=who.staff_id)
+
+    @app.get("/api/v1/pricing/margins")
+    def price_margins(who: CatalogWriter, s: Db):
+        """What the ingredients cost of each price, and which offers are over their limit. A place manager sees
+        only the own places. Read-only."""
+        now = settings.clock()
+        return margin_guard.page(s, who.tenant_id, now=now, day=services.business_date_for(now, settings),
+                                 places=who.visible_locations())
+
+    @app.put("/api/v1/pricing/cost-limits")
+    def price_cost_limit(body: CostLimitIn, who: CatalogWriter, s: Db):
+        tenant_wide(who)
+        change = margin_guard.set_limit(s, who.tenant_id, group_id=body.group_id, product_id=body.product_id,
+                                        limit_bp=body.limit_bp, actor=who.staff_id or who.cashier_id, now=settings.clock())
+        changed_by(s, who, "pricing.cost_limit", change)
+        s.commit()
+        return change
 
     @app.get("/api/v1/pricing/prices/{version_id}/preview")
     def price_preview(version_id: str, who: CatalogWriter, s: Db):
