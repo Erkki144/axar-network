@@ -34,7 +34,14 @@ QUIET = """(() => { const real = window.fetch; window.busy = 0; window.lastDone 
   window.fetch = async (url, o = {}) => {
     if (String(url).includes('/events/stream')) return real(url, o);
     window.busy += 1;
-    try { return await real(url, o); } finally { window.busy -= 1; window.lastDone = performance.now(); }
+    try {
+      const r = await real(url, o);          // only the head of the answer: reading the rest is work as well (CI 27.12)
+      for (const m of ['text', 'json', 'blob', 'arrayBuffer']) {
+        const read = r[m].bind(r);
+        r[m] = async () => { window.busy += 1; try { return await read(); } finally { window.busy -= 1; window.lastDone = performance.now(); } };
+      }
+      return r;
+    } finally { window.busy -= 1; window.lastDone = performance.now(); }
   }; })()"""
 
 TYPED = """() => [...document.querySelectorAll('.office-main input, .office-main select, .office-main textarea')]
