@@ -116,3 +116,25 @@ def test_browser_back_online_asks_for_the_quote_at_once(till, server):
     pay(p, "3,80")
     expect(p.locator("#change-due")).to_have_text("Tagasi 0,00 €")
     assert len(sales(server)) == 1
+
+
+def test_a_connection_lost_between_the_two_reads_of_the_menu_does_not_leave_a_dead_till(browser, server):
+    """F128: the till reads its products twice; when only the second was lost it said "Laadin…" for ever."""
+    ctx = browser.new_context(viewport={"width": 1024, "height": 768})
+    p, errors, lost = ctx.new_page(), [], []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+
+    def second(route):
+        if lost:
+            route.continue_()
+        else:
+            lost.append(route.request.url)
+            route.abort()
+
+    p.route("**/api/v1/products?register_id=*", second)
+    p.goto(f"{server.base}/one/")
+    expect(p.locator("#boot-retry")).to_be_visible()
+    expect(p.locator("#product-grid .product").first).to_be_visible(timeout=9000)     # on its own
+    expect(p.locator("#boot-retry")).to_have_count(0)
+    assert lost and not errors, errors
+    ctx.close()
