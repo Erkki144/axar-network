@@ -89,7 +89,7 @@ const slug = (s) => s.normalize('NFKD').replace(/[^\w]+/g, '-').replace(/^-|-$/g
 export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join(''));
 
 export const INVENTORY_TABS = [['invoices', 'Arved'], ['stock', 'Laoseis'], ['items', 'Kaubad'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'],
-  ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['warehouses', 'Laod']];
+  ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['allergens', 'Allergeenid'], ['warehouses', 'Laod']];
 
 export function createInventory({ api, el, stateBox, announce, ApiError, wholeCompany = () => true }) {
   const st = { tab: 'invoices', items: [], suppliers: [], warehouses: [], offers: [], recipeOffer: null, card: null, count: null,
@@ -291,6 +291,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     if (!body.isConnected) return;                 // a newer tab took the screen while this one loaded
     if (st.tab === 'warehouses') { await renderWarehouses(body); return; }
     if (st.tab === 'items') { const look = st.look || {}; st.look = null; await renderItems(body, look); return; }       // the register needs no warehouse
+    if (st.tab === 'allergens') { await renderAllergens(body); return; }
     if (!st.warehouses.length) {
       body.replaceChildren(stateBox('error', 'Ladu puudub. Lisa kõigepealt ladu.'));
       const go = el('button', 'primary-btn', 'Lisa ladu'); go.type = 'button'; go.id = 'wh-first';
@@ -2603,6 +2604,113 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       finally { go.disabled = false; }
     });
     box.append(el('summary', null, '+ uus laokaup'), field('Nimi', name), field('Ühik', uom), group, go, msg);
+    return box;
+  }
+
+  // ---------------------------------------------------------------- allergens
+  // A person marks the goods; what an offer contains is counted by the server from its recipe. Goods nobody has
+  // checked are always named beside the offer: „ei sisalda“ is said only when everything in it has been checked.
+  const ALLERGENS = [['gluten', 'gluteen', 'nisu, rukis, oder, kaer'], ['crustaceans', 'koorikloomad', 'krevett, krabi, vähk'], ['eggs', 'munad'], ['fish', 'kala'],
+    ['peanuts', 'maapähklid'], ['soy', 'soja'], ['milk', 'piim', 'ka laktoos'], ['nuts', 'pähklid', 'mandel, sarapuupähkel, india pähkel'], ['celery', 'seller'],
+    ['mustard', 'sinep'], ['sesame', 'seesamiseemned'], ['sulphites', 'sulfitid', 'vein, kuivatatud puuvili'], ['lupin', 'lupiin'], ['molluscs', 'molluskid', 'rannakarp, kalmaar']];
+  const allergen = (code) => ALLERGENS.find(([c]) => c === code)[1];
+
+  async function renderAllergens(body, { next = null, ok = '' } = {}) {
+    let data;
+    try { ({ data } = await api('/api/v1/inventory/allergens')); } catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
+    if (!body.isConnected) return;
+    const parts = [el('div', 'section-label', 'Allergeenid')];
+    parts.push(wholeCompany() ? allergenForm(data.goods, body, next, ok) : el('p', 'muted', 'Mida kaup sisaldab, märgib omanik või kõigi kohtade juht.'));
+    const q = el('input'); q.id = 'alg-q'; q.type = 'search'; q.placeholder = 'toote nimi';
+    const free = el('select'); free.id = 'alg-free'; free.dataset.noDraft = '';
+    free.append(option('', '– kõik tooted –'), ...ALLERGENS.map(([c, name]) => option(c, name)));
+    const note = el('p', 'muted'); note.id = 'alg-note'; note.setAttribute('role', 'status');
+    const table = el('table', 'sales-table alg-table'); const th = el('thead'); const hr = el('tr'); const tb = el('tbody');
+    for (const h of ['Toode', 'Sisaldab', 'Kontrollimata']) hr.append(el('th', null, h)); th.append(hr);
+    const rows = data.products.map((p) => {
+      const tr = el('tr'); tr.dataset.product = p.name; const sure = p.linked && !p.unchecked.length;
+      const has = el('td', p.contains.length ? null : 'muted', p.contains.length ? '' : !p.linked ? 'Ei tea: tootel ei ole retsepti ega laokaupa.' : sure ? 'Ei sisalda ühtegi 14 allergeenist.' : 'Ei tea veel.');
+      for (const c of p.contains) { const line = el('div'); line.append(el('strong', null, allergen(c.code)), el('span', 'muted', ` ${c.from.join(', ')}`)); has.append(line); }
+      tr.append(el('td', null, p.name), has, el('td', p.unchecked.length ? 'alg-open' : null, p.unchecked.join(', ')));
+      tb.append(tr); return { p, tr, sure };
+    });
+    const show = () => {
+      const s = q.value.trim().toLocaleLowerCase('et'); let unsure = 0; let shown = 0;
+      for (const { p, tr, sure } of rows) {
+        const named = p.name.toLocaleLowerCase('et').includes(s);
+        const fits = !free.value || (sure && !p.contains.some((c) => c.code === free.value));
+        if (named && free.value && !sure && !p.contains.some((c) => c.code === free.value)) unsure += 1;
+        tr.hidden = !(named && fits); shown += !tr.hidden;
+      }
+      note.textContent = `${free.value ? `Ilma allergeenita „${allergen(free.value)}“: ${shown}. Ei tea kindlalt: ${unsure}, neid siin ei näidata.` : shown ? '' : 'Sellist toodet ei leitud.'}`;
+    };
+    q.addEventListener('input', show); free.addEventListener('change', show);
+    const find = el('div', 'ord-bar'); find.append(field('Otsi toodet', q), field('Näita tooteid ilma', free));
+    rowsOf(table, th, tb);
+    body.replaceChildren(...parts, find, note, table,
+      el('p', 'muted', 'Arvutatud tänaste retseptide järgi. Köögis võib toit kokku puutuda ka teiste allergeenidega.')); show();
+  }
+
+  /** One of the goods at a time: those in recipes first; after saving the next unchecked one is open. */
+  function allergenForm(goods, body, next, ok) {
+    const open = goods.filter((g) => !g.allergens && !g.made).sort((a, b) => b.used - a.used);
+    const done = goods.filter((g) => g.allergens && !g.made); const made = goods.filter((g) => g.made);
+    const box = el('section', 'alg-form'); box.id = 'alg-form';
+    if (!goods.length) { box.append(el('p', 'muted', 'Laokaupu veel ei ole. Lisa need vaates „Kaubad“.')); return box; }
+    const sel = el('select'); sel.id = 'alg-item'; sel.dataset.noDraft = '';
+    for (const [label, list] of [[`Kontrollimata (${open.length})`, open], [`Kontrollitud (${done.length})`, done], [`Tehakse ise, arvutatakse retseptist (${made.length})`, made]]) {
+      if (!list.length) continue;
+      const grp = el('optgroup'); grp.label = label; grp.append(...list.map((g) => option(g.item_id, g.name))); sel.append(grp);
+    }
+    if (next && goods.some((g) => g.item_id === next)) sel.value = String(next);
+    const now = () => goods.find((g) => g.item_id === Number(sel.value));
+    const ticks = el('fieldset', 'alg-ticks'); ticks.append(el('legend', null, 'Mida see kaup sisaldab? Vaata pakendilt.'));
+    const marks = ALLERGENS.map(([code, name, hint]) => {
+      const t = el('input'); t.type = 'checkbox'; t.value = code; const w = el('label', 'alg-tick'); const text = el('span', null, name);
+      if (hint) text.append(el('small', 'muted', hint)); w.append(t, text); ticks.append(w); return t;
+    });
+    const msg = el('div'); msg.id = 'alg-msg'; msg.setAttribute('role', 'status'); if (ok) msg.append(stateBox('ok', ok));
+    const button = (id, cls, text) => { const b = el('button', cls, text); b.type = 'button'; b.id = id; return b; };
+    const save = button('alg-save', 'primary-btn', 'Salvesta'); const none = button('alg-none', 'secondary-btn', 'Ei sisalda ühtegi');
+    const back = button('alg-back', 'secondary-btn', 'Märgi kontrollimata');
+    const ticked = () => marks.filter((t) => t.checked).map((t) => t.value);
+    let shown = null;
+    const fill = () => {
+      shown = sel.value; const g = now();
+      for (const t of marks) t.checked = Boolean(g.allergens?.includes(t.value));
+      back.hidden = !g.allergens; work.settle(ticks);
+    };
+    sel.addEventListener('change', () => {
+      const g = goods.find((x) => String(x.item_id) === shown);
+      if (ticked().join() !== (g.allergens || []).join()) { sel.value = shown; refuse(msg, `„${g.name}“ on salvestamata. Salvesta või pane linnukesed tagasi.`); return; }
+      msg.replaceChildren(); fill();
+    });
+    const send = async (list) => {
+      const g = now(); msg.replaceChildren();
+      try {
+        const { data } = await api(`/api/v1/inventory/items/${g.item_id}/allergens`, { method: 'PUT', body: { was: g.allergens, now: list } });
+        const text = `${data.name}: ${!list ? 'kontrollimata' : list.length ? list.map(allergen).join(', ') : 'ei sisalda ühtegi'}.`;
+        work.settle(box); announce(`Salvestatud. ${text}`);
+        const rest = open.filter((x) => x.item_id !== g.item_id);
+        await renderAllergens(body, { next: list && !g.allergens && rest.length ? rest[0].item_id : g.item_id,
+          ok: `Salvestatud. ${text}${list && !g.made && !rest.length ? ' Kõik kaubad on kontrollitud.' : ''}` });
+        body.querySelector('#alg-item')?.focus();
+      } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+    };
+    press(save, 'click', async () => {
+      if (!ticked().length) { refuse(msg, 'Märgi, mida kaup sisaldab, või vajuta „Ei sisalda ühtegi“.'); return; }
+      await send(ticked());
+    });
+    press(none, 'click', async () => {
+      if (ticked().length) { refuse(msg, 'Mõni allergeen on märgitud. Võta linnukesed ära, kui kaup ei sisalda ühtegi.'); return; }
+      await send([]);
+    });
+    press(back, 'click', () => send(null));
+    // the next goods open under the same finger: a second press must not answer for them
+    if (ok) { for (const b of [save, none]) { b.disabled = true; setTimeout(() => { b.disabled = false; }, 600); } }
+    fill();
+    const acts = el('div', 'edit-actions'); acts.append(save, none, back);
+    box.append(field('Kaup', sel), ticks, msg, acts);
     return box;
   }
 
