@@ -210,10 +210,18 @@ def _refuse_half_upgraded(conn) -> None:
 def _allow_a_product_on_several_lines(conn) -> None:
     """0054 on SQLite, which cannot drop a rule: the bill lines move, with their ids, into a table
     without "one line per product". Part of the caller's transaction."""
-    table, old = Base.metadata.tables["order_lines"], "order_lines_before_0054"
-    found = inspect(conn)
-    if not any(u["column_names"] == ["order_id", "product_id"] for u in found.get_unique_constraints(table.name)):
-        return
+    if any(u["column_names"] == ["order_id", "product_id"] for u in inspect(conn).get_unique_constraints("order_lines")):
+        _made_again(conn, "order_lines", "order_lines_before_0054")
+
+
+def _allow_an_invoice_twice_on_a_sale_line(conn) -> None:
+    """0076 on SQLite (F146): the shares of late invoices move into a table that also tells the part."""
+    if "part" not in {c["name"] for c in inspect(conn).get_columns("late_cost_shares")}:
+        _made_again(conn, "late_cost_shares", "late_cost_shares_before_0076")
+
+
+def _made_again(conn, name: str, old: str) -> None:
+    table, found = Base.metadata.tables[name], inspect(conn)
     cols = [c["name"] for c in found.get_columns(table.name) if c["name"] in table.columns]
     for index in found.get_indexes(table.name):
         conn.exec_driver_sql(f'DROP INDEX "{index["name"]}"')
@@ -275,6 +283,7 @@ def migrate(engine: Engine) -> None:
             # 0075: nobody gave a loss before it.
             if "loss_bp" not in {c["name"] for c in inspect(conn).get_columns("recipe_lines")}:
                 conn.exec_driver_sql("ALTER TABLE recipe_lines ADD COLUMN loss_bp INTEGER")
+            _allow_an_invoice_twice_on_a_sale_line(conn)
             # 0065: papers made before it came of no order.
             if "order_id" not in {c["name"] for c in inspect(conn).get_columns("supplier_documents")}:
                 conn.exec_driver_sql("ALTER TABLE supplier_documents ADD COLUMN order_id VARCHAR(36)")

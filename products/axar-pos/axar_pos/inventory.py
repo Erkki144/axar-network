@@ -1081,7 +1081,7 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
             # into stock brings that part back with the goods (restock_for_refund).
             for sale_id, ref_line, ours, others, part in (per_sale[0] if per_sale else []):
                 s.add(LateCostShare(tenant_id=tenant_id, document_id=inv.id, refund_id="", sale_id=sale_id,
-                                    sale_ref_line=ref_line, item_id=item_id, warehouse_id=wh_id, qty_micro=ours,
+                                    sale_ref_line=ref_line, part=seq, item_id=item_id, warehouse_id=wh_id, qty_micro=ours,
                                     others_micro=others, amount_cents=part, created_at=now))
         else:
             s.add(PriceVariance(tenant_id=tenant_id, document_id=inv.id, seq=seq, item_id=origin, at_item_id=item_id,
@@ -2302,17 +2302,17 @@ def _late_cost_back(s: Session, tenant_id: str, *, refund_id: str, sale_id: str,
     """#198 (PRIME 19.12): a late invoice booked part of its difference as COGS on this sale line
     (``LateCostShare``). ``qty`` units of the line come back into stock: bring their part back.
 
-    Per invoice, the units back are counted against the other units the line took first, so from a
+    Per invoice and part of it (two ingredients of one soup: F146), the units back are counted against the other units the line took first, so from a
     mixed sale only what is certainly the invoiced goods comes back (the same rule as the invoice
     trace); the rest stays where the invoice put it. Rounding is cumulative (#195): after n of the N
     units the total back is round(share * n / N), so the last unit closes the share to the cent, also
-    for a negative difference. Appends one row per invoice; returns the cents back."""
-    acc: dict[str, list[int]] = {}       # invoice -> [ours sold, others taken, amount, ours back, others back, back]
+    for a negative difference. Appends one row per share; returns the cents back."""
+    acc: dict[tuple, list[int]] = {}     # (invoice, part) -> [ours sold, others taken, amount, ours back, others back, back]
     for r in s.scalars(select(LateCostShare).where(LateCostShare.tenant_id == tenant_id,
                                                    LateCostShare.sale_id == sale_id,
                                                    LateCostShare.sale_ref_line == ref_line)
                        .order_by(LateCostShare.id)):
-        x = acc.setdefault(r.document_id, [0, 0, 0, 0, 0, 0])
+        x = acc.setdefault((r.document_id, r.part), [0, 0, 0, 0, 0, 0])
         if r.refund_id:
             x[3] -= r.qty_micro
             x[4] -= r.others_micro
@@ -2322,8 +2322,8 @@ def _late_cost_back(s: Session, tenant_id: str, *, refund_id: str, sale_id: str,
             x[1] += r.others_micro
             x[2] += r.amount_cents
     total = 0
-    for document_id in sorted(acc):
-        ours, others, amount, ours_back, others_back, back = acc[document_id]
+    for document_id, part_no in sorted(acc):
+        ours, others, amount, ours_back, others_back, back = acc[document_id, part_no]
         back_others = min(qty, max(others - others_back, 0))
         back_ours = min(qty - back_others, ours - ours_back)
         if ours <= 0 or (back_ours <= 0 and back_others <= 0):
@@ -2332,7 +2332,7 @@ def _late_cost_back(s: Session, tenant_id: str, *, refund_id: str, sale_id: str,
         n = ours_back + back_ours
         part = (amount if n == ours else muldiv(amount, n, ours)) - back
         s.add(LateCostShare(tenant_id=tenant_id, document_id=document_id, refund_id=refund_id, sale_id=sale_id,
-                            sale_ref_line=ref_line, item_id=item_id, warehouse_id=wh_id, qty_micro=-back_ours,
+                            sale_ref_line=ref_line, part=part_no, item_id=item_id, warehouse_id=wh_id, qty_micro=-back_ours,
                             others_micro=-back_others, amount_cents=-part, created_at=now))
         total += part
     return total

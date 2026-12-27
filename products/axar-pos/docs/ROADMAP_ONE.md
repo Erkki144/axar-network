@@ -60,6 +60,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | Palju kassasid korraga: üks jäi andmebaasi ühendust ootama ja sai „server hõivatud“, kuigi teised müüsid (F88) | korratud | ühendatud #311 |
 | Koormuse all ootas üksik kassa tšekinumbrit kuni 5–8 s, sest teised said vahele (F89) | korratud | ühendatud #312 |
 | Inventuuris tõi hilinenud vastus vana vaate tagasi (laoseis jälle peidus või loendus nimekirja asemel, F85) | korratud | ühendatud #309 |
+| Tarnija arvet ei saanud kinnitada, kui sellel muutus sama müüdud roa kahe koostisosa hind (F146) | korratud | mustandis `claude/late-cost-parts` |
 
 ## 3. Et igapäevane töö oleks mugav
 

@@ -1507,6 +1507,7 @@ class LateCostShare(Base):
     refund_id: Mapped[str] = mapped_column(String(36), default="")         # "" = written by the invoice
     sale_id: Mapped[str] = mapped_column(String(36), index=True)
     sale_ref_line: Mapped[int] = mapped_column(Integer)                    # the sale_consumption ref_line
+    part: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))    # which posting of the invoice (F146)
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
     qty_micro: Mapped[int] = mapped_column(BigInteger)                     # ours sold (+) / refunded (-)
@@ -1514,7 +1515,7 @@ class LateCostShare(Base):
     amount_cents: Mapped[int] = mapped_column(BigInteger)                  # COGS share (+/-) / back (opposite)
     created_at: Mapped[datetime]
 
-    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "refund_id", "sale_id", "sale_ref_line",
+    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "refund_id", "sale_id", "sale_ref_line", "part",
                                        name="uq_late_cost_share"),)
 
 
