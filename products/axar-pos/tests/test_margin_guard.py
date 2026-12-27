@@ -257,6 +257,23 @@ def test_the_manager_of_one_place_sees_the_own_place_and_changes_nothing(m, shop
     assert (x["cost_cents"], x["next_cost_cents"], x["over"], x["why"], got["can_change"]) == (100, None, False, [], False)
     assert "Sadama kohvik" not in json.dumps(got, ensure_ascii=False) and waits(m, boss) == []
     assert x["cost_cents"] == on_the_recipe_page(m, m["fries"], boss)["cost_per_unit_cents"]
+    # Goods only the other place keeps: the price paid there is not told here, not even as "the dearest of all".
+    fish = ok(m["adm"].post("/api/v1/inventory/items", {"name": "Lõhe", "kind": "ingredient", "uom": "kg"}))["id"]
+    offer(m, "Lõheleib", 700, [(fish, 100_000)])
+    approve(m)
+    buy(m, fish, 1, 33_33, wh="w2")
+    assert row(m, "Lõheleib")["cost_cents"] == 333                       # the whole company sees it
+    x = row(m, "Lõheleib", boss)
+    assert (x["cost_cents"], x["next_cost_cents"], x["why"], [n for n in x["no_price"]]) == (None, None, [], ["Lõhe"])
+    # Goods that came from the other place: here they cost what they came with. The other place's next, dearer purchase
+    # and its document are the whole company's to see.
+    ok(m["adm"].post(f"{INV}/transfers", {"from_warehouse_id": m["w2"], "to_warehouse_id": m["w1"],
+                                                "lines": [{"item_id": fish, "qty_micro": KG // 2}]}, {"Idempotency-Key": "fish-to-l1"}))
+    buy(m, fish, 1, 55_55, wh="w2", day="2026-03-11")
+    x = row(m, "Lõheleib", boss)
+    assert (x["cost_cents"], x["next_cost_cents"], x["why"]) == (333, None, [])
+    x = row(m, "Lõheleib")
+    assert x["next_cost_cents"] == 556 and x["why"][0]["name"] == "Lõhe"
     limit(m, 50, boss, 403)
     limit(m, 50, boss, 403, product_id=m["fries"])
     assert look(m)["limit_bp"] == 3000 and look(m)["can_change"]
@@ -323,3 +340,28 @@ def test_two_people_say_the_first_limit_at_the_same_moment(m):
     assert got == [200] * 8
     with m["world"].app.state.session_factory() as s:
         assert s.scalar(select(func.count()).select_from(CostLimit)) == 1
+
+
+def test_the_price_that_is_enough_is_the_lowest_one_by_trying_them_all():
+    """The rule written the plain way (net = price / 1.24, the VAT rounded to a cent), without the module's own arithmetic."""
+    from fractions import Fraction
+
+    from axar_pos.margin_guard import needed_price
+
+    def enough(cost, gross, rate, bp):
+        vat = int(Fraction(gross * rate, 10_000 + rate) + Fraction(1, 2))
+        return Fraction(cost, gross - vat) <= Fraction(bp, 10_000) if gross > vat else False
+
+    for rate in (2400, 1300, 900, 0):
+        for bp in (100, 1900, 3000, 3333, 10_000):
+            for cost in (*range(1, 60), 80, 99, 100, 101, 333, 1234):
+                got = needed_price(cost, rate, bp)
+                assert got == next(g for g in range(10, 200_000, 10) if g + 40 >= got and enough(cost, g, rate, bp)), (cost, rate, bp)
+                assert got <= 10 or not enough(cost, got - 10, rate, bp)
+
+
+def test_a_cost_exactly_at_the_limit_is_within_it(m):
+    p = offer(m, "Täpselt", 1240, [(m["pot"], 600_000)])                 # 3.00 of 10.00 without VAT
+    limit(m, 30, product_id=p)
+    x = row(m, "Täpselt")
+    assert (x["cost_bp"], x["over"], x["needed_cents"]) == (3000, False, None)
