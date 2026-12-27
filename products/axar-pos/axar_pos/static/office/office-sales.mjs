@@ -1,11 +1,12 @@
-// AXAR ONE — office: sales of a period by product, hour, person and place.
+// AXAR ONE — office: sales of a period by product, group, profit, payment method, hour, person and place.
 //
 // Read only. Every amount comes from the server and matches the day closing (Z)
 // and the invoice log; this screen adds nothing up. The comparison is the same
 // weekdays earlier (a Monday against a Monday).
 import { formatEuro } from '../one/format.mjs';
 
-const SPLITS = [['product', 'Toode'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht']];
+const SPLITS = [['product', 'Toode'], ['group', 'Tooterühm'], ['profit', 'Kasum'], ['method', 'Makseviis'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht']];
+const METHOD_ET = { cash: 'Sularaha', card: 'Kaart', transfer: 'Ülekanne' };
 
 export function createSalesOffice({ call, el, stateBox, announce, button, field, errText }) {
   const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
@@ -68,7 +69,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
         const on = b.id === `sales-by-${key}`;
         b.setAttribute('aria-pressed', String(on)); b.classList.toggle('active', on);
       }
-      holder.replaceChildren(table(rep, key));
+      holder.replaceChildren(...(key === 'profit' ? profitWords(rep) : key === 'method' ? [methodWords(rep)] : []), table(rep, key));
     };
     for (const [key, label] of SPLITS) {
       const b = button(label, 'category-btn', `sales-by-${key}`, () => show(key));
@@ -89,11 +90,27 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     return e;
   }
 
+  function profitWords(rep) {
+    const p = rep.profit;
+    const dl = el('dl', 'shift-figures'); dl.id = 'sales-profit';
+    const fig = (key, label, text, cls) => { const w = el('div', `fig${cls ? ` ${cls}` : ''}`); w.dataset.fig = key; w.append(el('dt', null, label), el('dd', null, text)); dl.append(w); };
+    fig('costed', 'Müük km-ta', formatEuro(p.costed_net_cents));
+    fig('cost', 'Kauba omahind', formatEuro(p.cost_cents));
+    fig('profit', 'Kasum enne muid kulusid', `${formatEuro(p.profit_cents)}${p.margin_pct == null ? '' : ` (${pct(p.margin_pct)})`}`);
+    if (p.uncosted_net_cents) fig('uncosted', 'Omahind puudub, müük km-ta', formatEuro(p.uncosted_net_cents), 'fig-bad');
+    if (p.later_cost_cents) fig('later', 'Hilinenud arvete hinnavahe', formatEuro(p.later_cost_cents));
+    return [dl, el('p', 'muted', 'Kasum = müük käibemaksuta miinus kauba omahind; palk, rent ja muud kulud ei ole maha arvatud. Müük, mille omahinda ei tea, ei ole kasumi sees: '
+      + 'seo toode laokauba või retseptiga ja kinnita ostuarve. Äsja tehtud müügi omahind lisandub hetke pärast.')];
+  }
+  const pct = (n) => `${n < 0 ? '−' : ''}${Math.abs(n)} %`;
+  const methodWords = (rep) => el('p', 'muted', `Päriselt liikunud raha. Sularaha on ümardatud 5 sendini, seepärast võib summa müügist erineda.${rep.by_method.some((r) => r.method === 'transfer') ? ' Ülekande all on ka arved, mille raha pole veel laekunud.' : ''}`);
+
   function table(rep, key) {
-    const rows = rep[`by_${key}`];
+    if (key === 'profit' || key === 'method') return wide(rep, key);
+    const rows = rep[`by_${key}`]; const goods = key === 'product' || key === 'group';
     const tb = el('table', 'report-table'); tb.id = 'sales-table';
     const head = el('tr');
-    for (const [label, cls] of [[SPLITS.find(([k]) => k === key)[1]], [key === 'product' ? 'Kogus' : 'Müüke', 'num'], ['Müük', 'num']]) {
+    for (const [label, cls] of [[SPLITS.find(([k]) => k === key)[1]], [goods ? 'Kogus' : 'Müüke', 'num'], ['Müük', 'num']]) {
       const th = el('th', cls, label); th.scope = 'col'; head.append(th);
     }
     const thead = el('thead'); thead.append(head);
@@ -104,12 +121,38 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       const tr = el('tr'); tr.dataset.row = name;
       const th = el('th', null, name); th.scope = 'row';
       if (r.refunds_cents) {
-        th.append(el('small', null, key === 'product'
+        th.append(el('small', null, goods
           ? `tagastatud ${r.refunded_qty} tk, ${formatEuro(r.refunds_cents)}` : `tagastusi ${r.refund_count}, ${formatEuro(r.refunds_cents)}`));
       }
       const bar = el('progress'); bar.max = most; bar.value = Math.max(0, r.net_cents); bar.setAttribute('aria-hidden', 'true');
       th.append(bar);
-      tr.append(th, el('td', 'num', key === 'product' ? `${r.qty} tk` : String(r.sale_count)), el('td', 'num', formatEuro(r.net_cents)));
+      tr.append(th, el('td', 'num', goods ? `${r.qty} tk` : String(r.sale_count)), el('td', 'num', formatEuro(r.net_cents)));
+      body.append(tr);
+    }
+    tb.append(thead, body);
+    return tb;
+  }
+
+  /** Three amounts a row: goods and what they left, or the money of one payment method. */
+  function wide(rep, key) {
+    const tb = el('table', 'report-table'); tb.id = 'sales-table';
+    const head = el('tr');
+    for (const [label, cls] of (key === 'profit' ? [['Toode'], ['Omahind', 'num'], ['Kasum', 'num']] : [['Makseviis'], ['Müüke', 'num'], ['Raha', 'num']])) {
+      const th = el('th', cls, label); th.scope = 'col'; head.append(th);
+    }
+    const thead = el('thead'); thead.append(head); const body = el('tbody');
+    for (const r of rep[`by_${key}`]) {
+      const name = key === 'profit' ? r.name : METHOD_ET[r.method];
+      const tr = el('tr'); tr.dataset.row = name; const th = el('th', null, name); th.scope = 'row';
+      if (key === 'method') {
+        if (r.refund_count) th.append(el('small', null, `laekus ${formatEuro(r.received_cents)}, tagasi ${formatEuro(r.refunded_cents)}`));
+        tr.append(th, el('td', 'num', String(r.sale_count)), el('td', 'num', formatEuro(r.net_cents)));
+      } else {
+        const known = r.costed_net_cents !== 0 || r.cost_cents !== 0;
+        if (known) th.append(el('small', null, `müük km-ta ${formatEuro(r.costed_net_cents)}${r.margin_pct == null ? '' : `, kate ${pct(r.margin_pct)}`}`));
+        if (r.uncosted_net_cents) th.append(el('small', 'no-cost', `omahind puudub: müük km-ta ${formatEuro(r.uncosted_net_cents)}`));
+        tr.append(th, el('td', 'num', known ? formatEuro(r.cost_cents) : '—'), el('td', 'num', known ? formatEuro(r.profit_cents) : '—'));
+      }
       body.append(tr);
     }
     tb.append(thead, body);

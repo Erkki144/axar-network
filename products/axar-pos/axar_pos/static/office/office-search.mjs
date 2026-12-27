@@ -3,7 +3,7 @@
 // Views are found here by their name or by what is done in them; the rest is asked from the server,
 // which answers only with what this person may open. Every result is a button that opens its view.
 const WORDS = {                                    // what people call it when they look for it
-  today: 'avaleht ülevaade', shifts: 'z aruanne päeva lõpetamine sahtel sularaha', sales: 'aruanne analüüs käive csv', invoices: 'tšekk arve number',
+  today: 'avaleht ülevaade', shifts: 'z aruanne päeva lõpetamine sahtel sularaha', sales: 'aruanne analüüs käive kasum kate tooterühm makseviis csv', invoices: 'tšekk arve number',
   receivables: 'pank maksed võlg kliendi arve', losses: 'tühistus maha kantud', catalog: 'hind hinnakiri menüü käibemaks triipkood', staff: 'pin õigused inimesed',
   places: 'müügikoht register', devices: 'tahvel seade sidumine', tables: 'saaliplaan', kitchens: 'köök baar printer', recon: 'kontroll vead',
   quarantine: 'offline karantiin', log: 'ajalugu kes tegi', settings: 'allahindlus piirmäär offline',

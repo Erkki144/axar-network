@@ -122,11 +122,11 @@ def test_every_split_adds_up_to_the_daily_report_the_invoice_log_and_both_csv_fi
     accountant = list(csv.DictReader(io.StringIO(m.get("/api/v1/admin/sales", params={
         "date_from": first, "date_to": last, "format": "csv"}).text.lstrip("\ufeff")), delimiter=";"))
     assert total(accountant) == t["net_cents"]
-    for by in ("product", "hour", "person", "place"):
+    for by in ("product", "group", "hour", "person", "place"):
         rows = rep[f"by_{by}"]
         for key in ("sales_cents", "refunds_cents", "net_cents", "sales_vat_cents", "refunds_vat_cents", "net_vat_cents"):
             assert sum(r[key] for r in rows) == t[key], (by, key)
-        if by != "product":
+        if by not in ("product", "group"):
             assert sum(r["sale_count"] for r in rows) == t["sale_count"]
         *lines, last_row = sheet(m, first, last, by=by)
         assert total(lines) == total([last_row]) == t["net_cents"]
@@ -142,6 +142,11 @@ def test_each_place_matches_its_own_z(a, days):
             z, t = z.json()["report"], report(m, day, location_id=place)["totals"]
             assert (t["sales_cents"], t["refunds_cents"], t["net_cents"], t["net_vat_cents"], t["sale_count"]) == \
                 (z["gross_cents"], z["refund_cents"], z["net_cents"], z["vat_cents"], z["sale_count"])
+            by = {r["method"]: r for r in report(m, day, location_id=place)["by_method"]}
+            for method, amount in z["by_method"].items():
+                row = by.get(method, {"received_cents": 0, "refunded_cents": 0, "sale_count": 0})
+                assert (row["received_cents"], row["refunded_cents"], row["sale_count"]) == \
+                    (amount, z["refund_by_method"][method], z["count_by_method"][method]), (day, place, method)
 
 
 def test_one_place_only_also_in_the_comparison(a, days):

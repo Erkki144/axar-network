@@ -2549,7 +2549,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if fmt is not None and fmt != "csv":
             raise HTTPException(422, "format must be csv")
         if by not in sales_report.SPLITS:
-            raise HTTPException(422, "by must be product, hour, person or place")
+            raise HTTPException(422, f"by must be one of: {', '.join(sales_report.SPLITS)}")
         scope = _z_scope(who)
         today = services.business_date_for(settings.clock(), settings)
         first, last = date_from or date_to or today, date_to or date_from or today

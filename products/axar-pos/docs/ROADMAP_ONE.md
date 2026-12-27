@@ -80,6 +80,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    salvestatud retsepti (F105).
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
    Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.
+   Lisaks tooterühm, makseviis ja kasum (müük km-ta miinus kauba omahind); müük, mille omahind puudub, on eraldi.
    Avaleht „Täna“: tänane müük eelmise nädala sama päeva sama kellaajaga, mis ootab inimest, mis on otsas
    ja iga koha seis; iga ootel rida avab vaate, kus see otsustatakse.
    Kontori menüü seisab rühmades (müük ja raha, tooted, kohad ja inimesed, kontroll ja seaded), arvutis vasakul.

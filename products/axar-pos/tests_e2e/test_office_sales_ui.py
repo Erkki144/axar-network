@@ -5,6 +5,7 @@ Two tills and two people sell, one coffee is paid back. The screen must show the
 
 from __future__ import annotations
 
+import os
 import re
 import uuid
 
@@ -119,3 +120,35 @@ def test_a_failure_is_said_and_the_screen_fits_a_phone(page):
     page.route(re.compile(r"/admin/sales-report"), lambda r: r.abort())
     page.click("#sales-today")
     expect(page.locator("#sales-out [role=alert]")).to_be_visible()
+
+
+def test_groups_profit_and_payment_methods_are_read_from_the_same_page(page):
+    srv = page.srv
+    made = sold(srv)
+    rep = made["rep"]
+    open_sales(page)
+    page.click("#sales-by-group")
+    shown = page.locator("#sales-table tbody td:last-child").all_inner_texts()
+    assert shown == [euro(r["net_cents"]) for r in rep["by_group"]]
+    page.click("#sales-by-method")
+    expect(page.locator('#sales-table tr[data-row="Sularaha"] td').last).to_have_text(euro(rep["by_method"][0]["net_cents"]))
+    expect(page.locator("#sales-out")).to_contain_text("ümardatud")
+    # Nothing is tied to the stock here: no cost is known, and that is said, not shown as pure profit.
+    page.click("#sales-by-profit")
+    expect(page.locator('#sales-profit [data-fig="profit"] dd')).to_have_text(euro(0))
+    expect(page.locator('#sales-profit [data-fig="uncosted"] dd')).to_have_text(euro(rep["profit"]["uncosted_net_cents"]))
+    expect(page.locator(f'#sales-table tr[data-row="{made["first"]["name"]}"]')).to_contain_text("omahind puudub")
+    # With a cost the same row shows it.
+    row = rep["by_profit"][0]
+    row.update(costed_net_cents=1000, cost_cents=300, profit_cents=700, margin_pct=70, uncosted_net_cents=0)
+    rep["profit"].update(costed_net_cents=1000, cost_cents=300, profit_cents=700, margin_pct=70)
+    page.route(re.compile(r"/admin/sales-report"), lambda r: r.fulfill(json=rep))
+    page.click("#sales-today")
+    expect(page.locator('#sales-profit [data-fig="profit"] dd')).to_have_text("7,00 € (70 %)")
+    cells = page.locator(f'#sales-table tr[data-row="{row["name"]}"] td')
+    expect(cells).to_have_text(["3,00 €", "7,00 €"])
+    for width in (390, 1280):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        if os.environ.get("AXAR_SHOTS"):
+            page.screenshot(path=f"{os.environ['AXAR_SHOTS']}/profit-{width}.png", full_page=True)
