@@ -169,6 +169,8 @@ def test_ui_has_no_client_side_money_authority():
         # button audit G4/G7: devices (one-time enrolment code, revoke) and leaving staff
         "'/api/v1/admin/enrollment-codes'", "`/api/v1/admin/devices/${d.id}/revoke`",
         "`/api/v1/admin/staff/${s.id}/deactivate`",
+        "`/api/v1/admin/staff/${s.id}/return`",  # F124: the same person again, with a PIN the server draws
+        "`/api/v1/admin/staff/${s.id}/pin/generate`",  # F124: when the answer with that PIN was lost
         "`/api/v1/admin/staff/${created.id}/pin/generate`",  # F116: the answer with the PIN was lost, so a new one
         "`/api/v1/admin/staff/${s.id}/credentials`",  # #60: owner gives a manager office access
         # Z report: closes a business day (office, freezes figures; moves no money)

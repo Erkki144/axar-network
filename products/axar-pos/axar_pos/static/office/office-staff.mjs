@@ -71,6 +71,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const pin = el('strong', 'pin-once'); pin.id = 'staff-pin-value'; pin.textContent = st.shownPin.pin;
     box.append(el('span', null, `Uus PIN töötajale ${st.shownPin.name}: `), pin,
       el('p', 'muted', 'Anna see töötajale isiklikult. Seda ei näidata enam kunagi ega salvestata loetaval kujul.'),
+      ...(st.shownPin.access ? [el('p', 'muted', 'Vana kontori ligipääs enam ei kehti. Vajaduse korral annab omanik uue.')] : []),
       button('Peida', 'secondary-btn', 'staff-pin-hide', () => { st.shownPin = null; box.remove(); }));
     return box;
   }
@@ -138,6 +139,10 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const msg = el('div'); msg.setAttribute('role', 'status');
     const save = button('Lisa ja genereeri PIN', 'primary-btn', 'staff-new-save', async () => {
       if (!name.value.trim()) { refuse(msg, 'Sisesta nimi.', name); return; }
+      if (st.staff.some((s) => !s.active && s.display_name === name.value.trim())) {
+        refuse(msg, `${name.value.trim()} on siin varem töötanud. Vajuta nimekirjas tema juures „Too tagasi tööle“. Kui see on teine inimene, lisa nimele täht või perekonnanimi.`, name);
+        return;
+      }
       try {
         const everywhere = loc.value === 'all';
         // #81 explicit grants: the new person may work on this location's tills (changeable under "Kassad").
@@ -237,8 +242,23 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const office = s.has_back_office_login ? ` · Kontor: ${s.login}` : '';
     const info = el('p', 'muted staff-info', `${s.active ? '' : 'Deaktiveeritud · '}${pinState} · Kassad: ${granted}${office}`);
     li.append(top, info);
-    if (!s.active) return li;
     const msg = el('div'); msg.setAttribute('role', 'status');
+    if (!s.active) {
+      // F124: the same person again, with the roles and tills shown above; the PIN is always a new one.
+      const back = button('Too tagasi tööle', 'secondary-btn staff-return', null, async () => {
+        try {
+          const { data } = await call(`/api/v1/admin/staff/${s.id}/return`, { method: 'POST' });
+          // The repeated answer comes without the PIN, as when adding a person (F116).
+          if (!data.pin) data.pin = (await call(`/api/v1/admin/staff/${s.id}/pin/generate`, { method: 'POST' })).data.pin;
+          st.shownPin = { name: data.display_name, pin: data.pin, access: s.has_back_office_login };
+          announce(`${data.display_name} on tagasi tööl`);
+          await render(body);
+        } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+      });
+      const acts = el('div', 'q-actions'); acts.append(back);
+      li.append(acts, msg);
+      return li;
+    }
     const gen = button(s.has_pin ? 'Genereeri uus PIN' : 'Genereeri PIN', 'secondary-btn staff-gen-pin', null, async () => {
       try {
         const { data } = await call(`/api/v1/admin/staff/${s.id}/pin/generate`, { method: 'POST' });

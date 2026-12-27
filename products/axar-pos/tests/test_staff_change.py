@@ -229,3 +229,113 @@ def test_roles_taken_away_and_given_again_leave_no_right_behind(shop, liis):
         rows = s.scalars(select(StaffRole.role).where(StaffRole.staff_id == liis["id"])).all()
     assert sorted(rows) == ["cashier", "ended", "ended"]
     assert change(adm, liis["id"], roles=[role("ended", None)]).status_code == 422
+
+
+# ---------------------------------------------------------------- F124: somebody who left comes back
+
+
+def back(adm, sid, **kw):
+    return adm.post(f"{URL}/{sid}/return", **kw)
+
+
+def test_a_person_who_left_comes_back_as_the_same_person_with_a_new_pin(shop, liis):
+    w, adm = shop["w"], shop["adm"]
+    old = Client(w.c, pin_only(w, shop["dev"], liis["pin"]).json()["token"], shop["dev"])
+    was = person(adm, liis["id"])
+    assert adm.post(f"{URL}/{liis['id']}/deactivate").status_code == 200
+    w.staff(adm, "Uus", [("cashier", shop["loc"])], liis["pin"])                   # the free PIN went to a colleague
+    r = back(adm, liis["id"])
+    assert r.status_code == 200, r.text
+    assert r.json()["pin"] != liis["pin"]
+    assert person(adm, liis["id"]) == was                                          # name, roles, tills, active
+    assert old.get("/api/v1/auth/me").status_code == 401                           # the session of then stays ended
+    me = pin_only(w, shop["dev"], r.json()["pin"])
+    assert me.status_code == 200
+    till = Client(w.c, me.json()["token"], shop["dev"])
+    assert till.get("/api/v1/auth/me").json()["staff_id"] == liis["id"]
+    held = Client(w.c, pin_only(w, shop["dev"], liis["pin"]).json()["token"], shop["dev"])
+    assert held.get("/api/v1/auth/me").json()["display_name"] == "Uus"
+    assert back(adm, liis["id"]).status_code == 409                                # a second press by somebody else
+    assert pin_only(w, shop["dev"], r.json()["pin"]).status_code == 200            # does not kill the PIN just handed over
+    log = adm.get("/api/v1/admin/auth-events").json()
+    assert [e["detail_text"] for e in log if e["event"] == "staff.return"] == ["kellele: Lis"]
+    assert r.json()["pin"] not in str(log)
+
+
+def test_an_old_office_password_does_not_come_back_with_the_person(shop, world):
+    w, adm = shop["w"], shop["adm"]
+    mgr = manager_office(shop, world, shop["manager"])
+    assert adm.post(f"{URL}/{shop['manager']}/deactivate").status_code == 200
+    assert back(adm, shop["manager"]).status_code == 200
+    assert mgr.get("/api/v1/auth/me").status_code == 401
+    now = person(adm, shop["manager"])
+    assert (now["active"], now["login"], now["has_back_office_login"]) == (True, None, False)
+    with w.app.state.session_factory() as s:
+        st = s.get(Staff, shop["manager"])
+        assert (st.password_hash, st.totp_secret_enc) == (None, None)
+
+
+def test_who_may_bring_whom_back(shop, world, liis):
+    w, adm = shop["w"], shop["adm"]
+    mgr = manager_office(shop, world, shop["manager"])                             # of L1 only
+    there = w.staff(adm, "Teises kohas", [("cashier", w.ids[("t-a", "L2")])], "7305")
+    boss = adm.post(URL, {"display_name": "Teine omanik", "roles": [role("owner", None)]}).json()["id"]
+    for sid in (liis["id"], there, boss):
+        assert adm.post(f"{URL}/{sid}/deactivate").status_code == 200
+    assert back(mgr, there).status_code == 403
+    assert back(mgr, boss).status_code == 403
+    assert back(w.admin("t-b"), liis["id"]).status_code == 404
+    assert back(shop["till"], liis["id"]).status_code in (401, 403)
+    assert not any(person(adm, x)["active"] for x in (liis["id"], there, boss))
+    assert back(mgr, liis["id"]).status_code == 200
+
+
+def test_a_pin_that_is_taken_is_drawn_again_and_a_lost_answer_brings_back_once(shop, liis, monkeypatch):
+    w, adm = shop["w"], shop["adm"]
+    w.staff(adm, "Hoidja", [("cashier", shop["loc"])], "7305")
+    assert adm.post(f"{URL}/{liis['id']}/deactivate").status_code == 200
+    digits = iter("7305" "8264")
+    monkeypatch.setattr(auth.secrets, "choice", lambda _: next(digits))
+    key = {"X-Form-Key": "return-0001"}
+    first = back(adm, liis["id"], headers=key)
+    assert (first.status_code, first.json()["pin"]) == (200, "8264"), first.text
+    again = back(adm, liis["id"], headers=key)
+    assert (again.status_code, again.json()["pin"], again.json()["active"]) == (200, None, True)
+    monkeypatch.undo()
+    assert pin_only(w, shop["dev"], "8264").status_code == 200
+    log = [e["event"] for e in adm.get("/api/v1/admin/auth-events").json()]
+    assert log.count("staff.return") == 1
+
+
+def test_two_managers_bringing_one_person_back_at_once_make_one_pin(shop, liis):
+    w, adm = shop["w"], shop["adm"]
+    assert adm.post(f"{URL}/{liis['id']}/deactivate").status_code == 200
+    gate, got = threading.Barrier(2), []
+
+    def go():
+        gate.wait()
+        got.append(back(adm, liis["id"]))
+
+    ts = [threading.Thread(target=go) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sorted(r.status_code for r in got) == [200, 409], [r.text for r in got]
+    pin = next(r.json()["pin"] for r in got if r.status_code == 200)
+    assert pin_only(w, shop["dev"], pin).status_code == 200
+
+
+def test_the_tills_permission_list_knows_when_the_person_was_away(shop, liis, settings):
+    w, adm = shop["w"], shop["adm"]
+    with w.app.state.session_factory() as s:
+        bind_tenant(s, "t-a")
+        dev = s.scalar(select(Device.id).where(Device.register_id == shop["reg"]))
+        authority.for_device(s, tenant_id="t-a", device_id=dev, secret_key=settings.secret_key, now=w.clock())
+    for step in ("deactivate", "return"):
+        w.clock.at += timedelta(minutes=1)
+        assert adm.post(f"{URL}/{liis['id']}/{step}").status_code == 200
+    with w.app.state.session_factory() as s:
+        bind_tenant(s, "t-a")
+        bodies = [json.loads(x.body)["staff"].get(liis["id"]) for x in s.scalars(
+            select(PermissionSnapshot).where(PermissionSnapshot.device_id == dev).order_by(PermissionSnapshot.version))]
+    assert [bool(x and x["till"]) for x in bodies] == [True, False, True]
+    assert bodies[0]["credential"] != bodies[2]["credential"]                      # the till asks for the new PIN

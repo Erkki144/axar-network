@@ -2341,6 +2341,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def admin_deactivate(staff_id: str, who: Who, s: Db):
         return staff_out(auth.deactivate_staff(s, who, staff_id, settings.clock()))
 
+    @app.post("/api/v1/admin/staff/{staff_id}/return")
+    def admin_return(staff_id: str, who: Who, s: Db):
+        st, pin = auth.return_staff(s, who, staff_id, settings.clock(), pepper)
+        return {**staff_out(st), "pin": pin}           # shown ONCE, never stored in clear
+
     @app.post("/api/v1/admin/enrollment-codes", status_code=201)
     def admin_enroll_code(body: EnrollCodeIn, who: Who, s: Db):
         ec, code = auth.create_enrollment_code(s, who, location_id=body.location_id, register_id=body.register_id,
