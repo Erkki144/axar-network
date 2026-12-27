@@ -1,6 +1,6 @@
 # Backup, restore and restore drill (SEC-2, #34)
 
-Status: **tooling + automated drill test exist. There is no production schedule yet**, because the central server has no hosting yet (audit B2). This page states only what is tested and what is not.
+Status: **tooling + automated drill test exist.** A self-hosting bundle with `backup.sh` / `backup.sh drill` is in `deploy/selfhost/` (smoke-tested in CI). **There is no production schedule yet**, because no server has been chosen yet (audit B2). This page states only what is tested and what is not.
 
 ## Tool
 
