@@ -577,13 +577,17 @@ def test_signed_published_layout_is_used_by_the_real_offline_till_after_restart(
 def test_large_offline_receipt_group_proof_is_visible_after_reconnect(new_till,auth_server):
     """Real browser, signed catalogue, offline sale, independent background
     supplement, real Office login and group report. Only synthetic catalogue
-    setup uses SQL to reach the valid legacy depth/escaping boundary."""
+    setup uses SQL to reach the valid legacy depth/escaping boundary: twelve
+    products in groups 64 deep make one entry longer than 150 000 characters."""
     from axar_pos.models import ProductGroup, SaleGroupProof, SaleLine, SyncOutbox
     p=new_till
     db=create_engine(auth_server.env["AXAR_POS_DATABASE_URL"])
     with Session(db) as s,s.begin():
         products=list(s.scalars(select(Product).where(Product.name.in_(["Kohv","Tee"])).order_by(Product.id)))
         assert len(products)==2
+        more=[Product(tenant_id=products[0].tenant_id,sku=f"LISA{n:02d}",name=f"Lisatoode {n:02d}",price_cents=100) for n in range(10)]
+        s.add_all(more);s.flush();products+=more
+        names=[x.name for x in products]
         total=sum(x.price_cents for x in products)
         for k,prod in enumerate(products):
             parent=None
@@ -598,20 +602,20 @@ def test_large_offline_receipt_group_proof_is_visible_after_reconnect(new_till,a
     open_drawer(p)
     auth_server.stop()
     # Real catalogue already reached this device at enrolment.
-    add(p,"Kohv")
-    add(p,"Tee")
+    for name in names:
+        add(p,name)
     pay(p,"20,00")
     expect(p.locator("#receipt")).to_be_visible()
     [local]=rows(p.srv,Sale)
     assert local.total_cents==total
-    assert len(rows(p.srv,SaleLine))==2
+    assert len(rows(p.srv,SaleLine))==12
     assert all(x.reporting_group_path for x in rows(p.srv,SaleLine))
     out=next(x for x in rows(p.srv,SyncOutbox) if x.entry_type=="sale")
     assert out.group_proof_status=="pending" and "reporting_group_paths" not in out.payload
     # Restart local node while centre still down; background proof queue is durable.
     p.srv.stop();p.srv.start()
     auth_server.start()
-    until(lambda:len(rows(auth_server,SaleGroupProof))==2,90)
+    until(lambda:len(rows(auth_server,SaleGroupProof))==12,90)
     until(lambda:any(x.group_proof_status=="acked" for x in rows(p.srv,SyncOutbox)),60)
     assert [x.total_cents for x in rows(auth_server,Sale)]==[total]
     assert all(x.reporting_group_path is None for x in rows(auth_server,SaleLine))
@@ -626,10 +630,10 @@ def test_large_offline_receipt_group_proof_is_visible_after_reconnect(new_till,a
     o.click("#login-submit")
     o.click("#office-tab-sales")
     o.click("#sales-by-group")
-    expect(o.locator("#sales-table tbody tr")).to_have_count(2)
+    expect(o.locator("#sales-table tbody tr")).to_have_count(12)
     expect(o.locator("#sales-table")).to_contain_text("Katse0")
     expect(o.locator("#sales-table")).to_contain_text("Katse1")
-    assert o.locator("#sales-table small").filter(has_text="Hilisem rühmatõend").count()==2
+    assert o.locator("#sales-table small").filter(has_text="Hilisem rühmatõend").count()==12
     expect(o.locator("#sales-table")).not_to_contain_text("Rühm teadmata")
     assert errors==[]
     o.close()
