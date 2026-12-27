@@ -651,5 +651,8 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     return box;
   }
 
-  return { render };
+  /** The product whose card the next render opens. */
+  function show(id) { st.product = id; st.card = null; }
+
+  return { render, show };
 }

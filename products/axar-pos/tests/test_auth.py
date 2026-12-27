@@ -835,6 +835,17 @@ def test_the_first_page_is_back_office_only_and_a_place_manager_sees_only_their_
     assert [today(mgr)["waiting"][k] for k in ("prices", "own_prices")] == [1, 0]
 
 
+def test_the_office_search_is_back_office_only_and_names_people_only_to_the_whole_company(shop, world):
+    url = "/api/v1/admin/search?q=mart"
+    assert shop["till"].get(url).status_code == 403                                      # cashier till
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                             {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)                      # manager of L1 only
+    assert [x["id"] for x in shop["adm"].get(url).json()["people"]] == [shop["manager"]]
+    assert mgr.get(url).json()["people"] == []
+    assert mgr.get("/api/v1/admin/staff").status_code == 403                             # as the list itself
+
+
 def test_offline_limit_setting_needs_an_owner_or_tenant_wide_manager(shop, world):
     """POS settings apply to every location: a cashier till and a manager of one
     location may read nothing / change nothing; the owner may (audited)."""

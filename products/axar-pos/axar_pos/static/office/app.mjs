@@ -6,7 +6,8 @@
 // Session token: memory only. A reload or closing the tab ends the office
 // session; nothing is shared with a till running in another tab.
 import { said } from './office-words.mjs';
-import { createInventory, newKey } from './inventory.mjs';
+import { INVENTORY_TABS, createInventory, newKey } from './inventory.mjs';
+import { createSearch } from './office-search.mjs';
 import { createOffice } from './office.mjs';
 import { press } from './once.mjs';
 
@@ -77,14 +78,30 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
 
 const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false });
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
-  openStock: () => { inventoryUi.show('stock'); showArea('inventory'); },
+  openStock: () => { toInventory('stock'); },
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
 let officeUi = newOffice();
 /** Nothing of one person is left for the next: no unsaved work, no PIN, key or code that was shown once (F97). */
 function forgetPerson() { inventoryUi.forget(); officeUi = newOffice(); }
 
+const toOffice = (tab, at) => { officeUi.choose(tab, at); showArea('office'); };
+const toInventory = (tab, look) => { inventoryUi.show(tab, look); showArea('inventory'); };
+const searchUi = createSearch({ box: $('office-search-box'), input: $('office-search'), panel: $('office-search-hits'), api, el,
+  errText: (e) => said(e) || e.message,
+  views: () => [...officeUi.views().map((v) => ({ ...v, go: () => toOffice(v.key) })),
+    ...INVENTORY_TABS.map(([k, label]) => ({ key: `inventory:${k}`, label, group: 'Ladu', go: () => toInventory(k) }))],
+  open: {
+    product: (p) => toOffice('catalog', { product: p.id }),
+    item: (i) => toInventory('items', { sel: i.active ? 'all' : 'off', q: i.sku }),
+    person: (x) => toOffice('staff', { row: ['staff', x.id] }),
+    place: (x) => toOffice('places', { row: ['location', x.code] }),
+    register: (x) => toOffice('places', { row: ['register', x.code] }),
+    receipt: (q) => toOffice('invoices', { receipt: q }),
+  } });
+
 function renderLogin(message) {
+  $('office-search-box').hidden = true; searchUi.clear();
   $('office-nav').hidden = true; $('office-logout').hidden = true; $('office-who').hidden = true;
   const root = $('office-root');
   const form = el('form', 'office-login'); form.id = 'office-login-form';
@@ -122,7 +139,7 @@ async function signedIn() {
   const person = `${data.tenant_id}/${data.staff_id}`;
   if (S.person !== person) forgetPerson();
   S.person = person;
-  $('office-nav').hidden = false; $('office-logout').hidden = false;
+  $('office-search-box').hidden = false; $('office-nav').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
   announce('Kontori sisselogimine õnnestus');
   showArea(S.area);
