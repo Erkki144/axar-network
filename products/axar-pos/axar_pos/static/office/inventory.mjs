@@ -757,7 +757,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     if (d.doc_type === 'delivery_note') td.append(el('div', 'muted inv-kind', d.linked_restricted ? 'saateleht · seotud arve teise lao õigustes' :
       d.linked_no ? `saateleht · arve ${d.linked_no}` : 'saateleht · arve puudub'));
     else if (d.source_restricted) td.append(el('div', 'muted inv-kind', 'arve · saateleht teise lao õigustes'));
-    else if (d.matches_document_id) td.append(el('div', 'muted inv-kind', `arve saatelehele ${d.linked_no || ''}`.trim()));
+    else if (d.matches_document_id) td.append(el('div', 'muted inv-kind', `arve ${(d.matches_document_ids || []).length > 1 ? 'saatelehtedele' : 'saatelehele'} ${d.linked_no || ''}`.trim()));
     return td;
   }
 
@@ -966,18 +966,35 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   /** ``draft``: correct a saved draft. The server cancels it and stores the corrected one in one step.
    * ``note``: the invoice of a delivery note already in stock. Goods and quantities come from what was
    * received and stay locked; only the prices are the invoice's own (the server adjusts the cost).
-   * ``order``: goods of a sent order came. Supplier, warehouse, goods and what is still missing are filled in. */
-  async function renderInvoiceForm(body, draft, { type = 'invoice', note = null, order = null } = {}) {
+   * Several notes on one paper: the others of the same supplier are ticked in the form and bring their lines.
+   * ``order``: goods of a sent order came. Supplier, warehouse, goods and what is still missing are filled in.
+   * ``keep``: number and date already written before the person said which notes the invoice is for. */
+  async function renderInvoiceForm(body, draft, { type = 'invoice', note = null, order = null, keep = null } = {}) {
     const isNote = type === 'delivery_note'; const what = isNote ? 'Saatelehe' : 'Arve';
     const matches = note ? note.id : draft?.matches_document_id || null;
+    const mine = note ? [note.id] : draft?.matches_document_ids || [];
+    const waiting = matches ? (await api(`/api/v1/inventory/documents/open-notes?supplier_id=${(note || draft).supplier_id}${draft ? `&invoice_id=${draft.id}` : ''}`)).data : [];
     const received = (l) => (l.check ? { ...l, qty_micro: l.check.received_qty_micro, net_cents: l.check.received_net_cents } : l);
-    const start = note ? { ...note, lines: note.lines.map(received).filter((l) => l.qty_micro > 0)
-      .map((l) => ({ ...l, pack_id: null, pack_count: null })) } : order ? { ...order, freight_cents: 0, lines: order.lines.filter((l) => l.left_qty_micro)
+    const came = (n) => n.lines.map(received).filter((l) => l.qty_micro > 0).map((l) => ({ ...l, pack_id: null, pack_count: null }));
+    const start = note || (matches ? draft : null) || (order ? { ...order, freight_cents: 0, lines: order.lines.filter((l) => l.left_qty_micro)
       .map((l) => { const whole = l.pack_qty_micro && l.left_qty_micro % l.pack_qty_micro === 0;
         return { item_id: l.item_id, qty_micro: l.left_qty_micro, net_cents: null, vat_recoverable: true,
-          pack_id: whole ? l.pack_id : null, pack_count: whole ? l.left_qty_micro / l.pack_qty_micro : null }; }) } : draft;
-    const filled = [];                             // read the packs first: a failure leaves the list in place
-    for (const l of start?.lines || []) { const r = lineRow(); await r.fill(l); if (matches) r.lockGoods(); filled.push(r); }
+          pack_id: whole ? l.pack_id : null, pack_count: whole ? l.left_qty_micro / l.pack_qty_micro : null }; }) } : draft);
+    const rowsFor = async (all) => {
+      const out = [];
+      for (const l of all) { const r = lineRow(); await r.fill(l); if (matches) r.lockGoods(); out.push(r); }
+      return out;
+    };
+    // The goods of each note stand together; a note taken off keeps what was written, should it be ticked again.
+    const groups = new Map();
+    const groupOf = async (n, all) => {
+      const box = el('div', 'inv-note-goods'); box.dataset.note = n.id; box.setAttribute('role', 'group'); box.setAttribute('aria-label', `Saateleht ${n.doc_no}`);
+      box.append(el('div', 'inv-note-name', `Saateleht ${n.doc_no} · ${dayOf(n.doc_date)}`), ...await rowsFor(all));
+      groups.set(n.id, box);
+    };
+    // read the packs first: a failure leaves the list in place
+    if (matches) for (const id of mine) await groupOf(waiting.find((n) => n.id === id) || note || { id, doc_no: draft.linked_no, doc_date: draft.doc_date }, note ? came(note) : draft.lines.filter((l) => !l.note_id || l.note_id === id));
+    const filled = matches ? [...groups.values()] : await rowsFor(start?.lines || []);
     docsGen += 1; body.replaceChildren();
     const form = el('form', 'inv-form'); form.noValidate = true;
     const title = el('div', 'section-label', draft ? `Muuda mustandit ${draft.doc_no}` : note ? `Arve saatelehele ${note.doc_no}` : order ? `${isNote ? 'Saateleht' : 'Ostuarve'} tellimusele ${dayOf(order.ordered_at)}` : isNote ? 'Uus saateleht' : 'Uus ostuarve');
@@ -1048,11 +1065,56 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       supSel.disabled = whSel.disabled = true;
       grid.append(el('p', 'inv-order-info', 'Read on tellimusest. Paranda kogus, kui tuli teisiti, ja eemalda rida, mis ei tulnud. Puuduolev jääb tellimusse ootele.'));
     }
+    const ticked = () => waiting.filter((n) => picks.querySelector(`input[value="${CSS.escape(n.id)}"]`)?.checked);
+    const picks = el('fieldset', 'inv-notes'); picks.id = 'inv-notes';
+    if (matches && waiting.length > 1) {
+      picks.append(el('legend', null, 'Saatelehed sellel arvel'), el('p', 'muted', 'Linnuta kõik saatelehed, mis arvel kirjas on. Nende kaup tuleb ridadele ise.'));
+      let freightOwn = Boolean(draft); freight.addEventListener('input', () => { freightOwn = true; });
+      for (const n of waiting) {
+        const lab = el('label', 'grp-pick'); const t = el('input'); t.type = 'checkbox'; t.value = n.id; t.checked = mine.includes(n.id);
+        lab.append(t, el('span', null, `${n.doc_no} · ${dayOf(n.doc_date)} · ${formatEuro(n.net_cents + n.freight_cents)}${n.warehouse_id === start.warehouse_id ? '' : ` · ${whName(n.warehouse_id)}`}`));
+        t.addEventListener('change', async () => {
+          t.disabled = true; save.disabled = true; msg.textContent = '';
+          try { if (t.checked && !groups.has(n.id)) await groupOf(n, came(n)); } catch (e) { t.checked = false; msg.textContent = errText(e); }
+          t.disabled = false; save.disabled = Boolean(picks.querySelector('input:disabled'));
+          showNotes();
+          if (!freightOwn) { const sum = ticked().reduce((a, x) => a + x.freight_cents, 0); freight.value = sum ? euroInput(sum) : ''; }
+          addUp();
+        });
+        picks.append(lab);
+      }
+    }
+    function showNotes() {
+      const on = ticked(); lines.classList.toggle('several-notes', on.length > 1);
+      lines.replaceChildren(...on.map((n) => groups.get(n.id)).filter(Boolean));
+      title.textContent = draft ? `Muuda mustandit ${draft.doc_no}` : on.length > 1 ? `Koondarve: ${on.length} saatelehte` : `Arve saatelehele ${(on[0] || note).doc_no}`;
+    }
     if (matches) {
       supSel.disabled = whSel.disabled = true; review.hidden = true;
       grid.append(el('p', 'inv-from-note-info', 'Kaup on saatelehega juba laos ja teist korda sinna ei lähe. Kontrolli ainult hindu: vahe läheb kauba omahinda. Kui arvel on teine kogus, küsi tarnijalt õige arve.'));
     } else if (isNote) {
       grid.append(el('p', 'muted inv-note-info', 'Kui saatelehel hinda pole, kirjuta netosummaks 0. Kauba omahind on siis 0 €, kuni lisad arve.'));
+    }
+    if (keep) { no.value = keep.no; dt.value = keep.date; }
+    // Goods that came with a note are in stock already: written down once more they would be there twice.
+    const came_ = el('div', 'inv-came'); came_.id = 'inv-came'; came_.setAttribute('role', 'status');
+    let cameGen = 0;
+    if (type === 'invoice' && !matches && !order) {
+      const look = async () => {
+        const mineNow = ++cameGen; came_.replaceChildren();
+        if (!Number(supSel.value)) return;
+        let open; try { open = (await api(`/api/v1/inventory/documents/open-notes?supplier_id=${supSel.value}`)).data; } catch { return; }
+        if (mineNow !== cameGen || !open.length) return;
+        const go = el('button', 'secondary-btn', 'See arve on saatelehtede kohta'); go.type = 'button'; go.id = 'inv-for-notes';
+        press(go, 'click', async () => {
+          if (draft) { msg.textContent = 'Kustuta enne see mustand; siis lisa arve saatelehe juurest.'; return; }
+          go.disabled = true;
+          try { await renderInvoiceForm(body, null, { type: 'invoice', note: open[0], keep: { no: no.value, date: dt.value } }); } catch (e) { go.disabled = false; msg.textContent = errText(e); }
+        });
+        came_.append(el('p', null, `Selle tarnija kaup on saatelehega juba laos, aga arve puudub: ${open.map((n) => n.doc_no).join(', ')}. Kui arve on selle kauba kohta, ära sisesta seda uuesti, muidu tuleb kaup lattu kaks korda.`), go);
+      };
+      supSel.addEventListener('change', look);
+      if (draft) look();
     }
     if (draft) {
       no.value = draft.doc_no; dt.value = draft.doc_date;
@@ -1079,8 +1141,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     for (const kind of ['input', 'change', 'click']) form.addEventListener(kind, addUp);        // click: a line was taken away
     const check = el('div', 'inv-check'); check.append(sums, field(`${what} summa km-ta (paberilt)`, paper), fits);
     const acts = el('div', 'q-actions'); acts.append(save, cancel);
-    form.append(title, grid, el('div', 'section-label', 'Read'), ...(matches ? [lines] : [field('Skanner', scan), scanMsg, lines, addLine]), check, msg, acts);
-    lines.append(...(filled.length ? filled : [lineRow()])); addUp();
+    form.append(title, grid, ...(picks.children.length ? [picks] : []), came_, el('div', 'section-label', 'Read'), ...(matches ? [lines] : [field('Skanner', scan), scanMsg, lines, addLine]), check, msg, acts);
+    lines.append(...(filled.length ? filled : [lineRow()])); if (picks.children.length) showNotes(); addUp();
     press(form, 'submit', async (ev) => {
       ev.preventDefault(); msg.textContent = '';
       try {
@@ -1093,6 +1155,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         if (fc === null) throw wrong('Transpordi summa on vigane.', freight);
         const said = paper.value.trim() ? parseEuroInput(paper.value) : null;
         if (paper.value.trim() && said === null) throw wrong('Paberil olev summa on vigane (nt 125,40).', paper);
+        const on = picks.children.length ? ticked().map((n) => n.id) : mine;
+        if (matches && !on.length) throw wrong('Vali vähemalt üks saateleht.', picks.querySelector('input'));
         const rows = [...lines.querySelectorAll('.inv-line')]; const used = rows.filter((x) => !x.isEmpty());
         const toRead = used.length ? used : rows;    // an empty row left over is not a mistake
         if (!toRead.length) throw new Error('Lisa vähemalt üks rida.');
@@ -1109,8 +1173,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         const body2 = { supplier_id: supplierId, doc_type: type, doc_no: no.value.trim(), doc_date: dt.value,
           warehouse_id: Number(whSel.value), freight_cents: fc, lines: [], ...(reviewc.checked ? { review: true } : {}),
           ...(said === null ? {} : { paper_net_cents: said }),
-          ...(matches ? { matches_document_id: matches } : {}), ...(order ? { order_id: order.id } : {}), ...(draft ? { replaces_document_id: draft.id } : {}) };
-        for (const row of toRead) body2.lines.push(await row.read());
+          ...(matches ? { matches_document_ids: on } : {}), ...(order ? { order_id: order.id } : {}), ...(draft ? { replaces_document_id: draft.id } : {}) };
+        for (const row of toRead) body2.lines.push({ ...await row.read(), ...(on.length > 1 ? { note_id: row.closest('.inv-note-goods').dataset.note } : {}) });
         save.disabled = true;
         await api('/api/v1/inventory/documents', { method: 'POST', body: body2 });
         announce(isNote ? 'Saateleht salvestatud mustandina' : 'Arve salvestatud mustandina');
@@ -1125,7 +1189,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       const row = from.closest('.inv-line');
       if (row && !matches && row.isEmpty() && lines.children.length > 1) { paper.focus(); return; }
       if (row && from.classList.contains('inv-net')) {
-        if (matches) { (row.nextElementSibling?.querySelector('.inv-net') || paper).focus(); return; }
+        if (matches) { const all = [...lines.querySelectorAll('.inv-net')]; (all[all.indexOf(from) + 1] || paper).focus(); return; }
         const next = row.nextElementSibling || lines.appendChild(lineRow());
         next.querySelector('.inv-sup-name').focus(); return;
       }

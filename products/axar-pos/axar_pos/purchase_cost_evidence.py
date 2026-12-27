@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from sqlalchemy import select, exists, or_
 
 from . import inventory
-from .models import LateCostShare, PriceVariance, StockMovement, SupplierDocument, Warehouse
+from .models import LateCostShare, PriceVariance, StockMovement, SupplierDocument, SupplierInvoiceNote, Warehouse
 
 
 def _document(s, tenant, doc_id):
@@ -44,7 +44,7 @@ class _Context:
 def _load(s, tenant, invoices):
     notes, linked, received = {}, defaultdict(list), {}
     invoice_ids = [i.id for i in invoices]
-    note_ids = {i.matches_document_id for i in invoices}
+    note_ids = {n for i in invoices for n in i.note_ids}
     for batch in _batches(note_ids):
         for note in s.scalars(select(SupplierDocument).where(
                 SupplierDocument.tenant_id == tenant, SupplierDocument.id.in_(batch))):
@@ -53,6 +53,9 @@ def _load(s, tenant, invoices):
         # just because the other document is still draft.
         for note_id, child in s.execute(select(SupplierDocument.matches_document_id, SupplierDocument.id).where(
                 SupplierDocument.tenant_id == tenant, SupplierDocument.matches_document_id.in_(batch))):
+            linked[note_id].append(child)
+        for note_id, child in s.execute(select(SupplierInvoiceNote.note_id, SupplierInvoiceNote.invoice_id).where(
+                SupplierInvoiceNote.tenant_id == tenant, SupplierInvoiceNote.active.is_(True), SupplierInvoiceNote.note_id.in_(batch))):
             linked[note_id].append(child)
     review_ids = [i.id for i in notes.values() if i.review]
     for batch in _batches(review_ids):
@@ -99,36 +102,44 @@ def inspect(s, tenant, invoice_id):
 
 
 def _evaluate(s, invoice, ctx):
-    note = ctx.notes.get(invoice.matches_document_id)
-    if (note is None or note.doc_type != "delivery_note" or note.status != "posted"
-            or note.supplier_id != invoice.supplier_id or invoice.review):
+    notes = [ctx.notes.get(n) for n in invoice.note_ids]
+    if invoice.review or any(note is None or note.doc_type != "delivery_note" or note.status != "posted"
+                             or note.supplier_id != invoice.supplier_id for note in notes):
         return {"status": "held", "reason": "source_document"}
-    if any(link != invoice.id for link in ctx.linked.get(note.id, [])):
+    if any(link != invoice.id for note in notes for link in ctx.linked.get(note.id, [])):
         return {"status": "held", "reason": "duplicate_link"}
 
-    received = inventory.received_lines(s, note, checks_by_line=ctx.received.get(note.id, {}))
     billed = inventory.received_lines(s, invoice, checks_by_line={})
-    received_costs, invoice_costs = inventory._line_costs(note, received), inventory._line_costs(invoice, billed)
-    if (note.freight_cents and not any(x.net_cents for x in received)) or (
-            invoice.freight_cents and not any(x.net_cents for x in billed)):
+    invoice_costs = inventory._line_costs(invoice, billed)
+    if invoice.freight_cents and not any(x.net_cents for x in billed):
         return {"status": "held", "reason": "freight"}
-    received_qty, billed_qty = Counter(), Counter()
-    for line in received:
+    billed_qty, billed_cost, received_qty, received_cost = Counter(), Counter(), Counter(), Counter()
+    for line, paper, cost in zip(billed, invoice.lines, invoice_costs, strict=True):
+        key = (paper.note_id or invoice.matches_document_id, line.item_id)
+        billed_cost[key] += cost
         if line.qty_micro:
-            received_qty[line.item_id] += line.qty_micro
-    for line in billed:
-        if line.qty_micro:
-            billed_qty[line.item_id] += line.qty_micro
+            billed_qty[key] += line.qty_micro
+    prior = 0
+    for note in notes:
+        received = inventory.received_lines(s, note, checks_by_line=ctx.received.get(note.id, {}))
+        received_costs = inventory._line_costs(note, received)
+        prior += sum(received_costs)
+        if note.freight_cents and not any(x.net_cents for x in received):
+            return {"status": "held", "reason": "freight"}
+        for line, cost in zip(received, received_costs):
+            received_cost[note.id, line.item_id] += cost
+            if line.qty_micro:
+                received_qty[note.id, line.item_id] += line.qty_micro
+        receipts = [r for r in ctx.moves.get(note.id, []) if r.kind == "receipt"]
+        expected = Counter((x.line_no, x.item_id, x.qty_micro, c) for x, c in zip(received, received_costs) if x.qty_micro)
+        actual = Counter((r.ref_line, r.item_id, r.qty_micro, r.value_cents) for r in receipts)
+        if (actual != expected or any(r.warehouse_id != note.warehouse_id or r.business_date != note.doc_date
+                                      or r.cogs_cents or r.negative_stock for r in receipts)):
+            return {"status": "held", "reason": "receipt"}
+        if receipts and note.warehouse_id not in ctx.own_warehouses:
+            return {"status": "held", "reason": "warehouse"}
     if received_qty != billed_qty:
         return {"status": "held", "reason": "quantity"}
-    receipts = [r for r in ctx.moves.get(note.id, []) if r.kind == "receipt"]
-    expected = Counter((x.line_no, x.item_id, x.qty_micro, c) for x, c in zip(received, received_costs) if x.qty_micro)
-    actual = Counter((r.ref_line, r.item_id, r.qty_micro, r.value_cents) for r in receipts)
-    if (actual != expected or any(r.warehouse_id != note.warehouse_id or r.business_date != note.doc_date
-                                  or r.cogs_cents or r.negative_stock for r in receipts)):
-        return {"status": "held", "reason": "receipt"}
-    if receipts and note.warehouse_id not in ctx.own_warehouses:
-        return {"status": "held", "reason": "warehouse"}
 
     moves = ctx.moves.get(invoice.id, [])
     variances = ctx.variances.get(invoice.id, [])
@@ -166,7 +177,7 @@ def _evaluate(s, invoice, ctx):
     if set(cogs_by) != set(shares_by) or cogs_by != shares_by:
         return {"status": "held", "reason": "cogs_shares"}
 
-    prior, current = sum(received_costs), sum(invoice_costs)
+    current = sum(invoice_costs)
     delta = current - prior
     stock = sum(r.value_cents for r in moves)
     cogs = sum(r.cogs_cents for r in moves)
@@ -176,16 +187,19 @@ def _evaluate(s, invoice, ctx):
     # Posting iterates each origin item, and splits its signed difference into
     # same-sign rows. Net equality alone misses equal and opposite lost rows.
     per_item = Counter()
-    for line, cost in zip(billed, invoice_costs):
-        per_item[line.item_id] += cost
-    for line, cost in zip(received, received_costs):
-        per_item[line.item_id] -= cost
+    for sign, costs in ((1, billed_cost), (-1, received_cost)):
+        for key, cost in costs.items():
+            per_item[key] += sign * cost
+    if len(notes) > 1:                 # goods of several notes were followed as posting groups them
+        groups = [(item, ids) for item in {i for _, i in per_item} for _, ids, _ in inventory.inflow_groups(
+            s, invoice.tenant_id, item, [n for n in notes if (n.id, item) in per_item])]
+        per_item = {(item, *ids): sum(per_item[n, item] for n in ids) for item, ids in groups}
     magnitude = sum(abs(r.value_cents) + abs(r.cogs_cents) for r in moves) + sum(abs(v.amount_cents) for v in variances)
     if magnitude != sum(abs(c) for c in per_item.values()):
         return {"status": "held", "reason": "offsetting_rows"}
     # A zero net variance can still contain two opposing unresolved amounts.
     return {"status": "balanced_open" if variances else "balanced",
-            "delivery_note_id": note.id, "delivery_note_no": note.doc_no,
+            "delivery_note_id": invoice.matches_document_id, "delivery_note_no": ", ".join(sorted(n.doc_no for n in notes)),
             "received_cost_cents": prior, "invoiced_cost_cents": current, "difference_cents": delta,
             "stock_cents": stock, "cogs_cents": cogs, "open_cents": unsettled,
             "open_count": len(variances)}

@@ -284,6 +284,9 @@ def migrate(engine: Engine) -> None:
             if "loss_bp" not in {c["name"] for c in inspect(conn).get_columns("recipe_lines")}:
                 conn.exec_driver_sql("ALTER TABLE recipe_lines ADD COLUMN loss_bp INTEGER")
             _allow_an_invoice_twice_on_a_sale_line(conn)
+            # 0077: an invoice made before it is for one delivery note or none.
+            if "note_id" not in {c["name"] for c in inspect(conn).get_columns("supplier_document_lines")}:
+                conn.exec_driver_sql("ALTER TABLE supplier_document_lines ADD COLUMN note_id VARCHAR(36)")
             # 0065: papers made before it came of no order.
             if "order_id" not in {c["name"] for c in inspect(conn).get_columns("supplier_documents")}:
                 conn.exec_driver_sql("ALTER TABLE supplier_documents ADD COLUMN order_id VARCHAR(36)")

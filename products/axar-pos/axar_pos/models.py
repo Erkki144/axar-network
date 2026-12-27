@@ -1229,6 +1229,14 @@ class SupplierDocument(Base):
     posted_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     lines: Mapped[list["SupplierDocumentLine"]] = relationship(lazy="selectin", order_by="SupplierDocumentLine.line_no")
+    note_links: Mapped[list["SupplierInvoiceNote"]] = relationship(
+        lazy="selectin", foreign_keys="SupplierInvoiceNote.invoice_id", order_by="SupplierInvoiceNote.note_id", viewonly=True)
+
+    @property
+    def note_ids(self) -> list[str]:
+        """The delivery notes this invoice is for, also of a cancelled draft. Empty = not an invoice of received goods."""
+        one = self.matches_document_id or self.cancelled_matches_id
+        return [x.note_id for x in self.note_links] or ([one] if one else [])
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "supplier_id", "doc_type", "doc_no", name="uq_supplier_document"),
@@ -1236,6 +1244,20 @@ class SupplierDocument(Base):
         # multiple NULLs in a unique index. A non-NULL delivery note is claimable once.
         Index("uq_supplier_document_note_link", "tenant_id", "matches_document_id", unique=True),
     )
+
+
+class SupplierInvoiceNote(Base):
+    """One invoice for several delivery notes: all of them (``matches_document_id`` holds the first).
+    An invoice of one note has no rows here. ``active`` is false once the draft was cancelled."""
+    __tablename__ = "supplier_invoice_notes"
+
+    invoice_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), primary_key=True)
+    note_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+
+    __table_args__ = (Index("uq_supplier_invoice_note", "tenant_id", "note_id", unique=True,
+                            postgresql_where=text("active"), sqlite_where=text("active")),)
 
 
 class SupplierDocumentLine(Base):
@@ -1256,6 +1278,7 @@ class SupplierDocumentLine(Base):
     # PRODUCT CORE slice 1: the line as the supplier wrote it (shown beside our item in review)
     supplier_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     supplier_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    note_id: Mapped[str | None] = mapped_column(String(36), nullable=True)   # invoice of several notes: whose goods
     __table_args__ = (CheckConstraint("(pack_id IS NULL AND pack_count IS NULL) OR (pack_id IS NOT NULL AND pack_count IS NOT NULL AND pack_count > 0)",
                                       name="ck_doc_line_pack_pair"),)
 
