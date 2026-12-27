@@ -260,7 +260,9 @@ def supplier_credit(w):
     stock(w, "invoices")
     w.tap("#inv-credits")
     w.type("#cr-no", f"KR-{w.n}")
-    w.tap(f".cr-thing:has-text('TK-{w.n}') input[type=checkbox]")
+    pick = f".cr-thing:has-text('TK-{w.n}') input[type=checkbox]"
+    if not w.p.is_checked(pick):                                # the only thing owed is ticked already
+        w.tap(pick)
     return "#cr-save"
 
 
