@@ -463,7 +463,8 @@ function openNoteDialog(p) {
     };
     save.addEventListener('click', () => apply(input.value));
     clear.addEventListener('click', () => apply(''));
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(input.value); });
+    // The same key press must not reach the button that gets the focus back when the dialog closes (F131).
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(input.value); } });
     c.append(input, chips, msg, save, clear);
     input.focus();
   });
@@ -846,7 +847,7 @@ function openFreeAmountDialog(p) {
       announce(`${p.name} ${formatEuro(cents)} lisatud`);
     };
     ok.addEventListener('click', add);
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });    // as in the note (F131)
     c.append(title, hint, label, input, pad, msg, ok);
   });
   $('free-amount')?.focus();
@@ -2132,8 +2133,26 @@ function salesTable(sales, { withDate = false } = {}) {
 
 // ----------------------------------------------------------------------- modal
 
+// UX-4 (#60): while a dialog or the PIN screen is up, everything behind it is inert - Tab, Enter and a
+// barcode/keyboard wedge cannot add a product, switch view or open the drawer menu behind an open
+// payment (found: a product added behind the cash dialog vanished from the basket after the sale).
+// One observer covers every path that shows or hides them, including the recovery screen.
+function syncInert() {
+  const auth = !$('auth-screen').hidden;
+  const blocked = auth || !$('modal').hidden;
+  document.querySelector('.app-shell').inert = blocked;
+  $('mini-cart').inert = blocked;
+  $('modal').inert = auth;
+}
+new MutationObserver(syncInert).observe($('modal'), { attributes: true, attributeFilter: ['hidden'] });
+new MutationObserver(syncInert).observe($('auth-screen'), { attributes: true, attributeFilter: ['hidden'] });
+let modalOpener = null;
+const canFocus = (b) => b && b.isConnected && !b.disabled && !b.hidden && !b.closest('[inert]') && b.getClientRects().length > 0;
+
 function openModal(build) {
-  const overlay = $('modal'); overlay.hidden = false;
+  const overlay = $('modal');
+  if (overlay.hidden) { const a = document.activeElement; modalOpener = a && a !== document.body && !overlay.contains(a) ? a : null; }
+  overlay.hidden = false; syncInert();
   const content = $('modal-content'); content.replaceChildren();
   build(content);
   const focusable = content.querySelector('input, button.primary-btn, button');
@@ -2147,9 +2166,14 @@ function closeModal() {
   if (S.recovery) return; // recovery screen is blocking until resolved
   if (S.moving?.state === 'sending') return;
   S.moving = null;
-  $('modal').hidden = true;
+  $('modal').hidden = true; syncInert();
   renderBasket();
-  const pay = $('pay-button'); if (!pay.hidden && !pay.disabled) pay.focus();
+  // Focus goes back where the cashier was; if that button is gone (e.g. "Ava kassa" became the drawer
+  // menu), to the payment button, else the first product - never lost on <body>, never an input (a
+  // focused input pops the tablet keyboard up).
+  const opener = modalOpener; modalOpener = null;
+  const next = [opener, $('pay-button'), document.querySelector('#product-grid .product:not([disabled])')].find(canFocus);
+  if (next) next.focus();
 }
 const stateBox = (cls, text) => { const d = el('div', `pay-state ${cls}`, text); d.setAttribute('role', cls === 'error' || cls === 'unconfirmed' ? 'alert' : 'status'); return d; };
 
