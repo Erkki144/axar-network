@@ -112,6 +112,14 @@ def test_goods_that_are_in_the_recipe_already_are_added_together(u):
     assert recipe(u, u["b"]) == {u["onion"]: 250_000}
 
 
+def test_goods_written_on_two_lines_are_swapped_once(u):
+    save(u, u["a"], [(u["pot"], 200_000), (u["onion"], 50_000), (u["pot"], 100_000)])
+    a, = [x for x in used(u)["recipes"] if x["product_id"] == u["a"]["id"]]
+    assert a["qty_micro"] == 300_000
+    assert change(u, [swap(a, u["sweet"])]).status_code == 200
+    assert recipe(u, u["a"]) == {u["sweet"]: 300_000, u["onion"]: 50_000}
+
+
 def test_one_refusal_changes_nothing(u):
     rows, before = used(u)["recipes"], versions(u)
     soup, = [x for x in rows if x["output_item_id"]]
@@ -146,6 +154,54 @@ def test_a_recipe_the_sales_do_not_follow_is_shown_but_not_switched_on(u):
 def test_goods_of_nobody_are_not_found(u):
     assert u["adm"].get(f"{INV}/items/999/used-in").status_code == 404
     assert u["adm"].post(f"{INV}/items/999/used-in", {"lines": [{"recipe_id": 1, "item_id": 1, "qty_micro": 1}]}).status_code == 404
+
+
+def cost(u, lines, item="pot", who="adm"):
+    r = u[who].post(f"{INV}/items/{u[item]}/used-in/preview", {"lines": lines})
+    assert r.status_code == 200, r.text
+    return {x["recipe_id"]: x for x in r.json()}
+
+
+def buy(u, item, qty, net, warehouse="w1"):
+    adm = u["adm"]
+    d = adm.post(f"{INV}/documents", {
+        "supplier_id": adm.get(f"{INV}/suppliers").json()[0]["id"], "doc_type": "delivery_note", "doc_no": f"H-{item}-{warehouse}",
+        "doc_date": "2026-03-10", "warehouse_id": u[warehouse], "freight_cents": 0, "matches_document_id": None,
+        "lines": [{"item_id": item, "qty_micro": qty, "net_cents": net, "vat_rate_bp": 2400}]}).json()
+    assert adm.post(f"{INV}/documents/{d['id']}/post").status_code == 200
+
+
+def test_the_cost_shown_before_is_the_cost_of_the_recipe_after(u):
+    buy(u, u["onion"], 10 * KG, 2000)
+    rows = used(u)["recipes"]
+    a, = [x for x in rows if x["product_id"] == u["a"]["id"]]
+    got = cost(u, [swap(x, u["sweet"]) for x in rows])
+    assert got[a["recipe_id"]]["then"] == {"no_price": ["Bataat"], "cost_cents": None, "food_cost_bp": None}     # not a sum too small
+    buy(u, u["sweet"], 10 * KG, 8000)                                 # 8 euros a kilo, the potatoes 5
+    lines, before = [swap(x, u["sweet"]) for x in rows], versions(u)
+    got = cost(u, lines)
+
+    def page(x):                                                       # what the page of the recipe itself says
+        q = f"product_id={x['product_id']}" if x["product_id"] else f"output_item_id={x['output_item_id']}"
+        r = u["adm"].get(f"{INV}/recipes?{q}").json()
+        c = u["adm"].post(f"{INV}/recipes/preview", {"product_id": r["product_id"], "yield_micro": r["yield_micro"], "lines": r["lines"]}).json()
+        return c["cost_per_unit_cents"], c.get("food_cost_bp")
+    now = {x["recipe_id"]: page(x) for x in rows}
+    assert versions(u) == before                                       # looking saves nothing
+    assert change(u, lines).status_code == 200
+    for x in rows:
+        c = got[x["recipe_id"]]
+        assert (c["now"]["cost_cents"], c["now"]["food_cost_bp"]) == now[x["recipe_id"]]
+        assert (c["then"]["cost_cents"], c["then"]["food_cost_bp"]) == page(x)
+    assert got[a["recipe_id"]]["then"]["cost_cents"] == 170            # 0.2 kg x 8 euros and 50 g x 2 euros
+    assert got[a["recipe_id"]]["now"]["cost_cents"] == 110
+
+
+def test_the_cost_of_a_recipe_changed_meanwhile_is_not_guessed(u):
+    rows = used(u)["recipes"]
+    save(u, u["b"], [(u["pot"], 350_000)])
+    r = u["adm"].post(f"{INV}/items/{u['pot']}/used-in/preview", {"lines": [swap(x, u["sweet"]) for x in rows]})
+    assert r.status_code == 409
 
 
 @pytest.mark.skipif(not os.environ.get("AXAR_TEST_PG"), reason="needs PostgreSQL")

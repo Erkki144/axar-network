@@ -97,6 +97,8 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    #355: tellimus on dokument (teel, osaliselt saabunud, lõpetatud); teel olevat kaupa ei
    pakuta uuesti; saabunud kauba arve või saateleht on tellimusest ette täidetud.
    Mustand `claude/order-any-goods`: tellida saab ka kaupa, mis ei ole alla miinimumi, ja teha tellimuse ilma puuduseta.
+   Mustand `claude/nice-cray-xbdsrh`: teel olevat kaupa ei saa kasutusest võtta (F120); tellimata kaup tellimuse
+   mustandil on tellimisnimekirjas näha (F121); kauba nupp „Muuda“ mahub telefoni ekraanile (F122).
    Veel puudu: saatmine programmist.
 7. Arve dokument firmakliendile (PDF, saatmine).
 8. Raamatupidamise väljund valitud programmi.
@@ -107,6 +109,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    midagi seda kasutab. Veel puudu: kahe sama kauba kokkupanek.
    Mustand `claude/goods-used-in`: kauba juures on näha, millistes retseptides seda kasutatakse ja kui palju; seal saab
    koguse parandada või kauba kõigis või osas retseptides teise vastu vahetada (uued versioonid, müüdu ei muutu).
+   Mustand `claude/swap-cost`: enne salvestamist on iga retsepti juures näha senine ja uus omahind.
 
 ## 4. Suuremad otsused hiljemaks
 
