@@ -571,7 +571,7 @@ JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_retu
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {goods_edit, product, product_new_group, product_card, variant, price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
+WHOLE_COMPANY = {goods_edit, recipe, swap_goods, ready_goods, product, product_new_group, product_card, variant, price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, goods: 2, goods_edit: 3, goods_group: 2,
@@ -737,10 +737,15 @@ def test_the_costs_of_another_place_are_a_dash_and_the_page_says_why(browser, au
     row = body.locator(".inv-batches tbody tr")
     look("batches", row.filter(has_text=far).first, row.filter(has_not_text=far).first)
     assert row.locator("details").count() == (2 if owner else 1)
+    if not owner:                                                    # only reads it (F125)
+        soup = next(x["id"] for x in w.api("GET", "/api/v1/inventory/offers") if x["name"] == "Päevasupp")
+        w.api("POST", "/api/v1/inventory/recipes", {"product_id": soup, "valid_from": "2026-01-01",
+                                                    "lines": [{"item_id": w.goods["Kartul"], "qty_micro": 200_000}]})
     stock(w, "recipes")
     w.go(".inv-offer[data-offer='Päevasupp']")
-    w.pick("#recipe-lines .recipe-line .inv-item", label="Kartul (kg)")
-    w.type("#recipe-lines .recipe-line .inv-qty", "200")
+    if owner:
+        w.pick("#recipe-lines .recipe-line .inv-item", label="Kartul (kg)")
+        w.type("#recipe-lines .recipe-line .inv-qty", "200")
     expect(w.p.locator("#cost-per-portion")).to_contain_text("€")
     expect(w.p.locator("#recipe-cost").get_by_text("sinu koha lao hindadega")).to_have_count(0 if owner else 1)
     assert w.errors == []
@@ -773,6 +778,60 @@ def test_a_lost_save_is_still_the_same_one_after_another_was_saved(browser, auth
     w.p.clock.fast_forward(11 * 60 * 1000)
     n, said = save("Kevad")
     assert n == 3 and "on juba olemas" in said
+    w.ctx.close()
+
+
+def test_a_place_manager_reads_recipes_and_makes_batches(browser, auth_server):  # noqa: F811
+    """F125: recipes hold in every place. On the phone the manager sees what goes in and what it costs, and no field to fill."""
+    w = Work(browser, auth_server, "manager")
+    p, offer = w.p, next(x for x in w.api("GET", "/api/v1/inventory/offers") if x["stock_mode"] != "item")
+    w.api("POST", "/api/v1/inventory/recipes", {"product_id": offer["id"], "valid_from": "2026-01-01",
+                                                "lines": [{"item_id": w.goods["Kartul"], "qty_micro": 250_000}]})
+    group = w.api("POST", "/api/v1/inventory/item-groups", {"name": "Kuivained", "parent_id": None})["id"]
+    w.api("POST", f"/api/v1/inventory/items/{w.goods['Jahu']}/packs", {"name": "Kott 25 kg", "qty_micro": 25_000_000})
+    w.visit()
+
+    def shot(name):
+        if os.environ.get("AXAR_SHOTS"):
+            p.screenshot(path=f"{os.environ['AXAR_SHOTS']}/{name}.png", full_page=True)
+
+    def only_read(box, *words):
+        for x in words:
+            expect(p.locator(box)).to_contain_text(x)
+        expect(p.locator(f"{box} :is(input, select, button.primary-btn):visible")).to_have_count(0)
+    everywhere = "Retsept kehtib kõigis müügikohtades"
+    stock(w, "recipes")
+    p.locator(f".inv-offer[data-offer='{offer['name']}']").click()
+    only_read("#recipe-editor", "Kartul", "250 g", "Omahind portsjonis", "0,50", "sinu koha lao hindadega", everywhere)
+    expect(p.get_by_text(f"Retsept: {offer['name']}")).to_be_in_viewport()       # not under the whole list
+    shot("recipe-read")
+    p.locator(".inv-offer:not(.selected)").first.click()
+    only_read("#recipe-editor", everywhere)
+    stock(w, "production")
+    expect(p.locator("#prod-item option[value=new]")).to_have_count(0)
+    p.select_option("#prod-item", label="Taigen (kg)")
+    only_read("#prod-editor > .inv-cost", "Jahu", "500 g", "1,00")
+    expect(p.locator("#prod-editor")).to_contain_text("Ühest partiist valmib 1 kg")
+    expect(p.locator("#prod-recipe-save")).to_have_count(0)
+    shot("batch-read")
+    p.click("#prod-go")
+    expect(p.locator("#inv-body")).to_contain_text("Toodetud 1 kg Taigen")
+    stock(w, "items")
+    expect(p.locator(".item-pick, .grp-move:visible")).to_have_count(0)
+    p.click(f"[data-group='{group}']")
+    expect(p.locator("#grp-add")).to_have_text("+ Alamrühm")                    # the group is open
+    expect(p.locator("#grp-rename, #grp-archive")).to_have_count(0)
+    p.click("[data-group='all']")
+    p.click("[aria-label='Kus kasutatakse: Jahu']")
+    only_read(".use-box", "Taigen", "500 g", everywhere)
+    shot("use-read")
+    stock(w, "stock")
+    p.locator("#inv-body tbody tr", has_text="Jahu").get_by_role("button").first.click()
+    p.click("#inv-packs > summary")
+    expect(p.locator("[data-pack='Kott 25 kg']")).to_be_visible()
+    expect(p.locator("[data-pack] button")).to_have_count(0)
+    expect(p.locator("#pack-add")).to_be_visible()
+    assert w.errors == []
     w.ctx.close()
 
 

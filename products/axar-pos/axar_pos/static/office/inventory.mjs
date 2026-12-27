@@ -371,7 +371,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       } catch (e) { fail(e); }
     });
     tools.append(field(g ? 'Alamrühma nimi' : 'Uue rühma nimi', gName), gAdd);
-    if (g) {
+    if (g && wholeCompany()) {
       const ren = el('button', 'secondary-btn', 'Nimeta ümber'); ren.type = 'button'; ren.id = 'grp-rename';
       press(ren, 'click', async () => {
         if (!gName.value.trim()) { refuse(msg, 'Kirjuta uus nimi lahtrisse.', gName); return; }
@@ -412,14 +412,14 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     capNote.textContent = capped ? `Näitan ${ROW_CAP} / ${found.length}. Kirjuta otsingusse ja vajuta Enter või vali kitsam rühm.` : '';
     const table = el('table', 'sales-table grp-items'); const th = el('thead'); const hr = el('tr');
     const all = el('input'); all.type = 'checkbox'; all.id = 'item-pick-all'; all.setAttribute('aria-label', 'Vali kõik nähtavad');
-    const allLabel = el('label', 'grp-pick'); if (sel !== 'off') allLabel.append(all);
+    const allLabel = el('label', 'grp-pick'); const picks = sel !== 'off' && wholeCompany(); if (picks) allLabel.append(all);
     const h0 = el('th'); h0.append(allLabel); hr.append(h0);
     for (const h of ['Kaup', 'Kood', 'Liik', 'Ühik', 'Rühm', '']) hr.append(el('th', null, h));
     th.append(hr); const tb = el('tbody');
     for (const r of rows) {
       const tr = el('tr'); tr.dataset.item = r.sku; tr.dataset.name = `${r.name} ${r.sku}`.toLocaleLowerCase('et');
       const pick = el('input', 'item-pick'); pick.type = 'checkbox'; pick.value = String(r.id); pick.setAttribute('aria-label', `Vali ${r.name}`);
-      const lab = el('label', 'grp-pick'); if (sel !== 'off') lab.append(pick); const c0 = el('td'); c0.append(lab);
+      const lab = el('label', 'grp-pick'); if (picks) lab.append(pick); const c0 = el('td'); c0.append(lab);
       tr.append(c0, el('td', null, r.name), el('td', null, r.sku), el('td', null, ITEM_KIND_ET[r.kind] || r.kind), el('td', null, UOM_ET[r.uom]), el('td', 'grp-path', path(r.group_id)));
       const edit = el('button', 'secondary-btn item-edit-open', 'Muuda'); edit.type = 'button'; edit.setAttribute('aria-label', `Muuda: ${r.name}`);
       edit.addEventListener('click', () => {
@@ -487,7 +487,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     mv.append(field('Tõsta valitud kaubad rühma', to), pv);
     if (keep.ok) msg.append(stateBox('ok', keep.ok));
     for (const x of [mv, table]) x.dataset.noDraft = '';                   // ticks and the target group are not typing
-    for (const x of [tools, nf, mv, plan]) x.hidden = sel === 'off';         // what is typed there stays
+    for (const x of [tools, nf]) x.hidden = sel === 'off'; for (const x of [mv, plan]) x.hidden = !picks;         // what is typed there stays
     pane.append(tools, nf, ...(editing ? [editing] : []), msg, field('Otsing', q), capNote, table, mv, plan);
     wrap.append(tree, pane);
     body.append(wrap);
@@ -1967,7 +1967,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         const about = [made, x.later && `kehtib alates ${x.valid_from}`, !x.in_use && 'praegu seda retsepti ei kasutata'].filter(Boolean).join('; ');
         if (about) c1.append(el('div', 'muted', about));
         const c2 = el('td', 'num'); c1.dataset.label = 'Retsept'; c2.dataset.label = 'Kogus';
-        if (!x.in_use) { c2.append(el('span', null, exactQty(x.qty_micro, r.uom))); name.append(open); tr.append(c1, c2); tb.append(tr); return null; }
+        if (!x.in_use || !wholeCompany()) { c2.append(el('span', null, exactQty(x.qty_micro, r.uom))); name.append(open); tr.append(c1, c2); tb.append(tr); return null; }
         name.append(lab, open);
         const qty = el('input', 'use-qty'); qty.inputMode = 'decimal'; qty.setAttribute('aria-label', `${x.name}: kogus`);
         const unit = unitPick('use-unit', false); const want = el('span', 'ord-want'); want.append(qty, unit);
@@ -2037,8 +2037,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       const fresh = newIngredient((made) => { addNewGoods(box); to.value = String(made.id); to.dispatchEvent(new Event('change', { bubbles: true })); });
       swap.append(fresh);
       if (rows.length) box.append(swap, table, msg, el('p', 'muted', 'Muudatus kehtib tänasest kõigis kohtades. Varem müüdu ja tehtu ei muutu.'),
-        ...(wholeCompany() ? [] : [el('p', 'muted', 'Omahind on arvutatud sinu koha lao hindadega.')]), acts);
-      else box.append(table, msg);
+        acts);
+      else box.append(table, msg, ...(wholeCompany() ? [] : [everywhere()]));
     };
     draw(await load());
     return box;
@@ -2063,7 +2063,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         await api(`/api/v1/inventory/packs/${x.id}`, { method: 'PUT', body: { active: !x.active } });
         packCache.delete(r.item_id); box.replaceWith(await packsPanel(r)); document.getElementById('inv-packs').open = true;
       });
-      li.append(tog); list.append(li);
+      if (wholeCompany()) li.append(tog); list.append(li);
     }
     if (!all.length) list.append(el('li', 'muted', 'Pakendeid pole. Lisa, kui kaup tuleb kotis, kastis või pudelis.'));
     const f = el('form', 'inv-pack-form'); f.noValidate = true;
@@ -2476,7 +2476,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         const now = body.querySelector('#recipe-editor');
         if (o.id !== st.recipeOffer && work.in(now)) st.recipes.set(st.recipeOffer, now);
         else if (o.id === st.recipeOffer && work.in(now)) return;                      // already open, with work in it
-        st.recipeOffer = o.id; renderRecipes(body);
+        st.recipeOffer = o.id;
+        renderRecipes(body).then(() => {           // on a phone the recipe is under the whole list
+          const at = body.querySelector('#recipe-editor'); if (at && at.getBoundingClientRect().top > window.innerHeight / 2) at.scrollIntoView();
+        });
       });
       list.append(b);
     }
@@ -2485,7 +2488,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     wrap.append(list, editor);
     body.append(wrap);
     if (wholeCompany()) body.append(recipeFile.box(async () => { await loadMasters(); await renderRecipes(body); }));
-    if (!st.recipeOffer) { editor.append(el('p', 'muted-p', 'Vali vasakult menüütoode, et muuta selle retsepti või siduda see laokaubaga.')); return; }
+    if (!st.recipeOffer) { editor.append(el('p', 'muted-p', 'Vali vasakult menüütoode, ' + (wholeCompany() ? 'et muuta selle retsepti või siduda see laokaubaga.' : 'et näha, mida selle müük laost võtab.'))); return; }
     if (kept) {
       kept.querySelector('#inv-kept')?.remove(); addNewGoods(kept);
       kept.prepend(keptBar(() => { work.settle(kept); renderRecipes(body); }));
@@ -2499,12 +2502,19 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     };
     if (offer.stock_mode === 'item') { editor.append(el('div', 'section-label', `Laokaup: ${offer.name}`), stockLink(offer, redraw)); return; }
     await recipeEditor(editor, offer, redraw);
-    editor.append(el('div', 'section-label', 'Või müü valmis laokaupa'), stockLink(offer, redraw));
+    if (wholeCompany()) editor.append(el('div', 'section-label', 'Või müü valmis laokaupa'), stockLink(offer, redraw));
   }
 
   /** The recipe of one offer, drawn into ``editor``; ``redraw`` runs after a new version is saved. */
   async function recipeEditor(editor, offer, redraw) {
     const { data: current } = await api(`/api/v1/inventory/recipes?product_id=${offer.id}`);
+    if (!wholeCompany()) {                         // F125: seen with the quantities and the own cost, nothing to fill in
+      const seen = el('div', 'inv-cost'); seen.id = 'recipe-cost';
+      editor.append(el('div', 'section-label', `Retsept: ${offer.name}`), el('p', 'muted', !current ? 'Retsepti veel pole.'
+        : `Kehtib alates ${current.valid_from}. Kogused ühe portsjoni kohta.${offer.stock_mode === 'recipe' ? '' : ' Praegu müük seda ei kasuta.'}`), seen, everywhere());
+      if (current) costPreview(seen, () => ({ body: { product_id: offer.id, lines: linesOf(current) } }), (data) => renderCost(seen, data))();
+      return;
+    }
     editor.append(el('div', 'section-label', `Retsept: ${offer.name}`),
       el('p', 'muted', current ? `Kehtiv versioon ${current.version} (alates ${current.valid_from}). Salvestamine loob uue versiooni; vanad müügid ei muutu.${offer.stock_mode === 'recipe' ? '' : ' Praegu müük seda ei kasuta; salvestamine võtab selle kasutusse.'}` : 'Retsepti veel pole. Koostisosad ühe portsjoni kohta.'));
     const rows = el('div', 'inv-lines'); rows.id = 'recipe-lines';
@@ -2623,7 +2633,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       if (panes[way]) return;                      // drawn before: what was typed there is kept
       const pane = el('div', 'inv-editor'); pane.dataset.way = way; panes[way] = pane; area.append(pane);
       if (way === 'recipe') {
-        if (offer.stock_mode === 'item') { pane.append(el('p', 'muted', 'Praegu müük võtab laokauba. Retsepti jaoks eemalda enne seos laokaubaga.')); return; }
+        if (offer.stock_mode === 'item') { pane.append(el('p', 'muted', wholeCompany() ? 'Praegu müük võtab laokauba. Retsepti jaoks eemalda enne seos laokaubaga.' : 'Müük võtab laokauba, mitte retsepti.')); return; }
         try { await recipeEditor(pane, offer, () => redraw('Retsept salvestatud. Järgmised müügid võtavad laost selle koostisosad.')); }
         catch (e) { panes[way] = null; pane.replaceChildren(stateBox('error', errText(e))); }
       } else if (way === 'item') pane.append(stockLink(offer, (version) => redraw('Laokauba seos muudetud.', version)));
@@ -2638,6 +2648,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     await show(offer.stock_mode);
   }
 
+  const everywhere = () => el('p', 'muted', 'Retsept kehtib kõigis müügikohtades: seda muudab omanik või kõigi kohtade juht.');
   const elsewhere = () => el('p', 'muted', 'See seos kehtib kõigis müügikohtades: seda muudab omanik või kõigi kohtade juht.');
 
   function noStock(offer, product, label, redraw) {
@@ -2848,7 +2859,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     const outputs = inUse(st.items).filter((x) => x.kind !== 'resale');
     const pick = el('select'); pick.id = 'prod-item'; pick.setAttribute('aria-label', 'Mida toodetakse');
     pick.append(option('', '– vali valmistoode –'), ...outputs.map((x) => option(x.id, `${x.name} (${UOM_ET[x.uom] || x.uom})`, x.id === st.prodItem)),
-      option('new', '+ uus valmistoode'));
+      ...(wholeCompany() ? [option('new', '+ uus valmistoode')] : []));
     const head = el('div', 'inv-form transfer-form'); head.append(field('Valmistoode', pick));
     body.append(head);
     const area = el('div', 'inv-editor'); area.id = 'prod-editor'; body.append(area);
@@ -2886,6 +2897,20 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
   async function renderBatchRecipe(area, out, body) {
     const { data: current } = await api(`/api/v1/inventory/recipes?output_item_id=${out.id}`);
     const u = UOM_ET[out.uom] || out.uom;
+    const showCost = (box) => (data) => {
+      const per = el('strong', null, `${formatEuro(data.cost_per_unit_cents)}/${u}`); per.id = 'prod-unit-cost';
+      const line = el('div', 'summary-line'); line.append(el('span', null, `Partii omahind ${formatEuro(data.batch_cost_cents)}, ühik`), per);
+      box.replaceChildren(line);
+      if (data.lines.some((x) => x.no_cost_yet)) box.append(el('p', 'muted', 'Osal koostisosadel pole veel ostuhinda – kinnita nende ostuarve.'));
+    };
+    if (!wholeCompany()) {                         // F125: what goes in and what comes out; making it stays open
+      const seen = el('div', 'inv-cost'); seen.id = 'prod-cost';
+      area.append(el('div', 'section-label', `Partii retsept: ${out.name}`), el('p', 'muted', current
+        ? `Kehtib alates ${current.valid_from}. Ühest partiist valmib ${exactQty(current.yield_micro, out.uom)}.` : 'Retsepti veel pole.'), seen, everywhere());
+      if (!current) return;
+      costPreview(seen, () => ({ body: { yield_micro: current.yield_micro, lines: linesOf(current) } }), (data) => { showCost(seen)(data); seen.prepend(costLines(data)); })();
+      area.append(produceForm(out, current, body)); return;
+    }
     area.append(el('div', 'section-label', `Partii retsept: ${out.name}`),
       el('p', 'muted', current ? `Kehtiv versioon ${current.version} (alates ${current.valid_from}). Salvestamine loob uue versiooni; tehtud partiid ei muutu.`
         : 'Retsepti veel pole. Kirjuta, mis ühte partiisse kulub ja kui palju sellest valmib.'));
@@ -2896,12 +2921,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     const preview = costPreview(cost, () => {
       const { lines, problems } = readRecipeLines(rows); const y = parseQty(yieldIn.value);
       return { problems, body: problems.length || !lines.length || y === null ? null : { lines, yield_micro: y } };
-    }, (data) => {
-      const per = el('strong', null, `${formatEuro(data.cost_per_unit_cents)}/${u}`); per.id = 'prod-unit-cost';
-      const line = el('div', 'summary-line'); line.append(el('span', null, `Partii omahind ${formatEuro(data.batch_cost_cents)}, ühik`), per);
-      cost.replaceChildren(line);
-      if (data.lines.some((x) => x.no_cost_yet)) cost.append(el('p', 'muted', 'Osal koostisosadel pole veel ostuhinda – kinnita nende ostuarve.'));
-    });
+    }, showCost(cost));
     const addRow = rowAdder(rows, preview, st.items.filter((x) => x.id !== out.id), 'Kogus partiis', false, out.id);
     for (const ln of current?.lines || []) addRow(ln.item_id, ln.qty_micro);
     if (!current) addRow();
@@ -3004,8 +3024,9 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     return { lines, problems };
   }
 
-  function renderCost(box, d) {
-    box.replaceChildren();
+  const linesOf = (recipe) => recipe.lines.map((x) => ({ item_id: x.item_id, qty_micro: x.qty_micro }));
+
+  function costLines(d) {
     const tbl = el('table', 'sales-table'); const tb = el('tbody');
     for (const ln of d.lines) {
       const tr = el('tr');
@@ -3013,7 +3034,10 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
         el('td', 'num', ln.no_cost_yet ? 'hind puudub' : formatEuro(ln.cost_cents)));
       tb.append(tr);
     }
-    tbl.append(tb);
+    tbl.append(tb); return tbl;
+  }
+
+  function renderCost(box, d) {
     const sum = el('div', 'inv-summary');
     const pct = d.food_cost_bp == null ? '—' : `${(d.food_cost_bp / 100).toLocaleString('et-EE', { maximumFractionDigits: 1 })} %`;
     for (const [k, v, id] of [['Omahind portsjonis', formatEuro(d.cost_per_unit_cents), 'cost-per-portion'],
@@ -3022,7 +3046,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
       const row = el('div', 'summary-line'); const val = el('strong', null, v); val.id = id;
       row.append(el('span', null, k), val); sum.append(row);
     }
-    box.append(tbl, sum);
+    box.replaceChildren(costLines(d), sum);
     if (d.lines.some((x) => x.no_cost_yet)) box.append(el('p', 'muted', 'Osal koostisosadel pole veel ostuhinda – kinnita nende ostuarve.'));
   }
 

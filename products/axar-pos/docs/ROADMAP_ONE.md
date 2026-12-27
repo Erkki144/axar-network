@@ -118,6 +118,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    Mustand `claude/goods-used-in`: kauba juures on näha, millistes retseptides seda kasutatakse ja kui palju; seal saab
    koguse parandada või kauba kõigis või osas retseptides teise vastu vahetada (uued versioonid, müüdu ei muutu).
    Mustand `claude/swap-cost`: enne salvestamist on iga retsepti juures näha senine ja uus omahind.
+   Mustand `claude/recipes-whole-company`: ühe koha juht näeb retsepte, aga ei muuda neid (F125, omaniku otsus 27.12).
 
 ## 4. Suuremad otsused hiljemaks
 
