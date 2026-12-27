@@ -54,5 +54,6 @@ number, so the history is one straight line.
 | 0074 | `items.allergens` (which of the 14 allergens the goods contain; NULL = nobody has checked) | `claude/allergens` | draft; comes after 0054 (0066-0073 are held by other drafts); whichever merges later moves its `down_revision` |
 | 0075 | `recipe_lines.loss_bp` (the share of an ingredient that is thrown away; `qty_micro` stays what stock gives) | `claude/recipe-loss` | draft; comes after 0074 |
 | 0076 | `late_cost_shares.part` (one invoice may reach the same sale line more than once, F146) | `claude/late-cost-parts` | draft; comes after 0075 |
+| 0077 | `supplier_invoice_notes`, `supplier_document_lines.note_id` (one invoice for several delivery notes) | `claude/collective-invoice` | draft; comes after 0076 |
 
 When a PR merges, update this table in the same PR.

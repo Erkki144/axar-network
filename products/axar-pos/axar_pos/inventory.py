@@ -60,6 +60,7 @@ from .models import (
     Supplier,
     SupplierDocument,
     SupplierDocumentLine,
+    SupplierInvoiceNote,
     SupplierReturn,
     Warehouse,
 )
@@ -495,6 +496,7 @@ class DocLine:
     supplier_name: str | None = None
     supplier_code: str | None = None
     remember_name: bool = False
+    note_id: str | None = None                      # invoice of several delivery notes: the one these goods came with
 
 
 # --- packs (P1, #60 product chain) -------------------------------------------------------------
@@ -574,7 +576,15 @@ def _bought_for(tenant_id: str, warehouse_ids: set[int] | None) -> list:
     notes = select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
                                               SupplierDocument.warehouse_id.in_(warehouse_ids))
     return [SupplierDocument.warehouse_id.in_(warehouse_ids),
-            or_(SupplierDocument.matches_document_id.is_(None), SupplierDocument.matches_document_id.in_(notes))]
+            or_(SupplierDocument.matches_document_id.is_(None), SupplierDocument.matches_document_id.in_(notes)),
+            SupplierDocument.id.not_in(_with_a_note_elsewhere(tenant_id, warehouse_ids))]
+
+
+def _with_a_note_elsewhere(tenant_id: str, warehouse_ids: set[int]):
+    """Invoices of several delivery notes, one of them of another warehouse than these."""
+    note = aliased(SupplierDocument)
+    return select(SupplierInvoiceNote.invoice_id).join(note, note.id == SupplierInvoiceNote.note_id).where(
+        SupplierInvoiceNote.tenant_id == tenant_id, note.warehouse_id.not_in(warehouse_ids))
 
 
 def last_prices(s: Session, tenant_id: str, item_id: int, *, warehouse_ids: set[int] | None = None) -> list[dict]:
@@ -671,6 +681,30 @@ def _resolve_line_qty(s: Session, tenant_id: str, supplier_id: int, ln: DocLine)
 CANCELLED_KEY = "tühistatud:"
 
 
+def invoices_of(s: Session, tenant_id: str, note_ids) -> list[tuple[str, str]]:
+    """(delivery note, its live invoice): the draft or posted invoice that names the note, alone or among others."""
+    D, L = SupplierDocument, SupplierInvoiceNote
+    ids = list(note_ids)
+    return sorted({*s.execute(select(D.matches_document_id, D.id).where(D.tenant_id == tenant_id, D.matches_document_id.in_(ids)))
+                   .tuples(), *s.execute(select(L.note_id, L.invoice_id).where(
+                       L.tenant_id == tenant_id, L.active.is_(True), L.note_id.in_(ids))).tuples()})
+
+
+def open_notes(s: Session, tenant_id: str, supplier_id: int, *, invoice_id: str | None = None,
+               warehouse_ids: set[int] | None = None) -> list[SupplierDocument]:
+    """The supplier's posted delivery notes no invoice has come for, and those of the draft ``invoice_id`` itself."""
+    D, L = SupplierDocument, SupplierInvoiceNote
+    taken = [select(D.matches_document_id).where(D.tenant_id == tenant_id, D.matches_document_id.is_not(None), D.id != (invoice_id or "")),
+             select(L.note_id).where(L.tenant_id == tenant_id, L.active.is_(True), L.invoice_id != (invoice_id or ""))]
+    return sorted(s.scalars(select(D).where(
+        D.tenant_id == tenant_id, D.supplier_id == supplier_id, D.doc_type == "delivery_note", D.status == "posted",
+        *(D.id.not_in(x) for x in taken), *([] if warehouse_ids is None else [D.warehouse_id.in_(warehouse_ids)]))
+        .order_by(D.doc_date.desc(), D.doc_no).limit(MAX_NOTES)), key=lambda d: (d.doc_date, d.doc_no))
+
+
+MAX_NOTES = 60                   # delivery notes on one invoice: every day of a month, twice
+
+
 def cancel_draft(s: Session, tenant_id: str, document_id: str) -> dict:
     """draft -> cancelled exactly once (compare-and-swap, so it can never race a posting). The caller
     commits, together with its audit row.
@@ -695,8 +729,10 @@ def cancel_draft(s: Session, tenant_id: str, document_id: str) -> dict:
     if res.rowcount != 1:
         s.rollback()
         raise NotADraft("this document is no longer a draft")
-    if doc.doc_type == "delivery_note" and s.scalar(select(SupplierDocument.id).where(
-            SupplierDocument.tenant_id == tenant_id, SupplierDocument.matches_document_id == document_id).limit(1)):
+    s.execute(update(SupplierInvoiceNote).where(SupplierInvoiceNote.invoice_id == document_id,
+                                                SupplierInvoiceNote.tenant_id == tenant_id)
+              .values(active=False).execution_options(synchronize_session=False))
+    if doc.doc_type == "delivery_note" and invoices_of(s, tenant_id, [document_id]):
         s.rollback()
         raise NoteHasInvoice("this delivery note has an invoice: remove the invoice draft first")
     s.expire(doc)
@@ -705,7 +741,7 @@ def cancel_draft(s: Session, tenant_id: str, document_id: str) -> dict:
 
 def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: str, doc_no: str, doc_date: date,
                     warehouse_id: int, lines: list[DocLine], freight_cents: int, actor: str, now: datetime,
-                    matches_document_id: str | None = None,
+                    matches_document_id: str | None = None, note_ids: list[str] | None = None,
                     on_learned: Callable[[dict], None] | None = None, review: bool = False,
                     replaces_document_id: str | None = None,
                     on_replaced: Callable[[dict, str], None] | None = None,
@@ -714,8 +750,16 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     re-pointed), BEFORE the single commit, so the caller's audit row joins the same transaction.
     ``replaces_document_id``: this is the corrected version of that draft. The old one is cancelled in
     the same transaction, or - if this one is refused - stays exactly as it was.
+    ``note_ids``: an invoice for these delivery notes; with more than one, every line names its note.
     ``paper_net_cents``: the total before VAT the person read from the paper; the lines must add up to it."""
     from . import receiving
+    if note_ids is not None:
+        if matches_document_id is not None or len(set(note_ids)) != len(note_ids) or not 1 <= len(note_ids) <= MAX_NOTES:
+            raise InvalidInventory("name each delivery note of the invoice once")
+        matches_document_id = note_ids[0]
+    notes = note_ids if note_ids is not None and len(note_ids) > 1 else []       # one note is an ordinary invoice of a note
+    if {ln.note_id for ln in lines} != (set(notes) or {None}):
+        raise InvalidInventory("every line of an invoice for several delivery notes names one of them, and each has a line")
     if doc_type not in ("delivery_note", "invoice"):
         raise InvalidInventory("doc_type must be delivery_note or invoice")
     if s.scalar(select(Supplier.id).where(Supplier.id == supplier_id, Supplier.tenant_id == tenant_id)) is None:
@@ -728,7 +772,7 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
     # the invoice of goods already received only adjusts their cost: it comes also after they went out of use
     _usable(s, tenant_id, [ln.item_id for ln in lines], besides=() if matches_document_id is None else set(s.scalars(
         select(SupplierDocumentLine.item_id).where(SupplierDocumentLine.tenant_id == tenant_id,
-                                                   SupplierDocumentLine.document_id == matches_document_id))))
+                                                   SupplierDocumentLine.document_id.in_(notes or [matches_document_id])))))
     qtys = []
     for ln in lines:
         qty = _resolve_line_qty(s, tenant_id, supplier_id, ln)
@@ -766,16 +810,16 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
         # Serialize distinct invoice numbers against the SAME delivery note. An ordinary
         # duplicate-number constraint cannot protect this link. SQLite starts with
         # BEGIN IMMEDIATE; PostgreSQL holds the note row until the insert commits.
-        base = s.scalar(select(SupplierDocument).where(SupplierDocument.id == matches_document_id,
-                                                       SupplierDocument.tenant_id == tenant_id).with_for_update()
-                        .execution_options(populate_existing=True))
-        if base is None or base.doc_type != "delivery_note" or base.supplier_id != supplier_id:
+        # Several notes: always in the order of their ids, so two such invoices never wait for each other.
+        wanted = notes or [matches_document_id]
+        bases = list(s.scalars(select(SupplierDocument).where(SupplierDocument.id.in_(wanted), SupplierDocument.tenant_id == tenant_id)
+                               .order_by(SupplierDocument.id).with_for_update().execution_options(populate_existing=True)))
+        if len(bases) != len(wanted) or any(b.doc_type != "delivery_note" or b.supplier_id != supplier_id for b in bases):
             raise InvalidInventory("an invoice can only match a delivery note of the same supplier")
-        if base.status == "cancelled":
+        if any(b.status == "cancelled" for b in bases):
             s.rollback()
             raise NotADraft("this delivery note was cancelled")
-        if s.scalar(select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
-                                                      SupplierDocument.matches_document_id == matches_document_id)):
+        if invoices_of(s, tenant_id, wanted):
             raise DuplicateDocument("this delivery note already has an invoice")
     doc = SupplierDocument(id=str(uuid.uuid4()), tenant_id=tenant_id, supplier_id=supplier_id, doc_type=doc_type,
                            doc_no=doc_no.strip(), doc_date=doc_date, warehouse_id=warehouse_id, status="draft",
@@ -786,17 +830,21 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
                                       vat_recoverable=ln.vat_recoverable, pack_id=ln.pack_id,
                                       pack_count=ln.pack_count,
                                       supplier_name=(ln.supplier_name or "").strip() or None,
-                                      supplier_code=(ln.supplier_code or "").strip() or None)
+                                      supplier_code=(ln.supplier_code or "").strip() or None, note_id=ln.note_id)
                  for i, (ln, qty) in enumerate(zip(lines, qtys), start=1)]
     s.add(doc)
     try:
+        s.flush()
+        s.add_all(SupplierInvoiceNote(tenant_id=tenant_id, invoice_id=doc.id, note_id=n) for n in notes)
         s.flush()
     except IntegrityError as exc:
         # Keep the application lock for useful concurrency behaviour but the
         # database now also rejects a duplicate even if a writer misses the lock.
         name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
-        duplicate_link = name == "uq_supplier_document_note_link" or (
-            "UNIQUE constraint failed: supplier_documents.tenant_id, supplier_documents.matches_document_id" in str(exc.orig))
+        duplicate_link = name in ("uq_supplier_document_note_link", "uq_supplier_invoice_note") or any(
+            f"UNIQUE constraint failed: {x}" in str(exc.orig) for x in (
+                "supplier_documents.tenant_id, supplier_documents.matches_document_id",
+                "supplier_invoice_notes.tenant_id, supplier_invoice_notes.note_id"))
         s.rollback()
         if duplicate_link:
             raise DuplicateDocument("this delivery note already has an invoice") from None
@@ -1010,6 +1058,30 @@ def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, n
                     .execution_options(populate_existing=True))
 
 
+def inflow_groups(s: Session, tenant_id: str, item_id: int, notes: list[SupplierDocument]) -> list[tuple[int, list[str], list[int]]]:
+    """(warehouse, delivery notes, their receipts of the goods) to be followed as one inflow.
+
+    Goods of the next note that came while there still was some in that warehouse cannot be told apart from the
+    earlier ones: followed one by one, each would claim the units left there. A note that came to an empty
+    shelf begins anew, so the difference of goods already sold stays with what was sold."""
+    here = (StockMovement.tenant_id == tenant_id, StockMovement.item_id == item_id)
+    came = []
+    for n in notes:
+        ins = list(s.scalars(select(StockMovement.id).where(
+            *here, StockMovement.kind == "receipt", StockMovement.ref_type == "supplier_document",
+            StockMovement.ref_id == n.id, StockMovement.warehouse_id == n.warehouse_id).order_by(StockMovement.id)))
+        came.append((n.warehouse_id, ins[0] if ins else 0, n.id, ins))
+    out: list[tuple[int, list[str], list[int]]] = []
+    for wh_id, first, note_id, ins in sorted(came):
+        if out and out[-1][0] == wh_id and out[-1][2] and ins and (s.scalar(select(func.sum(StockMovement.qty_micro)).where(
+                *here, StockMovement.warehouse_id == wh_id, StockMovement.id < first)) or 0) > 0:
+            out[-1][1].append(note_id)
+            out[-1][2].extend(ins)
+        else:
+            out.append((wh_id, [note_id], ins))
+    return out
+
+
 def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list[int], bdate: date,
                   now: datetime) -> dict[int, list[int]]:
     """An invoice for an already received delivery note: quantities are NOT
@@ -1019,26 +1091,27 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
     share there, sold goods carry it to COGS. A share that cannot be followed
     with certainty is kept as an open ``PriceVariance`` - never named COGS.
     Past movements are never rewritten. Returns {warehouse: items} whose stock value changed."""
-    note = s.scalar(select(SupplierDocument).where(SupplierDocument.id == inv.matches_document_id,
-        SupplierDocument.tenant_id == tenant_id).with_for_update())
-    if note is None or note.doc_type != "delivery_note" or note.supplier_id != inv.supplier_id:
+    notes = list(s.scalars(select(SupplierDocument).where(SupplierDocument.id.in_(inv.note_ids),
+        SupplierDocument.tenant_id == tenant_id).order_by(SupplierDocument.id).with_for_update()))
+    if len(notes) != len(inv.note_ids) or any(n.doc_type != "delivery_note" or n.supplier_id != inv.supplier_id for n in notes):
         raise InvalidInventory("an invoice can only match a delivery note of the same supplier")
-    if note.status != "posted":
+    if any(n.status != "posted" for n in notes):
         raise InvalidInventory("post the delivery note first")
     # Also stop legacy duplicates already created before the lock was added.
     # Do not silently choose which of two conflicting invoices is authoritative.
-    if s.scalar(select(SupplierDocument.id).where(SupplierDocument.tenant_id == tenant_id,
-            SupplierDocument.matches_document_id == note.id, SupplierDocument.id != inv.id).limit(1)):
+    if any(i != inv.id for _, i in invoices_of(s, tenant_id, inv.note_ids)):
         raise DuplicateDocument("this delivery note has conflicting invoice links")
-    received = {}
-    note_lines = received_lines(s, note)
-    for ln, cost in zip(note_lines, _line_costs(note, note_lines)):
-        q, c = received.get(ln.item_id, (0, 0))
-        received[ln.item_id] = (q + ln.qty_micro, c + cost)
+    received = {}                    # (note, item) -> (quantity, cost)
+    for note in notes:
+        note_lines = received_lines(s, note)
+        for ln, cost in zip(note_lines, _line_costs(note, note_lines)):
+            q, c = received.get((note.id, ln.item_id), (0, 0))
+            received[note.id, ln.item_id] = (q + ln.qty_micro, c + cost)
     invoiced = {}
     for ln, cost in zip(inv.lines, costs):
-        q, c = invoiced.get(ln.item_id, (0, 0))
-        invoiced[ln.item_id] = (q + ln.qty_micro, c + cost)
+        key = (ln.note_id or inv.matches_document_id, ln.item_id)
+        q, c = invoiced.get(key, (0, 0))
+        invoiced[key] = (q + ln.qty_micro, c + cost)
     # nothing of an item arrived (a checked zero line) is the same as the item not being on the note:
     # the supplier bills only what came, and the zero line's claim stays on the note (PRIME 17:21)
     received = {k: v for k, v in received.items() if v[0]}
@@ -1048,16 +1121,12 @@ def _post_invoice(s: Session, tenant_id: str, inv: SupplierDocument, costs: list
     def plan(bal_of) -> list[tuple]:
         out: list[tuple] = []
         reference_proofs = {}
-        for item_id in sorted(invoiced):
-            diff = invoiced[item_id][1] - received[item_id][1]
-            if diff == 0:
-                continue
-            ins = list(s.scalars(select(StockMovement.id).where(
-                StockMovement.tenant_id == tenant_id, StockMovement.kind == "receipt",
-                StockMovement.ref_type == "supplier_document", StockMovement.ref_id == note.id,
-                StockMovement.item_id == item_id, StockMovement.warehouse_id == note.warehouse_id)))
-            _trace_difference(s, tenant_id, item_id, item_id, note.warehouse_id, ins, received[item_id][0], diff,
-                              bal_of, out, depth=0, reference_proofs=reference_proofs)
+        for item_id in sorted({i for _, i in invoiced}):
+            for wh_id, ids, ins in inflow_groups(s, tenant_id, item_id, [n for n in notes if (n.id, item_id) in invoiced]):
+                diff = sum(invoiced[n, item_id][1] - received[n, item_id][1] for n in ids)
+                if diff:
+                    _trace_difference(s, tenant_id, item_id, item_id, wh_id, ins, sum(received[n, item_id][0] for n in ids),
+                                      diff, bal_of, out, depth=0, reference_proofs=reference_proofs)
         return out
 
     # 1) find every balance the difference reaches, 2) lock them in one ordered call, 3) plan again
@@ -1305,7 +1374,8 @@ def price_variances(s: Session, tenant_id: str, warehouse_ids: set[int] | None =
     With ``warehouse_ids``: only when both the invoice and its delivery note are papers of these warehouses (F115)."""
     note = aliased(SupplierDocument)
     scope = [] if warehouse_ids is None else [
-        SupplierDocument.warehouse_id.in_(warehouse_ids), or_(note.id.is_(None), note.warehouse_id.in_(warehouse_ids))]
+        SupplierDocument.warehouse_id.in_(warehouse_ids), or_(note.id.is_(None), note.warehouse_id.in_(warehouse_ids)),
+        SupplierDocument.id.not_in(_with_a_note_elsewhere(tenant_id, warehouse_ids))]
     rows = s.execute(select(PriceVariance, SupplierDocument.doc_no)
                      .join(SupplierDocument, SupplierDocument.id == PriceVariance.document_id)
                      .outerjoin(note, (note.id == SupplierDocument.matches_document_id) & (note.tenant_id == tenant_id))
@@ -2478,15 +2548,17 @@ def linked_numbers(s: Session, tenant_id: str, docs: list[SupplierDocument],
     Never expose its number to a location-scoped manager.
     """
     D = SupplierDocument
-    notes = {d.matches_document_id: d.id for d in docs if d.matches_document_id}
-    ids = [d.id for d in docs]
+    of = {d.id: d.note_ids for d in docs if d.matches_document_id}
     def visible(no, wh):
         return no if warehouse_ids is None or wh in warehouse_ids else None
-    out = {note: visible(no, wh) for note, no, wh in s.execute(select(D.matches_document_id, D.doc_no, D.warehouse_id).where(
-        D.tenant_id == tenant_id, D.matches_document_id.in_(ids)))}
-    for note, no, wh in s.execute(select(D.id, D.doc_no, D.warehouse_id).where(
-            D.tenant_id == tenant_id, D.id.in_(list(notes)))):
-        out[notes[note]] = visible(no, wh)
+    invoices = dict(invoices_of(s, tenant_id, [d.id for d in docs if d.doc_type == "delivery_note"]))
+    ids = {*invoices.values(), *(n for notes in of.values() for n in notes)}
+    number = {i: visible(no, wh) for i, no, wh in s.execute(select(D.id, D.doc_no, D.warehouse_id).where(
+        D.tenant_id == tenant_id, D.id.in_(ids)))}
+    out = {note: number[invoice] for note, invoice in invoices.items()}
+    for invoice, notes in of.items():
+        said = [number.get(n) for n in notes]
+        out[invoice] = None if None in said else ", ".join(sorted(said))
     return out
 
 

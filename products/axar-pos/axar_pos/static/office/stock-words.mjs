@@ -52,6 +52,7 @@ export const SAID = [
   [/two lines give the same supplier name different/, () => 'Kahel real on sama tarnija nimetus, aga erinev kaup või pakend.'],
   [/doc_type must be|a corrected document stays of the same type/, () => 'Dokumendi liiki ei saa muuta.'],
   [/for a received delivery note only adjusts prices/, () => 'Saatelehe arvel muutuvad ainult hinnad. Kaupa kontrolli saatelehel.'],
+  [/name each delivery note of the invoice once|names one of them, and each has a line/, () => 'Arve saatelehed ja read ei klapi. Vali saatelehed uuesti.'],
   [/only an invoice can match a delivery note/, () => 'Saatelehega saab siduda ainult arve.'],
   [/delivery note of the same supplier/, () => 'Arve ja saateleht peavad olema samalt tarnijalt.'],
   [/this delivery note was cancelled/, () => 'See saateleht on kustutatud.'],
