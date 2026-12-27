@@ -55,10 +55,10 @@ def _business_day(a, app, settings):
     with app.state.request_factory() as s:
         bind_tenant(s, "t-a")
         loc = a.get("/api/v1/registers").json()[0]["location"]["id"]
-        wh = inventory.create_warehouse(s, "t-a", location_id=loc, code="W1", name="Ladu", is_default=True)
+        now = settings.clock()
+        wh = inventory.create_warehouse(s, "t-a", location_id=loc, code="W1", name="Ladu", is_default=True, now=now)
         it = inventory.create_item(s, "t-a", sku="PIIM", name="Piim", kind="ingredient", uom="l")
         sp = inventory.create_supplier(s, "t-a", code="S1", name="Tarnija")
-        now = settings.clock()
         doc = inventory.create_document(s, "t-a", supplier_id=sp.id, doc_type="invoice", doc_no="R-1",
                                         doc_date=now.date(), warehouse_id=wh.id,
                                         lines=[inventory.DocLine(it.id, 5_000_000, 600, 2400)],

@@ -89,8 +89,8 @@ def test_checked_receipt_posts_what_arrived_and_shows_the_claim(page):
     expect(claim).to_contain_text("kokku −102,00 €")
 
     p.locator('[data-tab="stock"]').click()
-    expect(p.locator("tr[data-item^='KARTUL']")).to_contain_text("75 kg")   # what arrived, not 100
-    expect(p.locator("tr[data-item^='PIIM']")).to_contain_text("8 l")
+    expect(p.locator("tr[data-item]:has(td:text-is('Kartul'))")).to_contain_text("75 kg")   # what arrived, not 100
+    expect(p.locator("tr[data-item]:has(td:text-is('Piim'))")).to_contain_text("8 l")
 
 
 def test_all_remaining_ok_and_plain_invoice_unchanged(page):

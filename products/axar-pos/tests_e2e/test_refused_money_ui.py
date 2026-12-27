@@ -58,3 +58,39 @@ def test_a_bill_touched_at_another_till_does_not_lock_this_one(phone, server, wh
     phone.reload()
     expect(phone.locator("#product-grid")).to_be_visible()                   # not the recovery window
     assert [s["total_cents"] for s in sales(server)] == [{"adds coffee": 750, "pays": 500}[what]]
+
+
+def test_the_reason_of_a_refused_payment_stays_while_the_fresh_bill_is_on_its_way(phone, server):
+    """F126: the page waited for the fresh bill with the pay button open and no reason. A live update drew the new
+    total meanwhile: the cashier saw a bill as if nothing had been pressed, and a press then was overwritten."""
+    open_drawer(phone)
+    table_with(phone, "Laud 01", "Kohv", 2)
+    phone.click("#split-button")
+    expect(phone.locator("#bill-total")).to_have_text("5,00 €")
+    held, paid = [], []
+
+    def slow(route):                                                         # only the first one after the refusal
+        held.append(route) if paid and not held else route.continue_()
+
+    def just_before(route):
+        paid.append(route.request.headers["idempotency-key"])
+        if len(paid) == 1:
+            _another_till(server, route.request.url.split("/")[-2], "adds coffee")
+        route.continue_()
+
+    phone.route("**/api/v1/orders/*/bill", slow)
+    phone.route("**/api/v1/orders/*/payments", just_before)
+    tender(phone, "cash", "5,00")
+    expect(phone.locator("#bill-total")).to_have_text("7,50 €")              # drawn by the live update
+    reason = phone.get_by_text("arvet muudeti teises seadmes").first
+    expect(reason).to_be_visible()
+    assert held
+    tender(phone, "cash", "5,00")                                            # part of the new total, before the late answer
+    expect(phone.locator("#bill-remaining")).to_have_text("2,50 €")
+    held[0].fallback()
+    phone.wait_for_timeout(500)
+    expect(reason).to_have_count(0)                                          # the old refusal does not come back
+    assert len(set(paid)) == 2
+    tender(phone, "cash", "2,50")
+    expect(phone.locator("#receipt")).to_contain_text("7,50")
+    assert [s["total_cents"] for s in sales(server)] == [750]

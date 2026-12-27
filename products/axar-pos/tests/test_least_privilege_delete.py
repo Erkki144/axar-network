@@ -2,7 +2,7 @@
 
 Found by reading every delete in the code (the per-statement recorder saw 4 of them; the 5th,
 product_barcodes, is exercised below): the app deletes in exactly 5 tables. staff_roles is not one:
-roles are only assigned to new staff, never replaced. Any other DELETE grant is unused attack surface (a bug or stolen
+a role taken away is marked ended, its row stays (F112). Any other DELETE grant is unused attack surface (a bug or stolen
 app credentials could erase drawer sessions, refund state or counters). This contract fails
 when a new table gets DELETE without being added here on purpose. PostgreSQL only."""
 
@@ -16,7 +16,8 @@ from test_postgres import app_conn
 
 pytestmark = pytest.mark.skipif(not os.environ.get("AXAR_TEST_PG"), reason="PostgreSQL only (set AXAR_TEST_PG)")
 
-APP_DELETES = {"kitchen_routes", "order_lines", "product_availability", "product_barcodes", "staff_register_grants"}
+# form_answers (F116): a refused save frees its key, and answers older than two days go
+APP_DELETES = {"form_answers", "kitchen_routes", "order_lines", "product_availability", "product_barcodes", "staff_register_grants"}
 REVOKED = ("approvals", "dining_tables", "drawer_sessions", "kitchen_tickets", "locations", "orders", "products",
            "refund_allocations", "sale_refund_state", "staff", "staff_roles", "tenant_counters", "registers")
 
@@ -82,7 +83,7 @@ def test_downgrade_gives_delete_back_and_upgrade_takes_it_again(database_urls):
     migrate("head")
     assert deletable() == APP_DELETES
     migrate("0036", down=True)
-    assert deletable() == APP_DELETES | set(REVOKED)
+    assert deletable() == APP_DELETES - {"form_answers"} | set(REVOKED)          # that table came later (0064)
     migrate("head")
     assert deletable() == APP_DELETES
     eng.dispose()

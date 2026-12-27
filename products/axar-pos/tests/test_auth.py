@@ -727,9 +727,24 @@ def test_sync_push_only_for_the_devices_own_journal_and_quarantine_needs_a_manag
 
 def test_bank_lines_and_invoices_are_back_office_only(shop):
     """Button audit G3: the statement lines say who paid what - not for a till session."""
-    for path in ("/api/v1/receivables/bank-transactions", "/api/v1/receivables/invoices"):
+    for path in ("/api/v1/receivables/bank-transactions", "/api/v1/receivables/invoices",
+                 "/api/v1/receivables/summary", "/api/v1/receivables/invoices?view=open"):
         assert shop["till"].get(path).status_code == 403                  # cashier till
         assert shop["adm"].get(path).status_code == 200                   # owner back office
+
+
+def test_only_the_back_office_decides_what_a_bank_line_was_for(shop):
+    """F106: a cashier's till neither sees the unpaid invoices offered for a line nor closes it."""
+    path = "/api/v1/receivables/bank-transactions"
+    assert shop["adm"].post("/api/v1/receivables/bank-import", {"lines": [
+        {"bank_tx_id": "B-1", "booked_date": "2026-03-10", "amount_cents": 500, "reference": "", "payer": "X"}]}).status_code == 200
+    line = shop["adm"].get(path).json()[0]
+    ask = lambda who: who.post(f"{path}/{line['id']}/decisions", {"version": 0, "note": "Ei ole arve makse"},      # noqa: E731
+                               headers={"Idempotency-Key": "bank-line-decision-1"})
+    assert shop["till"].get(f"{path}/{line['id']}/invoices").status_code == 403
+    assert ask(shop["till"]).status_code == 403 and shop["adm"].get(path).json()[0]["needs_review"] is True
+    assert shop["adm"].get(f"{path}/{line['id']}/invoices").json() == []
+    assert ask(shop["adm"]).status_code == 201 and shop["adm"].get(path).json()[0]["needs_review"] is False
 
 
 def test_losses_report_is_back_office_only(shop):
@@ -751,6 +766,13 @@ def test_loading_products_from_a_file_needs_the_whole_company(shop, world):
         assert who.post("/api/v1/pricing/prices/approve", {"version_ids": ["x"]}).status_code == 403
     assert shop["till"].get("/api/v1/catalog/export").status_code == 403
     assert shop["adm"].post("/api/v1/catalog/import", {**body, "hash": seen}).status_code == 200
+    shop["adm"].post("/api/v1/pricing/lists", {"name": "Sadam"})
+    prices = {"text": "Tootenumber;Sadam\nTEE;1,20\n"}
+    for who in (shop["till"], mgr):
+        assert who.post("/api/v1/pricing/lists/import/preview", prices).status_code == 403
+        assert who.post("/api/v1/pricing/lists/import", {**prices, "hash": seen}).status_code == 403
+    assert shop["till"].get("/api/v1/pricing/lists/export").status_code == 403
+    assert shop["adm"].post("/api/v1/pricing/lists/import/preview", prices).json()["counts"]["change"] == 1
     # the same for goods and recipes: a file reaches every outlet
     for what, text in (("items", "Nimi;Ühik\nSool;kg\n"), ("recipes", "Toode;Koostisosa;Kogus;Ühik\nSai;Sool;1;g\n")):
         for who in (shop["till"], mgr):

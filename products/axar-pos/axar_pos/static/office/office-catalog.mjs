@@ -26,10 +26,13 @@ const SAID = [
   [/already has a variant with this name/, () => 'Sellel tootel on sama nimega variant juba olemas.'],
   [/already a group (.+) here/, (m) => `Rühm „${m[1]}“ on siin juba olemas.`],
   [/still has (\d+) active products/, (m) => `Rühmas on veel ${m[1]} toodet. Vii need enne teise rühma.`],
+  [/^price list (.+) already exists/, (m) => `Hinnakiri „${m[1]}“ on juba olemas.`],
   [/cannot be moved under itself/, () => 'Rühma ei saa panna iseenda alla.'],
+  [/still has active subgroups/, () => 'Rühmas on kasutusel alamrühmi. Tõsta või arhiveeri need enne.'],
+  [/the product group is archived/, () => 'Rühm või selle ülemrühm on arhiveeritud. Vali aktiivne rühm.'],
 ];
 
-export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, button, field, errText: plainErr }) {
+export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateBox, announce, button, field, errText: plainErr }) {
   const st = { q: '', product: null, groups: [], lists: [], approved: null, card: null, group: null, notice: null };
   const errText = (e) => {
     for (const [re, say] of SAID) { const m = re.exec(e.message || ''); if (m) return say(m); }
@@ -41,6 +44,15 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
     download: ['Laadi tooted alla (CSV)', 'tooted.csv', () => call('/api/v1/catalog/export')],
     look: (body) => call('/api/v1/catalog/import/preview', { method: 'POST', body }),
     load: (body) => call('/api/v1/catalog/import', { method: 'POST', body }),
+    after: (r) => (r.prices ? ` Teise inimese kinnitust ootab ${r.prices} hinda.` : ''),
+  });
+
+  const listFile = createFileBox({ el, stateBox, announce, button, field, errText }, {
+    id: 'cat-listfile', title: 'Müügikohtade hinnad failist', what: 'toote hinnad', column: 'Toode', noNumber: 'tootenumber puudub', said: 'Hinnad loetud sisse',
+    help: 'Laadi hinnad alla: iga hinnakiri on omas veerus. Kirjuta lahtrisse hind koos käibemaksuga või „ei müüda“; tühi lahter jääb nagu on. Enne sisselugemist näed kõiki muudatusi. Hinnad vajavad teise inimese kinnitust.',
+    download: ['Laadi hinnakirjad alla (CSV)', 'hinnakirjad.csv', () => call('/api/v1/pricing/lists/export')],
+    look: (body) => call('/api/v1/pricing/lists/import/preview', { method: 'POST', body }),
+    load: (body) => call('/api/v1/pricing/lists/import', { method: 'POST', body }),
     after: (r) => (r.prices ? ` Teise inimese kinnitust ootab ${r.prices} hinda.` : ''),
   });
 
@@ -94,8 +106,15 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
       if (turn !== drawn) return;
       st.groups = groups.data; st.lists = lists.data;
       const at = document.activeElement;
+      if (!wholeCompany()) {                                               // F117: no form that is refused in the end
+        body.replaceChildren(el('p', 'muted', 'Tooted, hinnad ja tooterühmad kehtivad kõigis kohtades. Neid muudab omanik või kõigi kohtade juht; siin saad neid vaadata ja sättida, mida müük laost võtab.'),
+          productsBox(body));
+        if (st.product) await openProduct(body, st.product, { keep: true });
+        return;
+      }
       body.replaceChildren(pendingBox(body, pending.data), productsBox(body), newProduct(),
-        file.box(() => render(body)), groupsBox(body), listsBox(body, outlets.data));
+        file.box(() => render(body)), groupsBox(body), listsBox(body, outlets.data),
+        ...(st.lists.length ? [listFile.box(() => render(body))] : []));
       if (newForm.box.contains(at)) at.focus({ preventScroll: true });     // the same fields, put back: the cursor too
       if (st.product) await openProduct(body, st.product, { keep: true });
     } catch (e) { if (turn === drawn) body.replaceChildren(stateBox('error', errText(e))); }
@@ -219,7 +238,8 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
     };
     q.addEventListener('input', () => { clearTimeout(st.t); st.t = setTimeout(search, 250); });
     const head = el('div', 'cat-head');
-    head.append(field('Otsing', q), button('+ Uus toode', 'secondary-btn', 'cat-to-new', () => {
+    head.append(field('Otsing', q));
+    if (wholeCompany()) head.append(button('+ Uus toode', 'secondary-btn', 'cat-to-new', () => {
       body.querySelector('#cat-new').scrollIntoView({ block: 'start' }); body.querySelector('#new-name').focus({ preventScroll: true });
     }));
     box.append(el('div', 'section-label', 'Tooted'), head, card, out);
@@ -293,6 +313,16 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
     form.append(field('Nimi', name), field('Lühinimi (kassa nupul)', short), field('Rühm', group), field('Käibemaks', tax),
       field('Valmistatakse (kuhu tellimus läheb)', station), field('Triipkoodid', codes));
     const said = st.notice ? [stateBox('ok', st.notice)] : []; st.notice = null;
+    if (!wholeCompany()) {                                                 // words, not fields that cannot be filled
+      const seen = el('table', 'cat-table'); seen.id = 'card-seen';
+      for (const [k, v] of [['Lühinimi (kassa nupul)', p.short_name], ['Rühm', pathOf(p.group_id)], ['Käibemaks', taxText(p.tax_category)],
+        ['Valmistatakse', stationText(p.prep_station || 'none')], ['Triipkoodid', p.barcodes.join(', ')],
+        ['Kassas', !p.active ? 'pole müügil' : p.hidden_at_till ? 'peidetud' : 'müügil']]) {
+        const tr = el('tr'); tr.append(el('td', null, k), el('td', null, v || '—')); seen.append(tr);
+      }
+      card.replaceChildren(head, seen, pricesSeen(p), stockBox(p));
+      return;
+    }
     card.replaceChildren(head, ...said, form, hint, flags, save, msg, stockBox(p), pricesBox(body, p), variantsBox(body, p));
   }
 
@@ -344,6 +374,20 @@ export function createCatalogOffice({ call, stockPanel, el, stateBox, announce, 
     enterPresses([label, price], add);
     const form = el('div', 'cat-form'); form.append(field('Variandi nimi', label), field('Hind (€)', price));
     box.append(ul, form, add, msg);
+    return box;
+  }
+
+  function pricesSeen(p) {
+    const box = el('div', 'cat-prices'); box.id = 'cat-prices';
+    const table = el('table', 'cat-table');
+    const thead = el('tr'); for (const h of ['Hinnakiri', 'Kehtiv hind']) thead.append(el('th', null, h));
+    table.append(thead);
+    for (const row of p.prices) {
+      const tr = el('tr');
+      tr.append(el('td', null, row.name), el('td', null, row.price_list_id == null || row.override ? priceText(row.price_cents) : 'põhihind'));
+      table.append(tr);
+    }
+    box.append(el('div', 'section-label', 'Hinnad'), table);
     return box;
   }
 

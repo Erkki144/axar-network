@@ -34,12 +34,12 @@ def stock(page):  # noqa: F811
     line.locator(".inv-net").fill("10,00")
     save_and_post(p, "A-4001")
     p.locator('[data-tab="stock"]').click()
-    expect(p.locator("tr[data-item^='KARTUL']")).to_contain_text("5 kg")
+    expect(p.locator("tr[data-item]:has(td:text-is('Kartul'))")).to_contain_text("5 kg")
     return p
 
 
 def open_card(p):
-    p.locator("tr[data-item^='KARTUL'] button").click()
+    p.locator("tr[data-item]:has(td:text-is('Kartul')) button").click()
     p.locator("#inv-packs summary").click()
     expect(p.locator("#pack-add")).to_be_visible()
 
@@ -92,7 +92,7 @@ def test_a_press_on_a_source_document_survives_a_live_redraw(stock):
 def test_a_press_in_the_stock_list_survives_a_live_redraw(stock):
     p = stock
     redraw_under_way(p, r"/inventory/stock$")
-    press_across_the_redraw(p, p.locator("tr[data-item^='KARTUL'] button"))
+    press_across_the_redraw(p, p.locator("tr[data-item]:has(td:text-is('Kartul')) button"))
     expect(p.locator("#inv-packs")).to_be_visible()
 
 
@@ -131,7 +131,7 @@ def test_a_press_that_ends_elsewhere_does_not_stop_live_updates(stock):
 def test_space_on_a_button_survives_a_live_redraw(stock):
     p = stock
     redraw_under_way(p, r"/inventory/stock$")
-    p.locator("tr[data-item^='KARTUL'] button").focus()
+    p.locator("tr[data-item]:has(td:text-is('Kartul')) button").focus()
     p.keyboard.down(" ")
     p.evaluate("window.letGo()")
     p.wait_for_timeout(500)
@@ -203,7 +203,7 @@ def test_lifting_one_of_two_fingers_does_not_end_the_press(stock):
 def test_a_mouse_click_does_not_end_a_press_of_the_space_bar(stock):
     p = stock
     redraw_under_way(p, r"/inventory/stock$")
-    p.locator("tr[data-item^='KARTUL'] button").focus()
+    p.locator("tr[data-item]:has(td:text-is('Kartul')) button").focus()
     p.keyboard.down(" ")
     p.locator("body").dispatch_event("pointerdown", {"button": 0, "pointerId": 1, "pointerType": "mouse"})
     p.locator("body").dispatch_event("pointerup", {"button": 0, "pointerId": 1, "pointerType": "mouse"})

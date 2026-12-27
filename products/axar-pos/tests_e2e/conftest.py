@@ -6,12 +6,14 @@ bound to 127.0.0.1 only. Run with:  python -m pytest tests_e2e
 
 from __future__ import annotations
 
+import fcntl
 import itertools
 import json
 import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -81,8 +83,20 @@ HEADERS = {"X-Tenant-ID": "demo", "X-Cashier-ID": "kassa1"}
 _PORTS = itertools.count(20_000 + 1_000 * int((os.environ.get("PYTEST_XDIST_WORKER") or "gw0")[2:]))
 
 
+_TAKEN = []
+
+
 def _free_port() -> int:
+    """Two test runs started by themselves (both "gw0") found the same port free, and the second then talked to the
+    first one's server, whose data it changed. A lock file per port, held until this process ends, decides."""
     for port in _PORTS:
+        lock = open(Path(tempfile.gettempdir()) / f"axar-e2e-{port}.lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.close()
+            continue
+        _TAKEN.append(lock)
         with socket.socket() as s:
             try:
                 s.bind(("127.0.0.1", port))
@@ -118,8 +132,10 @@ class Server:
 
     def start(self):
         """Also after ``stop``: the same database and the same address again."""
+        # keep-alive: at uvicorn's 5 s an idle connection closes just as Playwright's route.fetch() reuses it
+        # ("socket hang up", #285 CI 27.12); a browser hides that by itself, route.fetch() does not.
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "axar_pos.main:app",
+            [sys.executable, "-m", "uvicorn", "axar_pos.main:app", "--timeout-keep-alive", "75",
              "--host", "127.0.0.1", "--port", str(self.port), "--log-level", "warning"],
             cwd=ROOT, env=self.env)
         deadline = time.time() + 20

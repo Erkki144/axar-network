@@ -11,6 +11,9 @@ Recipes: one row is one ingredient of one portion. The rows of a product ARE its
 file leaves it. A product that is not in the file is not touched. The number and the name may stand on the
 first row of the product only. The new version is valid from today; past sales keep theirs.
 
+Batch recipes ("2 kg of potatoes make 10 portions"): the same, for goods made in the kitchen. The rows also
+say how much one batch gives; that too may stand on the first row only.
+
 Stock groups are their own tree: product groups never make them.
 """
 
@@ -38,6 +41,7 @@ MAX_GOODS = 1000
 MAX_RECIPE_ROWS = 3000
 MAX_LINES = 100                    # as the recipe form (api.RecipeIn)
 MAX_MICRO = 10_000 * QTY_SCALE
+MAX_BATCH_MICRO = 10**15           # as the batch form (api.MicroQty)
 MUCH = 5 * QTY_SCALE               # more than 5 kg or l in one portion is usually g written as kg
 
 KIND_ET = {"ingredient": "tooraine", "finished": "valmistoode / pooltoode", "resale": "müügikaup", "packaging": "pakend"}
@@ -55,6 +59,10 @@ _GOODS_HEAD = {"kaubakood": "sku", "kood": "sku", "sku": "sku", "nimi": "name", 
 RECIPES = {"sku": "Tootenumber", "name": "Toode", "item": "Kaubakood", "item_name": "Koostisosa", "qty": "Kogus", "unit": "Ühik"}
 _RECIPES_HEAD = {"tootenumber": "sku", "toode": "name", "toote nimi": "name", "kaubakood": "item", "koostisosa": "item_name",
                  "kogus": "qty", "ühik": "unit"}
+BATCHES = {"sku": "Valmiva kauba kood", "name": "Valmib", "yield": "Valmib kogus", "yield_unit": "Valmib ühik",
+           "item": "Kaubakood", "item_name": "Koostisosa", "qty": "Kogus", "unit": "Ühik"}
+_BATCHES_HEAD = {"valmiva kauba kood": "sku", "valmib": "name", "valmiv kaup": "name", "valmistoode": "name", "valmib kogus": "yield",
+                 "valmib ühik": "yield_unit", "kaubakood": "item", "koostisosa": "item_name", "kogus": "qty", "ühik": "unit"}
 
 
 def qty_text(micro: int, uom: str) -> str:
@@ -110,9 +118,12 @@ class _Named:
         return hits[0] if hits else None
 
 
+CHANGED = "Andmed on vahepeal muutunud. Vaata eelvaade uuesti üle."
+
+
 def _done(s: Session, tenant_id: str, shown: dict, seen_hash: str) -> None:
     if shown["hash"] != seen_hash:
-        raise Conflict("Andmed on vahepeal muutunud. Vaata eelvaade uuesti üle.")
+        raise Conflict(CHANGED)
     if shown["counts"]["error"]:
         raise InvalidCatalog("Failis on vigaseid ridu; midagi ei loetud sisse.")
 
@@ -247,7 +258,7 @@ def apply_goods(s: Session, tenant_id: str, text: str, *, seen_hash: str, actor:
         if isinstance(fields.get("group_id"), tuple):
             fields["group_id"] = made[groups._low(fields["group_id"])]
         if r["action"] == "new":
-            inventory.create_item(s, tenant_id, **fields)
+            inventory.create_item(s, tenant_id, number_checked=True, **fields)
         elif r["action"] == "change":
             if "name" in fields:
                 renamed.append({"item": r["item"].id, "was": r["item"].name, "now": fields["name"]})
@@ -260,7 +271,7 @@ def apply_goods(s: Session, tenant_id: str, text: str, *, seen_hash: str, actor:
 # ------------------------------------------------------------------ recipes
 
 
-def _qty(text: str, unit: str | None, it: Item) -> int:
+def _qty(text: str, unit: str | None, it: Item, limit: int = MAX_MICRO) -> int:
     clean = re.sub(r"[\u00a0\u202f]", " ", text).strip().lower()
     m = _QTY.fullmatch(clean)
     if not m:
@@ -279,17 +290,23 @@ def _qty(text: str, unit: str | None, it: Item) -> int:
     micro = Decimal(m[1].replace(",", ".")) * factor
     if micro != int(micro):
         raise _Bad(f"kogus „{text[:30]}“ on liiga täpne")
-    if not 0 < micro <= MAX_MICRO:
+    if not 0 < micro <= limit:
         raise _Bad("kogus peab olema suurem kui 0" if micro <= 0 else "kogus on liiga suur")
     return int(micro)
 
 
-def _recipes(s: Session, tenant_id: str, text: str, today: date) -> tuple[dict, list[dict]]:
-    rows, ignored = _read(text, columns=RECIPES, header=_RECIPES_HEAD, need=("sku", "name"), max_rows=MAX_RECIPE_ROWS, what="rida")
+def _empty(line: int, made, sku: str, name: str) -> dict:
+    return {"line": line, "made": made, "sku": sku, "name": name, "lines": {}, "at": {}, "yield": None, "errors": [], "notes": []}
+
+
+def _recipes(s: Session, tenant_id: str, text: str, today: date, *, batch: bool = False) -> tuple[dict, list[dict]]:
+    """``made``: what a recipe is for, a product (one portion) or, with ``batch``, goods made in the kitchen."""
+    rows, ignored = _read(text, columns=BATCHES if batch else RECIPES, header=_BATCHES_HEAD if batch else _RECIPES_HEAD, need=("sku", "name"), max_rows=MAX_RECIPE_ROWS, what="rida")
     if rows and not ("qty" in rows[0][2] and ("item" in rows[0][2] or "item_name" in rows[0][2])):
         raise InvalidCatalog("Failis peavad olema veerud „Kogus“ ja „Koostisosa“ või „Kaubakood“.")
-    products = _Named(list(s.scalars(select(Product).where(Product.tenant_id == tenant_id).order_by(Product.id))), "tooteid")
     goods = _Named(list(s.scalars(select(Item).where(Item.tenant_id == tenant_id).order_by(Item.id))), "kaupu")
+    owners = goods if batch else _Named(list(s.scalars(
+        select(Product).where(Product.tenant_id == tenant_id).order_by(Product.id))), "tooteid")
     item_by_id = {x.id: x for x in goods.rows}
 
     blocks: list[dict] = []
@@ -307,29 +324,39 @@ def _recipes(s: Session, tenant_id: str, text: str, today: date) -> tuple[dict, 
             p, why = None, None
             if sku or name:
                 try:
-                    p = products.number(sku) if sku else products.name(name)
+                    p = owners.number(sku) if sku else owners.name(name)
                     if p is None:
-                        why = f"toodet „{(sku or name)[:60]}“ ei ole; lisa see enne"
+                        why = f"{'valmivat kaupa' if batch else 'toodet'} „{(sku or name)[:60]}“ ei ole; lisa see enne"
                     elif sku and name and _low(name) != _low(p.name):     # which one was meant is not ours to guess
-                        why = f"number {p.sku} on „{p.name}“, aga failis on nimi „{name[:60]}“"
+                        why = f"{'kood' if batch else 'number'} {p.sku} on „{p.name}“, aga failis on nimi „{name[:60]}“"
                 except _Bad as e:
                     why = str(e)
-                same = block is not None and (p is not None and block["product"] is p
+                same = block is not None and (p is not None and block["made"] is p
                                               or p is None and (block["sku"], block["name"]) == (sku, name))
                 if not same:
                     block = block_of.get(p.id) if p else None
                 if block is None:
-                    block = {"line": line, "product": p, "sku": p.sku if p else sku, "name": p.name if p else name,
-                             "lines": {}, "at": {}, "errors": [], "notes": []}
+                    block = _empty(line, p, p.sku if p else sku, p.name if p else name)
                     blocks.append(block)
                     if p:
                         block_of[p.id] = block
                 if why:
                     problem(why)
             elif block is None:
-                block = {"line": line, "product": None, "sku": "", "name": "", "lines": {}, "at": {}, "errors": [], "notes": []}
+                block = _empty(line, None, "", "")
                 blocks.append(block)
-                problem("toode puudub; esimesel real peab olema tootenumber või toote nimi")
+                problem("valmiv kaup puudub; esimesel real peab olema selle kood või nimi" if batch else
+                        "toode puudub; esimesel real peab olema tootenumber või toote nimi")
+            made = block["made"]
+            if made is not None and (gives := cell("yield")):
+                try:
+                    y = _qty(gives, cell("yield_unit"), made, MAX_BATCH_MICRO)
+                    if block["yield"] not in (None, y):
+                        problem(f"partiist valmib siin {qty_text(y, made.uom)}, eespool {qty_text(block['yield'], made.uom)}")
+                    block["yield"] = block["yield"] or y
+                except _Bad as e:
+                    block["yield"] = block["yield"] or 0             # said here; not "missing" as well
+                    problem(f"valmib: {e}")
             code, item_name = cell("item"), cell("item_name")
             if not code and not item_name:
                 raise _Bad("koostisosa puudub")
@@ -340,38 +367,51 @@ def _recipes(s: Session, tenant_id: str, text: str, today: date) -> tuple[dict, 
                 raise _Bad(f"kood {code} on „{it.name}“, aga failis on nimi „{item_name[:60]}“")
             if not it.active:
                 raise _Bad(f"kaup „{it.name}“ ei ole kasutusel")
+            if batch and it is made:
+                raise _Bad(f"„{it.name}“ ei saa kuluda iseenda valmistamiseks")
             if it.id in block["at"]:
                 raise _Bad(f"„{it.name}“ on selles retseptis juba real {block['at'][it.id]}")
             block["at"][it.id] = line
             if not (raw := cell("qty")):
                 raise _Bad(f"kaubal „{it.name}“ puudub kogus")
-            q = _qty(raw, cell("unit"), it)
+            q = _qty(raw, cell("unit"), it, MAX_BATCH_MICRO if batch else MAX_MICRO)
             block["lines"][it.id] = q
-            if it.uom != "pcs" and q > MUCH:
+            if not batch and it.uom != "pcs" and q > MUCH:
                 block["notes"].append(f"kontrolli: {it.name} {qty_text(q, it.uom)} ühe portsjoni kohta")
         except _Bad as e:
             if block is None:
-                block = {"line": line, "product": None, "sku": "", "name": "", "lines": {}, "at": {}, "errors": [], "notes": []}
+                block = _empty(line, None, "", "")
                 blocks.append(block)
             problem(str(e))
 
     later: dict[int, date] = {}
-    for pid, day in s.execute(select(Recipe.product_id, func.min(Recipe.valid_from)).where(
-            Recipe.tenant_id == tenant_id, Recipe.product_id.is_not(None), Recipe.valid_from > today).group_by(Recipe.product_id)):
+    of = Recipe.output_item_id if batch else Recipe.product_id
+    for pid, day in s.execute(select(of, func.min(Recipe.valid_from)).where(
+            Recipe.tenant_id == tenant_id, of.is_not(None), Recipe.valid_from > today).group_by(of)):
         later[pid] = day
     shown, todo, seen = [], [], []
     for b in blocks:
-        p, changes, notes, action, current = b["product"], [], b["notes"], "error", None
+        p, changes, notes, action, current = b["made"], [], b["notes"], "error", None
+        idle = p is not None and not batch and p.stock_mode != "recipe"      # sales do not use its recipe yet
         if p is not None:
-            if p.stock_mode == "item":
+            if batch and p.kind == "resale":
+                b["errors"].append("see on müügikaup, mida ostetakse valmis; muuda enne kauba liiki")
+            if batch and not p.active:
+                b["errors"].append("kaup ei ole kasutusel")
+            if batch and b["yield"] is None:
+                b["errors"].append("kirjuta, kui palju ühest partiist valmib")
+            if not batch and p.stock_mode == "item":
                 b["errors"].append("toode müüb laokaupa otse; vali tootekaardil enne „Retsept“")
             if len(b["lines"]) > MAX_LINES:
                 b["errors"].append(f"retseptis on üle {MAX_LINES} koostisosa")
-            current = inventory.recipe_for(s, tenant_id, product_id=p.id, on=today)
+            current = inventory.recipe_for(s, tenant_id, **_key(p, batch), on=today)
         if not b["errors"]:
             was = {ln.item_id: 0 for ln in current.lines} if current else {}
             for ln in current.lines if current else ():
                 was[ln.item_id] += ln.qty_micro
+            if batch and (before := current.yield_micro if current else None) != b["yield"]:
+                changes.append({"field": "Partiist valmib", "before": qty_text(before, p.uom) if before else "",
+                                "after": qty_text(b["yield"], p.uom)})
             for i, q in b["lines"].items():
                 if was.get(i) != q:
                     u = item_by_id[i].uom
@@ -379,8 +419,8 @@ def _recipes(s: Session, tenant_id: str, text: str, today: date) -> tuple[dict, 
             for i in [x for x in was if x not in b["lines"]]:
                 changes.append({"field": item_by_id[i].name, "before": qty_text(was[i], item_by_id[i].uom), "after": "läheb välja"})
             # in the order of the file; what leaves the recipe comes last
-            action = "new" if current is None else "change" if changes or p.stock_mode != "recipe" else "same"
-            if p.stock_mode != "recipe":
+            action = "new" if current is None else "change" if changes or idle else "same"
+            if idle:
                 notes.append("müük hakkab laost võtma retsepti järgi")
             if p.id in later and action != "same":
                 notes.append(f"alates {later[p.id]:%d.%m.%Y} kehtib juba varem sisestatud järgmine retsept")
@@ -388,26 +428,45 @@ def _recipes(s: Session, tenant_id: str, text: str, today: date) -> tuple[dict, 
                 notes.append("toode ei ole kasutusel; see jääb nii")
         shown.append({"line": b["line"], "sku": b["sku"], "name": b["name"], "action": action, "changes": changes,
                       "errors": b["errors"], "notes": notes})
-        todo.append({"product": p, "lines": list(b["lines"].items()), "action": action})
-        seen.append([p.id if p else None, p.stock_mode if p else None, current.id if current else None, list(b["lines"].items())])
+        todo.append({"made": p, "lines": list(b["lines"].items()), "yield": b["yield"] if batch else QTY_SCALE, "action": action})
+        seen.append([p.id if p else None, (p.kind if batch else p.stock_mode) if p else None, current.id if current else None,
+                     list(b["lines"].items()), b["yield"]])
     plan = {"rows": shown, "counts": _counts(shown), "new_groups": [], "ignored_columns": ignored}
     plan["hash"] = _hash(plan, seen, today.isoformat())
     return plan, todo
 
 
-def plan_recipes(s: Session, tenant_id: str, text: str, *, today: date) -> dict:
-    return _recipes(s, tenant_id, text, today)[0]
+def _key(made: Product | Item, batch: bool) -> dict:
+    return {"product_id": None, "output_item_id": made.id} if batch else {"product_id": made.id, "output_item_id": None}
 
 
-def apply_recipes(s: Session, tenant_id: str, text: str, *, seen_hash: str, now: datetime, today: date) -> dict:
+def plan_recipes(s: Session, tenant_id: str, text: str, *, today: date, batch: bool = False) -> dict:
+    return _recipes(s, tenant_id, text, today, batch=batch)[0]
+
+
+def _locks(todo: list[dict], batch: bool) -> set[int]:
+    """Whose rows the file holds while it writes: what is made and, in the kitchen's own recipes, what goes in."""
+    return {r["made"].id for r in todo if r["made"]} | ({i for r in todo for i, _ in r["lines"]} if batch else set())
+
+
+def apply_recipes(s: Session, tenant_id: str, text: str, *, seen_hash: str, now: datetime, today: date,
+                  batch: bool = False) -> dict:
     """The caller writes the audit row and commits."""
     catalog._turn(s, tenant_id, "recipes-file")
-    shown, todo = _recipes(s, tenant_id, text, today)
+    # F105: a recipe or a kind saved by hand meanwhile waits for us, or is seen below. set_recipe takes this lock too.
+    of = Item if batch else Product
+    todo = _recipes(s, tenant_id, text, today, batch=batch)[1]
+    ids = _locks(todo, batch)
+    s.scalars(select(of).where(of.tenant_id == tenant_id, of.id.in_(ids)).order_by(of.id)
+              .with_for_update(key_share=True).execution_options(populate_existing=True)).all()
+    shown, todo = _recipes(s, tenant_id, text, today, batch=batch)
+    if not _locks(todo, batch) <= ids:                  # a name moved to other goods between the two readings
+        raise Conflict(CHANGED)
     _done(s, tenant_id, shown, seen_hash)
     for r in todo:
         if r["action"] in ("new", "change"):
-            inventory.set_recipe(s, tenant_id, product_id=r["product"].id, output_item_id=None, lines=r["lines"],
-                                 yield_micro=QTY_SCALE, valid_from=today, now=now, today=today)
+            inventory.set_recipe(s, tenant_id, **_key(r["made"], batch), lines=r["lines"], yield_micro=r["yield"],
+                                 valid_from=today, now=now, today=today)
     return {"counts": shown["counts"], "new_groups": []}
 
 
@@ -430,6 +489,13 @@ def export_goods(s: Session, tenant_id: str) -> str:
         for i in s.scalars(select(Item).where(Item.tenant_id == tenant_id, Item.active.is_(True)).order_by(Item.name, Item.id))))
 
 
+def _ingredients(r: Recipe | None, items: dict[int, Item]) -> list[list[str]]:
+    total: dict[int, int] = {}
+    for ln in r.lines if r else ():
+        total[ln.item_id] = total.get(ln.item_id, 0) + ln.qty_micro
+    return [[_as_text(items[i].sku), _csv_text(items[i].name), *qty_text(q, items[i].uom).split(" ")] for i, q in total.items()]
+
+
 def export_recipes(s: Session, tenant_id: str, *, today: date) -> str:
     """The recipes sales use today, in the form ``plan_recipes`` reads."""
     items = {i.id: i for i in s.scalars(select(Item).where(Item.tenant_id == tenant_id))}
@@ -437,10 +503,17 @@ def export_recipes(s: Session, tenant_id: str, *, today: date) -> str:
     for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True), Product.stock_mode == "recipe")
                        .order_by(Product.name, Product.id)):
         r = inventory.recipe_for(s, tenant_id, product_id=p.id, on=today)
-        total: dict[int, int] = {}
-        for ln in r.lines if r else ():
-            total[ln.item_id] = total.get(ln.item_id, 0) + ln.qty_micro
-        for i, q in total.items():
-            n, unit = qty_text(q, items[i].uom).split(" ")
-            rows.append([_as_text(p.sku), _csv_text(p.name), _as_text(items[i].sku), _csv_text(items[i].name), n, unit])
+        rows += [[_as_text(p.sku), _csv_text(p.name), *x] for x in _ingredients(r, items)]
     return _csv(RECIPES.values(), rows)
+
+
+def export_batches(s: Session, tenant_id: str, *, today: date) -> str:
+    """The batch recipes the kitchen uses today, in the form ``plan_recipes(batch=True)`` reads."""
+    items = {i.id: i for i in s.scalars(select(Item).where(Item.tenant_id == tenant_id).order_by(Item.name, Item.id))}
+    made = set(s.scalars(select(Recipe.output_item_id).where(Recipe.tenant_id == tenant_id, Recipe.output_item_id.is_not(None))))
+    rows = []
+    for it in [x for x in items.values() if x.id in made and x.active]:
+        if r := inventory.recipe_for(s, tenant_id, output_item_id=it.id, on=today):
+            gives = qty_text(r.yield_micro, it.uom).split(" ")
+            rows += [[_as_text(it.sku), _csv_text(it.name), *gives, *x] for x in _ingredients(r, items)]
+    return _csv(BATCHES.values(), rows)

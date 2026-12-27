@@ -20,11 +20,13 @@
   "test_till_layout_ui.py": ["kassa"],
   "test_till_press_ui.py": ["kassa", "kook"],
   "test_till_contrast_ui.py": ["kassa"],
+  "test_till_dialog_focus_ui.py": ["kassa", "oigused"],
   "test_till_barcode_ui.py": ["kassa"],
   "test_views_contrast_ui.py": ["kassa", "kontor"],
   "test_browser_guard_ui.py": ["kassa", "kontor", "oigused"],
   "test_pilot_card_ui.py": ["kassa", "finantsid"],
   "test_office_double_press_ui.py": ["kontor", "ladu"],
+  "test_office_whole_job_ui.py": ["kontor", "ladu", "oigused"],
   "test_refused_money_ui.py": ["kassa", "finantsid"],
   "test_cash_drawer_ui.py": [
    "finantsid"
@@ -54,6 +56,10 @@
    "kassa",
    "offline"
   ],
+  "test_till_recovery_ui.py": [
+   "kassa",
+   "offline"
+  ],
   "test_till_view_reload_ui.py": [
    "kassa",
    "kook"
@@ -66,6 +72,7 @@
   "test_receipt_lookup_ui.py": ["kassa"],
   "test_refund_limit_ui.py": ["kassa", "oigused", "finantsid"],
   "test_till_guide_ui.py": ["kassa"],
+  "test_pin_screen_recovery_ui.py": ["oigused", "offline"],
   "test_cashier_ui.py": [
    "kassa"
   ],
@@ -136,6 +143,33 @@
    "retseptuur",
    "finantsid"
   ],
+  "test_office_forms_ui.py": [
+   "kontor"
+  ],
+  "test_stock_forms_ui.py": [
+   "ladu",
+   "retseptuur"
+  ],
+  "test_office_harmony_ui.py": [
+   "kontor",
+   "ladu"
+  ],
+  "test_phone_tables_ui.py": [
+   "ladu"
+  ],
+  "test_purchase_total_ui.py": [
+   "ladu"
+  ],
+  "test_stock_order_ui.py": [
+   "ladu"
+  ],
+  "test_goods_used_in_ui.py": [
+   "ladu",
+   "retseptuur"
+  ],
+  "test_stock_corrections_ui.py": [
+   "ladu"
+  ],
   "test_stock_file_ui.py": [
    "ladu",
    "retseptuur"
@@ -145,6 +179,8 @@
    "retseptuur",
    "kassa"
   ],
+  "test_kitchen_workflow_ui.py": ["kook", "oigused", "kassa"],
+  "test_kitchen_pending_lock_ui.py": ["kook"],
   "test_kitchen_routes_ui.py": [
    "kook",
    "kontor"
@@ -183,6 +219,9 @@
    "kontor",
    "ladu"
   ],
+  "test_price_file_ui.py": [
+   "kontor"
+  ],
   "test_office_catalog_file_ui.py": [
    "kontor"
   ],
@@ -194,6 +233,10 @@
    "kontor",
    "ladu",
    "kook"
+  ],
+  "test_office_bank_lines_ui.py": [
+   "kontor",
+   "finantsid"
   ],
   "test_office_receivables_ui.py": [
    "kontor",

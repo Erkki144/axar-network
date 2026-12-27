@@ -5,7 +5,8 @@
 //
 // Session token: memory only. A reload or closing the tab ends the office
 // session; nothing is shared with a till running in another tab.
-import { createInventory } from './inventory.mjs';
+import { said } from './office-words.mjs';
+import { createInventory, newKey } from './inventory.mjs';
 import { createOffice } from './office.mjs';
 import { press } from './once.mjs';
 
@@ -29,33 +30,58 @@ function authHeaders() {
   return S.token ? { Authorization: `Bearer ${S.token}` } : {};
 }
 
+const LOOKS = /\/(preview|match|last-prices)$|^\/api\/v1\/auth\//;      // asked with POST, saves nothing
+/** Saves whose answer never came. Pressed again with the same content each goes with its own first key, and the server
+ *  does it once (form_once.py, F116), also when something else was saved in between. After ten minutes the same
+ *  content is a new piece of work: by then the person has looked, and may well mean a second one. */
+const unsure = new Map(); const SAME_PRESS_MS = 10 * 60 * 1000;
+function firstKey(what) {
+  for (const [k, x] of unsure) if (Date.now() - x.at > SAME_PRESS_MS) unsure.delete(k);
+  return unsure.get(what)?.key || newKey();
+}
+
 async function api(path, { method = 'GET', body, headers = {} } = {}) {
+  const saves = method !== 'GET' && !LOOKS.test(path);
+  const what = saves && `${S.person} ${method} ${path} ${JSON.stringify(body)}`;
+  const key = saves && firstKey(what);
+  const lost = (text) => {
+    if (saves && !unsure.has(what)) unsure.set(what, { key, at: Date.now() });
+    return new ApiError(0, 'network', saves ? `${text} Vajuta uuesti: topelt midagi ei salvestata.` : text);
+  };
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   let res;
   try {
     res = await fetch(path, { method, cache: 'no-store', signal: ctl.signal,
-      headers: { ...authHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      headers: { ...authHeaders(), ...(saves ? { 'X-Form-Key': key } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined });
   } catch (e) {
-    throw new ApiError(0, 'network', e?.name === 'AbortError' ? 'Server ei vastanud õigeaegselt.' : 'Võrguühendus puudub.');
+    throw lost(e?.name === 'AbortError' ? 'Server ei vastanud õigeaegselt.' : 'Võrguühendus puudub.');
   } finally { clearTimeout(timer); }
   const isJson = (res.headers.get('content-type') || '').includes('json');
-  const data = isJson ? await res.json().catch(() => null) : await res.text();
+  let data;
+  try { data = isJson ? await res.json() : await res.text(); }
+  catch { if (res.ok) throw lost('Serveri vastus katkes.'); data = null; }
+  if (saves && res.status < 500) unsure.delete(what);
+  else if (saves && !unsure.has(what)) unsure.set(what, { key, at: Date.now() });      // 502, 504: nobody knows whether it was saved
   if (!res.ok) {
     const msg = (data && (data.message || (typeof data.detail === 'string' ? data.detail : null))) || `Viga ${res.status}`;
     if (res.status === 401 && S.mode === 'server' && !path.startsWith('/api/v1/auth/')) { signedOut('Sessioon lõppes. Logi uuesti sisse.'); }
-    throw new ApiError(res.status, data?.error, msg);
+    // may answer any save in any view (form_once.py), so it is said here
+    throw new ApiError(res.status, data?.error, /^this was already saved/.test(msg) ? 'See on juba salvestatud. Ava vaade uuesti, siis näed seda.' : msg);
   }
   return { data, status: res.status };
 }
 
 // --------------------------------------------------------------- screens
 
-const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError });
-const officeUi = createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
+const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false });
+const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
+let officeUi = newOffice();
+/** Nothing of one person is left for the next: no unsaved work, no PIN, key or code that was shown once (F97). */
+function forgetPerson() { inventoryUi.forget(); officeUi = newOffice(); }
 
 function renderLogin(message) {
   $('office-nav').hidden = true; $('office-logout').hidden = true; $('office-who').hidden = true;
@@ -81,7 +107,7 @@ function renderLogin(message) {
       try { localStorage.setItem(LS_TENANT, tenant.value.trim()); } catch { /* ignore */ }
       S.token = data.token; pw.value = ''; totp.value = '';
       await signedIn();
-    } catch (e) { msg.textContent = e.message; pw.value = ''; totp.value = ''; }
+    } catch (e) { msg.textContent = said(e) || e.message; pw.value = ''; totp.value = ''; }
   });
   root.replaceChildren(form);
   login.focus();
@@ -91,6 +117,10 @@ async function signedIn() {
   const { data } = await api('/api/v1/auth/me');
   if (S.mode === 'server' && data.kind !== 'admin') { await logout('See ei ole kontori sessioon.'); return; }
   S.me = data;
+  // Signed out by time: the same person finds the unsaved work again. Anybody else finds nothing of it.
+  const person = `${data.tenant_id}/${data.staff_id}`;
+  if (S.person !== person) forgetPerson();
+  S.person = person;
   $('office-nav').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
   announce('Kontori sisselogimine õnnestus');
@@ -113,6 +143,7 @@ function signedOut(message) {
 async function logout(message) {
   const token = S.token;
   if (token) await api('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
+  S.person = null; forgetPerson();
   signedOut(message || 'Oled välja logitud.');
 }
 

@@ -69,7 +69,7 @@ def test_supplier_wording_is_learned_only_when_confirmed(page):
     line.locator(".inv-net").fill("40,00")
     save_and_post(p, "N-2")
     p.locator('[data-tab="stock"]').click()
-    expect(p.locator("tr[data-item^='KARTUL']")).to_contain_text("75 kg")     # 2 + 1 bags x 25 kg
+    expect(p.locator("tr[data-item]:has(td:text-is('Kartul'))")).to_contain_text("75 kg")     # 2 + 1 bags x 25 kg
 
     # 3) a typo is a suggestion, never a fill
     new_invoice(p, "N-3")
@@ -118,6 +118,9 @@ def test_stale_match_answer_does_not_change_the_line(page):
 
     for change in ("clear_name", "other_supplier"):
         held, release = _held_match(p)
+        if change != "clear_name":                                      # the unsaved invoice of the round before waits
+            p.locator('[data-tab="invoices"]').click()
+            p.click("#inv-start-over")
         new_invoice(p, f"S-{change}")
         p.select_option("#inv-supplier", label="Talu OÜ")
         line = p.locator(".inv-line").first

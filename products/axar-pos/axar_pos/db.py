@@ -159,6 +159,8 @@ def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
             cur.execute("PRAGMA foreign_keys=ON")
             cur.execute(f"PRAGMA busy_timeout={int(SQLITE_WAIT_S * 1000)}")
             cur.close()
+            # SQLite's own lower() knows only a-z: on a local server a search for "Õun" found nothing (F101)
+            dbapi_conn.create_function("lower", 1, lambda x: x.lower() if isinstance(x, str) else x, deterministic=True)
 
         queue = _writer_queue(engine.url.database)
 
@@ -231,7 +233,17 @@ def migrate(engine: Engine) -> None:
         # existing demo DB. Use one transaction, so an upgrade conflict also
         # rolls back any new schema objects (BEGIN IMMEDIATE in make_engine).
         with engine.begin() as conn:
+            had = set(inspect(conn).get_table_names())
             Base.metadata.create_all(conn)
+            # 0063: what stands now is known from now on; how it was before the upgrade is not claimed.
+            if "products" in had and "product_stock_settings" not in had:
+                conn.exec_driver_sql("""INSERT INTO product_stock_settings (tenant_id, product_id, mode, item_id, since)
+                    SELECT tenant_id, id, stock_mode, stock_item_id, strftime('%Y-%m-%d %H:%M:%f000', 'now')
+                    FROM products ORDER BY id""")
+            if "warehouses" in had and "sales_warehouse_settings" not in had:
+                conn.exec_driver_sql("""INSERT INTO sales_warehouse_settings (tenant_id, location_id, warehouse_id, since)
+                    SELECT tenant_id, location_id, id, strftime('%Y-%m-%d %H:%M:%f000', 'now')
+                    FROM warehouses WHERE is_default ORDER BY id""")
             # 0047 adds a column as well as a table. create_all cannot add
             # columns to an existing inbox. Keep existing accepted/quarantined
             # entries unchanged; their missing original device time stays NULL.
@@ -257,6 +269,10 @@ def migrate(engine: Engine) -> None:
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE product_groups ADD COLUMN {col} VARCHAR({size})")
             _allow_a_product_on_several_lines(conn)
+            # 0065: papers made before it came of no order.
+            if "order_id" not in {c["name"] for c in inspect(conn).get_columns("supplier_documents")}:
+                conn.exec_driver_sql("ALTER TABLE supplier_documents ADD COLUMN order_id VARCHAR(36)")
+                conn.exec_driver_sql("CREATE INDEX ix_supplier_documents_order_id ON supplier_documents (order_id)")
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)
