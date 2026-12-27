@@ -10,6 +10,7 @@
 // manager sees only their own places), status and totals. The only writes are
 // the per-register series settings (prefix + next number, audited by the
 // server) and the journal check, which recomputes the hash-chained log.
+import { periodButtons } from './period.mjs';
 import { formatEuro } from '../one/format.mjs';
 
 const STATUS = {
@@ -26,9 +27,9 @@ const STOCK_UOM_ET = { kg: 'kg', l: 'l', pcs: 'tk' };
 const stockQuantity = new Intl.NumberFormat('et-EE', { maximumFractionDigits: 6 });
 const PREFIX_RE = /^[A-Z0-9]{1,8}$/;
 
-export function createInvoicesOffice({ call, el, stateBox, announce, button, field, errText }) {
+export function createInvoicesOffice({ call, el, stateBox, announce, button, field, errText, pick }) {
   const st = {
-    from: null, to: null, receipt: '', location: '', register: '', method: '', status: '', limit: 200,
+    from: null, to: null, receipt: '', register: '', method: '', status: '', limit: 200,
     places: null, series: {}, data: null, expanded: null,
     seriesEdit: null, seriesMsg: null, journal: {}, busy: false,
   };
@@ -49,7 +50,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     const p = new URLSearchParams();
     if (st.receipt) p.set('receipt', st.receipt);
     else { p.set('date_from', st.from); p.set('date_to', st.to); }
-    if (st.location) p.set('location_id', st.location);
+    for (const [k, v] of pick.query()) p.append(k, v);
     if (st.register) p.set('register_id', st.register);
     if (st.method) p.set('payment_method', st.method);
     if (st.status) p.set('status', st.status);
@@ -63,13 +64,16 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     const generation = ++renderGeneration;
     const current = () => generation === renderGeneration && body.isConnected;
     st.from = st.from || localDay(); st.to = st.to || st.from;
+    // A till of a place that is not chosen (perhaps in another view) finds nothing: it is let go.
+    const till = flatRegisters().find((r) => String(r.id) === st.register);
+    if (till && !pick.shown(till.place.id)) st.register = '';
     const requestedQuery = query();
     let placesLoaded = false;
     body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     try {
       const { data: places } = await call('/api/v1/admin/locations?include_series=true');
       if (!current()) return;
-      st.places = places.locations;
+      st.places = places.locations; pick.use(places.locations);
       placesLoaded = true;
       const sales = await call(`/api/v1/admin/sales?${requestedQuery}`);
       if (!current()) return;
@@ -110,7 +114,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
           st.limit = Math.min(st.limit + 200, 500); render(body);
         }));
       } else if (d.has_more) {
-        body.append(el('p', 'muted', 'Kuvatakse esimesed 500 arvet – kitsenda perioodi või laadi CSV.'));
+        body.append(el('p', 'muted', 'Kuvatakse esimesed 500 arvet – vali lühem aeg või laadi CSV.'));
       }
     }
     const others = otherCreditNotes();
@@ -121,16 +125,13 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
   function dateRow(body) {
     const from = el('input'); from.type = 'date'; from.id = 'invoices-from'; from.value = st.from;
     const to = el('input'); to.type = 'date'; to.id = 'invoices-to'; to.value = st.to;
-    const set = (f, t) => { st.from = f; st.to = t; st.receipt = ''; st.expanded = null; st.limit = 200; render(body); };
+    const set = (f, t, id = null) => { st.from = f; st.to = t; st.receipt = ''; st.expanded = null; st.limit = 200; return pick.steady(() => render(body), id); };
     from.addEventListener('change', () => set(from.value, to.value < from.value ? from.value : to.value));
     to.addEventListener('change', () => set(from.value > to.value ? to.value : from.value, to.value));
     const today = localDay();
     const row = el('div', 'day-nav');
     row.append(field('Alates', from), field('Kuni', to),
-      button('Täna', 'secondary-btn', 'invoices-today', () => set(today, today)),
-      button('Eile', 'secondary-btn', 'invoices-yesterday', () => set(shift(today, -1), shift(today, -1))),
-      button('7 päeva', 'secondary-btn', 'invoices-week', () => set(shift(today, -6), today)),
-      button('See kuu', 'secondary-btn', 'invoices-month', () => set(`${today.slice(0, 8)}01`, today)));
+      ...periodButtons({ button, prefix: 'invoices', from: st.receipt ? null : st.from, to: st.to, today, shift, set }));
     return row;
   }
 
@@ -158,19 +159,9 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
 
   function filterRow(body, canExport = true) {
     const regs = flatRegisters();
-    const locSel = el('select'); locSel.id = 'invoices-location';
-    locSel.append(new Option('Kõik müügikohad', ''));
-    for (const p of st.places) locSel.append(new Option(p.name, String(p.id)));
-    locSel.value = st.location;
-    locSel.addEventListener('change', () => {
-      st.location = locSel.value;
-      const r = regs.find((x) => String(x.id) === st.register);
-      if (r && st.location && String(r.place.id) !== st.location) st.register = '';
-      st.expanded = null; st.limit = 200; render(body);
-    });
     const regSel = el('select'); regSel.id = 'invoices-register';
     regSel.append(new Option('Kõik kassad', ''));
-    for (const r of regs.filter((r) => !st.location || String(r.place.id) === st.location)) {
+    for (const r of regs.filter((r) => pick.shown(r.place.id))) {
       regSel.append(new Option(`${r.place.code} · ${r.name}${r.active ? '' : ' (väljas)'}`, String(r.id)));
     }
     regSel.value = st.register;
@@ -199,18 +190,19 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       }
     });
     const row = el('div', 'day-nav');
-    row.append(field('Müügikoht', locSel), field('Kassa', regSel), field('Makseviis', methodSel),
+    row.append(field('Kassa', regSel), field('Makseviis', methodSel),
       field('Olek', statusSel));
     if (canExport) row.append(csv);
-    if (st.location || st.register || st.method || st.status || st.receipt ||
+    if (pick.any() || st.register || st.method || st.status || st.receipt ||
         st.from !== localDay() || st.to !== localDay()) {
       row.append(button('Tühjenda filtrid', 'secondary-btn', 'invoices-reset', () => {
-        st.from = localDay(); st.to = st.from; st.receipt = ''; st.location = ''; st.register = '';
+        st.from = localDay(); st.to = st.from; st.receipt = ''; pick.clear(); st.register = '';
         st.method = ''; st.status = ''; st.expanded = null; st.limit = 200;
         render(body);
       }));
     }
-    return row;
+    const wrap = el('div'); wrap.append(...[pick.box(() => { st.expanded = null; st.limit = 200; return render(body); })].filter(Boolean), row);
+    return wrap;
   }
 
   function summary(d) {
@@ -465,7 +457,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     const li = el('li', `recon-row ${r.active ? 'ok' : 'warning'}`); li.dataset.register = r.code;
     const top = el('div', 'recon-top');
     top.append(el('strong', null, `${r.name} (${r.code})`),
-      el('small', null, `${r.place.name} · ${r.active ? 'töös' : 'välja lülitatud'}`));
+      el('small', null, `${r.place.name} · ${r.active ? 'töös' : 'väljas'}`));
     li.append(top);
     const next = s.prefix ? `${s.prefix}-${String(s.next_number).padStart(6, '0')}` : `kassanumber ${s.next_number}`;
     li.append(el('p', 'muted', s.prefix
@@ -531,7 +523,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
   }
 
   /** Look for one number from every day, as if it was typed into this view's own search. */
-  function find(body, number) { st.receipt = number.replace(/^#/, ''); st.expanded = null; st.limit = 200; return render(body, true); }
+  function find(body, number) { st.receipt = number.replace(/^#/, ''); pick.clear(); st.register = ''; st.method = ''; st.status = ''; st.expanded = null; st.limit = 200; return render(body, true); }
 
   return { render, find };
 }

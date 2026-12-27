@@ -50,7 +50,7 @@ def test_office_sets_up_a_place_with_tills_that_survives_reload(office):  # noqa
     row = p.locator('[data-register="S2"]')
     expect(row).to_contain_text("Terrassi kassa")
     row.locator(".register-toggle").click()
-    expect(p.locator('[data-register="S2"]')).to_contain_text("välja lülitatud")
+    expect(p.locator('[data-register="S2"]')).to_contain_text("väljas")
 
     got = places(srv)["SADAM"]
     assert got["name"] == "Sadama kohvik"
@@ -59,7 +59,7 @@ def test_office_sets_up_a_place_with_tills_that_survives_reload(office):  # noqa
 
     p.reload()                                          # the office reopens on the same tab
     p.wait_for_selector('.place-box[data-location="SADAM"]')
-    expect(p.locator('[data-register="S2"]')).to_contain_text("välja lülitatud")
+    expect(p.locator('[data-register="S2"]')).to_contain_text("väljas")
     p.locator('[data-register="S2"] .register-toggle').click()
     expect(p.locator('[data-register="S2"]')).to_contain_text("töös")
 

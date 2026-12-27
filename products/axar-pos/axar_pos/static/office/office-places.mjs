@@ -129,13 +129,13 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
       return li;
     }
     const top = el('div', 'recon-top');
-    top.append(el('strong', 'register-name', r.name), el('small', null, `${r.code} · ${r.active ? 'töös' : 'välja lülitatud'}`));
+    top.append(el('strong', 'register-name', r.name), el('small', null, `${r.code} · ${r.active ? 'töös' : 'väljas'}`));
     const actions = el('div', 'q-actions');
     actions.append(button('Muuda nime', 'secondary-btn register-edit', null, () => { st.edit = `r${r.id}`; st.next = '.register-edit-name'; draw(body); }),
       button(r.active ? 'Lülita välja' : 'Lülita sisse', 'secondary-btn register-toggle', null, async () => {
         try {
           await call(`/api/v1/admin/registers/${r.id}`, { method: 'PUT', body: { active: !r.active } });
-          announce(`Kassa ${r.name} ${r.active ? 'välja lülitatud' : 'sisse lülitatud'}`); await render(body);
+          announce(`Kassa ${r.name} ${r.active ? 'väljas' : 'jälle töös'}`); await render(body);
         } catch (e) { refuse(msg, why(e)); }
       }));
     li.append(top, actions, msg);

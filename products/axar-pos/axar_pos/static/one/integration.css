@@ -494,3 +494,22 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .edit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .edit-actions button, .item-edit-open, .sup-edit-open { width: auto; margin: 0; min-height: 48px; }
 #sup-q { min-height: 48px; width: 100%; max-width: 420px; border: 1px solid #c9d3d6; border-radius: 10px; padding: 0 10px; font-size: 16px; background: #fff; }
+
+/* Owner 27.12: small product buttons, so a whole menu fits on the screen: name, then price with a small icon beside it.
+   Still a comfortable tap (>= 76 px high, >= 120 px wide). */
+.product-grid{grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:8px}
+.product{min-height:76px;padding:9px 10px;border-radius:12px;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:1fr auto;column-gap:6px;row-gap:6px}
+.product-name{grid-column:1/-1;font-size:14px;line-height:1.2;overflow-wrap:break-word;hyphens:auto}
+.product-price{grid-row:2;grid-column:1;margin:0;align-self:end;font-size:13px}
+.product-media{grid-row:2;grid-column:2;width:26px;height:26px;margin:0;font-size:15px;border-radius:8px;align-self:end}
+.product.sold-out .product-media{display:none}
+/* Counter basket: the table or stand number. */
+.marker-button{margin:0 10px 0 auto;min-height:48px;max-width:150px;padding:0 12px;border:1px dashed #9cc4b4;border-radius:12px;background:#fff;color:#205f56;font-size:13px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.marker-button.set{border:1px solid #185c55;background:#185c55;color:#fff;font-size:17px}
+.marker-button[hidden]{display:none}
+.marker-button:not(.set){max-width:86px;white-space:normal;line-height:1.2}
+/* Paid extras: big switches in the note window. */
+.extra-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin:0 0 14px}
+.extra-option{text-align:left;color:#193e49;font-size:16px;padding:6px 14px;gap:10px}
+.extra-option .variant-name{min-width:0;overflow-wrap:anywhere}.extra-option .variant-price{white-space:nowrap;font-size:15px}
+.extra-option[aria-pressed="true"]{background:#185c55;border-color:#185c55;color:#fff}

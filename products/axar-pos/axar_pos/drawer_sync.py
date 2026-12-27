@@ -196,7 +196,7 @@ def _close(s: Session, tenant_id: str, drawer_id: int, payload: dict, actor: str
     def explain(sess: Session, d: DrawerSession) -> None:
         if d.expected_cents != counted - variance:
             differs = (f"Kassa järgi pidi sahtlis olema {format_eur(counted - variance)}, "
-                       f"keskserveri järgi {format_eur(d.expected_cents)}. Vaata võrguühenduseta kirjeid.")
+                       f"keskserveri järgi {format_eur(d.expected_cents)}. Vaata kontoris „Ootel kassakirjed“.")
             d.note = f"{d.note} · {differs}" if d.note else differs
         commit_with(sess, d)
 

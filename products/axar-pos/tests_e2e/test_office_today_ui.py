@@ -114,3 +114,29 @@ def test_the_menu_stands_in_groups_at_the_side_and_slides_on_a_phone(page):
     assert m["y"] + m["height"] <= b["y"] and m["height"] < 80
     page.click("#office-tab-log" if page.locator("#office-tab-log").count() else "#office-tab-staff")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_many_places_take_one_line_and_a_place_opens_its_sales(page):
+    srv = page.srv
+    sold(srv)
+    for n in range(8):
+        r = httpx.post(f"{srv.base}/api/v1/admin/locations", headers=MGR, json={"code": f"X{n}", "name": f"Kohvik {n}"}, timeout=10)
+        assert r.status_code == 201, r.text
+    page.set_viewport_size({"width": 390, "height": 844})
+    open_first(page)
+    line = page.locator("#place-pick-line")
+    expect(line).to_have_text("Müügikohad: kõik (9)")
+    assert page.locator("#place-pick").bounding_box()["height"] < 70
+    page.locator(".today-place", has_text="Kohvik 3").click()
+    expect(page.locator("#office-tab-sales")).to_have_attribute("aria-selected", "true")
+    expect(line).to_have_text("Müügikohad: Kohvik 3")
+    expect(page.locator("#sales-out")).to_contain_text("müüki pole")
+    line.click()
+    page.click("#place-all")                                             # it stays open for the next press
+    expect(page.locator("#place-all")).to_be_focused()
+    expect(page.locator('#sales-totals [data-fig="count"] dd')).to_have_text("2")
+    expect(page.locator("#sales-today")).to_have_attribute("aria-pressed", "true")
+    page.click("#sales-last-month")
+    expect(page.locator("#sales-last-month")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#sales-today")).to_have_attribute("aria-pressed", "false")
+    assert page.locator("#sales-from").input_value().endswith("-01")

@@ -178,6 +178,17 @@ class Product(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
 
 
+class ProductExtra(Base):
+    """An extra ("kaerapiim +0,50") the till offers with a product; see ``extras``."""
+
+    __tablename__ = "product_extras"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    extra_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    sort: Mapped[int] = mapped_column(Integer)
+
+
 class ProductAvailability(Base):
     """A product marked sold out ("otsas") at one place. The row exists while
     it is sold out; marking it available again deletes the row. No money."""
@@ -208,6 +219,48 @@ class ProductGroup(Base):
     active: Mapped[bool] = mapped_column(default=True)
     default_tax: Mapped[str | None] = mapped_column(String(32), nullable=True)
     default_station: Mapped[str | None] = mapped_column(String(16), nullable=True)     # kitchen | bar | none
+
+
+class MenuDraft(Base):
+    """One editable POS menu workspace per outlet; only its layout is mutable."""
+
+    __tablename__ = "menu_drafts"
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    layout: Mapped[str] = mapped_column(Text)  # canonical, validated presentation-only JSON
+    # Explicit optional baseline; a draft is always the operative local layout.
+    source_publication_id: Mapped[int | None] = mapped_column(ForeignKey("menu_publications.id"))
+    updated_by: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime]
+    __table_args__ = (CheckConstraint("version > 0", name="ck_menu_draft_version"),)
+
+
+class MenuPublication(Base):
+    """Append-only menu revision: publication never edits a product, price or sale."""
+
+    __tablename__ = "menu_publications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    layout: Mapped[str] = mapped_column(Text)
+    layout_hash: Mapped[str] = mapped_column(String(64))
+    published_by: Mapped[str] = mapped_column(String(64))
+    published_at: Mapped[datetime]
+    __table_args__ = (UniqueConstraint("tenant_id", "location_id", "revision", name="uq_menu_publication_revision"),
+                      CheckConstraint("revision > 0", name="ck_menu_publication_revision"))
+
+
+class MenuDeviceAck(Base):
+    """First central receipt of a bound device's durable local publication claim."""
+
+    __tablename__ = "menu_device_acks"
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"), primary_key=True)
+    publication_id: Mapped[int] = mapped_column(ForeignKey("menu_publications.id"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
+    received_at: Mapped[datetime]
 
 
 class ProductBarcode(Base):
@@ -403,6 +456,8 @@ class Sale(Base):
     # False on older sales and when the plan could not be resolved at sale time (no recipe yet …):
     # then the consumer resolves as before and blocks visibly until the setup is fixed.
     consumption_planned: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    # Owner 27.12: where the goods are taken: the table's name, or the table / stand number typed at the counter.
+    marker: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     lines: Mapped[list["SaleLine"]] = relationship(
         back_populates="sale", order_by="SaleLine.line_no", lazy="selectin"
@@ -442,7 +497,34 @@ class SaleLine(Base):
     vat_cents: Mapped[int] = mapped_column(BigInteger)
     net_cents: Mapped[int] = mapped_column(BigInteger)
 
+    reporting_group_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reporting_group_source: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    extra_of: Mapped[int | None] = mapped_column(Integer, nullable=True)     # an extra: the line_no of its item
+
     sale: Mapped[Sale] = relationship(back_populates="lines")
+
+
+class SaleGroupReceiptProof(Base):
+    """Complete original wire evidence, once per accepted receipt."""
+
+    __tablename__ = "sale_group_receipt_proofs"
+    inbox_id: Mapped[int] = mapped_column(ForeignKey("device_inbox.id"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    wire: Mapped[str] = mapped_column(Text)
+    local_receipt_no: Mapped[int] = mapped_column(Integer)
+    summary_hash: Mapped[str] = mapped_column(String(64))
+    received_at: Mapped[datetime]
+
+
+class SaleGroupProof(Base):
+    """Late analytical evidence, bound to the original accepted device journal.
+    Never changes a receipt, financial entry or stock movement."""
+
+    __tablename__ = "sale_group_proofs"
+    sale_line_id: Mapped[int] = mapped_column(ForeignKey("sale_lines.id"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    inbox_id: Mapped[int] = mapped_column(ForeignKey("sale_group_receipt_proofs.inbox_id"))
+    path: Mapped[str] = mapped_column(Text)
 
 
 class RefundAllocation(Base):
@@ -736,6 +818,8 @@ class Order(Base):
     merged_into: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True)
     # Owner 08.12 (käigud): the highest course already called to the kitchen.
     fired_course: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # A counter order paid by card or in parts: the number typed for it, until the sale takes it over.
+    marker: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     lines: Mapped[list["OrderLine"]] = relationship(
         back_populates="order", order_by="OrderLine.id", lazy="selectin"
@@ -776,6 +860,7 @@ class OrderLine(Base):
     discount_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     discount_approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     course: Mapped[int | None] = mapped_column(Integer, nullable=True)   # 1–4; NULL = at once
+    extras: Mapped[str | None] = mapped_column(Text, nullable=True)      # JSON, only through ``extras.load`` / ``dump``
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
@@ -821,7 +906,9 @@ class KitchenTicketLine(Base):
     name: Mapped[str] = mapped_column(String(200))
     quantity: Mapped[int] = mapped_column(Integer)
     station: Mapped[str | None] = mapped_column(String(16), nullable=True)   # kitchen | bar
-    note: Mapped[str | None] = mapped_column(String(140), nullable=True)     # "ilma sibulata"
+    # "+ Kaerapiim · ilma sibulata". SQLite keeps its first declaration: it never enforces a length, and the
+    # tables that point here make rebuilding this one an unnecessary risk.
+    note: Mapped[str | None] = mapped_column(String(600).with_variant(String(140), "sqlite"), nullable=True)
     # Owner 08.12: the office decides which kitchen (and its printer) makes each line;
     # NULL = not routed (every screen of the place shows it, as before).
     kitchen_id: Mapped[int | None] = mapped_column(ForeignKey("kitchens.id"), nullable=True)
@@ -1892,8 +1979,11 @@ class SyncOutbox(Base):
     server_result: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime]
     acked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    group_proof_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    group_proof_next_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
-    __table_args__ = (UniqueConstraint("tenant_id", "device_id", "seq", name="uq_sync_outbox_seq"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "device_id", "seq", name="uq_sync_outbox_seq"),
+                      Index("ix_sync_outbox_group_proof", "tenant_id", "device_id", "group_proof_status", "entry_type", "seq"))
 
 
 class DeviceCursor(Base):
@@ -2019,7 +2109,7 @@ class DayClosure(Base):
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
-               PriceVariance, LateCostShare, PermissionSnapshot)
+               PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck, SaleGroupReceiptProof, SaleGroupProof)
 
 
 class AppendOnlyViolation(RuntimeError):

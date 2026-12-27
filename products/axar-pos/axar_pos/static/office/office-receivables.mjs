@@ -12,7 +12,7 @@ import { said } from './office-words.mjs';
 
 const INVOICE_ET = { issued: 'Tasumata', partially_paid: 'Osaliselt tasutud', paid: 'Tasutud', credited: 'Krediteeritud' };
 const LINE_ET = { matched: 'Tasus arve', partial: 'Osamakse', overpaid: 'Ülemakse – vaata üle',
-  unmatched: 'Ei leidnud arvet – vaata üle', duplicate: 'Juba imporditud' };
+  unmatched: 'Ei leidnud arvet – vaata üle', duplicate: 'Juba sisse loetud' };
 const MAX_LINES = 1000;
 const PAGE_SIZE = 200;
 const REASONS = ['Raha tagastatud maksjale', 'Ei ole arve makse', 'Meie enda väljaminek'];
@@ -141,7 +141,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
   function importBox(body) {
     const box = el('details', 'staff-create'); box.id = 'bank-import';
     box.open = true;                                   // the tab's main action: never hidden behind a click
-    box.append(el('summary', null, 'Impordi pangaväljavõte'));
+    box.append(el('summary', null, 'Loe pangaväljavõte sisse'));
     const text = el('textarea'); text.id = 'bank-statement'; text.rows = 6; text.value = st.draft;
     text.placeholder = 'tehingu id; kuupäev; summa; viitenumber; maksja\nTX-1001; 11.12.2026; 85,00; 1234561; OÜ Klient';
     text.addEventListener('input', () => { st.draft = text.value; });
@@ -152,14 +152,14 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
       text.value = await f.text(); st.draft = text.value; msg.replaceChildren();
     });
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'bank-import-msg';
-    const go = button('Impordi', 'primary-btn', 'bank-import-save', async () => {
+    const go = button('Loe sisse', 'primary-btn', 'bank-import-save', async () => {
       const parsed = parseStatement(text.value);
       if (parsed.error) { msg.replaceChildren(stateBox('error', parsed.error)); return; }
       go.disabled = true;
       try {
         const { data } = await call('/api/v1/receivables/bank-import', { method: 'POST', body: { lines: parsed.lines } });
         st.result = data; st.draft = '';
-        announce(`Väljavõte imporditud: ${data.length} rida.`);
+        announce(`Väljavõte loetud sisse: ${data.length} rida.`);
         await render(body);
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); go.disabled = false; }
     });
@@ -173,7 +173,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
     const count = (s) => st.result.filter((r) => r.status === s).length;
     const parts = Object.keys(LINE_ET).map((s) => [s, count(s)]).filter(([, n]) => n).map(([s, n]) => `${LINE_ET[s].split(' – ')[0].toLowerCase()} ${n}`);
     const review = count('overpaid') + count('unmatched');
-    const box = stateBox(review ? 'unconfirmed' : 'ok', `Imporditud ${st.result.length} rida: ${parts.join(', ')}.` +
+    const box = stateBox(review ? 'unconfirmed' : 'ok', `Loetud sisse ${st.result.length} rida: ${parts.join(', ')}.` +
       (review ? ' Üle vaadata: vt allpool.' : ''));
     box.id = 'bank-import-result';
     return box;
@@ -247,7 +247,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
   function lineList(body) {
     const wrap = el('div');
     wrap.append(el('div', 'section-label', 'Pangaread'));
-    if (!st.lines.length && !st.onlyReview) { wrap.append(stateBox('ok', 'Ühtegi pangarida pole veel imporditud.')); return wrap; }
+    if (!st.lines.length && !st.onlyReview) { wrap.append(stateBox('ok', 'Ühtegi pangarida pole veel sisse loetud.')); return wrap; }
     if (st.totals.bank_review_count || st.onlyReview) {
       // The count covers every line ever imported, so the lines behind it are one press away, however old.
       const said = el('div');

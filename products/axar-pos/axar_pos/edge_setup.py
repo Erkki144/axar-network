@@ -42,7 +42,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from . import auth, authority, edge_sync, journal, sync
-from .models import (Device, DeviceInbox, Location, PosSettings, PriceList, PriceVersion, Product, ProductBarcode,
+from .models import (Device, DeviceInbox, Location, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductExtra,
                      ProductGroup, Register, Sale, TaxRate, Tenant)
 from .services import Conflict, DomainError
 
@@ -72,6 +72,7 @@ _GROUP = ("id", "parent_id", "name", "sort", "active")
 _PRODUCT = ("id", "sku", "name", "price_cents", "tax_category", "category", "active", "stock_mode", "group_id",
             "short_name", "kind", "hidden_at_till", "description", "version", "prep_station", "variant_of_id",
             "variant_label")
+_EXTRA = ("product_id", "extra_id", "sort")
 _PRICE = ("id", "product_id", "price_list_id", "price_cents", "valid_from", "decided_at")
 _TAX = ("category", "rate_bp", "valid_from", "valid_to")
 _LIMITS = ("offline_limit_hours", "open_price_max_cents", "discount_free_pct", "refund_free_cents",
@@ -139,6 +140,8 @@ def goods(s: Session, device: Device) -> dict:
         "groups": rows(ProductGroup, _GROUP),
         "products": rows(Product, _PRODUCT),
         "barcodes": rows(ProductBarcode, ("id", "product_id", "code")),
+        "extras": [_out(x, _EXTRA) for x in s.scalars(select(ProductExtra).where(ProductExtra.tenant_id == tid)
+                                                      .order_by(ProductExtra.product_id, ProductExtra.sort, ProductExtra.extra_id))],
         "prices": rows(PriceVersion, _PRICE, PriceVersion.status == "approved", here),
         "limits": _out(limits, _LIMITS) if limits else None,
     }
@@ -318,6 +321,7 @@ def _store(s: Session, *, device: dict, node: dict, token: str, now: datetime) -
                 made[r["id"]].prep_station = None   # an insert would fill in the default kitchen
         s.flush()
     s.add_all(ProductBarcode(tenant_id=tid, **r) for r in node["barcodes"])
+    s.add_all(ProductExtra(tenant_id=tid, **r) for r in node.get("extras", []))      # none from an older centre
     s.add_all(price_row(tid, r) for r in node["prices"])
     if node["limits"]:
         s.add(PosSettings(tenant_id=tid, updated_at=now, updated_by="central", **node["limits"]))

@@ -290,6 +290,7 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
         return None, None
 
     path_sig: dict[tuple, str] = {}
+    path_menu: dict[tuple, list[str]] = {}
     deadline = time.monotonic() + lim["max_seconds"]
     while queue and len(states) < lim["max_states"] and time.monotonic() < deadline:
         entry, clicks = queue.popleft()
@@ -313,7 +314,13 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
                 state["aria"] = f"{sid}.yml"
             states[sig] = state
             log(f"{sid} depth={len(clicks)} {' > '.join(state['clicks']) or entry}")
-            if len(clicks) < lim["max_depth"]:
+            # The same menu as one click earlier leads to the same places, and they are in the queue already. Pressing
+            # every pair of tabs made the office scan grow with the square of its tabs (17 tabs: 290 paths, over 7
+            # minutes, CI 27.12). A screen with another menu is explored from there as before.
+            menu = [n["name"] for n in inv["nav"]]
+            path_menu[(entry, tuple(c[0] for c in clicks))] = menu
+            same_menu = bool(clicks) and menu == path_menu.get((entry, tuple(c[0] for c in clicks[:-1])))
+            if len(clicks) < lim["max_depth"] and not same_menu:
                 seen: dict[str, int] = {}
                 for n in inv["nav"][: lim["max_controls_per_state"]]:
                     occ = seen.get(n["name"], 0)

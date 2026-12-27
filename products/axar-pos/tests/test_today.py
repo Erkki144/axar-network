@@ -118,3 +118,12 @@ def test_another_company_sees_nothing_of_it(a, week):
     assert d["totals"]["net_cents"] == 0 and d["week_before"]["whole_day_cents"] == 0
     assert d["waiting"]["unclosed_days"] == d["waiting"]["old_shifts"] == d["sold_out"] == []
     assert {p["location_id"] for p in d["places"]}.isdisjoint({week["L1"], week["L2"]})
+
+
+def test_only_the_chosen_places_are_counted_and_listed(a, week):
+    week["anna"].open_drawer(register="R3")
+    week["sell"](1, "R3")
+    both, one, two = (a.get(URL, params={"location_id": x}).json() for x in ([week["L1"], week["L2"]], week["L1"], week["L2"]))
+    assert (both["totals"]["net_cents"], one["totals"]["net_cents"], two["totals"]["net_cents"]) == (1000, 750, 250)
+    assert [p["location_id"] for p in two["places"]] == [week["L2"]] and len(both["places"]) == 2
+    assert len(one["waiting"]["unclosed_days"]) == 1 and two["waiting"]["unclosed_days"] == []

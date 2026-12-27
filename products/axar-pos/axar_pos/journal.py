@@ -40,6 +40,7 @@ class JournalBroken(DomainError):
     code = "journal_broken"
 
 GENESIS = "0" * 64
+MAX_SYNC_PAYLOAD = 150_000    # the API's SyncEntryIn uses it too: the longest bill a till may make is about 112 000
 MAX_RECEIPT_NO = 99_999_999       # as OFFICE allows for a series
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
@@ -67,11 +68,16 @@ def stream_for_register(register_id: int) -> str:
 
 
 def sale_summary(sale: Sale, lines) -> dict:
+    groups = sorted([ln.line_no, ln.reporting_group_path, ln.reporting_group_source] for ln in lines)
+    # A legacy receipt had no group evidence; its historical summary must remain identical.
     return {"type": "sale", "id": sale.id, "receipt_no": sale.receipt_no,
             "register_receipt_no": sale.register_receipt_no, "receipt_label": sale.receipt_label,
             "register_id": sale.register_id, "total_cents": sale.total_cents, "vat_cents": sale.vat_cents,
             "cash_due_cents": sale.cash_due_cents, "payment_method": sale.payment_method,
-            "lines": sorted([ln.line_no, ln.sku, ln.quantity, ln.gross_cents, ln.vat_rate_bp] for ln in lines)}
+            "lines": sorted([ln.line_no, ln.sku, ln.quantity, ln.gross_cents, ln.vat_rate_bp] for ln in lines),
+            # only when there is one: entries written before it existed must still verify
+            **({"marker": sale.marker} if sale.marker else {}),
+            **({"reporting_groups": groups} if any(x[1] is not None for x in groups) else {})}
 
 
 def refund_summary(refund: Refund, lines) -> dict:
@@ -218,10 +224,19 @@ def record(s: Session, settings, *, tenant_id: str, register_id: int, entry_type
         from . import authority
 
         version = authority.current_version(s, tenant_id, settings.edge_device_id)
-        body = _canonical(payload if version is None else {**payload, "authority_version": version})
+        document = payload if version is None else {**payload, "authority_version": version}
+        body = _canonical(document)
+        group_proof_status = "not_needed"
+        if entry_type == "sale" and len(body) > MAX_SYNC_PAYLOAD and "reporting_group_paths" in document:
+            # Optional metadata must never strand a previously sendable money
+            # entry. The local receipt retains its complete path. The centre
+            # will explicitly classify this receipt as unknown, not guess.
+            document = {k: v for k, v in document.items() if k != "reporting_group_paths"}
+            body = _canonical(document)
+            group_proof_status = "pending"
         s.add(SyncOutbox(entry_id=e.id, tenant_id=tenant_id, device_id=settings.edge_device_id, seq=e.seq,
                          entry_type=entry_type, payload=body, payload_hash=_sha(body), status="pending",
-                         attempts=0, created_at=now))
+                         attempts=0, created_at=now, group_proof_status=group_proof_status))
     return e
 
 

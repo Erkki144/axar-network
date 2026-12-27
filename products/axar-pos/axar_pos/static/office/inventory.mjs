@@ -91,7 +91,7 @@ export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : [...crypt
 export const INVENTORY_TABS = [['invoices', 'Arved'], ['stock', 'Laoseis'], ['items', 'Kaubad'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'],
   ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['warehouses', 'Laod']];
 
-export function createInventory({ api, el, stateBox, announce, ApiError, wholeCompany = () => true }) {
+export function createInventory({ onView = () => {}, api, el, stateBox, announce, ApiError, wholeCompany = () => true }) {
   const st = { tab: 'invoices', items: [], suppliers: [], warehouses: [], offers: [], recipeOffer: null, card: null, count: null,
     find: {},                                      // what is looked for among the invoices
     last: {},                                      // the warehouses and the reason chosen last time in each form
@@ -127,7 +127,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     return own.length > 0;
   }
   const whName = (id) => st.warehouses.find((w) => w.id === id)?.name || `ladu ${id}`;
-  const errText = (e) => (e instanceof ApiError && e.status === 403 ? 'Selleks on vaja omanikku või kõigi asukohtade juhti.' : said(e));
+  const errText = (e) => (e instanceof ApiError && e.status === 403 ? 'Selleks on vaja omanikku või kõigi kohtade juhti.' : said(e));
   /** The problem beside the form, and the person in the field that needs them. */
   function refuse(msg, text, input) {
     msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input);
@@ -268,6 +268,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const aside = st.kept.get(st.tab); st.kept.delete(st.tab);
     const kept = aside && work.in(aside.body) ? aside : null;       // saved while the person was elsewhere: draw it anew
     const open = (k) => work.in(st.kept.get(k)?.body) || (k === 'recipes' && st.recipes.size > 0);
+    onView(st.tab);
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
     for (const [k, label] of INVENTORY_TABS) {
       const b = el('button', `category-btn${st.tab === k ? ' active' : ''}`, k !== st.tab && open(k) ? `${label} · pooleli` : label); b.type = 'button';
@@ -993,7 +994,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     review.append(reviewc, el('span', null, 'Kontrolli kaup enne lattu võtmist (rida-realt: OK / puudu / kahjustatud / üle)'));
     const lines = el('div', 'inv-lines'); lines.id = 'inv-lines';
     const scan = el('input'); scan.id = 'inv-scan'; scan.autocomplete = 'off';
-    scan.placeholder = 'Skanni pakendi ribakood või sisesta tarnija kood + Enter';
+    scan.placeholder = 'Skanni pakendi triipkood või sisesta tarnija kood + Enter';
     const scanMsg = el('div', 'muted'); scanMsg.id = 'inv-scan-msg'; scanMsg.setAttribute('aria-live', 'polite');
     // A scanner fires codes faster than a lookup answers: take each code off the field at once (the
     // next one may already be arriving) and handle the codes one after another, in order, so none is
@@ -1703,7 +1704,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const lines = [];
     body.replaceChildren(head, el('div', 'section-label', 'Miinimumid'),
       el('p', 'muted', 'Kirjuta, millisest kogusest allapoole on aeg juurde tellida ja kui palju peaks laos siis olema. Tühi lahter: seda kaupa ei jälgita. „Telli kuni“ võib jääda tühjaks, siis tellitakse miinimumini.'));
-    if (!wh) { body.append(el('p', 'muted-p', 'Sinu asukohal pole veel ladu.')); return; }
+    if (!wh) { body.append(el('p', 'muted-p', 'Sinu kohal pole veel ladu.')); return; }
     if (!rows.length) { body.append(el('p', 'muted-p', 'Laokaupu pole veel. Lisa need vahelehel „Kaubad“.')); return; }
     const top = el('div', 'ord-bar');
     if (mine.length > 1) {
@@ -2055,7 +2056,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const list = el('ul', 'inv-pack-list');
     for (const x of all) {
       const li = el('li'); li.dataset.pack = x.name;
-      const codes = [x.barcode && `ribakood ${x.barcode}`, x.supplier_sku && `${supName(x.supplier_id)} kood ${x.supplier_sku}`]
+      const codes = [x.barcode && `triipkood ${x.barcode}`, x.supplier_sku && `${supName(x.supplier_id)} kood ${x.supplier_sku}`]
         .filter(Boolean).join(' · ');
       li.append(el('span', x.active ? null : 'muted', `${x.name} = ${formatQty(x.qty_micro, r.uom)}${codes ? ` · ${codes}` : ''}${x.active ? '' : ' (ei kasutata)'}`));
       const tog = el('button', 'secondary-btn', x.active ? 'Lõpeta kasutus' : 'Võta uuesti kasutusse'); tog.type = 'button';
@@ -2076,7 +2077,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const sizeUnit = unitPick('pack-unit', false); sizeUnit.id = 'pack-unit'; sizeUnit.set(r.uom);
     const sizeBox = el('span', 'qty-with-unit'); sizeBox.append(size, sizeUnit, unitEcho(size, sizeUnit, () => r.uom));
     const add = el('button', 'primary-btn', 'Lisa pakend'); add.type = 'submit'; add.id = 'pack-add';
-    f.append(field('Nimi', name), field('Suurus', sizeBox), field('Ribakood (valikuline)', code),
+    f.append(field('Nimi', name), field('Suurus', sizeBox), field('Triipkood (valikuline)', code),
       field('Tarnija (valikuline)', sup), field('Tarnija tootekood (valikuline)', sku), err, add);
     press(f, 'submit', async (ev) => {
       ev.preventDefault(); err.textContent = '';
@@ -2084,7 +2085,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         const q = parseQtyIn(size.value, sizeUnit.isSmall());
         if (!name.value.trim()) throw wrong('Sisesta pakendi nimi.', name);
         if (q === null) throw wrong('Suurus on vigane (nt 25 või 0,5).', size);
-        if (code.value.trim() && !/^\d{1,32}$/.test(code.value.trim())) throw wrong('Ribakood koosneb ainult numbritest.', code);
+        if (code.value.trim() && !/^\d{1,32}$/.test(code.value.trim())) throw wrong('Triipkood koosneb ainult numbritest.', code);
         if (sku.value.trim() && !sup.value) throw wrong('Tarnija koodi jaoks vali tarnija.', sup);
         await api(`/api/v1/inventory/items/${r.item_id}/packs`, { method: 'POST', body: {
           name: name.value.trim(), qty_micro: q, barcode: code.value.trim() || null,
@@ -2602,7 +2603,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   async function offerPanel(box, product, changed, flash) {
     const head = el('div', 'section-label', 'Ladu: mida müük võtab');
     box.replaceChildren(head, el('p', 'muted-p', 'Laadin…'));
-    if (!product.active) { box.replaceChildren(head, el('p', 'muted', 'Mitteaktiivset toodet ei müüda. Laoga sidumiseks tee toode aktiivseks ja salvesta kaart.')); return; }
+    if (!product.active) { box.replaceChildren(head, el('p', 'muted', 'Seda toodet praegu ei müüda. Laoga sidumiseks pane toode müüki ja salvesta kaart.')); return; }
     let offer;
     try {
       const [items, offers] = await Promise.all([api('/api/v1/inventory/items'), api('/api/v1/inventory/offers')]);

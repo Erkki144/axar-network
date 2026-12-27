@@ -91,7 +91,7 @@ def test_buy_in_packs_scan_and_retire(page):
     p.click("#pack-add")
     packs = p.locator("#inv-packs")
     expect(packs.locator("summary")).to_have_text("Pakendid ja koodid (2)")
-    expect(packs.locator("li[data-pack='Võrk 10 kg']")).to_contain_text("ribakood 4740000000031 · Talu OÜ kood VORK-10")
+    expect(packs.locator("li[data-pack='Võrk 10 kg']")).to_contain_text("triipkood 4740000000031 · Talu OÜ kood VORK-10")
     p.fill("#pack-name", "Teine võrk")
     p.fill("#pack-size", "10")
     p.fill("#pack-barcode", "4740000000031")

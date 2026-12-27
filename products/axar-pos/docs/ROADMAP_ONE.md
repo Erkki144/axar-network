@@ -20,7 +20,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
 | 2 | Tšeki ja köögipileti trükk puudub | agendi leid | trükijärjekord ja printeri sild | omanik: printeri mudel |
 | 3 | Tšekil on „SIMULEERITUD / DEMO“, puuduvad registrikood, KMKR ja aadress | koodist | ettevõtte andmed ja päris tšeki vorm | raamatupidaja: sisu |
 | 4 | Arvel on toote kohta üks rida: „üks burger sibulata, teine tavaline“ ei mahu | koodist | eraldi read oma märkuse, käigu ja soodustusega. **Mustandis #323** (server #315 ja kassa ekraan koos); ühendamine ja jagamine lauda, kus sama toode on teise märkusega, mustandis `claude/nice-cray-fuhgkn` | – |
-| 5 | Hinnaga lisandid ja kohustuslikud valikud puuduvad | agendi leid | lisandite rühmad hinna ja laomõjuga (vajab rida 4) | omanik: reeglid |
+| 5 | Hinnaga lisandid („kaerapiim +0,50“) ja kohustuslikud valikud | tehtud: valikud on variandid (#133), lisandid POS_PRAKTIKA 4.10a | veel puudu: sama lisand mitmekordselt ühel real, lisandite kohustuslik arv | – |
 | 6 | Paigaldus ja uuendamine: mustand #203 (oma serveri pakett, varundus, uuendus tagasipööramisega); varundus katkes, kui andmebaas samal ajal muutus (F87) | varundus korratud ja parandatud, ühendatud #310 | päris arvutis proovimata | omanik: kus server asub |
 | 7 | Üksi töötav omanik ei saa hinda kinnitada ega kaardimüüki tagastada, sest vaja on teist inimest | agendi leid | ühe inimese režiim, mis jätab jälje | omanik: kas lubada |
 
@@ -78,8 +78,19 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    Ühendatud #325: müügikoha hinnakirjad failist ja tagasi.
    Ühendatud #337: partii retseptid failist ja tagasi; fail ei kirjuta üle samal hetkel käsitsi
    salvestatud retsepti (F105).
+   Kassamenüü vaates saab nuppe ja rühmi järjestada nooltega või lohistades, lisada mitu toodet korraga ja alustada
+   müügirühmadest ühe vajutusega; avaldamine on lehe ülaosas.
+   Sõnad: üks asi kannab igal pool üht nime (müügikoht, triipkood, rühm); vaated „Raha ja lao kontroll“ (enne „Kooskõla“),
+   „Ootel kassakirjed“ (enne „Võrguühenduseta kirjed“) ja „Kes mida tegi“ (enne „Tegevuste logi“). Otsing leiab ka vana nime järgi.
+   G2 / #40 MS1a–i: eraldi müügikoha menüüpuu, sama toote mitu kuvamisnuppu, mustand ja muutmatu väljaanne,
+   allkirjastatud offline-transport, tegelik kassavaade, seadme püsiva salvestuse kinnitus ja müügihetke rühmatee koos rühmaaruandega.
+   Mahukas offline-rühmatõend jõuab eraldi algse räsiga kontrollitud tõendina; raha ja tšekk ei muutu.
+   Teise koha avaldatud versiooni saab kopeerida ainult teadlikult sihtkoha mustandiks; valikuline ühine alusversioon, kohalikud erandid ja kontrollitud uuendus; eraldi nimega mallide register, tegeliku ekraanikuva tõend ja nupupaigutuse ajalooline viide veel lahti; vt MENU_STUDIO_MS1.md.
 2. Müügiaruanne toote, tunni, inimese ja koha kaupa; vahemiku võrdlus.
    Ühendatud #313: kontori vaade „Müük“, võrdlus samade nädalapäevadega, CSV.
+   Lisaks tooterühm, makseviis ja kasum (müük km-ta miinus kauba omahind); müük, mille omahind puudub, on eraldi.
+   Müügikohad valitavad ükshaaval, mitu või kõik; tulemus koos või iga koht oma veerus. Jaotus ka kassade kaupa.
+   Sama kohtade valik kehtib vaadetes „Täna“, „Arved“, „Kaod“ (ka iga koht eraldi real) ja „Vahetused“.
    Avaleht „Täna“: tänane müük eelmise nädala sama päeva sama kellaajaga, mis ootab inimest, mis on otsas
    ja iga koha seis; iga ootel rida avab vaate, kus see otsustatakse.
    Kontori menüü seisab rühmades (müük ja raha, tooted, kohad ja inimesed, kontroll ja seaded), arvutis vasakul.

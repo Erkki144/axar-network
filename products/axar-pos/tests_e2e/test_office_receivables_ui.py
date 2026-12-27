@@ -69,7 +69,7 @@ def test_owed_invoice_is_paid_from_a_pasted_statement_and_stays_visible_after_re
                               f"TX-1;11.12.2026;{euro(half)};{inv['reference_no']};OÜ Puuviljad\n"
                               "TX-2;11.12.2026;12,00;12345678901;Mari Maasikas")
     p.click("#bank-import-save")
-    expect(p.locator("#bank-import-result")).to_contain_text("Imporditud 2 rida")
+    expect(p.locator("#bank-import-result")).to_contain_text("Loetud sisse 2 rida")
     expect(row).to_contain_text("Osaliselt tasutud")
     expect(row.locator('[data-fig="due"] dd')).to_have_text(f"{euro(inv['amount_cents'] - half)} €")
     expect(p.locator('#bank-line-list [data-bank-tx="TX-2"]')).to_contain_text("Ei leidnud arvet")
@@ -86,7 +86,7 @@ def test_owed_invoice_is_paid_from_a_pasted_statement_and_stays_visible_after_re
     p.fill("#bank-statement", f"TX-3;2026-12-12;{euro(rest)};{inv['reference_no']};OÜ Puuviljad\n"
                               f"TX-1;11.12.2026;{euro(half)};{inv['reference_no']};OÜ Puuviljad")
     p.click("#bank-import-save")
-    expect(p.locator("#bank-import-result")).to_contain_text("juba imporditud 1")
+    expect(p.locator("#bank-import-result")).to_contain_text("juba sisse loetud 1")
     expect(p.locator('#bank-line-list [data-bank-tx="TX-3"]')).to_contain_text(SUSPECT)
     expect(p.locator('#bank-line-list [data-bank-tx="TX-3"]')).to_contain_text("arvele mitte kantud 1,00 €")
     expect(row).to_have_count(0)                                                   # paid: off the owed list

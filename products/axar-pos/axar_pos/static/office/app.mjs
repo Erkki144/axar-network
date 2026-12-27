@@ -41,7 +41,7 @@ function firstKey(what) {
   return unsure.get(what)?.key || newKey();
 }
 
-async function api(path, { method = 'GET', body, headers = {} } = {}) {
+async function api(path, { method = 'GET', body, headers = {}, timeout = TIMEOUT_MS } = {}) {
   const saves = method !== 'GET' && !LOOKS.test(path);
   const what = saves && `${S.person} ${method} ${path} ${JSON.stringify(body)}`;
   const key = saves && firstKey(what);
@@ -50,7 +50,7 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
     return new ApiError(0, 'network', saves ? `${text} Vajuta uuesti: topelt midagi ei salvestata.` : text);
   };
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => ctl.abort(), timeout);
   let res;
   try {
     res = await fetch(path, { method, cache: 'no-store', signal: ctl.signal,
@@ -76,8 +76,25 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
 
 // --------------------------------------------------------------- screens
 
-const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false });
-const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
+// Every view has its own address: the browser's Back goes to the view before, a reload and a bookmark open the same one.
+let viewed = null;
+function onView(area, tab) {
+  const at = `#${area}/${tab}`;
+  if (location.hash !== at) history[viewed ? 'pushState' : 'replaceState'](null, '', at);
+  viewed = at;
+}
+/** Chooses the view of the address; false when there is none. */
+function fromAddress() {
+  const [, area, tab] = /^#(office|inventory)\/([a-z]+)$/.exec(location.hash) || [];
+  if (area === 'office') officeUi.choose(tab);
+  else if (area === 'inventory' && INVENTORY_TABS.some(([k]) => k === tab)) inventoryUi.show(tab);
+  else return false;
+  S.area = area; return true;
+}
+window.addEventListener('popstate', () => { if (S.me && fromAddress()) { viewed = location.hash; searchUi.clear(); showArea(S.area); } });
+
+const inventoryUi = createInventory({ onView: (tab) => onView('inventory', tab), api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false });
+const newOffice = () => createOffice({ onView: (tab) => onView('office', tab), api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   openStock: () => { toInventory('stock'); },
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
@@ -106,7 +123,7 @@ function renderLogin(message) {
   const root = $('office-root');
   const form = el('form', 'office-login'); form.id = 'office-login-form';
   form.append(el('h1', null, 'Kontori sisselogimine'),
-    el('p', 'muted', 'Kontor on kassast eraldi. Kassa PIN siin ei kehti: vaja on kontori kasutajat, parooli ja ühekordset koodi.'));
+    el('p', 'muted', 'Kontor on kassast eraldi. Kassa PIN siin ei kehti: vaja on kontori kasutajat, parooli ja koodi telefonist.'));
   const field = (label, input) => { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; };
   const tenant = el('input'); tenant.id = 'login-tenant'; tenant.autocomplete = 'organization';
   try { tenant.value = localStorage.getItem(LS_TENANT) || ''; } catch { /* ignore */ }
@@ -116,7 +133,7 @@ function renderLogin(message) {
   const totp = el('input'); totp.id = 'login-totp'; totp.inputMode = 'numeric'; totp.maxLength = 6; totp.autocomplete = 'one-time-code';
   const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert'); if (message) msg.textContent = message;
   const go = el('button', 'primary-btn', 'Logi sisse'); go.type = 'submit'; go.id = 'login-submit';
-  form.append(field('Ettevõte', tenant), field('Kasutajanimi', login), field('Parool', pw), field('Kood (TOTP)', totp), go, msg);
+  form.append(field('Ettevõte', tenant), field('Kasutajanimi', login), field('Parool', pw), field('Kood telefonist', totp), go, msg);
   press(form, 'submit', async (ev) => {
     ev.preventDefault(); msg.textContent = '';
     try {
@@ -142,6 +159,7 @@ async function signedIn() {
   $('office-search-box').hidden = false; $('office-nav').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
   announce('Kontori sisselogimine õnnestus');
+  fromAddress();
   showArea(S.area);
   startLive();
 }
@@ -162,6 +180,7 @@ async function logout(message) {
   const token = S.token;
   if (token) await api('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
   S.person = null; forgetPerson();
+  history.replaceState(null, '', location.pathname + location.search); viewed = null;      // no address of the last person's view is left
   signedOut(message || 'Oled välja logitud.');
 }
 

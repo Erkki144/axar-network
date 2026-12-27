@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, null, or_, select
 from sqlalchemy.orm import Session
 
-from . import events
+from . import events, extras
 from .models import (
     Item,
     Location,
@@ -41,6 +41,7 @@ from .models import (
     PriceVersion,
     Product,
     ProductBarcode,
+    ProductExtra,
     ProductGroup,
     Recipe,
 )
@@ -155,7 +156,8 @@ def was_price(s: Session, tenant_id: str, product: Product, location_id: int | N
     return any(resolve(s, tenant_id, product, location_id, at, before=c)[0] == cents for c in changes)
 
 
-def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: datetime) -> list[dict]:
+def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: datetime, *,
+                 product_ids: set[int] | None = None) -> list[dict]:
     """What a till may sell: active, not hidden, with an approved price here
     (an open-price product needs none: the cashier types the amount).
     ``sold_out``: marked "otsas" at this place."""
@@ -163,10 +165,21 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
 
     gone = availability.sold_out_ids(s, tenant_id, location_id)
     limit = availability.open_price_limit(s, tenant_id)
-    groups = {g.id: g.name for g in s.scalars(select(ProductGroup).where(ProductGroup.tenant_id == tenant_id))}
     out = []
-    rows = list(s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True))
-                          .order_by(Product.name)))
+    product_rows = select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True))
+    if product_ids is not None:
+        # Keep the canonical resolver (including chooser prices and inherited
+        # stock mode). Load only the requested products, children and bases.
+        bases = select(Product.variant_of_id).where(Product.tenant_id == tenant_id, Product.id.in_(product_ids))
+        offered_here = select(ProductExtra.extra_id).where(ProductExtra.tenant_id == tenant_id, or_(
+            ProductExtra.product_id.in_(product_ids), ProductExtra.product_id.in_(bases)))
+        product_rows = product_rows.where(or_(Product.id.in_(product_ids), Product.id.in_(offered_here), Product.variant_of_id.in_(product_ids),
+                                              Product.id.in_(bases)))
+    rows = list(s.scalars(product_rows.order_by(Product.name)))
+    group_rows = select(ProductGroup).where(ProductGroup.tenant_id == tenant_id)
+    if product_ids is not None:
+        group_rows = group_rows.where(ProductGroup.id.in_({p.group_id for p in rows if p.id in product_ids}))
+    groups = {g.id: g.name for g in s.scalars(group_rows)}
     # Owner 08.12: a base product with a variant sold HERE is a chooser on the till, "from" the
     # lowest variant price; it is never sold itself (availability.require_available).
     # A variant whose price is still a draft changes nothing: the base sells as itself until then.
@@ -177,9 +190,12 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
             sellable.setdefault(p.variant_of_id, []).append(prices[p.id])
     has_variants = set(sellable)
     by_id = {p.id: p for p in rows}
+    may = extras.offered(s, tenant_id, rows)
     codes: dict[int, list[str]] = {}
-    for pid, code in s.execute(select(ProductBarcode.product_id, ProductBarcode.code)
-                               .where(ProductBarcode.tenant_id == tenant_id).order_by(ProductBarcode.id)):
+    barcode_rows = select(ProductBarcode.product_id, ProductBarcode.code).where(ProductBarcode.tenant_id == tenant_id)
+    if product_ids is not None:
+        barcode_rows = barcode_rows.where(ProductBarcode.product_id.in_(product_ids))
+    for pid, code in s.execute(barcode_rows.order_by(ProductBarcode.id)):
         codes.setdefault(pid, []).append(code)
 
     def stock_mode_of(p: Product) -> str:
@@ -188,7 +204,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
             return by_id[p.variant_of_id].stock_mode
         return p.stock_mode
     for p in rows:
-        if p.hidden_at_till:
+        if p.hidden_at_till or (product_ids is not None and p.id not in product_ids):
             continue
         open_price = p.kind == availability.OPEN_PRICE
         chooser = p.id in has_variants
@@ -201,7 +217,10 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
                     "open_price_max_cents": limit if open_price else None,
                     "price_cents": price, "tax_category": p.tax_category, "barcodes": codes.get(p.id, []),
                     "category": groups.get(p.group_id) or p.category, "version": p.version,
-                    "stock_mode": stock_mode_of(p), "prep_station": p.prep_station})   # #48: the refund dialog offers only allowed dispositions
+                    "stock_mode": stock_mode_of(p), "prep_station": p.prep_station,
+                    # also those without a button of their own; one whose price is not approved yet is not offered
+                    "extras": [{"id": x, "name": by_id[x].name, "price_cents": prices[x], "sold_out": x in gone}
+                               for x in may[p.id] if x in by_id and prices.get(x) is not None and x not in has_variants]})   # #48: the refund dialog offers only allowed dispositions
     return out
 
 
@@ -369,7 +388,7 @@ def product_card(s: Session, tenant_id: str, product_id: int, now: datetime) -> 
                        "price_cents": v.price_cents if v else None, "version_id": v.id if v else None})
     variants = [_product_out(v) for v in s.scalars(select(Product).where(
         Product.tenant_id == tenant_id, Product.variant_of_id == p.id).order_by(Product.id))]
-    return {**_product_out(p), "barcodes": _barcodes(s, tenant_id, p.id), "prices": prices, "variants": variants,
+    return {**_product_out(p), "barcodes": _barcodes(s, tenant_id, p.id), "prices": prices, "variants": variants, "extras": _extras_out(s, tenant_id, p, now),
             "pending": [version_out(v) for v in s.scalars(
                 select(PriceVersion).where(PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == p.id,
                                            PriceVersion.status == "draft").order_by(PriceVersion.created_at))],
@@ -377,6 +396,30 @@ def product_card(s: Session, tenant_id: str, product_id: int, now: datetime) -> 
                 select(PriceVersion).where(PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == p.id,
                                            PriceVersion.status != "draft")
                 .order_by(PriceVersion.valid_from.desc(), PriceVersion.decided_at.desc()).limit(50))]}
+
+
+def _extras_out(s: Session, tenant_id: str, p: Product, now: datetime) -> list[dict]:
+    """The extras offered with a product. ``base_price_cents`` None: its price waits for the second person."""
+    own = extras.offered(s, tenant_id, [p])[p.id]
+    found = {x.id: x for x in s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.id.in_(own)))}
+    from_base = set(extras.offered(s, tenant_id, [_product(s, tenant_id, p.variant_of_id)])[p.variant_of_id]) if p.variant_of_id else set()
+    return [{"id": x, "sku": found[x].sku, "name": found[x].name, "active": found[x].active, "from_base": x in from_base,
+             "base_price_cents": resolve(s, tenant_id, found[x], None, now)[0]} for x in own]
+
+
+def create_extra(s: Session, tenant_id: str, product_id: int, *, actor: str, now: datetime, name: str,
+                 price_cents: int) -> tuple[Product, PriceVersion | None]:
+    """A new extra for a product: no till button of its own, nothing for the kitchen screen by itself."""
+    base = _product(s, tenant_id, product_id)
+    x, v = create_product(s, tenant_id, actor=actor, now=now, name=name, base_price_cents=price_cents,
+                          group_id=base.group_id, tax_category=base.tax_category, hidden_at_till=True,
+                          prep_station="none", reason=f"extra: {base.name}"[:200])
+    own = list(s.scalars(select(ProductExtra.extra_id).where(ProductExtra.tenant_id == tenant_id,
+                                                             ProductExtra.product_id == product_id).order_by(ProductExtra.sort)))
+    if len(own) >= extras.MAX_OFFERED:
+        raise Conflict("too many extras")
+    extras.save(s, tenant_id, product_id, [*own, x.id])
+    return x, v
 
 
 def _product_out(p: Product) -> dict:
@@ -566,7 +609,8 @@ def preview_product_change(s: Session, tenant_id: str, product_id: int) -> dict:
     """Open bills that hold the product (shown before deactivating it)."""
     n = s.scalar(select(func.count(func.distinct(Order.id))).join(OrderLine, OrderLine.order_id == Order.id)
                  .where(Order.tenant_id == tenant_id, Order.status.in_(("open", "partially_paid")),
-                        OrderLine.product_id == product_id, OrderLine.quantity > 0))
+                        or_(OrderLine.product_id == product_id, OrderLine.extras.like(f'%"id": {int(product_id)},%')),
+                        OrderLine.quantity > 0))
     return {"open_orders": int(n or 0)}
 
 

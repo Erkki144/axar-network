@@ -57,6 +57,8 @@ def test_a_product_goods_a_till_and_an_invoice_open_where_they_are(page):
     expect(page.locator(f'[data-register="{till["code"]}"]')).to_be_focused()
     page.fill("#office-search", "1")
     expect(page.locator("#office-search-hits")).to_be_hidden()               # one sign is not a question yet
+    page.fill("#office-search", "")                                          # nothing typed: the whole menu, by groups
+    expect(page.locator("#office-search-hits")).to_contain_text("Kontroll ja seaded")
     page.fill("#office-search", "#1")
     hit(page, "Arved", "#1").click()
     expect(page.locator("#invoices-search")).to_have_value("1")
@@ -88,7 +90,7 @@ def test_the_answers_fit_the_screen(page, width):
     page.set_viewport_size({"width": width, "height": 844})
     start(page)
     page.fill("#office-search", "ka")
-    expect(page.locator(".search-hit").first).to_be_visible()
+    expect(hit(page, "Kohad ja kassad", "Kassa 1")).to_be_visible()
     box = page.locator("#office-search-hits").bounding_box()
     assert box["x"] >= 0 and box["x"] + box["width"] <= width
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -96,3 +98,39 @@ def test_the_answers_fit_the_screen(page, width):
     import os
     if os.environ.get("AXAR_SHOTS"):
         page.screenshot(path=f"{os.environ['AXAR_SHOTS']}/search-{width}.png")
+
+
+def test_enter_opens_the_first_answer_also_when_it_comes_later(page):
+    start(page)
+    page.fill("#office-search", "köögid")
+    page.keyboard.press("Enter")                                         # before the answer is here
+    expect(page.locator("#office-tab-kitchens")).to_have_attribute("aria-selected", "true")
+    page.click("#office-search")                                         # an empty box shows every view
+    expect(page.locator(".search-hit", has_text="Retseptid")).to_be_visible()
+    page.fill("#office-search", "seadmed")
+    expect(hit(page, "Vaated", "Seadmed")).to_be_visible()
+    page.keyboard.press("Enter")
+    expect(page.locator("#office-tab-devices")).to_have_attribute("aria-selected", "true")
+
+
+def test_back_reload_and_a_bookmark_open_the_right_view(page):
+    start(page)
+    page.click("#office-tab-sales")
+    expect(page.locator("#office-tab-sales")).to_be_focused()            # the keyboard goes on from here
+    page.keyboard.press("ArrowDown")
+    expect(page.locator("#office-tab-invoices")).to_be_focused()
+    page.click("#area-inventory")
+    page.click('[data-tab="recipes"]')
+    page.go_back()
+    expect(page.locator('[data-tab="invoices"]')).to_have_attribute("aria-selected", "true")
+    page.go_back()
+    expect(page.locator("#office-tab-sales")).to_have_attribute("aria-selected", "true")
+    page.go_back()
+    expect(page.locator("#office-tab-today")).to_have_attribute("aria-selected", "true")
+    page.go_forward()
+    expect(page.locator("#office-tab-sales")).to_have_attribute("aria-selected", "true")
+    page.goto(f"{page.srv.base}/office/#inventory/stock")
+    page.reload()
+    expect(page.locator('[data-tab="stock"]')).to_have_attribute("aria-selected", "true")
+    page.goto(f"{page.srv.base}/office/?x=1#office/nonsense")            # an address nobody knows: the first page
+    expect(page.locator("#office-tab-today")).to_have_attribute("aria-selected", "true")

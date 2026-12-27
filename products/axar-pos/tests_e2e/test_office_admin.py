@@ -242,7 +242,7 @@ def test_quarantined_till_entry_is_retried_once_from_the_review_screen(office, t
     central_reg = registers(srv)["KASSA1"]
     post(srv, "/api/v1/drawer/open", {"register_id": central_reg, "opening_float_cents": 0}, key=False)
     rows.first.locator(".q-retry").click()
-    expect(p.locator("#office-body")).to_contain_text("Läbivaatust ootavaid kirjeid pole")
+    expect(p.locator("#office-body")).to_contain_text("Midagi ei oota")
     sales = srv.api("/api/v1/sales")
     assert len(sales) == 1                                      # applied exactly once
     rep = httpx.get(f"{srv.base}/api/v1/admin/reconciliation", headers=MANAGER, timeout=5).json()
@@ -279,7 +279,7 @@ def test_dismissed_cash_claim_stays_visible_and_reconciliation_is_incomplete(off
     r13 = p.locator('[data-check="R13.offline_sync"]')
     expect(r13).to_have_class("recon-row warning")
     expect(r13).to_contain_text("Tagasilükkamine ei tõenda raha liikumist")
-    r13.get_by_role("button", name="Vaata võrguühenduseta kirjeid").click()
+    r13.get_by_role("button", name="Vaata ootel kassakirju").click()
     expect(rows.first).to_contain_text("Tagasi lükatud")
     assert srv.api("/api/v1/sales") == []
 

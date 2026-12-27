@@ -798,6 +798,8 @@ def test_sales_report_is_back_office_only_and_a_place_manager_sees_only_their_pl
     assert {p["location_id"] for p in own["by_place"]} == {shop["loc"]}
     assert own["totals"]["sale_count"] == 1 and everything["totals"]["sale_count"] == 2
     assert mgr.get(f"{path}?location_id={l2}").status_code == 403
+    assert mgr.get(f"{path}?location_id={shop['loc']}&location_id={l2}").status_code == 403
+    assert [p["location_id"] for p in mgr.get(f"{path}?separate=true").json()["separate"]] == [shop["loc"]]
     assert "Liis" in [p["name"] for p in everything["by_person"]]                        # a name, not an id
 
 
@@ -833,6 +835,19 @@ def test_the_first_page_is_back_office_only_and_a_place_manager_sees_only_their_
     assert r.status_code == 201, r.text
     assert [today(shop["adm"])["waiting"][k] for k in ("prices", "own_prices")] == [0, 1]
     assert [today(mgr)["waiting"][k] for k in ("prices", "own_prices")] == [1, 0]
+
+
+def test_a_place_manager_cannot_choose_a_strange_place_in_any_view(shop, world):
+    l2 = world.ids[("t-a", "L2")]
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                             {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)                      # manager of L1 only
+    for path in ("today", "losses", "sales", "sales-report"):
+        url = f"/api/v1/admin/{path}?location_id={shop['loc']}"
+        assert mgr.get(url).status_code == 200, path
+        assert mgr.get(f"{url}&location_id={l2}").status_code == 403, path
+        assert shop["adm"].get(f"{url}&location_id={l2}").status_code == 200, path
+        assert shop["adm"].get(f"{url}&location_id=999999").status_code == 404, path
 
 
 def test_the_office_search_is_back_office_only_and_names_people_only_to_the_whole_company(shop, world):

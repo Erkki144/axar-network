@@ -92,7 +92,7 @@ def test_kitchen_routes_offer_only_working_tills_of_the_place(office):  # noqa: 
         box = p.locator('.place-box[data-location="MAJAK"]')
         expect(box.locator(f'[data-register="{code}"]')).to_contain_text("töös")
     box.locator('[data-register="M2"] .register-toggle').click()
-    expect(p.locator('[data-register="M2"]')).to_contain_text("välja lülitatud")
+    expect(p.locator('[data-register="M2"]')).to_contain_text("väljas")
     lid = str(next(x for x in get(srv, "/api/v1/admin/locations")["locations"] if x["code"] == "MAJAK")["id"])
 
     p.click("#office-tab-kitchens")
@@ -125,7 +125,7 @@ def test_owner_adds_a_cashier_to_a_place_that_has_no_till_yet(browser, tmp_path)
 
         p.click("#office-tab-staff")
         p.locator("#staff-create summary").click()
-        assert p.locator("#staff-new-location option").all_inner_texts() == ["Kesklinn", "Rannakohvik", "Kõik asukohad"]
+        assert p.locator("#staff-new-location option").all_inner_texts() == ["Kesklinn", "Rannakohvik", "Kõik kohad"]
         p.fill("#staff-new-name", "Rannakassa Jaan")
         p.select_option("#staff-new-location", label="Rannakohvik")
         p.click("#staff-new-save")
@@ -135,7 +135,7 @@ def test_owner_adds_a_cashier_to_a_place_that_has_no_till_yet(browser, tmp_path)
         expect(row.locator(".staff-info")).to_contain_text("PIN korras · Kassad: mitte ühtegi")   # no till to grant yet
         # Kesklinn's till is NOT granted to a Rannakohvik cashier (#81: explicit, place-bound).
         row.locator(".staff-edit-grants").click()
-        expect(p.locator("#staff-grants")).to_contain_text("Tal pole rolli üheski kassaga asukohas.")
+        expect(p.locator("#staff-grants")).to_contain_text("Tal pole rolli üheski kassaga kohas.")
         assert errors == [], errors
     finally:
         srv.stop()

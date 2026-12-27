@@ -24,6 +24,8 @@ const SAID = [
   [/must be digits only/, () => 'Triipkoodis võivad olla ainult numbrid.'],
   [/someone else changed this product/, () => 'Keegi muutis seda toodet vahepeal. Ava toode nimekirjast uuesti.'],
   [/already has a variant with this name/, () => 'Sellel tootel on sama nimega variant juba olemas.'],
+  [/too many extras/, () => 'Ühel tootel saab olla kuni 30 lisandit.'],
+  [/only a product with one price of its own can be an extra/, () => 'Lisandiks sobib müügil olev toode, millel on üks oma hind (mitte vaba summa ega variantidega toode).'],
   [/already a group (.+) here/, (m) => `Rühm „${m[1]}“ on siin juba olemas.`],
   [/still has (\d+) active products/, (m) => `Rühmas on veel ${m[1]} toodet. Vii need enne teise rühma.`],
   [/^price list (.+) already exists/, (m) => `Hinnakiri „${m[1]}“ on juba olemas.`],
@@ -227,7 +229,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
         const ul = el('ul', 'trace-list cat-list');
         for (const p of data) {
           const li = el('li');
-          li.append(button(`${p.sku} · ${p.name}${p.active ? '' : ' (mitteaktiivne)'}`, 'link-btn cat-open', null, async () => {
+          li.append(button(`${p.sku} · ${p.name}${p.active ? '' : ' (ei müüda)'}`, 'link-btn cat-open', null, async () => {
             await openProduct(body, p.id); card.scrollIntoView({ block: 'start' });      // the list may be long
           }));
           li.append(el('small', 'muted cat-stock-mode', stockText(p)));
@@ -292,7 +294,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       if (!active.checked && p.active) {
         try {
           const { data } = await call(`/api/v1/catalog/products/${p.id}/impact`);
-          if (data.open_orders && !window.confirm(`Toode on ${data.open_orders} avatud arvel. Deaktiveerida? Laoseis ei muutu.`)) return;
+          if (data.open_orders && !window.confirm(`Toode on ${data.open_orders} avatud arvel. Kas lõpetada selle müük? Laoseis ei muutu.`)) return;
         } catch { /* the save below reports errors */ }
       }
       try {
@@ -323,7 +325,55 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       card.replaceChildren(head, seen, pricesSeen(p), stockBox(p));
       return;
     }
-    card.replaceChildren(head, ...said, form, hint, flags, save, msg, stockBox(p), pricesBox(body, p), variantsBox(body, p));
+    const where = menuUsageBox(p);
+    card.replaceChildren(head, ...said, form, hint, flags, save, msg, stockBox(p), where.box, pricesBox(body, p), variantsBox(body, p), extrasBox(body, p));
+    where.load();
+  }
+
+  // Server answers only; current offer and menu configuration are different facts.
+  // Refresh only this box: unsaved product/price/recipe fields stay as typed.
+  function menuUsageBox(p) {
+    const box = el('section', 'cat-stock'); box.id = 'cat-menu-usage';
+    const out = el('div'); out.id = 'cat-menu-usage-result'; out.setAttribute('role', 'status');
+    let epoch = 0;
+    async function load() {
+      const current = ++epoch;
+      out.replaceChildren(el('p', 'muted', 'Laadin müügikohti…'));
+      try {
+        const { data } = await call(`/api/v1/catalog/products/${p.id}/menu-placements`);
+        if (epoch !== current || !box.isConnected) return;
+        const table = el('table', 'cat-table');
+        const head = el('tr');
+        for (const h of ['Müügikoht', 'Kassas', 'Mustandis', 'Hind praegu']) head.append(el('th', null, h));
+        table.append(head);
+        const placements = (items) => {
+          const ul = el('ul', 'trace-list');
+          for (const item of items) ul.append(el('li', null, `${item.group_path.join(' › ')} › ${item.label}`));
+          return ul;
+        };
+        for (const row of data.locations) {
+          const tr = el('tr'); tr.dataset.location = row.location_code;
+          const pub = el('td', 'menu-usage-published', row.published_revision == null ? 'Avaldamata' : `Versioon ${row.published_revision}`);
+          pub.append(row.published_placements.length ? placements(row.published_placements) : el('p', 'muted', 'Oma nuppu pole'));
+          const draft = el('td', 'menu-usage-draft', row.draft_version ? `Versioon ${row.draft_version}` : 'Mustand puudub');
+          draft.append(row.draft_placements.length ? placements(row.draft_placements) : el('p', 'muted', 'Oma nuppu pole'));
+          const offer = row.offer;
+          const status = { available: 'Müügil', sold_out: 'Otsas', no_offer: 'Hind puudub',
+            inactive: 'Ei müüda', hidden: 'Kassas peidetud' }[offer.status] || 'Teadmata';
+          const price = offer.open_price ? ' · vaba summa' : offer.price_cents == null ? '' :
+            ` · ${offer.variants ? 'alates ' : ''}${formatEuro(offer.price_cents)}`;
+          tr.append(el('td', null, row.location_name), pub, draft, el('td', 'menu-usage-offer', status + price));
+          table.append(tr);
+        }
+        out.replaceChildren(data.locations.length ? table : el('p', 'muted', 'Müügikohti pole.'));
+      } catch (e) {
+        if (epoch === current && box.isConnected) out.replaceChildren(stateBox('error', errText(e)));
+      }
+    }
+    box.append(el('div', 'section-label', 'Kus müüakse?'),
+      el('p', 'muted', 'Kus sel tootel on kassas oma nupp ja mis hinnaga seda müüakse. Variandid on põhitoote nupu all.'),
+      button('Värskenda', 'link-btn', 'cat-menu-refresh', load), out);
+    return {box, load};
   }
 
   const stockText = (p) => (p.stock_mode === 'recipe' ? 'retsept' : p.stock_mode === 'item' ? 'laokaup' : p.variant_of_id ? 'ladu nagu põhitootel' : 'laoga sidumata');
@@ -334,6 +384,70 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
   function stockBox(p) {
     const box = el('section', 'cat-stock'); box.id = 'cat-stock';
     stockPanel(box, p, (version) => { if (version === p.version + 1) p.version = version; });
+    return box;
+  }
+
+  // Paid extras ("+ Kaerapiim 0,50"): the till offers them with this product, nobody has to choose one.
+  function extrasBox(body, p) {
+    const box = el('div', 'cat-variants'); box.id = 'cat-extras';
+    if (p.kind !== 'standard') return box;
+    box.append(el('div', 'section-label', 'Lisandid (kassas soovi korral)'),
+      el('p', 'muted', 'Nt kaerapiim +0,50 € või lisajuust +1,00 €. Kassapidaja lisab need toote reale, köök näeb neid toote all ja tšekil on igal lisandil oma rida. Lisandil on oma hind (kinnitab teine inimene), käibemaks ja ladu.'));
+    const mine = p.extras.filter((x) => !x.from_base);
+    const msg = el('div'); msg.id = 'extra-msg'; msg.setAttribute('role', 'status');
+    const done = async (work, said) => {
+      try { await work(); announce(said); await openProduct(body, p.id, { keep: true }); document.querySelector('#extra-msg')?.append(stateBox('ok', said)); }
+      catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+    };
+    const save = (ids, said) => done(() => call(`/api/v1/catalog/products/${p.id}/extras`, { method: 'PUT', body: { extra_ids: ids } }), said);
+    const ul = el('ul', 'trace-list extra-admin-list');
+    for (const x of p.extras) {
+      const li = el('li'); li.dataset.extra = x.name;
+      li.append(button(`${x.name} · ${x.base_price_cents == null ? 'hind ootab kinnitust' : `+${formatEuro(x.base_price_cents)}`}${x.active ? '' : ' (ei müüda)'}`, 'link-btn', null, () => openProduct(body, x.id)));
+      if (x.from_base) li.append(el('span', 'muted', ' põhitootelt'));
+      else {
+        const off = button('Eemalda', 'link-btn extra-off', null, () => save(mine.filter((y) => y !== x).map((y) => y.id), `Lisand „${x.name}“ eemaldatud sellelt tootelt.`));
+        off.setAttribute('aria-label', `Eemalda lisand: ${x.name}`); li.append(off);
+      }
+      ul.append(li);
+    }
+    if (!p.extras.length) ul.append(el('li', 'muted', 'Lisandeid pole.'));
+    const name = el('input'); name.id = 'extra-name'; name.maxLength = 60; name.placeholder = 'nt Kaerapiim'; name.setAttribute('list', 'extra-known'); name.autocomplete = 'off';
+    const price = el('input'); price.id = 'extra-price'; price.placeholder = '0,50'; price.inputMode = 'decimal';
+    // An extra that exists already is only offered here too: one oat milk for every coffee, with one price and one stock.
+    const known = el('datalist'); known.id = 'extra-known';
+    const found = new Map();
+    let seq = 0;
+    const look = async () => {
+      const n = ++seq, q = name.value.trim();
+      if (q.length < 2) return;
+      try {
+        const { data } = await call(`/api/v1/catalog/products?q=${encodeURIComponent(q)}`);
+        if (n !== seq) return;
+        found.clear();
+        for (const x of data) if (x.id !== p.id && x.kind === 'standard') found.set(x.name.toLocaleLowerCase('et'), x);
+        known.replaceChildren(...[...found.values()].slice(0, 20).map((x) => { const o = el('option'); o.value = x.name; return o; }));
+      } catch { /* the list only helps; adding still answers */ }
+    };
+    name.addEventListener('input', look);
+    const add = button('Lisa lisand', 'primary-btn', 'extra-add', async () => {
+      const text = name.value.trim();
+      if (!text) { msg.replaceChildren(stateBox('error', 'Sisesta lisandi nimi.')); wrongField(name); return; }
+      await look();
+      const old = found.get(text.toLocaleLowerCase('et'));
+      if (old) {
+        if (p.extras.some((x) => x.id === old.id)) { msg.replaceChildren(stateBox('error', 'See lisand on tootel juba olemas.')); return; }
+        await save([...mine.map((x) => x.id), old.id], `Lisand „${old.name}“ lisatud. Hind on sama mis tootel „${old.name}“.`);
+        return;
+      }
+      const cents = parseEuroInput(price.value);
+      if (cents === null) { msg.replaceChildren(stateBox('error', price.value.trim() ? `Vigane hind: ${price.value}` : 'Uuel lisandil peab olema hind.')); wrongField(price); return; }
+      await done(() => call(`/api/v1/catalog/products/${p.id}/extras`, { method: 'POST', body: { name: text, base_price_cents: cents } }),
+        `Lisand „${text}“ lisatud. Hind ${priceText(cents)} hakkab kehtima pärast teise inimese kinnitust.`);
+    });
+    enterPresses([name, price], add);
+    const form = el('div', 'cat-form'); form.append(field('Lisandi nimi (uus või olemasolev)', name), field('Hind (€), ainult uuel', price));
+    box.append(ul, form, known, add, msg);
     return box;
   }
 
@@ -352,7 +466,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     const ul = el('ul', 'trace-list variant-admin-list');
     for (const v of p.variants) {
       const li = el('li'); li.dataset.variant = v.variant_label;
-      li.append(button(`${v.variant_label} · ${v.sku}${v.active ? '' : ' (mitteaktiivne)'}`, 'link-btn variant-open', null, () => openProduct(body, v.id)));
+      li.append(button(`${v.variant_label} · ${v.sku}${v.active ? '' : ' (ei müüda)'}`, 'link-btn variant-open', null, () => openProduct(body, v.id)));
       ul.append(li);
     }
     if (!p.variants.length) ul.append(el('li', 'muted', 'Variante pole – toodet müüakse nii nagu on.'));
@@ -621,8 +735,8 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
 
   function listsBox(body, outlets) {
     const box = el('section', 'cat-box'); box.id = 'cat-lists';
-    box.append(el('div', 'section-label', 'Hinnakirjad ja müügipunktid'),
-      el('p', 'muted', 'Müügipunkt kasutab oma hinnakirja hindu; kui seal tootele hinda pole, kehtib põhihind. Hinnakirja vahetus mõjutab ainult kinnitatud hindu.'));
+    box.append(el('div', 'section-label', 'Hinnakirjad ja müügikohad'),
+      el('p', 'muted', 'Müügikoht kasutab oma hinnakirja hindu; kui seal tootele hinda pole, kehtib põhihind. Hinnakirja vahetus mõjutab ainult kinnitatud hindu.'));
     const name = el('input'); name.id = 'list-name';
     const msg = el('div'); msg.setAttribute('role', 'status');
     const add = button('Lisa hinnakiri', 'secondary-btn', 'list-submit', async () => {

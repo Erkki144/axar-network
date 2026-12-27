@@ -51,5 +51,10 @@ number, so the history is one straight line.
 | 0061 | `bank_line_decisions` (what a person did with bank money no invoice took, F106) | `claude/nice-cray-4s2w74` | merged into PRIME (#347); comes after 0063 |
 | 0053 | legal receipt profile (#294) | reserved by AION | not published yet; its `down_revision` must be the head at that time |
 | 0054 | `order_lines` without "one line per product" (ROADMAP_ONE 1.4) | #330 (with #323, #315) | draft; comes after 0061 |
+| 0071 | `sales.marker`, `orders.marker` (table or stand number on the receipt and the kitchen ticket) | #366 (owner 27.12) | comes after 0060; 0066-0070 are left for PEOPLE, whichever merges later re-points its `down_revision` |
+| 0072 | `product_extras`, `order_lines.extras`, `sale_lines.extra_of`; kitchen note up to 600 characters (paid extras) | `claude/nice-cray-6c6xba` (owner 08.12, 27.12) | comes after 0071 |
+
+0071 and 0072 refuse to go down once a sale, bill or product uses them (nothing is changed then): receipts would lose
+what they said. Go back by restoring the backup made before the upgrade.
 
 When a PR merges, update this table in the same PR.
