@@ -3613,6 +3613,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inv_used_in(item_id: int, who: Stockkeeper, s: Db):
         return recipe_use.used_in(s, who.tenant_id, item_id, services.business_date_for(settings.clock(), settings))
 
+    @app.post("/api/v1/inventory/items/{item_id}/used-in/preview")
+    def inv_change_use_preview(item_id: int, body: UsedInIn, who: Stockkeeper, s: Db):
+        return recipe_use.cost_of_change(s, who.tenant_id, item_id, [x.model_dump() for x in body.lines],
+                                         today=services.business_date_for(settings.clock(), settings),
+                                         warehouse_ids=_purchase_warehouses(s, who))
+
     @app.post("/api/v1/inventory/items/{item_id}/used-in")
     def inv_change_use(item_id: int, body: UsedInIn, who: Stockkeeper, s: Db):
         """Other goods or another quantity in many recipes at once: the same right as saving each of them."""

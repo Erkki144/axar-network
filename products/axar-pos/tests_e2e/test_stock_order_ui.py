@@ -308,3 +308,77 @@ def test_a_half_filled_list_waits_on_its_tab_and_two_people_never_overwrite_each
     p.click("#lvl-save")
     expect(p.locator("#lvl-msg")).to_contain_text("Salvestatud (1).")
     expect(p.locator("#inv-kept")).to_have_count(0)
+
+
+def test_goods_on_their_way_stay_in_use_and_unasked_goods_are_said(page):  # noqa: F811
+    """F120, F121: ordered salt cannot be put out of use before it came; flour nobody ordered, on the paper of that
+    order, is said where flour is advised."""
+    p = page
+    open_inventory(p)
+    add_goods(p, "Jahu", "Sool")
+    ids = {x["name"]: x["id"] for x in api(p, "/api/v1/inventory/items")[1]}
+    wh = api(p, "/api/v1/inventory/warehouses")[1][0]["id"]
+    talu = send(p, "suppliers", {"code": "TALU", "name": "Talu OÜ"})["id"]
+    level = {"warehouse_id": wh, "lines": [{"item_id": ids["Jahu"], "min_qty_micro": 10 * KG, "target_qty_micro": None, "was_min": None, "was_target": None}]}
+    assert p.evaluate("""async (body) => (await fetch('/api/v1/inventory/levels', { method: 'PUT', body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', 'X-Tenant-ID': 'demo', 'X-Cashier-ID': 'kontor', 'X-Role': 'manager' } })).status""", level) == 200
+    o = send(p, "orders", {"supplier_id": talu, "warehouse_id": wh, "lines": [{"item_id": ids["Sool"], "qty_micro": 2 * KG, "was_on_way_micro": 0}]})
+    send(p, "documents", {"supplier_id": talu, "doc_type": "delivery_note", "doc_no": "SL-7", "doc_date": "2026-12-20", "warehouse_id": wh, "order_id": o["id"],
+                          "lines": [{"item_id": ids["Jahu"], "qty_micro": 3 * KG, "net_cents": 300, "vat_rate_bp": 2400}]})
+
+    tab(p, "items")
+    p.get_by_role("button", name="Muuda: Sool", exact=True).click()
+    p.click("#item-edit-out")
+    expect(p.locator("#item-edit-err")).to_contain_text("Kaup on tellitud ja teel (tarnija Talu OÜ)")
+    shot(p, "item-on-way")
+    p.click("#item-edit-cancel")
+
+    tab(p, "stock")
+    p.click("#ord-open")
+    expect(p.locator("tr[data-item]", has_text="Jahu")).to_contain_text("Kinnitamata ostudokumendil juba 3 kg")
+    p.locator(".ord-sent [data-act=close]").click()                    # the words of the refusal lead here
+    expect(p.locator(".ord-sent")).to_contain_text("Lõpetatud")
+    tab(p, "items")
+    p.get_by_role("button", name="Muuda: Sool", exact=True).click()
+    p.click("#item-edit-out")
+    expect(p.locator("#inv-body")).to_contain_text("Kasutusest väljas: Sool")
+
+    tab(p, "stock")
+    p.click("#ord-open")
+    p.click("#ord-done > summary")
+    p.locator(".ord-sent [data-act=reopen]").click()                   # salt cannot be awaited while it is out of use
+    expect(p.locator(".ord-sent")).to_contain_text("Kaup „Sool“ ei ole kasutusel")
+    assert api(p, "/api/v1/inventory/orders")[1][0]["state"] == "closed"
+
+
+def test_a_live_update_does_not_lose_the_way_to_the_new_order(page):  # noqa: F811
+    """F123: stock changed while the list was being read for a chosen supplier: the update drew the page, and the
+    person was not taken to the goods."""
+    p = page
+    open_inventory(p)
+    add_goods(p, "Jahu")
+    item = api(p, "/api/v1/inventory/items")[1][0]["id"]
+    wh = api(p, "/api/v1/inventory/warehouses")[1][0]["id"]
+    talu = send(p, "suppliers", {"code": "TALU", "name": "Talu OÜ"})["id"]
+    d = send(p, "documents", {"supplier_id": talu, "doc_type": "invoice", "doc_no": "T-1", "doc_date": "2026-12-20", "warehouse_id": wh, "lines": [
+        {"item_id": item, "qty_micro": KG, "net_cents": 100, "vat_rate_bp": 2400}]})
+    tab(p, "stock")
+    p.click("#ord-open")
+    expect(p.locator("#ord-new-supplier")).to_be_visible()
+    held = []
+    p.route("**/api/v1/inventory/to-order", lambda r: held.append(r) if len(held) < 2 else r.continue_())
+    p.select_option("#ord-new-supplier", label="Talu OÜ")
+    p.evaluate("document.activeElement.blur()")                        # a phone's chooser takes the focus away
+    send(p, f"documents/{d['id']}/post", {}, 200)
+    for _ in range(100):                                               # the live update reads the list as well
+        if len(held) == 2:
+            break
+        p.wait_for_timeout(100)
+    assert len(held) == 2
+    with p.expect_response("**/api/v1/inventory/orderable*") as own:   # the choice has its answer first ...
+        held[0].continue_()
+    own.value.finished()
+    p.wait_for_timeout(300)
+    expect(p.locator(f"[data-order='{wh}/{talu}']")).to_have_count(0)
+    held[1].continue_()                                                # ... and the update draws the page
+    expect(p.locator(f"[data-order='{wh}/{talu}'] .ord-add")).to_be_focused()
