@@ -30,6 +30,7 @@ export const SAID = [
   [/you cannot change your own roles/, () => 'Oma rolle ei saa ise muuta. Seda teeb teine omanik või juht.'],
   [/your own rights just changed/, () => 'Sinu enda õigused muutusid äsja. Ava kontor uuesti.'],
   [/this staff member was changed meanwhile/, () => 'Keegi muutis seda töötajat samal ajal. Midagi ei salvestatud. Vajuta „Loobu“ ja ava muutmine uuesti.'],
+  [/this staff member already works here/, () => 'See töötaja on juba tagasi tööl. Ava vaade uuesti.'],
   [/this staff member is deactivated/, () => 'See töötaja on deaktiveeritud. Ava vaade uuesti.'],
   [/a staff member needs a readable name/, () => 'Sisesta nimi.'],
   [/you cannot deactivate yourself/, () => 'Iseennast ei saa deaktiveerida.'],

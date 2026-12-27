@@ -644,3 +644,39 @@ def test_a_person_is_renamed_and_given_another_role_and_stays_signed_in(till, au
     expect(office.locator('#log-list [data-event="staff.renamed"]')).to_contain_text("endine nimi: Kati")
     expect(office.locator('#log-list [data-event="staff.roles_set"]')).to_contain_text("rollid: juht (kõik asukohad)")
     office.close()
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_a_person_who_left_is_brought_back_with_one_press(till, auth_server, width):
+    """F124: a deactivated person had no button at all, and the name stayed taken for a new one."""
+    office = till.context.new_page()
+    office.set_viewport_size({"width": width, "height": 844})
+    _office_login(office, auth_server)
+    kati = office.locator(f'#staff-list li[data-staff="{auth_server.staff["Kati"]}"]')
+    before = kati.locator(".staff-info").inner_text()
+    kati.locator(".staff-deactivate").click()
+    kati.locator(".staff-deactivate-confirm").click()
+    expect(kati.locator(".staff-info")).to_contain_text("Deaktiveeritud")
+
+    # Added anew under the same name: the form points at the person who is there already.
+    office.click("#staff-create summary")
+    office.fill("#staff-new-name", "Kati")
+    office.click("#staff-new-save")
+    expect(office.locator("#staff-create")).to_contain_text("Kati on siin varem töötanud. Vajuta nimekirjas tema juures „Too tagasi tööle“.")
+    office.fill("#staff-new-name", "")
+    if os.environ.get("AXAR_SHOT_DIR"):
+        office.screenshot(path=os.path.join(os.environ["AXAR_SHOT_DIR"], f"staff-return-{width}.png"), full_page=True)
+    assert office.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    kati.locator(".staff-return").click()
+    expect(office.locator("#staff-pin-once")).to_contain_text("Uus PIN töötajale Kati")
+    pin = office.locator("#staff-pin-value").inner_text()
+    expect(kati.locator(".staff-info")).to_have_text(before)
+    expect(kati.locator(".staff-return")).to_have_count(0)
+    login(till, "Kati", "4829")                                          # the PIN of then
+    expect(till.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
+    login(till, "Kati", pin)
+    expect(till.locator("#cashier-name")).to_have_text("Kati")
+    office.click("#office-tab-log")
+    expect(office.locator('#log-list [data-event="staff.return"]')).to_contain_text("Töötaja tagasi tööl")
+    office.close()

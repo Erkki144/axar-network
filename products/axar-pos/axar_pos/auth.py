@@ -1182,6 +1182,43 @@ def deactivate_staff(s: Session, who: Principal, staff_id: str, now: datetime) -
     return st
 
 
+def return_staff(s: Session, who: Principal, staff_id: str, now: datetime, pepper: bytes | None) -> tuple[Staff, str]:
+    """F124: somebody who left works here again as the same person, with the roles and tills they had.
+
+    The old PIN may be a colleague's by now, so there is always a new one (shown once). An old office password and
+    authenticator key do not come back to life: the owner gives office access again."""
+    from . import authority
+
+    if pepper is None:
+        raise InvalidGrant("PIN identity needs AXAR_POS_SECRET_KEY on the server")
+    for _ in range(25):
+        pin = "".join(secrets.choice("0123456789") for _ in range(NEW_PIN_LENGTH))
+        try:
+            check_pin(pin)
+        except WeakSecret:
+            continue
+        st = _lock_managed(s, who, staff_id)         # again after a rollback: the locks went with it
+        if st.active:
+            raise Conflict("this staff member already works here")
+        st.active = True
+        _assign_pin(st, pin, pepper)
+        st.login = st.password_hash = st.totp_secret_enc = st.totp_last_step = None
+        st.failed_login_attempts, st.login_locked_until = 0, None
+        audit(s, now, "staff.return", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
+              session_id=who.session_id, detail=f"target={st.id}")
+        try:
+            s.flush()
+        except IntegrityError as e:
+            s.rollback()
+            if _pin_conflict(e):
+                continue                             # another person holds it: draw again, nothing was saved
+            raise
+        authority.refresh(s, who.tenant_id, now)     # #81 O2b: tills' permission snapshots date this change
+        s.commit()
+        return st, pin
+    raise Conflict("could not find a free PIN; try again")
+
+
 # --------------------------------------------------------------- bootstrap
 
 
