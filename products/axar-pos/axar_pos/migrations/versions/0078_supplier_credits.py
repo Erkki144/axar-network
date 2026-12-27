@@ -26,9 +26,9 @@ def upgrade() -> None:
         sa.Column("credit_no", sa.String(64), nullable=False),
         sa.Column("credit_date", sa.Date(), nullable=False),
         sa.Column("created_by", sa.String(64), nullable=False),
-        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("cancelled_by", sa.String(64), nullable=True),
-        sa.Column("cancelled_at", sa.DateTime(), nullable=True),
+        sa.Column("cancelled_at", sa.DateTime(timezone=True), nullable=True),
     )
     op.create_index("uq_supplier_credit_no", "supplier_credits", ["tenant_id", "supplier_id", "credit_no"], unique=True,
                     postgresql_where=sa.text("cancelled_at IS NULL"), sqlite_where=sa.text("cancelled_at IS NULL"))
