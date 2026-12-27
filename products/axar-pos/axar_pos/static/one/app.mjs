@@ -2558,10 +2558,11 @@ async function loadBill({ background = false } = {}) {
     if (background && b.state === 'input' && b.data && JSON.stringify(b.data) === JSON.stringify(data)) return;
     b.data = data;
     if (b.state === 'loading') b.state = 'input';
-    if (b.state === 'input' && (b.amount == null || b.amount > data.remaining_cents)) b.amount = data.remaining_cents;
+    if (['input', 'error'].includes(b.state) && (b.amount == null || b.amount > data.remaining_cents)) b.amount = data.remaining_cents;
   } catch (e) {
     if (S.bill !== b) return;
-    if (b.state !== 'unconfirmed') { b.state = 'error'; b.error = e.message; }
+    // Never over a payment that is being sent, nor over the reason why one was refused (F126).
+    if (!['unconfirmed', 'sending'].includes(b.state) && !(b.state === 'error' && b.data)) { b.state = 'error'; b.error = e.message; }
   }
   if (!$('modal').hidden && S.bill === b && b.state !== 'sending') renderBill($('modal-content'));
 }
@@ -2817,7 +2818,8 @@ async function submitBillPayment() {
     b.state = 'error'; b.error = out.err.message; b.key = null; b.bodySig = null;
     if (out.err.code === 'no_open_drawer') refreshDrawer();
     if (out.err.code === 'bill_changed') b.error = 'arvet muudeti teises seadmes – kontrolli summat ja proovi uuesti';
-    if (['bill_changed', 'overpayment', 'bill_closed'].includes(out.err.code)) { b.state = 'input'; b.note = ''; await loadBill(); b.state = 'error'; b.error = b.error || out.err.message; }
+    // F126: the reason stands from the first moment; nothing is written after the wait, a new payment may be on its way by then.
+    if (['bill_changed', 'overpayment', 'bill_closed'].includes(out.err.code)) { b.note = ''; await loadBill(); }
   }
   if (!$('modal').hidden && S.bill === b) renderBill($('modal-content'));
   renderTotals();
