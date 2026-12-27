@@ -1225,6 +1225,7 @@ function renderTotals() {
 
 function renderDrawerStatus() {
   const box = $('drawer-status');
+  const focused = box.contains(document.activeElement);      // the button drawn below takes the focus over (F131)
   box.replaceChildren();
   const reg = register();
   $('register-name').textContent = reg ? reg.name : 'Kassa puudub';
@@ -1245,6 +1246,7 @@ function renderDrawerStatus() {
     b.addEventListener('click', openDrawerMenu);
     box.append(b);
   }
+  if (focused) box.querySelector('button').focus();
 }
 
 /** Kassa ja vahetus: cash in, cash out and closing the shift, in one place. */
