@@ -154,6 +154,7 @@ NOT_A_LEDGER: dict[str, str] = {
     "sale_group_receipt_proofs": "single immutable original wire link and local receipt number for analytical proof",
     "sale_group_proofs": "append-only analytical evidence from precommitted original device receipt, not a financial or stock ledger",
     "menu_publications": "append-only display snapshot, not a financial ledger; canonical price and stock remain R14/R9/R10; publication audit and G2 invariants",
+    "product_extras": "which extras the till offers with a product; no money or stock (their prices: R14); changes audited in auth_events",
     "product_barcodes": "lookup keys", "price_lists": "names only; prices live in price_versions (R14)",
     "staff": "identity; audited in auth_events", "staff_roles": "identity; audited in auth_events",
     "devices": "identity; audited in auth_events", "auth_sessions": "identity; audited in auth_events",

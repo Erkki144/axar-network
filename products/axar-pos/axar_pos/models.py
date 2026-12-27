@@ -906,7 +906,9 @@ class KitchenTicketLine(Base):
     name: Mapped[str] = mapped_column(String(200))
     quantity: Mapped[int] = mapped_column(Integer)
     station: Mapped[str | None] = mapped_column(String(16), nullable=True)   # kitchen | bar
-    note: Mapped[str | None] = mapped_column(String(600), nullable=True)     # "+ Kaerapiim · ilma sibulata"
+    # "+ Kaerapiim · ilma sibulata". SQLite keeps its first declaration: it never enforces a length, and the
+    # tables that point here make rebuilding this one an unnecessary risk.
+    note: Mapped[str | None] = mapped_column(String(600).with_variant(String(140), "sqlite"), nullable=True)
     # Owner 08.12: the office decides which kitchen (and its printer) makes each line;
     # NULL = not routed (every screen of the place shows it, as before).
     kitchen_id: Mapped[int | None] = mapped_column(ForeignKey("kitchens.id"), nullable=True)
