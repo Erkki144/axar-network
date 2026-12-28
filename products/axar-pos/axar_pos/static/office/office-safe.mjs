@@ -73,10 +73,15 @@ export function createSafeOffice({call,el,stateBox,button,field,errText}) {
         panel.replaceChildren();
         if(!selected)return;
         const {document:d,draft:r}=selected;
+        // A pending selection is only UI state, scoped to this immutable
+        // original and revalidated against each returned page-text digest.
+        let pendingPage=null;
+        let capturePage=()=>null;
+        if(selected.pendingPage?.document===d.id&&selected.pendingPage?.source===d.sha256)pendingPage=selected.pendingPage;
         panel.append(el('h3',null,d.title+' · vormimustand v'+r.revision),
           el('p','muted','Originaal '+d.filename+' · SHA-256 '+d.sha256.slice(0,12)+'… · ametkonna viide: '+(d.authority_reference||'puudub')),
           stateBox('warning','Mustand. Ükski kontroll ei ole veel avaldatud ega ametlikult kinnitatud. Kontrolli allikateksti ja kõiki välju.'),
-          el('p','muted','1. Originaal salvestatud · 2. Vali allikaväljad · 3. Kontrolli nõudeid · 4. Avalda päevaplaan'),
+          el('p','muted','1. Originaal: salvestatud · 2. '+(r.page_scope?'Valitud '+r.page_scope.anchors.length+' allikarida':r.fields.length+' väljaettepanekut')+' · 3. Ülevaatus: '+(r.generation_status==='user_reviewed_draft'?'kasutaja salvestatud':'vajalik')+' · 4. Avaldamine: eraldi kinnitamine'),
           button('Laadi originaal alla','secondary-btn','safe-download',async()=>{
             try{const raw=(await call(API+'/'+d.id+'/original',{binary:true})).data;if(!live())return;
               const href=URL.createObjectURL(raw),a=el('a');a.href=href;a.download=d.filename;a.click();setTimeout(()=>URL.revokeObjectURL(href),2000);
@@ -84,9 +89,19 @@ export function createSafeOffice({call,el,stateBox,button,field,errText}) {
           }));
         if(d.media_type==='application/pdf'){
           const box=el('section');box.id='safe-page-review';let request=0;
+          let activeChoices=[],activeStart=null;const navigationMsg=el('div');
+          capturePage=()=>{const anchors=activeChoices.filter(x=>x.check.checked).map(x=>x.anchor);return anchors.length?{document:d.id,source:d.sha256,start:activeStart,anchors}:pendingPage;};
           const pageStates={text_unverified:'Kontrollimata tekst',manual_transcription_needed:'Vajab käsitsi ärakirja',page_too_large:'Lehekülg on liiga mahukas',reader_unavailable:'PDF-lugeja puudub',budget_exhausted:'Ajalimiit täitus',extraction_failed:'Lugemine ebaõnnestus'};
           async function load(start){
-            const mine=++request;
+            // Never silently throw away checked candidate lines when changing
+            // page windows. A saved draft may reopen its same exact source.
+            if(activeChoices.some(x=>x.check.checked)){
+              navigationMsg.replaceChildren(stateBox('warning','Lisa valitud väljad mustandisse või tühjenda valik enne lehekülje vahetamist.'));return;
+            }
+            if(pendingPage&&pendingPage.start!==start){
+              msg.replaceChildren(stateBox('warning','Jätka esmalt salvestamata leheküljevalikuga.'));return;
+            }
+            const mine=++request;activeChoices=[];activeStart=null;
             box.replaceChildren(el('p','muted','Loen dokumenti…'));
             try{
               const result=(await call(API+'/'+encodeURIComponent(d.id)+'/pages?start='+start+'&count=8')).data;
@@ -99,6 +114,7 @@ export function createSafeOffice({call,el,stateBox,button,field,errText}) {
               box.append(el('p',null,'Leheküljed '+first+'–'+last+' / '+result.page_count+' · kontrollimata väljavõte'));
               if(result.status!=='window_unverified')box.append(stateBox('warning','Mõni lehekülg või väli vajab käsitsi kontrolli. Väljavõte ei ole täielik.'));
               const choices=[],already=new Set((r.page_scope?.anchors||[]).map(a=>a.page+':'+a.line));
+              const waiting=pendingPage?.anchors||[],restored=new Set();
               for(const p of result.pages){
                 const section=el('section');section.append(el('h5',null,'Lehekülg '+p.page),el('p','muted',pageStates[p.status]||'Kontrollimata'));
                 if(p.text){
@@ -107,18 +123,28 @@ export function createSafeOffice({call,el,stateBox,button,field,errText}) {
                     const line=p.page+':'+c.source_line,check=input('safe-select-'+p.page+'-'+c.source_line,'checkbox');
                     check.disabled=already.has(line);check.checked=already.has(line);
                     section.append(field('Lk '+p.page+', rida '+c.source_line+': '+c.label+' · võimalik '+labels[c.kind].toLowerCase(),check));
-                    if(!already.has(line))choices.push({check,anchor:{page:p.page,line:c.source_line,page_text_sha256:p.text_sha256}});
+                    if(!already.has(line)){
+                      const anchor={page:p.page,line:c.source_line,page_text_sha256:p.text_sha256};
+                      if(waiting.some(a=>a.page===anchor.page&&a.line===anchor.line&&a.page_text_sha256===anchor.page_text_sha256)){
+                        check.checked=true;restored.add(line);
+                      }
+                      choices.push({check,anchor});
+                    }
                   }
                   if(p.candidate_status==='too_many_candidates')section.append(stateBox('warning','Liiga palju ettepanekuid; kontrolli lehekülge käsitsi.'));
                 }
                 box.append(section);
               }
+              activeChoices=choices;activeStart=start;
+              if(waiting.length!==restored.size)navigationMsg.replaceChildren(stateBox('warning','Mõni salvestamata valik ei vasta enam samale allikareale. Kontrolli lehekülgi uuesti.'));
+              else navigationMsg.replaceChildren();
+              pendingPage=null;selected.pendingPage=null;box.append(navigationMsg);
               if(choices.length){
                 const replace=input('safe-start-pages','checkbox'),selectionMsg=el('div');let selectionKey=null,lastSelection='';
                 if(!r.page_scope)box.append(field('Alusta leheküljevalikust uut mustandiversiooni; eelmine säilib ajaloos',replace));
                 box.append(button('Lisa valitud väljad mustandisse','primary-btn','safe-page-select',()=>safeWrite(body,null,async()=>{
                   try{
-                    if(entries.length!==r.fields.length||entries.some((e,i)=>Object.entries(e.read()).some(([k,v])=>v!==r.fields[i]?.[k]))||src.value!==r.source_text)
+                    if(entries.length!==r.fields.length||entries.some((e,i)=>Object.entries(e.read()).some(([k,v])=>v!==r.fields[i]?.[k]))||src.value!==r.source_text|| (r.page_scope&&(reviewed.checked||reviewNote.value!==(r.page_scope.review_note||''))))
                       throw Error('Salvesta esmalt olemasoleva mustandi muudatused.');
                     const chosen=choices.filter(x=>x.check.checked).map(x=>x.anchor);
                     if(!chosen.length)throw Error('Vali vähemalt üks uus allikarida.');
@@ -129,14 +155,15 @@ export function createSafeOffice({call,el,stateBox,button,field,errText}) {
                     if(!live()||!box.isConnected)return;
                     selected={document:d,draft,pageStart:result.next_page??start};showDraft();msg.replaceChildren(stateBox('ok','Valitud allikaread lisatud; kontrolli välju ja allika ulatust.'));
                   }catch(e){if(live()&&box.isConnected)selectionMsg.replaceChildren(stateBox('error',errText(e)));}
-                })),selectionMsg);
+                })),button('Tühjenda leheküljevalik','secondary-btn','safe-page-clear',()=>{for(const c of choices)c.check.checked=false;navigationMsg.replaceChildren();selectionMsg.replaceChildren();}),selectionMsg);
               }
               if(start>1)box.append(button('Eelmised leheküljed','secondary-btn','safe-page-prev',()=>load(Math.max(1,start-8))));
               if(result.next_page!=null)box.append(button('Järgmised leheküljed','secondary-btn','safe-page-next',()=>load(result.next_page)));
             }catch(e){if(live()&&box.isConnected&&mine===request)box.replaceChildren(stateBox('error',errText(e)),button('Proovi uuesti','secondary-btn',null,()=>load(start)));}
           }
           panel.append(button('Vaata PDF-i lehekülgi','secondary-btn','safe-page-open',()=>load(1)));
-          if(selected.pageStart>1)panel.append(button('Jätka leheküljelt '+selected.pageStart,'secondary-btn','safe-page-resume',()=>load(selected.pageStart)));
+          const resume=pendingPage?.start??selected.pageStart;
+          if(resume>1||pendingPage)panel.append(button('Jätka leheküljelt '+resume,'secondary-btn','safe-page-resume',()=>load(resume)));
           panel.append(box);
         }
         const past=el('div');past.id='safe-history-list';
@@ -149,11 +176,14 @@ export function createSafeOffice({call,el,stateBox,button,field,errText}) {
         let key=null,last='';
         async function save(fields,transcription=null,review=null){
           try{
+            if(r.page_scope&&review?.page_reviewed===false&&review.page_review_note!==''&&review.page_review_note!==(r.page_scope.review_note||''))
+              throw Error('Ülevaatuse põhjenduse salvestamiseks kinnita allika ülevaatus või tühjenda uus põhjendus.');
+            const pendingSelection=capturePage();
             const payload={expected_revision:r.revision,fields,transcription,...review},canon=JSON.stringify(payload);
             if(canon!==last){last=canon;key=newKey();}
             const {data:draft}=await call(API+'/'+d.id+'/draft',{method:'POST',body:{...payload,request_key:key}});
             if(!live())return;
-            selected={document:d,draft,pageStart:selected?.pageStart};showDraft();msg.replaceChildren(stateBox('ok','Vormimustand salvestatud.'));
+            selected={document:d,draft,pageStart:pendingSelection?.start??selected?.pageStart,pendingPage:pendingSelection};showDraft();msg.replaceChildren(stateBox('ok','Vormimustand salvestatud.'));
           }catch(e){if(live())msg.replaceChildren(stateBox('error',errText(e)));}
         }
         panel.append(srcStatus,el('p','muted',draftStates[r.generation_status]||'Mustand'),field('Allikatekst · võrreldav originaaliga',src));

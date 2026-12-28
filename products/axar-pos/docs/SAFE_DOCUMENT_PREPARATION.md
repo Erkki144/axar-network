@@ -110,6 +110,9 @@ and independent correction/closure still follow existing guarded paths.
 
 Visual flow: archive original → select relevant source lines → review and
 save → configure/publish. Explicit transition, visible progress, next-page
-continuation, dirty-edit protection, history; no hidden steps or automatic
+continuation, explicit selected-versus-reviewed status, dirty-edit protection, history; checked
+lines cannot silently disappear on window navigation; saving other draft edits retains
+the pending selection only for the same original, page and text digest. Unsaved scope
+notes/checkboxes block new source selection until saved or cleared. No hidden steps or automatic
 writes to operational records. Structural table/cell anchors, OCR and richer
 rule timing/equipment remain separate work.
