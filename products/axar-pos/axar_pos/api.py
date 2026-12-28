@@ -4411,7 +4411,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/catalog/products/{product_id}")
     def cat_product(product_id: int, who: CatalogWriter, s: Db):
-        return catalog.product_card(s, who.tenant_id, product_id, settings.clock())
+        card, mine = catalog.product_card(s, who.tenant_id, product_id, settings.clock()), who.visible_locations()
+        for row in card["places"]:           # whose price this person may propose; the server checks it again
+            row["yours"] = mine is None or bool(row["places"]) and {x["id"] for x in row["places"]} <= mine
+        return card
 
     @app.get("/api/v1/catalog/products/{product_id}/impact")
     def cat_product_impact(product_id: int, who: CatalogWriter, s: Db):
@@ -4490,12 +4493,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/pricing/products/{product_id}/prices", status_code=201)
     def product_prices_propose(product_id: int, body: ProductPricesIn, who: CatalogWriter, s: Db):
-        """The base price and the prices of the places, all or none; a second person approves them."""
-        tenant_wide(who)
+        """The base price and the prices of the places, all or none; a second person of the whole company approves
+        them. The manager of a place proposes prices of the own place only (owner 28.12)."""
         if body.valid_from is not None and body.valid_from.tzinfo is None:
             raise HTTPException(422, "valid_from needs a time zone")
         done = catalog.propose_product_prices(s, who.tenant_id, product_id, [x.model_dump() for x in body.prices],
-                                              actor=who.staff_id, now=settings.clock(), valid_from=body.valid_from, reason=body.reason)
+                                              actor=who.staff_id, now=settings.clock(), valid_from=body.valid_from, reason=body.reason,
+                                              places=who.visible_locations())
         changed_by(s, who, "pricing.prices_proposed", {"product": product_id, "versions": [v.id for v in done]})
         s.commit()
         return [catalog.version_out(v) for v in done]
