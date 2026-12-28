@@ -1531,6 +1531,10 @@
         {
           "node": "tests/test_safe_registers.py::test_owner_records_actual_measurement_without_impersonating_assignee",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_safe_registers.py::test_same_day_plan_replacement_cannot_hide_actual_observations",
+          "minimum_cases": 1
         }
       ],
       "browser": [

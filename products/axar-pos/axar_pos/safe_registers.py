@@ -98,6 +98,14 @@ def publish(s,who,body,box,settings):
     if s.scalar(select(SafePublication.id).where(SafePublication.tenant_id==d.tenant_id,
          SafePublication.document_id==d.id,SafePublication.effective_day==body.effective_day)):
         raise services.Conflict("a publication already exists for that document and business day; use a new effective day")
+    # The location lock also serializes actual recording. A new version must
+    # never replace a day that already contains evidence from this document.
+    if s.scalar(select(SafeObservation.id).join(SafePublication,
+         (SafePublication.id==SafeObservation.publication_id) &
+         (SafePublication.tenant_id==SafeObservation.tenant_id)).where(
+         SafeObservation.tenant_id==d.tenant_id,SafePublication.document_id==d.id,
+         SafeObservation.business_day==body.effective_day).limit(1)) is not None:
+        raise services.Conflict("this business day already has SAFE observations; choose a later effective day")
     rules={r.field_index:r for r in body.rules}
     if len(rules)!=len(body.rules) or set(rules)!=set(range(len(draft["fields"]))):
         raise sd.InvalidSource("every reviewed draft field requires one explicit daily rule")

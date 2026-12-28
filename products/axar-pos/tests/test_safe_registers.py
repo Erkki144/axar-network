@@ -139,3 +139,41 @@ def test_owner_records_actual_measurement_without_impersonating_assignee(world,s
     assert rows[0]["observation"]==observed and rows[0]["assigned_staff_id"]==sid
     with world.app.state.admin_engine.connect() as c:
         assert c.scalar(text("select count(*) from safe_observations"))==1
+
+
+def test_same_day_plan_replacement_cannot_hide_actual_observations(world,shop):
+    """Yesterday's plan remains today's authoritative record once measured."""
+    owner=shop["adm"];sid=shop["cashier"]
+    d,draft=prepare(owner,shop["loc"])
+    day=owner.get(A+"/daily").json()["business_day"]
+    r=owner.post(A+"/publications",publish_payload(d,draft,day,sid));assert r.status_code==201,r.text
+    plan=r.json()
+    world.clock.at+=timedelta(days=1)
+    owner=world.admin();today=owner.get(A+"/daily").json()["business_day"]
+    measurement={"request_key":key(),"publication_id":plan["id"],"expected_hash":plan["hash"],
+        "expected_business_day":today,"field_index":0,"temperature_tenths":80}
+    r=owner.post(A+"/observations",measurement);assert r.status_code==201,r.text
+    recorded=r.json();assert recorded["outcome"]=="deviation"
+    edited=[{**f,"label":"New reviewed label"} for f in draft["fields"]]
+    r=owner.post(BASE+"/"+d["id"]+"/draft",{"request_key":key(),"expected_revision":2,"fields":edited})
+    assert r.status_code==201,r.text
+    next_draft=r.json()
+    replacement=publish_payload(d,next_draft,today,sid)
+    r=owner.post(A+"/publications",replacement)
+    assert r.status_code==409,r.text
+    visible=owner.get(A+"/daily").json()["plans"]
+    assert len(visible)==1 and visible[0]["id"]==plan["id"]
+    assert visible[0]["fields"][0]["observation"]==recorded
+    assert owner.post(A+"/observations",measurement).json()==recorded
+    from datetime import date
+    tomorrow=(date.fromisoformat(today)+timedelta(days=1)).isoformat()
+    future=owner.post(A+"/publications",{**replacement,"request_key":key(),"effective_day":tomorrow})
+    assert future.status_code==201,future.text
+    assert owner.get(A+"/daily").json()["plans"][0]["fields"][0]["observation"]==recorded
+    assert owner.get(A+"/daily?day="+tomorrow).json()["plans"][0]["id"]==future.json()["id"]
+    world.clock.at+=timedelta(days=1)
+    owner=world.admin()
+    assert owner.get(A+"/daily").json()["plans"][0]["id"]==future.json()["id"]
+    assert owner.get(A+"/daily?day="+today).json()["plans"][0]["fields"][0]["observation"]==recorded
+    with world.app.state.admin_engine.connect() as c:
+        assert c.scalar(text("select count(*) from safe_observations"))==1
