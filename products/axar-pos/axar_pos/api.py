@@ -1218,7 +1218,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             status = response.status_code
             response.headers["X-Request-ID"] = rid
-            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/","/api/v1/admin/people/contracts","/api/v1/admin/people/work-history/","/api/v1/admin/people/team-plan","/api/v1/admin/people/team-clock","/api/v1/admin/people/access-templates")) or ("/api/v1/admin/staff/" in request.url.path and request.url.path.endswith("/people-access")) or request.url.path in ("/api/v1/admin/people/portal-invites","/api/v1/admin/people/punches","/api/v1/admin/people/clock-review","/api/v1/admin/people/team-board"):
+            if request.url.path.startswith(("/api/v1/admin/safe/","/api/v1/people/","/api/v1/admin/ai/","/api/v1/admin/people/contracts","/api/v1/admin/people/work-history/","/api/v1/admin/people/team-plan","/api/v1/admin/people/team-clock","/api/v1/admin/people/access-templates")) or ("/api/v1/admin/staff/" in request.url.path and request.url.path.endswith("/people-access")) or request.url.path in ("/api/v1/admin/people/portal-invites","/api/v1/admin/people/punches","/api/v1/admin/people/clock-review","/api/v1/admin/people/team-board"):
                 response.headers["Cache-Control"]="no-store"
             for name, value in browser_guard.HEADERS.items():
                 response.headers.setdefault(name, value)
@@ -2788,6 +2788,80 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def personal_ack(body: people_portal.AckIn, who: Who, s: Db):
         portal_enabled()
         return people_portal.acknowledge(s,who,body,settings.clock())
+
+    from . import safe_documents as safe
+    from . import safe_registers as sr
+
+    @app.post("/api/v1/admin/safe/publications",status_code=201)
+    def safe_publish(body: sr.PublishIn,who: Who,s: Db):
+        safe.require_owner(who)
+        return people_save(s,lambda:sr.publish(s,who,body,require_box(),settings))
+
+    @app.get("/api/v1/admin/safe/daily")
+    def safe_office_daily(who: Who,s: Db,day: date|None=None,location_id: int|None=None):
+        safe.require_owner(who)
+        return sr.daily(s,who,require_box(),settings,day,location_id)
+
+    @app.post("/api/v1/admin/safe/observations",status_code=201)
+    def safe_office_observation(body: sr.ObservationIn,who: Who,s: Db):
+        safe.require_owner(who)
+        return people_save(s,lambda:sr.record(s,who,body,require_box(),settings))
+
+    @app.get("/api/v1/people/safe/daily")
+    def safe_own_daily(who: Who,s: Db):
+        portal_enabled()
+        return sr.daily(s,who,require_box(),settings)
+
+    @app.post("/api/v1/people/safe/observations",status_code=201)
+    def safe_own_observation(body: sr.ObservationIn,who: Who,s: Db):
+        portal_enabled()
+        return people_save(s,lambda:sr.record(s,who,body,require_box(),settings))
+
+
+    @app.get("/api/v1/admin/safe/documents")
+    def safe_documents_list(who: Who,s: Db,location_id: int|None=None):
+        safe.require_owner(who)
+        return safe.listing(s,who,require_box(),location_id)
+
+    @app.post("/api/v1/admin/safe/documents",status_code=201)
+    async def safe_documents_upload(request: Request,who: Who,s: Db):
+        from pydantic import ValidationError
+        safe.require_owner(who)
+        if request.headers.get("content-type","").split(";")[0].strip().lower()!="application/json":
+            raise safe.InvalidSource("SAFE source upload must be JSON")
+        raw=bytearray()
+        async for part in request.stream():
+            if len(raw)+len(part)>safe.MAX_REQUEST:
+                return JSONResponse(status_code=413,content={"error":"source_too_large","message":"SAFE source upload too large"})
+            raw.extend(part)
+        try:
+            body=safe.Upload.model_validate_json(bytes(raw))
+        except ValidationError:
+            raise safe.InvalidSource("invalid SAFE source upload") from None
+        return await run_in_threadpool(people_save,s,lambda:safe.upload(s,who,body,require_box(),settings.clock()))
+
+    @app.get("/api/v1/admin/safe/documents/{document_id}")
+    def safe_documents_detail(document_id: str,who: Who,s: Db):
+        safe.require_owner(who)
+        return safe.detail(s,who,document_id,require_box())
+
+    @app.get("/api/v1/admin/safe/documents/{document_id}/history")
+    def safe_documents_history(document_id: str,who: Who,s: Db):
+        safe.require_owner(who)
+        return safe.history(s,who,document_id,require_box())
+
+    @app.get("/api/v1/admin/safe/documents/{document_id}/original")
+    def safe_documents_original(document_id: str,who: Who,s: Db):
+        safe.require_owner(who)
+        raw=people_save(s,lambda:safe.original(s,who,document_id,require_box(),settings.clock()))
+        return Response(raw,media_type="application/octet-stream",headers={
+            "Content-Disposition":'attachment; filename="safe-original"',
+            "X-Content-Type-Options":"nosniff","Cache-Control":"no-store"})
+
+    @app.post("/api/v1/admin/safe/documents/{document_id}/draft",status_code=201)
+    def safe_form_draft(document_id: str,body: safe.Draft,who: Who,s: Db):
+        safe.require_owner(who)
+        return people_save(s,lambda:safe.save_draft(s,who,document_id,body,require_box(),settings.clock()))
 
     from . import people_contracts as pc
 

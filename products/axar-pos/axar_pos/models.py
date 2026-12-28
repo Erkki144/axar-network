@@ -2765,7 +2765,100 @@ class PeopleAccessTemplateRevision(Base):
     )
 
 
-APPEND_ONLY = (PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+
+class SafeDocument(Base):
+    """Private immutable original plan/supporting document; never authority approval."""
+    __tablename__ = "safe_documents"
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"),index=True)
+    location_id: Mapped[int]
+    sha256: Mapped[str] = mapped_column(String(64))
+    media_type: Mapped[str] = mapped_column(String(100))
+    size_bytes: Mapped[int]
+    metadata_enc: Mapped[str] = mapped_column(Text)
+    original_enc: Mapped[str] = mapped_column(Text)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    __table_args__=(
+        ForeignKeyConstraint(["tenant_id","location_id"],["locations.tenant_id","locations.id"]),
+        UniqueConstraint("tenant_id","id",name="uq_safe_document_scope"),
+        UniqueConstraint("tenant_id","location_id","sha256",name="uq_safe_document_original"),
+        UniqueConstraint("tenant_id","request_key",name="uq_safe_document_request"),
+        CheckConstraint("size_bytes > 0 AND size_bytes <= 8388608",name="ck_safe_document_size"),
+    )
+
+
+class SafeFormRevision(Base):
+    """Immutable versioned form preparation, not a published plan."""
+    __tablename__ = "safe_form_revisions"
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"),index=True)
+    document_id: Mapped[str] = mapped_column(String(36))
+    revision: Mapped[int]
+    payload_enc: Mapped[str] = mapped_column(Text)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    __table_args__=(
+        ForeignKeyConstraint(["tenant_id","document_id"],["safe_documents.tenant_id","safe_documents.id"]),
+        UniqueConstraint("tenant_id","document_id","revision",name="uq_safe_form_revision"),
+        UniqueConstraint("tenant_id","request_key",name="uq_safe_form_request"),
+        CheckConstraint("revision >= 1",name="ck_safe_form_revision"),
+    )
+
+
+class SafePublication(Base):
+    """Owner-reviewed exact SAFE form publication for one effective business day."""
+    __tablename__ = "safe_publications"
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"),index=True)
+    document_id: Mapped[str] = mapped_column(String(36))
+    location_id: Mapped[int]
+    source_revision: Mapped[int]
+    effective_day: Mapped[date]
+    payload_enc: Mapped[str] = mapped_column(Text)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    __table_args__=(
+        ForeignKeyConstraint(["tenant_id","document_id","source_revision"],["safe_form_revisions.tenant_id","safe_form_revisions.document_id","safe_form_revisions.revision"]),
+        ForeignKeyConstraint(["tenant_id","location_id"],["locations.tenant_id","locations.id"]),
+        UniqueConstraint("tenant_id","id",name="uq_safe_publication_scope"),
+        UniqueConstraint("tenant_id","document_id","effective_day",name="uq_safe_publication_day"),
+        UniqueConstraint("tenant_id","request_key",name="uq_safe_publication_request"),
+    )
+
+
+class SafeObservation(Base):
+    """Actual online typed observation, append-only. Deviations remain unresolved."""
+    __tablename__="safe_observations"
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"),index=True)
+    publication_id: Mapped[str] = mapped_column(String(36))
+    field_index: Mapped[int]
+    business_day: Mapped[date]
+    outcome: Mapped[str] = mapped_column(String(16))
+    value_enc: Mapped[str] = mapped_column(Text)
+    value_hash: Mapped[str] = mapped_column(String(64))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    recorded_by: Mapped[str] = mapped_column(String(36))
+    observed_at: Mapped[datetime]
+    __table_args__=(
+        ForeignKeyConstraint(["tenant_id","publication_id"],["safe_publications.tenant_id","safe_publications.id"]),
+        ForeignKeyConstraint(["tenant_id","recorded_by"],["staff.tenant_id","staff.id"]),
+        UniqueConstraint("tenant_id","publication_id","business_day","field_index",name="uq_safe_observation_daily"),
+        UniqueConstraint("tenant_id","request_key",name="uq_safe_observation_request"),
+        CheckConstraint("field_index >= 0 AND field_index < 200 AND outcome IN ('pass','deviation','recorded')",name="ck_safe_observation"),
+    )
+
+APPEND_ONLY = (SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck, SaleGroupReceiptProof, SaleGroupProof)

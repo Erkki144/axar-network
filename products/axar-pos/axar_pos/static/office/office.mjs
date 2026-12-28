@@ -20,6 +20,7 @@ import { createLossesOffice } from './office-losses.mjs';
 import { createMarginsOffice } from './office-margins.mjs';
 import { createSalesOffice } from './office-sales.mjs';
 import { createTodayOffice } from './office-today.mjs';
+import { createSafeOffice } from './office-safe.mjs';
 import { createPeopleTeamOffice } from './office-people-team.mjs';
 import { createPeopleCostsOffice } from './office-people-costs.mjs';
 import { createIntelligenceOffice } from './office-intelligence.mjs';
@@ -32,9 +33,11 @@ const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
 // The menu: what belongs together stands together (owner 27.12). Every view stays one press away.
 const GROUPS = [
   ['', [['today', 'Täna'], ['intelligence', 'AI abiline']]],
-  ['Müük ja raha', [['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['shifts', 'Vahetused'], ['losses', 'Kaod']]],
+  ['Müük ja raha', [['sales', 'Müük'], ['invoices', 'Müügiarved'], ['receivables', 'Ülekanded'], ['shifts', 'Kassavahetused'], ['losses', 'Kaod']]],
   ['Tooted', [['catalog', 'Tooted ja hinnad'], ['margins', 'Toorainekulu'], ['menu', 'Kassamenüü']]],
-  ['Kohad ja inimesed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['staff', 'Töötajad'], ['team-board', 'Meeskond'], ['people-costs', 'Töö ja kulud'], ['devices', 'Seadmed']]],
+  ['Kohad ja seadmed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['devices', 'Seadmed']]],
+  ['Personal', [['staff', 'Töötajad'], ['team-board', 'Meeskond'], ['people-costs', 'Töö ja kulud']]],
+  ['Toiduohutus', [['safe','Enesekontroll']]],
   ['Kontroll ja seaded', [['recon', 'Kooskõla'], ['quarantine', 'Võrguühenduseta kirjed'], ['log', 'Tegevuste logi'], ['settings', 'Kassa seaded']]],
 ];
 const TABS = GROUPS.flatMap(([, tabs]) => tabs);
@@ -94,6 +97,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const teamUi=createPeopleTeamOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,
     openCosts:(series=null,day=null)=>{st.teamWork=series?{series,day}:null;st.tab='people-costs';remember(st.tab);render(root);},canPlan:()=>me()?.demo||me()?.roles?.includes('owner')});
   const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e),canClock:()=>!me()?.demo&&me()?.roles?.includes('owner'),canContracts:()=>!me()?.demo&&me()?.roles?.includes('owner') });
+  const safeUi=createSafeOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
   const intelligenceUi = createIntelligenceOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
   const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock,
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
@@ -131,7 +135,18 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'menu') await menuUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
     else if (st.tab === 'team-board') await teamUi.render(body);
-    else if (st.tab === 'people-costs') {const target=st.teamWork;st.teamWork=null;if(target)await peopleCostsUi.openWork(body,target.series,target.day);else await peopleCostsUi.render(body);}
+    else if (st.tab === 'people-costs') {
+      const target=st.teamWork, section=st.peopleSection;st.teamWork=null;st.peopleSection=null;
+      if(target)await peopleCostsUi.openWork(body,target.series,target.day);else await peopleCostsUi.render(body);
+      if(section && body.isConnected) {
+        const heading=body.querySelector('#people-section-'+section);
+        if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});heading.scrollIntoView({block:'start'});}
+        else if(section==='contracts' && body.querySelector('#people-nav-contracts')) {
+          body.prepend(stateBox('warning','Lepingu loomiseks lisa kõigepealt töötaja.'));
+        }
+      }
+    }
+    else if (st.tab === 'safe') await safeUi.render(body);
     else if (st.tab === 'intelligence') { const initial=st.intelligenceTool; st.intelligenceTool=null; await intelligenceUi.render(body,initial); }
     else if (st.tab === 'places') await placesUi.render(body);
     else if (st.tab === 'devices') await devicesUi.render(body);
@@ -720,13 +735,23 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     if (token) api('/api/v1/auth/logout', { method: 'POST', noLock: true, headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
   }
 
-  const offered = ([k]) => (k!=='team-board'||me()?.people_team!==false) && (!['people-costs','intelligence'].includes(k) || me()?.demo === true || me()?.roles?.includes('owner')) && (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
+  const offered = ([k]) => (k!=='safe'||(!me()?.demo&&me()?.roles?.includes('owner'))) && (k!=='team-board'||me()?.people_team!==false) && (!['people-costs','intelligence'].includes(k) || me()?.demo === true || me()?.roles?.includes('owner')) && (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
   /** The views this person has, for the search box. */
-  const views = () => GROUPS.flatMap(([group, tabs]) => tabs.filter(offered).map(([key, label]) => ({ key, label, group: group || 'Kontor' })));
+  const views = () => {
+    const visible=GROUPS.flatMap(([group,tabs])=>tabs.filter(offered).map(([key,label])=>({key,label,group:group||'Kontor'})));
+    // Exact subview destinations, not a second registry; same owner/demo rules as the actual PEOPLE screen.
+    if(offered(['people-costs'])) {
+      for(const [section,label] of [['week','Nädalagraafik'],['work','Tegelik tööaeg'],['pay','Palgatingimused'],['portal','Töötaja ligipääs'],['close','Päevatulemuse kinnitamine']])
+        visible.push({key:'people:'+section,label,group:'Personal · Töö ja kulud',tab:'people-costs',at:{peopleSection:section}});
+      if(!me()?.demo&&me()?.roles?.includes('owner'))visible.push({key:'people:contracts',label:'Lepingud',group:'Personal · Töö ja kulud',tab:'people-costs',at:{peopleSection:'contracts'}});
+    }
+    return visible;
+  };
   /** Chooses what the next render shows. ``at``: a product, an invoice number or the row to bring into sight. */
   function choose(tab, at = {}) {
     st.tab = tab; remember(tab); st.receipt = at.receipt || null; st.row = at.row || null;
     if(tab==='intelligence')st.intelligenceTool=at.aiTool||null;
+    st.peopleSection=tab==='people-costs'?at.peopleSection||null:null;
     if (at.product) catalogUi.show(at.product);
   }
 

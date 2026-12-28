@@ -1,6 +1,6 @@
 // Owner's editable PEOPLE rights; permissions and role scope are separate.
 // Server remains authoritative: this UI cannot give a login or broaden role scope.
-import { accessTemplatePanel } from "./office-people-access-templates.mjs";
+import { accessTemplatePanel } from './office-people-access-templates.mjs';
 const labels={team_view:'Meeskonna vaade',plan_draft:'Graafiku koostamine/muutmine',plan_publish:'Graafiku avaldamine/tühistamine',attendance_review:'Tööaja tõendite ülevaatus',attendance_approve:'Ülevaadatud tööaja kinnitamine'};
 const modes=[['inherit','Rolli vaikimisi'],['allow','Lubatud'],['deny','Keelatud']];
 const keys=Object.keys(labels);

@@ -58,7 +58,7 @@ def test_a_product_goods_a_till_and_an_invoice_open_where_they_are(page):
     page.fill("#office-search", "1")
     expect(page.locator("#office-search-hits")).to_be_hidden()               # one sign is not a question yet
     page.fill("#office-search", "#1")
-    hit(page, "Arved", "#1").click()
+    hit(page, "Müügiarved", "#1").click()
     expect(page.locator("#invoices-search")).to_have_value("1")
     expect(page.locator("#office-tab-invoices")).to_have_attribute("aria-selected", "true")
 
@@ -96,3 +96,23 @@ def test_the_answers_fit_the_screen(page, width):
     import os
     if os.environ.get("AXAR_SHOTS"):
         page.screenshot(path=f"{os.environ['AXAR_SHOTS']}/search-{width}.png")
+
+
+def test_personnel_is_a_distinct_domain_and_workflows_are_searchable(page):
+    start(page)
+    expect(page.locator(".office-group")).to_have_text(
+        ["Müük ja raha", "Tooted", "Kohad ja seadmed", "Personal", "Kontroll ja seaded"]
+    )
+    for term, label, tab in [
+        ("graafik", "Meeskond", "team-board"),
+        ("päevatulemus", "Töö ja kulud", "people-costs"),
+        ("müügiarve", "Müügiarved", "invoices"),
+        ("kassavahetus", "Kassavahetused", "shifts"),
+    ]:
+        page.fill("#office-search", term)
+        page.locator(".search-hit").filter(has=page.get_by_text(label,exact=True).and_(page.locator("strong"))).click()
+        expect(page.locator("#office-tab-" + tab)).to_have_attribute("aria-selected", "true")
+    page.fill("#office-search", "ostuarve")
+    hit(page, "Vaated", "Ostuarved").click()
+    expect(page.locator('[data-tab="invoices"]')).to_have_attribute("aria-selected", "true")
+    expect(page.locator('[data-tab="invoices"]')).to_have_text("Ostuarved")

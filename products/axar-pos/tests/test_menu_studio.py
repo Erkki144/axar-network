@@ -530,7 +530,7 @@ def test_legacy_menu_draft_upgrade_does_not_invent_source(a,app,database_urls,tw
         _migrate(database_urls[1],'0059',down=True)
         with app.state.admin_engine.connect() as c:
             assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0059", "0085"}
-        assert _migrate(database_urls[1],'head')[0]=='0088'
+        assert _migrate(database_urls[1],'head')[0]=='0098'
     else:
         with engine.begin() as c:
             c.exec_driver_sql('ALTER TABLE menu_drafts RENAME TO legacy_menu_drafts')

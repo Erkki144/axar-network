@@ -1,0 +1,126 @@
+// AXAR SAFE document preparation. An uploaded file is a source, not a verified
+// authority decision, a published HACCP plan, or a completed measurement.
+import {newKey} from './inventory.mjs';
+import {safeRegisters} from './office-safe-registers.mjs';
+const API='/api/v1/admin/safe/documents',LIMIT=8*1024*1024;
+const labels={temperature:'Temperatuur',check:'Kontroll',text:'Tekst / märge'};
+const draftStates={suggestions_only:'Tuvastatud ettepanekud',manual_fields_needed:'Vajab käsitsi välju',too_many_candidates:'Liiga palju ettepanekuid; vajab jaotamist',user_reviewed_draft:'Muudetud mustand'};
+export function createSafeOffice({call,el,stateBox,button,field,errText}) {
+  let seq=0, selected=null;const registers=safeRegisters({call,el,stateBox,button,field,errText});
+  const input=(id,type='text',value='')=>{const e=el('input');e.type=type;e.id=id;e.value=value;return e;};
+  const text=(id,value='')=>{const e=el('textarea');e.id=id;e.value=value;e.rows=5;e.maxLength=64000;return e;};
+  const options=(id,rows,value)=>{const e=el('select');e.id=id;for(const [v,label] of rows){const o=el('option',null,label);o.value=v;e.append(o);}if(value!=null)e.value=String(value);return e;};
+  function bytes64(data){let str='';for(let i=0;i<data.length;i+=0x8000)str+=String.fromCharCode(...data.subarray(i,i+0x8000));return btoa(str);}
+  async function render(body) {
+    const mine=++seq,live=()=>mine===seq&&body.isConnected;
+    body.replaceChildren(el('div','section-label','Enesekontroll · dokumendid ja vormimustandid'),el('p','muted','Laadin…'));
+    try{
+      const [{data:places},{data:docs},{data:staff}]=await Promise.all([call('/api/v1/admin/locations'),call(API),call('/api/v1/admin/staff')]);
+      if(!live())return;
+      const title=el('h2','today-title','Enesekontrolli dokumendid');
+      const place=options('safe-location',places.locations.map(l=>[l.id,l.name]),selected?.document.location_id);
+      const name=input('safe-title'),ref=input('safe-reference'),file=input('safe-file','file');file.accept='.pdf,.png,.jpg,.jpeg,.txt,.asice,.bdoc,.docx,.xlsx';name.maxLength=200;ref.maxLength=200;
+      const transcript=text('safe-transcription'),msg=el('div');msg.setAttribute('aria-live','polite');
+      const form=el('div','inv-form people-form-grid');
+      const list=el('div');list.id='safe-documents';const panel=el('section');panel.id='safe-draft';const daily=el('section');daily.id='safe-daily';
+      const notice=el('p','muted','Lisa ametkonnaga seotud originaaldokument. Viide on sinu sisestatud teave, mitte AXARi kontrollitud ametlik kinnitus. PDF-i tekst loetakse kohapeal, kui lugeja on olemas. Skanni, Wordi, Exceli või allkirjakonteineri korral kleebi kontrollitav ärakiri; konteinerit ei avata ega allkirju kontrollita automaatselt. Kõik väljad jäävad mustandiks.');
+      body.replaceChildren(title,notice,form,msg,el('h3',null,'Dokumendiregister'),list,panel,daily);
+      let uploadKey=null,lastUpload='';
+      form.append(field('Müügikoht',place),field('Dokumendi nimetus',name),field('Ametkonna või kinnituse viide (kui olemas)',ref),
+        field('Originaalfail (kuni 8 MB: PDF, pilt, TXT, DOCX, XLSX, ASiC-E)',file),field('Kontrollitav tekst (vajadusel)',transcript),
+        button('Salvesta originaal ja loo vormimustand','primary-btn','safe-upload',async()=>{
+          try{
+            const f=file.files[0];if(!f||!name.value.trim()||!place.value)throw Error('Vali koht, nimetus ja dokument.');
+            if(f.size<1||f.size>LIMIT)throw Error('Fail peab olema kuni 8 MB.');
+            const data=new Uint8Array(await f.arrayBuffer());
+            const media=data[0]===137&&data[1]===80&&data[2]===78&&data[3]===71?'image/png':
+              data[0]===255&&data[1]===216&&data[2]===255?'image/jpeg':
+              String.fromCharCode(...data.slice(0,5))==='%PDF-'?'application/pdf':
+              f.name.toLowerCase().endsWith('.txt')?'text/plain':
+              data[0]===80&&data[1]===75&&data[2]===3&&data[3]===4?
+                (/\.(asice|bdoc)$/i.test(f.name)?'application/vnd.etsi.asic-e+zip':
+                 /\.docx$/i.test(f.name)?'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+                 /\.xlsx$/i.test(f.name)?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':null):null;
+            if(!media)throw Error('Toetatud on PDF, PNG, JPEG, UTF-8 TXT, DOCX, XLSX ja ASiC-E.');
+            const payload={location_id:Number(place.value),title:name.value.trim(),authority_reference:ref.value.trim(),filename:f.name,media_type:media,content_b64:bytes64(data),transcription:transcript.value};
+            const canon=JSON.stringify(payload);if(canon!==lastUpload){lastUpload=canon;uploadKey=newKey();}
+            const {data:result}=await call(API,{method:'POST',body:{...payload,request_key:uploadKey}});
+            if(!live())return;
+            selected=result;await render(body);
+            if(body.isConnected)body.querySelector('#safe-draft')?.scrollIntoView({block:'start'});
+          }catch(e){if(live())msg.replaceChildren(stateBox('error',errText(e)));}
+        }));
+      const lookup=input('safe-find','search');lookup.placeholder='Otsi viimase 100 dokumendi seast nime või viite järgi';
+      const found=el('div');list.append(lookup,found);
+      function showList(){
+        found.replaceChildren();const q=lookup.value.toLocaleLowerCase('et');
+        for(const d of docs.filter(d=>[d.title,d.authority_reference,d.filename].some(x=>x.toLocaleLowerCase('et').includes(q)))){
+          found.append(button(d.title+' · '+(places.locations.find(l=>l.id===d.location_id)?.name||d.location_id),
+            'secondary-btn',null,async()=>{
+              try{const result=(await call(API+'/'+encodeURIComponent(d.id))).data;if(live()){selected=result;showDraft();}}
+              catch(e){if(live())msg.replaceChildren(stateBox('error',errText(e)));}
+            }));
+        }
+        if(!docs.length)found.append(el('p','muted','Dokumente veel ei ole.'));
+      }
+      lookup.addEventListener('input',showList);showList();
+      function showDraft(){
+        panel.replaceChildren();
+        if(!selected)return;
+        const {document:d,draft:r}=selected;
+        panel.append(el('h3',null,d.title+' · vormimustand v'+r.revision),
+          el('p','muted','Originaal '+d.filename+' · SHA-256 '+d.sha256.slice(0,12)+'… · ametkonna viide: '+(d.authority_reference||'puudub')),
+          stateBox('warning','Mustand. Ükski kontroll ei ole veel avaldatud ega ametlikult kinnitatud. Kontrolli allikateksti ja kõiki välju.'),
+          button('Laadi originaal alla','secondary-btn','safe-download',async()=>{
+            try{const raw=(await call(API+'/'+d.id+'/original',{binary:true})).data;if(!live())return;
+              const href=URL.createObjectURL(raw),a=el('a');a.href=href;a.download=d.filename;a.click();setTimeout(()=>URL.revokeObjectURL(href),2000);
+            }catch(e){if(live())msg.replaceChildren(stateBox('error',errText(e)));}
+          }));
+        const past=el('div');past.id='safe-history-list';
+        panel.append(button('Vormimustandite ajalugu','secondary-btn','safe-history',async()=>{
+          try{const items=(await call(API+'/'+d.id+'/history')).data;if(!live()||!past.isConnected)return;
+            past.replaceChildren(...items.map(v=>el('p',null,'v'+v.revision+' · '+v.fields.length+' välja · '+(draftStates[v.generation_status]||'Mustand')+' · '+v.hash.slice(0,12)+'…')));
+          }catch(e){if(live())msg.replaceChildren(stateBox('error',errText(e)));}
+        }),past);
+        const src=text('safe-source-text',r.source_text),srcStatus=el('p','muted',r.extraction_origin==='transcription_needed'?'Tekst ei ole loetav. Lisa kontrollitav ärakiri.':'Tekst on kontrollimata väljavõte. Võrdle originaaliga.');
+        let key=null,last='';
+        async function save(fields,transcription=null){
+          try{
+            const payload={expected_revision:r.revision,fields,transcription},canon=JSON.stringify(payload);
+            if(canon!==last){last=canon;key=newKey();}
+            const {data:draft}=await call(API+'/'+d.id+'/draft',{method:'POST',body:{...payload,request_key:key}});
+            if(!live())return;
+            selected={document:d,draft};showDraft();msg.replaceChildren(stateBox('ok','Vormimustand salvestatud.'));
+          }catch(e){if(live())msg.replaceChildren(stateBox('error',errText(e)));}
+        }
+        panel.append(srcStatus,el('p','muted',draftStates[r.generation_status]||'Mustand'),field('Allikatekst · võrreldav originaaliga',src),button('Loo väljad muudetud tekstist','secondary-btn','safe-regenerate',
+            ()=>{if(src.value.trim()===r.source_text){msg.replaceChildren(stateBox('warning','Allikatekst ei ole muutunud.'));return;}return save([],src.value);}));
+        const rows=el('div');rows.id='safe-fields';panel.append(el('h4',null,'Täidetavate väljade mustand'),rows);
+        const entries=[];
+        function add(c){
+          const card=el('div','inv-form people-form-grid'),line=input('', 'number',c.source_line||1),label=input('','text',c.label||'');
+          line.min=1;line.max=Math.max(1,r.source_text.split('\n').length);label.maxLength=200;
+          const kind=options('',Object.entries(labels),c.kind||'text'),unit=input('','text',c.unit||''),
+            freq=input('','text',c.frequency||''),limit=input('','text',c.limit_text||'');
+          for(const [e,max] of [[unit,20],[freq,200],[limit,200]])e.maxLength=max;
+          const evidence=el('p','muted');function update(){evidence.textContent='Allika rida '+line.value+': '+(r.source_text.split('\n')[Number(line.value)-1]||'puudub');}
+          line.addEventListener('input',update);update();
+          const item={card,read:()=>({source_line:Number(line.value),label:label.value,kind:kind.value,unit:unit.value,frequency:freq.value,limit_text:limit.value})};
+          card.append(field('Allika rea number',line),evidence,field('Välja nimetus',label),field('Välja tüüp',kind),field('Ühik',unit),field('Sagedus (kontrolli plaanist)',freq),field('Piir / tingimus (kontrolli plaanist)',limit),
+            button('Eemalda mustandist','secondary-btn',null,()=>{entries.splice(entries.indexOf(item),1);card.remove();}));
+          entries.push(item);rows.append(card);
+        }
+        for(const c of r.fields)add(c);
+        if(!r.fields.length)rows.append(el('p','muted','Automaatseid välju pole. Lisa väljad allikale viidates või täienda allikateksti.'));
+        panel.append(button('Lisa väli','secondary-btn','safe-add-field',()=>add({kind:'text'})),button('Salvesta vormimustandi uus versioon','primary-btn','safe-save-draft',()=>save(entries.map(e=>e.read()))));
+        // Preview is an unsubmitted example only; do not generate observations.
+        const preview=el('section');preview.id='safe-preview';preview.append(el('h4',null,'Tühja registri eelvaade (ei salvesta mõõtmisi)'));
+        for(const c of r.fields){const value=input('',c.kind==='temperature'?'number':c.kind==='check'?'checkbox':'text');value.disabled=true;preview.append(field(c.label+(c.unit?' ('+c.unit+')':''),value));}
+        panel.append(preview);const publication=el('section');publication.id='safe-publication';panel.append(publication);
+        registers.publication(publication,r,d,staff,live,()=>registers.renderDaily(daily,live)).catch(e=>{if(live()&&publication.isConnected)publication.replaceChildren(stateBox('error',errText(e)));});
+      }
+      showDraft();await registers.renderDaily(daily,live);
+    }catch(e){if(live())body.replaceChildren(stateBox('error',errText(e)),button('Proovi uuesti','secondary-btn',null,()=>render(body)));}
+  }
+  return {render};
+}
