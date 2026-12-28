@@ -1,5 +1,5 @@
-// C1 — internal menu estimate; no financial or stock writes, no saved proposal.
-import { formatEuro, parseEuroInput } from '../one/format.mjs';
+// C1 — internal menu estimate and immutable draft revisions; never a booking or financial/stock write.
+import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 
 const COSTS = [['labour', 'Tööjõukulu'], ['transport', 'Transport'], ['rental', 'Rent ja inventar'],
   ['packaging', 'Pakendid'], ['other', 'Muud kulud'], ['overhead', 'Üldkulud']];
@@ -16,10 +16,10 @@ const qty = (micro, unit) => `${displayScaledInteger(micro,6)} ${UNITS[unit] || 
 export function createCateringOffice({ call, el, stateBox, button, field, errText }) {
   async function render(body) {
     body.replaceChildren(el('div', 'section-label', 'Catering · menüümeister'), el('p', 'muted', 'Laadin tooteid ja ladusid…'));
-    let offers, warehouses, meta;
+    let offers, warehouses, meta, drafts;
     try {
-      const [o,w,m] = await Promise.all([call('/api/v1/inventory/offers'), call('/api/v1/inventory/warehouses'), call('/api/v1/inventory/catering/meta')]);
-      offers = o.data; warehouses = w.data.filter(x => x.can_receive); meta=m.data;
+      const [o,w,m,d] = await Promise.all([call('/api/v1/inventory/offers'), call('/api/v1/inventory/warehouses'), call('/api/v1/inventory/catering/meta'),call('/api/v1/inventory/catering/drafts')]);
+      offers = o.data; warehouses = w.data.filter(x => x.can_receive); meta=m.data; drafts=d.data;
     } catch (e) {
       if (body.isConnected) body.replaceChildren(stateBox('error', errText(e)),
         button('Proovi uuesti', 'secondary-btn', 'catering-retry', () => render(body)));
@@ -29,9 +29,14 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
     const box = el('div', 'catering-workspace'); box.id = 'catering';
     const rows = [], costInputs = new Map(), result = el('div', 'catering-result'); result.id = 'catering-result';
     const msg = el('div'); msg.setAttribute('role','status');
-    let revision = 0, pending = false;
+    let revision = 0, pending = false, draftId=null, draftRevision=0, estimateData=null, pendingSave=null, dirty=false;
+    const draftStatus=el('div','muted');draftStatus.id='catering-draft-status';
+    const work=el('div','catering-workspace');
+    const library=el('div','catering-grid');
+    const draftMsg=el('div');draftMsg.setAttribute('role','status');
+    let save, calculate;
     const invalidate = () => {
-      revision++;
+      revision++;dirty=true;estimateData=null;draftMsg.dataset.confirm='';if(save)save.disabled=true;
       result.replaceChildren(stateBox('empty', 'Arvuta menüü, et näha uuendatud ülevaadet.'));
     };
     const input = (id, value, type='text') => { const i = el('input'); i.id=id; i.type=type; i.value=value; return i; };
@@ -41,6 +46,8 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
       return s;
     };
     const watch = (node) => { node.addEventListener('input',invalidate); node.addEventListener('change',invalidate); return node; };
+    const title = input('catering-title',''); title.maxLength=160;title.placeholder='Sündmuse nimi';
+    title.addEventListener('input',()=>{dirty=true;draftMsg.dataset.confirm=''; if(save)save.disabled=!estimateData||!title.value.trim();});
     const guests = watch(input('catering-guests','80','number')); guests.min='1'; guests.max='10000';
     const day = watch(input('catering-day',meta.today,'date'));day.min=meta.today;
     const warehouse = watch(select('catering-warehouse', warehouses.map(w=>[w.id,w.name+' · '+w.code])));
@@ -57,12 +64,13 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
       if (!filtered.length) matches.append(el('p','muted','Toodet ei leitud.'));
       if (filtered.length>40) matches.append(el('p','muted',`${filtered.length} vastet. Täpsusta otsingut.`));
     }
-    function addLine(p) {
+    function addLine(p, saved=null) {
       if (rows.length >= 100) { msg.textContent='Ühes menüüs kuni 100 rida.'; return; }
       const row = el('div','catering-line');
       const count = watch(input(null,'1','number')); count.min='1'; count.max='10000';
       const basis = watch(select(null,[['per_guest','inimese kohta'],['fixed','kokku']]));
       const price = watch(input(null,'')); price.inputMode='decimal';price.placeholder='Hinnakirjast';
+      if(saved){count.value=String(saved.count);basis.value=saved.basis;price.value=saved.proposed_unit_gross_cents==null?'':centsToInput(saved.proposed_unit_gross_cents);}
       const model={p,count,basis,price,row}; rows.push(model);
       row.append(el('strong',null,p.name),field('Kogus',count),field('Arvestus',basis),
         field('Pakutav ühikuhind KM-ga',price),button('Eemalda','secondary-btn',null,()=>{
@@ -72,7 +80,7 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
     }
     search.addEventListener('input',totalRows);totalRows();
     const settings = el('div','catering-grid');
-    settings.append(field('Sündmuse kuupäev',day),field('Külalisi',guests),field('Tootmise / kasumi lähteladu',warehouse));
+    settings.append(field('Sündmuse nimi',title),field('Sündmuse kuupäev',day),field('Külalisi',guests),field('Tootmise / kasumi lähteladu',warehouse));
     const costs = el('div','catering-grid');
     for (const [k,label] of COSTS) {
       const i=watch(input('catering-cost-'+k,'')); i.inputMode='decimal'; i.placeholder='Teadmata';
@@ -98,19 +106,108 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
       }
       return {warehouse_id:Number(warehouse.value),event_date:day.value,guests:guestCount,lines,costs};
     }
-    const calculate=button('Arvuta menüü','primary-btn','catering-calculate',async()=>{
+    calculate=button('Arvuta menüü','primary-btn','catering-calculate',async()=>{
       if(pending)return;
       msg.textContent='';
       let request;
       try{request=buildRequest();}catch(e){msg.textContent=e.message;return;}
-      const version=revision;pending=true;calculate.disabled=true;
+      const version=revision;pending=true;estimateData=null;save.disabled=true;calculate.disabled=true;
       result.replaceChildren(el('p','muted','Arvutan…'));
       try{
         const {data}=await call('/api/v1/inventory/catering/preview',{method:'POST',body:request});
-        if(body.isConnected&&revision===version)showResult(data);
+        if(body.isConnected&&revision===version){estimateData=data;showResult(data);save.disabled=!title.value.trim();}
       }catch(e){if(body.isConnected&&revision===version)result.replaceChildren(stateBox('error',e.code==='variant_required'?'Vali konkreetne tootevariant otsingust.':errText(e)));}
       finally{pending=false;calculate.disabled=false;}
     });
+    const draftSelect=select('catering-draft-select',[]);
+    const query=input('catering-draft-search','');query.placeholder='Otsi salvestatud sündmust';
+    function draftOptions(data,wanted=draftId) {
+      draftSelect.replaceChildren();
+      for(const [v,t] of [['','Vali salvestatud mustand'],...data.map(d=>[d.draft_id,`${d.title} · ${d.event_date} · v${d.revision}`])]){
+        const opt=el('option',null,t);opt.value=v;draftSelect.append(opt);
+      }
+      draftSelect.value=wanted||'';
+    }
+    draftOptions(drafts);
+    draftSelect.addEventListener('change',()=>{draftMsg.dataset.confirm='';});
+    async function refreshList() {
+      const {data}=await call('/api/v1/inventory/catering/drafts?q='+encodeURIComponent(query.value.trim()));
+      if(body.isConnected)draftOptions(data);
+    }
+    const searchDraft=button('Otsi','secondary-btn','catering-draft-find',async()=>{
+      try{await refreshList();draftMsg.textContent='';}catch(e){draftMsg.textContent=errText(e);}
+    });
+    function clearRows(){rows.splice(0);menu.replaceChildren();}
+    function setIdentity(id,version,name){
+      draftId=id;draftRevision=version;title.value=name;warehouse.disabled=!!id;
+      draftStatus.textContent=id?`Salvestatud mustand · v${version} · arvutused ei ole kliendi kinnitus`:'Uus sisemine mustand';
+    }
+    function canDiscard(action){
+      if(!dirty&&!pending&&!pendingSave)return true;
+      if(pending||pendingSave){draftMsg.textContent='Oota või lõpeta salvestamise kordus enne teise mustandi avamist.';return false;}
+      // Make loss of edits explicit with a contextual second press, not automatic navigation.
+      if(draftMsg.dataset.confirm===action) {draftMsg.dataset.confirm='';return true;}
+      draftMsg.textContent='Salvestamata muudatused kaovad. Kinnitamiseks vajuta sama nuppu uuesti.';
+      draftMsg.dataset.confirm=action;return false;
+    }
+    const open=button('Ava valitud','secondary-btn','catering-draft-open',async()=>{
+      const target=draftSelect.value;
+      if(!target||!canDiscard('open:'+target))return;
+      pending=true;lockSaving(true);save.disabled=true;
+      try{
+        const {data:d}=await call('/api/v1/inventory/catering/drafts/'+encodeURIComponent(target));
+        if(!body.isConnected)return;
+        clearRows();setIdentity(d.draft_id,d.revision,d.title);
+        warehouse.value=String(d.warehouse_id);guests.value=String(d.request.guests);day.value=d.event_date;
+        for(const [k,i] of costInputs){const n=d.request.costs[k];i.value=n==null?'':centsToInput(n);}
+        for(const l of d.request.lines){
+          const p=offers.find(x=>x.id===l.product_id)||{id:l.product_id,name:d.estimate.menu.find(x=>x.product_id===l.product_id)?.name||'Toode pole hetkel valitav'};
+          addLine(p,l);
+        }
+        dirty=false;estimateData=null;save.disabled=true;showResult(d.estimate);
+        result.prepend(stateBox('empty',`Salvestatud ajalooline hinnang v${d.revision}. Uue versiooni jaoks arvuta uuesti.`));
+        draftMsg.textContent='';draftMsg.dataset.confirm='';
+      }catch(e){draftMsg.textContent=errText(e);}
+      finally{pending=false;lockSaving(false);save.disabled=!estimateData||!title.value.trim();}
+    });
+    const newDraft=button('Uus mustand','secondary-btn','catering-draft-new',()=>{
+      if(!canDiscard('new'))return;
+      clearRows();setIdentity(null,0,'');guests.value='80';day.value=meta.today;
+      if(warehouses.length)warehouse.value=String(warehouses[0].id);
+      for(const i of costInputs.values())i.value='';
+      invalidate();dirty=false;draftSelect.value='';draftMsg.textContent='';draftMsg.dataset.confirm='';
+    });
+    function lockSaving(locked){work.inert=locked;library.inert=locked;}
+    save=button('Salvesta mustand','primary-btn','catering-draft-save',async()=>{
+      if(pending)return;
+      if(!pendingSave){
+        if(!estimateData||!title.value.trim()){msg.textContent='Sisesta sündmuse nimi ja arvuta menüü.';return;}
+        let req;
+        try{req=buildRequest();}catch(e){msg.textContent=e.message;return;}
+        pendingSave={draft_id:draftId,expected_revision:draftRevision,request_key:crypto.randomUUID(),
+                     title:title.value,preview:req,estimate_hash:estimateData.estimate_hash};
+      }
+      pending=true;save.disabled=true;lockSaving(true);
+      try{
+        const {data:d}=await call('/api/v1/inventory/catering/drafts',{method:'POST',body:pendingSave});
+        if(!body.isConnected)return;
+        setIdentity(d.draft_id,d.revision,d.title);pendingSave=null;dirty=false;estimateData=null;
+        showResult(d.estimate);result.prepend(stateBox('ok',`Sisemine mustand v${d.revision} salvestatud.`));
+        msg.textContent='';save.textContent='Salvesta mustand';lockSaving(false);
+        try{await refreshList();}catch(e){draftMsg.textContent='Mustand salvestatud; loendi värskendamine ebaõnnestus.';}
+      }catch(e){
+        if(!body.isConnected)return;
+        if(!e.status||e.status>=500){
+          msg.textContent='Salvestuse vastus jäi saamata. Proovi sama salvestust uuesti.';
+          save.textContent='Proovi salvestamist uuesti';save.disabled=false;
+        }else{
+          pendingSave=null;lockSaving(false);msg.textContent=errText(e);
+          if(e.status===409){invalidate();save.disabled=true;msg.textContent='Mustand või arvutus muutus. Ava kehtiv mustand või arvuta uuesti.';}
+          else save.disabled=!estimateData;
+        }
+      }finally{pending=false;}
+    });save.disabled=true;
+    library.append(field('Otsi mustandit',query),searchDraft,field('Sündmused',draftSelect),open,newDraft);
     function showResult(d) {
       const summary=el('div','catering-grid catering-summary');
       for(const [label,value] of [['Müük KM-ta',d.net_cents],['Käibemaks',d.vat_cents],['Hind kokku',d.gross_cents],
@@ -139,16 +236,18 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
       const named = { ...Object.fromEntries(COSTS), stock_source:'toote retsept/laoseos',ingredient_cost:'tooraine omahind',inactive_ingredient:'kasutuseta tooraine'};
       if(d.missing_costs.length||d.net_cents===null)result.append(stateBox('error',
         'Täielikku kasumit ei saa arvestada. Puudub: '+[...d.missing_costs.map(k=>named[k]||k),...(d.net_cents===null?['müügihind']:[])].join(', ')+'.'));
+      result.append(el('p','muted','Laoseisu ja omahinna arvutamise hetk: '+new Date(d.priced_at).toLocaleString('et-EE',{timeZone:meta.timezone})+' ('+meta.timezone+').'));
       result.append(el('p','muted','Hinnakirja hetk: '+new Date(d.price_at).toLocaleString('et-EE',{timeZone:meta.timezone})+' ('+meta.timezone+'); tulevase päeva korral esialgu keskpäev.'));
       result.append(el('h3',null,'Menüüread'),table,el('h3',null,'Kaup ja kogused'),goods,
-        el('p','muted','Hinnang praeguste laoväärtuste ja valitud päeva retsepti alusel. Valmistooteid käsitletakse laokaubana. Ei kontrolli veel köögivõimsust, kõiki allergeeniseoseid ega teisi broneeringuid; ei reserveeri kaupa.'));
+        el('p','muted','Hinnang arvutamise hetkel fikseeritud laoseisu ja laoväärtuste ning valitud päeva retsepti alusel. Valmistooteid käsitletakse laokaubana. Ei kontrolli veel köögivõimsust, kõiki allergeeniseoseid ega teisi broneeringuid; ei reserveeri kaupa.'));
     }
+    work.append(settings,el('h2','today-title','Lisa menüüsse'),field('Tooteotsing',search),matches,
+      menu,el('h2','today-title','Töö ja muud kulud'),costs,zero,calculate);
     box.append(el('div','section-label','Catering · menüümeister'),
-      stateBox('empty','SISEMINE KALKULATSIOON · salvestamata. Ei ole kliendipakkumine, arve ega laokanne.'),
-      settings,el('h2','today-title','Lisa menüüsse'),field('Tooteotsing',search),matches,
-      menu,el('h2','today-title','Töö ja muud kulud'),costs,zero,calculate,msg,result);
+      stateBox('empty','SISEMINE KALKULATSIOON · ei ole kliendipakkumine, arve ega laokanne.'),
+      library,draftMsg,draftStatus,work,save,msg,result);
     if(!warehouses.length) box.append(stateBox('empty','Oma asukohas pole ladu seadistatud.'));
-    invalidate();body.replaceChildren(box);
+    setIdentity(null,0,'');invalidate();dirty=false;body.replaceChildren(box);
   }
   return {render};
 }

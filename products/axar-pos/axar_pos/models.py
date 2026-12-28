@@ -2883,7 +2883,47 @@ class SafeDeviationEvent(Base):
         CheckConstraint("sequence >= 1 AND ((kind='action' AND outcome='recorded') OR (kind='recheck' AND outcome IN ('pass','deviation')) OR (kind='verify' AND outcome='verified'))",name="ck_safe_deviation_event"),
     )
 
-APPEND_ONLY = (SafeDeviationEvent, SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+class CateringDraft(Base):
+    """An internal event identity, not a confirmed booking or a financial document."""
+    __tablename__ = "catering_drafts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(Integer)
+    warehouse_id: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id","location_id"], ["locations.tenant_id","locations.id"]),
+        ForeignKeyConstraint(["tenant_id","warehouse_id"], ["warehouses.tenant_id","warehouses.id"]),
+        UniqueConstraint("tenant_id","id",name="uq_catering_draft_scope"),
+    )
+
+
+class CateringDraftRevision(Base):
+    """Immutable internal menu and estimated cost evidence, recalculation never changes it."""
+    __tablename__ = "catering_draft_revisions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    draft_id: Mapped[str] = mapped_column(String(36))
+    revision: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(160))
+    title_search: Mapped[str] = mapped_column(String(500))
+    event_date: Mapped[date] = mapped_column(Date)
+    payload_json: Mapped[str] = mapped_column(Text)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id","draft_id"], ["catering_drafts.tenant_id","catering_drafts.id"]),
+        UniqueConstraint("tenant_id","draft_id","revision",name="uq_catering_draft_revision"),
+        UniqueConstraint("tenant_id","request_key",name="uq_catering_draft_request"),
+        CheckConstraint("revision >= 1",name="ck_catering_draft_revision"),
+    )
+
+
+APPEND_ONLY = (CateringDraft, CateringDraftRevision, SafeDeviationEvent, SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck, SaleGroupReceiptProof, SaleGroupProof)

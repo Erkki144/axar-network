@@ -43,7 +43,7 @@ class NoCacheStatic(StaticFiles):
 
 from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, margin_guard, menu_studio, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
-from . import people_admin, catering_preview
+from . import people_admin, catering_preview, catering_drafts
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
@@ -4835,6 +4835,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         wh = _own_warehouse(s, who, body.warehouse_id, "estimate in your own location's warehouse")
         return catering_preview.preview(s, who.tenant_id, body=body, warehouse=wh,
                                         now=settings.clock(), timezone=settings.business_timezone)
+
+    @app.post("/api/v1/inventory/catering/drafts", status_code=201)
+    def catering_draft_save(body: catering_drafts.SaveIn, who: Stockkeeper, s: Db, response: Response):
+        wh = _own_warehouse(s, who, body.preview.warehouse_id, "save estimate in your own location")
+        out, created = catering_drafts.save(s, who, body, wh, settings.clock(), settings.business_timezone)
+        if created:
+            changed_by(s, who, "catering.draft_revision", {"draft": out["draft_id"],
+                                     "revision": out["revision"], "snapshot_hash": out["snapshot_hash"]})
+            s.commit()
+        else:
+            response.status_code = 200
+        return out
+
+    @app.get("/api/v1/inventory/catering/drafts")
+    def catering_draft_list(who: Stockkeeper, s: Db, q: Annotated[str | None, Query(max_length=100)] = None,
+                            limit: Annotated[int, Query(ge=1,le=200)] = 100):
+        return catering_drafts.listing(s, who, q, limit)
+
+    @app.get("/api/v1/inventory/catering/drafts/{draft_id}")
+    def catering_draft_detail(draft_id: str, who: Stockkeeper, s: Db,
+                              revision: Annotated[int | None, Query(ge=1,le=DB_INT_MAX)] = None):
+        return catering_drafts.detail(s, who, draft_id, revision)
+
+    @app.get("/api/v1/inventory/catering/drafts/{draft_id}/history")
+    def catering_draft_history(draft_id: str, who: Stockkeeper, s: Db,
+                               limit: Annotated[int, Query(ge=1,le=200)] = 100):
+        return catering_drafts.history(s, who, draft_id, limit)
 
     @app.get("/api/v1/inventory/offers")
     def inv_offers(who: Stockkeeper, s: Db):

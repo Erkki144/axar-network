@@ -32,12 +32,12 @@ def test_join_existing_cost_or_people_lineage_preserves_data(previous, database_
                 query = "SELECT layout FROM menu_drafts WHERE tenant_id='integration-fixture'"
             before = conn.scalar(text(query))
         head, tables = _migrate(owner, 'head')
-        assert head == '0099'
+        assert head == '0100'
         assert {'cost_limits', 'people_planning_settings', 'receiving_sources', 'stock_transfer_batches',
-                'stock_transfer_intents', 'supplier_invoice_notes', 'supplier_credits', 'menu_drafts', 'menu_publications'} <= tables
+                'stock_transfer_intents', 'supplier_invoice_notes', 'supplier_credits', 'menu_drafts', 'menu_publications', 'catering_drafts', 'catering_draft_revisions'} <= tables
         with engine.connect() as conn:
             assert conn.scalar(text(query)) == before
             assert conn.scalar(text("SELECT name FROM tenants WHERE id='integration-fixture'")) == 'Synthetic bistro'
-            assert set(conn.scalars(text('SELECT version_num FROM alembic_version'))) == {'0099'}
+            assert set(conn.scalars(text('SELECT version_num FROM alembic_version'))) == {'0100'}
     finally:
         engine.dispose()

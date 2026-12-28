@@ -136,6 +136,8 @@ TABLE_COVERAGE: dict[str, str] = {
     "price_versions": "R14.sale_prices", "products": "R14.sale_prices",
 }
 NOT_A_LEDGER: dict[str, str] = {
+    "catering_drafts": "Internal event identity, not confirmed work or money",
+    "catering_draft_revisions": "Immutable internal menu estimate; no financial or stock posting",
     "safe_deviation_events": "Append-only corrective and independent review evidence, no automatic release or ledger posting",
     "safe_publications": "Immutable human-reviewed monitoring schema, not government approval or financial posting",
     "safe_observations": "Immutable typed online daily observations, not inventory or money",
