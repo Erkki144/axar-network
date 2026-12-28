@@ -38,7 +38,7 @@ def test_the_self_scan_opens_every_view_of_the_office_menu():
     """27.12 (#379): a new view was missing from the list, and only the 24-minute browser job said so."""
     import ast
     menu = (E2E.parent / "axar_pos/static/office/office.mjs").read_text(encoding="utf-8")
-    views = re.findall(r"\['\w+', '([^']+)'\]", menu[menu.index("const GROUPS = ["):menu.index("const TABS =")])
+    views = re.findall(r"\['[\w-]+', '([^']+)'\]", menu[menu.index("const GROUPS = ["):menu.index("const TABS =")])
     scan = ast.parse((E2E / "test_scout_self_scan.py").read_text(encoding="utf-8"))
     listed = next(ast.literal_eval(n.value) for n in scan.body if isinstance(n, ast.Assign) and n.targets[0].id == "OFFICE_TABS")
     assert [v for v in views if v != "Tegevuste logi"] == listed          # the log needs a real login: not in the demo
