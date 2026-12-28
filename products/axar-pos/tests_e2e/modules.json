@@ -13,6 +13,7 @@
   "offline": "Offline: piirang, krahh, korduskatse, karantiin, sünkroon"
  },
  "files": {
+  "test_people_delegated_time_ui.py": ["kassa","kontor","tootajad","oigused"],
   "test_people_access_ui.py": ["kontor","tootajad","oigused"],
   "test_opening_stock_ui.py": ["kontor","ladu","finantsid","oigused"],
   "test_people_clock_ui.py": ["kassa","kontor","tootajad","oigused"],

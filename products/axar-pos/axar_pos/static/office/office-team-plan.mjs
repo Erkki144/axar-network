@@ -46,13 +46,13 @@ export function teamPlanner({call,el,stateBox,button,field,errText},data,afterSa
       }catch(e){msg.replaceChildren(stateBox('error',e.message));return;}
       const encoded=JSON.stringify(body);if(last!==encoded){last=encoded;key=crypto.randomUUID();}
       busy=true;try{await call('/api/v1/admin/people/team-plan',{method:'POST',body:{...body,request_key:key}});key=null;last='';await afterSave();}
-      catch(e){msg.replaceChildren(stateBox('error',errText(e)));}finally{busy=false;}
+      catch(e){msg.replaceChildren(stateBox('error',e.status===403?'Selle koha graafiku õigus või töötaja seos puudub. Värskenda vaadet.':errText(e)));}finally{busy=false;}
     }),button('Loobu','secondary-btn','team-plan-cancel',()=>{generation++;panel.hidden=true;content.replaceChildren();msg.replaceChildren();}));
     panel.hidden=false;panel.scrollIntoView({block:'start'});
   }
   async function edit(series){
     const g=++generation;msg.replaceChildren();try{const {data:row}=await call('/api/v1/admin/people/team-plan/'+encodeURIComponent(series));if(g===generation&&panel.isConnected)draw(row);}
-    catch(e){if(g===generation){panel.hidden=false;msg.replaceChildren(stateBox('error',errText(e)));}}
+    catch(e){if(g===generation){panel.hidden=false;msg.replaceChildren(stateBox('error',e.status===403?'Selle koha graafiku õigus või töötaja seos puudub. Värskenda vaadet.':errText(e)));}}
   }
   return {panel,available:locations.length>0,add:place=>draw(null,place),edit};
 }
