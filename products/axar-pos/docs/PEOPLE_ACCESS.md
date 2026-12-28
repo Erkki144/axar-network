@@ -75,3 +75,17 @@ evidence; statutory payroll is not yet a part of this action.
 document/signature and legal identity permissions, payroll close/export and
 financial views, fine-grained legacy POS/stock/reports and signed offline
 permissions. Do not equate approval of recorded time with legal payroll.
+
+## R11: owner-named reusable permission templates
+
+The employee card offers **Minu õiguste mallid**. Save any named set of the
+five currently enforced choices (team view, draft/publish schedule, review/
+approve clock evidence), rename, archive or inspect its version history. Unicode
+case-folded names are unique in the tenant. A saved active template can prefill
+one selected location or all already permitted locations in the individual
+employee form. It does not update that employee until the owner uses the
+separate **Salvesta õigused** confirmation; it never grants new locations, creates
+a login, or modifies a person retroactively when the template changes.
+The mutable template head has immutable version evidence; a populated template
+registry refuses unsafe downgrade. Existing permission versions continue to
+be independent even after the sample template is archived or renamed.

@@ -1,5 +1,6 @@
 // Owner's editable PEOPLE rights; permissions and role scope are separate.
 // Server remains authoritative: this UI cannot give a login or broaden role scope.
+import { accessTemplatePanel } from "./office-people-access-templates.mjs";
 const labels={team_view:'Meeskonna vaade',plan_draft:'Graafiku koostamine/muutmine',plan_publish:'Graafiku avaldamine/tühistamine',attendance_review:'Tööaja tõendite ülevaatus',attendance_approve:'Ülevaadatud tööaja kinnitamine'};
 const modes=[['inherit','Rolli vaikimisi'],['allow','Lubatud'],['deny','Keelatud']];
 const keys=Object.keys(labels);
@@ -38,6 +39,12 @@ export function createAccessEditor({call,el,stateBox,button,field,errText},staff
       const presets=el('div','q-actions');for(const [label,vals] of [['Ainult vaatab',['allow','deny','deny','deny','deny']],['Koostab graafikut',['allow','allow','deny','deny','deny']],['Koostab ja avaldab',['allow','allow','allow','deny','deny']],['Tööaja ülevaataja',['allow','deny','deny','allow','deny']],['Tööaja kinnitaja',['allow','deny','deny','deny','allow']]]){
         presets.append(button(label,'secondary-btn',null,()=>{for(const r of rows){keys.forEach((k,i)=>r.inputs[k].value=vals[i]);r.effective();}}));}
       content.prepend(el('p','muted','Kiirvalik rakendab eelistuse kõigile lubatud kohtadele; täpsusta vajadusel iga koht eraldi.'),presets);
+      const templates=accessTemplatePanel({call,el,stateBox,button,field,errText},labels,current.locations,(values,place)=>{
+        for(const r of rows.filter(r=>place==='all'||String(r.l.location_id)===place)){
+          for(const k of keys)r.inputs[k].value=values[k]||'inherit';r.effective();
+        }
+      });
+      content.append(templates);
       const reason=el('input');reason.id='people-right-reason';reason.maxLength=300;
       content.append(field('Õiguste muutmise põhjus',reason),button('Salvesta õigused','primary-btn','people-right-save',async()=>{
         if(busy)return;if(reason.value.trim().length<3){msg.replaceChildren(stateBox('error','Lisa muutmise põhjus.'));return;}

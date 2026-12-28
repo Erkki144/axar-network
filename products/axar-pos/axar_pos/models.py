@@ -2727,7 +2727,45 @@ class PeopleAccessRevision(Base):
     )
 
 
-APPEND_ONLY = (PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+class PeopleAccessTemplate(Base):
+    """Reusable owner-named template head; it never grants permissions itself."""
+    __tablename__ = "people_access_templates"
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"),index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    name_key: Mapped[str] = mapped_column(String(200))
+    revision: Mapped[int]
+    active: Mapped[bool]
+    __table_args__=(
+        UniqueConstraint("tenant_id","id",name="uq_people_access_template_id"),
+        UniqueConstraint("tenant_id","name_key",name="uq_people_access_template_name"),
+        CheckConstraint("revision >= 1",name="ck_people_access_template_revision"),
+    )
+
+
+class PeopleAccessTemplateRevision(Base):
+    """Frozen copy of each reusable rule set; applying it is a separate action."""
+    __tablename__ = "people_access_template_revisions"
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"),index=True)
+    template_id: Mapped[str] = mapped_column(String(36))
+    revision: Mapped[int]
+    name: Mapped[str] = mapped_column(String(100))
+    active: Mapped[bool]
+    values_json: Mapped[str] = mapped_column(Text)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    __table_args__=(
+        ForeignKeyConstraint(["tenant_id","template_id"],["people_access_templates.tenant_id","people_access_templates.id"]),
+        UniqueConstraint("tenant_id","template_id","revision",name="uq_people_access_template_history"),
+        UniqueConstraint("tenant_id","request_key",name="uq_people_access_template_request"),
+        CheckConstraint("revision >= 1",name="ck_people_access_template_history"),
+    )
+
+
+APPEND_ONLY = (PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck, SaleGroupReceiptProof, SaleGroupProof)
