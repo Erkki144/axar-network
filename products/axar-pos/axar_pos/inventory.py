@@ -2537,6 +2537,8 @@ def reconcile(s: Session, tenant_id: str) -> dict:
     purchase = inspect_all(s, tenant_id)
     mismatches.extend(purchase["held"])
     mismatches.extend(inspect_discounts(s, tenant_id))
+    from .opening_stock import mismatches as opening_mismatches
+    mismatches.extend(opening_mismatches(s, tenant_id))
     return {"ok": not mismatches, "mismatches": mismatches, "negative_stock": negative,
             "stock_value_cents": value, "cogs_cents": cogs(s, tenant_id),
             "price_variance_open_cents": int(open_variance), "purchase_cost_evidence": purchase}
