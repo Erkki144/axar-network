@@ -1168,6 +1168,8 @@ def change_staff(s: Session, who: Principal, staff_id: str, *, display_name: str
     if want != have:
         record("staff.roles_set", f"target={st.id} before={listed(have)} roles={listed(want)}")
         _set_roles(s, st, [r for r in st.roles if (r.role, r.location_id) not in want], want - have)
+        from . import people_access
+        people_access.invalidate(s,st,who.staff_id,now)
         if st.login is not None and st.credential_kind == "admin" and not {r for r, _ in want} & set(MANAGER_ROLES):
             # No office any more: the login ends and does not come back by itself with a later promotion.
             st.login = st.password_hash = st.totp_secret_enc = st.totp_last_step = None
@@ -1202,6 +1204,8 @@ def deactivate_staff(s: Session, who: Principal, staff_id: str, now: datetime) -
     if st.id == who.staff_id:
         raise Forbidden("you cannot deactivate yourself")
     st.active = False
+    from . import people_access
+    people_access.invalidate(s,st,who.staff_id,now)
     from .models import PeoplePortalInvite
     s.execute(update(PeoplePortalInvite).where(PeoplePortalInvite.tenant_id==who.tenant_id,
         PeoplePortalInvite.staff_id==st.id,PeoplePortalInvite.used_at.is_(None),

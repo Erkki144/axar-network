@@ -47,7 +47,7 @@ def test_same_employee_contract_review_plan_clock_and_cost_no_implicit_signature
         with pytest.raises(RuntimeError,match="(Private contract|Raw time)"):
             _migrate(database_urls[1],"0086",down=True)
         with w.app.state.admin_engine.connect() as c:
-            assert c.scalar(text("SELECT version_num FROM alembic_version"))=="0093"
+            assert c.scalar(text("SELECT version_num FROM alembic_version"))=="0094"
         with w.app.state.session_factory() as s:
             assert len(list(s.scalars(select(PeopleContractRevision))))==2
             assert len(list(s.scalars(select(PeoplePunchObservation))))==2

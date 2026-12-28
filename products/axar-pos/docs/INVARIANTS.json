@@ -1181,7 +1181,8 @@
         "F143",
         "F145",
         "F160",
-        "F161"
+        "F161",
+        "F162"
       ],
       "backend": [
         {
@@ -1391,6 +1392,14 @@
         {
           "node": "tests/test_people_integrated.py::test_same_employee_contract_review_plan_clock_and_cost_no_implicit_signature",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_access.py::test_owner_configures_scoped_manager_view_draft_publish_and_revokes",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_access.py::test_person_role_change_invalidates_old_delegated_rights",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -1444,6 +1453,10 @@
         },
         {
           "node": "tests_e2e/test_people_team_ui.py::test_owner_opens_work_from_team_in_two_clicks_and_checks_exact_history",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_access_ui.py::test_owner_staff_rights_control_manager_planning_without_pay_access",
           "minimum_cases": 1
         }
       ]

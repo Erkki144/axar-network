@@ -11,14 +11,15 @@
 // key ONCE. Without it a new company has only the owner in the office, and the
 // four-eyes price approval could never be done in the browser.
 
+import { createAccessEditor } from './office-people-access.mjs';
 import { createDrafts, enterSteps, wrongField } from './fill.mjs';
 
 const ROLE_ET = { cashier: 'kassapidaja', waiter: 'teenindaja', kitchen: 'köök', manager: 'juht', owner: 'omanik' };
 const TILL_ROLES = ['cashier', 'waiter', 'kitchen', 'manager'];
 const OFFICE_ROLES = new Set(['manager', 'owner']);
 
-export function createStaffOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const st = { staff: [], registers: [], places: [], open: null, openAccess: null, shownPin: null, shownTotp: null, confirmOff: null, change: null };
+export function createStaffOffice({ call, el, stateBox, announce, button, field, errText, canPolicy }) {
+  const st = { staff: [], registers: [], places: [], open: null, openAccess: null, shownPin: null, shownTotp: null, confirmOff: null, change: null, openPolicy:null, search:'' };
   const drafts = createDrafts(el);
   /** The reason beside the button; the field it is about is marked and gets the cursor. */
   const refuse = (msg, text, input) => { msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input); };
@@ -61,8 +62,9 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     if (st.shownTotp) body.append(totpOnce());
     body.append(createForm(body));
     const list = el('ul', 'recon-list'); list.id = 'staff-list';
-    for (const s of st.staff) list.append(row(s, body));
-    body.append(list);
+    const search=el('input');search.type='search';search.id='staff-search';search.placeholder='Otsi töötajat nime või rolli järgi';search.value=st.search;
+    const paint=()=>{list.replaceChildren();const q=st.search.trim().toLocaleLowerCase('et-EE');for(const s of st.staff.filter(s=>!q||(s.display_name+' '+s.roles.map(r=>ROLE_ET[r.role]||r.role).join(' ')).toLocaleLowerCase('et-EE').includes(q)))list.append(row(s,body));};
+    search.addEventListener('input',()=>{st.search=search.value;paint();});body.append(field('Otsi töötajat',search),list);paint();
   }
 
   /** A generated PIN is shown ONCE, to be handed over in person. */
@@ -256,7 +258,10 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
         } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
       });
       const acts = el('div', 'q-actions'); acts.append(back);
-      li.append(acts, msg);
+      if(canPolicy?.())acts.append(button('Õiguste ajalugu','secondary-btn',null,()=>{st.openPolicy=st.openPolicy===s.id?null:s.id;render(body);}));
+      li.append(acts);
+      if(st.openPolicy===s.id&&canPolicy?.())li.append(createAccessEditor({call,el,stateBox,button,field,errText},s));
+      li.append(msg);
       return li;
     }
     const gen = button(s.has_pin ? 'Genereeri uus PIN' : 'Genereeri PIN', 'secondary-btn staff-gen-pin', null, async () => {
@@ -284,6 +289,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       render(body);
     });
     const actions = el('div', 'q-actions'); actions.append(alter, gen, edit);
+    if(canPolicy?.())actions.append(button('Õigused','secondary-btn staff-people-rights',null,()=>{st.openPolicy=st.openPolicy===s.id?null:s.id;render(body);}));
     if (s.roles.some((r) => OFFICE_ROLES.has(r.role))) {
       actions.append(button(s.has_back_office_login ? 'Uus kontori parool' : 'Anna kontori ligipääs',
         'secondary-btn staff-office-access', null, () => { st.openAccess = st.openAccess === s.id ? null : s.id; render(body); }));
@@ -293,6 +299,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     if (changing) li.append(changeEditor(s, body, msg));
     if (st.open === s.id) li.append(grantsEditor(s, body, msg));
     if (st.openAccess === s.id) li.append(accessEditor(s, body, msg));
+    if(st.openPolicy===s.id&&canPolicy?.())li.append(createAccessEditor({call,el,stateBox,button,field,errText},s));
     li.append(msg);
     return li;
   }

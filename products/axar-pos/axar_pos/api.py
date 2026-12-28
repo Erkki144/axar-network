@@ -1218,7 +1218,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             status = response.status_code
             response.headers["X-Request-ID"] = rid
-            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/","/api/v1/admin/people/contracts","/api/v1/admin/people/work-history/")) or request.url.path in ("/api/v1/admin/people/portal-invites","/api/v1/admin/people/punches","/api/v1/admin/people/clock-review","/api/v1/admin/people/team-board"):
+            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/","/api/v1/admin/people/contracts","/api/v1/admin/people/work-history/","/api/v1/admin/people/team-plan")) or ("/api/v1/admin/staff/" in request.url.path and request.url.path.endswith("/people-access")) or request.url.path in ("/api/v1/admin/people/portal-invites","/api/v1/admin/people/punches","/api/v1/admin/people/clock-review","/api/v1/admin/people/team-board"):
                 response.headers["Cache-Control"]="no-store"
             for name, value in browser_guard.HEADERS.items():
                 response.headers.setdefault(name, value)
@@ -2400,7 +2400,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             auth.logout(s, who, settings.clock())
 
     @app.get("/api/v1/auth/me")
-    def me(who: Who):
+    def me(who: Who,s: Db):
+        can_team=who.demo
+        if who.kind=="admin" and who.mfa and not settings.edge_device_id and not settings.edge_state:
+            from . import people_access
+            team_scope,_=people_access.team_scope(s,who)
+            can_team=team_scope is None or bool(team_scope)
         return {"tenant_id": who.tenant_id, "tenant_name": who.tenant_name, "staff_id": who.staff_id,
                 "display_name": who.staff_name, "roles": sorted(who.roles), "kind": who.kind, "mfa": who.mfa,
                 "device_id": who.device_id, "location_id": who.location_id, "register_id": who.register_id,
@@ -2408,7 +2413,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # the office shows the activity-log tab only to whom the server will show it
                 # goods, products and prices hold in every place: the office offers their forms only to these (F117)
                 "whole_company": who.visible_locations() is None,
-                "audit_log": "owner" in who.roles or None in who.location_ids}
+                "audit_log": "owner" in who.roles or None in who.location_ids,"people_team":can_team}
 
     @app.post("/api/v1/auth/approvals", status_code=201)
     def approve(body: ApprovalIn, request: Request, who: Who, s: Db,
@@ -2643,7 +2648,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.rollback()
             raise services.Conflict("PEOPLE evidence changed; refresh and retry with the same request key") from None
 
-    from . import people_portal, people_punch_store, people_punch_review, people_team
+    from . import people_portal, people_punch_store, people_punch_review, people_team, people_access
 
     @app.get("/api/v1/people/punches")
     def people_punch_status(who: Who,s: Db):
@@ -2664,9 +2669,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/admin/people/team-board")
     def people_team_board(who: Who,s: Db,day: date | None=None,location_id: int | None=None):
-        scope=_z_scope(who)
+        _z_scope(who)   # original Office role and realm ceiling
+        if not who.demo:portal_enabled()
+        scope,matrix=people_access.team_scope(s,who)
         now=settings.clock()
-        return people_team.board(s,who.tenant_id,day or services.business_date_for(now,settings),now,settings,scope,location_id)
+        data=people_team.board(s,who.tenant_id,day or services.business_date_for(now,settings),now,settings,scope,location_id)
+        data["location_permissions"]={str(loc["id"]):(matrix or {}).get(loc["id"],{}) for loc in data["locations"]}
+        if any(v.get("plan_draft") for v in data["location_permissions"].values()):
+            from .models import PeoplePosition
+            data["jobs"]=[{"id":j.id,"name":j.name} for j in s.scalars(select(PeoplePosition).where(
+                PeoplePosition.tenant_id==who.tenant_id,PeoplePosition.active.is_(True)).order_by(PeoplePosition.name,PeoplePosition.id))]
+        return data
+
+    @app.get("/api/v1/admin/staff/{staff_id}/people-access")
+    def staff_people_access(staff_id:str,who:Who,s:Db):
+        portal_enabled()
+        return people_access.overview(s,who,staff_id)
+
+    @app.put("/api/v1/admin/staff/{staff_id}/people-access")
+    def staff_people_access_save(staff_id:str,body:people_access.PolicyIn,who:Who,s:Db):
+        portal_enabled()
+        return people_save(s,lambda:people_access.save(s,who,staff_id,body,settings.clock()))
+
+    @app.get("/api/v1/admin/people/team-plan/{series_id}")
+    def people_team_plan_read(series_id:str,who:Who,s:Db):
+        portal_enabled()
+        return people_access.read_plan(s,who,series_id)
+
+    @app.post("/api/v1/admin/people/team-plan",status_code=201)
+    def people_team_plan_save(body:people_admin.WorkIn,who:Who,s:Db):
+        portal_enabled()
+        return people_save(s,lambda:people_access.save_plan(s,who,body,settings.clock()))
 
     @app.get("/api/v1/admin/people/clock-review")
     def people_clock_review_list(who: Who,s: Db,day: date | None=None):
