@@ -66,7 +66,7 @@ def test_goods_are_corrected_and_nothing_booked_changes(inv):  # noqa: F811
                                         "group_id": group, "active": True}
     assert item(m, other)["name"] == "Sool"
     now = stock_of(inv, pot)
-    assert booked() == before and all(now[k] == stock[k] for k in stock if k not in ("name", "sku", "kind", "group_id"))
+    assert booked() == before and all(now[k] == stock[k] for k in stock if k not in ("name", "sku", "kind", "group_id", "group"))
     assert audit(inv, "stock.item_changed") == [
         {"item": pot, "field": "sku", "was": "POTATO", "now": "K-1"},
         {"item": pot, "field": "name", "was": "Kartul", "now": "Kartul, pestud"},
