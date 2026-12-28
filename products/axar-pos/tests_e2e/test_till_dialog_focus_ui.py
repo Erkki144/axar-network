@@ -153,3 +153,23 @@ def test_the_drawer_button_keeps_the_focus_when_its_state_is_read_again(browser,
     p.wait_for_timeout(300)
     expect(button).to_be_focused()
     ctx.close()
+
+
+def test_the_focus_returns_to_a_button_that_was_drawn_anew_behind_the_dialog(browser, srv):
+    """The state of the drawer came back while the dialog was open: its button is a new one, the place is the same."""
+    ctx = browser.new_context(viewport={"width": 1024, "height": 768})
+    p = ctx.new_page()
+    with p.expect_response("**/drawer"):
+        p.goto(f"{srv.base}/one/")
+    p.wait_for_selector("#product-grid .product")
+    p.wait_for_timeout(300)
+    button = p.locator("#open-drawer, #drawer-menu")
+    button.evaluate("b => { b.dataset.old = '1'; }")
+    button.click()
+    expect(p.locator("#modal")).to_be_visible()
+    with p.expect_response("**/drawer"):
+        p.evaluate("window.dispatchEvent(new Event('online'))")
+    expect(p.locator("[data-old]")).to_have_count(0)          # it really was drawn anew
+    p.keyboard.press("Escape")
+    expect(button).to_be_focused()
+    ctx.close()
