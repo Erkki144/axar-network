@@ -93,6 +93,7 @@ Kui rida saab tehtud, muuda selle olekut siin samas PR-is. „Tehtud“ tähenda
    programmeeritud ja testitud (`claude/prep-plan`), sõltumatult kontrollimata.
    Toorainekulu piir: omanik ütleb, kui suure osa hinnast võib tooraine võtta (kõik, rühm või toode); kontor näitab, mis on üle, milline ost selle
    tegi ja mis hinnast piisab; uus hind läheb tavalise kinnituse teed: programmeeritud ja testitud (`claude/margin-guard`, migratsioon 0082), sõltumatult kontrollimata.
+   Kassa näitab toote nupul, mitu veel saab („Jääb 4“): programmeeritud ja testitud (`claude/portions-left`), sõltumatult kontrollimata.
    Ühendatud #340: kontori ja lao vormid täidetakse ühtemoodi, ka telefonis.
    Ühendatud #343: ostuarve vorm näitab täitmise ajal kogusummat ja võrdleb seda paberiga.
    Ühendatud #344: rida näitab ühiku hinda eelmise ostu kõrval ja hoiatab, kui see erineb palju.
