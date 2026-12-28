@@ -16,7 +16,7 @@ def test_every_refusal_the_product_form_translates_is_one_the_server_says():
     assert len(said) >= 8
     source = (ROOT / "catalog.py").read_text(encoding="utf-8")
     words = [re.sub(r"\{[^}]*\}", "7", "".join(re.findall(r'"([^"]*)"', m)))
-             for m in re.findall(r"raise (?:Conflict|InvalidCatalog)\((.+?)\)\n", source, re.S)]
+             for m in re.findall(r"raise (?:Conflict|Forbidden|InvalidCatalog)\((.+?)\)\n", source, re.S)]
     lost = [r for r in said if not any(re.search(r, w) for w in words)]
     assert not lost, f"catalog.py no longer says: {lost}"
 

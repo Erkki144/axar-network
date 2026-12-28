@@ -88,6 +88,10 @@ salvestamata väärtust, vajutasin „Katkesta“ ja kontrollisin, et midagi ei 
 
 **Uus kooskõlareegel R14:** iga müügirea hind võrdub müügi hetkel kehtinud avaldatud versiooniga või on märgitud ja kinnitatud käsihinnaks.
 
+**Kes tohib (omaniku otsus 28.12).** Koha juhataja pakub ainult oma koha hinda. Põhihinda, teise koha hinda, mitme koha
+ühist hinnakirja ja kasutamata hinnakirja muudab ainult omanik või kõigi kohtade juhataja. Tema ka kinnitab, alati teine inimene.
+Kontrollib server (`catalog._only_theirs`), vorm näitab sama vastust (`places[].yours`).
+
 ## 4. Retsept
 
 **Vaadeldud:**
