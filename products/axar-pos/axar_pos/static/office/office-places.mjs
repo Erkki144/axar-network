@@ -41,7 +41,7 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
         `Uus kassa müüb, kui ${READY()}.`));
     if (st.flash) { body.append(stateBox('ok', st.flash)); st.flash = null; }
     if (st.canAdd) body.append(addPlaceForm(body));
-    if (!st.locations.length) { body.append(stateBox('ok', 'Ühtegi kohta pole veel lisatud.')); return; }
+    if (!st.locations.length) { body.append(stateBox('none', 'Ühtegi kohta pole veel lisatud.')); return; }
     for (const p of st.locations) body.append(placeBox(p, body));
     if (st.next) { body.querySelector(st.next)?.focus(); st.next = null; }
   }

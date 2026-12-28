@@ -1950,7 +1950,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         if (target !== null && low === null) { show(ln, 'kirjuta ka, millisest kogusest alates tellida.', ln.low); return; }
         if (target !== null && target < low) { show(ln, '„Telli kuni“ ei saa olla väiksem kui „Telli, kui alla“.', ln.top); return; }
       }
-      if (!send.length) { msg.append(stateBox('ok', 'Midagi pole muudetud.')); return; }
+      if (!send.length) { msg.append(stateBox('none', 'Midagi pole muudetud.')); return; }
       try {
         await api('/api/v1/inventory/levels', { method: 'PUT', body: { warehouse_id: wh.id, lines: send.map((ln) => {
           const [low, target] = ln.read();
@@ -2321,7 +2321,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       el('p', 'muted', 'Kaup liigub keskmise omahinnaga: laovaru väärtus kokku ei muutu ja kulusse ei lähe midagi. ' +
         'Rohkem kui laos on, liigutada ei saa.'));
     if (flash) body.append(stateBox('ok', flash));
-    if (st.warehouses.length < 2) { body.append(stateBox('ok', 'Liikumiseks on vaja vähemalt kahte ladu (iga uus koht saab oma lao).')); return; }
+    if (st.warehouses.length < 2) { body.append(stateBox('none', 'Liikumiseks on vaja vähemalt kahte ladu (iga uus koht saab oma lao).')); return; }
     transferKey = transferKey || newKey();
     const from = el('select'); from.id = 'tr-from'; const to = el('select'); to.id = 'tr-to';
     const mayAct = fillOwn(from);
@@ -2672,7 +2672,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   }
 
   async function renderRecipes(body) {
-    body.replaceChildren();
+    body.replaceChildren(el('div', 'section-label', 'Retseptid'));
     const wrap = el('div', 'inv-recipes');
     const list = el('div', 'inv-offer-list'); list.setAttribute('role', 'list');
     for (const o of st.offers) {

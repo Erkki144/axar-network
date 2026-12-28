@@ -81,7 +81,7 @@ export function createFileBox({ el, stateBox, announce, button, field, errText }
           } finally { input.disabled = false; }
         });
         parts.push(go);
-      } else if (!c.error) parts.push(stateBox('ok', 'Failis on kõik sama, mis praegu. Midagi pole sisse lugeda.'));
+      } else if (!c.error) parts.push(stateBox('none', 'Failis on kõik sama, mis praegu. Midagi pole sisse lugeda.'));
       out.replaceChildren(...parts);
     }
     return wrap;

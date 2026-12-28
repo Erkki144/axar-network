@@ -453,7 +453,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
         'tšekile (nt K1-000123); ilma prefiksita kehtib üldnumber. Muudatus logitakse ja jõustub järgmisel müügil; ' +
         'numbreid ei kasutata uuesti.'));
     const regs = flatRegisters();
-    if (!regs.length) { wrap.append(stateBox('ok', 'Kassasid pole veel lisatud.')); return wrap; }
+    if (!regs.length) { wrap.append(stateBox('none', 'Kassasid pole veel lisatud.')); return wrap; }
     const list = el('ul', 'recon-list'); list.id = 'series-list';
     for (const r of regs) list.append(seriesRow(r, body));
     wrap.append(list);

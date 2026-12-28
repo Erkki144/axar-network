@@ -97,7 +97,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
     const shown = st.invoices;
     const total = st.totals.open_count + (st.showPaid ? st.totals.closed_count : 0);
     if (!st.totals.open_count && !st.totals.closed_count && !shown.length) {
-      wrap.append(stateBox('ok', 'Ülekandega arveid pole veel.')); return wrap;
+      wrap.append(stateBox('none', 'Ülekandega arveid pole veel.')); return wrap;
     }
     if (!shown.length) wrap.append(stateBox(total ? 'unconfirmed' : 'ok',
       total ? 'Arvete nimekiri muutus. Värskenda vaadet.' : 'Kõik ülekandega arved on tasutud.'));
@@ -247,7 +247,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
   function lineList(body) {
     const wrap = el('div');
     wrap.append(el('div', 'section-label', 'Pangaread'));
-    if (!st.lines.length && !st.onlyReview) { wrap.append(stateBox('ok', 'Ühtegi pangarida pole veel imporditud.')); return wrap; }
+    if (!st.lines.length && !st.onlyReview) { wrap.append(stateBox('none', 'Ühtegi pangarida pole veel imporditud.')); return wrap; }
     if (st.totals.bank_review_count || st.onlyReview) {
       // The count covers every line ever imported, so the lines behind it are one press away, however old.
       const said = el('div');

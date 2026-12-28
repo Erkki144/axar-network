@@ -514,7 +514,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     let rows;
     try { ({ data: rows } = await call(`/api/v1/admin/auth-events?limit=200${st.logProblems ? '&problems_only=true' : ''}`)); }
     catch (e) { body.append(stateBox('error', errText(e))); return; }
-    if (!rows.length) { body.append(stateBox('ok', 'Kirjeid pole.')); return; }
+    if (!rows.length) { body.append(stateBox('none', 'Kirjeid pole.')); return; }
     const list = el('ul', 'recon-list'); list.id = 'log-list';
     for (const r of rows) {
       const li = el('li', `recon-row ${r.outcome === 'ok' ? 'ok' : 'fail'}`); li.dataset.event = r.event;

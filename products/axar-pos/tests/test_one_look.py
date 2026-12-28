@@ -43,3 +43,19 @@ def test_corners_are_rounded_in_a_few_ways_only():
     for sheet in SHEETS:
         radii = {int(v) for v in re.findall(r"border-radius:\s*(\d+)px\s*[;}]", _css(sheet))}
         assert radii <= {6, 8, 12, 16, 999}, (sheet, radii)      # small tag, small field, button and card, panel, pill
+
+
+def test_the_faint_colour_is_never_used_for_words_people_read():
+    """2,7:1 on white. „laoga sidumata“ in the recipes was written in it, where no contrast test looked."""
+    for sheet in SHEETS:
+        used = [sel.strip() for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css(sheet))
+                if re.search(r"(?<![-\w])color:\s*var\(--faint\)", body)]
+        assert [s for s in used if s != ".brand-name span"] == [], sheet          # the logo's second line, on dark
+
+
+def test_nothing_there_yet_is_not_shown_as_a_success():
+    """Green means done or in order. „Ühtegi kassat pole“ is neither."""
+    for f in sorted((STATIC / "office").glob("*.mjs")):
+        src = f.read_text(encoding="utf-8")
+        green = re.findall(r"stateBox\('ok', ['`]([^'`]*(?:veel (?:seotud|lisatud|imporditud)|pole veel|on vaja)[^'`]*)", src)
+        assert not green, (f.name, green)

@@ -65,7 +65,7 @@ body.office-app { display: block; min-height: 100vh; }
 .floor-place { margin: 18px 0 26px; }
 .floor-grid { display: grid; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
 .floor-cell { min-height: 56px; border-radius: 12px; font-size: 12px; font-weight: 800; padding: 4px; }
-.floor-cell.empty { border: 1px dashed var(--edge); background: var(--paper); color: var(--faint); }
+.floor-cell.empty { border: 1px dashed var(--edge); background: var(--paper); color: var(--quiet); }
 .floor-cell.table { border: 1px solid var(--brand-mid); background: var(--soft); color: var(--brand); }
 .floor-cell.selected, .floor-chip.selected { box-shadow: inset 0 0 0 3px var(--focus); }
 .floor-unplaced { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
