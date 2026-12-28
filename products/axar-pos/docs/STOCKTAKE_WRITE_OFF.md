@@ -32,7 +32,7 @@ kõike inventuuri alguse seisuga: 24 pudelist müüdi 2, riiulist loeti õiged 2
 
 - Ilma `as_of` väärtuseta alustatud inventuuris (`as_you_go`) saab rida oma loendushetke `counted_at`. Sama arvu
   korduv saatmine hetke ei muuda. `counted_ago_s` ütleb, kui kaua rida ühendust ootas.
-- Antud `as_of` tähendab, et kõik loeti sel hetkel ja kantakse paberilt sisse. Nii käituvad ka enne 0085 alustatud mustandid.
+- Antud `as_of` tähendab, et kõik loeti sel hetkel ja kantakse paberilt sisse. Nii käituvad ka enne 0087 alustatud mustandid.
 - Kui sama kauba on teine, juba kinnitatud inventuur hiljem üle lugenud, tuleb 409 `count_order` koos kauba nimega.
 - Allpool tähendab „loendushetk“ või `as_of` esimesel juhul rea enda hetke.
 

@@ -8,7 +8,7 @@ moment ``as_of``. Additive; the downgrade drops both columns, posted lines keep 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0085"
+revision = "0087"
 down_revision = "0082"
 branch_labels = None
 depends_on = None
