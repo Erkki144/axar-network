@@ -2150,6 +2150,20 @@ def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: in
     return b, True
 
 
+def _batch_no_price(s: Session, b: ProductionBatch) -> list[str]:
+    """Ingredients that had no price when the batch was made: their cost went in as 0, so the batch's cost is not
+    known. A pinch that rounds to 0 cents is no missing price: something of it had a value in this warehouse."""
+    own = (StockMovement.tenant_id == b.tenant_id, StockMovement.ref_type == "production", StockMovement.ref_id == b.id)
+    used = select(StockMovement.item_id).where(*own, StockMovement.kind == "production_consumption",
+                                               StockMovement.value_cents == 0)
+    first = select(func.min(StockMovement.id)).where(*own).scalar_subquery()       # the order of booking, not the clock
+    priced = select(StockMovement.item_id).where(
+        StockMovement.tenant_id == b.tenant_id, StockMovement.warehouse_id == b.warehouse_id,
+        StockMovement.value_cents != 0, StockMovement.id < first)
+    return list(s.scalars(select(Item.name).where(Item.tenant_id == b.tenant_id, Item.id.in_(used),
+                                                  Item.id.not_in(priced)).order_by(Item.name)))
+
+
 def batch_out(s: Session, b: ProductionBatch) -> dict:
     it, r = s.get(Item, b.output_item_id), s.get(Recipe, b.recipe_id)
     short = s.scalar(select(func.count()).select_from(StockMovement).where(
@@ -2159,7 +2173,7 @@ def batch_out(s: Session, b: ProductionBatch) -> dict:
             "warehouse_id": b.warehouse_id, "batches": b.output_qty_micro // r.yield_micro,
             "recipe_version": r.version, "output_qty_micro": b.output_qty_micro, "cost_cents": b.cost_cents,
             "unit_cost_cents": muldiv(b.cost_cents, QTY_SCALE, b.output_qty_micro),
-            "short_ingredients": short, "created_by": b.created_by, "created_at": b.created_at.isoformat()}
+            "short_ingredients": short, "no_price": _batch_no_price(s, b), "created_by": b.created_by, "created_at": b.created_at.isoformat()}
 
 
 def list_production(s: Session, tenant_id: str, limit: int = 50) -> list[dict]:

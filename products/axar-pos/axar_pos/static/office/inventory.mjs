@@ -2018,12 +2018,16 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     return panel;
   }
 
+  /** A batch made from goods without a price has no known cost: a sum would leave them out without saying so. */
+  const batchCost = (b) => (b.no_price.length ? `omahind teadmata, ostuhind puudub: ${b.no_price.join(', ')}`
+    : `omahind ${formatEuro(b.cost_cents)} (${formatEuro(b.unit_cost_cents)}/${UOM_ET[b.uom] || b.uom})`);
+
   function productionSource(batch) {
     const panel = el('div', 'movement-production');
     panel.dataset.batch = batch.id;
     panel.append(el('strong', null, `Tootmispartii: ${batch.name}`),
       el('p', null, `${when(batch.created_at)} · ${whName(batch.warehouse_id)} · Retsepti versioon ${batch.recipe_version}`),
-      el('p', null, `Toodetud ${formatQty(batch.output_qty_micro, batch.uom)} · partii omahind ${formatEuro(batch.cost_cents)}`));
+      el('p', null, `Toodetud ${formatQty(batch.output_qty_micro, batch.uom)} · partii ${batchCost(batch)}`));
     if (batch.stock_entries.length) panel.append(stockEntriesList(batch.stock_entries, false));
     else panel.append(el('p', 'muted', 'Selle partii laokandeid ei leitud.'));
     return panel;
@@ -3280,7 +3284,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
         announce('Partii toodetud');
         const flash = el('div');
         flash.append(stateBox('ok', `Toodetud ${formatQty(data.output_qty_micro, data.uom)} ${data.name} (${whName(data.warehouse_id)}), ` +
-          `omahind ${formatEuro(data.cost_cents)} (${formatEuro(data.unit_cost_cents)}/${UOM_ET[data.uom] || data.uom}).`));
+          `${batchCost(data)}.`));
         if (data.short_ingredients) flash.append(stateBox('unconfirmed', 'Osa koostisosi oli laos vähem kui vaja: nende laoseis on nüüd miinuses. Kontrolli laoseisu ja ostuarveid.'));
         await then(flash);
       } catch (e) {
@@ -3389,7 +3393,9 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
       }));
       tr.append(el('td', null, b.created_at.slice(0, 16).replace('T', ' ')), name,
         el('td', null, whName(b.warehouse_id)), el('td', 'num', formatQty(b.output_qty_micro, b.uom)),
-        costCell(b.cost_cents), costCell(b.unit_cost_cents, (x) => `${formatEuro(x)}/${UOM_ET[b.uom] || b.uom}`));
+        ...(b.no_price.length && b.cost_cents != null
+          ? ['hind puudub', 'hind puudub'].map((t) => { const c = el('td', 'num', t); c.title = b.no_price.join(', '); return c; })
+          : [costCell(b.cost_cents), costCell(b.unit_cost_cents, (x) => `${formatEuro(x)}/${UOM_ET[b.uom] || b.uom}`)]));
       tb.append(tr);
     }
     rowsOf(table, th, tb); body.append(el('div', 'section-label', 'Toodetud partiid'), ...hiddenNote(done, 'cost_cents'), table);
