@@ -9,7 +9,7 @@ without the column it would read "not sold".
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0094"
+revision = "0096"
 down_revision = "0087"
 branch_labels = None
 depends_on = None

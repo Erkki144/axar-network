@@ -24,7 +24,7 @@ SIGN_IN = {"device_required", "device_revoked", "invalid_credentials", "locked",
            "pin_only_mode", "unauthorized"}
 # Never the answer to a sale, a bill payment or a refund.
 ELSEWHERE = {
-    "already_posted", "bank_line_changed", "count_not_draft", "count_order", "course_locked", "day_closed", "day_not_ready",
+    "already_posted", "bank_line_changed", "count_not_draft", "count_order", "counted_since", "course_locked", "day_closed", "day_not_ready",
     "discounts_changed",
     "drawer_already_open", "duplicate_document", "edge_setup_refused", "intent_not_allowed_for_ai", "lines_conflict",
     "node_needs_register", "node_other_register", "not_a_draft", "note_has_invoice", "note_locked", "nothing_to_send",
