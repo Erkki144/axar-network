@@ -325,6 +325,12 @@ def recompute(s: Session, tenant_id: str, c: DayClosure) -> tuple[str, str]:
     # as frozen: a Z made before F74 has no ``cash_day`` and still counts such a shift itself
     cash_days = {x["drawer_id"]: x["cash_day"] for x in stored.get("shifts", []) if "cash_day" in x}
     body = _z_body(s, tenant_id, loc, c.business_date, regs, sales, refunds, _drawers_by_id(s, tenant_id, ids), cash_days)
+    # F144: a place or a till may be called something else by now. Only the names are taken as signed (the hash of
+    # the stored text guards them); every figure stays the one computed here.
+    body["location"]["name"] = stored.get("location", {}).get("name", loc.name)
+    signed = {x["drawer_id"]: x["register"] for x in stored.get("shifts", [])}
+    for x in body["shifts"]:
+        x["register"] = signed.get(x["drawer_id"], x["register"])
     return (hashlib.sha256(c.report_json.encode()).hexdigest(),
             hashlib.sha256(_canonical(body).encode()).hexdigest())
 
