@@ -35,6 +35,13 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
     const library=el('div','catering-grid');
     const draftMsg=el('div');draftMsg.setAttribute('role','status');
     let save, calculate;
+    let historyGeneration=0;
+    const historyPanel=el('section','catering-workspace');historyPanel.id='catering-history';historyPanel.hidden=true;historyPanel.setAttribute('aria-labelledby','catering-history-heading');
+    const historyList=el('div','catering-grid');historyList.id='catering-history-list';
+    const historyResult=el('div','catering-result');historyResult.id='catering-history-result';
+    const historyMsg=el('p','muted');historyMsg.setAttribute('role','status');
+    let historyOpen;
+    function closeHistory(){historyGeneration++;historyPanel.hidden=true;historyList.replaceChildren();historyResult.replaceChildren();historyMsg.textContent='';}
     const invalidate = () => {
       revision++;dirty=true;estimateData=null;draftMsg.dataset.confirm='';if(save)save.disabled=true;
       result.replaceChildren(stateBox('empty', 'Arvuta menüü, et näha uuendatud ülevaadet.'));
@@ -139,7 +146,8 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
     });
     function clearRows(){rows.splice(0);menu.replaceChildren();}
     function setIdentity(id,version,name){
-      draftId=id;draftRevision=version;title.value=name;warehouse.disabled=!!id;
+      closeHistory();draftId=id;draftRevision=version;title.value=name;warehouse.disabled=!!id;
+      if(historyOpen)historyOpen.disabled=!id;
       draftStatus.textContent=id?`Salvestatud mustand · v${version} · arvutused ei ole kliendi kinnitus`:'Uus sisemine mustand';
     }
     function canDiscard(action){
@@ -153,7 +161,7 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
     const open=button('Ava valitud','secondary-btn','catering-draft-open',async()=>{
       const target=draftSelect.value;
       if(!target||!canDiscard('open:'+target))return;
-      pending=true;lockSaving(true);save.disabled=true;
+      closeHistory();pending=true;lockSaving(true);save.disabled=true;
       try{
         const {data:d}=await call('/api/v1/inventory/catering/drafts/'+encodeURIComponent(target));
         if(!body.isConnected)return;
@@ -207,8 +215,60 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
         }
       }finally{pending=false;}
     });save.disabled=true;
-    library.append(field('Otsi mustandit',query),searchDraft,field('Sündmused',draftSelect),open,newDraft);
-    function showResult(d) {
+    // Exact saved versions are independent of the editor. A slow read for a closed or
+    // switched event cannot replace the current event or its unsaved result.
+    const historyNumber=input('catering-history-revision','1','number');historyNumber.min='1';historyNumber.step='1';
+    const historyClose=button('Sulge ajalugu','secondary-btn','catering-history-close',()=>{closeHistory();historyOpen.focus();});
+    const historyLoad=button('Vaata versiooni','secondary-btn','catering-history-load',()=>{
+      const n=Number(historyNumber.value);
+      if(!/^\d+$/.test(historyNumber.value)||!Number.isSafeInteger(n)||n<1||n>2147483647){historyMsg.textContent='Sisesta kehtiv versiooninumber.';return;}
+      viewHistory(n);
+    });
+    const dateTime=(x)=>new Date(x).toLocaleString('et-EE',{timeZone:meta.timezone});
+    const stillHistory=(id,generation)=>body.isConnected&&!historyPanel.hidden&&draftId===id&&historyGeneration===generation;
+    async function viewHistory(n){
+      if(historyPanel.hidden||!draftId)return;
+      const id=draftId,generation=++historyGeneration;
+      historyMsg.textContent='Laadin versiooni v'+n+'…';historyNumber.value=String(n);historyResult.replaceChildren();
+      for(const b of historyList.querySelectorAll('button[data-revision]'))b.setAttribute('aria-pressed','false');
+      try{
+        const {data:d}=await call('/api/v1/inventory/catering/drafts/'+encodeURIComponent(id)+'?revision='+n);
+        if(!stillHistory(id,generation))return;
+        if(d.draft_id!==id||d.revision!==n)throw Error('Versioon ei vasta valikule.');
+        showResult(d.estimate,historyResult);
+        const expenses=el('div','catering-grid');
+        for(const [k,label] of COSTS){const n=d.request.costs[k];expenses.append(el('span',null,label+': '+formatEuro(n)));}
+        historyResult.prepend(el('h3',null,d.title+' · v'+d.revision),stateBox('empty','Ainult vaatamiseks · salvestatud hinnang'),
+          el('p','muted','Sündmuse kuupäev: '+d.event_date+' · külalisi: '+d.guests),
+          el('p','muted','Salvestas kasutaja '+d.created_by+' · '+dateTime(d.created_at)+' ('+meta.timezone+')'));
+        historyResult.append(el('h3',null,'Salvestatud muude kulude sisendid (KM-ta)'),expenses);
+        for(const b of historyList.querySelectorAll('button[data-revision]'))b.setAttribute('aria-pressed',String(b.dataset.revision===String(n)));
+        historyMsg.textContent='Kuvatud v'+n+' · ainult vaatamiseks.';
+      }catch(e){if(stillHistory(id,generation))historyMsg.textContent='Versiooni ei õnnestunud avada. '+errText(e);}
+    }
+    async function openHistory(){
+      if(!draftId)return;
+      const id=draftId,generation=++historyGeneration;
+      historyPanel.hidden=false;historyList.replaceChildren();historyResult.replaceChildren();historyMsg.textContent='Laadin ajalugu…';
+      historyNumber.value=String(draftRevision);historyLoad.disabled=true;historyClose.focus();
+      try{
+        const {data:versions}=await call('/api/v1/inventory/catering/drafts/'+encodeURIComponent(id)+'/history?limit=100');
+        if(!stillHistory(id,generation))return;
+        if(!versions.length||versions.some(v=>v.draft_id!==id))throw Error('Ajaloo andmed puuduvad.');
+        for(const v of versions){
+          const b=button('v'+v.revision+(v===versions[0]?' · viimane salvestatud':'')+' · '+v.title+' · '+v.guests+' külalist · '+dateTime(v.created_at),
+            'secondary-btn',null,()=>viewHistory(v.revision));b.dataset.revision=String(v.revision);b.setAttribute('aria-pressed','false');historyList.append(b);
+        }
+        historyMsg.textContent=versions.length===100?'Kuvatud 100 viimast versiooni; vanema avamiseks sisesta versiooninumber.':'Vali versioon või sisesta selle number.';
+      }catch(e){if(stillHistory(id,generation))historyMsg.textContent='Ajalugu ei õnnestunud laadida. '+errText(e);}
+      finally{if(stillHistory(id,generation))historyLoad.disabled=false;}
+    }
+    historyOpen=button('Versiooniajalugu','secondary-btn','catering-history-open',openHistory);historyOpen.disabled=!draftId;
+    const historyHeading=el('h2','today-title','Salvestatud versioonid');historyHeading.id='catering-history-heading';
+    historyPanel.append(historyHeading,el('p','muted','Ajalugu ei muuda avatud mustandit ega arvuta tänaseid hindu.'),
+      historyClose,historyList,field('Versiooninumber',historyNumber),historyLoad,historyMsg,historyResult);
+    library.append(field('Otsi mustandit',query),searchDraft,field('Sündmused',draftSelect),open,newDraft,historyOpen);
+    function showResult(d,target=result) {
       const summary=el('div','catering-grid catering-summary');
       for(const [label,value] of [['Müük KM-ta',d.net_cents],['Käibemaks',d.vat_cents],['Hind kokku',d.gross_cents],
         ['Hind inimese kohta KM-ga',d.gross_per_guest_cents],['Arvestuslik kaubakulu',d.food_cost_cents],
@@ -232,20 +292,20 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
           el('small','muted',g.direct_allergen_mark==null?'Kauba allergeenimärge kontrollimata':
             g.direct_allergen_mark?'Kaubakaardi allergeenimärge: '+g.direct_allergen_mark:'Kaubakaardil allergeene märkimata'));goods.append(item);
       }
-      result.replaceChildren(el('h2','today-title','Menüü ülevaade'),summary);
+      target.replaceChildren(el('h2','today-title','Menüü ülevaade'),summary);
       const named = { ...Object.fromEntries(COSTS), stock_source:'toote retsept/laoseos',ingredient_cost:'tooraine omahind',inactive_ingredient:'kasutuseta tooraine'};
-      if(d.missing_costs.length||d.net_cents===null)result.append(stateBox('error',
+      if(d.missing_costs.length||d.net_cents===null)target.append(stateBox('error',
         'Täielikku kasumit ei saa arvestada. Puudub: '+[...d.missing_costs.map(k=>named[k]||k),...(d.net_cents===null?['müügihind']:[])].join(', ')+'.'));
-      result.append(el('p','muted','Laoseisu ja omahinna arvutamise hetk: '+new Date(d.priced_at).toLocaleString('et-EE',{timeZone:meta.timezone})+' ('+meta.timezone+').'));
-      result.append(el('p','muted','Hinnakirja hetk: '+new Date(d.price_at).toLocaleString('et-EE',{timeZone:meta.timezone})+' ('+meta.timezone+'); tulevase päeva korral esialgu keskpäev.'));
-      result.append(el('h3',null,'Menüüread'),table,el('h3',null,'Kaup ja kogused'),goods,
+      target.append(el('p','muted','Laoseisu ja omahinna arvutamise hetk: '+new Date(d.priced_at).toLocaleString('et-EE',{timeZone:meta.timezone})+' ('+meta.timezone+').'));
+      target.append(el('p','muted','Hinnakirja hetk: '+new Date(d.price_at).toLocaleString('et-EE',{timeZone:meta.timezone})+' ('+meta.timezone+'); tulevase päeva korral esialgu keskpäev.'));
+      target.append(el('h3',null,'Menüüread'),table,el('h3',null,'Kaup ja kogused'),goods,
         el('p','muted','Hinnang arvutamise hetkel fikseeritud laoseisu ja laoväärtuste ning valitud päeva retsepti alusel. Valmistooteid käsitletakse laokaubana. Ei kontrolli veel köögivõimsust, kõiki allergeeniseoseid ega teisi broneeringuid; ei reserveeri kaupa.'));
     }
     work.append(settings,el('h2','today-title','Lisa menüüsse'),field('Tooteotsing',search),matches,
       menu,el('h2','today-title','Töö ja muud kulud'),costs,zero,calculate);
     box.append(el('div','section-label','Catering · menüümeister'),
       stateBox('empty','SISEMINE KALKULATSIOON · ei ole kliendipakkumine, arve ega laokanne.'),
-      library,draftMsg,draftStatus,work,save,msg,result);
+      library,draftMsg,draftStatus,historyPanel,work,save,msg,result);
     if(!warehouses.length) box.append(stateBox('empty','Oma asukohas pole ladu seadistatud.'));
     setIdentity(null,0,'');invalidate();dirty=false;body.replaceChildren(box);
   }

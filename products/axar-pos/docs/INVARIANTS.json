@@ -1197,7 +1197,8 @@
         "F170",
         "F179",
         "F180",
-        "F181"
+        "F181",
+        "F182"
       ],
       "backend": [
         {
@@ -1580,6 +1581,10 @@
         },
         {
           "node": "tests_e2e/test_catering_drafts_ui.py::test_catering_save_lost_response_reopen_and_revise",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catering_drafts_ui.py::test_catering_history_keeps_current_editor_and_original_snapshots",
           "minimum_cases": 1
         }
       ]

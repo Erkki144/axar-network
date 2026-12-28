@@ -30,3 +30,7 @@ save retries use the same request while the workspace remains open; cross-reload
 uncertain-save recovery is not yet demonstrated. Changes to a saved draft require
 explicit recalculation; editing or navigating to another draft does not implicitly
 post any business transaction.
+
+## C1b2a: read-only version history (F182)
+
+Use Versiooniajalugu on an open saved event. History is an independent read-only panel: the latest 100 version metadata entries and exact version-number lookup (including older entries), using the existing scoped endpoints. View title, event date, guest count, historical calculations and source times, saved explicit cost inputs and recorded staff ID/time. Current unsaved editor, estimate and expected revision do not change; stale or failed read responses cannot replace another selection or the current editor. Closing history never saves or recalculates. No change to persistence schema, customer records, stock or finance. Recovery across global navigation/reload remains a separate next slice.
