@@ -429,6 +429,40 @@ def _unit_cost_micro(value_cents: int, qty_micro: int) -> int:
 
 def _move(s: Session, bal: StockBalance, *, kind: str, qty: int, value: int, cogs: int = 0, ref_type: str,
           ref_id: str, ref_line: int, bdate: date, now: datetime, negative: bool = False) -> StockMovement:
+    """Book one movement that happened at ``now``. If the goods were counted at that moment or later and the count is
+    posted, the counted number already has it: see ``_counted_after``."""
+    counted = _counted_after(s, bal, now) if qty and kind not in COUNT_KINDS else None
+    if counted is not None and qty < 0:
+        negative = bal.qty_micro < 0                                     # booked back below: the shelf never went under zero
+    m = _book(s, bal, kind=kind, qty=qty, value=value, cogs=cogs, ref_type=ref_type, ref_id=ref_id,
+              ref_line=ref_line, bdate=bdate, now=now, negative=negative)
+    if counted is not None:
+        ref = {"ref_type": LATE, "ref_id": ref_id, "ref_line": ref_line, "bdate": bdate, "now": counted}
+        if qty < 0:
+            _book(s, bal, kind="count_gain", qty=-qty, value=-value, **ref)
+        else:
+            _consume(s, bal, qty, kind="count_loss", to_cogs=False, **ref)
+    return m
+
+
+COUNT_KINDS = ("count_gain", "count_loss")
+LATE = "stock_count_late"                     # ref_type of the movement that settles a late arrival with a count
+
+
+def _counted_after(s: Session, bal: StockBalance, at: datetime) -> datetime | None:
+    """F156: a count says „at this moment there were X“. What happened before that moment is in X, whenever it reaches
+    the books (a till that sold offline, a paper typed in later). So the same quantity is booked back at the moment of
+    the FIRST posted count after it: the count's difference becomes what it really was, X stays X, and the late
+    movement keeps its own cost. The confirmed count itself is not rewritten."""
+    when = func.coalesce(StockCountLine.counted_at, StockCount.as_of)
+    return s.scalar(select(func.min(when)).join(StockCount, StockCount.id == StockCountLine.count_id).where(
+        StockCount.tenant_id == bal.tenant_id, StockCount.warehouse_id == bal.warehouse_id,
+        StockCount.status == "posted", StockCountLine.tenant_id == bal.tenant_id,
+        StockCountLine.item_id == bal.item_id, StockCountLine.counted_qty_micro.is_not(None), when >= at))
+
+
+def _book(s: Session, bal: StockBalance, *, kind: str, qty: int, value: int, cogs: int = 0, ref_type: str,
+          ref_id: str, ref_line: int, bdate: date, now: datetime, negative: bool = False) -> StockMovement:
     bal.qty_micro += qty
     bal.value_cents += value
     if bal.qty_micro > 0:
@@ -1008,14 +1042,20 @@ def _line_costs(doc: SupplierDocument, lines=None) -> list[int]:
     return [b + f for b, f in zip(base, shares)]
 
 
-def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, now: datetime) -> SupplierDocument:
-    """draft -> posted exactly once (compare-and-swap), then stock effects."""
+def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, now: datetime,
+                  happened_at: datetime | None = None, day_of=None) -> SupplierDocument:
+    """draft -> posted exactly once (compare-and-swap), then stock effects. ``happened_at`` = when the goods arrived,
+    if that was earlier. It must be given when the goods were counted on or after the document's date (F156)."""
+    arrived = moment_of(happened_at, now)
     doc = s.scalar(select(SupplierDocument).where(SupplierDocument.id == document_id,
                                                   SupplierDocument.tenant_id == tenant_id))
     if doc is None:
         raise NotFound("document not found")
     if doc.matches_document_id is not None and doc.doc_type != "invoice":
         raise InvalidInventory("only an invoice can match a delivery note")
+    counted = counted_since(s, doc, day_of or (lambda at: at.date())) if happened_at is None else []
+    if counted:
+        raise CountedSince(f"counted since: {', '.join(sorted(x['name'] for x in counted))}")
     res = s.execute(update(SupplierDocument).where(SupplierDocument.id == document_id,
                     SupplierDocument.tenant_id == tenant_id, SupplierDocument.status == "draft")
                     .values(status="posted", posted_by=actor, posted_at=now)
@@ -1049,7 +1089,7 @@ def post_document(s: Session, tenant_id: str, document_id: str, *, actor: str, n
             if ln.qty_micro == 0:  # checked: nothing of this line arrived
                 continue
             _move(s, bals[(ln.item_id, doc.warehouse_id)], kind="receipt", qty=ln.qty_micro, value=cost,
-                  ref_type="supplier_document", ref_id=doc.id, ref_line=ln.line_no, bdate=bdate, now=now)
+                  ref_type="supplier_document", ref_id=doc.id, ref_line=ln.line_no, bdate=bdate, now=arrived)
     else:
         for wh_id, item_ids in _post_invoice(s, tenant_id, doc, costs, bdate, now).items():
             if wh_id != doc.warehouse_id:          # goods the invoice followed into another warehouse
@@ -1510,7 +1550,7 @@ def _transfer_out(s: Session, tenant_id: str, key: str) -> dict | None:
 
 
 def transfer(s: Session, tenant_id: str, *, from_warehouse_id: int, to_warehouse_id: int,
-             lines: list[TransferLine], key: str, now: datetime,
+             lines: list[TransferLine], key: str, now: datetime, happened_at: datetime | None = None,
              before_commit: Callable[[int], None] | None = None) -> tuple[dict, bool]:
     """#14: move goods between two warehouses of the tenant at moving-average cost.
 
@@ -1530,21 +1570,24 @@ def transfer(s: Session, tenant_id: str, *, from_warehouse_id: int, to_warehouse
         raise InvalidInventory("choose two different warehouses")
     if not lines or len({ln.item_id for ln in lines}) != len(lines) or any(ln.qty_micro <= 0 for ln in lines):
         raise InvalidInventory("each item once, with a positive quantity")
+    moved = moment_of(happened_at, now)
     _warehouse(s, tenant_id, from_warehouse_id)
     _warehouse(s, tenant_id, to_warehouse_id)
     for ln in lines:
         _item(s, tenant_id, ln.item_id)
     bals = _lock_balances(s, tenant_id, [(ln.item_id, w) for ln in lines for w in (from_warehouse_id, to_warehouse_id)])
-    short = [ln.item_id for ln in lines if bals[(ln.item_id, from_warehouse_id)].qty_micro < ln.qty_micro]
+    short = [ln.item_id for ln in lines if bals[(ln.item_id, from_warehouse_id)].qty_micro < ln.qty_micro
+             # counted after they left: the number on the shelf is already without them
+             and _counted_after(s, bals[(ln.item_id, from_warehouse_id)], moved) is None]
     if short:
         s.rollback()
         raise InvalidInventory(f"not enough stock to move for item(s) {', '.join(map(str, short))}")
     total = 0
     for i, ln in enumerate(lines, start=1):
         cost = _consume(s, bals[(ln.item_id, from_warehouse_id)], ln.qty_micro, kind="transfer_out",
-                        ref_type="transfer", ref_id=key, ref_line=i, bdate=now.date(), now=now, to_cogs=False)
+                        ref_type="transfer", ref_id=key, ref_line=i, bdate=moved.date(), now=moved, to_cogs=False)
         _move(s, bals[(ln.item_id, to_warehouse_id)], kind="transfer_in", qty=ln.qty_micro, value=cost,
-              ref_type="transfer", ref_id=key, ref_line=i, bdate=now.date(), now=now)
+              ref_type="transfer", ref_id=key, ref_line=i, bdate=moved.date(), now=moved)
         total += cost
     if before_commit:
         before_commit(total)          # e.g. the audit row: same transaction as the movements
@@ -1559,7 +1602,7 @@ def transfer(s: Session, tenant_id: str, *, from_warehouse_id: int, to_warehouse
         if again is None:
             raise
         return transfer(s, tenant_id, from_warehouse_id=from_warehouse_id, to_warehouse_id=to_warehouse_id,
-                        lines=lines, key=key, now=now, before_commit=before_commit)
+                        lines=lines, key=key, now=now, happened_at=happened_at, before_commit=before_commit)
     return _transfer_out(s, tenant_id, key), True
 
 
@@ -1582,6 +1625,46 @@ class PendingStockEvents(Conflict):
 
 class CountOrder(Conflict):
     code = "count_order"
+
+
+class CountedSince(Conflict):
+    """Goods of a document were counted on or after its date: whoever books it says whether they were already there."""
+    code = "counted_since"
+
+
+HAPPENED_DAYS = 92
+
+
+def moment_of(happened_at: datetime | None, now: datetime) -> datetime:
+    """When the goods really moved: now, or a moment a person gives because it is booked later."""
+    if happened_at is None:
+        return now
+    if happened_at.tzinfo is None:
+        raise InvalidInventory("happened_at needs a time zone")
+    if happened_at > now:
+        raise InvalidInventory("goods cannot move at a moment in the future")
+    if happened_at < now - timedelta(days=HAPPENED_DAYS):
+        raise InvalidInventory(f"happened_at is more than {HAPPENED_DAYS} days ago")
+    return happened_at
+
+
+def counted_since(s: Session, doc: SupplierDocument, day_of) -> list[dict]:
+    """Goods this document would bring in that a posted count of its warehouse counted on or after the document's date:
+    [{item_id, name, counted_at}], the first such count of each. Empty = nothing to ask."""
+    if doc.matches_document_id is not None or doc.status != "draft":
+        return []                                       # an invoice of a delivery note moves no goods
+    when = func.coalesce(StockCountLine.counted_at, StockCount.as_of)
+    found = {}
+    for item_id, name, at in s.execute(
+            select(StockCountLine.item_id, Item.name, when).join(StockCount, StockCount.id == StockCountLine.count_id)
+            .join(Item, Item.id == StockCountLine.item_id)
+            .where(StockCount.tenant_id == doc.tenant_id, StockCount.warehouse_id == doc.warehouse_id,
+                   StockCount.status == "posted", StockCountLine.tenant_id == doc.tenant_id,
+                   StockCountLine.counted_qty_micro.is_not(None),
+                   StockCountLine.item_id.in_({ln.item_id for ln in doc.lines})).order_by(when, StockCountLine.id)):
+        if day_of(at) >= doc.doc_date:
+            found.setdefault(item_id, {"item_id": item_id, "name": name, "counted_at": at.isoformat()})
+    return list(found.values())
 
 
 class CountNotDraft(Conflict):
@@ -1640,7 +1723,8 @@ def _write_off_plan(s: Session, tenant_id: str, lines: list[WriteOffLine], on: d
 
 
 def write_off(s: Session, tenant_id: str, *, warehouse_id: int, reason: str, note: str | None,
-              lines: list[WriteOffLine], key: str, actor: str, now: datetime, bdate: date) -> tuple[dict, bool]:
+              lines: list[WriteOffLine], key: str, actor: str, now: datetime, bdate: date,
+              happened_at: datetime | None = None) -> tuple[dict, bool]:
     """Take goods off the stock without a sale, at moving-average cost. The value is an expense
     (``write_off`` movements, not COGS). Idempotent per key: the same key and body answer with the
     first document (created False); the same key with another body is refused (409)."""
@@ -1650,7 +1734,7 @@ def write_off(s: Session, tenant_id: str, *, warehouse_id: int, reason: str, not
     from .services import IdempotencyConflict
 
     note = (note or "").strip() or None
-    body = json.dumps({"w": warehouse_id, "r": reason, "n": note,
+    body = json.dumps({"w": warehouse_id, "r": reason, "n": note, **({"at": happened_at.isoformat()} if happened_at else {}),
                        "l": [[ln.item_id, ln.qty_micro, ln.product_id, ln.quantity] for ln in lines]},
                       sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(body.encode()).hexdigest()
@@ -1674,13 +1758,14 @@ def write_off(s: Session, tenant_id: str, *, warehouse_id: int, reason: str, not
     if not lines:
         raise InvalidInventory("a write-off needs at least one line")
     _warehouse(s, tenant_id, warehouse_id)
+    gone = moment_of(happened_at, now)
     plan = _write_off_plan(s, tenant_id, lines, bdate)
     wid = str(uuid.uuid4())
     bals = _lock_balances(s, tenant_id, [(item_id, warehouse_id) for _, item_id, _ in plan])
     total = 0
     for ref_line, item_id, q in plan:
         total += _consume(s, bals[(item_id, warehouse_id)], q, kind="write_off", ref_type="write_off", ref_id=wid,
-                          ref_line=ref_line, bdate=bdate, now=now, to_cogs=False)
+                          ref_line=ref_line, bdate=bdate, now=gone, to_cogs=False)
     w = StockWriteOff(id=wid, tenant_id=tenant_id, warehouse_id=warehouse_id, reason=reason, note=note,
                       value_cents=total, idempotency_key=key, request_hash=digest, business_date=bdate,
                       created_by=actor, created_at=now)
@@ -1874,8 +1959,8 @@ def post_count(s: Session, tenant_id: str, count_id: str, *, actor: str, now: da
     if zero:
         s.rollback()
         raise InvalidInventory(f"confirm that nothing is left of item(s) {', '.join(map(str, zero))}")
-    book = _book_when_counted(s, c)
     bals = _lock_balances(s, tenant_id, [(ln.item_id, c.warehouse_id) for ln in lines])
+    book = _book_when_counted(s, c)               # read under the lock: nothing can be booked in between
     gain = loss = 0
     for n, ln in enumerate(lines, start=1):
         bal = bals[(ln.item_id, c.warehouse_id)]
@@ -1920,6 +2005,18 @@ def _count_helps(s: Session, tenant_id: str, items: dict[int, Item]) -> tuple[di
     return packs, codes, {g["id"]: g["path"] for g in list_groups(s, tenant_id)}
 
 
+def _late_of(s: Session, c: StockCount) -> dict[int, tuple[int, int]]:
+    """What reached the books after this count although it happened before it: item -> (quantity, value) by which the
+    confirmed difference is smaller (or, for goods that came in, larger)."""
+    at = func.coalesce(StockCountLine.counted_at, c.as_of)
+    return {i: (int(q), int(v)) for i, q, v in s.execute(
+        select(StockMovement.item_id, func.sum(StockMovement.qty_micro), func.sum(StockMovement.value_cents))
+        .join(StockCountLine, and_(StockCountLine.count_id == c.id, StockCountLine.tenant_id == c.tenant_id,
+                                   StockCountLine.item_id == StockMovement.item_id))
+        .where(StockMovement.tenant_id == c.tenant_id, StockMovement.warehouse_id == c.warehouse_id,
+               StockMovement.ref_type == LATE, StockMovement.created_at == at).group_by(StockMovement.item_id))}
+
+
 def count_out(s: Session, c: StockCount, *, blind: bool = False) -> dict:
     """A count with one line per item that has stock in the warehouse (or was entered).
     ``blind`` hides the book quantities and differences, so the counter is not led by them."""
@@ -1943,6 +2040,7 @@ def count_out(s: Session, c: StockCount, *, blind: bool = False) -> dict:
             else _book_at(s, c.tenant_id, c.warehouse_id, c.as_of)
         book.update({i: 0 for i, ln in stored.items() if ln.counted_qty_micro is not None})
         book.update(_book_when_counted(s, c))
+    late = _late_of(s, c) if c.status == "posted" else {}
     packs, codes, groups = _count_helps(s, c.tenant_id, items)
     out_lines, gain, loss, counted = [], 0, 0, 0
     for i in sorted(ids, key=lambda i: (items[i].name.lower(), i)):
@@ -1970,6 +2068,7 @@ def count_out(s: Session, c: StockCount, *, blind: bool = False) -> dict:
                     else:
                         val = 0
             row.update({"book_qty_micro": b, "adjustment_qty_micro": adj, "adjustment_value_cents": val})
+            row["late_qty_micro"], row["late_value_cents"] = late.get(i, (0, 0))
             if val:
                 gain, loss = (gain + val, loss) if val > 0 else (gain, loss - val)
         out_lines.append(row)
@@ -1977,7 +2076,8 @@ def count_out(s: Session, c: StockCount, *, blind: bool = False) -> dict:
     if not blind:
         if c.status == "posted":
             gain, loss = c.gain_cents, c.loss_cents
-        summary.update({"gain_cents": gain, "loss_cents": loss, "net_cents": gain - loss})
+        summary.update({"gain_cents": gain, "loss_cents": loss, "net_cents": gain - loss,
+                        "late_cents": sum(v for _, v in late.values())})
     return {"id": c.id, "warehouse_id": c.warehouse_id, "status": c.status, "as_of": c.as_of.isoformat(),
             "as_you_go": c.as_you_go, "note": c.note, "created_by": c.created_by, "created_at": c.created_at.isoformat(),
             "posted_by": c.posted_by, "posted_at": c.posted_at.isoformat() if c.posted_at else None,
@@ -2160,7 +2260,7 @@ def _same_batch(s: Session, b: ProductionBatch, output_item_id: int, warehouse_i
 
 def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: int, batches: int,
             idempotency_key: str, actor: str, now: datetime,
-            bdate: date | None = None,
+            bdate: date | None = None, happened_at: datetime | None = None,
             before_commit: Callable[[ProductionBatch], None] | None = None) -> tuple[ProductionBatch, bool]:
     """Consume ingredients and book the output at exactly their cost, in one
     transaction. Idempotent per key: the same key and body answer with the first batch
@@ -2174,6 +2274,7 @@ def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: in
         return existing, False
     if batches <= 0:
         raise InvalidInventory("batches must be positive")
+    made = moment_of(happened_at, now)
     _warehouse(s, tenant_id, warehouse_id)
     _usable(s, tenant_id, [output_item_id])
     recipe = recipe_for(s, tenant_id, output_item_id=output_item_id, on=bdate)
@@ -2185,11 +2286,11 @@ def produce(s: Session, tenant_id: str, *, output_item_id: int, warehouse_id: in
     cost = 0
     for i, ln in enumerate(recipe.lines, start=1):
         cost += _consume(s, bals[(ln.item_id, warehouse_id)], ln.qty_micro * batches, kind="production_consumption",
-                         ref_type="production", ref_id=batch_id, ref_line=i, bdate=bdate, now=now,
+                         ref_type="production", ref_id=batch_id, ref_line=i, bdate=bdate, now=made,
                          to_cogs=False)
     out_qty = recipe.yield_micro * batches
     _move(s, bals[(output_item_id, warehouse_id)], kind="production_output", qty=out_qty, value=cost,
-          ref_type="production", ref_id=batch_id, ref_line=0, bdate=bdate, now=now)
+          ref_type="production", ref_id=batch_id, ref_line=0, bdate=bdate, now=made)
     b = ProductionBatch(id=batch_id, tenant_id=tenant_id, recipe_id=recipe.id, warehouse_id=warehouse_id,
                         output_item_id=output_item_id, output_qty_micro=out_qty, cost_cents=cost,
                         idempotency_key=idempotency_key, created_by=actor, created_at=now)
@@ -2523,7 +2624,7 @@ def stock_card(s: Session, tenant_id: str, item_id: int) -> list[dict]:
     return [{"id": m.id, "kind": m.kind, "qty_micro": m.qty_micro, "value_cents": m.value_cents,
              "cogs_cents": m.cogs_cents, "ref_type": m.ref_type, "ref_id": m.ref_id, "ref_line": m.ref_line,
              "negative_stock": m.negative_stock, "business_date": m.business_date.isoformat(),
-             "warehouse_id": m.warehouse_id} for m in rows]
+             "warehouse_id": m.warehouse_id, "at": m.created_at.isoformat()} for m in rows]
 
 
 def supplier_document_movements(s: Session, tenant_id: str, document_id: str) -> list[dict]:

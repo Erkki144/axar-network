@@ -408,3 +408,10 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 }
 .grp-left { min-width: 0; }
 .grp-left .grp-tools { margin-top: 12px; }
+.when-box { flex: 1 1 100%; }
+.office-app .when-box .when-open { width: auto; margin: 0; }
+.office-app .when-box .inv-field { max-width: 240px; margin: 0; }
+.cnt-at { white-space: nowrap; }
+td > .cnt-at { margin-left: 8px; }
+.cnt-late { display: block; }
+.inv-came { margin-top: 8px; max-width: 560px; text-align: left; white-space: normal; }

@@ -694,6 +694,7 @@ class TransferIn(Strict):
     from_warehouse_id: Id
     to_warehouse_id: Id
     lines: Annotated[list[TransferLineIn], Field(min_length=1, max_length=50)]
+    happened_at: datetime | None = None                       # booked later than it happened
 
 
 class WriteOffLineIn(Strict):
@@ -710,6 +711,7 @@ class WriteOffIn(Strict):
     reason: Literal["spoiled", "damaged", "expired", "staff", "sample", "other"]
     note: Annotated[str, Field(max_length=300)] | None = None
     lines: Annotated[list[WriteOffLineIn], Field(min_length=1, max_length=50)]
+    happened_at: datetime | None = None
 
 
 class CountIn(Strict):
@@ -941,6 +943,12 @@ class ProduceIn(Strict):
     output_item_id: Id
     warehouse_id: Id
     batches: Annotated[int, Field(strict=True, ge=1, le=10_000)]
+    happened_at: datetime | None = None
+
+
+class DocumentPostIn(Strict):
+    """When the goods arrived, if they were on the shelf before the document is confirmed."""
+    happened_at: datetime | None = None
 
 
 class RecipePreviewIn(Strict):
@@ -3377,6 +3385,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             res["checked"] = sum(1 for ln in d.lines if ln.line_no in checks)
         return res
 
+    def _day_of(moment: datetime) -> date:
+        return services.business_date_for(moment, settings)
+
     def doc_with_checks(s: Session, d) -> dict:
         return doc_out(d, inventory.latest_checks(s, d.tenant_id, [d.id]).get(d.id) if d.review else None)
 
@@ -3751,10 +3762,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return receiving.list_names(s, who.tenant_id, supplier_id)
 
     @app.post("/api/v1/inventory/documents/{document_id}/post")
-    def inv_post(document_id: str, who: Stockkeeper, s: Db):
+    def inv_post(document_id: str, who: Stockkeeper, s: Db, body: DocumentPostIn | None = None):
         _own_purchase_document(s, who, document_id, check_source=True)
         return doc_with_checks(s, inventory.post_document(s, who.tenant_id, document_id, actor=who.staff_id,
-                                                          now=settings.clock()))
+                                                          now=settings.clock(), day_of=_day_of,
+                                                          happened_at=body.happened_at if body else None))
+
+    @app.get("/api/v1/inventory/documents/{document_id}/counted-since")
+    def inv_counted_since(document_id: str, who: Stockkeeper, s: Db):
+        """F156: goods of this draft that were counted on or after its date. Whoever confirms it says when they came."""
+        _own_purchase_document(s, who, document_id, check_source=True)
+        d = s.scalar(select(inventory.SupplierDocument).where(inventory.SupplierDocument.id == document_id,
+                                                              inventory.SupplierDocument.tenant_id == who.tenant_id))
+        return inventory.counted_since(s, d, _day_of)
 
     @app.post("/api/v1/inventory/documents/{document_id}/returns", status_code=201)
     def inv_return(document_id: str, body: ReturnIn, who: Stockkeeper, s: Db, response: Response):
@@ -3893,7 +3913,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         out, created = inventory.transfer(
             s, who.tenant_id, from_warehouse_id=body.from_warehouse_id, to_warehouse_id=body.to_warehouse_id,
             lines=[inventory.TransferLine(x.item_id, x.qty_micro) for x in body.lines], key=idempotency_key,
-            now=settings.clock(), before_commit=lambda value: changed_by(s, who, "stock.transferred", {
+            now=settings.clock(), happened_at=body.happened_at,
+            before_commit=lambda value: changed_by(s, who, "stock.transferred", {
                 "transfer": idempotency_key, "from": body.from_warehouse_id, "to": body.to_warehouse_id,
                 "value_cents": value}))
         if not created:
@@ -3919,7 +3940,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         b, created = inventory.produce(
             s, who.tenant_id, output_item_id=body.output_item_id, warehouse_id=body.warehouse_id,
             batches=body.batches, idempotency_key=idempotency_key, actor=who.staff_id, now=now,
-            bdate=services.business_date_for(now, settings),
+            bdate=services.business_date_for(body.happened_at or now, settings), happened_at=body.happened_at,
             before_commit=lambda b: changed_by(s, who, "stock.produced", {
                 "batch": b.id, "item": b.output_item_id, "warehouse": b.warehouse_id, "batches": body.batches,
                 "cost_cents": b.cost_cents}, now))
@@ -3954,7 +3975,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         out, created = inventory.write_off(
             s, who.tenant_id, warehouse_id=body.warehouse_id, reason=body.reason, note=body.note,
             lines=[inventory.WriteOffLine(x.item_id, x.qty_micro, x.product_id, x.quantity) for x in body.lines],
-            key=idempotency_key, actor=who.staff_id, now=now, bdate=services.business_date_for(now, settings))
+            key=idempotency_key, actor=who.staff_id, now=now, happened_at=body.happened_at,
+            bdate=services.business_date_for(body.happened_at or now, settings))
         if created:
             auth.audit(s, now, "stock.written_off", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
                        device_id=who.device_id, session_id=who.session_id,
