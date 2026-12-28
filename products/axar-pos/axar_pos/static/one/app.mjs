@@ -3889,14 +3889,14 @@ function startOfflineBanner() {
 const BOOT_RETRY_MS = 5000;
 const BOOT = { ready: false, retry: null, timer: null, busy: false, wantMode: null };
 
-function showLoadError(e, fn) {
+function showLoadError(e, fn, context="") {
   clearTimeout(BOOT.timer);
   BOOT.retry = fn;
   $('register-name').textContent = 'Serveriga ühendus puudub';
   const retry = el('button', 'primary-btn', 'Proovi uuesti'); retry.type = 'button'; retry.id = 'boot-retry';
   retry.addEventListener('click', () => runLoad(fn));
   $('view-root').replaceChildren(
-    stateBox('error', `Serveriga ei saanud ühendust: ${e.message} Kassa proovib ise uuesti iga ${BOOT_RETRY_MS / 1000} s järel.`), retry);
+    stateBox('error', `${context ? context+". " : ""}Serveriga ei saanud ühendust: ${e.message} Kassa proovib ise uuesti iga ${BOOT_RETRY_MS / 1000} s järel.`), retry);
   BOOT.timer = setTimeout(() => runLoad(fn), BOOT_RETRY_MS);
 }
 
@@ -3969,7 +3969,7 @@ async function loadWorkspace() {
     S.registerId = S.registers.some((r) => r.id === saved) ? saved : S.registers[0].id;
   }
   // F128: the second read may be the one that is lost; the till must not stay on "Laadin…" for good.
-  try { if (!await loadProducts()) return; } catch (e) { showLoadError(e, loadWorkspace); return; }
+  try { if (!await loadProducts()) return; } catch (e) { showLoadError(e, loadWorkspace, "Menüüd ei saanud laadida"); return; }
   loadOk();
   const restored = restoreBasket();
   renderRegisterSelect();
