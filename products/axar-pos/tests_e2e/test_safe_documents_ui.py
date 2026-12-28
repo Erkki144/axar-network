@@ -131,7 +131,14 @@ def test_safe_pdf_selected_sources_require_review_and_preserve_edits(browser,aut
         expect(review).to_contain_text("Salvesta esmalt olemasoleva mustandi muudatused")
         expect(page.locator("#safe-fields .inv-form").first.get_by_label("Välja nimetus")).to_have_value("Külmik 1")
         page.click("#safe-save-draft");expect(page.locator("#safe-draft")).to_contain_text("vormimustand v3")
-        page.click("#safe-page-resume");expect(review).to_contain_text("Leheküljed 9–9 / 9")
+        pattern="**/safe/documents/*/pages?start=9*"
+        def temporary_failure(route):route.fulfill(status=503,content_type="application/json",body='{"detail":"Synthetic temporary error"}')
+        page.route(pattern,temporary_failure)
+        page.click("#safe-page-resume");expect(review.get_by_role("button",name="Proovi uuesti")).to_be_visible()
+        expect(page.locator("#safe-page-discard-pending")).to_be_visible()
+        page.unroute(pattern,temporary_failure)
+        review.get_by_role("button",name="Proovi uuesti").click();expect(review).to_contain_text("Leheküljed 9–9 / 9")
+        expect(page.locator("#safe-page-discard-pending")).to_have_count(0)
         expect(page.locator("#safe-select-9-1")).to_be_checked()
         page.fill("#safe-page-review-note","Poolik ülevaatuse põhjendus")
         page.click("#safe-page-select")
@@ -177,4 +184,37 @@ def test_safe_pdf_selected_sources_require_review_and_preserve_edits(browser,aut
         page.click("#safe-history");expect(page.locator("#safe-history-list")).to_contain_text("v5")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors,errors
+    finally:ctx.close()
+
+
+def test_pending_pdf_selection_can_be_discarded_after_failed_read(browser,auth_server):
+    import os
+    ctx=browser.new_context(viewport={"width":390,"height":844})
+    page=ctx.new_page()
+    try:
+        page.goto(auth_server.base+"/office/")
+        page.fill("#login-tenant","demo");page.fill("#login-user","owner");page.fill("#login-password",OWNER_PW)
+        page.fill("#login-totp",auth.totp_at(auth_server.env["_TOTP"],int(time.time())//30+1));page.click("#login-submit")
+        expect(page.locator("#today-figures")).to_be_visible()
+        page.click("#office-tab-safe");page.fill("#safe-title","Sünteetiline pooleli valik")
+        page.locator("#safe-file").set_input_files({"name":"plaan.pdf","mimeType":"application/pdf","buffer":_page_review_pdf()})
+        page.click("#safe-upload");expect(page.locator("#safe-draft")).to_contain_text("vormimustand v1")
+        page.click("#safe-page-open");review=page.locator("#safe-page-review")
+        expect(review.get_by_text("Originaali lehekülgede ülevaatus",exact=True)).to_be_visible()
+        if not review.get_by_text("Leheküljed 1–8 / 9",exact=False).count():
+            assert os.getenv("AXAR_EXPECT_SAFE_PDF_READER")!="1",review.inner_text()
+            expect(review).to_contain_text("Lehekülgi ei saanud lugeda");return
+        page.check("#safe-select-1-1");page.click("#safe-save-draft")
+        expect(page.locator("#safe-draft")).to_contain_text("vormimustand v2")
+        pattern="**/safe/documents/*/pages?start=1*"
+        def fail(route):route.fulfill(status=503,content_type="application/json",body='{"detail":"Synthetic temporary error"}')
+        page.route(pattern,fail);page.click("#safe-page-resume")
+        expect(review.get_by_role("button",name="Proovi uuesti")).to_be_visible()
+        page.click("#safe-page-discard-pending")
+        expect(page.locator("#safe-page-discard-pending")).to_have_count(0)
+        page.unroute(pattern,fail);page.click("#safe-page-open")
+        expect(review).to_contain_text("Leheküljed 1–8 / 9")
+        expect(page.locator("#safe-select-1-1")).not_to_be_checked()
+        page.click("#safe-page-next");expect(review).to_contain_text("Leheküljed 9–9 / 9")
+        expect(page.locator("#safe-draft")).to_contain_text("vormimustand v2")
     finally:ctx.close()

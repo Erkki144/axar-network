@@ -113,6 +113,6 @@ save → configure/publish. Explicit transition, visible progress, next-page
 continuation, explicit selected-versus-reviewed status, dirty-edit protection, history; checked
 lines cannot silently disappear on window navigation; saving other draft edits retains
 the pending selection only for the same original, page and text digest. Unsaved scope
-notes/checkboxes block new source selection until saved or cleared. No hidden steps or automatic
+notes/checkboxes block new source selection until saved or cleared. A failed reader leaves the pending selection available for retry or explicit dismissal, without changing the saved draft. No hidden steps or automatic
 writes to operational records. Structural table/cell anchors, OCR and richer
 rule timing/equipment remain separate work.

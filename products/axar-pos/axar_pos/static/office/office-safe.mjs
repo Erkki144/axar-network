@@ -90,6 +90,7 @@ export function createSafeOffice({call,el,stateBox,button,field,errText}) {
         if(d.media_type==='application/pdf'){
           const box=el('section');box.id='safe-page-review';let request=0;
           let activeChoices=[],activeStart=null;const navigationMsg=el('div');
+          let discardPending=null;
           capturePage=()=>{const anchors=activeChoices.filter(x=>x.check.checked).map(x=>x.anchor);return anchors.length?{document:d.id,source:d.sha256,start:activeStart,anchors}:pendingPage;};
           const pageStates={text_unverified:'Kontrollimata tekst',manual_transcription_needed:'Vajab käsitsi ärakirja',page_too_large:'Lehekülg on liiga mahukas',reader_unavailable:'PDF-lugeja puudub',budget_exhausted:'Ajalimiit täitus',extraction_failed:'Lugemine ebaõnnestus'};
           async function load(start){
@@ -138,7 +139,7 @@ export function createSafeOffice({call,el,stateBox,button,field,errText}) {
               activeChoices=choices;activeStart=start;
               if(waiting.length!==restored.size)navigationMsg.replaceChildren(stateBox('warning','Mõni salvestamata valik ei vasta enam samale allikareale. Kontrolli lehekülgi uuesti.'));
               else navigationMsg.replaceChildren();
-              pendingPage=null;selected.pendingPage=null;box.append(navigationMsg);
+              pendingPage=null;selected.pendingPage=null;discardPending?.remove();box.append(navigationMsg);
               if(choices.length){
                 const replace=input('safe-start-pages','checkbox'),selectionMsg=el('div');let selectionKey=null,lastSelection='';
                 if(!r.page_scope)box.append(field('Alusta leheküljevalikust uut mustandiversiooni; eelmine säilib ajaloos',replace));
@@ -164,6 +165,14 @@ export function createSafeOffice({call,el,stateBox,button,field,errText}) {
           panel.append(button('Vaata PDF-i lehekülgi','secondary-btn','safe-page-open',()=>load(1)));
           const resume=pendingPage?.start??selected.pageStart;
           if(resume>1||pendingPage)panel.append(button('Jätka leheküljelt '+resume,'secondary-btn','safe-page-resume',()=>load(resume)));
+          if(pendingPage){
+            // A reader may fail repeatedly. Allow dismissal without waiting
+            // for a successful read; this never changes persisted evidence.
+            discardPending=button('Tühjenda salvestamata leheküljevalik','secondary-btn','safe-page-discard-pending',()=>{
+              pendingPage=null;selected.pendingPage=null;discardPending.remove();
+              msg.replaceChildren(stateBox('ok','Salvestamata valik tühjendatud; originaal ja mustand on muutmata.'));
+            });panel.append(discardPending);
+          }
           panel.append(box);
         }
         const past=el('div');past.id='safe-history-list';
