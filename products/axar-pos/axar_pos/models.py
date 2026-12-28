@@ -1989,6 +1989,11 @@ class Device(Base):
     pin_locked_until: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
+    __table_args__ = (
+        Index("uq_devices_tenant_location_id", "tenant_id", "location_id", "id", unique=True),
+    )
+
+
 class EnrollmentCode(Base):
     __tablename__ = "enrollment_codes"
 
@@ -2547,7 +2552,71 @@ class PeoplePlanningSettings(Base):
     __table_args__=(CheckConstraint("default_start_minutes >= 0 AND default_start_minutes < 1440 AND default_duration_minutes > 0 AND default_duration_minutes <= 1440",name="ck_people_planning_defaults"),)
 
 
-APPEND_ONLY = (StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+class PeoplePunchObservation(Base):
+    """Immutable authenticated clock observation. It is not approved attendance."""
+    __tablename__ = "people_punch_observations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    staff_id: Mapped[str] = mapped_column(String(36))
+    location_id: Mapped[int] = mapped_column(Integer)
+    device_id: Mapped[str] = mapped_column(String(36))
+    session_id: Mapped[str] = mapped_column(String(36))
+    sequence: Mapped[int] = mapped_column(BigInteger)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(12))
+    recorded_at: Mapped[datetime]
+    state: Mapped[str] = mapped_column(String(10))
+    reason: Mapped[str] = mapped_column(String(300))
+    position_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    position_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    plan_revision_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    pay_term_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "staff_id"], ["staff.tenant_id", "staff.id"]),
+        ForeignKeyConstraint(["tenant_id", "location_id"], ["locations.tenant_id", "locations.id"]),
+        ForeignKeyConstraint(["tenant_id", "location_id", "device_id"], ["devices.tenant_id", "devices.location_id", "devices.id"]),
+        ForeignKeyConstraint(["tenant_id", "position_id"], ["people_positions.tenant_id", "people_positions.id"]),
+        ForeignKeyConstraint(["tenant_id", "staff_id", "plan_revision_id"], ["people_work_revisions.tenant_id", "people_work_revisions.staff_id", "people_work_revisions.id"]),
+        ForeignKeyConstraint(["tenant_id", "staff_id", "pay_term_id"], ["people_pay_terms.tenant_id", "people_pay_terms.staff_id", "people_pay_terms.id"]),
+        UniqueConstraint("tenant_id", "request_key", name="uq_people_punch_request"),
+        UniqueConstraint("tenant_id", "staff_id", "sequence", name="uq_people_punch_sequence"),
+        UniqueConstraint("tenant_id","staff_id","id",name="uq_people_punch_staff_id"),
+        Index("ix_people_punch_location_time", "tenant_id", "location_id", "recorded_at"),
+        CheckConstraint("sequence > 0 AND kind IN ('start','break_start','break_end','end')", name="ck_people_punch_action"),
+        CheckConstraint("(state = 'accepted' AND reason = '') OR (state = 'held' AND reason <> '')", name="ck_people_punch_state"),
+        CheckConstraint("(position_id IS NULL) = (position_name IS NULL)", name="ck_people_punch_position"),
+        CheckConstraint("kind = 'start' OR (position_id IS NULL AND plan_revision_id IS NULL AND pay_term_id IS NULL)", name="ck_people_punch_context"),
+    )
+
+
+class PeoplePunchReview(Base):
+    """One explicit decision per raw source; draft is separate from approval."""
+    __tablename__ = "people_punch_reviews"
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"),index=True)
+    staff_id: Mapped[str] = mapped_column(String(36))
+    source_id: Mapped[str] = mapped_column(String(36))
+    source_hash: Mapped[str] = mapped_column(String(64))
+    outcome: Mapped[str] = mapped_column(String(24))
+    work_revision_id: Mapped[str | None] = mapped_column(String(36))
+    note: Mapped[str] = mapped_column(String(300))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    __table_args__=(
+        ForeignKeyConstraint(["tenant_id","staff_id","source_id"],
+                             ["people_punch_observations.tenant_id","people_punch_observations.staff_id","people_punch_observations.id"]),
+        ForeignKeyConstraint(["tenant_id","staff_id","work_revision_id"],
+                             ["people_work_revisions.tenant_id","people_work_revisions.staff_id","people_work_revisions.id"]),
+        UniqueConstraint("tenant_id","source_id",name="uq_people_punch_review_source"),
+        UniqueConstraint("tenant_id","request_key",name="uq_people_punch_review_request"),
+        CheckConstraint("(outcome='attendance_draft' AND work_revision_id IS NOT NULL) OR (outcome='held_explained' AND work_revision_id IS NULL)",name="ck_people_punch_review_outcome"),
+    )
+
+
+APPEND_ONLY = (PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck, SaleGroupReceiptProof, SaleGroupProof)

@@ -75,3 +75,48 @@ Actual Chromium synthetic long Estonian names and populated tables, 390/768/1280
 `tests/test_prime_complete_site_day.py` joins existing actual purchase/recipe/production, two tills, table/kitchen, simulated card+cash, bank-match, refund, stock count and export-pending checks with approved manual attendance, a confirmed shared rent source, other expenses and management day closure. Independent cents: 8851 net sales - 1300 COGS - 100 count loss - 2000 employer labour - 1000 rent - 500 other = 3951. Late rent correction gives 2951; the former close stays 3951 and stale confirmation is refused. No physical terminal, printer, employee punch or legal payroll proof.
 
 F72 migration acceptance: the full frozen F145 regression detected an ambiguous `.first()` choice in 0070; the query only asks whether any contradictory legacy rate exists, so it now uses SQL `EXISTS` rather than choosing an arbitrary row. The new dual-engine test starts with two differently priced case-equivalent jobs, refuses two consecutive upgrades and proves source rates remain unchanged and the schema rolls back. The global row-choice guard is not relaxed.
+
+
+### Next PUNCH-R1 — raw observations, not payroll
+
+`people_punch.py` is an isolated deterministic state reducer on authoritative tenant, staff and location IDs; start selects optional job and plan revision (unknown stays unknown). Later device-bound events cannot change context, duplicate identical events do not repeat work, changed same IDs/another location/another person/overlap/clock reversal are refused. Break end and explicit shift end are observations only; no payable seconds or paid/unpaid assumptions. Every projection needs review. 12 targeted tests include 250 generated three-location shift sequences with duplicate delivery. This is **domain groundwork only**: no persistent event storage, device/session API, physical PIN punch, draft-work adapter, offline transport or payroll integration exists in this slice. Reserve migration number with Claude before schema change; adapter must attach durable original provenance, store conflicts under review, serialize staff/location and use actual server time.
+
+PUNCH-R3 engineering lab: independent Hypothesis state model (150 sequences, up to 50 actions) with actual domain reducer. DST repeated-hour counterexample Tallinn 2026-10-25 03:30 UTC+03 / UTC+02 had equal Python local datetime values but different UTC instants: changed same-ID event was silently accepted. Normalize absolute instant before comparison; equivalent offset encoding is exact retry. Original RED and targeted normalization-removal mutation RED. Branch/context coverage identified three previously unexecuted branches; added identity/action and open-pause tests. Bounded exhaustive model (3 sites, depth 6): 1632 transition edges, 312 allowed, 1320 refused, 3288 retry/changed-ID observations. 22 actual domain tests, 102/102 statements, 38/38 branches in reducer only. No claim of full application coverage, database persistence, device/PIN or legal payroll. Full CI remains required. Coverage contexts support an early test-impact pilot, not skipping the full release gate.
+
+### PUNCH-R4 isolated central raw observation adapter (not releasable alone)
+
+0089 on the recovered standalone PEOPLE branch; explicitly integrate with opening and contract migration lineages. Authenticated PIN session on an enrolled and authorized till gives staff/tenant/location/device/session provenance and server UTC instant (no client identity/time or demo/offline authority). Device→staff→location→session lock and fresh checks; raw sequence allocated under staff lock, exact request identity immutable; changing device or command is a conflict, invalid state transition on authorized source is held with reason, never interpreted as an approved shift. Composite tenant/staff/location/device/job/plan/pay-term FKs and DB uniqueness; PG RLS append-only, data-bearing downgrade refusal. Raw events alone do not post PeopleWorkRevision or pay. Job/plan/rate reference at start when known, unknown remains unknown. Actual SQLite 25 pass + 1 PG-only skip including R3; actual PG16 7/7 incl metadata, rollback, app-role grants and two-location concurrent starts. Must integrate review → existing draft attendance, explicit break classification and unresolved raw evidence blocking day close before pilot. No device UI, offline transport or legal payroll yet.
+
+### R7 clock-to-attendance and operational team board
+Exact published plan reference at clock start, authenticated central time,
+explicit break treatment and immutable source digest. One review creates one
+draft in the existing attendance ledger, explicitly approved separately.
+Unreviewed/open/held/inconsistent evidence makes labour unfinished and blocks
+zero-work declarations or day close. Held observations require an explanation
+and never create payable work. Approved work and clock evidence are both
+retained; disagreement is surfaced, not silently rewritten.
+
+New **Meeskond** view lists people, outlets and actual business job names,
+filters by outlet and person/job, distinguishes published plan, draft and
+registered time, and gives location-scoped managers only operational data
+(no compensation, contract data, personal contacts, device provenance or
+private correction notes). A planned worker without observations is
+"not recorded", never asserted absent; open raw evidence differs from approved
+attendance. Current role mismatch is surfaced. Planning editor and review
+remain owner-only in this slice. No actual user access grants changed.
+
+Reference workflow principles: [7shifts Who's Working](https://kb.7shifts.com/hc/en-us/articles/4417513719699-Who-s-Working-Dashboard-Overview)
+and [Location Dashboard](https://kb.7shifts.com/hc/en-us/articles/34658648458899-Location-Dashboard-Overview)
+use scoped live status by location; [Deputy Managed Areas](https://help.deputy.com/hc/en-au/articles/17580368273423-Set-up-Managed-Areas)
+separates schedule and timesheet permissions by area; [Odoo Planning](https://www.odoo.com/documentation/19.0/applications/services/planning.html)
+separates roles/resources and published shifts. Apply independent design, not copied code.
+Still needed: missing observation corrections, explicit role permissions for scoped
+manager editing, offline sync, statutory payroll and signed contracts.
+
+R7 UI wiring adds online own-time actions in till Vahetus (separate from
+cash drawer), owner review and explicit classification, and own employee
+observations distinct from approved time. Unknown responses retain the same
+source request key during the browser session. Offline clock operation,
+unresolved correction workflow and payroll output remain unavailable.
+
+Browser regression exposed minute-only edit fields losing clock seconds. Approval now preserves exact original timestamps and break identities, including unchanged repeated DST wall-time, rather than rounding.

@@ -172,6 +172,8 @@ NOT_A_LEDGER: dict[str, str] = {
     "permission_snapshots": "identity (#81 O2b): who may work on a till; append-only, checked at ingest",
     "sync_outbox": "edge-node queue; R13 checks central effects",
     "people_pay_terms": "effective-dated management pay inputs; append-only and separate from legal payroll",
+    "people_punch_reviews": "immutable clock source review linked to existing draft attendance; no automatic payroll",
+    "people_punch_observations": "raw authenticated time observations; held conflicts; never approved payroll",
     "people_work_revisions": "management attendance/planning evidence; no payroll posting; work-revision tests",
     "people_day_cost_revisions": "explicit management cost evidence; not a GL posting; append-only revisions",
     "people_recurring_costs": "versioned management cost estimates; not a GL posting",

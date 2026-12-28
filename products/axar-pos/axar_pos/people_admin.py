@@ -475,6 +475,8 @@ def save_result_close(s,tenant,body,actor,now,settings):
         raise services.Conflict("late work conflicts with no-work declaration; withdraw it before closing")
     if row["open_attendance_count"]:
         raise services.Conflict("finish open attendance before closing the result")
+    if row["clock_pending_count"]:
+        raise services.Conflict("review raw clock observations before closing the result")
     if not body.confirm_attendance_complete or not body.confirm_expenses_complete:
         raise services.Conflict("review all actual work and expenses before closing")
     if not row["ready_to_confirm"] and not body.allow_provisional:
@@ -490,7 +492,7 @@ def save_result_close(s,tenant,body,actor,now,settings):
     s.add(rec);s.flush();return rec
 
 
-def live_staffing(s,tenant,day,now,settings):
+def live_staffing(s,tenant,day,now,settings,raw=None):
     if services.business_date_for(now,settings)!=day:
         return []
     staff={r.id:r.display_name for r in s.scalars(select(Staff).where(Staff.tenant_id==tenant))}
@@ -508,6 +510,19 @@ def live_staffing(s,tenant,day,now,settings):
             "location_id":r.location_id,"place":locs.get(r.location_id,"Tundmatu koht"),
             "position":r.position,"status":"on_break" if paused else "working",
             "starts_at":r.starts_at.isoformat(),"work_series_id":r.series_id})
+    if raw is None:
+        from .people_punch_review import period
+        start,end=business_window(day,settings)
+        raw=period(s,tenant,start,end)
+    for r in raw:
+        if r["status"]!="open":continue
+        paused=bool(r.get("breaks") and r["breaks"][-1]["end"] is None)
+        if r["staff_id"] not in present:present[r["staff_id"]]=r["location_id"]
+        result.append({"staff_id":r["staff_id"],"name":staff.get(r["staff_id"],"Tundmatu töötaja"),
+            "location_id":r["location_id"],"place":locs.get(r["location_id"],"Tundmatu koht"),
+            "position":r.get("position_name") or "Amet täpsustamata",
+            "status":"observed_break" if paused else "observed_working",
+            "starts_at":r["starts_at"],"work_series_id":None})
     from .people_portal import published
     pubs=published(s,tenant)
     plans=[(p,"published") for p,_ in pubs.values() if p.status=="approved"]
@@ -614,6 +629,10 @@ def day_profit(s: Session, tenant: str, day: date, now: datetime, settings: Sett
     closed=dict(s.execute(select(DayClosure.location_id,DayClosure.id).where(DayClosure.tenant_id==tenant,
                                                 DayClosure.business_date==day)).all())
     start_window,end_window=business_window(day,settings)
+    from .people_punch_review import period as clock_period
+    raw_evidence={}
+    for observed in clock_period(s,tenant,start_window,end_window):
+        raw_evidence.setdefault(observed["location_id"],[]).append(observed)
     work_evidence={}; open_work={}
     for wr in latest_work(s,tenant,kind="attendance"):
         if wr.status!="cancelled" and wr.starts_at<end_window and (wr.ends_at is None or wr.ends_at>start_window):
@@ -626,11 +645,16 @@ def day_profit(s: Session, tenant: str, day: date, now: datetime, settings: Sett
         cogs=calc.CostEvidence(None,"missing") if r["unproven_costs"] else calc.CostEvidence(r["known_cogs_cents"],"confirmed")
         z=zeros.get(place)
         zero_active=bool(z and z.status=="declared" and z.no_allocated_labour)
-        zero_conflict=zero_active and bool(work_evidence.get(place))
+        raw=raw_evidence.get(place,[])
+        pending=[v for v in raw if v["status"] not in ("approved","explained")]
+        zero_conflict=zero_active and bool(work_evidence.get(place) or pending)
         verified_zero=zero_active and not zero_conflict
         labour_cost=(calc.CostEvidence(0,"confirmed") if verified_zero else
             calc.CostEvidence(None,"missing") if not l or l["employer_cost_cents"] is None else
             calc.CostEvidence(l["employer_cost_cents"],"estimated" if l["status"]=="estimate" else "confirmed"))
+        if pending:labour_cost=calc.CostEvidence(None,"missing")
+        r["clock_pending_count"]=len(pending)
+        r["clock_evidence"]=[{k:v[k] for k in ("source_id","source_hash","status","review_id") if k in v} for v in raw]
         r["zero_work_review"]=zero_out(z) if z else None
         r["zero_work_conflict"]=zero_conflict
         r["zero_work_verified"]=verified_zero
@@ -688,6 +712,7 @@ def day_profit(s: Session, tenant: str, day: date, now: datetime, settings: Sett
             "sale_event_ids","stock_movement_ids","late_cost_share_ids","stock_loss_ids",
             "work_revision_ids","rent_evidence_id","other_evidence_id","pos_day_close_id","open_attendance_count",
             "shared_cost_revision_ids","shared_rent_cents","shared_other_cents","zero_work_review","zero_work_conflict","zero_work_verified")
+        if raw:evidence_keys+=("clock_evidence","clock_pending_count")
         encoded=json.dumps({"day":day.isoformat(),**{k:r[k] for k in evidence_keys}},sort_keys=True,separators=(",",":"))
         r["review_hash"]=hashlib.sha256(encoded.encode()).hexdigest()
         prev=previous.get(place)
@@ -698,6 +723,6 @@ def day_profit(s: Session, tenant: str, day: date, now: datetime, settings: Sett
         else:r["last_close"]=None;r["change_since_close_cents"]=None
     return {"business_date":day.isoformat(),"current_business_date":services.business_date_for(now,settings).isoformat(),"as_of":now.isoformat(),
             "places":sorted(rows.values(),key=lambda r:(r["name"],r["location_id"])),
-            "staffing":live_staffing(s,tenant,day,now,settings),
+            "staffing":live_staffing(s,tenant,day,now,settings,[v for values in raw_evidence.values() for v in values]),
             "shared_unallocated":unallocated,"shared_cost_sources":shared_sources,
             "settlement":"management estimate; not statutory payroll or confirmed accounts"}

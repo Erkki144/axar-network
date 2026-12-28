@@ -73,6 +73,11 @@ async function show(){
     if(mode==='attendance'){
       const total=data.attendance.reduce((sum,r)=>sum+r.paid_seconds,0);
       const card=E('section','','card');card.append(E('p','Registreeritud tasustatud aeg','muted'),E('div',hours(total),'hours'),E('p','Tööaeg ei ole veel lõplik palgaarvestus.','muted'));root.append(card);
+      if(data.clock_observations?.length){
+        root.append(E('h2','Kellast registreeritud tõendid'));
+        const labels={open:'Avatud',held:'Vajab selgitust',explained:'Selgitatud',unreviewed:'Ülevaatamata',draft:'Mustand',approved:'Kinnitatud',inconsistent:'Kontrollimisel'};
+        for(const r of data.clock_observations){const c=E('section','','card');c.append(E('strong',r.location+(r.position?' · '+r.position:'')),E('p',dateLabel(r.starts_at,tz)+' · '+clock(r.starts_at,tz)+' – '+clock(r.ends_at,tz)),E('p',labels[r.status]||r.status,'muted'));root.append(c);}
+      }
       if(!data.attendance.length)root.append(E('p','Sel nädalal pole tööaega registreeritud.','muted'));
       for(const r of data.attendance){const c=E('section','','card');c.append(E('strong',r.location+' · '+r.position),E('p',dateLabel(r.starts_at,tz)+' · '+clock(r.starts_at,tz)+' – '+clock(r.ends_at,tz)),E('p',hours(r.paid_seconds)+' · '+(r.status==='approved'?'Kinnitatud':'Ülevaatamisel'),'muted'));root.append(c);}return;
     }

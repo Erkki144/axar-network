@@ -414,7 +414,7 @@ def test_snapshots_are_tenant_isolated_append_only_and_the_migration_goes_both_w
                                                         "people_recurring_costs", "people_result_closes", "people_portal_invites",
                                                         "people_schedule_acks", "people_shared_cost_revisions", "people_shared_cost_weights",
                                                         "people_zero_work_reviews", "people_positions", "people_position_aliases",
-                                                        "people_position_links", "people_planning_settings"}, set())
+                                                        "people_position_links", "people_planning_settings", "people_punch_observations"}, set())
     assert _migrate(url, "head") == (version, tables)
     [row] = inbox(shop)
     assert row.status == "accepted" and row.entry_at is None    # the entry survives; only the new column was reset

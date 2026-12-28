@@ -20,6 +20,7 @@ import { createLossesOffice } from './office-losses.mjs';
 import { createMarginsOffice } from './office-margins.mjs';
 import { createSalesOffice } from './office-sales.mjs';
 import { createTodayOffice } from './office-today.mjs';
+import { createPeopleTeamOffice } from './office-people-team.mjs';
 import { createPeopleCostsOffice } from './office-people-costs.mjs';
 import { createIntelligenceOffice } from './office-intelligence.mjs';
 import { createInvoicesOffice } from './office-invoices.mjs';
@@ -33,7 +34,7 @@ const GROUPS = [
   ['', [['today', 'Täna'], ['intelligence', 'AI abiline']]],
   ['Müük ja raha', [['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['shifts', 'Vahetused'], ['losses', 'Kaod']]],
   ['Tooted', [['catalog', 'Tooted ja hinnad'], ['margins', 'Toorainekulu'], ['menu', 'Kassamenüü']]],
-  ['Kohad ja inimesed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['staff', 'Töötajad'], ['people-costs', 'Töö ja kulud'], ['devices', 'Seadmed']]],
+  ['Kohad ja inimesed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['staff', 'Töötajad'], ['team-board', 'Meeskond'], ['people-costs', 'Töö ja kulud'], ['devices', 'Seadmed']]],
   ['Kontroll ja seaded', [['recon', 'Kooskõla'], ['quarantine', 'Võrguühenduseta kirjed'], ['log', 'Tegevuste logi'], ['settings', 'Kassa seaded']]],
 ];
 const TABS = GROUPS.flatMap(([, tabs]) => tabs);
@@ -90,7 +91,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const salesUi = createSalesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
-  const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e) });
+  const teamUi=createPeopleTeamOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,
+    openCosts:()=>{st.tab='people-costs';remember(st.tab);render(root);},canPlan:()=>me()?.demo||me()?.roles?.includes('owner')});
+  const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e),canClock:()=>!me()?.demo&&me()?.roles?.includes('owner') });
   const intelligenceUi = createIntelligenceOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
   const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock,
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
@@ -127,6 +130,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'margins') await marginsUi.render(body);
     else if (st.tab === 'menu') await menuUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
+    else if (st.tab === 'team-board') await teamUi.render(body);
     else if (st.tab === 'people-costs') await peopleCostsUi.render(body);
     else if (st.tab === 'intelligence') { const initial=st.intelligenceTool; st.intelligenceTool=null; await intelligenceUi.render(body,initial); }
     else if (st.tab === 'places') await placesUi.render(body);
