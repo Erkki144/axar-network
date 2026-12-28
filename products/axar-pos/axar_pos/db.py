@@ -297,7 +297,7 @@ def migrate(engine: Engine) -> None:
             # 0075: nobody gave a loss before it.
             if "loss_bp" not in {c["name"] for c in inspect(conn).get_columns("recipe_lines")}:
                 conn.exec_driver_sql("ALTER TABLE recipe_lines ADD COLUMN loss_bp INTEGER")
-            # 0085: counts begun before it keep their one moment (as_of) for every item.
+            # 0087: counts begun before it keep their one moment (as_of) for every item.
             if "as_you_go" not in {c["name"] for c in inspect(conn).get_columns("stock_counts")}:
                 conn.exec_driver_sql("ALTER TABLE stock_counts ADD COLUMN as_you_go BOOLEAN NOT NULL DEFAULT 0")
             if "counted_at" not in {c["name"] for c in inspect(conn).get_columns("stock_count_lines")}:
