@@ -10,6 +10,8 @@ import { INVENTORY_TABS, createInventory, newKey } from './inventory.mjs';
 import { createSearch } from './office-search.mjs';
 import { createOffice } from './office.mjs';
 import { press } from './once.mjs';
+import { forgetLists } from './lists.mjs';
+import { sayDays } from '../one/dates.mjs';
 
 const TIMEOUT_MS = 15000;
 const LS_TENANT = 'axar.office.tenant';                       // not secret: which company to sign in to
@@ -23,6 +25,8 @@ const stateBox = (cls, text) => { const d = el('div', `pay-state ${cls}`, text);
 class ApiError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
+
+sayDays(document.body);
 
 const S = { mode: null, token: null, me: null, area: 'office', live: null, cursor: null };
 
@@ -83,7 +87,7 @@ const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.of
   tenantId: () => S.me?.tenant_id, me: () => S.me });
 let officeUi = newOffice();
 /** Nothing of one person is left for the next: no unsaved work, no PIN, key or code that was shown once (F97). */
-function forgetPerson() { inventoryUi.forget(); officeUi = newOffice(); }
+function forgetPerson() { forgetLists(); inventoryUi.forget(); officeUi = newOffice(); }
 
 const toOffice = (tab, at) => { officeUi.choose(tab, at); showArea('office'); };
 const toInventory = (tab, look) => { inventoryUi.show(tab, look); showArea('inventory'); };

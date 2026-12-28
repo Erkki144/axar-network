@@ -82,7 +82,7 @@ def test_a_bottle_broken_before_the_count_is_booked_with_its_own_time(shelf):  #
     assert stock_of(p.srv, p.lemon)[0][0] == 23_000_000                    # the counted number stands
     p.fill("#wo-qty", "1")
     p.click("#wo-save")
-    expect(p.locator("#wo-msg")).to_contain_text("Vali kaup.")             # F157: it was the first goods of the list
+    expect(p.locator("#wo-msg")).to_contain_text("Vali kaup.")             # F158: it was the first goods of the list
     p.select_option("#wo-item", label="Limonaad (tk)")
     p.fill("#wo-qty", "1")
     with p.expect_response(lambda r: r.url.endswith("/write-offs") and r.request.method == "POST") as done:

@@ -245,6 +245,9 @@ def page(s: Session, tenant_id: str, *, now: datetime, day: date, places: set[in
         rate, limit = rates[p.tax_category], _limit_of(p, said, groups)
         for where, at in sorted(sold.items(), key=lambda kv: (kv[0] is not None, lists.get(kv[0]) or "")):
             rows.append(_row(p, where, at, lines, made, prices[where][p.id], rate, limit, goods, lists, ahead, len(outlets)))
+    shown_in = {p.id: _path(groups[p.group_id], groups) if p.group_id in groups else p.category for p in products}
+    for r in rows:
+        r["group"] = shown_in[r["product_id"]]
     rows.sort(key=lambda r: (not r["over"], r["cost_bp"] is None, -(max(r["cost_bp"] or 0, r["next_bp"] or 0)), r["name"].lower(), r["price_list"] or ""))
     return {"limit_bp": said.get("all"),
             "groups": [{"id": g.id, "name": _path(g, groups), "limit_bp": said.get(_key(g.id, None))}

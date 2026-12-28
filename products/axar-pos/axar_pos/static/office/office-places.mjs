@@ -138,7 +138,7 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
           announce(`Kassa ${r.name} ${r.active ? 'välja lülitatud' : 'sisse lülitatud'}`); await render(body);
         } catch (e) { refuse(msg, why(e)); }
       }));
-    li.append(top, actions, msg);
+    li.classList.add('one-line'); li.append(top, actions, msg);
     return li;
   }
 

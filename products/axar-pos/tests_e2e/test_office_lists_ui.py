@@ -148,3 +148,28 @@ def test_every_day_and_time_is_written_by_one_file():
     raw = [(f.name, n) for f in STATIC.rglob("*.mjs") for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1)
            if re.search(r"el\([^)]*, \w+\.(business_date|doc_date|valid_from|due_date)\)", line)]
     assert not raw, raw
+
+
+def test_a_day_reads_day_first_in_every_browser(browser, page):  # noqa: F811
+    """05/06/2026 of an English browser is another day than 05.06.2026: there the day is written as ours too."""
+    for locale, said in (("en-US", "05.06.2026"), ("et-EE", None)):
+        p = browser.new_context(locale=locale, viewport={"width": 1280, "height": 800}).new_page()
+        p.goto(f"{page.srv.base}/office/")
+        p.wait_for_selector("#office-tabs, .office-tabs")
+        p.click("#office-tab-invoices")
+        p.fill("#invoices-to", "2026-06-05")
+        p.fill("#invoices-from", "2026-06-05")
+        expect(p.locator("#invoices-from")).to_have_value("2026-06-05")
+        name = p.locator("#invoices-from").evaluate_handle("x => x.labels[0]")
+        p.wait_for_function("([n, said]) => (n.dataset.day || null) === said", arg=[name, said], timeout=5000)
+        shown = name.evaluate("n => getComputedStyle(n, '::after').content")
+        assert ("05.06.2026" in shown) == bool(said), shown
+        p.context.close()
+
+
+def test_the_next_person_starts_with_whole_lists():
+    """What one person searched for and closed is not left for the next: both are emptied where the person changes."""
+    app = (STATIC / "office/app.mjs").read_text(encoding="utf-8")
+    stock = (STATIC / "office/inventory.mjs").read_text(encoding="utf-8")
+    assert re.search(r"function forgetPerson\(\) \{ forgetLists\(\);", app)
+    assert "st.recFind = null" in stock[stock.index("function forget()"):][:600]

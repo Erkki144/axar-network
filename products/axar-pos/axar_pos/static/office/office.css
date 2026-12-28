@@ -449,3 +449,18 @@ td > .cnt-at { margin-left: 8px; }
   .office-main .inv-offer-list { max-height: calc(100vh - 300px); min-height: 240px; overflow-y: auto; }
   .office-main .inv-offer small { flex: 0 1 auto; min-width: 0; text-align: right; }
 }
+[data-day]::after { content: " " attr(data-day); font-weight: 400; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.inv-tools { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.inv-tools .day-nav { margin: 0; }
+.one-line > [role=status]:empty { display: none; }
+@media (min-width: 641px) {
+  .one-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
+  .one-line > .q-actions { margin: 0; } .one-line > [role=status] { flex: 1 1 100%; }
+  .timer-row .inv-field { max-width: 180px; }
+}
+@media (min-width: 981px) {
+  .inv-tools .day-nav .inv-field:has(> select) { flex: 0 1 160px; }
+  .office-app .staff-create > .inv-field:has(> textarea) { display: block; width: 100%; max-width: 720px; }
+  .office-app .staff-create > .inv-field:has(> input[type=file]) { width: 360px; }
+  .office-main .list-modes { flex-wrap: nowrap; } .office-main .list-mode { padding: 0 8px; gap: 4px; }
+}

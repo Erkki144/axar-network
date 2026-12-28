@@ -80,8 +80,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     } catch (e) {
       if (!current()) return;
       // Do not trap the operator on an error screen or present old totals as current.
-      body.replaceChildren(el('div', 'section-label', 'Arved'), dateRow(body), searchRow(body));
-      if (placesLoaded) body.append(filterRow(body, false));
+      body.replaceChildren(el('div', 'section-label', 'Arved'), tools(body, placesLoaded, false));
       body.append(stateBox('error', errText(e)),
         button('Proovi uuesti', 'primary-btn', 'invoices-retry', () => render(body)));
       return;
@@ -91,9 +90,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       el('div', 'section-label', 'Arved'),
       el('p', 'muted', 'Kõik kassaarved ühes logis: arve number, kassa, kassapidaja, makseviis, käibemaks, ' +
         'olek ja kreeditarved. Arvet ei muudeta – tagastus on uus kreeditarve, mis viitab algsele arvele.'),
-      dateRow(body),
-      searchRow(body),
-      filterRow(body),
+      tools(body),
       summary(d),
     );
     if (st.receipt) body.append(el('p', 'muted', `Otsin kõigist päevadest numbri „${st.receipt}“ järgi.`));
@@ -113,6 +110,13 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     const others = otherCreditNotes();
     if (others) body.append(others);
     body.append(seriesSection(body));
+  }
+
+  /** Days, number and filters stand on as few rows as the screen allows. */
+  function tools(body, filters = true, canExport = true) {
+    const box = el('div', 'inv-tools'); box.append(dateRow(body), searchRow(body));
+    if (filters) box.append(filterRow(body, canExport));
+    return box;
   }
 
   function dateRow(body) {

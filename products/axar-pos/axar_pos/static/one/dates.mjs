@@ -21,6 +21,23 @@ export const when = (iso) => (iso ? `${day(iso)} ${clock(iso)}` : '–');
 export const lately = (iso) => (day(iso) === day(new Date().toISOString()) ? clock(iso) : when(iso));
 /** Today's date in Estonia, "2026-12-28", as a date box takes it. */
 export const today = (at = new Date()) => { const p = parts(at); return `${p.year}-${p.month}-${p.day}`; };
+/** A browser in English writes the day of a date box as 12/28/2026, where 05/06 reads as another day. There the day is
+ *  written as ours next to the name of the box; where the browser writes the day first, nothing is added. */
+export function sayDays(root) {
+  const order = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  if (order.find((p) => p.type !== 'literal').type === 'day') return;
+  const say = (box) => {
+    const name = box.labels?.[0]; if (!name) return;
+    const typed = box.value; const text = typed ? `${day(typed.slice(0, 10))}${typed.length > 10 ? ` ${typed.slice(11, 16)}` : ''}` : '';
+    if ((name.dataset.day || '') !== text) { if (text) name.dataset.day = text; else delete name.dataset.day; }
+  };
+  const BOX = 'input[type=date], input[type=datetime-local]';
+  const all = () => root.querySelectorAll(BOX).forEach(say);
+  let due = false;
+  new MutationObserver(() => { if (due) return; due = true; requestAnimationFrame(() => { due = false; all(); }); }).observe(root, { childList: true, subtree: true });
+  for (const kind of ['input', 'change']) root.addEventListener(kind, (e) => { if (e.target.matches?.(BOX)) say(e.target); });
+  all();
+}
 /** "2026-12-28T10:05" typed in a box is that moment in Estonia. */
 export function typedMoment(typed) {
   const asUtc = Date.parse(`${typed}Z`);

@@ -273,7 +273,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     return bar;
   }
   /** Another person signed in: nothing of the previous one stays. */
-  function forget() { saver?.stop(); saver = null; current = null; st.look = null; st.kept.clear(); st.recipes.clear(); work.clear(); st.last = {}; st.card = null; st.count = null; st.order = null; st.find = {};
+  function forget() { saver?.stop(); saver = null; current = null; st.look = null; st.kept.clear(); st.recipes.clear(); work.clear(); st.last = {}; st.card = null; st.count = null; st.order = null; st.find = {}; st.recFind = null;
     st.ordered.clear(); st.extra.clear(); st.arriving = null; }
 
   /** A box on a line of many: as field(), sized by what it holds. */
@@ -2361,7 +2361,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     enterPresses([qty], go);
     press(go, 'click', async () => {
       const q = amount.read();
-      if (!it.value) { refuse(msg, 'Vali kaup.', it); return; }        // never the first of the list by itself (F157)
+      if (!it.value) { refuse(msg, 'Vali kaup.', it); return; }        // never the first of the list by itself (F158)
       if (from.value === to.value) { refuse(msg, 'Vali kaks erinevat ladu.', to); return; }
       if (q === null) { refuse(msg, 'Kogus on vigane (nt 4 või 0,5).', qty); return; }
       go.disabled = true;

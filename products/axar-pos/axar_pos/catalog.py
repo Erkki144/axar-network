@@ -164,6 +164,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
     gone = availability.sold_out_ids(s, tenant_id, location_id)
     limit = availability.open_price_limit(s, tenant_id)
     groups = {g.id: g.name for g in s.scalars(select(ProductGroup).where(ProductGroup.tenant_id == tenant_id))}
+    place = group_places(s, tenant_id)
     out = []
     rows = list(s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True))
                           .order_by(Product.name)))
@@ -200,7 +201,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
                     "open_price": open_price, "sold_out": p.id in gone,
                     "open_price_max_cents": limit if open_price else None,
                     "price_cents": price, "tax_category": p.tax_category, "barcodes": codes.get(p.id, []),
-                    "category": groups.get(p.group_id) or p.category, "version": p.version,
+                    "category": groups.get(p.group_id) or p.category, "category_place": place.get(p.group_id), "version": p.version,
                     "stock_mode": stock_mode_of(p), "prep_station": p.prep_station})   # #48: the refund dialog offers only allowed dispositions
     return out
 
@@ -273,6 +274,23 @@ def group_paths(s: Session, tenant_id: str) -> dict[int, str]:
             names.insert(0, known[at].name)
             at = known[at].parent_id
         out[gid] = " › ".join(names)
+    return out
+
+
+def group_places(s: Session, tenant_id: str) -> dict[int, int]:
+    """Where each group stands when the tree is read from top to bottom, as the office shows it."""
+    known = groups_by_id(s, tenant_id)
+    below: dict[int | None, list[ProductGroup]] = {}
+    for g in known.values():
+        below.setdefault(g.parent_id if g.parent_id in known else None, []).append(g)
+    out: dict[int, int] = {}
+
+    def walk(at: int | None) -> None:
+        for g in sorted(below.get(at, ()), key=lambda g: (g.sort, g.name.lower(), g.id)):
+            if g.id not in out:
+                out[g.id] = len(out)
+                walk(g.id)
+    walk(None)
     return out
 
 

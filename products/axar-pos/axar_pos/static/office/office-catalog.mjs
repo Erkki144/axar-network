@@ -113,7 +113,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
         if (st.product) await openProduct(body, st.product, { keep: true });
         return;
       }
-      body.replaceChildren(pendingBox(body, pending.data), productsBox(body), newProduct(),
+      body.replaceChildren(...(pending.data.length || st.approved ? [pendingBox(body, pending.data), productsBox(body)] : [productsBox(body), pendingBox(body, [])]), newProduct(),
         file.box(() => render(body)), groupsBox(body), listsBox(body, outlets.data),
         ...(st.lists.length ? [listFile.box(() => render(body))] : []));
       if (newForm.box.contains(at)) at.focus({ preventScroll: true });     // the same fields, put back: the cursor too
@@ -125,6 +125,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
 
   function pendingBox(body, rows) {
     const box = el('section', 'cat-box'); box.id = 'cat-pending';
+    if (!rows.length && !st.approved) { box.append(el('p', 'muted', 'Kinnitamist ootavaid hindu pole.')); return box; }
     box.append(el('div', 'section-label', `Kinnitamist ootavad hinnad (${rows.length})`),
       el('p', 'muted', 'Hinna kinnitab alati teine inimene kui see, kes selle esitas. Kinnitatud hind kehtib kassades alates kehtivuse algusest; varasemad müügid ei muutu.'));
     if (st.approved) { box.append(stateBox(...st.approved)); st.approved = null; }

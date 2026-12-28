@@ -50,6 +50,7 @@ const VIEW_MODES = ['express', 'tables', 'kitchen', 'pickup', 'manager'];
 const PENDING_PATHS = [/^\/api\/v1\/sales\/cash$/, /^\/api\/v1\/sales\/[0-9a-f-]{36}\/refunds$/,
   /^\/api\/v1\/orders\/[0-9a-f-]{36}\/pay-cash$/, /^\/api\/v1\/orders\/[0-9a-f-]{36}\/payments$/,
   /^\/api\/v1\/drawer\/\d+\/movements$/];
+const TONES = ['sand', 'rose', 'sky', 'mint', 'lilac'];
 const ICONS = { Kohv: ['☕', 'sand'], Toit: ['🥐', 'rose'], Joogid: ['💧', 'sky'], Muud: ['📦', 'lilac'] };
 
 // ------------------------------------------------------------------ HTTP layer
@@ -1257,7 +1258,7 @@ function renderTotals() {
   const split = $('split-button');
   // Express (S1): card / transfer go through the register's hidden express bill.
   split.hidden = !tills;
-  split.textContent = partly ? 'Jääk: sularaha, kaart või ülekanne' : 'Jaga arve · osa sularahas, osa kaardiga';
+  split.textContent = partly ? 'Jääk: sularaha, kaart või ülekanne' : 'Jaga: sularaha ja kaart';
   split.disabled = pay.disabled && !resuming;
 }
 
@@ -1389,7 +1390,12 @@ function renderProductGrid(root) {
   if (S.markSoldOut) grid.classList.add('marking');
   wrapper.append(toolbar, note, cats, grid);
   root.append(wrapper);
-  const categories = ['Kõik', ...new Set(S.products.map((p) => p.category))];
+  // The groups stand as in the office; without a group of the office, by name and „Muud“ last.
+  const place = new Map();
+  for (const p of S.products) place.set(p.category, Math.min(place.get(p.category) ?? Infinity, p.category_place ?? Infinity));
+  const groups = [...place.keys()].sort((a, b) => (place.get(a) === place.get(b) ? 0 : place.get(a) - place.get(b))
+    || (a === 'Muud') - (b === 'Muud') || a.localeCompare(b, 'et'));
+  const categories = ['Kõik', ...groups];
   if (!categories.includes(S.category)) S.category = 'Kõik';      // its last product is gone: no empty menu
   for (const c of categories) {
     const b = el('button', `category-btn${c === S.category ? ' active' : ''}`, c); b.type = 'button';
@@ -1397,15 +1403,16 @@ function renderProductGrid(root) {
     cats.append(b);
   }
   const ids = new Set(S.products.map((p) => p.id));
-  for (const p of S.products) {
+  const tone = new Map(groups.map((g, i) => [g, ICONS[g]?.[1] || TONES[i % TONES.length]]));
+  let shown = null;
+  for (const p of [...S.products].sort((a, b) => groups.indexOf(a.category) - groups.indexOf(b.category) || a.name.localeCompare(b.name, 'et') || a.id - b.id)) {
     if (p.variant_of_id && ids.has(p.variant_of_id)) continue;   // chosen in the base product's dialog
-    const [icon, tone] = ICONS[p.category] || ICONS.Muud;
-    const b = el('button', 'product'); b.type = 'button';
+    if (p.category !== shown) { shown = p.category; const h = el('h3', 'menu-group', shown); h.dataset.category = shown; grid.append(h); }
+    const b = el('button', `product ${tone.get(p.category)}`); b.type = 'button';
     b.dataset.product = String(p.id); b.dataset.category = p.category; b.dataset.name = p.name.toLocaleLowerCase('et');
     b.dataset.sku = (p.sku || '').toLocaleLowerCase('et');
     b.dataset.codes = [p, ...(p.variants ? variantsOf(p) : [])].flatMap((x) => x.barcodes).join(' ');
-    const media = el('div', `product-media ${tone}`, icon); media.setAttribute('aria-hidden', 'true');
-    b.append(media, el('span', 'product-name', p.name), el('span', 'product-price'), el('span', 'product-left'));
+    b.append(el('span', 'product-name', p.name), el('span', 'product-price'), el('span', 'product-left'));
     b.addEventListener('click', () => addProduct(p.id));
     grid.append(b);
     paintProduct(p, b);
@@ -1465,6 +1472,11 @@ function filterProducts() {
     const ok = (S.category === 'Kõik' || S.category === b.dataset.category) && (b.dataset.name.includes(q) || b.dataset.sku.includes(q)
       || (q.length >= 4 && b.dataset.codes.split(' ').some((c) => c.startsWith(q))));
     b.hidden = !ok; if (ok) visible++;
+  });
+  // A heading only where several groups stand together.
+  document.querySelectorAll('#product-grid .menu-group').forEach((h) => {
+    h.hidden = S.category !== 'Kõik' || $('category-bar').childElementCount < 3
+      || !document.querySelector(`#product-grid .product[data-category="${CSS.escape(h.dataset.category)}"]:not([hidden])`);
   });
   let empty = $('no-products');
   if (!visible && !empty) { empty = el('p', 'muted-p', 'Tooteid ei leitud. Proovi teist otsingut.'); empty.id = 'no-products'; $('product-module').append(empty); }
