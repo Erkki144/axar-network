@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import stock_order, sync
+from . import margin_guard, stock_order, sync
 from .config import Settings
 from .models import DayClosure, DrawerSession, Location, PriceVersion, Product, ProductAvailability, Refund, Register, Sale
 from .sales_report import _ZERO, _add, _documents, _finish, change_pct
@@ -107,5 +107,7 @@ def today(s: Session, tenant_id: str, now: datetime, settings: Settings, places:
             "prices": s.scalar(drafts.where(PriceVersion.created_by != viewer)),
             "own_prices": s.scalar(drafts.where(PriceVersion.created_by == viewer)),
             "to_order": len(stock_order.to_order(s, tenant_id, today=day, locations=places)["lines"]),
+            # Prices hold in every place, so this waits only for whoever may change them.
+            "over_cost": margin_guard.over(s, tenant_id, now=now, day=day) if places is None else [],
         },
     }

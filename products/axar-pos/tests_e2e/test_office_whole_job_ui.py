@@ -463,6 +463,36 @@ def price(w):
     return "#price-submit"
 
 
+def cost_limit(w):
+    """A limit of its own for one group; the one for everything is the same request without the group."""
+    g = w.api("POST", "/api/v1/catalog/groups", {"name": f"Joogid {w.n}"})["id"]
+    office(w, "margins")
+    if not w.p.locator("#group-limits-save").is_visible():
+        w.go("#group-limits > summary")
+    w.type(f"#group-limit-{g}", "25")
+    return "#group-limits-save"
+
+
+def margin_price(w):
+    """An offer costs too much: the price that is enough stands there already."""
+    for x in w.api("GET", "/api/v1/pricing/prices/pending"):             # those of the jobs before this one
+        w.api("POST", f"/api/v1/pricing/prices/{x['id']}/{'withdraw' if x['own'] else 'reject'}", {})
+    goods_ = w.api("POST", "/api/v1/inventory/items", {"name": f"Juust {w.n}", "kind": "ingredient", "uom": "kg"})["id"]
+    sup = w.api("GET", "/api/v1/inventory/suppliers")[0]["id"]
+    wh = next(x["id"] for x in w.here["warehouses"])
+    doc = w.api("POST", "/api/v1/inventory/documents", {
+        "supplier_id": sup, "doc_type": "invoice", "doc_no": f"MG-{w.n}", "doc_date": "2026-12-01", "warehouse_id": wh,
+        "lines": [{"item_id": goods_, "qty_micro": 1_000_000, "net_cents": 900, "vat_rate_bp": 2400}]})
+    w.api("POST", f"/api/v1/inventory/documents/{doc['id']}/post")
+    item = next(x["id"] for x in w.api("GET", "/api/v1/inventory/offers") if x["name"] == "Päevasupp")
+    day = w.api("GET", "/api/v1/admin/today")["business_date"]          # the job ``recipe`` left one that holds from today
+    w.api("POST", "/api/v1/inventory/recipes", {"product_id": item, "valid_from": day, "lines": [{"item_id": goods_, "qty_micro": 200_000}]})
+    w.api("PUT", "/api/v1/pricing/cost-limits", {"limit_bp": 100, "product_id": item})
+    office(w, "margins")
+    w.type(f"[data-product='{item}'] .margin-price", f"{400 + w.n},50")
+    return f"[data-product='{item}'] .margin-send"
+
+
 def product_group(w):
     office(w, "catalog")
     if not w.p.locator("#group-name").is_visible():
@@ -588,17 +618,17 @@ def bank_closed(w):
 
 
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, supplier_credit, goods, goods_edit, allergens, goods_group, pack, transfer,
-        write_off, count_start, recipe, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price,
+        write_off, count_start, recipe, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price, cost_limit, margin_price,
         product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {goods_edit, allergens, recipe, swap_goods, ready_goods, product, product_new_group, product_card, variant, price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
+WHOLE_COMPANY = {goods_edit, allergens, recipe, swap_goods, ready_goods, product, product_new_group, product_card, variant, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, supplier_credit: 4, goods: 2, goods_edit: 3, allergens: 2, goods_group: 2,
         pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
-        product_new_group: 5, product_card: 3, variant: 4, price: 3, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
+        product_new_group: 5, product_card: 3, variant: 4, price: 3, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
 
 
@@ -635,7 +665,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 109
+SAVES = 111
 PARTS = 4
 
 

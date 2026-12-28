@@ -143,6 +143,7 @@ NOT_A_LEDGER: dict[str, str] = {
     "item_packs": "reference data (P1): a pack only derives a document line's qty_micro; stock moves from that line",
     "stock_levels": "advice when to order (roadmap 3.6): no money or stock; audited",
     "purchase_orders": "what was asked from a supplier (roadmap 3.6): no money or stock; audited; what came is on the papers",
+    "cost_limits": "advice (margin guard): how much of a price the ingredients may cost; no money or stock; audited",
     "supplier_credits": "the supplier's credit note: what it settled, no money or stock moves",
     "supplier_credit_lines": "one thing a credit note settles: no money or stock moves",
     "supplier_invoice_notes": "which delivery notes an invoice is for: a link, no money or stock",
