@@ -1,4 +1,5 @@
 // Operational team board only. No private HR, payroll or grant changes.
+import { teamPlanner } from "./office-team-plan.mjs";
 export function createPeopleTeamOffice({call,el,stateBox,button,field,errText,openCosts,canPlan}) {
   let day=null,place='',search='',group='places',generation=0;
   const text={published:'Avaldatud',draft:'Mustand',approved:'Kinnitatud',observed_working:'Tööl · registreeritud',
@@ -17,9 +18,12 @@ export function createPeopleTeamOffice({call,el,stateBox,button,field,errText,op
       const query=el('input');query.id='team-search';query.type='search';query.value=search;query.placeholder='Töötaja või amet';
       const view=el('select');view.id='team-group';for(const [v,t] of [['places','Müügikohad ja ametid'],['employees','Kõik töötajad']]){const o=el('option',null,t);o.value=v;view.append(o);}view.value=group;
       const list=el('div');list.id='team-results';
+      const planner=teamPlanner({call,el,stateBox,button,field,errText},data,()=>render(body));
       controls.append(field('Kuupäev',date),field('Müügikoht',filter),field('Otsi',query),field('Vaade',view),button('Värskenda','secondary-btn','team-refresh',()=>render(body)));
       if(openCosts&&canPlan?.())controls.append(button('Graafik ja tööaeg','secondary-btn','team-planning',()=>openCosts()));
-      body.replaceChildren(title,el('p','muted','Seis '+new Intl.DateTimeFormat('et-EE',{timeZone:data.timezone,hour:'2-digit',minute:'2-digit'}).format(new Date(data.as_of))+' · ainult kinnitatud serveriandmed. Registreerimata ei tähenda puuduvat töötajat.'),controls,list);
+      else if(planner.available)controls.append(button('Uus vahetus','primary-btn','team-plan-new',()=>planner.add(place)));
+      body.replaceChildren(title,el('p','muted','Seis '+new Intl.DateTimeFormat('et-EE',{timeZone:data.timezone,hour:'2-digit',minute:'2-digit'}).format(new Date(data.as_of))+' · ainult kinnitatud serveriandmed. Registreerimata ei tähenda puuduvat töötajat.'),controls,planner.panel,list);
+      if(!data.locations.length){list.append(stateBox('warning','Sulle ei ole praegu määratud ühtegi nähtavat müügikohta.'));return;}
       const employees=new Map(data.employees.map(x=>[x.id,x]));
       const names=new Map(data.locations.map(x=>[x.id,x.name]));
       const time=iso=>iso?new Intl.DateTimeFormat('et-EE',{timeZone:data.timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(iso)):'—';
@@ -28,6 +32,7 @@ export function createPeopleTeamOffice({call,el,stateBox,button,field,errText,op
         if(r.coverage)c.append(el('p',r.coverage==='not_recorded'?'notice':'muted',text[r.coverage]||r.coverage));
         if(r.plan_start)c.append(el('p','muted','Seotud graafik '+time(r.plan_start)+'–'+time(r.plan_end)));
         if(r.series_id&&canPlan?.())c.append(button('Ava vahetus','secondary-btn',null,()=>openCosts(r.series_id,day)));
+        else if(r.kind==='plan'&&data.location_permissions?.[r.location_id]?.plan_draft&&employees.get(r.staff_id)?.assigned_location_ids.includes(r.location_id))c.append(button('Muuda vahetust','secondary-btn',null,()=>planner.edit(r.series_id)));
         return c;
       }
       function paint(){

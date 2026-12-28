@@ -172,6 +172,7 @@ NOT_A_LEDGER: dict[str, str] = {
     "edge_sync_state": "edge-node cursor; R13 checks the documents it produced",
     "permission_snapshots": "identity (#81 O2b): who may work on a till; append-only, checked at ingest",
     "sync_outbox": "edge-node queue; R13 checks central effects",
+    "people_access_revisions": "owner-controlled immutable PEOPLE permissions; no financial posting",
     "people_contract_revisions": "encrypted append-only draft/review evidence; no legal signature or financial posting",
     "people_contract_acknowledgments": "immutable exact read acknowledgment; not legal signature or payroll",
     "people_pay_terms": "effective-dated management pay inputs; append-only and separate from legal payroll",

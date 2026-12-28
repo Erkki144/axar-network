@@ -74,7 +74,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const menuUi = createMenuStudio({ call: (...a) => call(...a), el, stateBox, button, field, errText });
   const staffUi = createStaffOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e),canPolicy:()=>!me()?.demo&&me()?.roles?.includes('owner') });
   const devicesUi = createDevicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const tablesUi = createTablesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
@@ -720,7 +720,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     if (token) api('/api/v1/auth/logout', { method: 'POST', noLock: true, headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
   }
 
-  const offered = ([k]) => (!['people-costs','intelligence'].includes(k) || me()?.demo === true || me()?.roles?.includes('owner')) && (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
+  const offered = ([k]) => (k!=='team-board'||me()?.people_team!==false) && (!['people-costs','intelligence'].includes(k) || me()?.demo === true || me()?.roles?.includes('owner')) && (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
   /** The views this person has, for the search box. */
   const views = () => GROUPS.flatMap(([group, tabs]) => tabs.filter(offered).map(([key, label]) => ({ key, label, group: group || 'Kontor' })));
   /** Chooses what the next render shows. ``at``: a product, an invoice number or the row to bring into sight. */
