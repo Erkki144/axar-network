@@ -1177,7 +1177,7 @@ function renderBasket() {
   const hint = $('kitchen-hint');
   const counterStation = !tableMode && lines.filter((x) => x.product.prep_station);
   hint.hidden = !(counterStation && counterStation.length);
-  if (!hint.hidden) hint.textContent = `Pärast makset läheb tellimus automaatselt ${stationWord(counterStation, 'le')} – kliendile tšekil tellimuse number.`;
+  if (!hint.hidden) hint.textContent = `Pärast makset läheb tellimus ${stationWord(counterStation, 'le')}. Number on tšekil.`;
   renderTotals();
 }
 
