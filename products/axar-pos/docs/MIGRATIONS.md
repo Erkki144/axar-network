@@ -59,5 +59,6 @@ number, so the history is one straight line.
 | 0079 | `auth_events.detail` becomes text: a log row is kept whole (F147); rows cut before stay as they are | `claude/audit-whole` | draft; comes after 0078 |
 | 0081 | `late_cost_shares.credit_id`, `price_variances.credit_id` (which later discount of a supplier a difference comes from; 0 = the invoice itself) | `claude/supplier-discount` | draft; comes after 0079 (0080 is held by another draft) |
 | 0082 | `cost_limits` (how much of the price the ingredients may cost: all, a group, a product) | `claude/margin-guard` | draft; comes after 0081 |
+| 0085 | `stock_counts.as_you_go`, `stock_count_lines.counted_at` (each item is compared with the book at the moment it was counted, F155) | `claude/easy-count` | draft; comes after 0082 (0083/0084 are held by #380); whichever merges later moves its `down_revision` |
 
 When a PR merges, update this table in the same PR.

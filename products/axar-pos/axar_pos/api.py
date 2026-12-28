@@ -713,7 +713,7 @@ class WriteOffIn(Strict):
 
 
 class CountIn(Strict):
-    """#60 S1: a stocktake of one warehouse at the moment as_of (default now)."""
+    """#60 S1: a stocktake of one warehouse, counted as you go; as_of = all of it was counted at that moment."""
     warehouse_id: Id
     as_of: datetime | None = None
     note: Annotated[str, Field(max_length=300)] | None = None
@@ -3988,7 +3988,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inv_count_lines(count_id: str, body: CountLinesIn, who: Stockkeeper, s: Db, blind: bool = False):
         _own_count(s, who, count_id)
         c = inventory.set_count_lines(s, who.tenant_id, count_id,
-                                      [(x.item_id, x.counted_qty_micro, x.confirm_zero) for x in body.lines])
+                                      [(x.item_id, x.counted_qty_micro, x.confirm_zero) for x in body.lines],
+                                      now=settings.clock())
         return inventory.count_out(s, c, blind=blind)
 
     @app.post("/api/v1/inventory/counts/{count_id}/cancel")
