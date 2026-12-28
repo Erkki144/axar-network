@@ -38,7 +38,9 @@ def ask(a, pid, *prices, who=MARI, **kw):
 
 
 def accept(a, answer):
+    """Decided a minute after the decision before it: the clock of the tests stands still by itself."""
     assert answer.status_code == 201, answer.text
+    a.c.app.state.settings.clock.at += timedelta(minutes=1)
     for v in answer.json():
         assert approve(a, v["id"]).status_code == 200
 
