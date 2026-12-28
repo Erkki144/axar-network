@@ -1139,7 +1139,8 @@
         "F141",
         "F142",
         "F143",
-        "F145"
+        "F145",
+        "F160"
       ],
       "backend": [
         {
@@ -1277,6 +1278,66 @@
         {
           "node": "tests/test_people_positions.py::test_legacy_conflicting_job_rates_abort_upgrade_without_changing_history",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_punch_state.py::test_exact_replay_and_original_breaks_are_not_payroll",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_punch_state.py::test_invalid_or_conflicting_events_never_guess_a_shift",
+          "minimum_cases": 8
+        },
+        {
+          "node": "tests/test_people_punch_state.py::test_open_break_closes_at_explicit_shift_end_and_needs_review",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_punch_state.py::test_many_valid_workdays_and_duplicate_delivery_never_overlap_or_infer_pay",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_punch_generated.py::test_autumn_clock_change_different_instants_are_not_exact_retry",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_punch_generated.py::test_generated_punch_sequences",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_punch_generated.py::test_untrusted_event_identity_or_action_is_refused",
+          "minimum_cases": 6
+        },
+        {
+          "node": "tests/test_people_punch_generated.py::test_open_pause_has_no_known_duration_yet",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_punch_model_check.py::test_bounded_all_three_location_transitions_and_retries",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_punch_store.py::test_authenticated_source_and_exact_retry_hold_never_approve_attendance",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_punch_store.py::test_not_client_time_identity_or_role_and_revoked_device_fails",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_punch_store.py::test_two_locations_concurrent_starts_one_accepted_one_held",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_punch_review.py::test_two_location_plans_and_clock_approval_match_exact_minutes_and_cents",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_punch_review.py::test_held_clock_requires_explanation_and_never_creates_work",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_team.py::test_manager_team_board_uses_own_locations_and_no_private_hr_data",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -1314,6 +1375,14 @@
         },
         {
           "node": "tests_e2e/test_people_costs_ui.py::test_unknown_job_requires_explicit_registry_action_and_preserves_input",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_team_ui.py::test_manager_team_by_location_role_and_employee",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_clock_ui.py::test_till_clock_plan_owner_draft_approval_and_employee_own_observation",
           "minimum_cases": 1
         }
       ]

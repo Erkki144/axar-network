@@ -206,3 +206,5 @@ assertion ebaõnnestuma; kogumis- või käivitusviga ei loeta mutatsiooni tabami
 Muud kataloogi read ei ole automaatselt mutatsiooniga valideeritud.
 
 ADR: `products/axar-pos/docs/MONEY_INVARIANTS.md`.
+
+| F160 | Raw time observation is replayed, ambiguous or assigned to overlapping sites; cannot be treated as approved payable time | PRIME PEOPLE clock, I10 | exact server-time authenticated evidence and immutable held conflict, generated and bounded state model; separate review and explicit break classification required | `tests/test_people_punch_store.py::test_authenticated_source_and_exact_retry_hold_never_approve_attendance`, `tests/test_people_punch_generated.py::test_generated_punch_sequences`, `tests/test_people_punch_store.py::test_two_locations_concurrent_starts_one_accepted_one_held` |

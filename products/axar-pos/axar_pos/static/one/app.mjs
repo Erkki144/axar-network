@@ -10,6 +10,7 @@
 //   of the tenant sees the same bill. Each edit is a compare-and-swap on the
 //   order version, so a stale device gets 409 and reloads instead of
 //   overwriting; paying a bill closes it in the same server transaction.
+import { clockPanel } from './people-clock.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
@@ -2079,6 +2080,8 @@ async function renderManager() {
   close.addEventListener('click', closeDrawerDialog);
   actions.append(close, guideSetting());
   const salesBox = el('section'); salesBox.id = 'sales-list';
+  if(AUTH.mode==='server'&&AUTH.me?.staff_id)root.append(clockPanel({api,el,stateBox,
+    staffScope:()=>AUTH.me&&AUTH.session?AUTH.me.tenant_id+':'+AUTH.me.staff_id+':'+AUTH.deviceInfo?.id:null}));
   root.append(stats, actions, receiptLookup(), salesBox);
   stats.append(el('p', 'muted-p', 'Laadin aruannet…'));
   // The tenant-wide report needs a manager/owner; the sales list (for

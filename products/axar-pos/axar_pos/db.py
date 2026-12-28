@@ -264,6 +264,7 @@ def migrate(engine: Engine) -> None:
             # 0080: source archive composite FK needs the same parent key on upgraded SQLite.
             conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_supplier_document_tenant_id ON supplier_documents (tenant_id, id)")
             conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_people_work_staff_id ON people_work_revisions (tenant_id, staff_id, id)")
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_devices_tenant_location_id ON devices (tenant_id, location_id, id)")
             if "credential_kind" not in {c["name"] for c in inspect(conn).get_columns("staff")}:
                 conn.exec_driver_sql("ALTER TABLE staff ADD COLUMN credential_kind VARCHAR(8) NOT NULL DEFAULT 'admin'")
             if "people_positions" not in had and "people_work_revisions" in had:

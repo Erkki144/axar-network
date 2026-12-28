@@ -1200,7 +1200,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             status = response.status_code
             response.headers["X-Request-ID"] = rid
-            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/")) or request.url.path=="/api/v1/admin/people/portal-invites":
+            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/")) or request.url.path in ("/api/v1/admin/people/portal-invites","/api/v1/admin/people/punches","/api/v1/admin/people/clock-review","/api/v1/admin/people/team-board"):
                 response.headers["Cache-Control"]="no-store"
             for name, value in browser_guard.HEADERS.items():
                 response.headers.setdefault(name, value)
@@ -2625,7 +2625,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.rollback()
             raise services.Conflict("PEOPLE evidence changed; refresh and retry with the same request key") from None
 
-    from . import people_portal
+    from . import people_portal, people_punch_store, people_punch_review, people_team
+
+    @app.get("/api/v1/people/punches")
+    def people_punch_status(who: Who,s: Db):
+        return people_punch_store.self_status(s,who,settings)
+
+    @app.post("/api/v1/people/punches",status_code=201)
+    def people_punch_save(body: people_punch_store.PunchIn, who: Who, s: Db):
+        row=people_save(s,lambda:people_punch_store.record(s,who,body,settings))
+        return people_punch_store.out(row)
+
+    @app.get("/api/v1/admin/people/punches")
+    def people_punch_raw_list(who: Who, s: Db, day: date | None=None):
+        portal_enabled()
+        people_owner(who)
+        business_day=day or services.business_date_for(settings.clock(),settings)
+        start,end=people_admin.business_window(business_day,settings)
+        return people_punch_store.owner_observations(s,who.tenant_id,start,end)
+
+    @app.get("/api/v1/admin/people/team-board")
+    def people_team_board(who: Who,s: Db,day: date | None=None,location_id: int | None=None):
+        scope=_z_scope(who)
+        now=settings.clock()
+        return people_team.board(s,who.tenant_id,day or services.business_date_for(now,settings),now,settings,scope,location_id)
+
+    @app.get("/api/v1/admin/people/clock-review")
+    def people_clock_review_list(who: Who,s: Db,day: date | None=None):
+        portal_enabled()
+        people_owner(who)
+        start,end=people_admin.business_window(day or services.business_date_for(settings.clock(),settings),settings)
+        return people_punch_review.period(s,who.tenant_id,start,end)
+
+    @app.post("/api/v1/admin/people/clock-review",status_code=201)
+    def people_clock_review_save(body: people_punch_review.ReviewIn,who: Who,s: Db):
+        portal_enabled()
+        people_owner(who)
+        row=people_save(s,lambda:people_punch_review.save(s,who.tenant_id,body,who.staff_id,settings.clock()))
+        return people_punch_review.out(row)
 
     def portal_enabled():
         if settings.demo_identity or settings.edge_device_id or settings.edge_state:
