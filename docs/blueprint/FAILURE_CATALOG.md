@@ -160,6 +160,7 @@ Koodi teistest süsteemidest ei kopeerita. Võetakse ainult rikkeklass ja disain
 | F155 | Inventuuris võrreldi loetud kogust alguse laoseisuga: enne oma riiuli lugemist müüdud kaup kanti teist korda maha | ülevaatus 28.12, korratud testiga (24, müüdi 2, loeti 22 → 20) | iga rea oma loendushetk; võrreldakse selle hetke seisuga | `tests/test_stocktake.py::test_goods_sold_before_their_shelf_is_counted_are_not_missing` |
 | F156 | Enne inventuuri toimunud müük või arve, mis jõudis raamatusse hiljem, muutis loetud laoseisu | ülevaatus 28.12, korratud testiga | hiljem saabunud varasem kanne tasaarvestatakse loendushetkel | `tests/test_stocktake.py::test_a_sale_from_before_the_count_that_arrives_after_it_leaves_the_counted_number` |
 | F158 | Pärast mahakandmise või liikumise salvestamist hüppas valik vaikselt nimekirja esimesele kaubale ja järgmine kanne tabas valet kaupa | brauseritest 28.12 | valik jääb tühjaks: „– vali kaup –“ | `tests_e2e/test_stock_time_ui.py::test_a_bottle_broken_before_the_count_is_booked_with_its_own_time` |
+| F159 | Hinna algusaeg loeti arvuti ajavööndis: teises vööndis arvutist sisestatud hind hakkas kehtima valel tunnil | ülevaatus 28.12, korratud testiga | sisestatud aeg on alati Eesti aeg (`one/dates.mjs`) | `tests_e2e/test_office_lists_ui.py::test_the_start_of_a_price_is_the_time_in_estonia` |
 
 ## Kontrollitavad esmased allikad
 

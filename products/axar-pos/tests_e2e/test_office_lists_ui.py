@@ -173,3 +173,38 @@ def test_the_next_person_starts_with_whole_lists():
     stock = (STATIC / "office/inventory.mjs").read_text(encoding="utf-8")
     assert re.search(r"function forgetPerson\(\) \{ forgetLists\(\);", app)
     assert "st.recFind = null" in stock[stock.index("function forget()"):][:600]
+
+
+def test_the_start_of_a_price_is_the_time_in_estonia(browser, page):  # noqa: F811
+    """F159: the box was read in the zone of the computer, so 08:00 typed in London started at 10:00."""
+    p = browser.new_context(timezone_id="Europe/London", viewport={"width": 1280, "height": 800}).new_page()
+    p.goto(f"{page.srv.base}/office/")
+    p.click("#office-tab-catalog")
+    p.locator(".cat-open", has_text="Latte").first.click()
+    p.locator(".cat-new-price").first.fill("4,10")
+    p.fill("#price-from", "2027-01-15T08:00")
+    with p.expect_request(lambda r: r.method == "POST" and "price" in r.url) as sent:
+        p.click("#price-submit")
+    assert sent.value.post_data_json["valid_from"].startswith("2027-01-15T06:00")
+    p.context.close()
+
+
+RAW = "document.body.innerText.match(/\\b\\d{4}-\\d{2}-\\d{2}\\b.{0,20}/g) || []"
+
+
+def test_no_view_shows_a_day_as_the_computer_keeps_it(lists):
+    """„2026-12-28“ is for the computer: every view of the office and the stockroom writes 28.12.2026."""
+    p = lists
+    seen = {}
+    for area in ("inventory", "office"):
+        p.click(f"#area-{area}")
+        tabs = p.locator(".office-tabs .category-btn")
+        expect(tabs.nth(9)).to_be_attached()                       # the menu of this area is drawn
+        for i in range(tabs.count()):
+            name = tabs.nth(i).inner_text()
+            tabs.nth(i).click()
+            p.wait_for_timeout(300)                                # the live stream never lets the network be idle
+            p.wait_for_function("!document.querySelector('.office-main').innerText.includes('Laadin')")
+            if raw := p.evaluate(RAW):
+                seen[name] = raw
+    assert seen == {}

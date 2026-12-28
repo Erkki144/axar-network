@@ -516,3 +516,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 @media(max-width:640px){.toolbar .section-label{display:none}.toolbar .search-wrap{flex:1 1 auto;order:0;width:auto;margin:0}.product-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .product:hover{transform:none;box-shadow:none;border-color:var(--brand-mid)}.product:active{transform:scale(.98)}
 @media(max-width:640px){.toolbar>div:first-child{display:none}}
+/* Payment, tables, kitchen and shift: nothing breaks in the middle, buttons do not touch */
+.quick-amounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr))}.quick-amounts button{padding:4px 8px;font-size:14px;white-space:nowrap}.quick-amounts button:first-child{grid-column:span 2}
+.workspace-body>*+#product-module{margin-top:18px}
+.ticket-start+.ticket-ready{margin-top:8px}.ticket-list li{font-size:16px}
+.stats-grid{gap:8px}.stat{padding:12px 16px;border-radius:12px}.stat strong{font-size:22px;margin-top:4px}.stat p{margin:4px 0 0}
+@media(min-width:981px){.stats-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}

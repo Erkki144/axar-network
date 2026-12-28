@@ -60,3 +60,32 @@ def test_twelve_products_in_four_groups_are_in_sight_at_once(browser, srv, w, h)
     assert p.locator("#product-grid .product").count() == 12
     last = p.locator("#product-grid .product").last.bounding_box()
     assert last["y"] + last["height"] <= h
+
+
+@pytest.mark.parametrize("w,h", [(1280, 800), (390, 844)])
+def test_every_view_of_the_till_is_tidy(browser, srv, w, h):
+    """Found on pictures 28.12: a day as 2026-12-28, amounts broken in the middle, buttons that touch."""
+    p = browser.new_context(viewport={"width": w, "height": h}).new_page()
+    p.goto(f"{srv.base}/one/")
+    p.wait_for_selector("#product-grid .product")
+    if p.locator("#open-drawer").is_visible():
+        open_drawer(p)
+    p.locator('#product-grid button[aria-label^="Lisa ostukorvi: Kohv,"]').click()
+    p.locator("#pay-button:visible, #mini-cart button:visible", has_text="Sularaha").first.click()
+    amounts = p.locator(".quick-amounts button")
+    expect(amounts.first).to_be_visible()
+    assert amounts.evaluate_all("x => x.filter((b) => b.scrollWidth > b.clientWidth).length") == 0
+    assert max(amounts.evaluate_all("x => x.map((b) => b.getBoundingClientRect().height)")) <= 50      # one line each
+    p.locator("#modal .primary-btn:visible").last.click()
+    expect(p.locator("#dialog-title")).to_have_text("Makse kinnitatud")
+    p.keyboard.press("Escape")
+    for view, there in (("tables", "#table-grid"), ("kitchen", ".ticket-ready"), ("pickup", "#view-root > *"), ("manager", "#report .stat >> nth=3")):
+        p.click(f"[data-mode={view}]")
+        expect(p.locator(there).first).to_be_visible()
+        assert p.evaluate("document.body.innerText.match(/\\b\\d{4}-\\d{2}-\\d{2}\\b/g)") is None, view
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), view
+        if view == "tables":
+            assert p.locator("#product-module").bounding_box()["y"] - (lambda b: b["y"] + b["height"])(p.locator("#table-grid").bounding_box()) >= 12
+        if view == "kitchen":
+            start, ready = p.locator(".ticket-start").first.bounding_box(), p.locator(".ticket-ready").first.bounding_box()
+            assert ready["y"] - start["y"] - start["height"] >= 8

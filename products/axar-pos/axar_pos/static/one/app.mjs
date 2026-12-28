@@ -10,7 +10,7 @@
 //   of the tenant sees the same bill. Each edit is a compare-and-swap on the
 //   order version, so a stale device gets 409 and reloads instead of
 //   overwriting; paying a bill closes it in the same server transaction.
-import { clock, today, when } from './dates.mjs';
+import { clock, day, today, when } from './dates.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
@@ -2115,7 +2115,7 @@ async function renderManager() {
         ['Müük', formatEuro(rep.total_cents), `${rep.sale_count} tšekki`],
         ['Tagastused', formatEuro(rep.refund_total_cents), `${rep.refund_count} tagastust`],
         ['Sularaha neto', formatEuro(rep.net_cash_cents), 'laekunud − tagastatud'],
-        ['Käibemaks neto', formatEuro(rep.net_vat_cents), rep.business_date],
+        ['Käibemaks neto', formatEuro(rep.net_vat_cents), day(rep.business_date)],
       ]) {
         const d = el('div', 'stat'); d.append(el('small', null, label), el('strong', null, value), el('p', null, note)); stats.append(d);
       }

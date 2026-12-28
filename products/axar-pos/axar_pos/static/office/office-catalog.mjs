@@ -9,7 +9,7 @@
 // This module only shows server answers and sends the manager's choices.
 import { createFileBox } from './file-box.mjs';
 import { codesOf, enterPresses, scanCodes, wrongField } from './fill.mjs';
-import { when } from '../one/dates.mjs';
+import { typedMoment, when } from '../one/dates.mjs';
 import { makeList } from './lists.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 
@@ -435,7 +435,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
         proposals.push({ product_id: p.id, price_list_id: row.price_list_id, price_cents: cents });
       }
       if (!proposals.length) { msg.replaceChildren(stateBox('error', 'Ühtegi hinda ei muudetud.')); return; }
-      const valid = from.value ? new Date(from.value).toISOString() : null;
+      const valid = from.value ? typedMoment(from.value) : null;
       try {
         for (const x of proposals) {
           await call('/api/v1/pricing/prices', { method: 'POST', body: { ...x, valid_from: valid, reason: reason.value.trim() || null } });
