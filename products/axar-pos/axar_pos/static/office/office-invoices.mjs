@@ -101,7 +101,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     );
     if (st.receipt) body.append(el('p', 'muted', `Otsin kõigist päevadest numbri „${st.receipt}“ järgi.`));
     if (!d.sales.length) {
-      body.append(stateBox('ok', st.receipt ? `Arvet „${st.receipt}“ ei leitud.`
+      body.append(stateBox('none', st.receipt ? `Arvet „${st.receipt}“ ei leitud.`
         : (st.from === st.to ? `${day(st.from)}: arveid pole.` : `${day(st.from)}–${day(st.to)}: arveid pole.`)));
     } else {
       body.append(invoiceList());

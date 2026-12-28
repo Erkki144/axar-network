@@ -147,6 +147,8 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 /* One look for every form (owner 26.12). 16px: an iPhone zooms the page into anything smaller.
    A hint is lighter than a value, so an empty box does not look filled. */
 .office-app input:not([type=checkbox]):not([type=radio]), .office-app select, .office-app textarea { font-size: 16px; }
+.office-app textarea { display: block; width: 100%; padding: 10px 12px; font-family: inherit; line-height: 1.5; border: 1px solid var(--edge); border-radius: 12px; background: var(--white); color: var(--ink); }
+.office-app #trace-run { width: auto; justify-self: start; }
 .office-app input::placeholder, .office-app textarea::placeholder { font-weight: 400; color: var(--quiet); opacity: 1; }
 /* What opens a form looks like something to press, and shows whether it is open. */
 .office-app details > summary { width: fit-content; gap: 8px; padding: 0 16px; border: 1px solid var(--brand-soft); border-radius: 12px;

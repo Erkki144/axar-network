@@ -328,7 +328,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     try { ({ data } = await call(`/api/v1/admin/drawers?business_date=${encodeURIComponent(st.shiftDay)}`)); }
     catch (e) { body.append(stateBox('error', errText(e))); return; }
     body.append(await dayClosing(body));
-    if (!data.drawers.length) { body.append(stateBox('ok', 'Sel päeval ei avatud ühtegi kassasahtlit.')); return; }
+    if (!data.drawers.length) { body.append(stateBox('none', 'Sel päeval ei avatud ühtegi kassasahtlit.')); return; }
     const list = el('ul', 'recon-list'); list.id = 'shift-list';
     for (const d of data.drawers) {
       const bad = d.status === 'closed' && d.variance_cents !== 0;
