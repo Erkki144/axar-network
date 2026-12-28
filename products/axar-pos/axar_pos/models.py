@@ -299,6 +299,8 @@ class PriceVersion(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     price_list_id: Mapped[int | None] = mapped_column(ForeignKey("price_lists.id"), nullable=True)
     price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # VAT-inclusive
+    # On a list only, with no price: the base price again. Without it a list price could never be taken away.
+    follows_base: Mapped[bool] = mapped_column(default=False)
     valid_from: Mapped[datetime]
     status: Mapped[str] = mapped_column(String(12), default="draft")
     reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -1862,6 +1864,8 @@ class Device(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
     failed_pin_attempts: Mapped[int] = mapped_column(Integer, default=0)
     pin_locked_until: Mapped[datetime | None] = mapped_column(nullable=True)
+    # A till with its own database: when it last said that its products and prices are the centre's.
+    goods_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
 class EnrollmentCode(Base):

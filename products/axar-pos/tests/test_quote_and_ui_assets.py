@@ -166,7 +166,9 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/inventory/recipes/import/preview'", "'/api/v1/inventory/recipes/import'",
         "'/api/v1/inventory/batch-recipes/import/preview'", "'/api/v1/inventory/batch-recipes/import'",
         "'/api/v1/pricing/prices/approve'",  # several proposals of somebody else at once (four eyes)
-        "'/api/v1/pricing/prices'", "`/api/v1/pricing/prices/${v.id}/approve`",
+        # the prices of one product at its places (proposals, all or none); a place leaves a shared list, no price changes
+        "`/api/v1/pricing/products/${p.id}/prices`", "`/api/v1/pricing/outlets/${x.id}/own-list`",
+        "`/api/v1/pricing/prices/${v.id}/approve`",
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",
         # margins: a price PROPOSAL (four eyes) and how much of a price the ingredients may cost (advice; audited)
         "'/api/v1/pricing/prices'", "'/api/v1/pricing/cost-limits'",

@@ -243,6 +243,20 @@ class CostLimitIn(Strict):
     product_id: Annotated[int | None, Field(strict=True, ge=1)] = None
 
 
+class PlacePriceIn(Strict):
+    """Neither id = the base price. ``price_cents`` None = not sold there, unless ``follows_base``."""
+    price_list_id: int | None = None
+    location_id: int | None = None
+    price_cents: PriceCents | None = None
+    follows_base: bool = False
+
+
+class ProductPricesIn(Strict):
+    prices: Annotated[list[PlacePriceIn], Field(min_length=1, max_length=500)]
+    valid_from: datetime | None = None
+    reason: Annotated[str | None, Field(max_length=200)] = None
+
+
 class DecisionIn(Strict):
     note: Annotated[str | None, Field(max_length=200)] = None
 
@@ -3206,7 +3220,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tenant_id, device_id = caller
         if device_id is None or not settings.secret_key:
             raise services.Forbidden("only an enrolled till has a catalogue of its own")
-        out = edge_catalog.answer(s, s.get(auth.Device, device_id), body.have, settings.secret_key)
+        out = edge_catalog.answer(s, s.get(auth.Device, device_id), body.have, settings.secret_key, settings.clock())
         s.commit()
         return out
 
@@ -4473,6 +4487,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                   price_cents=body.price_cents, valid_from=vf, reason=body.reason)
         s.commit()
         return catalog.version_out(v)
+
+    @app.post("/api/v1/pricing/products/{product_id}/prices", status_code=201)
+    def product_prices_propose(product_id: int, body: ProductPricesIn, who: CatalogWriter, s: Db):
+        """The base price and the prices of the places, all or none; a second person approves them."""
+        tenant_wide(who)
+        if body.valid_from is not None and body.valid_from.tzinfo is None:
+            raise HTTPException(422, "valid_from needs a time zone")
+        done = catalog.propose_product_prices(s, who.tenant_id, product_id, [x.model_dump() for x in body.prices],
+                                              actor=who.staff_id, now=settings.clock(), valid_from=body.valid_from, reason=body.reason)
+        changed_by(s, who, "pricing.prices_proposed", {"product": product_id, "versions": [v.id for v in done]})
+        s.commit()
+        return [catalog.version_out(v) for v in done]
+
+    @app.post("/api/v1/pricing/outlets/{location_id}/own-list", status_code=201)
+    def price_outlet_own_list(location_id: int, who: CatalogWriter, s: Db):
+        """Places that share a price list go apart. The prices stay the same until somebody changes one."""
+        tenant_wide(who)
+        pl = catalog.own_list(s, who.tenant_id, location_id, actor=who.staff_id, now=settings.clock())
+        changed_by(s, who, "pricing.own_list", {"location": location_id, "price_list": pl.id})
+        s.commit()
+        return {"id": pl.id, "name": pl.name}
 
     @app.get("/api/v1/pricing/prices/pending")
     def price_pending(who: CatalogWriter, s: Db):
