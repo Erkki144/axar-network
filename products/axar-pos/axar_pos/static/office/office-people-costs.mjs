@@ -1,24 +1,36 @@
 // PEOPLE owner view. No payroll payment, rates are explicit management inputs.
+import { clockReviewPanel } from './office-people-clock-review.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
+import { contractPanel } from './office-people-contracts.mjs';
 
 const API = '/api/v1/admin/people';
 const ZONE = 'Europe/Tallinn';
 const format = new Intl.DateTimeFormat('sv-SE', { timeZone: ZONE, year:'numeric', month:'2-digit',
   day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23' });
 const wall = iso => iso ? format.format(new Date(iso)).replace(' ', 'T') : '';
+const exactFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:ZONE,year:'numeric',month:'2-digit',
+  day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+const localNorm=v=>v?.length===16?v+':00':v;
+const wallExact=iso=>iso?exactFormat.format(new Date(iso)).replace(' ','T'):'';
+const displayWall=iso=>wallExact(iso).replace(/:00$/,'');
 // Match actual instants to the entered local wall time, never silently assume
 // a missing/ambiguous DST hour. User can enter a different or split time.
 function instant(value) {
   if (!value) return null;
-  const naive = Date.parse(value + ':00Z');
+  value=localNorm(value);
+  const naive = Date.parse(value + 'Z');
   if (!Number.isFinite(naive)) throw Error('Vigane kuupäev või kellaaeg.');
   const found = [];
   for (let offset=-14*60; offset<=14*60; offset+=15) {
     const dt = new Date(naive - offset*60000);
-    if (wall(dt.toISOString()) === value) found.push(dt.toISOString());
+    if (wallExact(dt.toISOString()) === value) found.push(dt.toISOString());
   }
   if (found.length !== 1) throw Error('See kellaaeg on ajamuutuse tõttu ebaselge või puudub. Jaga vahetus üheselt määratud osadeks.');
   return found[0];
+}
+function exactOrOriginal(value,original) {
+  if(original&&localNorm(value)===wallExact(original))return original;
+  return instant(value);
 }
 function money(value, signed=false) {
   const x = String(value).trim(); const neg = signed && x.startsWith('-');
@@ -28,16 +40,16 @@ function money(value, signed=false) {
 }
 const statusText = {draft:'Mustand', approved:'Kinnitatud', cancelled:'Tühistatud',
   missing:'Puudub', estimated:'Hinnang', estimate:'Hinnang', confirmed:'Kinnitatud sisend',
-  confirmed_input:'Kinnitatud sisend', incomplete:'Puudulik', working:'Tööl', on_break:'Pausil', working_elsewhere:'Teises kohas/ametis', not_recorded:'Tööle tulek registreerimata'};
+  confirmed_input:'Kinnitatud sisend', observed_working:'Tööl · kellast', observed_break:'Pausil · kellast', incomplete:'Puudulik', working:'Tööl', on_break:'Pausil', working_elsewhere:'Teises kohas/ametis', not_recorded:'Tööle tulek registreerimata'};
 const eur = n => n == null ? 'Puudub' : formatEuro(n);
 const plusDays=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
 const weekStart=day=>{const d=new Date(day+'T00:00:00Z');return plusDays(day,-((d.getUTCDay()+6)%7));};
 const hrs = n => n == null ? 'Puudub' : (n/3600).toLocaleString('et-EE',{maximumFractionDigits:2})+' h';
 
-export function createPeopleCostsOffice({call,el,stateBox,button,field,errText}) {
+export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,canClock,canContracts}) {
   let day = null, weekDay = null, generation=0;
-  let afterSave = null, rosterSearch='', rosterLocation='';
-  const input=(id,type='text',value='')=>{const x=el('input');x.id=id;x.type=type;x.value=value;return x;};
+  let afterSave = null, rosterSearch='', rosterLocation='',pendingOpen=null;
+  const input=(id,type='text',value='')=>{const x=el('input');x.id=id;x.type=type;if(type==='datetime-local')x.step='1';x.value=value;return x;};
   const select=(id,options,value)=>{const x=el('select');x.id=id;for(const [v,t] of options){const o=el('option',null,t);o.value=String(v);x.append(o);}if(value!=null)x.value=String(value);return x;};
   const names=(people,id)=>people.find(x=>String(x.id)===String(id))?.display_name || id;
   const placeName=(locations,id)=>locations.find(x=>String(x.id)===String(id))?.name || id;
@@ -97,8 +109,12 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText})
       for(const [label,anchor] of [['Ülevaade','result'],['Nädalagraafik','week'],['Tegelik tööaeg','work'],['Palgatingimused','pay'],['Töötaja ligipääs','portal'],['Kulud','cost'],['Jagatud kulud','shared'],['Päevakinnitus','close'],['Seadistused','settings']]){
         quick.append(button(label,'secondary-btn','people-nav-'+anchor,()=>body.querySelector('#people-section-'+anchor)?.scrollIntoView({block:'start'})));
       }
+      if(canClock?.())quick.append(button('Kella ülevaatus','secondary-btn','people-nav-clock',()=>body.querySelector('#people-section-clock')?.scrollIntoView({block:'start'})));
+      if(canContracts?.())quick.append(button('Lepingud','secondary-btn','people-nav-contracts',()=>body.querySelector('#people-section-contracts')?.scrollIntoView({block:'start'})));
       const resultHead=title('Müügikoha päevatulemus'); resultHead.id='people-section-result';
       body.replaceChildren(head,quick,el('p','muted','Juhtimisarvestus, mitte lõplik palgaarvestus. Müük käibemaksuta; kulu puudumisel kasumit ei oletata.'),resultHead);
+      if(canClock?.())body.insertBefore(clockReviewPanel({call,el,stateBox,button,field},day,staff,locations,positions,()=>{afterSave='work';return render(body);}),resultHead);
+      if(canContracts?.() && staff.length)body.insertBefore(contractPanel({call,el,stateBox,button,field},staff,terms),resultHead);
       const totals=el('dl','shift-figures people-summary');
       const incomplete=result.places.filter(r=>r.operating_result_cents==null).length;
       const unallocated=Object.values(result.shared_unallocated||{}).reduce((a,b)=>a+b,0);
@@ -110,7 +126,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText})
       body.append(totals,table(['Koht','Müük KM-ta','Kaubakulu','Tööjõukulu','Rent','Muud kulud','Laokadu','Tulemus','Seis'],result.places.map(r=>[
         r.name,eur(r.net_revenue_cents),eur(r.cogs_cents),eur(r.labour_cents),
         eur(r.rent_cents)+(r.rent_source==='recurring'?' · hinnang':''),eur(r.other_cents),eur(r.stock_loss_cents),
-        eur(r.operating_result_cents),r.zero_work_conflict?'Tööaja vastuolu':r.last_close&&r.last_close.snapshot.review_hash===r.review_hash?
+        eur(r.operating_result_cents),r.clock_pending_count?'Kella tõendid üle vaatamata':r.zero_work_conflict?'Tööaja vastuolu':r.last_close&&r.last_close.snapshot.review_hash===r.review_hash?
           (r.last_close.status==='confirmed'?'Kinnitatud':'Kinnitatud hinnang'):r.last_close?'Muudetud pärast kinnitamist':statusText[r.status]||r.status]),'people-result'));
       if(result.shared_cost_sources?.length) body.append(title('Jagatud kulud päevaks'),
         table(['Koht','Jagatud rent','Jagatud muud kulud'],result.places.map(r=>[r.name,eur(r.shared_rent_cents),eur(r.shared_other_cents)]),'people-shared-day'),
@@ -233,20 +249,20 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText})
         wk=select('people-work-kind',[['plan','Graafik'],['attendance','Tegelik töö']]),
         ws=select('people-work-status',[['draft','Mustand'],['approved','Kinnita'],['cancelled','Tühista']]),
         wstart=input('people-work-start','datetime-local',defaultWindow(day)[0]), wend=input('people-work-end','datetime-local',defaultWindow(day)[1]),
-        reason=input('people-work-reason'), breaks=el('div');let edited=null, fromWeek=false;
+        reason=input('people-work-reason'), breaks=el('div');let edited=null, fromWeek=false;const breakOriginals=new WeakMap();
       const editorTitle=el('p','people-editor-title','Uus vahetus');editorTitle.id='people-edit-title';
-      function addBreak(start='',end='',paid=false) {const a=input('','datetime-local',start),b=input('','datetime-local',end),r=el('div','inv-form'),c=el('input');
+      function addBreak(start='',end='',paid=false,original=null) {const a=input('','datetime-local',start),b=input('','datetime-local',end),r=el('div','inv-form'),c=el('input');
         c.type='checkbox';c.checked=paid;
         r.append(field('Paus algab',a),field('Paus lõpeb',b),field('Tasustatud paus',c),button('Eemalda paus','secondary-btn',null,()=>r.remove()));
-        r.dataset.break='1';breaks.append(r);}
+        r.dataset.break='1';if(original)breakOriginals.set(r,original);breaks.append(r);}
       const updateWorkLabels=()=>{ws.options[1].textContent=wk.value==='plan'?'Avalda töötajale':'Kinnita tööaeg';ws.options[2].textContent=wk.value==='plan'?'Tühista vahetus':'Tühista tööaeg';};
       wk.addEventListener('change',updateWorkLabels);updateWorkLabels();
       wf.append(editorTitle,field('Töötaja',wp),field('Koht',wl),jobField('Amet',job,'people-work-job-create'),field('Liik',wk),field('Olek',ws),
         field('Algus — Eesti aeg',wstart),field('Lõpp (tegelik avatud töö võib olla tühi)',wend),breaks,
         button('Lisa paus','secondary-btn','people-break-add',()=>addBreak()),field('Paranduse põhjus',reason));
       saveForm(wf,'Salvesta vahetus','people-work-save',()=>{if(!wl.value||!job.value.trim())throw Error('Vali müügikoht ja sisesta amet.');return {staff_id:wp.value,location_id:Number(wl.value),position:job.value.trim(),position_id:selectedJob(job.value,edited),
-        kind:wk.value,status:ws.value,starts_at:instant(wstart.value),ends_at:instant(wend.value),
-        breaks:[...breaks.children].map(r=>{const [a,b,c]=r.querySelectorAll('input');return {start:instant(a.value),end:instant(b.value),paid:c.checked};}),
+        kind:wk.value,status:ws.value,starts_at:exactOrOriginal(wstart.value,edited?.starts_at),ends_at:exactOrOriginal(wend.value,edited?.ends_at),
+        breaks:[...breaks.children].map(r=>{const [a,b,c]=r.querySelectorAll('input'),original=breakOriginals.get(r);return {start:exactOrOriginal(a.value,original?.start),end:exactOrOriginal(b.value,original?.end),paid:c.checked};}),
         series_id:edited?.series_id||null,expected_revision:edited?.revision||0,correction_note:reason.value.trim()};},'/work',body,()=>fromWeek?'week':'work');
       body.append(wf);
       function resetEditor(personId=peopleOpts[0][0],d=day,kind='plan') {
@@ -257,12 +273,30 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText})
       const cancelEdit=button('Loobu muutmisest','secondary-btn','people-work-cancel',()=>resetEditor());cancelEdit.hidden=true;wf.append(cancelEdit);
 
       const editWork=r=>{edited=r;fromWeek=false;editorTitle.textContent='Muudad vahetust · '+names(staff,r.staff_id);cancelEdit.hidden=false;wp.value=r.staff_id;wp.disabled=true;wk.value=r.kind;wk.disabled=true;updateWorkLabels();wl.value=String(r.location_id);job.value=r.position;job.dispatchEvent(new Event('input'));
-        ws.value=r.status;wstart.value=wall(r.starts_at);wend.value=wall(r.ends_at);reason.value='';breaks.replaceChildren();
-        r.breaks.forEach(b=>addBreak(wall(b.start),wall(b.end),b.paid));wf.scrollIntoView({block:'start'});};
+        ws.value=r.status;wstart.value=wallExact(r.starts_at);wend.value=wallExact(r.ends_at);reason.value='';breaks.replaceChildren();
+        r.breaks.forEach(b=>addBreak(wallExact(b.start),wallExact(b.end),b.paid,b));wf.scrollIntoView({block:'start'});};
+      const history=el('section','inv-form');history.id='people-work-history';history.hidden=true;
+      let historyGeneration=0;
+      async function showHistory(r){
+        const g=++historyGeneration;history.hidden=false;history.replaceChildren(el('p','muted','Laadin versiooniajalugu…'));
+        try{const {data:versions}=await call(API+'/work-history/'+encodeURIComponent(r.series_id));
+          if(g!==historyGeneration||!history.isConnected)return;
+          history.replaceChildren(title('Vahetuse versiooniajalugu · '+names(staff,r.staff_id)),
+            table(['Versioon','Olek','Koht / amet','Algus','Lõpp','Pausid','Muutmise põhjus','Salvestatud'],versions.map(v=>[
+              v.revision,statusText[v.status]||v.status,placeName(locations,v.location_id)+' · '+v.position,
+              displayWall(v.starts_at),displayWall(v.ends_at)||'—',v.breaks.map(b=>displayWall(b.start)+'–'+displayWall(b.end)+' '+(b.paid?'tasustatud':'tasustamata')).join('; '),
+              v.correction_note,displayWall(v.created_at)]),'people-work-history-table'),
+            button('Sulge ajalugu','secondary-btn','people-work-history-close',()=>{historyGeneration++;history.hidden=true;history.replaceChildren();}));
+          history.scrollIntoView({block:'start'});
+        }catch(e){if(g===historyGeneration)history.replaceChildren(stateBox('error',errText(e)));}
+      }
+      const workActions=r=>{const box=el('div');if(r.status!=='cancelled')box.append(button('Muuda','secondary-btn',null,()=>editWork(r)));
+        box.append(button('Ajalugu','secondary-btn',null,()=>showHistory(r)));return box;};
       body.append(table(['Töötaja','Koht','Amet','Liik','Algus','Lõpp','Olek',''],work.map(r=>[
         names(staff,r.staff_id),placeName(locations,r.location_id),r.position,r.kind==='plan'?'Graafik':'Tegelik',
-        wall(r.starts_at),wall(r.ends_at)||'Tööl',planState(r),
-        r.status==='cancelled'?'—':button('Muuda','secondary-btn',null,()=>editWork(r))]),'people-work'));
+        displayWall(r.starts_at),displayWall(r.ends_at)||'Tööl',planState(r),
+        workActions(r)]),'people-work'),history);
+      if(pendingOpen){const target=work.find(r=>r.series_id===pendingOpen);pendingOpen=null;if(target&&target.status!=='cancelled')queueMicrotask(()=>editWork(target));}
       const weekHead=title('Nädalagraafik');weekHead.id='people-section-week';body.append(weekHead);
       const nav=el('div','inv-head');
       nav.append(button('Eelmine nädal','secondary-btn','people-week-prev',()=>{weekDay=plusDays(monday,-7);render(body).then(()=>body.querySelector('#people-section-week')?.scrollIntoView({block:'start'}));}),
@@ -405,5 +439,5 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText})
       }
     }catch(e){if(mine===generation)body.replaceChildren(stateBox('error',errText(e)),button('Proovi uuesti','secondary-btn',null,()=>render(body)));}
   }
-  return {render};
+  return {render,openWork:(body,series,d)=>{day=d||day;weekDay=day;pendingOpen=series;return render(body);}};
 }

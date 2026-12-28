@@ -12,7 +12,8 @@ ONE=1_000_000
 
 
 @pytest.mark.parametrize("batch",[False,True],ids=["single","ordered-batch"])
-def test_main_warehouse_ten_outlets_chain_moves_and_sells_locally(shop,world,batch):
+@pytest.mark.parametrize("source",["receipt","opening"])
+def test_main_warehouse_ten_outlets_chain_moves_and_sells_locally(shop,world,batch,source):
     owner=shop["adm"]
     def made(r):
         assert r.status_code==201,r.text
@@ -26,10 +27,18 @@ def test_main_warehouse_ten_outlets_chain_moves_and_sells_locally(shop,world,bat
         locations[code]=p["id"];wh[code]=p["warehouses"][0]["id"]
     assert len(set(wh.values()))==11
     item=made(owner.post("/api/v1/inventory/items",{"sku":"COLA-SYN","name":"Coca-Cola 0,5 l","kind":"resale","uom":"pcs"}))["id"]
-    sup=made(owner.post("/api/v1/inventory/suppliers",{"code":"SUP-SYN","name":"Näidistarnija"}))["id"]
-    doc=made(owner.post("/api/v1/inventory/documents",{"supplier_id":sup,"warehouse_id":wh["MAIN"],"doc_type":"delivery_note",
-         "doc_no":"ZOO-SYN","doc_date":"2026-03-10","lines":[{"item_id":item,"qty_micro":48*ONE,"net_cents":3840,"vat_rate_bp":2400}]}))
-    assert owner.post(f"/api/v1/inventory/documents/{doc['id']}/post").status_code==200
+    if source=='opening':
+        base='/api/v1/inventory/opening-stock'
+        d=made(owner.post(base,{'warehouse_id':wh['MAIN'],'as_of':world.clock().isoformat(),
+            'source':'Synthetic signed opening sheet','lines':[{'item_id':item,'qty_micro':48*ONE,'value_cents':3840}]},
+            {'Idempotency-Key':'zoo-opening-48'}))
+        assert d['status']=='draft'
+        assert owner.post(base+'/'+d['id']+'/post',{'cutover_confirmed':True}).status_code==201
+    else:
+        sup=made(owner.post("/api/v1/inventory/suppliers",{"code":"SUP-SYN","name":"Näidistarnija"}))["id"]
+        doc=made(owner.post("/api/v1/inventory/documents",{"supplier_id":sup,"warehouse_id":wh["MAIN"],"doc_type":"delivery_note",
+             "doc_no":"ZOO-SYN","doc_date":"2026-03-10","lines":[{"item_id":item,"qty_micro":48*ONE,"net_cents":3840,"vat_rate_bp":2400}]}))
+        assert owner.post(f"/api/v1/inventory/documents/{doc['id']}/post").status_code==200
     product=made(owner.post("/api/v1/catalog/products",{"sku":"COLA","name":"Coca-Cola 0,5 l","base_price_cents":350}))
     approver=world.staff(owner,"Synthetic approver",[("manager",None)],"5921",grant=False)
     mgr=manager_office(shop,world,approver,login="synthetic-approver")

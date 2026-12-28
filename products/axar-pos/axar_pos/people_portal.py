@@ -154,7 +154,11 @@ def schedule(s,who,first,days,settings,now):
             "starts_at":r.starts_at.isoformat(),"ends_at":r.ends_at.isoformat() if r.ends_at else None,
             "paid_seconds":pa.calc.paid_in_window(seg,start,stop,now.replace(microsecond=0)),
             "status":r.status})
-    return {"name":who.staff_name,"company":who.tenant_name,"timezone":settings.business_timezone,
+    from .people_punch_review import period as clock_period
+    observations=[{"location":locs.get(r["location_id"],"Tundmatu koht"),"position":r.get("position_name"),
+                   "starts_at":r["starts_at"],"ends_at":r.get("ends_at"),"status":r["status"]}
+                  for r in clock_period(s,who.tenant_id,start,stop,who.staff_id)]
+    return {"clock_observations":observations,"name":who.staff_name,"company":who.tenant_name,"timezone":settings.business_timezone,
             "date_from":first.isoformat(),"days":days,"as_of":now.isoformat(),"shifts":sorted(result,key=lambda r:r["starts_at"]),
             "attendance":sorted(attendance,key=lambda r:r["starts_at"])}
 

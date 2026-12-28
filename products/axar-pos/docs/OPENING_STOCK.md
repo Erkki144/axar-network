@@ -1,0 +1,13 @@
+# Alginventuur: first stock balance
+
+The regular stocktake and opening stock have different accounting meanings. A regular count adjusts a running stock balance at its known cost. Opening stock imports an already-owned stock quantity and verified total carrying value at an explicitly confirmed cutover. It does not create supplier debt, revenue or COGS.
+
+## Workflow
+
+Office → Ladu → Inventuur → Alginventuur. Choose an as-yet unused warehouse, Tallinn cutover time, source document and existing stock items. Enter exact base quantity and total net carrying value in cents; explicit zero confirmation is required for genuinely zero-valued goods. The preview is an immutable stored draft. Correcting a draft creates a new intent and the earlier intent can be cancelled. Reload resumes the document from history. A tenant-wide manager or owner confirms the cutover. One committed opening per warehouse; other drafts cannot be posted. The stock ledger is the existing ledger, not a second balance. The confirmed document and movement are matched in reconciliation.
+
+The system refuses prior movements and known pending stock events. A stock-consuming sale with proof of an earlier actual sale time, recorded later, becomes a reconciliation exception rather than a silent green result. The responsible user must establish that a warehouse has not gone live and relevant prior offline devices have synchronized before confirming; the app cannot prove unseen offline transactions. A later receipt/sale/transfer uses the ordinary existing stock rules. Corrections of a posted opening value require a separate approved correction workflow; the original opening cannot be rewritten or cancelled. Accounting opening entry is a read-only proposal (inventory debit / opening clearing credit) awaiting a verified account mapping and real posting/acknowledgment, not an external posting claim. Pack scanning, import, lot/batch expiry, transit and advanced count workflows are subsequent complementary work; use existing product identity and ledger.
+
+Test oracle: 48 units at 80 cents = 3840 cents; three paired transfers between the main warehouse and outlets preserve total value and create no COGS; 9 sales leave 39 units / 3120 cents and 720 cents COGS. A duplicate confirm is one opening, and stale prepared intent after receiving stock is refused.
+
+Official design references: [ERPNext opening stock](https://docs.frappe.io/erpnext/opening-stock), [Odoo physical inventory](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/inventory/warehouses_storage/inventory_management/count_products.html).

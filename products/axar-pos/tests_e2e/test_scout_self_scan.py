@@ -24,7 +24,7 @@ from conftest import Server  # noqa: E402
 
 TILL_MENU = ["Kiirmüük", "Lauad", "Köök", "Väljastus", "Vahetus"]
 OFFICE_TABS = ["Täna", "AI abiline", "Müük", "Arved", "Ülekanded", "Vahetused", "Kaod", "Tooted ja hinnad", "Toorainekulu", "Kassamenüü", "Kohad ja kassad", "Lauad", "Köögid",
-               "Töötajad", "Töö ja kulud", "Seadmed", "Kooskõla", "Võrguühenduseta kirjed", "Kassa seaded"]
+               "Töötajad", "Meeskond", "Töö ja kulud", "Seadmed", "Kooskõla", "Võrguühenduseta kirjed", "Kassa seaded"]
 
 
 @pytest.fixture

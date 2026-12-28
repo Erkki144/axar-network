@@ -711,6 +711,24 @@ class WriteOffIn(Strict):
     lines: Annotated[list[WriteOffLineIn], Field(min_length=1, max_length=50)]
 
 
+class OpeningLineIn(Strict):
+    item_id: Id
+    qty_micro: Annotated[int, Field(strict=True, ge=1, le=10**15)]
+    value_cents: Annotated[int, Field(strict=True, ge=0, le=10**12)]
+    confirm_zero_value: Annotated[bool, Field(strict=True)] = False
+
+
+class OpeningPostIn(Strict):
+    cutover_confirmed: Annotated[bool, Field(strict=True)]
+
+
+class OpeningIn(Strict):
+    warehouse_id: Id
+    as_of: datetime
+    source: Annotated[str, Field(min_length=1, max_length=300)]
+    lines: Annotated[list[OpeningLineIn], Field(min_length=1, max_length=1000)]
+
+
 class CountIn(Strict):
     """#60 S1: a stocktake of one warehouse at the moment as_of (default now)."""
     warehouse_id: Id
@@ -1200,7 +1218,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             status = response.status_code
             response.headers["X-Request-ID"] = rid
-            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/")) or request.url.path=="/api/v1/admin/people/portal-invites":
+            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/","/api/v1/admin/people/contracts","/api/v1/admin/people/work-history/")) or request.url.path in ("/api/v1/admin/people/portal-invites","/api/v1/admin/people/punches","/api/v1/admin/people/clock-review","/api/v1/admin/people/team-board"):
                 response.headers["Cache-Control"]="no-store"
             for name, value in browser_guard.HEADERS.items():
                 response.headers.setdefault(name, value)
@@ -2625,7 +2643,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.rollback()
             raise services.Conflict("PEOPLE evidence changed; refresh and retry with the same request key") from None
 
-    from . import people_portal
+    from . import people_portal, people_punch_store, people_punch_review, people_team
+
+    @app.get("/api/v1/people/punches")
+    def people_punch_status(who: Who,s: Db):
+        return people_punch_store.self_status(s,who,settings)
+
+    @app.post("/api/v1/people/punches",status_code=201)
+    def people_punch_save(body: people_punch_store.PunchIn, who: Who, s: Db):
+        row=people_save(s,lambda:people_punch_store.record(s,who,body,settings))
+        return people_punch_store.out(row)
+
+    @app.get("/api/v1/admin/people/punches")
+    def people_punch_raw_list(who: Who, s: Db, day: date | None=None):
+        portal_enabled()
+        people_owner(who)
+        business_day=day or services.business_date_for(settings.clock(),settings)
+        start,end=people_admin.business_window(business_day,settings)
+        return people_punch_store.owner_observations(s,who.tenant_id,start,end)
+
+    @app.get("/api/v1/admin/people/team-board")
+    def people_team_board(who: Who,s: Db,day: date | None=None,location_id: int | None=None):
+        scope=_z_scope(who)
+        now=settings.clock()
+        return people_team.board(s,who.tenant_id,day or services.business_date_for(now,settings),now,settings,scope,location_id)
+
+    @app.get("/api/v1/admin/people/clock-review")
+    def people_clock_review_list(who: Who,s: Db,day: date | None=None):
+        portal_enabled()
+        people_owner(who)
+        start,end=people_admin.business_window(day or services.business_date_for(settings.clock(),settings),settings)
+        return people_punch_review.period(s,who.tenant_id,start,end)
+
+    @app.post("/api/v1/admin/people/clock-review",status_code=201)
+    def people_clock_review_save(body: people_punch_review.ReviewIn,who: Who,s: Db):
+        portal_enabled()
+        people_owner(who)
+        row=people_save(s,lambda:people_punch_review.save(s,who.tenant_id,body,who.staff_id,settings.clock()))
+        return people_punch_review.out(row)
 
     def portal_enabled():
         if settings.demo_identity or settings.edge_device_id or settings.edge_state:
@@ -2669,6 +2724,50 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def personal_ack(body: people_portal.AckIn, who: Who, s: Db):
         portal_enabled()
         return people_portal.acknowledge(s,who,body,settings.clock())
+
+    from . import people_contracts as pc
+
+    @app.get("/api/v1/admin/people/contracts")
+    def admin_contracts(who: Who,s: Db,staff_id: str | None=None):
+        portal_enabled()
+        return pc.listing(s,who,staff_id)
+
+    @app.post("/api/v1/admin/people/contracts",status_code=201)
+    def admin_contract_draft(body: pc.DraftIn,who: Who,s: Db):
+        portal_enabled()
+        r=people_save(s,lambda:pc.save_draft(s,who,body,require_box(),settings.clock()))
+        return pc.out(s,r)
+
+    @app.post("/api/v1/admin/people/contracts/transition",status_code=201)
+    def admin_contract_transition(body: pc.ReviewIn,who: Who,s: Db):
+        portal_enabled()
+        r=people_save(s,lambda:pc.transition(s,who,body,require_box(),settings.clock()))
+        return pc.out(s,r)
+
+    @app.get("/api/v1/admin/people/contracts/{series_id}")
+    def admin_contract_detail(series_id: str,who: Who,s: Db,revision: Annotated[int | None, Query(ge=1)]=None):
+        portal_enabled()
+        return people_save(s,lambda:pc.detail(s,who,series_id,require_box(),settings.clock(),revision))
+
+    @app.get("/api/v1/admin/people/contracts/{series_id}/history")
+    def admin_contract_history(series_id: str,who: Who,s: Db):
+        portal_enabled()
+        return pc.history(s,who,series_id)
+
+    @app.get("/api/v1/people/contracts")
+    def employee_contracts(who: Who,s: Db):
+        portal_enabled()
+        return pc.listing(s,who)
+
+    @app.get("/api/v1/people/contracts/{series_id}")
+    def employee_contract_detail(series_id: str,who: Who,s: Db):
+        portal_enabled()
+        return people_save(s,lambda:pc.detail(s,who,series_id,require_box(),settings.clock()))
+
+    @app.post("/api/v1/people/contracts/acknowledge")
+    def employee_contract_ack(body: pc.AckIn,who: Who,s: Db):
+        portal_enabled()
+        return people_save(s,lambda:pc.acknowledge(s,who,body,settings.clock()))
 
     from . import people_shared_cost
 
@@ -2753,6 +2852,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from . import people_positions
         ids=people_positions.linked_ids(s,who.tenant_id,[r.id for r in rows],kind="work")
         return [people_admin.work_out(r,ids.get(r.id)) for r in rows]
+
+    @app.get("/api/v1/admin/people/work-history/{series_id}")
+    def people_work_history(series_id: str, who: Who, s: Db):
+        people_owner(who)
+        from .models import PeopleWorkRevision
+        rows=list(s.scalars(select(PeopleWorkRevision).where(PeopleWorkRevision.tenant_id==who.tenant_id,
+                     PeopleWorkRevision.series_id==series_id).order_by(PeopleWorkRevision.revision.desc())))
+        if not rows:raise services.NotFound("work series not found")
+        return [people_admin.work_out(r) for r in rows]
 
     @app.post("/api/v1/admin/people/work", status_code=201)
     def people_work_save(body: people_admin.WorkIn, who: Who, s: Db):
@@ -4226,6 +4334,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/write-offs")
     def inv_write_offs(who: Stockkeeper, s: Db):
         return inventory.list_write_offs(s, who.tenant_id, who.visible_locations())
+
+    # Opening stock is a separate first-use balance, not an ordinary count gain.
+    from . import opening_stock
+
+    @app.post("/api/v1/inventory/opening-stock", status_code=201)
+    def inv_opening_prepare(body: OpeningIn, who: Stockkeeper, s: Db, response: Response,
+                            idempotency_key: Annotated[str, Header(min_length=8,max_length=64)]):
+        _own_warehouse(s,who,body.warehouse_id,"opening stock belongs to your own warehouse")
+        now=settings.clock()
+        row,created=opening_stock.prepare(s,who.tenant_id,warehouse_id=body.warehouse_id,as_of=body.as_of,
+            source=body.source,lines=[x.model_dump() for x in body.lines],key=idempotency_key,actor=who.staff_id,now=now,
+            audit=lambda event,row:changed_by(s,who,event,{"opening":row.id,"warehouse":row.warehouse_id,"value_cents":row.total_cents},now))
+        if not created:response.status_code=200
+        return opening_stock.out(s,row)
+
+    @app.get("/api/v1/inventory/opening-stock")
+    def inv_opening_list(who:Stockkeeper,s:Db):
+        return opening_stock.list_openings(s,who.tenant_id,who.visible_locations())
+
+    @app.get("/api/v1/inventory/opening-stock/{intent_id}")
+    def inv_opening_get(intent_id:str,who:Stockkeeper,s:Db):
+        row=opening_stock._intent(s,who.tenant_id,intent_id)
+        _own_warehouse(s,who,row.warehouse_id,"opening stock belongs to your own warehouse")
+        return opening_stock.out(s,row)
+
+    def opening_decide(row,who,s,response,action):
+        intent_id=row.id
+        if action=="posted":whole_company_sums(who)
+        now=settings.clock()
+        row,created=opening_stock.decide(s,who.tenant_id,intent_id,action=action,actor=who.staff_id,now=now,
+            bdate_for=lambda t:services.business_date_for(t,settings),
+            audit=lambda event,row:changed_by(s,who,event,{"opening":row.id,"warehouse":row.warehouse_id,"value_cents":row.total_cents},now))
+        response.status_code=201 if created else 200
+        return opening_stock.out(s,row)
+
+    @app.post("/api/v1/inventory/opening-stock/{intent_id}/post",status_code=201)
+    def inv_opening_post(intent_id:str,body:OpeningPostIn,who:Stockkeeper,s:Db,response:Response):
+        if not body.cutover_confirmed:
+            raise inventory.InvalidInventory("confirm that the warehouse has not gone live and all stock counts are verified")
+        row=opening_stock._intent(s,who.tenant_id,intent_id)
+        _own_warehouse(s,who,row.warehouse_id,"opening stock belongs to your own warehouse")
+        return opening_decide(row,who,s,response,"posted")
+
+    @app.post("/api/v1/inventory/opening-stock/{intent_id}/cancel",status_code=201)
+    def inv_opening_cancel(intent_id:str,who:Stockkeeper,s:Db,response:Response):
+        row=opening_stock._intent(s,who.tenant_id,intent_id)
+        _own_warehouse(s,who,row.warehouse_id,"opening stock belongs to your own warehouse")
+        return opening_decide(row,who,s,response,"cancelled")
 
     @app.post("/api/v1/inventory/counts", status_code=201)
     def inv_count_new(body: CountIn, who: Stockkeeper, s: Db):

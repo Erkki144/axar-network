@@ -408,13 +408,13 @@ def test_snapshots_are_tenant_isolated_append_only_and_the_migration_goes_both_w
     old, before = _migrate(url, "0046", down=True)
     assert (old, tables - before, before - tables) == ("0046", {"permission_snapshots", "kitchen_line_moves", "kitchen_line_deliveries",
                                                         "stock_levels", "form_answers", "purchase_orders", "purchase_order_lines", "supplier_invoice_notes", "supplier_credits", "supplier_credit_lines", "cost_limits",
-                                                        "receiving_sources", "stock_transfer_batches", "stock_transfer_intents", "menu_drafts", "menu_publications", "menu_device_acks", "sale_group_receipt_proofs", "sale_group_proofs",
+                                                        "receiving_sources", "stock_transfer_batches", "stock_transfer_intents", "stock_opening_intents", "stock_opening_decisions", "menu_drafts", "menu_publications", "menu_device_acks", "sale_group_receipt_proofs", "sale_group_proofs",
                                                         "product_stock_settings", "sales_warehouse_settings", "bank_line_decisions",
                                                         "people_pay_terms", "people_work_revisions", "people_day_cost_revisions",
                                                         "people_recurring_costs", "people_result_closes", "people_portal_invites",
                                                         "people_schedule_acks", "people_shared_cost_revisions", "people_shared_cost_weights",
                                                         "people_zero_work_reviews", "people_positions", "people_position_aliases",
-                                                        "people_position_links", "people_planning_settings"}, set())
+                                                        "people_position_links", "people_planning_settings", "people_punch_observations"}, set())
     assert _migrate(url, "head") == (version, tables)
     [row] = inbox(shop)
     assert row.status == "accepted" and row.entry_at is None    # the entry survives; only the new column was reset

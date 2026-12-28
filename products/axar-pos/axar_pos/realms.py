@@ -84,9 +84,13 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/sales/{sale_id}/receipt.txt": READ,
     "/api/v1/reports/daily": READ,
     "/api/v1/events/stream": READ,
+    "/api/v1/people/punches": POS,  # central authenticated enrolled till only
     "/api/v1/people/activate": PEOPLE,
     "/api/v1/people/login": PEOPLE,
     "/api/v1/people/schedule": PEOPLE,
+    "/api/v1/people/contracts": PEOPLE,
+    "/api/v1/people/contracts/{series_id}": PEOPLE,
+    "/api/v1/people/contracts/acknowledge": PEOPLE,
     "/api/v1/people/acknowledge": PEOPLE,
     # --- sign-in plumbing
     "/api/v1/auth/config": AUTH,

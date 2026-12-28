@@ -40,6 +40,9 @@ def save(s,tenant,body,actor,now,settings):
         if not body.no_allocated_labour:
             pa._bad("no attendance does not prove zero allocated labour cost")
         start,end=pa.business_window(body.business_date,settings)
+        from .people_punch_review import pending_by_location
+        if pending_by_location(s,tenant,start,end).get(body.location_id):
+            raise services.Conflict("unreviewed clock evidence prevents zero-work declaration")
         if any(r.location_id==body.location_id and r.status!="cancelled" and r.starts_at<end and
                (r.ends_at is None or r.ends_at>start) for r in pa.latest_work(s,tenant,kind="attendance")):
             raise services.Conflict("actual attendance exists; cannot declare no work")
