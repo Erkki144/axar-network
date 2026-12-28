@@ -115,7 +115,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/inventory/documents/${d.id}/cancel`", "`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`",
         # PRODUCT CORE G1: stock item groups and moving items between them (master data, audited, no stock)
         "'/api/v1/inventory/item-groups'", "`/api/v1/inventory/item-groups/${g.id}`", "`/api/v1/inventory/item-groups/${g.id}`",
-        "'/api/v1/inventory/items'", "'/api/v1/inventory/items/regroup'", "'/api/v1/inventory/items/regroup'",
+        "'/api/v1/inventory/items'", "'/api/v1/inventory/items/regroup'",
         # G8 Tootmine: a new finished good, its batch recipe and the batch recipe's live cost
         "'/api/v1/inventory/items'", "'/api/v1/inventory/recipes'", "'/api/v1/inventory/recipes/preview'",
         # G8 Laod: add a warehouse; rename it / make it the one the place's sales take stock from (audited)
@@ -157,6 +157,8 @@ def test_ui_has_no_client_side_money_authority():
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`",
         "'/api/v1/catalog/groups'", "'/api/v1/catalog/groups'", "`/api/v1/catalog/groups/${g.id}`",   # its own form, and beside a new product
+        # products between groups (a look, then the same), the groups' order, headings made into groups: no price changes
+        "'/api/v1/catalog/products/regroup'", "'/api/v1/catalog/groups/order'", "'/api/v1/catalog/old-headings/adopt'",
         # products from a file: a look (writes nothing), then exactly what was seen; prices stay proposals
         "'/api/v1/catalog/import/preview'", "'/api/v1/catalog/import'",
         "'/api/v1/pricing/lists/import/preview'", "'/api/v1/pricing/lists/import'",

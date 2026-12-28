@@ -26,7 +26,7 @@ def test_a_redraw_never_starts_the_forms_over():
     assert "newForm ??= newProductBox();" in FORM and FORM.count("newProductBox()") == 2
     calls = re.findall(r"openProduct\(body, [\w.]+(.*?)\);", FORM)
     redraws = [c for c in calls if "keep: true" in c]
-    assert len(redraws) == 3, "render() (for the whole company and for one place) and a new variant only redraw the card"
+    assert len(redraws) == 4, "render() (for the whole company and for one place), another group and a new variant only redraw the card"
 
 
 def _refusals(name):
@@ -123,7 +123,7 @@ def test_every_refusal_of_the_set_up_and_of_the_sign_in_is_said_in_estonian():
 def test_nothing_of_one_person_is_left_in_the_office_for_the_next():
     """F97: a PIN, an authenticator key and an enrolment code live in the office module. It starts anew for another person."""
     app = (ROOT / "static/office/app.mjs").read_text(encoding="utf-8")
-    assert "function forgetPerson() { inventoryUi.forget(); officeUi = newOffice(); }" in app
+    assert "function forgetPerson() { forgetLists(); inventoryUi.forget(); officeUi = newOffice(); }" in app
     assert app.count("forgetPerson();") == 2
 
 
