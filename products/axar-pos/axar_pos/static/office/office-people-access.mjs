@@ -1,6 +1,6 @@
 // Owner's editable PEOPLE rights; permissions and role scope are separate.
 // Server remains authoritative: this UI cannot give a login or broaden role scope.
-const labels={team_view:'Meeskonna vaade',plan_draft:'Graafiku koostamine/muutmine',plan_publish:'Graafiku avaldamine/tühistamine'};
+const labels={team_view:'Meeskonna vaade',plan_draft:'Graafiku koostamine/muutmine',plan_publish:'Graafiku avaldamine/tühistamine',attendance_review:'Tööaja tõendite ülevaatus',attendance_approve:'Ülevaadatud tööaja kinnitamine'};
 const modes=[['inherit','Rolli vaikimisi'],['allow','Lubatud'],['deny','Keelatud']];
 const keys=Object.keys(labels);
 export function createAccessEditor({call,el,stateBox,button,field,errText},staff) {
@@ -27,7 +27,7 @@ export function createAccessEditor({call,el,stateBox,button,field,errText},staff
         let view=inputs.team_view.value==='deny'?false:inputs.team_view.value==='allow'||!current.needs_review;
         if(inputs.team_view.value==='inherit'&&current.editable)view=true; // newly saved inheritance is the ordinary manager default
         const draft=view&&inputs.plan_draft.value==='allow',publish=draft&&inputs.plan_publish.value==='allow';
-        const chosen={team_view:view,plan_draft:draft,plan_publish:publish};
+        const chosen={team_view:view,plan_draft:draft,plan_publish:publish,attendance_review:view&&inputs.attendance_review.value==='allow',attendance_approve:view&&inputs.attendance_approve.value==='allow'};
         preview.textContent='Kehtivad praegu: '+keys.map(k=>labels[k]+': '+(l.effective[k]?'jah':'ei')).join(' · ');
         if(current.editable)preview.textContent+=' | Pärast salvestust: '+keys.map(k=>labels[k]+': '+(chosen[k]?'jah':'ei')).join(' · ');
       }
@@ -35,7 +35,7 @@ export function createAccessEditor({call,el,stateBox,button,field,errText},staff
     }
     if(!rows.length)content.append(el('p','muted','PEOPLE juhataja õiguste jaoks määra esmalt töötajale sobiv kontoriroll ja asukohad.'));
     if(current.editable&&rows.length){
-      const presets=el('div','q-actions');for(const [label,vals] of [['Ainult vaatab',['allow','deny','deny']],['Koostab graafikut',['allow','allow','deny']],['Koostab ja avaldab',['allow','allow','allow']]]){
+      const presets=el('div','q-actions');for(const [label,vals] of [['Ainult vaatab',['allow','deny','deny','deny','deny']],['Koostab graafikut',['allow','allow','deny','deny','deny']],['Koostab ja avaldab',['allow','allow','allow','deny','deny']],['Tööaja ülevaataja',['allow','deny','deny','allow','deny']],['Tööaja kinnitaja',['allow','deny','deny','deny','allow']]]){
         presets.append(button(label,'secondary-btn',null,()=>{for(const r of rows){keys.forEach((k,i)=>r.inputs[k].value=vals[i]);r.effective();}}));}
       content.prepend(el('p','muted','Kiirvalik rakendab eelistuse kõigile lubatud kohtadele; täpsusta vajadusel iga koht eraldi.'),presets);
       const reason=el('input');reason.id='people-right-reason';reason.maxLength=300;

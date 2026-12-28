@@ -54,3 +54,24 @@ The staff card also exposes the existing role-derived gates by location for
 comparison, clearly labeled as baseline (not editable and not a substitute for
 the route's further scope and device checks). A former employee's permission
 history remains readable to the owner, but not editable.
+
+## R10: separate actual-time actions
+
+Two additional default-deny capabilities, **Tööaja tõendite ülevaatus** and
+**Ülevaadatud tööaja kinnitamine**, reuse the immutable R9 per-person policy.
+Neither automatically implies the other; both require team view at the same
+site. Existing saved policies inherit denial for new capabilities. The owner
+may split review and confirmation between managers. The manager sees the raw
+observation, job, planned/actual times and break classification for permitted
+sites; no wage amounts/terms/contract details. Review creates a single draft,
+not confirmed hours, and cannot be done on one's own work. Approval only
+accepts an unchanged reviewed draft tied to exact authenticated observations;
+no manual time/term/warehouse changes and no own time approval. A revoked
+capability is checked before retry. The ordinary owner process remains able to
+handle complex corrections, and produces the existing date/location labour
+evidence; statutory payroll is not yet a part of this action.
+
+**Remaining:** editable attendance correction and absence workflows, HR
+document/signature and legal identity permissions, payroll close/export and
+financial views, fine-grained legacy POS/stock/reports and signed offline
+permissions. Do not equate approval of recorded time with legal payroll.

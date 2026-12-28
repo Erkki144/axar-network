@@ -1218,7 +1218,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             status = response.status_code
             response.headers["X-Request-ID"] = rid
-            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/","/api/v1/admin/people/contracts","/api/v1/admin/people/work-history/","/api/v1/admin/people/team-plan")) or ("/api/v1/admin/staff/" in request.url.path and request.url.path.endswith("/people-access")) or request.url.path in ("/api/v1/admin/people/portal-invites","/api/v1/admin/people/punches","/api/v1/admin/people/clock-review","/api/v1/admin/people/team-board"):
+            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/","/api/v1/admin/people/contracts","/api/v1/admin/people/work-history/","/api/v1/admin/people/team-plan","/api/v1/admin/people/team-clock")) or ("/api/v1/admin/staff/" in request.url.path and request.url.path.endswith("/people-access")) or request.url.path in ("/api/v1/admin/people/portal-invites","/api/v1/admin/people/punches","/api/v1/admin/people/clock-review","/api/v1/admin/people/team-board"):
                 response.headers["Cache-Control"]="no-store"
             for name, value in browser_guard.HEADERS.items():
                 response.headers.setdefault(name, value)
@@ -2648,7 +2648,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.rollback()
             raise services.Conflict("PEOPLE evidence changed; refresh and retry with the same request key") from None
 
-    from . import people_portal, people_punch_store, people_punch_review, people_team, people_access
+    from . import people_portal, people_punch_store, people_punch_review, people_team, people_access, people_delegated_time
 
     @app.get("/api/v1/people/punches")
     def people_punch_status(who: Who,s: Db):
@@ -2675,7 +2675,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now=settings.clock()
         data=people_team.board(s,who.tenant_id,day or services.business_date_for(now,settings),now,settings,scope,location_id)
         data["location_permissions"]={str(loc["id"]):(matrix or {}).get(loc["id"],{}) for loc in data["locations"]}
-        if any(v.get("plan_draft") for v in data["location_permissions"].values()):
+        if any(v.get("plan_draft") or v.get("attendance_review") for v in data["location_permissions"].values()):
             from .models import PeoplePosition
             data["jobs"]=[{"id":j.id,"name":j.name} for j in s.scalars(select(PeoplePosition).where(
                 PeoplePosition.tenant_id==who.tenant_id,PeoplePosition.active.is_(True)).order_by(PeoplePosition.name,PeoplePosition.id))]
@@ -2700,6 +2700,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def people_team_plan_save(body:people_admin.WorkIn,who:Who,s:Db):
         portal_enabled()
         return people_save(s,lambda:people_access.save_plan(s,who,body,settings.clock()))
+
+    @app.get("/api/v1/admin/people/team-clock")
+    def people_team_clock(who: Who,s: Db,day: date | None=None):
+        portal_enabled()
+        start,end=people_admin.business_window(day or services.business_date_for(settings.clock(),settings),settings)
+        return people_delegated_time.queue(s,who,start,end)
+
+    @app.post("/api/v1/admin/people/team-clock/review",status_code=201)
+    def people_team_clock_review(body:people_punch_review.ReviewIn,who: Who,s: Db):
+        portal_enabled()
+        return people_save(s,lambda:people_delegated_time.review_source(s,who,body,settings.clock()))
+
+    @app.post("/api/v1/admin/people/team-clock/approve",status_code=201)
+    def people_team_clock_approve(body:people_delegated_time.ApproveIn,who: Who,s: Db):
+        portal_enabled()
+        return people_save(s,lambda:people_delegated_time.approve(s,who,body,settings.clock()))
 
     @app.get("/api/v1/admin/people/clock-review")
     def people_clock_review_list(who: Who,s: Db,day: date | None=None):

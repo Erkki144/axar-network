@@ -1182,7 +1182,8 @@
         "F145",
         "F160",
         "F161",
-        "F162"
+        "F162",
+        "F163"
       ],
       "backend": [
         {
@@ -1400,6 +1401,14 @@
         {
           "node": "tests/test_people_access.py::test_person_role_change_invalidates_old_delegated_rights",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_delegated_time.py::test_two_distinct_manager_capabilities_review_and_approve_without_wage_access",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_delegated_time.py::test_manager_cannot_review_own_raw_time",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -1457,6 +1466,10 @@
         },
         {
           "node": "tests_e2e/test_people_access_ui.py::test_owner_staff_rights_control_manager_planning_without_pay_access",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_delegated_time_ui.py::test_manager_time_permissions_two_distinct_mobile_workflows",
           "minimum_cases": 1
         }
       ]

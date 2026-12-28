@@ -1,7 +1,8 @@
 // Operational team board only. No private HR, payroll or grant changes.
+import { teamClock } from "./office-team-clock.mjs";
 import { teamPlanner } from "./office-team-plan.mjs";
 export function createPeopleTeamOffice({call,el,stateBox,button,field,errText,openCosts,canPlan}) {
-  let day=null,place='',search='',group='places',generation=0;
+  let day=null,place='',search='',group='places',generation=0,clockOpen=false;
   const text={published:'Avaldatud',draft:'Mustand',approved:'Kinnitatud',observed_working:'Tööl · registreeritud',
     observed_break:'Pausil · registreeritud',open:'Avatud',recorded_open:'Avatud käsikande järgi',unreviewed:'Kontrollimata',
     held:'Vajab selgitust',inconsistent:'Vastuolu',upcoming:'Tulekul',not_recorded:'Tööle tulek registreerimata',
@@ -23,6 +24,7 @@ export function createPeopleTeamOffice({call,el,stateBox,button,field,errText,op
       if(openCosts&&canPlan?.())controls.append(button('Graafik ja tööaeg','secondary-btn','team-planning',()=>openCosts()));
       else if(planner.available)controls.append(button('Uus vahetus','primary-btn','team-plan-new',()=>planner.add(place)));
       body.replaceChildren(title,el('p','muted','Seis '+new Intl.DateTimeFormat('et-EE',{timeZone:data.timezone,hour:'2-digit',minute:'2-digit'}).format(new Date(data.as_of))+' · ainult kinnitatud serveriandmed. Registreerimata ei tähenda puuduvat töötajat.'),controls,planner.panel,list);
+      if(!canPlan?.()&&Object.values(data.location_permissions||{}).some(p=>p.attendance_review||p.attendance_approve))body.append(teamClock({call,el,stateBox,button,field,errText},data,()=>render(body),{auto:clockOpen,onOpen:()=>{clockOpen=true;}}));
       if(!data.locations.length){list.append(stateBox('warning','Sulle ei ole praegu määratud ühtegi nähtavat müügikohta.'));return;}
       const employees=new Map(data.employees.map(x=>[x.id,x]));
       const names=new Map(data.locations.map(x=>[x.id,x.name]));

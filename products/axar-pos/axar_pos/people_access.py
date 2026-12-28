@@ -12,10 +12,10 @@ from sqlalchemy import select
 from . import auth,people_admin as pa,people_positions as jobs,services
 from .models import Location,Staff,PeopleAccessRevision as Revision,PeopleWorkRevision,PeoplePosition,Register
 
-Capability=Literal["team_view","plan_draft","plan_publish"]
+Capability=Literal["team_view","plan_draft","plan_publish","attendance_review","attendance_approve"]
 Mode=Literal["inherit","allow","deny"]
-CAPABILITIES=("team_view","plan_draft","plan_publish")
-DEFAULT={"team_view":True,"plan_draft":False,"plan_publish":False}
+CAPABILITIES=("team_view","plan_draft","plan_publish","attendance_review","attendance_approve")
+DEFAULT={"team_view":True,"plan_draft":False,"plan_publish":False,"attendance_review":False,"attendance_approve":False}
 
 class Rule(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -23,6 +23,8 @@ class Rule(BaseModel):
     team_view: Mode="inherit"
     plan_draft: Mode="inherit"
     plan_publish: Mode="inherit"
+    attendance_review: Mode="inherit"
+    attendance_approve: Mode="inherit"
 
 class PolicyIn(pa.Input):
     expected_revision: pa.Rev=0
@@ -64,6 +66,8 @@ def _matrix(st,latest,locations):
         effective={k:(True if owner else valid and (DEFAULT[k] if modes[k]=="inherit" else modes[k]=="allow")) for k in CAPABILITIES}
         effective["plan_draft"] &= effective["team_view"]
         effective["plan_publish"] &= effective["plan_draft"]
+        effective["attendance_review"] &= effective["team_view"]
+        effective["attendance_approve"] &= effective["team_view"]
         result.append({"location_id":loc,"name":locations[loc],"rules":modes,"effective":effective})
     return result, bool(latest and not valid)
 
@@ -115,8 +119,8 @@ def save(s,who,staff_id,body,now):
                  created_by=who.staff_id,created_at=now)
     # Reject misleading choices rather than imply an independent write works without view/draft.
     for r in data:
-        if r["team_view"]=="deny" and (r["plan_draft"]=="allow" or r["plan_publish"]=="allow"):
-            raise services.DomainError("planning requires team view")
+        if r["team_view"]=="deny" and any(r[k]=="allow" for k in CAPABILITIES if k!="team_view"):
+            raise services.DomainError("operational permissions require team view")
         if r["plan_publish"]=="allow" and r["plan_draft"]!="allow":
             raise services.DomainError("publication requires explicit planning permission")
     s.add(row);s.flush()
