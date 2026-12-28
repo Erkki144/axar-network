@@ -34,6 +34,7 @@
   "test_cash_drawer_ui.py": [
    "finantsid"
   ],
+  "test_prep_plan_ui.py": ["ladu", "retseptuur"],
   "test_production_ui.py": ["ladu", "retseptuur"],
   "test_exact_quantity_ui.py": ["ladu", "retseptuur"],
   "test_kitchen_units_ui.py": ["ladu", "retseptuur"],

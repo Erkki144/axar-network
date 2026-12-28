@@ -313,6 +313,11 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .margin-card { padding: 14px 16px; border: 1px solid #d5e0dc; border-left: 4px solid #b7791f; border-radius: 12px; background: #fff; overflow-wrap: anywhere; }
 .margin-card > strong { font-size: 17px; }
 .margin-card p { margin: 4px 0; }
+.prep-plan { display: grid; gap: 12px; margin-bottom: 24px; }
+.prep-plan:empty { display: none; }
+.prep-days { display: flex; flex-wrap: wrap; gap: 8px; }
+.prep-days [aria-pressed="true"] { background: #1b3a47; border-color: #1b3a47; color: #fff; }
+.prep-row .primary-btn { margin-top: 8px; }
 .margin-form { margin-top: 10px; }
 .margin-form .inv-field { flex: 0 1 300px; margin: 0; }
 .office-app .margin-limit > button, .office-app .margin-form > button, .office-app .margin-own-off { width: auto; min-height: 48px; }
