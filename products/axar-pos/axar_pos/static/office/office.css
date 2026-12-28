@@ -483,12 +483,12 @@ td > .cnt-at { margin-left: 8px; }
 .grp-mover { position: sticky; top: 8px; z-index: 3; padding: 10px 12px; margin: 8px 0; border: 1px solid var(--brand); border-radius: 12px; background: var(--white); }
 .office-app .grp-mover .grp-move { margin: 0; } .grp-count { align-self: center; min-width: 110px; } .grp-plan > p { margin: 8px 0; }
 .grp-plan-list { max-height: 180px; overflow-y: auto; }
-.cat-products td:first-child .grp-pick { min-width: 36px; justify-content: flex-start; margin-left: -36px; vertical-align: middle; }
-.cat-products td:first-child:has(.grp-pick) { padding-left: 48px; } .cat-products .num, .cat-products .cat-stock-mode { white-space: nowrap; }
+.cat-products td:first-child .grp-pick { min-width: 48px; justify-content: flex-start; margin-left: -48px; vertical-align: middle; }
+.cat-products td:first-child:has(.grp-pick) { padding-left: 60px; } .cat-products .num, .cat-products .cat-stock-mode { white-space: nowrap; }
 .grp-pane > .q-actions { margin-bottom: 10px; }
 @media (min-width: 981px) and (hover: hover) and (pointer: fine) {
   .grp-wrap { grid-template-columns: 200px minmax(0, 1fr); } .grp-tree { gap: 2px; } .office-app .grp-node { min-height: 34px; font-size: 14px; }
-  .grp-pick { min-height: 32px; } .office-app .grp-tools .secondary-btn { flex: 1 1 auto; }
+  .grp-pick { min-height: 32px; } .cat-products td:first-child .grp-pick { min-width: 36px; margin-left: -36px; } .cat-products td:first-child:has(.grp-pick) { padding-left: 48px; } .office-app .grp-tools .secondary-btn { flex: 1 1 auto; }
 }
 .grp-left .new-item { margin-top: 12px; } .grp-left .cat-form { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 720px) {
