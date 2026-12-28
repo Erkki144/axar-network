@@ -27,9 +27,10 @@ Rules (each has a test in ``tests/test_inventory.py``):
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
@@ -45,6 +46,7 @@ from .models import (
     Location,
     PriceVariance,
     Product,
+    ProductBarcode,
     ProductionBatch, PurchaseOrder,
     ReceivingCheck,
     Recipe,
@@ -1783,18 +1785,18 @@ def create_count(s: Session, tenant_id: str, *, warehouse_id: int, as_of: dateti
     return c
 
 
-def set_count_lines(s: Session, tenant_id: str, count_id: str, lines: list[tuple[int, int | None, bool]],
+def set_count_lines(s: Session, tenant_id: str, count_id: str, lines: list[tuple],
                     *, now: datetime) -> StockCount:
-    """Enter counted quantities [(item_id, counted_qty_micro or None, confirm_zero)] on a draft. A number sent
-    again unchanged keeps the moment it was counted."""
+    """Enter counted quantities [(item_id, counted_qty_micro or None, confirm_zero[, seconds since counted])] on a
+    draft. A number sent again unchanged keeps the moment it was counted."""
     c = _count(s, tenant_id, count_id, lock=True)
     if c.status != "draft":
         raise CountNotDraft(f"this count is {c.status}: it cannot be changed")
-    if len({i for i, _, _ in lines}) != len(lines):
+    if len({ln[0] for ln in lines}) != len(lines):
         raise InvalidInventory("each item once")
     existing = {ln.item_id: ln for ln in s.scalars(select(StockCountLine).where(
         StockCountLine.tenant_id == tenant_id, StockCountLine.count_id == c.id))}
-    for item_id, counted, zero in lines:
+    for item_id, counted, zero, *ago in lines:
         if counted is not None and counted < 0:
             raise InvalidInventory("a counted quantity cannot be negative")
         _item(s, tenant_id, item_id)
@@ -1803,7 +1805,7 @@ def set_count_lines(s: Session, tenant_id: str, count_id: str, lines: list[tuple
             ln = StockCountLine(tenant_id=tenant_id, count_id=c.id, item_id=item_id)
             s.add(ln)
         if counted != ln.counted_qty_micro:
-            ln.counted_at = now if c.as_you_go and counted is not None else None
+            ln.counted_at = max(now - timedelta(seconds=sum(ago)), c.as_of) if c.as_you_go and counted is not None else None
         ln.counted_qty_micro = counted
         ln.confirm_zero = bool(zero)
     s.commit()
@@ -1867,8 +1869,7 @@ def post_count(s: Session, tenant_id: str, count_id: str, *, actor: str, now: da
     later = _counted_later(s, c, lines)
     if later:
         s.rollback()
-        raise CountOrder(f"item(s) {', '.join(map(str, later))} were counted later in a count that is already posted: "
-                         "count them again")
+        raise CountOrder(f"counted later in a count that is already posted: {', '.join(sorted(_item(s, tenant_id, i).name for i in later))}")
     zero = [ln.item_id for ln in lines if ln.counted_qty_micro == 0 and not ln.confirm_zero]
     if zero:
         s.rollback()
@@ -1904,6 +1905,21 @@ def post_count(s: Session, tenant_id: str, count_id: str, *, actor: str, now: da
     return _count(s, tenant_id, count_id, lock=False), True
 
 
+def _count_helps(s: Session, tenant_id: str, items: dict[int, Item]) -> tuple[dict, dict, dict]:
+    """What finds the goods at the shelf: their cases (the largest first), the codes on them, their group."""
+    from .item_groups import list_groups
+    packs, codes = defaultdict(list), defaultdict(list)
+    for p in s.scalars(select(ItemPack).where(ItemPack.tenant_id == tenant_id, ItemPack.item_id.in_(items), ItemPack.active)
+                       .order_by(ItemPack.qty_micro.desc(), ItemPack.id)):
+        packs[p.item_id].append({"name": p.name, "qty_micro": p.qty_micro, "barcode": p.barcode})
+    for item_id, code in s.execute(select(Product.stock_item_id, ProductBarcode.code)
+                                   .join(ProductBarcode, and_(ProductBarcode.product_id == Product.id, ProductBarcode.tenant_id == tenant_id))
+                                   .where(Product.tenant_id == tenant_id, Product.stock_mode == "item", Product.stock_item_id.in_(items))
+                                   .order_by(ProductBarcode.code)):
+        codes[item_id].append(code)
+    return packs, codes, {g["id"]: g["path"] for g in list_groups(s, tenant_id)}
+
+
 def count_out(s: Session, c: StockCount, *, blind: bool = False) -> dict:
     """A count with one line per item that has stock in the warehouse (or was entered).
     ``blind`` hides the book quantities and differences, so the counter is not led by them."""
@@ -1927,13 +1943,15 @@ def count_out(s: Session, c: StockCount, *, blind: bool = False) -> dict:
             else _book_at(s, c.tenant_id, c.warehouse_id, c.as_of)
         book.update({i: 0 for i, ln in stored.items() if ln.counted_qty_micro is not None})
         book.update(_book_when_counted(s, c))
+    packs, codes, groups = _count_helps(s, c.tenant_id, items)
     out_lines, gain, loss, counted = [], 0, 0, 0
     for i in sorted(ids, key=lambda i: (items[i].name.lower(), i)):
         ln, it, bal = stored.get(i), items[i], bals.get(i)
         row = {"item_id": i, "sku": it.sku, "name": it.name, "uom": it.uom,
                "counted_qty_micro": ln.counted_qty_micro if ln else None,
                "confirm_zero": bool(ln.confirm_zero) if ln else False,
-               "counted_at": ln.counted_at.isoformat() if ln and ln.counted_at else None}
+               "counted_at": ln.counted_at.isoformat() if ln and ln.counted_at else None,
+               "group": groups.get(it.group_id), "packs": packs.get(i, []), "barcodes": codes.get(i, [])}
         if row["counted_qty_micro"] is not None:
             counted += 1
         if not blind:

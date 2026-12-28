@@ -27,6 +27,17 @@ asukoha ladu)
 
 ## Inventuur
 
+**Iga kaup võrreldakse selle hetke laoseisuga, mil ta loeti (F155, 28.12).** Loendamise ajal võib müüa. Enne võrreldi
+kõike inventuuri alguse seisuga: 24 pudelist müüdi 2, riiulist loeti õiged 22 ja programm kandis veel 2 maha.
+
+- Ilma `as_of` väärtuseta alustatud inventuuris (`as_you_go`) saab rida oma loendushetke `counted_at`. Sama arvu
+  korduv saatmine hetke ei muuda. `counted_ago_s` ütleb, kui kaua rida ühendust ootas.
+- Antud `as_of` tähendab, et kõik loeti sel hetkel ja kantakse paberilt sisse. Nii käituvad ka enne 0085 alustatud mustandid.
+- Kui sama kauba on teine, juba kinnitatud inventuur hiljem üle lugenud, tuleb 409 `count_order` koos kauba nimega.
+- Allpool tähendab „loendushetk“ või `as_of` esimesel juhul rea enda hetke.
+- Piir: kassa, mis müüs enne loendushetke ilma ühenduseta ja saadab müügi alles pärast kinnitamist, vähendab laoseisu
+  veel kord. Kinnita inventuur siis, kui kassad on ühenduses.
+
 | Samm | Päring | Reegel |
 |---|---|---|
 | Alusta | `POST /inventory/counts {warehouse_id, as_of?, note?}` | `as_of` (vaikimisi praegu) ei tohi olla tulevikus ega varasem kui selle lao viimane kinnitatud inventuur (409 `count_order`) |

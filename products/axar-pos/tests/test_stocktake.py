@@ -230,7 +230,8 @@ def test_blind_view_hides_book_quantities_and_differences(st):
     enter(st, c["id"], [(st["potato"], 9 * KG, False)])
     blind = st["m"].get(f"/api/v1/inventory/counts/{c['id']}?blind=true").json()
     assert blind["blind"] is True and "gain_cents" not in blind["summary"]
-    assert all(set(x) == {"item_id", "sku", "name", "uom", "counted_qty_micro", "confirm_zero", "counted_at"}
+    assert all(set(x) == {"item_id", "sku", "name", "uom", "counted_qty_micro", "confirm_zero", "counted_at",
+                          "group", "packs", "barcodes"}
                for x in blind["lines"])
     seen = st["m"].get(f"/api/v1/inventory/counts/{c['id']}").json()
     assert next(x for x in seen["lines"] if x["item_id"] == st["potato"])["book_qty_micro"] == 10 * KG

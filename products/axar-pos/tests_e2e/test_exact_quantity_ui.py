@@ -85,13 +85,13 @@ def test_resaving_a_stock_count_keeps_the_counted_quantity(page):  # noqa: F811
     p.click("#cnt-new")
     field = p.locator("tr", has_text="Kohvioad").locator(".cnt-qty")
     field.fill("9,9875")
-    p.click("#cnt-save")
+    field.press("Tab")
+    expect(p.locator("#cnt-saved")).to_have_text("Kõik loetu on salvestatud.")
     for _ in range(2):                                                  # leave, come back, save again
         p.click("#cnt-back")
         p.locator(".cnt-open").first.click()
         expect(field).to_have_value("9,9875")
-        p.click("#cnt-save")
-        p.wait_for_function("() => !document.querySelector('#cnt-save')?.disabled")
+        field.press("Tab")
     count = get(p.srv, "counts")[0]["id"]
     line = next(x for x in get(p.srv, f"counts/{count}")["lines"] if x["name"] == "Kohvioad")
     assert line["counted_qty_micro"] == 9_987_500

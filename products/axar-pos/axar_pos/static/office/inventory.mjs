@@ -5,6 +5,7 @@ import { press } from './once.mjs';
 import { createFileBox } from './file-box.mjs';
 import { enterPresses, nextField, onEnter, unsavedWork, wrong, wrongField } from './fill.mjs';
 import { said } from './stock-words.mjs';
+import { byCode, countSaver, matches, reviewOf } from './stock-count.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
 import { pressOver } from '../one/press.mjs';
 
@@ -98,7 +99,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     ordered: new Map(), extra: new Map(), arriving: null,   // typed in the order list, goods added to it by hand; the order whose goods came
     kept: new Map(), recipes: new Map() };         // unsaved work: a tab's page, and recipes by product
   let root = null; let current = null;             // the page on screen: {tab, body}
-  const work = unsavedWork();
+  const work = unsavedWork(); let saver = null;     // saver: counted numbers on their way (stock-count.mjs)
 
   async function loadMasters() {
     const [items, suppliers, warehouses, offers] = await Promise.all([
@@ -255,7 +256,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     return bar;
   }
   /** Another person signed in: nothing of the previous one stays. */
-  function forget() { current = null; st.look = null; st.kept.clear(); st.recipes.clear(); work.clear(); st.last = {}; st.card = null; st.count = null; st.order = null; st.find = {};
+  function forget() { saver?.stop(); saver = null; current = null; st.look = null; st.kept.clear(); st.recipes.clear(); work.clear(); st.last = {}; st.card = null; st.count = null; st.order = null; st.find = {};
     st.ordered.clear(); st.extra.clear(); st.arriving = null; }
 
   /** A box on a line of many: as field(), sized by what it holds. */
@@ -2461,8 +2462,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   async function renderCounts(body, flash) {
     const { data: counts } = await api('/api/v1/inventory/counts');
     body.replaceChildren(el('div', 'section-label', 'Inventuur'),
-      el('p', 'muted', 'Loe kaup üle. Kinnitamisel kantakse vahe (ülejääk või puudujääk) lattu keskmise omahinnaga. ' +
-        'Pärast loendushetke tehtud müügid jäävad alles.'));
+      el('p', 'muted', 'Loe kaup riiul riiuli haaval üle. Müüa võib samal ajal: iga kaupa võrreldakse selle hetke laoseisuga, mil sa selle lugesid.'));
     if (flash) body.append(stateBox('ok', flash));
     const wh = el('select'); wh.id = 'cnt-wh';
     const mayAct = fillOwn(wh);
@@ -2515,7 +2515,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
 
   /** Sales made before the count are still on their way to the stock, so the shown differences are not
    * final. Say so, and update only the book columns when they arrive: typed quantities stay. */
-  async function followBook(c, tb, sumLine) {
+  async function followBook(c, sumLine, take) {
     const note = stateBox('unconfirmed', 'Viimased müügid jõuavad alles laoseisu. Vahed uuenevad ise.');
     note.classList.add('cnt-pending'); sumLine.after(note);
     for (let i = 0; i < PENDING_TRIES; i += 1) {
@@ -2524,11 +2524,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       let now;
       try { ({ data: now } = await api(`/api/v1/inventory/counts/${c.id}`)); } catch { continue; }
       if (!note.isConnected || now.status !== 'draft') return;
-      for (const ln of now.lines) {
-        const tr = [...tb.children].find((x) => x.dataset.item === ln.sku);
-        if (tr) bookCells(ln).forEach((cell) => tr.querySelector(`.${cell.classList[1]}`).replaceWith(cell));
-      }
-      sumLine.textContent = summaryText(now.summary, false);
+      take(now);
       if (!now.pending_stock_events) { note.remove(); return; }
     }
     note.textContent = 'Mõni müük pole ikka veel laoseisu jõudnud. Näidatud vahed ei ole lõplikud.';
@@ -2542,110 +2538,216 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const { data: c } = await api(`/api/v1/inventory/counts/${opened.id}${blind ? '?blind=true' : ''}`);
     if (gen !== countGen || st.count !== opened) return;           // F85: a newer view was opened meanwhile
     const draft = c.status === 'draft';
+    saver?.stop(); saver = null;
     body.replaceChildren();
     const back = el('button', 'secondary-btn', '← Kõik inventuurid'); back.type = 'button'; back.id = 'cnt-back';
     // What was counted goes into the count before the page changes; it moves no stock (a count in progress).
-    const leave = async () => {
-      if (!draft || !work.in(table)) return true;
-      try { return await save(); } catch (e) { msg.replaceChildren(stateBox('error', `${errText(e)} Loetud kogused on siin alles.`)); return false; }
-    };
+    const leave = async () => (!draft || saveAll());
     press(back, 'click', async () => { if (await leave() && st.count === opened) { work.settle(body); st.count = null; await renderCounts(body); } });
     body.append(back, el('div', 'section-label', `Inventuur: ${whName(c.warehouse_id)} · ${when(c.as_of)} · ${STATUS_ET[c.status] || c.status}`));
     if (c.note) body.append(el('p', 'muted', c.note));
     if (flash) body.append(stateBox('ok', flash));
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'cnt-view-msg';
-    if (draft) {
-      const sw = el('label', 'inv-field cnt-blind'); const cb = el('input'); cb.type = 'checkbox'; cb.id = 'cnt-blind'; cb.checked = blind;
-      press(cb, 'change', async () => {
-        const want = cb.checked;
-        if (!(await leave())) { cb.checked = blind; return; }
-        if (st.count === opened) { st.count.blind = want; await renderCount(body); }
-      });
-      sw.dataset.noDraft = '';
-      sw.append(cb, el('span', null, 'Pime loendus (laoseisu ei näidata)'));
-      body.append(sw);
-    }
     const table = el('table', 'sales-table inv-count-lines'); const th = el('thead'); const hr = el('tr');
     const heads = ['Kaup', 'Loetud'];
     if (!blind) heads.push('Arvel', 'Vahe', 'Väärtus');
     for (const h of heads) hr.append(el('th', null, h));
     th.append(hr); const tb = el('tbody');
-    for (const ln of c.lines) {
+    const sumLine = el('p', 'muted cnt-summary', summaryText(c.summary, blind));
+    const rows = c.lines.map((ln) => countRow(ln));
+    tb.append(...rows.map((r) => r.tr));
+
+    /** One item: how many cases, how many loose, together. ``line()`` is what the server gets, null if it is not a number. */
+    function countRow(ln) {
       const tr = el('tr'); tr.dataset.item = ln.sku;
-      const cell = el('td');
+      const cell = el('td'); const row = { ln, tr };
       if (draft) {
-        const inp = el('input'); inp.className = 'cnt-qty'; inp.inputMode = 'decimal'; inp.dataset.item = String(ln.item_id);
-        inp.setAttribute('aria-label', `${ln.name} loetud kogus (${UOM_ET[ln.uom] || ln.uom})`);
-        if (ln.counted_qty_micro !== null) inp.value = inputQty(ln.counted_qty_micro);
-        const zl = el('label', 'cnt-zero'); const z = el('input'); z.type = 'checkbox'; z.className = 'cnt-zero-ok'; z.checked = ln.confirm_zero;
+        const box = el('div', 'cnt-cell'); const unit = UOM_ET[ln.uom] || ln.uom;
+        const qtyIn = (cls, label, aria) => {
+          const input = el('input', cls); input.inputMode = 'decimal'; input.dataset.item = String(ln.item_id); input.setAttribute('aria-label', aria);
+          const w = el('span', 'cnt-part'); w.append(input, el('span', 'muted', label)); box.append(w); return input;
+        };
+        const sizes = new Set();
+        row.packs = ln.packs.filter((p) => !sizes.has(p.qty_micro) && sizes.add(p.qty_micro)).slice(0, 2)
+          .map((p) => ({ p, input: qtyIn('cnt-pack', p.name, `${ln.name} loetud: ${p.name}`) }));
+        const inp = qtyIn('cnt-qty', unit, `${ln.name} loetud kogus (${unit})`); row.inp = inp;
+        const zl = el('label', 'cnt-zero'); const z = el('input'); z.type = 'checkbox'; z.className = 'cnt-zero-ok';
         zl.append(z, el('span', null, 'jah, 0'));
-        const sync = () => { zl.hidden = parseCount(inp.value) !== 0; };
-        inp.addEventListener('input', sync); sync();
-        cell.append(inp, el('span', 'muted', ` ${UOM_ET[ln.uom] || ln.uom}`), zl);
+        const total = el('span', 'muted cnt-total');
+        box.append(total, zl); cell.append(box);
+        row.inputs = [...row.packs.map((x) => x.input), inp];
+        row.bad = () => row.inputs.find((i) => parseCount(i.value) === null || (i !== inp && i.value.trim() && !/^\d{1,6}$/.test(i.value.trim())));
+        row.total = () => (row.inputs.every((i) => i.value.trim() === '') ? null
+          : row.packs.reduce((n, x) => n + (parseCount(x.input.value) || 0) / 1_000_000 * x.p.qty_micro, parseCount(inp.value) || 0));
+        row.line = () => (row.bad() ? null : { item_id: ln.item_id, counted_qty_micro: row.total(), confirm_zero: row.total() === 0 && z.checked });
+        const look = () => {
+          const l = row.line(); zl.hidden = l?.counted_qty_micro !== 0;
+          total.textContent = l?.counted_qty_micro && row.packs.some((x) => x.input.value.trim()) ? `= ${formatQty(l.counted_qty_micro, ln.uom)}` : '';
+        };
+        row.fill = (x) => {
+          for (const p of row.packs) p.input.value = '';
+          inp.value = x.counted_qty_micro === null ? '' : inputQty(x.counted_qty_micro); z.checked = x.confirm_zero;
+          row.sent = JSON.stringify([x.counted_qty_micro, x.confirm_zero]); work.settle(tr); look();
+        };
+        row.changed = () => { const l = row.line(); return !l || JSON.stringify([l.counted_qty_micro, l.confirm_zero]) !== row.sent; };
+        /** Typed and left: on its way to the server. Not a number: says so and stays. */
+        row.commit = () => {
+          if (!row.changed()) { if (!saver.has(ln.item_id)) work.settle(tr); return true; }
+          const l = row.line(); if (!l) { refuse(msg, `Vigane kogus: ${ln.name}`, row.bad()); return false; }
+          row.sent = JSON.stringify([l.counted_qty_micro, l.confirm_zero]); saver.put(l); return true;
+        };
+        for (const i of row.inputs) { i.addEventListener('input', () => { look(); closeReview(); }); i.addEventListener('change', () => row.commit()); }
+        z.addEventListener('change', () => { closeReview(); row.commit(); });
+        row.fill(ln);
       } else {
         cell.textContent = ln.counted_qty_micro === null ? '–' : formatQty(ln.counted_qty_micro, ln.uom);
       }
       tr.append(el('td', null, ln.name), cell);
       if (!blind) tr.append(...bookCells(ln));
-      tb.append(tr);
+      return row;
     }
-    rowsOf(table, th, tb); body.append(table);
-    const sumLine = el('p', 'muted cnt-summary', summaryText(c.summary, blind));
-    body.append(sumLine);
-    if (!draft) return;
-    if (!blind && c.pending_stock_events) followBook(c, tb, sumLine);
+    if (!draft) { rowsOf(table, th, tb); body.append(table, sumLine); return; }
 
-    function readLines() {
-      const out = []; const bad = [];
-      for (const tr of tb.querySelectorAll('tr')) {
-        const inp = tr.querySelector('.cnt-qty'); if (!inp) continue;
-        const q = parseCount(inp.value);
-        if (q === null) { bad.push(tr.firstChild.textContent); continue; }
-        out.push({ item_id: Number(inp.dataset.item), counted_qty_micro: q === undefined ? null : q,
-          confirm_zero: q === 0 && tr.querySelector('.cnt-zero-ok').checked });
+    const saved = el('span', 'muted cnt-saved'); saved.id = 'cnt-saved'; saved.setAttribute('role', 'status');
+    /** The server's view after a save: book columns, the sums, and what a second person counted meanwhile. */
+    function take(now) {
+      for (const x of now.lines) {
+        const row = rows.find((r) => r.ln.item_id === x.item_id); if (!row) continue;
+        if (!blind) bookCells(x).forEach((cell) => row.tr.querySelector(`.${cell.classList[1]}`).replaceWith(cell));
+        row.ln = { ...row.ln, counted_qty_micro: x.counted_qty_micro };
+        if (!saver.has(x.item_id) && !row.changed() && !row.tr.contains(document.activeElement)
+          && row.sent !== JSON.stringify([x.counted_qty_micro, x.confirm_zero])) row.fill(x);
+        else if (!saver.has(x.item_id) && !row.changed()) work.settle(row.tr);
       }
-      return { out, bad };
+      if (!blind) [...tb.rows].forEach((tr) => [...tr.cells].forEach((cell, i) => { cell.dataset.label = heads[i]; }));
+      sumLine.textContent = summaryText(now.summary, blind);
     }
-    function badCount(bad) {
-      refuse(msg, `Vigane kogus: ${bad.join(', ')}`, [...tb.querySelectorAll('.cnt-qty')].find((x) => parseCount(x.value) === null));
+    const mine = countSaver({ refused,
+      send: async (lines) => (await api(`/api/v1/inventory/counts/${c.id}/lines${blind ? '?blind=true' : ''}`, { method: 'PUT', body: { lines } })).data,
+      show: (state, { data, waiting, error, lines = [] }) => {
+        if (saver !== mine) return;
+        saved.className = `cnt-saved ${state === 'offline' || state === 'refused' ? 'bad' : 'muted'}`;
+        saved.textContent = state === 'saving' ? 'Salvestan…' : state === 'saved' ? 'Kõik loetu on salvestatud.'
+          : state === 'offline' ? `Ühendust pole: ${waiting === 1 ? '1 kaup ootab' : `${waiting} kaupa ootab`}. Saadan ise, ära sulge lehte.` : 'Viimane kogus ei salvestunud.';
+        if (state === 'refused') { for (const l of lines) { const r = rows.find((x) => x.ln.item_id === l.item_id); if (r) r.sent = ''; } msg.replaceChildren(stateBox('error', errText(error))); }
+        if (data) take(data);
+      } });
+    saver = mine;
+    /** Everything typed is with the server; false (and a message) if something is not a number or cannot be sent. */
+    async function saveAll() {
+      for (const row of rows) if (!row.commit()) return false;
+      if (await mine.flush()) return true;
+      if (!msg.textContent) msg.replaceChildren(stateBox('error', 'Ühendust pole. Loetud kogused on siin alles.'));
+      return false;
     }
-    onEnter(table, (from) => {                     // down the shelf: the next goods, then the save button
-      const all = [...tb.querySelectorAll('.cnt-qty')]; const next = all[all.indexOf(from) + 1];
-      if (next) { next.focus(); next.select(); } else saveBtn.focus();
+
+    const sw = el('label', 'inv-field cnt-blind'); const cb = el('input'); cb.type = 'checkbox'; cb.id = 'cnt-blind'; cb.checked = blind;
+    press(cb, 'change', async () => {
+      const want = cb.checked; cb.disabled = true;      // until the other list is here, one press is one choice
+      try {
+        if (!(await leave())) { cb.checked = blind; return; }
+        if (st.count === opened) { st.count.blind = want; await renderCount(body); }
+      } catch (e) { opened.blind = blind; cb.checked = blind; msg.replaceChildren(stateBox('error', errText(e))); } finally { cb.disabled = false; }
     });
-    async function sendLines(out) {
-      if (out.length) await api(`/api/v1/inventory/counts/${c.id}/lines`, { method: 'PUT', body: { lines: out } });
+    sw.dataset.noDraft = '';
+    sw.append(cb, el('span', null, 'Pime loendus (laoseisu ei näidata)'));
+
+    // ---- finding the goods: a scanner or a name, a group, what is still to count
+    const find = el('input'); find.type = 'search'; find.id = 'cnt-find'; find.placeholder = 'nimi või triipkood'; find.autocomplete = 'off';
+    const grp = el('select'); grp.id = 'cnt-group';
+    const groups = [...new Set(c.lines.map((x) => x.group).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'et'));
+    grp.append(option('', 'Kõik rühmad'), ...groups.map((g) => option(g, g))); if (c.lines.some((x) => !x.group)) grp.append(option('-', 'Rühmata'));
+    const left = el('input'); left.type = 'checkbox'; left.id = 'cnt-left';
+    const leftBox = el('label', 'inv-field cnt-left'); leftBox.append(left, el('span', null, 'Ainult lugemata'));
+    const tools = el('div', 'cnt-tools'); tools.dataset.noDraft = '';
+    const grpField = field('Rühm', grp); grpField.hidden = !groups.length;
+    tools.append(field('Otsi või skänni', find), grpField, leftBox, sw);
+    const none = el('div', 'cnt-none');
+    const inGroup = (g) => !grp.value || (grp.value === '-' ? !g : g === grp.value || String(g || '').startsWith(`${grp.value} › `));
+    function filter() {
+      const q = find.value.trim();
+      for (const r of rows) r.tr.hidden = !(inGroup(r.ln.group) && (!q || matches(r.ln, q)) && (!left.checked || r.ln.counted_qty_micro === null));
+      const seen = rows.some((r) => !r.tr.hidden); table.hidden = !seen; none.replaceChildren();
+      if (seen) return;
+      none.append(stateBox('none', q ? `„${q}“: selles loenduses sellist kaupa pole.` : left.checked ? 'Siin on kõik loetud.' : 'Selles laos pole veel ühtegi kaupa.'));
+      // Found on the shelf although the book knows nothing of it here: it can be counted all the same.
+      for (const x of q ? inUse(st.items).filter((i) => !rows.some((r) => r.ln.item_id === i.id) && matches(i, q)).slice(0, 5) : []) {
+        const add = el('button', 'secondary-btn cnt-add', `Lisa loendusse: ${x.name}`); add.type = 'button';
+        press(add, 'click', async () => {
+          const row = countRow({ item_id: x.id, sku: x.sku, name: x.name, uom: x.uom, group: null, packs: (await packsOf(x.id)).filter((p) => p.active), barcodes: [],
+            counted_qty_micro: null, confirm_zero: false, book_qty_micro: 0, adjustment_qty_micro: null, adjustment_value_cents: null });
+          rows.push(row); tb.append(row.tr); [...row.tr.cells].forEach((cell, i) => { cell.dataset.label = heads[i]; });
+          find.value = ''; filter(); goTo(row.inputs[0]);
+        });
+        none.append(add);
+      }
     }
-    async function save() {
-      const { out, bad } = readLines();
-      if (bad.length) { badCount(bad); return false; }
-      await sendLines(out);
-      return true;
-    }
-    const saveBtn = el('button', 'secondary-btn', 'Salvesta loendus'); saveBtn.type = 'button'; saveBtn.id = 'cnt-save';
-    press(saveBtn, 'click', async () => {
-      saveBtn.disabled = true;
-      try { if (await save()) { announce('Loendus salvestatud'); await renderCount(body, 'Salvestatud. Laoseisu see veel ei muuda.'); } }
-      catch (e) { saveBtn.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
+    const goTo = (input) => { input.focus(); input.select(); input.scrollIntoView({ block: 'center' }); };
+    let found = false;                             // came through the search: after the number the next search follows
+    find.addEventListener('input', filter); grp.addEventListener('change', filter); left.addEventListener('change', filter);
+    find.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter' || ev.isComposing) return;
+      ev.preventDefault();
+      const q = find.value.trim(); if (!q) return;
+      const hit = byCode(rows.map((r) => r.ln), q); const row = hit ? rows.find((r) => r.ln.item_id === hit.line.item_id) : rows.find((r) => !r.tr.hidden);
+      if (!row) return;
+      if (hit) { find.value = ''; grp.value = ''; left.checked = false; filter(); }
+      found = true; msg.replaceChildren();
+      goTo((hit?.pack && row.packs.find((x) => x.p.qty_micro === hit.pack.qty_micro)?.input) || (hit ? row.inp : row.inputs[0]));
+    });
+    onEnter(table, (from) => {                     // down the shelf: the next field in sight, then the end of the count
+      const all = rows.filter((r) => !r.tr.hidden).flatMap((r) => r.inputs); const at = all.indexOf(from);
+      const own = rows.find((r) => r.inputs.includes(from));
+      if (own.inputs.at(-1) !== from) { goTo(all[at + 1]); return; }
+      if (!own.commit()) return;
+      if (found) { found = false; find.value = ''; filter(); goTo(find); } else if (all[at + 1]) goTo(all[at + 1]); else reviewBtn.focus();
+    });
+
+    // ---- the end: what was not counted and where the large differences are, before anything is booked
+    const review = el('div', 'cnt-review'); review.id = 'cnt-review'; review.hidden = true;
+    function closeReview() { if (!review.hidden) { review.hidden = true; review.replaceChildren(); reviewBtn.hidden = false; } }
+    const reviewBtn = el('button', 'primary-btn', 'Vaata üle ja kinnita'); reviewBtn.type = 'button'; reviewBtn.id = 'cnt-check';
+    press(reviewBtn, 'click', async () => {
+      msg.replaceChildren();
+      if (!(await saveAll())) return;
+      const zero = rows.filter((r) => r.line().counted_qty_micro === 0 && !r.line().confirm_zero);
+      if (zero.length) { find.value = ''; grp.value = ''; left.checked = false; filter(); refuse(msg, `Kas seda tõesti pole? Märgi „jah, 0“: ${zero.map((r) => r.ln.name).join(', ')}.`, zero[0].tr.querySelector('.cnt-zero-ok')); return; }
+      let now;
+      try { ({ data: now } = await api(`/api/v1/inventory/counts/${c.id}`)); } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); return; }
+      if (st.count !== opened || !reviewBtn.isConnected) return;
+      if (!now.summary.counted) { refuse(msg, 'Ühtegi kaupa pole veel loetud.', rows[0]?.inputs[0]); return; }
+      const r = reviewOf(now.lines);
+      review.replaceChildren(el('strong', 'cnt-review-title', 'Enne kinnitamist'));
+      if (now.pending_stock_events) review.append(stateBox('unconfirmed', 'Viimased müügid jõuavad alles laoseisu. Need vahed ei ole veel lõplikud.'));
+      review.append(el('p', null, `Loetud ${now.summary.counted} kaupa. Ülejääk ${formatEuro(now.summary.gain_cents)}, puudujääk ${formatEuro(now.summary.loss_cents)}.`));
+      if (r.largest.length) {
+        const list = el('ul', 'cnt-largest');
+        for (const x of r.largest) list.append(el('li', null, `${x.name}: arvel ${formatQty(x.book_qty_micro, x.uom)}, loetud ${formatQty(x.counted_qty_micro, x.uom)}, vahe ${formatQty(x.adjustment_qty_micro, x.uom)} (${formatEuro(x.adjustment_value_cents)})`));
+        review.append(el('p', 'muted', r.more ? `Suurimad vahed (veel ${r.more} väiksemat):` : 'Vahed:'), list);
+      } else review.append(el('p', null, 'Kõik loetud kogused klapivad.'));
+      if (r.uncounted.length) {
+        const names = r.uncounted.slice(0, 10).map((x) => x.name).join(', ');
+        const show = el('button', 'secondary-btn', 'Näita lugemata'); show.type = 'button'; show.id = 'cnt-show-left';
+        press(show, 'click', () => { closeReview(); find.value = ''; grp.value = ''; left.checked = true; filter(); const first = rows.find((x) => !x.tr.hidden); if (first) goTo(first.inputs[0]); });
+        review.append(stateBox('unconfirmed', `Lugemata ${r.uncounted.length}: ${names}${r.uncounted.length > 10 ? ' …' : ''}. Nende laoseis jääb nii, nagu on.`), show);
+      }
+      review.append(el('p', 'muted', 'Kinnitamisel kantakse vahed lattu. Seda enam muuta ei saa.'), postBtn);
+      review.hidden = false; reviewBtn.hidden = true; postBtn.focus();
     });
     const postBtn = el('button', 'primary-btn', 'Kinnita inventuur'); postBtn.type = 'button'; postBtn.id = 'cnt-post';
     press(postBtn, 'click', async () => {
-      if (!window.confirm('Kinnitada inventuur? Vahed kantakse lattu ja seda enam muuta ei saa.')) return;
       // What was confirmed is what gets posted: nothing may be typed while the request is on its way.
-      const { out, bad } = readLines();
-      if (bad.length) { badCount(bad); return; }
-      const held = [...body.querySelectorAll('.inv-count-lines input, #cnt-blind, #cnt-save, #cnt-post, #cnt-cancel')].filter((x) => !x.disabled);
+      const held = [...body.querySelectorAll('.inv-count-lines input, .cnt-tools input, .cnt-tools select, #cnt-post, #cnt-show-left, #cnt-cancel')].filter((x) => !x.disabled);
       held.forEach((x) => { x.disabled = true; });
       const here = () => postBtn.isConnected && st.count?.id === c.id;
       try {
-        await sendLines(out);
         let data;
-        for (let left = PENDING_TRIES; ; left -= 1) {
+        for (let tries = PENDING_TRIES; ; tries -= 1) {
           if (!here()) return;                    // the person left the count: do not post behind their back
           try { ({ data } = await api(`/api/v1/inventory/counts/${c.id}/post`, { method: 'POST' })); break; }
           catch (e) {
-            if (!(e instanceof ApiError && e.code === 'pending_stock_events') || left <= 0) throw e;
-            if (left === PENDING_TRIES) msg.replaceChildren(stateBox('unconfirmed', 'Viimased müügid jõuavad alles laoseisu. Inventuur kinnitatakse ise, kui need on kirjas.'));
+            if (!(e instanceof ApiError && e.code === 'pending_stock_events') || tries <= 0) throw e;
+            if (tries === PENDING_TRIES) msg.replaceChildren(stateBox('unconfirmed', 'Viimased müügid jõuavad alles laoseisu. Inventuur kinnitatakse ise, kui need on kirjas.'));
             await pause(PENDING_POLL_MS);
           }
         }
@@ -2664,11 +2766,14 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     press(cancelBtn, 'click', async () => {
       if (!window.confirm('Tühistada see inventuur? Laoseis ei muutu.')) return;
       cancelBtn.disabled = true;
-      try { await api(`/api/v1/inventory/counts/${c.id}/cancel`, { method: 'POST' }); st.count = null; announce('Inventuur tühistatud'); await renderCounts(body, 'Inventuur tühistatud. Laoseis ei muutunud.'); }
+      try { await api(`/api/v1/inventory/counts/${c.id}/cancel`, { method: 'POST' }); work.settle(body); st.count = null; announce('Inventuur tühistatud'); await renderCounts(body, 'Inventuur tühistatud. Laoseis ei muutunud.'); }
       catch (e) { cancelBtn.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
     });
-    const bar = el('div', 'inv-form cnt-actions'); bar.append(saveBtn, postBtn, cancelBtn, msg);
-    body.append(bar);
+    rowsOf(table, th, tb);
+    const bar = el('div', 'inv-form cnt-actions'); bar.append(reviewBtn, cancelBtn, msg);
+    body.append(tools, sumLine, saved, none, table, review, bar);
+    filter();
+    if (!blind && c.pending_stock_events) followBook(c, sumLine, take);
   }
 
   async function renderRecipes(body) {

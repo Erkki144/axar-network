@@ -723,6 +723,7 @@ class CountLineIn(Strict):
     item_id: Id
     counted_qty_micro: Annotated[int | None, Field(strict=True, ge=0, le=10**15)]
     confirm_zero: bool = False
+    counted_ago_s: Annotated[int, Field(strict=True, ge=0, le=7 * 86400)] = 0    # it waited for the connection this long
 
 
 class CountLinesIn(Strict):
@@ -3988,7 +3989,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inv_count_lines(count_id: str, body: CountLinesIn, who: Stockkeeper, s: Db, blind: bool = False):
         _own_count(s, who, count_id)
         c = inventory.set_count_lines(s, who.tenant_id, count_id,
-                                      [(x.item_id, x.counted_qty_micro, x.confirm_zero) for x in body.lines],
+                                      [(x.item_id, x.counted_qty_micro, x.confirm_zero, x.counted_ago_s)
+                                       for x in body.lines],
                                       now=settings.clock())
         return inventory.count_out(s, c, blind=blind)
 

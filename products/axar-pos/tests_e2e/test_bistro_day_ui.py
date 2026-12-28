@@ -244,15 +244,17 @@ def _bistro_day(browser, tmp_path, db):
         mart.fill("#cnt-note", "päeva lõpp")
         mart.click("#cnt-new")
         expect(mart.locator(".inv-count-lines")).to_be_visible()
-        # the kitchen keeps selling while the shelf is counted
+        for name, counted in (("Kartul", "42,5"), ("Supipõhi", "9,25"), ("Cola pudel", "18")):
+            mart.locator(f".inv-count-lines tr[data-item]:has(td:text-is('{name}')) .cnt-qty").fill(counted)
+        mart.locator(".cnt-qty").last.press("Tab")
+        expect(mart.locator("#cnt-saved")).to_have_text("Kõik loetu on salvestatud.")
+        # the kitchen keeps selling after its shelf was counted, before the count is confirmed
         add(till, "Kartulisupp")
         pay(till, "6,20")
         till.click("#next-customer")
-        for name, counted in (("Kartul", "42,5"), ("Supipõhi", "9,25"), ("Cola pudel", "18")):
-            mart.locator(f".inv-count-lines tr[data-item]:has(td:text-is('{name}')) .cnt-qty").fill(counted)
-        mart.click("#cnt-save")
         mart.uncheck("#cnt-blind")
         expect(mart.locator(".inv-count-lines tr[data-item]:has(td:text-is('Supipõhi')) .cnt-diff")).to_contain_text("0")
+        mart.click("#cnt-check")
         waits = []
         def slow_post(route):                   # replay the slow CI runner every time (L13)
             time.sleep(1.2)
