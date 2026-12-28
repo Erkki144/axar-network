@@ -257,6 +257,18 @@ def migrate(engine: Engine) -> None:
         with engine.begin() as conn:
             had = set(inspect(conn).get_table_names())
             Base.metadata.create_all(conn)
+            # New PEOPLE references include tenant_id AND identity; existing SQLite
+            # parents need the composite unique indexes, not a row rewrite.
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_staff_tenant_id ON staff (tenant_id, id)")
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_location_tenant_id ON locations (tenant_id, id)")
+            # 0080: source archive composite FK needs the same parent key on upgraded SQLite.
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_supplier_document_tenant_id ON supplier_documents (tenant_id, id)")
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_people_work_staff_id ON people_work_revisions (tenant_id, staff_id, id)")
+            if "credential_kind" not in {c["name"] for c in inspect(conn).get_columns("staff")}:
+                conn.exec_driver_sql("ALTER TABLE staff ADD COLUMN credential_kind VARCHAR(8) NOT NULL DEFAULT 'admin'")
+            if "people_positions" not in had and "people_work_revisions" in had:
+                import importlib
+                importlib.import_module("axar_pos.migrations.versions.0070_people_positions").backfill(conn)
             # 0063: what stands now is known from now on; how it was before the upgrade is not claimed.
             if "products" in had and "product_stock_settings" not in had:
                 conn.exec_driver_sql("""INSERT INTO product_stock_settings (tenant_id, product_id, mode, item_id, since)
@@ -307,6 +319,22 @@ def migrate(engine: Engine) -> None:
             if "order_id" not in {c["name"] for c in inspect(conn).get_columns("supplier_documents")}:
                 conn.exec_driver_sql("ALTER TABLE supplier_documents ADD COLUMN order_id VARCHAR(36)")
                 conn.exec_driver_sql("CREATE INDEX ix_supplier_documents_order_id ON supplier_documents (order_id)")
+
+            # 0058: historic receipts without a recorded group remain NULL.
+            have = {c["name"] for c in inspect(conn).get_columns("sale_lines")}
+            for col, kind in (("reporting_group_path", "TEXT"), ("reporting_group_source", "VARCHAR(8)")):
+                if col not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE sale_lines ADD COLUMN {col} {kind}")
+            # 0059: analytical proof delivery is separate from monetary acknowledgement.
+            have = {c["name"] for c in inspect(conn).get_columns("sync_outbox")}
+            for col, kind in (("group_proof_status", "VARCHAR(16)"), ("group_proof_next_at", "DATETIME")):
+                if col not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE sync_outbox ADD COLUMN {col} {kind}")
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_sync_outbox_group_proof ON sync_outbox "
+                                 "(tenant_id, device_id, group_proof_status, entry_type, seq)")
+            # 0060: existing drafts have no proven common source.
+            if "source_publication_id" not in {c["name"] for c in inspect(conn).get_columns("menu_drafts")}:
+                conn.exec_driver_sql("ALTER TABLE menu_drafts ADD COLUMN source_publication_id INTEGER REFERENCES menu_publications(id)")
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)

@@ -188,7 +188,11 @@ jobs:
           python -m playwright install --with-deps chromium
       # -vv (addopts has -q) names each test as it runs, --durations=10 shows where the time goes, and --timeout fails one
       # stuck test with its stack instead of the job being cancelled with only dots in the log (14.12).
-      - run: python -m pytest tests_e2e -n 2 --dist worksteal -p no:cacheprovider -rA -vv --durations=10 --timeout=420 --junitxml="$RUNNER_TEMP/axar-browser.xml"
+      - name: Install pinned free browser-local OCR assets
+        run: python scripts/install_local_ocr.py
+      - run: python -m pytest tests_e2e -n 2 --dist worksteal -p no:cacheprovider -o addopts= -rA -vv --durations=10 --timeout=420 --junitxml="$RUNNER_TEMP/axar-browser.xml"
+        env:
+          AXAR_TEST_LOCAL_OCR: "1"
       - name: Product Core invariant evidence (browser)
         run: python scripts/check_invariant_evidence.py --lane browser --report "$RUNNER_TEMP/axar-browser.xml"
 

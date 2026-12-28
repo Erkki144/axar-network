@@ -745,7 +745,8 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
                     on_learned: Callable[[dict], None] | None = None, review: bool = False,
                     replaces_document_id: str | None = None,
                     on_replaced: Callable[[dict, str], None] | None = None,
-                    paper_net_cents: int | None = None, order_id: str | None = None) -> SupplierDocument:
+                    paper_net_cents: int | None = None, order_id: str | None = None,
+                    before_commit: Callable[[SupplierDocument], None] | None = None) -> SupplierDocument:
     """``on_learned`` is called for every supplier name a person confirmed on this document (new or
     re-pointed), BEFORE the single commit, so the caller's audit row joins the same transaction.
     ``replaces_document_id``: this is the corrected version of that draft. The old one is cancelled in
@@ -869,6 +870,8 @@ def create_document(s: Session, tenant_id: str, *, supplier_id: int, doc_type: s
                   .values(replaced_by_id=doc.id).execution_options(synchronize_session=False))
         if on_replaced is not None:
             on_replaced(replaced, doc.id)
+    if before_commit is not None:
+        before_commit(doc)
     s.commit()
     return doc
 
@@ -1507,6 +1510,23 @@ def _transfer_out(s: Session, tenant_id: str, key: str) -> dict | None:
                        "value_cents": -m.value_cents} for m in outs]}
 
 
+def stage_transfer(s: Session, *, from_warehouse_id: int, to_warehouse_id: int,
+                   lines: list[TransferLine], key: str, now: datetime, bals: dict) -> int:
+    """Shared paired ledger mutation on already locked balances. Never commits.
+    Caller owns the transaction and audit/event recording."""
+    short = [ln.item_id for ln in lines if bals[(ln.item_id, from_warehouse_id)].qty_micro < ln.qty_micro]
+    if short:
+        raise InvalidInventory(f"not enough stock to move for item(s) {', '.join(map(str, short))}")
+    total = 0
+    for i, ln in enumerate(lines, start=1):
+        cost = _consume(s, bals[(ln.item_id, from_warehouse_id)], ln.qty_micro, kind="transfer_out",
+                        ref_type="transfer", ref_id=key, ref_line=i, bdate=now.date(), now=now, to_cogs=False)
+        _move(s, bals[(ln.item_id, to_warehouse_id)], kind="transfer_in", qty=ln.qty_micro, value=cost,
+              ref_type="transfer", ref_id=key, ref_line=i, bdate=now.date(), now=now)
+        total += cost
+    return total
+
+
 def transfer(s: Session, tenant_id: str, *, from_warehouse_id: int, to_warehouse_id: int,
              lines: list[TransferLine], key: str, now: datetime,
              before_commit: Callable[[int], None] | None = None) -> tuple[dict, bool]:
@@ -1533,17 +1553,12 @@ def transfer(s: Session, tenant_id: str, *, from_warehouse_id: int, to_warehouse
     for ln in lines:
         _item(s, tenant_id, ln.item_id)
     bals = _lock_balances(s, tenant_id, [(ln.item_id, w) for ln in lines for w in (from_warehouse_id, to_warehouse_id)])
-    short = [ln.item_id for ln in lines if bals[(ln.item_id, from_warehouse_id)].qty_micro < ln.qty_micro]
-    if short:
+    try:
+        total = stage_transfer(s,from_warehouse_id=from_warehouse_id,to_warehouse_id=to_warehouse_id,
+                               lines=lines,key=key,now=now,bals=bals)
+    except InvalidInventory:
         s.rollback()
-        raise InvalidInventory(f"not enough stock to move for item(s) {', '.join(map(str, short))}")
-    total = 0
-    for i, ln in enumerate(lines, start=1):
-        cost = _consume(s, bals[(ln.item_id, from_warehouse_id)], ln.qty_micro, kind="transfer_out",
-                        ref_type="transfer", ref_id=key, ref_line=i, bdate=now.date(), now=now, to_cogs=False)
-        _move(s, bals[(ln.item_id, to_warehouse_id)], kind="transfer_in", qty=ln.qty_micro, value=cost,
-              ref_type="transfer", ref_id=key, ref_line=i, bdate=now.date(), now=now)
-        total += cost
+        raise
     if before_commit:
         before_commit(total)          # e.g. the audit row: same transaction as the movements
     ids = [ln.item_id for ln in lines]

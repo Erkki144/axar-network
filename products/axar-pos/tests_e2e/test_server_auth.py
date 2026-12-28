@@ -71,6 +71,7 @@ def auth_server(tmp_path):
 
     srv.enroll_code = code
     srv.staff = staff
+    srv.owner_headers = h  # synthetic fixture only: setup other authenticated browser scenarios
     yield srv
     srv.stop()
 

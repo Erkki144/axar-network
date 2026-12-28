@@ -24,12 +24,13 @@ session and is allowed in both realms.
 
 from __future__ import annotations
 
-POS, OFFICE, READ, AUTH = "pos", "office", "read", "auth"
+POS, OFFICE, READ, AUTH, PEOPLE = "pos", "office", "read", "auth", "people"
 
 # (path template) -> realm. Methods share a realm per path.
 ROUTE_REALMS: dict[str, str] = {
     # --- till: selling, tables, kitchen, drawer, payments, sync from edge tills
     "/api/v1/products": POS,
+    "/api/v1/menu": POS,
     "/api/v1/registers": POS,
     "/api/v1/registers/{register_id}/drawer": POS,
     "/api/v1/registers/{register_id}/express-order": POS,
@@ -70,6 +71,8 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/operations/{idempotency_key}": POS,
     "/api/v1/sync/push": POS,
     "/api/v1/sync/catalog": POS,
+    "/api/v1/sync/menu-applied": POS,
+    "/api/v1/sync/group-proof": POS,
     "/api/v1/sync/status": POS,
     "/api/v1/auth/approvals": POS,               # manager PIN step-up ON the till
     # --- both may read (handlers still apply location / register scope)
@@ -81,6 +84,10 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/sales/{sale_id}/receipt.txt": READ,
     "/api/v1/reports/daily": READ,
     "/api/v1/events/stream": READ,
+    "/api/v1/people/activate": PEOPLE,
+    "/api/v1/people/login": PEOPLE,
+    "/api/v1/people/schedule": PEOPLE,
+    "/api/v1/people/acknowledge": PEOPLE,
     # --- sign-in plumbing
     "/api/v1/auth/config": AUTH,
     "/api/v1/setup": AUTH,          # first run only; closed once a company exists
@@ -101,7 +108,7 @@ WRITE_OVERRIDES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/sales/{sale_id}/refunds"): POS,
 }
 
-ALLOWED_KINDS = {POS: {"till"}, OFFICE: {"admin"}, READ: {"till", "admin"}}
+ALLOWED_KINDS = {POS: {"till"}, OFFICE: {"admin"}, READ: {"till", "admin"}, PEOPLE: {"people"}}
 
 
 def realm_of(method: str, path: str) -> str | None:
@@ -127,6 +134,8 @@ def check(method: str, path: str, kind: str, demo: bool) -> None:
     realm = realm_of(method, path)
     if realm is None:
         raise WrongRealm(None, kind)       # a route without a realm is never reachable
+    if realm == PEOPLE and (demo or kind != "people"):
+        raise WrongRealm(realm, kind)
     if realm == AUTH or demo:
         return
     if kind not in ALLOWED_KINDS[realm]:

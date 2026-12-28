@@ -23,8 +23,8 @@ from axar_scout.target import load  # noqa: E402
 from conftest import Server  # noqa: E402
 
 TILL_MENU = ["Kiirmüük", "Lauad", "Köök", "Väljastus", "Vahetus"]
-OFFICE_TABS = ["Täna", "Müük", "Arved", "Ülekanded", "Vahetused", "Kaod", "Tooted ja hinnad", "Toorainekulu", "Kohad ja kassad", "Lauad", "Köögid",
-               "Töötajad", "Seadmed", "Kooskõla", "Võrguühenduseta kirjed", "Kassa seaded"]
+OFFICE_TABS = ["Täna", "AI abiline", "Müük", "Arved", "Ülekanded", "Vahetused", "Kaod", "Tooted ja hinnad", "Toorainekulu", "Kassamenüü", "Kohad ja kassad", "Lauad", "Köögid",
+               "Töötajad", "Töö ja kulud", "Seadmed", "Kooskõla", "Võrguühenduseta kirjed", "Kassa seaded"]
 
 
 @pytest.fixture
@@ -69,7 +69,16 @@ def test_office_every_area_and_tab_opens_without_errors(scanned):
     assert tabs == OFFICE_TABS
     reached = {" > ".join(s["clicks"]) for s in m["states"]}
     assert set(OFFICE_TABS[1:]) <= reached
-    assert {"Ladu", "Ladu > Laoseis", "Ladu > Retseptid"} <= reached     # warehouse and recipes
+    # All actual warehouse screens, including the default Arved view reached
+    # by entering Ladu. Repeated global tabs are not different screens.
+    assert {"Ladu", "Ladu > Laoseis", "Ladu > Kaubad", "Ladu > Liikumised",
+            "Ladu > Mahakandmine", "Ladu > Inventuur", "Ladu > Retseptid",
+            "Ladu > Tootmine", "Ladu > Laod"} <= reached
+    assert not m["truncated"] and not m["stopped_by_time"], m["seconds"]
+    assert m["root_navigation_revisits_pruned"] > 0
+    people = next(s for s in m["states"] if s["clicks"] == ["Töö ja kulud"])
+    disabled = {n["name"] for n in people["nav"] if n.get("disabled")}
+    assert {"Nädalagraafik", "Tegelik tööaeg", "Palgatingimused", "Töötaja ligipääs"} <= disabled
     assert m["page_errors"] == [], m["page_errors"]
     assert m["blocked_requests"] == []
 

@@ -54,3 +54,14 @@ def test_the_pages_hold_nothing_the_browser_would_refuse():
                 rules += [r"<script(?![^>]*\ssrc=)", r"<style"]
         bad += [f"{f.relative_to(STATIC)}: {m.group(0)}" for rule in rules for m in re.finditer(rule, text)]
     assert bad == []
+
+
+def test_local_ocr_wasm_permission_is_only_on_exact_worker(client):
+    normal=policy(client.get("/office/"))
+    assert normal["script-src"]=="'self'" and normal["img-src"]=="'self'"
+    outer=policy(client.get("/office/ocr-browser-worker.js"))
+    assert outer["script-src"]=="'self'" and outer["worker-src"]=="'self'" and outer["connect-src"]=="'self'"
+    inner=policy(client.get("/ocr-local/worker.min.js"))
+    assert inner["script-src"]=="'self' 'wasm-unsafe-eval'" and inner["worker-src"]=="'none'" and inner["connect-src"]=="'self'"
+    for path in ("/office/office-receiving-source.mjs","/one/","/ocr-local/manifest.json","/ocr-local/not-a-worker.js"):
+        assert "wasm-unsafe-eval" not in client.get(path).headers["content-security-policy"]
