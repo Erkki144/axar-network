@@ -409,7 +409,7 @@ def test_manager_cannot_grant_owner_or_manage_other_location(shop, world):
     r = mgr.post("/api/v1/admin/staff", {"display_name": "Uus", "pin": "5829",
                                          "roles": [{"role": "cashier", "location_id": loc2}]})
     assert r.status_code == 403
-    r = mgr.post("/api/v1/admin/staff", {"display_name": "Uus", "pin": "5829",   # #60 office "Kõik asukohad"
+    r = mgr.post("/api/v1/admin/staff", {"display_name": "Uus", "pin": "5829",   # #60 office "Kõik kohad"
                                          "roles": [{"role": "manager", "location_id": None}]})
     assert r.status_code == 403                                     # a one-place manager cannot make an all-places one
     r = mgr.post("/api/v1/admin/staff", {"display_name": "Uus", "pin": "5829",

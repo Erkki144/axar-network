@@ -68,7 +68,7 @@ def approve(m):
 
 
 def second(m):
-    return ok(m["adm"].post("/api/v1/admin/staff", {"display_name": "Teine Juht", "roles": [
+    return ok(m["adm"].post("/api/v1/admin/staff", {"display_name": "Teine Juhataja", "roles": [
         {"role": "manager", "location_id": None}]}))["id"]
 
 

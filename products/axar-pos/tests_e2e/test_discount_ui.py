@@ -71,7 +71,7 @@ def test_above_the_limit_another_manager_types_their_pin(till, auth_server):
     expect(till.locator("#discount-save")).to_be_disabled()                        # needs a manager now
     till.fill("#approver-pin", "4829")                                               # her own PIN is no approval
     till.click("#discount-save")
-    expect(till.locator("#modal-content")).to_contain_text("juhi kinnitus ebaõnnestus")
+    expect(till.locator("#modal-content")).to_contain_text("juhataja kinnitus ebaõnnestus")
     till.fill("#approver-pin", "7351")
     till.click("#discount-save")
     expect(till.locator("#order-message")).to_contain_text("Soodustus 25 % antud")

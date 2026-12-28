@@ -62,7 +62,7 @@ def test_a_cashier_needs_another_managers_pin_to_void(till, auth_server):
     expect(till.locator("#void-confirm")).to_be_disabled()             # no manager PIN yet
     till.fill("#approver-pin", "4829")                                   # her own PIN is not an approval
     till.click("#void-confirm")
-    expect(till.locator("#modal-content")).to_contain_text("juhi kinnitus ebaõnnestus")
+    expect(till.locator("#modal-content")).to_contain_text("juhataja kinnitus ebaõnnestus")
     till.fill("#approver-pin", "7351")
     till.click("#void-confirm")
     expect(till.locator("#order-message")).to_contain_text("Tühistatud 1 × Päevasupp")

@@ -266,17 +266,17 @@ def _ask(settings, code: str) -> dict:
         return data
     error = data.get("error") if isinstance(data, dict) else None
     if status == 401 and error == "invalid_credentials":
-        raise auth.InvalidCredentials("Kood on vale, aegunud või juba kasutatud. Küsi juhilt uus kood.")
+        raise auth.InvalidCredentials("Kood on vale, aegunud või juba kasutatud. Küsi juhatajalt uus kood.")
     if status == 429 and error == "locked":
         raise auth.Locked("Liiga palju katseid. Oota mõni minut ja proovi uuesti.")
     if error == "node_needs_register":
-        raise SetupRefused("See kood ei ole seotud ühegi kassaga. Palu juhil teha OFFICE-is kood, kus kassa on valitud.")
+        raise SetupRefused("See kood ei ole seotud ühegi kassaga. Palu juhatajal teha kontoris kood, kus kassa on valitud.")
     if error == "node_other_register":
-        raise SetupRefused("See kood on teise kassa jaoks. See seade on OFFICE-is juba teise kassaga seotud. Küsi "
-                           "juhilt kood sellele kassale, millega seade on seotud. Kui seade peab minema teise kassasse, "
-                           "tuleb see OFFICE-is tühistada ja uuesti paigaldada.")
+        raise SetupRefused("See kood on teise kassa jaoks. See seade on kontoris juba teise kassaga seotud. Küsi "
+                           "juhatajalt kood sellele kassale, millega seade on seotud. Kui seade peab minema teise kassasse, "
+                           "tuleb see kontoris tühistada ja uuesti paigaldada.")
     if error == "device_revoked":
-        raise SetupRefused("See kassa on OFFICE-is tühistatud. Kassa tuleb uuesti paigaldada.")
+        raise SetupRefused("See kassa on kontoris tühistatud. Kassa tuleb uuesti paigaldada.")
     if status == 422:
         raise SetupRefused("Keskserver ei saanud kassast aru: kassa ja keskserveri versioon on erinevad.")
     raise CentreUnreachable("Keskserver ei vasta. Kontrolli internetiühendust ja proovi sama koodiga uuesti.")

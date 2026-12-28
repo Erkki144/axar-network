@@ -499,7 +499,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
           } else if (e instanceof Error && e.status === 422) {
             msg.replaceChildren(stateBox('error', 'Kontrolli välju: prefiks A–Z/0–9 (kuni 8) ja number alates 1.'));
           } else if (e instanceof Error && e.status === 403) {
-            msg.replaceChildren(stateBox('error', 'Seda seeriat saab muuta ainult selle koha juht või omanik.'));
+            msg.replaceChildren(stateBox('error', 'Seda seeriat saab muuta ainult selle koha juhataja või omanik.'));
           } else { msg.replaceChildren(stateBox('error', errText(e))); }
         }
       });

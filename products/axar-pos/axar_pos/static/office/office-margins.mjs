@@ -64,7 +64,7 @@ export function createMarginsOffice({ call, el, stateBox, announce, button, fiel
   function limitForms(data, body) {
     if (!data.can_change) {
       return [el('p', 'muted', `${data.limit_bp == null ? 'Üldist piiri ei ole pandud.' : `Tooraine võib võtta kuni ${pct(data.limit_bp)} hinnast.`} `
-        + 'Piire ja hindu muudab omanik või kõigi kohtade juht.')];
+        + 'Piire ja hindu muudab omanik või kõigi kohtade juhataja.')];
     }
     const msg = el('div'); msg.setAttribute('role', 'alert');
     const all = limitInput('cost-limit', data.limit_bp, 'limit/all', 'nt 30');

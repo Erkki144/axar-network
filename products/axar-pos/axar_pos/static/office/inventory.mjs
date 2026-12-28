@@ -127,7 +127,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     return own.length > 0;
   }
   const whName = (id) => st.warehouses.find((w) => w.id === id)?.name || `ladu ${id}`;
-  const errText = (e) => (e instanceof ApiError && e.status === 403 ? 'Selleks on vaja omanikku või kõigi asukohtade juhti.' : said(e));
+  const errText = (e) => (e instanceof ApiError && e.status === 403 ? 'Selleks on vaja omanikku või kõigi kohtade juhatajat.' : said(e));
   /** The problem beside the form, and the person in the field that needs them. */
   function refuse(msg, text, input) {
     msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input);
@@ -1906,7 +1906,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const lines = [];
     body.replaceChildren(head, el('div', 'section-label', 'Miinimumid'),
       el('p', 'muted', 'Kirjuta, millisest kogusest allapoole on aeg juurde tellida ja kui palju peaks laos siis olema. Tühi lahter: seda kaupa ei jälgita. „Telli kuni“ võib jääda tühjaks, siis tellitakse miinimumini.'));
-    if (!wh) { body.append(el('p', 'muted-p', 'Sinu asukohal pole veel ladu.')); return; }
+    if (!wh) { body.append(el('p', 'muted-p', 'Sinu kohal pole veel ladu.')); return; }
     if (!rows.length) { body.append(el('p', 'muted-p', 'Laokaupu pole veel. Lisa need vahelehel „Kaubad“.')); return; }
     const top = el('div', 'ord-bar');
     if (mine.length > 1) {
@@ -2823,7 +2823,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     try { ({ data } = await api('/api/v1/inventory/allergens')); } catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
     if (!body.isConnected) return;
     const parts = [el('div', 'section-label', 'Allergeenid')];
-    parts.push(wholeCompany() ? allergenForm(data.goods, body, next, ok) : el('p', 'muted', 'Mida kaup sisaldab, märgib omanik või kõigi kohtade juht.'));
+    parts.push(wholeCompany() ? allergenForm(data.goods, body, next, ok) : el('p', 'muted', 'Mida kaup sisaldab, märgib omanik või kõigi kohtade juhataja.'));
     const q = el('input'); q.id = 'alg-q'; q.type = 'search'; q.placeholder = 'toote nimi';
     const free = el('select'); free.id = 'alg-free'; free.dataset.noDraft = '';
     free.append(option('', '– kõik tooted –'), ...ALLERGENS.map(([c, name]) => option(c, name)));
@@ -2959,8 +2959,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     await show(offer.stock_mode);
   }
 
-  const everywhere = () => el('p', 'muted', 'Retsept kehtib kõigis müügikohtades: seda muudab omanik või kõigi kohtade juht.');
-  const elsewhere = () => el('p', 'muted', 'See seos kehtib kõigis müügikohtades: seda muudab omanik või kõigi kohtade juht.');
+  const everywhere = () => el('p', 'muted', 'Retsept kehtib kõigis müügikohtades: seda muudab omanik või kõigi kohtade juhataja.');
+  const elsewhere = () => el('p', 'muted', 'See seos kehtib kõigis müügikohtades: seda muudab omanik või kõigi kohtade juhataja.');
 
   function noStock(offer, product, label, redraw) {
     const box = el('div', 'inv-form');
@@ -3006,7 +3006,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
           as_resale: itemId !== null && item(itemId)?.kind === 'ingredient' } });
         announce(itemId === null ? 'Seos laokaubaga eemaldatud' : 'Toode seotud laokaubaga');
         await redraw(data.version);
-      } catch (e) { button.disabled = false; msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seos kehtib kõigis müügikohtades: seda saab muuta omanik või kogu ettevõtte juht.' : errText(e))); }
+      } catch (e) { button.disabled = false; msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seos kehtib kõigis müügikohtades: seda saab muuta omanik või kogu ettevõtte juhataja.' : errText(e))); }
     };
     press(go, 'click', async () => {
       if (!sel.value) { refuse(msg, 'Vali laokaup.', sel); return; }
@@ -3045,7 +3045,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         announce('Laokaup lisatud ja seotud'); await redraw(data.version);
       } catch (e) {
         go.disabled = false;
-        msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seos kehtib kõigis müügikohtades: seda saab muuta omanik või kogu ettevõtte juht.'
+        msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seos kehtib kõigis müügikohtades: seda saab muuta omanik või kogu ettevõtte juhataja.'
           : /an item with this SKU exists/.test(e.message) ? `Laokaup koodiga ${offer.sku} on juba olemas. Ava vaade uuesti ja vali see nimekirjast.` : groupErr(e)));
       }
     });

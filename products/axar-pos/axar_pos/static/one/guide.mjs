@@ -49,7 +49,7 @@ export const TASKS = [
     { text: 'Ava „Vahetus“ vasakult menüüst.', target: ['[data-mode="manager"]'], done: () => shown('#sales-list .sales-table') },
     { text: 'Leia tšekk ja vajuta selle real „Tagasta…“. Kaardimüük läheb tagasi samale kaardile.',
       target: ['#sales-list .sale-actions button:not(.sale-receipt)'], done: () => shown('#confirm-refund') || shown('#refund-paid') },
-    { text: 'Vali „+“ abil tagastatav kogus, kirjuta põhjus ja vajuta „Kinnita tagastus“. Vajadusel kinnitab juht PIN-iga.',
+    { text: 'Vali „+“ abil tagastatav kogus, kirjuta põhjus ja vajuta „Kinnita tagastus“. Vajadusel kinnitab juhataja PIN-iga.',
       target: ['#confirm-refund'], done: () => shown('#refund-paid') },
     { text: 'Tagastus on tehtud. Anna raha või tšekk ja vajuta „Valmis“.', target: ['#refund-paid ~ button.primary-btn', '#modal-content button.primary-btn'],
       done: () => !modalOpen() },

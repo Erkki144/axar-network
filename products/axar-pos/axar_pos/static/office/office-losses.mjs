@@ -32,7 +32,7 @@ export function createLossesOffice({ call, el, stateBox, button, field, errText 
       button('See kuu', 'secondary-btn', 'losses-month', () => set(`${today.slice(0, 8)}01`, today)));
     body.replaceChildren(el('div', 'section-label', 'Kaod'),
       el('p', 'muted', 'Maha kantud tagastused (kaup ei läinud lattu tagasi) ja köögile saadetud, hiljem tühistatud road – ' +
-        'põhjuse, kassapidaja ja kinnitanud juhiga. Tühistusel hinda ei salvestata, seepärast on see kogusena.'),
+        'põhjuse, kassapidaja ja kinnitanud juhatajaga. Tühistusel hinda ei salvestata, seepärast on see kogusena.'),
       quick, el('p', 'muted-p', 'Laadin…'));
     let rep;
     try {

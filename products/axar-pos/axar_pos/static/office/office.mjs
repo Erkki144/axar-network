@@ -59,7 +59,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const errText = (e) => {
     if (e instanceof ApiError && (e.code === 'mfa_required' || e.status === 401)) { st.token = null; return 'Vajab kontori sisselogimist (parool + TOTP).'; }
     const words = said(e); if (words) return words;
-    if (e instanceof ApiError && e.status === 403) return 'Selleks on vaja omanikku või kõigi asukohtade juhti.';
+    if (e instanceof ApiError && e.status === 403) return 'Selleks on vaja omanikku või kõigi kohtade juhatajat.';
     return e.message;
   };
   function button(text, cls, id, onClick) {
@@ -139,7 +139,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
 
   function renderLogin(body) {
     body.replaceChildren(el('div', 'section-label', 'Kontori sisselogimine'),
-      el('p', 'muted', 'Need toimingud kehtivad kõigis asukohtades: vaja on omanikku või kõigi asukohtade juhti, parooli ja ühekordset koodi.'));
+      el('p', 'muted', 'Need toimingud kehtivad kõigis kohtades: vaja on omanikku või kõigi kohtade juhatajat, parooli ja ühekordset koodi.'));
     const login = el('input'); login.id = 'office-login'; login.autocomplete = 'username';
     const pw = el('input'); pw.id = 'office-password'; pw.type = 'password'; pw.autocomplete = 'current-password';
     const totp = el('input'); totp.id = 'office-totp'; totp.inputMode = 'numeric'; totp.maxLength = 6; totp.autocomplete = 'one-time-code';
@@ -473,7 +473,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       for (const m of data.movements) {
         ul.append(el('li', null, `${time(m.created_at)} · ${MOVE_ET[m.direction] || m.direction} ${formatEuro(m.amount_cents)} · ` +
           `${REASON_ET[m.reason_code] || m.reason_code}${m.reason_text ? ` (${m.reason_text})` : ''} · ${m.actor_name}` +
-          `${m.approval_id ? ' · juhi kinnitusega' : ''}`));
+          `${m.approval_id ? ' · juhataja kinnitusega' : ''}`));
       }
       box.append(ul);
       if (data.note) box.append(el('p', 'muted', `Sulgemise märkus: ${data.note}`));
@@ -490,7 +490,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     logout: 'Väljalogimine', 'session.revoked': 'Sessioon lõpetatud', 'device.enroll': 'Seade seotud',
     'device.revoke': 'Seade tühistatud', 'enroll_code.create': 'Sidumiskood loodud', 'staff.create': 'Töötaja lisatud', 'staff.renamed': 'Töötaja nimi muudetud', 'staff.roles_set': 'Töötaja rollid muudetud',
     'staff.pin_set': 'PIN muudetud', 'staff.registers_set': 'Kassaõigused muudetud', 'staff.credentials_set': 'Kontori ligipääs antud',
-    'staff.deactivate': 'Töötaja deaktiveeritud', 'staff.return': 'Töötaja tagasi tööl', 'drawer.closed_in_office': 'Vahetus suletud OFFICE-is', 'pos_settings.changed': 'Kassa seaded muudetud',
+    'staff.deactivate': 'Töötaja deaktiveeritud', 'staff.return': 'Töötaja tagasi tööl', 'drawer.closed_in_office': 'Vahetus suletud kontoris', 'pos_settings.changed': 'Kassa seaded muudetud',
     'stock.item_created': 'Laokaup lisatud', 'stock.supplier_created': 'Tarnija lisatud', 'stock.recipe_saved': 'Retsept salvestatud',
     'stock.warehouse_created': 'Ladu lisatud', 'stock.warehouse_changed': 'Ladu muudetud', 'stock.transferred': 'Kaup liigutatud',
     'stock.produced': 'Partii toodetud', 'pricing.list_created': 'Hinnakiri lisatud', 'catalog.imported': 'Tooted loetud sisse failist',
@@ -501,7 +501,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const APPROVAL_ET = { refund: 'tagastus', drawer_close: 'kassa sulgemine vahega', drawer_cash_out: 'sularaha väljamakse' };
   const OUTCOME_ET = { ok: 'korras', fail: 'ebaõnnestus', locked: 'lukustatud', denied: 'keelatud', refused: 'tagasi lükatud',
     grant: 'õigus eemaldatud', conflict: 'konflikt' };
-  const eventEt = (e) => (e.startsWith('approval.') ? `Juhi kinnitus: ${APPROVAL_ET[e.slice(9)] || e.slice(9)}` : EVENT_ET[e] || e);
+  const eventEt = (e) => (e.startsWith('approval.') ? `Juhataja kinnitus: ${APPROVAL_ET[e.slice(9)] || e.slice(9)}` : EVENT_ET[e] || e);
   const stamp = (iso) => new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'medium' });
 
   async function renderLog(body) {
@@ -509,7 +509,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     only.addEventListener('change', () => { st.logProblems = only.checked; renderLog(body); });
     const lab = el('label', 'staff-grant'); lab.append(only, el('span', null, 'Ainult probleemid (ebaõnnestunud, keelatud, lukustatud)'));
     body.replaceChildren(el('div', 'section-label', 'Tegevuste logi'),
-      el('p', 'muted', 'Sisselogimised, juhi kinnitused, PIN-i ja kassaõiguste muutused, seadmed ja seadete muudatused. ' +
+      el('p', 'muted', 'Sisselogimised, juhataja kinnitused, PIN-i ja kassaõiguste muutused, seadmed ja seadete muudatused. ' +
         'Logi täieneb ainult juurde; seda ei saa muuta ega kustutada. Viimased 200 kirjet.'), lab);
     let rows;
     try { ({ data: rows } = await call(`/api/v1/admin/auth-events?limit=200${st.logProblems ? '&problems_only=true' : ''}`)); }
@@ -578,7 +578,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         refundFree.value = centsToInput(data.refund_free_cents);
         refundStaff.value = centsToInput(data.refund_free_staff_cents_24h);
         drafts.drop('settings/');
-        msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhita kuni ${data.discount_free_pct} % · ${data.refund_free_cents > 0 && data.refund_free_staff_cents_24h > 0 ? `tagastus ilma juhita kuni ${formatEuro(data.refund_free_cents)} tšeki ja ${formatEuro(data.refund_free_staff_cents_24h)} töötaja kohta 24 h jooksul` : 'iga tagastus juhi kinnitusega'}. Kassad saavad uue piirangu järgmisel ühendusel.`));
+        msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhatajata kuni ${data.discount_free_pct} % · ${data.refund_free_cents > 0 && data.refund_free_staff_cents_24h > 0 ? `tagastus ilma juhatajata kuni ${formatEuro(data.refund_free_cents)} tšeki ja ${formatEuro(data.refund_free_staff_cents_24h)} töötaja kohta 24 h jooksul` : 'iga tagastus juhataja kinnitusega'}. Kassad saavad uue piirangu järgmisel ühendusel.`));
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
     body.replaceChildren(el('div', 'section-label', 'Võrguühenduseta müük'),
@@ -588,11 +588,11 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       el('p', 'muted', 'Suurim summa, mille kassapidaja võib vaba summaga tootele (nt „Muu kaup“) ise sisestada. Suurem summa lükatakse tagasi.'),
       field('Ülempiir (€)', openMax),
       el('div', 'section-label', 'Soodustused'),
-      el('p', 'muted', 'Suurim soodustus (%), mille ettekandja või kassapidaja annab ise. Suurema kinnitab teine juht oma PIN-iga. 0 = alati juhi kinnitusega.'),
-      field('Ilma juhita kuni (%)', discFree),
+      el('p', 'muted', 'Suurim soodustus (%), mille teenindaja või kassapidaja annab ise. Suurema kinnitab teine juhataja oma PIN-iga. 0 = alati juhataja kinnitusega.'),
+      field('Ilma juhatajata kuni (%)', discFree),
       el('div', 'section-label', 'Tagastused'),
-      el('p', 'muted', 'Summa tšeki kohta, mille kassapidaja tagastab ise (sularaha ja arvega müük). Mitme tagastuse summa liidetakse. Lisaks on igal töötajal 24 tunni libisev piir kõigi tšekkide peale kokku – vahetuse vahetus ega uus sisselogimine seda ei nulli. Suurema summa kinnitab juht oma PIN-iga. Kaardimakse tagastus vajab alati juhti. Kui kumbki piir on 0, kinnitab iga tagastuse juht. X- ja Z-aruanne näitab ilma juhita tagastused eraldi.'),
-      field('Ilma juhita kuni (€ tšeki kohta)', refundFree),
+      el('p', 'muted', 'Summa tšeki kohta, mille kassapidaja tagastab ise (sularaha ja arvega müük). Mitme tagastuse summa liidetakse. Lisaks on igal töötajal 24 tunni libisev piir kõigi tšekkide peale kokku – vahetuse vahetus ega uus sisselogimine seda ei nulli. Suurema summa kinnitab juhataja oma PIN-iga. Kaardimakse tagastus vajab alati juhatajat. Kui kumbki piir on 0, kinnitab iga tagastuse juhataja. X- ja Z-aruanne näitab ilma juhatajata tagastused eraldi.'),
+      field('Ilma juhatajata kuni (€ tšeki kohta)', refundFree),
       field('Töötaja kohta kokku (€ 24 h jooksul)', refundStaff), save, drafts.mark('settings/'), msg);
     enterPresses(inputs, save);
   }
@@ -673,7 +673,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         }
       });
       if (off) {
-        li.append(el('p', 'q-older', `Kassas anti soodustus üle piiri (${off.limit_pct} %) ja juhi kinnitust ei saa tõendada. Klient on juba maksnud; kinnitus läheb kirja sinu nimele.`));
+        li.append(el('p', 'q-older', `Kassas anti soodustus üle piiri (${off.limit_pct} %) ja juhataja kinnitust ei saa tõendada. Klient on juba maksnud; kinnitus läheb kirja sinu nimele.`));
         const ul = el('ul', 'q-older-lines q-discount-lines');
         for (const x of off.lines) {
           ul.append(el('li', null, `${x.quantity} × ${x.name}: −${x.pct} % (${formatEuro(x.discount_cents)}), ${DISCOUNT_ET[x.reason_code] || x.reason_code}${x.reason_text ? ` „${x.reason_text}“` : ''}, andis ${x.given_by || 'teadmata'}`));
