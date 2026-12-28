@@ -181,11 +181,11 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 /* X / Z closing reports (till modal and office) */
 .closing-report { display: grid; gap: 12px; }
 .closing-report .report-title { margin: 0; font-size: 22px; }
-.closing-report .report-sub, .closing-report .report-note, .closing-report .report-foot { margin: 0; color: var(--muted, var(--muted)); }
+.closing-report .report-sub, .closing-report .report-note, .closing-report .report-foot { margin: 0; color: var(--muted); }
 .report-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .report-table caption { text-align: left; font-weight: 700; padding: 4px 0; }
 .report-table th, .report-table td { padding: 6px 4px; border-bottom: 1px solid var(--line, var(--info-soft)); text-align: left; font-weight: 400; }
-.report-table thead th { font-size: 13px; color: var(--muted, var(--muted)); }
+.report-table thead th { font-size: 13px; color: var(--muted); }
 .report-table .num { text-align: right; white-space: nowrap; }
 .report-table tfoot th, .report-table tfoot td { font-weight: 700; border-bottom: 0; }
 .report-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -359,7 +359,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .summary-line{margin:0 0 4px}
   .rounding{padding-bottom:8px}
   .total-line{margin:8px 0 4px}
-  .total-line strong{font-size:30px}
+  .total-line strong{font-size:26px}
   .quote-state{margin:0 0 6px}
   .kitchen-hint{padding:5px 8px;margin:0 0 8px;line-height:1.35}
   .basket-footer .secondary-btn{margin-top:8px}
@@ -460,7 +460,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 /* PRODUCT CORE S2: receiving check per line */
 .inv-review { display: inline-flex; gap: .4rem; align-items: center; grid-column: 1 / -1; }
 .chk-lines { display: grid; gap: .5rem; margin: .5rem 0; }
-.chk-line { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; padding: .4rem 0; border-bottom: 1px solid var(--line, var(--line)); }
+.chk-line { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; padding: .4rem 0; border-bottom: 1px solid var(--line); }
 .chk-name { flex: 1 1 18rem; min-width: 0; }
 .chk-state { font-weight: 600; }
 .chk-state.chk-open { color: var(--warn, var(--warn-strong)); font-weight: 400; }
