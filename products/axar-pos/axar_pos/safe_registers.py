@@ -76,6 +76,7 @@ def _metadata(p,box,private=True):
             "hash":p.payload_hash,"created_at":p.created_at.isoformat(),
             "authority_status":"recorded_not_verified","title":data["title"]}
     if private:result.update({"rules":data["rules"],"source_sha256":data["source_sha256"],"review_note":data["review_note"]})
+    if private and "source_page_scope" in data:result["source_page_scope"]=data["source_page_scope"]
     return result
 
 def publish(s,who,body,box,settings):
@@ -132,6 +133,11 @@ def publish(s,who,body,box,settings):
         reviewed.append({**field,**rule.model_dump(),"schedule_kind":"daily"})
     payload={"title":sd.metadata(d,box)["title"],"source_sha256":d.sha256,"source_hash":current.payload_hash,
              "review_note":body.review_note.strip(),"rules":reviewed}
+    if "page_scope" in draft:
+        scope=draft["page_scope"]
+        if scope["review_status"]!="owner_reviewed_scope_not_authority_verified":
+            raise sd.InvalidSource("explicit PDF source scope review is required")
+        payload["source_page_scope"]=scope
     raw=sd.canonical(payload)
     p=SafePublication(id=pa._uuid(),tenant_id=d.tenant_id,location_id=d.location_id,document_id=d.id,
         source_revision=current.revision,effective_day=body.effective_day,payload_hash=sd.digest(raw.encode()),
@@ -198,6 +204,9 @@ def daily(s,who,box,settings,day=None,location=None):
                 if _owner(who) or observation.recorded_by==who.staff_id:out=_observation(observation,box)
                 else:out={"outcome":observation.outcome,"observed_at":observation.observed_at.isoformat()}
             f={k:v for k,v in rule.items() if k not in ("source_line",)}
+            if _owner(who) and "source_page_scope" in data:
+                anchor=next((a for a in data["source_page_scope"]["anchors"] if a["source_line"]==rule["source_line"]),None)
+                if anchor is not None:f["source_anchor"]={**anchor,"source_revision":p.source_revision}
             fields.append({**f,"state":observation.outcome if observation else _state(p,rule,day,now,settings),
                            "observation":out,"deviation":deviations.get(observation.id) if observation else None})
         if fields:

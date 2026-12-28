@@ -54,6 +54,8 @@ class Draft(pa.Input):
     expected_revision: Annotated[int,Field(strict=True,ge=1)]
     transcription: Annotated[str,Field(max_length=MAX_TEXT)] | None = Field(default=None,repr=False)
     fields: Annotated[list[Candidate],Field(max_length=200)]
+    page_reviewed: Annotated[bool,Field(strict=True)] | None = None
+    page_review_note: Annotated[str,Field(max_length=1000)] | None = None
 
 class InvalidSource(services.DomainError):
     status_code=422
@@ -237,7 +239,12 @@ def save_draft(s,who,document_id,body,box,now):
     if s.scalar(select(Location.id).where(Location.tenant_id==d.tenant_id,Location.id==d.location_id)
                 .with_for_update()) is None:
         raise services.NotFound("location not found")
-    req=digest(canonical({"document":d.id,**body.model_dump(exclude={"request_key"})}).encode())
+    values=body.model_dump(exclude={"request_key"})
+    # Preserve the exact request fingerprint of older document drafts; new
+    # optional page-review fields only participate when explicitly supplied.
+    for key in ("page_reviewed","page_review_note"):
+        if values[key] is None:values.pop(key)
+    req=digest(canonical({"document":d.id,**values}).encode())
     prev=s.scalar(select(SafeFormRevision).where(SafeFormRevision.tenant_id==who.tenant_id,
         SafeFormRevision.request_key==body.request_key))
     if prev:
@@ -246,6 +253,11 @@ def save_draft(s,who,document_id,body,box,now):
     old=current(s,d)
     if old.revision!=body.expected_revision:raise services.Conflict("SAFE draft changed; refresh")
     data=revision_out(old,box)
+    scope=data.get("page_scope")
+    if scope is None and (body.page_reviewed is not None or body.page_review_note is not None):
+        raise InvalidSource("PDF page review requires a page-selected draft")
+    if scope is not None and body.transcription is not None and body.transcription.strip()!=data["source_text"]:
+        raise InvalidSource("page evidence cannot be replaced by an edited transcription")
     text=data["source_text"] if body.transcription is None else body.transcription.strip()
     if body.transcription is not None and (text!=data["source_text"]):
         rows,status=suggestions(text)
@@ -260,6 +272,17 @@ def save_draft(s,who,document_id,body,box,now):
                 raise InvalidSource("every draft field needs an existing source line")
             if row["kind"]=="temperature" and row["unit"]!="°C":
                 raise InvalidSource("temperature draft requires explicit °C unit")
-    r=append(s,who,d,box,{"source_text":text,"extraction_origin":origin,"generation_status":status,"fields":rows},
-        old.revision+1,body.request_key,req,now)
+    payload={"source_text":text,"extraction_origin":origin,"generation_status":status,"fields":rows}
+    if scope is not None:
+        anchors={a["source_line"] for a in scope["anchors"]}
+        if any(f["source_line"] not in anchors for f in rows):
+            raise InvalidSource("page-selected fields require exact archived source anchors")
+        note=(body.page_review_note or "").strip()
+        if body.page_reviewed is True and (not rows or len(note)<3):
+            raise InvalidSource("explicit page-scope review and rationale are required")
+        approved=body.page_reviewed is True
+        payload["generation_status"]="user_reviewed_draft" if approved else "page_selection_unreviewed"
+        payload["page_scope"]={**scope,"review_status":"owner_reviewed_scope_not_authority_verified" if approved else "partial_source_unverified",
+                               "review_note":note if approved else ""}
+    r=append(s,who,d,box,payload,old.revision+1,body.request_key,req,now)
     return revision_out(r,box)

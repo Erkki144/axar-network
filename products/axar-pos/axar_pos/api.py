@@ -2887,6 +2887,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Content-Disposition":'attachment; filename="safe-original"',
             "X-Content-Type-Options":"nosniff","Cache-Control":"no-store"})
 
+    from . import safe_source_pages as source_pages
+
+    @app.get("/api/v1/admin/safe/documents/{document_id}/pages")
+    def safe_document_pages(document_id: str,who: Who,s: Db,
+                            start: Annotated[int, Query(ge=1,le=10000)]=1,
+                            count: Annotated[int, Query(ge=1,le=8)]=8):
+        safe.require_owner(who)
+        box=require_box()
+        def read_original():
+            d=safe.doc(s,who,document_id)
+            if d.media_type!="application/pdf":
+                raise safe.InvalidSource("page review requires a PDF original")
+            return safe.original(s,who,document_id,box,settings.clock())
+        # Commit the existing read audit before slow local extraction.
+        original=people_save(s,read_original)
+        result=source_pages.inspect_pdf(original,start,count)
+        return JSONResponse(result,headers={"Cache-Control":"no-store"})
+
+    @app.post("/api/v1/admin/safe/documents/{document_id}/page-selection",status_code=201)
+    def safe_page_selection(document_id: str,body: source_pages.PageSelection,who: Who,s: Db):
+        safe.require_owner(who)
+        box=require_box()
+        prior,raw=people_save(s,lambda:source_pages.prepare_selection(s,who,document_id,body,box,settings.clock()))
+        if prior is not None:return prior
+        extracted=source_pages.selected_evidence(raw,body)
+        return people_save(s,lambda:source_pages.persist_selection(s,who,document_id,body,extracted,box,settings.clock()))
+
     @app.post("/api/v1/admin/safe/documents/{document_id}/draft",status_code=201)
     def safe_form_draft(document_id: str,body: safe.Draft,who: Who,s: Db):
         safe.require_owner(who)
