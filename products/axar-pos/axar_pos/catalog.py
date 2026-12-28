@@ -262,6 +262,20 @@ def group_out(g: ProductGroup) -> dict:
             "default_tax": g.default_tax, "default_station": g.default_station}
 
 
+def group_paths(s: Session, tenant_id: str) -> dict[int, str]:
+    """„Joogid › Kohv“ of every group: what a list is grouped by."""
+    known = groups_by_id(s, tenant_id)
+    out = {}
+    for gid in known:
+        names, at, seen = [], gid, set()
+        while at in known and at not in seen:              # a damaged tree ends here instead of going round
+            seen.add(at)
+            names.insert(0, known[at].name)
+            at = known[at].parent_id
+        out[gid] = " › ".join(names)
+    return out
+
+
 def list_groups(s: Session, tenant_id: str) -> list[dict]:
     known = groups_by_id(s, tenant_id)
     counts = dict(s.execute(select(Product.group_id, func.count(Product.id))
@@ -397,7 +411,8 @@ def list_products(s: Session, tenant_id: str, *, group_id: int | None = None, in
     if query:
         like = f"%{query.strip().lower()}%"
         q = q.where(func.lower(Product.name).like(like) | func.lower(Product.sku).like(like))
-    return [_product_out(p) for p in s.scalars(q.order_by(Product.name).limit(500))]
+    groups = group_paths(s, tenant_id)
+    return [{**_product_out(p), "group": groups.get(p.group_id) or p.category} for p in s.scalars(q.order_by(Product.name).limit(500))]
 
 
 def _validate(fields: dict) -> None:

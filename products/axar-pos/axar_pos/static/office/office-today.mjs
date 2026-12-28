@@ -2,11 +2,11 @@
 //
 // Read only: every number comes from the server and every row that waits opens the view where it is
 // decided. Today is compared with the same weekday a week earlier up to the same time of day.
+import { clock, day } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
 export function createTodayOffice({ call, el, stateBox, button, errText, open, openStock }) {
-  const day = (iso, extra = {}) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE', { timeZone: 'UTC', ...extra });
-  const clock = (iso) => new Date(iso).toLocaleTimeString('et-EE', { timeZone: 'Europe/Tallinn', hour: '2-digit', minute: '2-digit' });
+  const longDay = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
   const signed = (cents) => `${cents > 0 ? '+' : ''}${formatEuro(cents)}`;
   const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
   let asked = 0;                                   // only the answer to the last question is shown
@@ -26,7 +26,7 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
 
   function draw(body, d) {
     const head = el('div', 'inv-head');
-    head.append(el('div', 'section-label', `Täna, ${day(d.business_date, { weekday: 'long', day: 'numeric', month: 'long' })}`),
+    head.append(el('div', 'section-label', `Täna, ${longDay(d.business_date)}`),
       button('Värskenda', 'secondary-btn', 'today-refresh', () => render(body)));
     body.replaceChildren(head, el('p', 'muted', `Seis kell ${clock(d.at)}. Müük koos käibemaksuga, tagastused maha arvatud.`),
       figures(d), el('h2', 'today-title', 'Ootab sind'), waiting(d.waiting));
@@ -72,7 +72,7 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
   function soldOut(d) {
     const list = el('ul', 'today-list'); list.id = 'today-sold-out';
     for (const x of d.sold_out) {
-      const at = new Date(x.since).toLocaleDateString('et-EE', { timeZone: 'Europe/Tallinn' });
+      const at = day(x.since);
       list.append(el('li', null, `${x.product}${d.places.length > 1 ? ` · ${x.place}` : ''} · alates ${at === day(d.business_date) ? '' : `${at} `}${clock(x.since)}`));
     }
     return list;

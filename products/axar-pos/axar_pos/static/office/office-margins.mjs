@@ -4,12 +4,13 @@
 // another one. A price is only proposed: another person approves it, as everywhere. What was typed on one card stays
 // when another card is saved.
 import { createDrafts, enterPresses, wrongField } from './fill.mjs';
+import { day } from '../one/dates.mjs';
+import { makeList } from './lists.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 
 const UOM_ET = { kg: 'kg', l: 'l', pcs: 'tk' };
 const pct = (bp) => (bp == null ? '—' : `${(bp / 100).toLocaleString('et-EE', { maximumFractionDigits: 1 })} %`);
 const unitPrice = (micro) => formatEuro(Math.round(micro / 1_000_000));
-const day = (iso) => new Date(iso.length === 10 ? `${iso}T12:00:00Z` : iso).toLocaleDateString('et-EE');
 
 export function createMarginsOffice({ call, el, stateBox, announce, button, field, errText }) {
   const drafts = createDrafts(el);
@@ -156,12 +157,12 @@ export function createMarginsOffice({ call, el, stateBox, announce, button, fiel
   }
 
   function table(rows, data, body) {
-    const box = el('div', 'report-scroll'); const tb = el('table', 'sales-table stock-rows'); tb.id = 'margins-rest';
+    const box = el('div', 'report-scroll'); const tb = el('table', 'sales-table stock-rows margins-rest'); tb.id = 'margins-rest';
     const heads = [['Toode'], ['Hind', 1], ['Tooraine', 1], ['Osa hinnast', 1], ['Piir', 1]];
     const hr = el('tr'); for (const [h, num] of heads) { const th = el('th', num ? 'num' : null, h); th.scope = 'col'; hr.append(th); }
     const thead = el('thead'); thead.append(hr); const list = el('tbody');
     for (const r of rows) {
-      const tr = el('tr'); tr.dataset.product = String(r.product_id);
+      const tr = el('tr'); tr.dataset.product = String(r.product_id); tr.dataset.group = r.group || 'Rühmata';
       const cells = [nameOf(r), formatEuro(r.price_cents), formatEuro(r.cost_cents), pct(r.cost_bp), limitText(r.limit)];
       cells.forEach((text, i) => { const td = el('td', i ? 'num' : null, text); td.dataset.label = heads[i][0]; tr.append(td); });
       if (r.limit?.from === 'product' && data.can_change) {
@@ -173,7 +174,7 @@ export function createMarginsOffice({ call, el, stateBox, announce, button, fiel
       }
       list.append(tr);
     }
-    tb.append(thead, list); box.append(tb);
+    tb.append(thead, list); makeList(tb, { find: 'otsi toodet' }); box.append(tb);
     return box;
   }
 

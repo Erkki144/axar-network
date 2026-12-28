@@ -10,6 +10,7 @@
 // manager sees only their own places), status and totals. The only writes are
 // the per-register series settings (prefix + next number, audited by the
 // server) and the journal check, which recomputes the hash-chained log.
+import { day, today as localDay, when as stamp } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
 const STATUS = {
@@ -32,11 +33,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     places: null, series: {}, data: null, expanded: null,
     seriesEdit: null, seriesMsg: null, journal: {}, busy: false,
   };
-  const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
-  const stamp = (iso) => new Date(iso).toLocaleString('et-EE',
-    { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' });
-  const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
   const pct = (bp) => `${(bp / 100).toLocaleString('et-EE')} %`;
 
   let renderGeneration = 0;

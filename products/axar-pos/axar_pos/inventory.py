@@ -372,6 +372,15 @@ def _recipes_ahead(s: Session, tenant_id: str, today: date, **owner) -> list[Rec
     return [r for days in valid.values() for r in days.values()]
 
 
+def recipe_goods(s: Session, tenant_id: str, today: date) -> dict[int, set[int]]:
+    """The goods in the recipes of each product, today's and those to come: „what is made of flour“."""
+    out: dict[int, set[int]] = {}
+    for r in _recipes_ahead(s, tenant_id, today):
+        if r.product_id is not None:
+            out.setdefault(r.product_id, set()).update(ln.item_id for ln in r.lines)
+    return out
+
+
 def _usable(s: Session, tenant_id: str, item_ids, *, besides=()) -> None:
     """These goods are ours and in use, and stay so until we commit (set_item_use waits for this lock)."""
     for item_id in sorted(set(item_ids)):
@@ -2610,11 +2619,14 @@ def _late_cost_back(s: Session, tenant_id: str, *, refund_id: str, sale_id: str,
 
 
 def stock(s: Session, tenant_id: str) -> list[dict]:
+    from .item_groups import list_groups
+
+    groups = {g["id"]: g["path"] for g in list_groups(s, tenant_id)}
     rows = s.execute(select(StockBalance, Item).join(Item, Item.id == StockBalance.item_id)
                      .where(StockBalance.tenant_id == tenant_id).order_by(Item.sku, StockBalance.warehouse_id))
     return [{"item_id": it.id, "sku": it.sku, "name": it.name, "uom": it.uom, "warehouse_id": b.warehouse_id,
              "qty_micro": b.qty_micro, "value_cents": b.value_cents,
-             "unit_cost_micro": b.last_unit_cost_micro, "negative": b.qty_micro < 0} for b, it in rows]
+             "unit_cost_micro": b.last_unit_cost_micro, "negative": b.qty_micro < 0, "group": groups.get(it.group_id)} for b, it in rows]
 
 
 def stock_card(s: Session, tenant_id: str, item_id: int) -> list[dict]:

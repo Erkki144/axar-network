@@ -10,6 +10,7 @@
 //   of the tenant sees the same bill. Each edit is a compare-and-swap on the
 //   order version, so a stale device gets 409 and reloads instead of
 //   overwriting; paying a bill closes it in the same server transaction.
+import { clock, today, when } from './dates.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
@@ -2081,7 +2082,7 @@ async function renderManager() {
   stats.append(el('p', 'muted-p', 'Laadin aruannet…'));
   // The tenant-wide report needs a manager/owner; the sales list (for
   // refunds) is loaded independently so a cashier can still request refunds.
-  let bdate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(new Date());
+  let bdate = today();
   try {
     if (!can('reports')) {                       // do not even ask; show the cashier's own shift instead
       stats.replaceChildren();
@@ -2161,12 +2162,9 @@ function salesTable(sales, { withDate = false } = {}) {
   for (const [h, cls] of [['Tšekk', ''], [withDate ? 'Kuupäev' : 'Aeg', ''], ['Kassa', ''], ['Makse', ''], ['Summa', 'num'], ['', '']]) hr.append(el('th', cls, h));
   thead.append(hr);
   const tbody = el('tbody');
-  const fmt = new Intl.DateTimeFormat('et-EE', withDate
-    ? { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' }
-    : { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' });
   for (const sale of [...sales].reverse()) {
     const tr = el('tr'); tr.dataset.sale = sale.id;
-    const time = fmt.format(new Date(sale.created_at));
+    const time = (withDate ? when : clock)(sale.created_at);
     const reg = S.registers.find((r) => r.id === sale.register_id);
     const td = el('td'); const acts = el('div', 'sale-actions'); td.append(acts);
     const again = el('button', 'sale-receipt', 'Tšekk'); again.type = 'button';
@@ -3409,7 +3407,7 @@ function renderRecovery(c, note = '', cls = 'unconfirmed') {
       : rec.op === 'sale'
       ? `${rec.body.lines ? `Kassamüük, ${rec.body.lines.length} rida` : 'Lauaarve tasumine'}. Kliendilt vastu võetud ${formatEuro(rec.body.tendered_cents)}.`
       : `Tagastus tšekist, ${rec.body.lines.length} rida. Põhjus: ${rec.body.reason}`;
-    box.append(el('p', 'muted', `${what} Alustatud ${new Date(rec.createdAt).toLocaleString('et-EE', { timeZone: 'Europe/Tallinn' })}.`));
+    box.append(el('p', 'muted', `${what} Alustatud ${when(rec.createdAt)}.`));
     box.append(stateBox(cls, note || 'Server võis selle tehingu juba salvestada. Ära võta raha uuesti vastu ega maksa välja. Vajuta „Proovi uuesti“ – sama tehingut ei registreerita kaks korda.'));
     // Informational only: the way out is still the same-key retry below.
     const st = el('p', 'muted', found.serverStatus === 'recorded' ? 'Serveri andmetel on see tehing salvestatud – „Proovi uuesti“ näitab selle tšekki.'

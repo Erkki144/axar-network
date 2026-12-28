@@ -4251,8 +4251,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/offers")
     def inv_offers(who: Stockkeeper, s: Db):
         on = services.business_date_for(settings.clock(), settings)
+        groups = catalog.group_paths(s, who.tenant_id)
+        uses = inventory.recipe_goods(s, who.tenant_id, on)
         return [{"id": p.id, "sku": p.sku, "name": p.name, "price_cents": inventory.offer_gross_price(s, who.tenant_id, p, on),
-                 "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id}
+                 "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id, "group": groups.get(p.group_id) or p.category,
+                 "uses": sorted(uses.get(p.id, ()))}
                 for p in services.list_products(s, who.tenant_id)]
 
     # ------------------------------------------------------------ catalog + pricing (P1-1a)
@@ -4297,7 +4300,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def cat_products(who: CatalogWriter, s: Db, group_id: Annotated[int | None, Query()] = None,
                      q: Annotated[str | None, Query(max_length=100)] = None,
                      include_inactive: Annotated[bool, Query()] = False):
-        return catalog.list_products(s, who.tenant_id, group_id=group_id, query=q, include_inactive=include_inactive)
+        prices = catalog.current_prices(s, who.tenant_id, settings.clock())
+        return [{**p, "price_cents": prices.get(p["id"])}
+                for p in catalog.list_products(s, who.tenant_id, group_id=group_id, query=q, include_inactive=include_inactive)]
 
     @app.post("/api/v1/catalog/products", status_code=201)
     def cat_product_new(body: ProductCreateIn, who: CatalogWriter, s: Db):
