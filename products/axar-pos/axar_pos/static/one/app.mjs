@@ -1053,12 +1053,13 @@ function restoreBasket() {
 }
 
 // F75: while a finger or the mouse is on a button, the lists below are redrawn after it lifts (press.mjs).
-const drawBasket = () => { askLeft(); whenReleased(renderBasket); };
+const drawBasket = () => whenReleased(renderBasket);
 const drawTables = () => whenReleased(renderTableGrid);
 const drawTickets = () => whenReleased(renderTicketGrid);
 
 function renderBasket() {
   saveBasket();
+  askLeft();
   const panel = $('checkout-panel');
   panel.hidden = S.mode === 'kitchen' || S.mode === 'manager' || S.mode === 'pickup';
   document.querySelector('.app-shell').classList.toggle('no-checkout', panel.hidden);
