@@ -107,6 +107,7 @@ class Runner:
         self.factory, self.settings = factory, settings
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="axar-edge-sync")
+        self._proof_thread = threading.Thread(target=self._proof_loop, daemon=True, name="axar-group-proof")
         self._agent: SyncAgent | None = None
         from .edge_catalog import Refresher
         self.catalog = Refresher(factory, settings)
@@ -136,6 +137,35 @@ class Runner:
             return RoundResult("not_set_up", detail="enter the code from OFFICE")
         return RoundResult("offline", detail="this node has no device yet")
 
+    def proof_round(self) -> bool:
+        # Separate from the monetary sender: a large/slow proof cannot hold
+        # up a new payment's transmission. No connection held across HTTP.
+        sender = self.settings.central_group_proof
+        state = self.settings.edge_state
+        device_id = self.settings.edge_device_id
+        if not device_id or not sender or not state or not state.device_token:
+            return False
+        with self.factory() as s:
+            device = s.get(Device, device_id)
+            tenant_id = device.tenant_id if device else None
+        if tenant_id is None:
+            return False
+
+        def bound():
+            s = self.factory()
+            bind_tenant(s, tenant_id)
+            return s
+        from . import group_proof
+        return group_proof.deliver_one(bound, tenant_id, device_id,
+                                       state.device_token, sender, self.settings.clock())
+
+    def _proof_loop(self) -> None:
+        while not self._stop.wait(5):
+            try:
+                self.proof_round()
+            except Exception:
+                log.exception("group proof round failed")
+
     def _loop(self) -> None:
         failures, before, pause = 0, None, 0.0
         while not self._stop.wait(pause):
@@ -154,7 +184,9 @@ class Runner:
 
     def start(self) -> None:
         self._thread.start()
+        self._proof_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         self._thread.join(timeout=5)
+        self._proof_thread.join(timeout=5)

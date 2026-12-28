@@ -155,7 +155,8 @@ def was_price(s: Session, tenant_id: str, product: Product, location_id: int | N
     return any(resolve(s, tenant_id, product, location_id, at, before=c)[0] == cents for c in changes)
 
 
-def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: datetime) -> list[dict]:
+def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: datetime, *,
+                 product_ids: set[int] | None = None) -> list[dict]:
     """What a till may sell: active, not hidden, with an approved price here
     (an open-price product needs none: the cashier types the amount).
     ``sold_out``: marked "otsas" at this place."""
@@ -163,10 +164,19 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
 
     gone = availability.sold_out_ids(s, tenant_id, location_id)
     limit = availability.open_price_limit(s, tenant_id)
-    groups = {g.id: g.name for g in s.scalars(select(ProductGroup).where(ProductGroup.tenant_id == tenant_id))}
     out = []
-    rows = list(s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True))
-                          .order_by(Product.name)))
+    product_rows = select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True))
+    if product_ids is not None:
+        # Keep the canonical resolver (including chooser prices and inherited
+        # stock mode). Load only the requested products, children and bases.
+        bases = select(Product.variant_of_id).where(Product.tenant_id == tenant_id, Product.id.in_(product_ids))
+        product_rows = product_rows.where(or_(Product.id.in_(product_ids), Product.variant_of_id.in_(product_ids),
+                                              Product.id.in_(bases)))
+    rows = list(s.scalars(product_rows.order_by(Product.name)))
+    group_rows = select(ProductGroup).where(ProductGroup.tenant_id == tenant_id)
+    if product_ids is not None:
+        group_rows = group_rows.where(ProductGroup.id.in_({p.group_id for p in rows if p.id in product_ids}))
+    groups = {g.id: g.name for g in s.scalars(group_rows)}
     # Owner 08.12: a base product with a variant sold HERE is a chooser on the till, "from" the
     # lowest variant price; it is never sold itself (availability.require_available).
     # A variant whose price is still a draft changes nothing: the base sells as itself until then.
@@ -178,8 +188,10 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
     has_variants = set(sellable)
     by_id = {p.id: p for p in rows}
     codes: dict[int, list[str]] = {}
-    for pid, code in s.execute(select(ProductBarcode.product_id, ProductBarcode.code)
-                               .where(ProductBarcode.tenant_id == tenant_id).order_by(ProductBarcode.id)):
+    barcode_rows = select(ProductBarcode.product_id, ProductBarcode.code).where(ProductBarcode.tenant_id == tenant_id)
+    if product_ids is not None:
+        barcode_rows = barcode_rows.where(ProductBarcode.product_id.in_(product_ids))
+    for pid, code in s.execute(barcode_rows.order_by(ProductBarcode.id)):
         codes.setdefault(pid, []).append(code)
 
     def stock_mode_of(p: Product) -> str:
@@ -188,7 +200,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
             return by_id[p.variant_of_id].stock_mode
         return p.stock_mode
     for p in rows:
-        if p.hidden_at_till:
+        if p.hidden_at_till or (product_ids is not None and p.id not in product_ids):
             continue
         open_price = p.kind == availability.OPEN_PRICE
         chooser = p.id in has_variants

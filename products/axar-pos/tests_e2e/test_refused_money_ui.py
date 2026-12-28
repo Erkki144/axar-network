@@ -81,16 +81,132 @@ def test_the_reason_of_a_refused_payment_stays_while_the_fresh_bill_is_on_its_wa
     phone.route("**/api/v1/orders/*/bill", slow)
     phone.route("**/api/v1/orders/*/payments", just_before)
     tender(phone, "cash", "5,00")
-    expect(phone.locator("#bill-total")).to_have_text("7,50 €")              # drawn by the live update
     reason = phone.get_by_text("arvet muudeti teises seadmes").first
     expect(reason).to_be_visible()
-    assert held
-    tender(phone, "cash", "5,00")                                            # part of the new total, before the late answer
-    expect(phone.locator("#bill-remaining")).to_have_text("2,50 €")
+    expect(phone.locator("#bill-confirm")).to_be_disabled()                   # no payment on an unconfirmed amount
+    for _ in range(100):
+        if held:
+            break
+        phone.wait_for_timeout(50)
+    assert held and len(paid) == 1
     held[0].fallback()
+    expect(phone.locator("#bill-total")).to_have_text("7,50 €")
+    expect(reason).to_be_visible()
+    expect(phone.locator("#bill-confirm")).to_be_enabled()
+    tender(phone, "cash", "5,00")                                           # part of the freshly confirmed total
+    expect(phone.locator("#bill-remaining")).to_have_text("2,50 €")
     phone.wait_for_timeout(500)
     expect(reason).to_have_count(0)                                          # the old refusal does not come back
     assert len(set(paid)) == 2
     tender(phone, "cash", "2,50")
     expect(phone.locator("#receipt")).to_contain_text("7,50")
     assert [s["total_cents"] for s in sales(server)] == [750]
+
+
+def test_refusal_stays_visible_and_retry_waits_for_current_bill(phone, server):
+    open_drawer(phone)
+    table_with(phone, "Laud 01", "Kohv", 2)
+    phone.click("#split-button")
+    expect(phone.locator("#bill-total")).to_have_text("5,00 €")
+    held = []
+    armed = False
+    answers = []
+
+    def hold_bill(route):
+        if armed:
+            held.append(route)
+        else:
+            route.continue_()
+
+    def refuse(route):
+        nonlocal armed
+        _another_till(server, route.request.url.split("/")[-2], "adds coffee")
+        got = route.fetch()
+        answers.append((got.status, got.json()["error"]))
+        armed = True
+        route.fulfill(response=got)
+
+    phone.route("**/api/v1/orders/*/bill", hold_bill)
+    phone.route("**/api/v1/orders/*/payments", refuse, times=1)
+    tender(phone, "cash", "5,00")
+    for _ in range(160):
+        if answers and held:
+            break
+        phone.wait_for_timeout(50)
+    assert answers == [(409,"bill_changed")] and held
+    expect(phone.get_by_text("arvet muudeti teises seadmes").first).to_be_visible(timeout=5000)
+    expect(phone.locator("#bill-confirm")).to_be_disabled()
+    assert answers == [(409,"bill_changed")]
+    assert phone.evaluate(f"localStorage.getItem('{PENDING}')") is None
+    assert held
+    armed = False
+    for route in held[:]:
+        route.continue_()
+    expect(phone.locator("#bill-total")).to_have_text("7,50 €")
+    expect(phone.get_by_text("arvet muudeti teises seadmes").first).to_be_visible()
+    expect(phone.locator("#bill-confirm")).to_be_enabled()
+    tender(phone, "cash", "7,50")
+    expect(phone.locator("#receipt")).to_contain_text("7,50")
+    assert [s["total_cents"] for s in sales(server)] == [750]
+
+
+def test_failed_read_after_definitive_refusal_retries_read_not_money(phone,server):
+    open_drawer(phone)
+    table_with(phone,"Laud 01","Kohv",2)
+    phone.click("#split-button")
+    expect(phone.locator("#bill-total")).to_have_text("5,00 €")
+    fail_reads=False
+    observed=[]
+    order_id=[]
+    failed=[]
+
+    def bill_read(route):
+        if fail_reads:
+            failed.append(route.request.url)
+            route.abort()
+        else:
+            route.continue_()
+
+    def refuse(route):
+        nonlocal fail_reads
+        order_id.append(route.request.url.split("/")[-2])
+        _another_till(server,order_id[0],"adds coffee")
+        got=route.fetch()
+        observed.append((got.status,got.json()["error"]))
+        fail_reads=True
+        route.fulfill(response=got)
+
+    phone.route("**/api/v1/orders/*/bill",bill_read)
+    phone.route("**/api/v1/orders/*/payments",refuse,times=1)
+    tender(phone,"cash","5,00")
+    expect(phone.locator("#bill-refresh")).to_be_visible(timeout=15000)
+    expect(phone.get_by_text("arvet muudeti teises seadmes").first).to_be_visible()
+    expect(phone.locator("#bill-confirm")).to_be_disabled()
+    assert observed==[(409,"bill_changed")] and sales(server)==[]
+    assert phone.evaluate(f"localStorage.getItem('{PENDING}')") is None
+    fail_reads=False
+    phone.click("#bill-refresh")
+    expect(phone.locator("#bill-total")).to_have_text("7,50 €")
+    expect(phone.get_by_text("arvet muudeti teises seadmes").first).to_be_visible()
+    expect(phone.locator("#bill-confirm")).to_be_enabled()
+    assert sales(server)==[]
+    # A later live invalidation must not erase the known refusal or let
+    # another amount be paid if its authoritative read fails.
+    failed.clear()
+    fail_reads=True
+    _another_till(server,order_id[0],"adds coffee")
+    for _ in range(160):
+        if failed:
+            break
+        phone.wait_for_timeout(50)
+    assert failed
+    expect(phone.locator("#bill-refresh")).to_be_visible(timeout=5000)
+    expect(phone.get_by_text("arvet muudeti teises seadmes").first).to_be_visible()
+    expect(phone.locator("#bill-confirm")).to_be_disabled()
+    fail_reads=False
+    phone.click("#bill-refresh")
+    expect(phone.locator("#bill-total")).to_have_text("10,00 €")
+    expect(phone.locator("#bill-confirm")).to_be_enabled()
+    tender(phone,"cash","10,00")
+    expect(phone.locator("#receipt")).to_contain_text("10,00")
+    assert [s["total_cents"] for s in sales(server)]==[1000]

@@ -319,6 +319,22 @@ def migrate(engine: Engine) -> None:
             if "order_id" not in {c["name"] for c in inspect(conn).get_columns("supplier_documents")}:
                 conn.exec_driver_sql("ALTER TABLE supplier_documents ADD COLUMN order_id VARCHAR(36)")
                 conn.exec_driver_sql("CREATE INDEX ix_supplier_documents_order_id ON supplier_documents (order_id)")
+
+            # 0058: historic receipts without a recorded group remain NULL.
+            have = {c["name"] for c in inspect(conn).get_columns("sale_lines")}
+            for col, kind in (("reporting_group_path", "TEXT"), ("reporting_group_source", "VARCHAR(8)")):
+                if col not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE sale_lines ADD COLUMN {col} {kind}")
+            # 0059: analytical proof delivery is separate from monetary acknowledgement.
+            have = {c["name"] for c in inspect(conn).get_columns("sync_outbox")}
+            for col, kind in (("group_proof_status", "VARCHAR(16)"), ("group_proof_next_at", "DATETIME")):
+                if col not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE sync_outbox ADD COLUMN {col} {kind}")
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_sync_outbox_group_proof ON sync_outbox "
+                                 "(tenant_id, device_id, group_proof_status, entry_type, seq)")
+            # 0060: existing drafts have no proven common source.
+            if "source_publication_id" not in {c["name"] for c in inspect(conn).get_columns("menu_drafts")}:
+                conn.exec_driver_sql("ALTER TABLE menu_drafts ADD COLUMN source_publication_id INTEGER REFERENCES menu_publications(id)")
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)

@@ -68,7 +68,9 @@
         "F48",
         "F50",
         "F56",
-        "F106"
+        "F106",
+        "F83",
+        "F99"
       ],
       "backend": [
         {
@@ -110,6 +112,10 @@
         {
           "node": "tests/test_prime_resilience.py::test_killed_worker_process_never_leaves_half_a_stock_movement",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_group_proof_delivery_is_later_idempotent_and_never_resells",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -127,6 +133,18 @@
         },
         {
           "node": "tests_e2e/test_office_bank_lines_ui.py::test_a_lost_answer_pressed_again_puts_the_money_on_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_refused_money_ui.py::test_a_bill_touched_at_another_till_does_not_lock_this_one",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests_e2e/test_refused_money_ui.py::test_refusal_stays_visible_and_retry_waits_for_current_bill",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_refused_money_ui.py::test_failed_read_after_definitive_refusal_retries_read_not_money",
           "minimum_cases": 1
         }
       ]
@@ -213,7 +231,8 @@
         "F64",
         "F111",
         "F135",
-        "F148"
+        "F148",
+        "F99"
       ],
       "backend": [
         {
@@ -375,6 +394,54 @@
         {
           "node": "tests/test_browser_guard.py::test_local_ocr_wasm_permission_is_only_on_exact_worker",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio_auth.py::test_menu_realm_and_location_boundaries",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio_auth.py::test_product_menu_usage_scope_and_realm",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_edge_menu_draft_and_other_outlet_are_not_sent",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_edge_menu_rejects_signed_older_and_foreign_publication_atomically",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio_auth.py::test_layout_only_response_is_bound_to_device_not_requested_register",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_menu_ack_rejects_bad_scope_hash_old_and_missing_device",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_menu_ack_parallel_and_scope",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_legacy_and_invalid_device_group_claims_are_unknown_not_missing_money",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_group_proof_scope_size_and_append_only",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_oversized_group_proof_reconstructs_original_hash_not_current_tree",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio_auth.py::test_reuse_requires_scope_at_both_locations",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio_auth.py::test_linked_basis_is_not_disclosed_to_manager_without_source_scope",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -409,6 +476,10 @@
         {
           "node": "tests_e2e/test_ai_intelligence_ui.py::test_ai_owner_office_local_stock_and_unknown_profit_and_stale_query",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_known_menu_never_falls_back_to_other_outlet_or_older_revision",
+          "minimum_cases": 1
         }
       ]
     },
@@ -420,7 +491,8 @@
         "F26",
         "F53",
         "F54",
-        "F58"
+        "F58",
+        "F93"
       ],
       "backend": [
         {
@@ -446,6 +518,14 @@
         {
           "node": "tests/test_draft_document_links.py::test_a_note_with_an_invoice_is_neither_cancelled_nor_corrected",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_stock_import.py::test_a_name_without_a_number_never_becomes_a_second_item",
+          "minimum_cases": 4
+        },
+        {
+          "node": "tests/test_stock_import.py::test_same_goods_name_with_two_explicit_codes_is_not_a_guessed_duplicate",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -460,6 +540,10 @@
         {
           "node": "tests_e2e/test_delivery_note_ui.py::test_an_invoice_for_a_delivery_note_changes_the_cost_not_the_quantity",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_stock_file_ui.py::test_goods_import_asks_for_code_when_name_is_repeated",
+          "minimum_cases": 1
         }
       ]
     },
@@ -470,7 +554,9 @@
         "F29",
         "F30",
         "F52",
-        "F107"
+        "F107",
+        "F93",
+        "F99"
       ],
       "backend": [
         {
@@ -512,6 +598,54 @@
         {
           "node": "tests/test_prime_warehouse_review.py::test_refreshed_catalog_updates_stock_mode_without_rewriting_old_sale",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_stock_import.py::test_recipe_product_code_and_name_must_identify_the_same_product",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_stock_import.py::test_imported_recipe_changes_only_future_sales_even_before_worker_runs",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_stock_import.py::test_a_product_number_and_name_that_disagree_are_refused",
+          "minimum_cases": 3
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_configuration_is_not_a_sales_group_or_money_record",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_live_product_status_is_not_frozen_as_a_price",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_publication_and_group_archive_do_not_touch_real_sale_cost",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_sales_report.py::test_group_report_preserves_original_path_after_rename_move_and_refund",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_legacy_group_upgrade_preserves_existing_receipt_and_journal",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_late_group_proof_refund_follows_original_line",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_reuse_exact_revision_is_draft_only_with_local_offers",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_linked_source_update_preserves_local_overrides_and_current_publication",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_legacy_menu_draft_upgrade_does_not_invent_source",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -533,6 +667,18 @@
         },
         {
           "node": "tests_e2e/test_exact_quantity_ui.py::test_resaving_a_stock_count_keeps_the_counted_quantity",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_stock_file_ui.py::test_recipe_file_refuses_conflicting_product_name_and_code",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_published_menu_drives_real_till_without_duplicate_products",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_office_sales_ui.py::test_reporting_group_view_keeps_sale_time_path_after_regrouping",
           "minimum_cases": 1
         }
       ]
@@ -717,7 +863,8 @@
         "F148",
         "F149",
         "F152",
-        "F150"
+        "F150",
+        "F99"
       ],
       "backend": [
         {
@@ -819,6 +966,94 @@
         {
           "node": "tests/test_receiving_source.py::test_reverse_lineage_ambiguity_fails_closed",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_rejects_bad_tree_wrong_tenant_and_stale_changes",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_parallel_publication_is_one_revision",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_concurrent_edits_fail_closed",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_rollback_is_a_new_revision_and_never_rewrites_history",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_schema_rejects_price_injection_and_overdeep_tree",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_publication_orm_is_append_only",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_draft_can_prepare_product_without_price_but_cannot_publish",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_empty_draft_cannot_accidentally_replace_working_publication",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_product_menu_usage_separates_draft_publication_and_offer",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_product_menu_usage_offer_matches_canonical_till_for_variants_and_missing_price",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_product_menu_usage_uses_only_relevant_product_prices",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_published_menu_reaches_bound_edge_and_survives_restart",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_edge_menu_never_silently_replaces_known_revision",
+          "minimum_cases": 4
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_menu_publication_emits_one_bound_invalidation_not_draft_or_old_retry",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_edge_catalog.py::test_menu_ack_requires_durable_commit_and_survives_lost_reply",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_offline_group_snapshot_is_preserved_when_centre_already_regrouped",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_group_history.py::test_group_metadata_never_strands_an_otherwise_sendable_large_receipt",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_group_history.py::test_prior_edge_schema_can_deliver_original_oversized_proof",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_reuse_refuses_stale_preview_and_parallel_confirmation",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_rebase_conflict_and_deleted_parent_never_overwrite_local_work",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_rebase_preserves_order_or_explicitly_refuses_incompatible_anchors",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_menu_studio.py::test_link_and_detach_of_identical_layout_are_versioned",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -857,6 +1092,38 @@
         {
           "node": "tests_e2e/test_transfer_advice_ui.py::test_ordered_transfer_mobile_confirm_and_history",
           "minimum_cases": 2
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_menu_studio_one_product_many_groups_and_rollback",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_product_card_where_used_keeps_draft_and_published_distinct",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_failed_initial_menu_read_never_guesses_a_legacy_layout",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_setup_ui.py::test_signed_published_layout_is_used_by_the_real_offline_till_after_restart",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_menu_placements_keep_variants_and_unplaced_barcode_canonical",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_edge_setup_ui.py::test_large_offline_receipt_group_proof_is_visible_after_reconnect",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_reuse_menu_preview_protects_local_draft_and_publication",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catalog_ui.py::test_linked_menu_update_keeps_local_button_and_requires_separate_publish",
+          "minimum_cases": 1
         }
       ]
     },

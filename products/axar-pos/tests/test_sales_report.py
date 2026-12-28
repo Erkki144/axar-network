@@ -122,11 +122,11 @@ def test_every_split_adds_up_to_the_daily_report_the_invoice_log_and_both_csv_fi
     accountant = list(csv.DictReader(io.StringIO(m.get("/api/v1/admin/sales", params={
         "date_from": first, "date_to": last, "format": "csv"}).text.lstrip("\ufeff")), delimiter=";"))
     assert total(accountant) == t["net_cents"]
-    for by in ("product", "hour", "person", "place"):
+    for by in ("product", "group", "hour", "person", "place"):
         rows = rep[f"by_{by}"]
         for key in ("sales_cents", "refunds_cents", "net_cents", "sales_vat_cents", "refunds_vat_cents", "net_vat_cents"):
             assert sum(r[key] for r in rows) == t[key], (by, key)
-        if by != "product":
+        if by not in ("product", "group"):
             assert sum(r["sale_count"] for r in rows) == t["sale_count"]
         *lines, last_row = sheet(m, first, last, by=by)
         assert total(lines) == total([last_row]) == t["net_cents"]
@@ -149,6 +149,7 @@ def test_one_place_only_also_in_the_comparison(a, days):
     assert rep["totals"]["net_cents"] == 749 and split(rep, "person") == [("mart", 749)]
     assert split(rep, "product", "sku") == [("KOHV", 550), ("SAI", 199)]
     assert rep["previous"]["totals"]["net_cents"] == 0
+    assert sum(x["net_cents"] for x in rep["by_group"]) == 749
 
 
 def test_goods_bought_in_one_place_and_returned_in_another_count_where_the_money_was_paid(a, days):
@@ -159,6 +160,7 @@ def test_goods_bought_in_one_place_and_returned_in_another_count_where_the_money
     one, two = (report(m, NEXT, location_id=days[k]) for k in ("L1", "L2"))
     assert split(one, "product", "sku") == [("SAI", -199), ("KOHV", -250)]
     assert one["totals"]["net_cents"] == -449 and two["totals"]["net_cents"] == 0 and two["by_product"] == []
+    assert sum(x["net_cents"] for x in one["by_group"]) == -449 and two["by_group"] == []
 
 
 def test_the_file_keeps_a_name_that_looks_like_a_formula_as_text(a, days):
@@ -184,9 +186,63 @@ def test_bad_questions_are_refused_and_another_company_sees_nothing(a, b, days):
     other = b.as_role("manager")
     assert other.get(f"/api/v1/admin/sales-report?location_id={days['L1']}").status_code == 404
     rep = report(other)
-    assert rep["totals"]["net_cents"] == 0 and rep["by_product"] == rep["by_person"] == rep["by_place"] == []
+    assert rep["totals"]["net_cents"] == 0 and rep["by_product"] == rep["by_person"] == rep["by_place"] == rep["by_group"] == []
 
 
 def test_today_is_marked_as_unfinished(a, days):
     m = a.as_role("manager")
     assert report(m, NEXT)["complete"] is False and report(m, DAY)["complete"] is True
+
+
+def test_group_report_preserves_original_path_after_rename_move_and_refund(a):
+    from test_group_defaults import group, put, card
+    m=a.as_role("manager")
+    root=group(a,"Joogid")
+    leaf=group(a,"Kuumad",parent_id=root["id"])
+    other=group(a,"Toit")
+    pid=a.product_id("KOHV")
+    def move(to):
+        p=card(a,pid)
+        r=m.put(f"/api/v1/catalog/products/{pid}",{"version":p["version"],"group_id":to})
+        assert r.status_code==200,r.text
+    move(leaf["id"])
+    a.open_drawer()
+    first=a.sell([("KOHV",2)],500).json()
+    assert first["total_cents"]==500
+    assert first["lines"][0]["reporting_group_path"]==[[root["id"],"Joogid"],[leaf["id"],"Kuumad"]]
+    assert first["lines"][0]["reporting_group_source"]=="receipt"
+    put(a,root,name="Uus nimi")
+    move(other["id"])
+    assert a.sell([("KOHV",1)],250).status_code==201
+    assert m.refund(first["id"],[(1,1)]).status_code==201
+    rep=report(m)
+    got={r["name"]:(r["sales_cents"],r["refunds_cents"],r["net_cents"],r["qty"]) for r in rep["by_group"]}
+    assert got=={"Joogid › Kuumad":(500,250,250,1),"Toit":(250,0,250,1)}
+    assert sum(r["net_cents"] for r in rep["by_group"])==rep["totals"]["net_cents"]==500
+    *rows,all_=sheet(m,by="group")
+    assert total(rows)==total([all_])==500
+    old=a.get(f"/api/v1/sales/{first['id']}").json()["lines"][0]
+    assert old["reporting_group_path"]==first["lines"][0]["reporting_group_path"]
+
+
+@pytest.mark.skipif(not __import__("os").environ.get("AXAR_TEST_PG"),reason="PostgreSQL READ COMMITTED concurrency")
+def test_group_and_other_splits_share_one_report_snapshot(a,monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from axar_pos import sales_report
+    a.open_drawer()
+    assert a.sell([("KOHV",1)],250).status_code==201
+    original=sales_report._by_product
+    def concurrent_sale(*args,**kw):
+        # The report read totals before this split. A new sale commits in
+        # between the SQL statements, not before or after the whole report.
+        with ThreadPoolExecutor(1) as pool:
+            result=pool.submit(a.sell,[("KOHV",1)],250).result(timeout=10)
+        assert result.status_code==201,result.text
+        return original(*args,**kw)
+    monkeypatch.setattr(sales_report,"_by_product",concurrent_sale)
+    rep=report(a.as_role("manager"))
+    assert rep["totals"]["net_cents"]==250
+    for by in ("group","product","person","hour","place"):
+        assert sum(r["net_cents"] for r in rep[f"by_{by}"])==250,by
+    monkeypatch.setattr(sales_report,"_by_product",original)
+    assert report(a.as_role("manager"))["totals"]["net_cents"]==500
