@@ -92,6 +92,10 @@ export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : [...crypt
 export const INVENTORY_TABS = [['invoices', 'Arved'], ['stock', 'Laoseis'], ['items', 'Kaubad'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'],
   ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['allergens', 'Allergeenid'], ['warehouses', 'Laod']];
 
+/** The side menu, by what a person came to do. Every view stands in exactly one group. */
+export const STOCK_GROUPS = [['Riiul', ['stock', 'counts', 'transfers', 'writeoffs']], ['Ost', ['invoices']],
+  ['Köök', ['recipes', 'production', 'allergens']], ['Nimekirjad', ['items', 'warehouses']]];
+
 export function createInventory({ api, el, stateBox, announce, ApiError, wholeCompany = () => true }) {
   const st = { tab: 'invoices', items: [], suppliers: [], warehouses: [], offers: [], recipeOffer: null, card: null, count: null,
     find: {},                                      // what is looked for among the invoices
@@ -269,8 +273,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const aside = st.kept.get(st.tab); st.kept.delete(st.tab);
     const kept = aside && work.in(aside.body) ? aside : null;       // saved while the person was elsewhere: draw it anew
     const open = (k) => work.in(st.kept.get(k)?.body) || (k === 'recipes' && st.recipes.size > 0);
-    const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    for (const [k, label] of INVENTORY_TABS) {
+    const tabs = el('div', 'inv-tabs office-tabs'); tabs.setAttribute('role', 'tablist');
+    const page = (body) => { const p = el('div', 'office-page'); p.append(tabs, body); root.append(p); tabs.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' }); };
+    for (const [k, label, group] of STOCK_GROUPS.flatMap(([g, ks]) => ks.map((k, i) => [k, INVENTORY_TABS.find((t) => t[0] === k)[1], i ? null : g]))) {
+      if (group) { const name = el('span', 'office-group', group); name.setAttribute('role', 'presentation'); tabs.append(name); }
       const b = el('button', `category-btn${st.tab === k ? ' active' : ''}`, k !== st.tab && open(k) ? `${label} · pooleli` : label); b.type = 'button';
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k)); b.dataset.tab = k;
       b.addEventListener('click', () => { putAside(); st.tab = k; st.card = null; st.count = null; st.order = null; render(root); });
@@ -280,13 +286,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       const { body } = kept; current = { tab: st.tab, body }; st.count = kept.count; st.card = kept.card; st.order = kept.order;
       body.querySelector('#inv-kept')?.remove();
       body.prepend(keptBar(() => { work.settle(body); st.count = null; st.card = null; st.order = null; render(root); }));
-      root.append(tabs, body);
+      page(body);
       try { await loadMasters(); addNewGoods(body); } catch { /* the goods list stays as it was; saving still checks everything */ }
       await refresh();                             // an open stock card: today's numbers beside the unsaved pack
       return;
     }
     const body = el('section', 'inv-body'); body.id = 'inv-body';
-    root.append(tabs, body); current = { tab: st.tab, body }; work.watch(body);
+    page(body); current = { tab: st.tab, body }; work.watch(body);
     body.append(el('p', 'muted-p', 'Laadin…'));
     try { await loadMasters(); } catch (e) { body.replaceChildren(stateBox('error', `Laoandmeid ei saanud laadida: ${errText(e)}`)); return; }
     if (!body.isConnected) return;                 // a newer tab took the screen while this one loaded
@@ -490,8 +496,9 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     if (keep.ok) msg.append(stateBox('ok', keep.ok));
     for (const x of [mv, table]) x.dataset.noDraft = '';                   // ticks and the target group are not typing
     for (const x of [tools, nf]) x.hidden = sel === 'off'; for (const x of [mv, plan]) x.hidden = !picks;         // what is typed there stays
-    pane.append(tools, nf, ...(editing ? [editing] : []), msg, field('Otsing', q), capNote, table, mv, plan);
-    wrap.append(tree, pane);
+    pane.append(nf, ...(editing ? [editing] : []), msg, field('Otsing', q), capNote, table, mv, plan);
+    const left = el('div', 'grp-left'); left.append(tree, tools);       // a group is made beside the groups
+    wrap.append(left, pane);
     body.append(wrap);
     if (wholeCompany()) body.append(goodsFile.box(async () => { await loadMasters(); await renderItems(body, { sel }); }));
   }
@@ -2544,7 +2551,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     // What was counted goes into the count before the page changes; it moves no stock (a count in progress).
     const leave = async () => (!draft || saveAll());
     press(back, 'click', async () => { if (await leave() && st.count === opened) { work.settle(body); st.count = null; await renderCounts(body); } });
-    body.append(back, el('div', 'section-label', `Inventuur: ${whName(c.warehouse_id)} · ${when(c.as_of)} · ${STATUS_ET[c.status] || c.status}`));
+    const head = el('div', 'back-head'); body.append(head);
+    head.append(back, el('div', 'section-label', `Inventuur: ${whName(c.warehouse_id)} · ${when(c.as_of)} · ${STATUS_ET[c.status] || c.status}`));
     if (c.note) body.append(el('p', 'muted', c.note));
     if (flash) body.append(stateBox('ok', flash));
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'cnt-view-msg';

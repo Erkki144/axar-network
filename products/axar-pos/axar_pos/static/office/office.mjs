@@ -581,19 +581,20 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhatajata kuni ${data.discount_free_pct} % · ${data.refund_free_cents > 0 && data.refund_free_staff_cents_24h > 0 ? `tagastus ilma juhatajata kuni ${formatEuro(data.refund_free_cents)} tšeki ja ${formatEuro(data.refund_free_staff_cents_24h)} töötaja kohta 24 h jooksul` : 'iga tagastus juhataja kinnitusega'}. Kassad saavad uue piirangu järgmisel ühendusel.`));
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
-    body.replaceChildren(el('div', 'section-label', 'Võrguühenduseta müük'),
+    const rule = (title, words, ...fields) => { const r = el('section', 'set-rule'); const say = el('div'); say.append(el('div', 'section-label', title), words); const put = el('div', 'set-put'); put.append(...fields); r.append(say, put); return r; };
+    body.replaceChildren(rule('Võrguühenduseta müük',
       el('p', 'muted', `Kui kaua tohib kassa müüa ilma keskserverita (1–${cur.offline_limit_max_hours} h). Piiri ületamisel kassa lukustub; tehtud müügid jäävad alles.`),
-      field('Piirang (tundi)', hours),
-      el('div', 'section-label', 'Vaba summa'),
+      field('Piirang (tundi)', hours)),
+      rule('Vaba summa',
       el('p', 'muted', 'Suurim summa, mille kassapidaja võib vaba summaga tootele (nt „Muu kaup“) ise sisestada. Suurem summa lükatakse tagasi.'),
-      field('Ülempiir (€)', openMax),
-      el('div', 'section-label', 'Soodustused'),
+      field('Ülempiir (€)', openMax)),
+      rule('Soodustused',
       el('p', 'muted', 'Suurim soodustus (%), mille teenindaja või kassapidaja annab ise. Suurema kinnitab teine juhataja oma PIN-iga. 0 = alati juhataja kinnitusega.'),
-      field('Ilma juhatajata kuni (%)', discFree),
-      el('div', 'section-label', 'Tagastused'),
+      field('Ilma juhatajata kuni (%)', discFree)),
+      rule('Tagastused',
       el('p', 'muted', 'Summa tšeki kohta, mille kassapidaja tagastab ise (sularaha ja arvega müük). Mitme tagastuse summa liidetakse. Lisaks on igal töötajal 24 tunni libisev piir kõigi tšekkide peale kokku – vahetuse vahetus ega uus sisselogimine seda ei nulli. Suurema summa kinnitab juhataja oma PIN-iga. Kaardimakse tagastus vajab alati juhatajat. Kui kumbki piir on 0, kinnitab iga tagastuse juhataja. X- ja Z-aruanne näitab ilma juhatajata tagastused eraldi.'),
       field('Ilma juhatajata kuni (€ tšeki kohta)', refundFree),
-      field('Töötaja kohta kokku (€ 24 h jooksul)', refundStaff), save, drafts.mark('settings/'), msg);
+      field('Töötaja kohta kokku (€ 24 h jooksul)', refundStaff)), save, drafts.mark('settings/'), msg);
     enterPresses(inputs, save);
   }
 
