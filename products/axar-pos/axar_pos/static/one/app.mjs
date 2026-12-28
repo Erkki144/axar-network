@@ -2238,7 +2238,8 @@ function closeModal() {
   // Focus goes back where the cashier was; if that button is gone (e.g. "Ava kassa" became the drawer
   // menu), to the payment button, else the first product - never lost on <body>, never an input (a
   // focused input pops the tablet keyboard up).
-  const opener = modalOpener; modalOpener = null;
+  let opener = modalOpener; modalOpener = null;
+  if (opener?.id && !opener.isConnected) opener = $(opener.id);     // the same button, drawn anew behind the dialog
   const next = [opener, $('pay-button'), document.querySelector('#product-grid .product:not([disabled])')].find(canFocus);
   if (next) next.focus();
 }
