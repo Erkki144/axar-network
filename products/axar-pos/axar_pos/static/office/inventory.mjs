@@ -3170,6 +3170,8 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
         '„Toota“ võtab koostisosad laost ja paneb valmistoote lattu täpselt nende omahinnaga. ' +
         'Menüütoode võtab valmistoodet laost, kui see on toote juures laokaubaga seotud.'));
     if (flash) body.append(flash);
+    const done = el('div'); done.id = 'prod-done';
+    const plan = el('div', 'prep-plan'); plan.id = 'prep-plan'; body.append(plan);
     const outputs = inUse(st.items).filter((x) => x.kind !== 'resale');
     const pick = el('select'); pick.id = 'prod-item'; pick.setAttribute('aria-label', 'Mida toodetakse');
     pick.append(option('', '– vali valmistoode –'), ...outputs.map((x) => option(x.id, `${x.name} (${UOM_ET[x.uom] || x.uom})`, x.id === st.prodItem)),
@@ -3182,7 +3184,8 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
       st.prodItem = Number(pick.value) || null; produceKey = null; renderProduction(body);
     });
     if (st.prodItem) await renderBatchRecipe(area, item(st.prodItem), body);
-    await renderBatches(body);
+    body.append(done);
+    await Promise.all([renderBatches(done), renderPlan(plan, done)]);
     if (wholeCompany()) body.append(batchFile.box(async () => { await loadMasters(); produceKey = null; await renderProduction(body); }));
   }
 
@@ -3263,38 +3266,112 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     if (current) area.append(produceForm(out, current, body));
   }
 
+  const batchCount = (n) => { const v = /^\d{1,5}$/.test(n.value.trim()) ? Number(n.value.trim()) : 0; return v >= 1 && v <= 10000 ? v : 0; };
+  /** Books made batches once: the key stays the same until the server has answered, so a lost answer books nothing twice. */
+  function bookBatches(go, n, msg, what, key, then) {
+    press(go, 'click', async () => {
+      const batches = batchCount(n);
+      if (!batches) { refuse(msg, 'Partiide arv on täisarv 1…10 000.', n); return; }
+      go.disabled = true;
+      try {
+        const { data } = await api('/api/v1/inventory/production', { method: 'POST', headers: { 'Idempotency-Key': key.get() },
+          body: { ...(typeof what === 'function' ? what() : what), batches } });
+        key.drop();
+        announce('Partii toodetud');
+        const flash = el('div');
+        flash.append(stateBox('ok', `Toodetud ${formatQty(data.output_qty_micro, data.uom)} ${data.name} (${whName(data.warehouse_id)}), ` +
+          `omahind ${formatEuro(data.cost_cents)} (${formatEuro(data.unit_cost_cents)}/${UOM_ET[data.uom] || data.uom}).`));
+        if (data.short_ingredients) flash.append(stateBox('unconfirmed', 'Osa koostisosi oli laos vähem kui vaja: nende laoseis on nüüd miinuses. Kontrolli laoseisu ja ostuarveid.'));
+        await then(flash);
+      } catch (e) {
+        go.disabled = false;
+        if (refused(e)) key.drop();              // nothing moved
+        msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403
+          ? 'Toota saab ainult oma koha laos.' : errText(e)));
+      }
+    });
+  }
+
   function produceForm(out, recipe, body) {
-    produceKey = produceKey || newKey();
     const wh = el('select'); wh.id = 'prod-wh';
     const mayAct = fillOwn(wh);
     const n = el('input'); n.id = 'prod-batches'; n.inputMode = 'numeric'; n.value = '1';
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'prod-msg';
     const go = el('button', 'primary-btn', 'Toota'); go.type = 'button'; go.id = 'prod-go'; go.disabled = !mayAct;
     remember('prod-wh', wh); enterPresses([n], go);
-    press(go, 'click', async () => {
-      const batches = /^\d{1,5}$/.test(n.value.trim()) ? Number(n.value.trim()) : 0;
-      if (batches < 1 || batches > 10000) { refuse(msg, 'Partiide arv on täisarv 1…10 000.', n); return; }
-      go.disabled = true;
-      try {
-        const { data } = await api('/api/v1/inventory/production', { method: 'POST', headers: { 'Idempotency-Key': produceKey },
-          body: { output_item_id: out.id, warehouse_id: Number(wh.value), batches } });
-        produceKey = null;
-        announce('Partii toodetud');
-        const flash = el('div');
-        flash.append(stateBox('ok', `Toodetud ${formatQty(data.output_qty_micro, data.uom)} ${data.name} (${whName(data.warehouse_id)}), ` +
-          `omahind ${formatEuro(data.cost_cents)} (${formatEuro(data.unit_cost_cents)}/${UOM_ET[data.uom] || data.uom}).`));
-        if (data.short_ingredients) flash.append(stateBox('unconfirmed', 'Osa koostisosi oli laos vähem kui vaja: nende laoseis on nüüd miinuses. Kontrolli laoseisu ja ostuarveid.'));
-        await renderProduction(body, flash);
-      } catch (e) {
-        go.disabled = false;
-        if (refused(e)) produceKey = newKey();   // nothing moved
-        msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403
-          ? 'Toota saab ainult oma koha laos.' : errText(e)));
-      }
-    });
+    bookBatches(go, n, msg, () => ({ output_item_id: out.id, warehouse_id: Number(wh.value) }),
+      { get: () => (produceKey ||= newKey()), drop: () => { produceKey = null; } }, (flash) => renderProduction(body, flash));
     const form = el('div', 'inv-form transfer-form produce-form');
     form.append(field('Ladu', wh), field(`Partiisid (1 partii = ${formatQty(recipe.yield_micro, out.uom)})`, n), go, msg);
     return form;
+  }
+
+  /** „Mida valmis teha“: the batches tomorrow (or the rest of today) takes, ready to be booked when they are made.
+   * Only this box and the list of batches are drawn again, so a recipe being written below stays as it is. */
+  async function renderPlan(box, done, flash) {
+    if (!ownWarehouses().length) return;
+    const wh = el('select'); wh.id = 'prep-wh'; fillOwn(wh); remember('prod-wh', wh);
+    const ahead = st.prepAhead ?? 1;
+    const days = el('div', 'prep-days'); days.setAttribute('role', 'group'); days.setAttribute('aria-label', 'Mis päevaks');
+    for (const [v, t] of [[1, 'Homseks'], [0, 'Tänaseks']]) {
+      const b = el('button', 'secondary-btn', t); b.type = 'button'; b.id = `prep-day-${v}`; b.setAttribute('aria-pressed', String(v === ahead));
+      b.addEventListener('click', () => { st.prepAhead = v; renderPlan(box, done).then(() => box.querySelector(`#prep-day-${v}`)?.focus()); });
+      days.append(b);
+    }
+    wh.addEventListener('change', () => renderPlan(box, done).then(() => box.querySelector('#prep-wh')?.focus()));
+    const turn = box.turn = {};                                  // a slower answer of an earlier choice is not drawn
+    let d;
+    try {
+      ({ data: d } = await api(`/api/v1/inventory/production/plan?warehouse_id=${wh.value}&ahead=${ahead}`));
+    } catch (e) {
+      if (box.turn === turn) box.replaceChildren(el('div', 'section-label', 'Mida valmis teha'), stateBox('error', errText(e)));
+      return;
+    }
+    if (box.turn !== turn) return;
+    if (!d.make.length && !d.unknown.length) { box.replaceChildren(...(flash ? [flash] : [])); return; }       // no batch recipes yet
+    const head = el('div', 'inv-form transfer-form');
+    if (ownWarehouses().length > 1) head.append(field('Ladu', wh));
+    head.append(days);
+    box.replaceChildren(el('div', 'section-label', 'Mida valmis teha'), ...(flash ? [flash] : []), head);
+    const todo = d.make.filter((x) => x.batches);
+    if (!todo.length && d.make.length) box.append(stateBox('ok', ahead ? 'Homseks on kõike piisavalt.' : 'Tänaseks on kõike piisavalt.'));
+    for (const x of todo) box.append(planRow(x, d.warehouse_id, ahead, box, done));
+    if (d.short.length) {
+      const note = el('div', 'pay-state unconfirmed prep-short'); note.setAttribute('role', 'status'); note.append(el('strong', null, 'Koostisosi jääb puudu'));
+      for (const x of d.short) note.append(el('div', null, `${x.name}: vaja ${exactQty(x.need_micro, x.uom)}, laos ${inStock(x.have_micro, x.uom)}, puudu ${exactQty(x.short_micro, x.uom)}${x.made_here ? '. Tee see enne valmis.' : ''}`));
+      box.append(note);
+    }
+    const rest = d.make.filter((x) => !x.batches);
+    if (rest.length && todo.length) box.append(el('p', 'muted', `Piisab: ${rest.map((x) => `${x.name} (laos ${formatQty(x.have_micro, x.uom)})`).join(', ')}.`));
+    if (d.unknown.length) box.append(el('p', 'muted', `Müüki on veel liiga vähe, et kogust öelda: ${d.unknown.map((x) => x.name).join(', ')}.`));
+  }
+
+  const inStock = (v, uom) => (v ? exactQty(v, uom) : formatQty(0, uom));      // "0 kg", never "0 g" beside kilograms
+  const WEEKDAY = ['pühapäeva', 'esmaspäeva', 'teisipäeva', 'kolmapäeva', 'neljapäeva', 'reede', 'laupäeva'];
+  function planWhy(x, ahead) {
+    const q = (v) => exactQty(v, x.uom); const took = x.days.map((d) => inputQty(d.qty_micro)).join(', ');
+    const from = x.basis === 'closed' ? 'Sel nädalapäeval on koht olnud kinni.'
+      : x.basis === 'weekday' ? `Viimase ${x.days.length} ${WEEKDAY[new Date(`${x.days[0].date}T12:00:00Z`).getUTCDay()]} kulu: ${took}, keskmiselt ${q(x.usual_micro)}.`
+        : `Viimase ${x.days.length} lahtioleku päeva kulu: ${took}, keskmiselt ${q(x.usual_micro)}.`;
+    return [from, ahead && x.rest_of_today_micro ? `Täna kulub veel umbes ${q(x.rest_of_today_micro)}.` : '',
+      !ahead && x.used_today_micro ? `Täna on kulunud ${q(x.used_today_micro)}.` : '',
+      x.have_micro < 0 ? `Laoseis on miinuses (${q(x.have_micro)}): mõni valmis tehtud partii on kirja panemata.` : `Laos ${inStock(x.have_micro, x.uom)}.`].filter(Boolean).join(' ');
+  }
+
+  function planRow(x, warehouseId, ahead, box, done) {
+    const row = el('div', 'margin-card prep-row'); row.dataset.item = x.item_id;
+    const n = el('input'); n.id = `prep-n-${x.item_id}`; n.inputMode = 'numeric'; n.value = String(x.batches);
+    const says = () => `Valmib ${batchCount(n) ? exactQty(x.yield_micro * batchCount(n), x.uom) : '–'}`;
+    const gives = el('p', 'muted', says()); n.addEventListener('input', () => { gives.textContent = says(); });
+    const msg = el('div'); msg.setAttribute('role', 'status');
+    const go = el('button', 'primary-btn', 'Valmis, pane kirja'); go.type = 'button'; go.id = `prep-go-${x.item_id}`;
+    enterPresses([n], go);
+    const keys = st.prepKeys ||= {}; const at = `${warehouseId}:${x.item_id}`;
+    bookBatches(go, n, msg, { output_item_id: x.item_id, warehouse_id: warehouseId }, { get: () => (keys[at] ||= newKey()), drop: () => { delete keys[at]; } },
+      async (flash) => { done.replaceChildren(); await Promise.all([renderPlan(box, done, flash), renderBatches(done)]); });
+    row.append(el('strong', null, x.name), el('p', null, planWhy(x, ahead)), el('p', null, `Vaja juurde teha ${exactQty(x.need_micro, x.uom)}.`),
+      field(`Partiisid (1 partii = ${formatQty(x.yield_micro, x.uom)})`, n), gives, go, msg);
+    return row;
   }
 
   async function renderBatches(body) {

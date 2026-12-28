@@ -67,7 +67,10 @@ def test_a_stock_form_never_shows_the_raw_refusal_and_never_loses_its_key():
     assert not raw, raw
     # F94: a refused form set its key to null and every later press sent the word "null" ("Viga 422").
     assert not re.search(r"refused\(e\)\) \w+Key = null", form)
-    assert len(re.findall(r"if \(refused\(e\)\) \w+Key = newKey\(\)", form)) == 3
+    assert len(re.findall(r"if \(refused\(e\)\) \w+Key = newKey\(\)", form)) == 2
+    # Both ways to book made batches share one function: only a refusal, or the answer itself, ends the key.
+    book = form[form.index('function bookBatches('):form.index('function produceForm(')]
+    assert book.count('key.drop()') == 2 and 'if (refused(e)) key.drop()' in book and 'newKey' not in book
 
 
 def _said_in(name, functions):

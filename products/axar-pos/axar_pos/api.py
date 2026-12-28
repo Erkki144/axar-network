@@ -1,6 +1,6 @@
 # NOTE: no `from __future__ import annotations` here — FastAPI must resolve the
 # locally defined dependency aliases (Who, Db) at route-definition time.
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Iterator, Literal
 from zoneinfo import ZoneInfo
@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, margin_guard, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
+from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, invoice_log, losses, office_search, realms, inventory, item_groups, margin_guard, offline, orders, payments, portions, prep, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
@@ -1489,6 +1489,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                           actor=who.staff_id or who.cashier_id, now=settings.clock(),
                                           device_id=who.device_id, session_id=who.session_id)
         return {"product_id": body.product_id, "location_id": reg.location_id, "sold_out": state}
+
+    @app.get("/api/v1/registers/{register_id}/left")
+    def register_left(register_id: int, who: Catalog, s: Db,
+                      basket: Annotated[str, Query(max_length=4000, pattern=r"^(\d{1,9}:[1-9]\d{0,2}(,\d{1,9}:[1-9]\d{0,2})*)?$")] = ""):
+        """How many more of each offer the goods at this till's place are enough for, where it is few.
+        ``basket``: the counter sale being entered, as product:quantity,…; a table's bill is known to the server.
+        Advice: writes nothing and refuses nothing."""
+        till_register(who, register_id)
+        reg = services.get_register(s, who.tenant_id, register_id)
+        return {"left": portions.left(s, who.tenant_id, reg.location_id, [tuple(map(int, x.split(":"))) for x in basket.split(",") if x],
+                                      register_id=reg.id, day=services.business_date_for(settings.clock(), settings))}
 
     @app.post("/api/v1/sales/quote")
     def quote_sale(body: QuoteIn, who: Catalog, s: Db):
@@ -4007,6 +4018,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/production")
     def inv_production(who: Stockkeeper, s: Db):
         return own_costs(s, who, inventory.list_production(s, who.tenant_id))
+
+    @app.get("/api/v1/inventory/production/plan")
+    def inv_production_plan(warehouse_id: int, who: Stockkeeper, s: Db, ahead: Annotated[int, Query(ge=0, le=1)] = 1):
+        """What to make for today (0) or tomorrow (1) in one own warehouse. Read-only advice; nothing is made."""
+        wh = _own_warehouse(s, who, warehouse_id, "goods are made in your own location's warehouse")
+        today = services.business_date_for(settings.clock(), settings)
+        return prep.plan(s, who.tenant_id, wh, today + timedelta(days=ahead), today=today)
 
     def _own_production_batch(s, who, batch_id: str):
         batch = s.scalar(select(inventory.ProductionBatch).where(

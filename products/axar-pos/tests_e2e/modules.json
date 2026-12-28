@@ -34,6 +34,7 @@
   "test_cash_drawer_ui.py": [
    "finantsid"
   ],
+  "test_prep_plan_ui.py": ["ladu", "retseptuur"],
   "test_production_ui.py": ["ladu", "retseptuur"],
   "test_exact_quantity_ui.py": ["ladu", "retseptuur"],
   "test_kitchen_units_ui.py": ["ladu", "retseptuur"],
@@ -275,6 +276,9 @@
   "test_server_auth.py": [
    "tootajad",
    "oigused",
+   "kassa"
+  ],
+  "test_portions_left_ui.py": [
    "kassa"
   ],
   "test_sold_out_open_price_ui.py": [

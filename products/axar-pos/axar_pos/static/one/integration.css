@@ -205,6 +205,12 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .sold-out-note[hidden] { display: none; }
 .product.sold-out { opacity: .55; background: #f3f3f1; }
 .product.sold-out .product-price { color: #a53030; font-weight: 800; }
+/* How many more the goods here are enough for: in the corner of the picture, so no tile changes its size */
+.product { position: relative; }
+.product-left, .variant-left { border-radius: 999px; background: #fff4dc; color: #7a4b06; font-size: 12px; font-weight: 800; padding: 3px 9px; white-space: nowrap; }
+.product-left { position: absolute; top: 8px; right: 8px; }
+.product-left[hidden] { display: none; }
+.product-left.none { background: #fbe4e1; color: #8f2320; }
 .product-grid.marking .product { outline: 2px dashed #b8d7ca; outline-offset: -4px; }
 .product-grid.marking .product.sold-out { opacity: .8; }
 .keypad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 4px 0 8px; }
