@@ -80,6 +80,37 @@ export function createSafeOffice({call,el,stateBox,button,field,errText}) {
               const href=URL.createObjectURL(raw),a=el('a');a.href=href;a.download=d.filename;a.click();setTimeout(()=>URL.revokeObjectURL(href),2000);
             }catch(e){if(live())msg.replaceChildren(stateBox('error',errText(e)));}
           }));
+        if(d.media_type==='application/pdf'){
+          const box=el('section');box.id='safe-page-review';let request=0;
+          const pageStates={text_unverified:'Kontrollimata tekst',manual_transcription_needed:'Vajab käsitsi ärakirja',page_too_large:'Lehekülg on liiga mahukas',reader_unavailable:'PDF-lugeja puudub',budget_exhausted:'Ajalimiit täitus',extraction_failed:'Lugemine ebaõnnestus'};
+          async function load(start){
+            const mine=++request;
+            box.replaceChildren(el('p','muted','Loen dokumenti…'));
+            try{
+              const result=(await call(API+'/'+encodeURIComponent(d.id)+'/pages?start='+start+'&count=8')).data;
+              if(!live()||!box.isConnected||mine!==request)return;
+              if(result.source_sha256!==d.sha256)throw Error('Allika räsi ei vasta originaalile.');
+              box.replaceChildren(el('h4',null,'Originaali lehekülgede ülevaatus'),
+                el('p','muted','Kontrollimata allikatekst ja võimalikud väljad. Ülevaatus ei muuda mustandit, ei kinnita piire ega salvesta mõõtmisi.'));
+              if(!result.pages.length){box.append(stateBox('warning','Lehekülgi ei saanud lugeda. Kasuta kontrollitud ärakirja.'),button('Proovi uuesti','secondary-btn',null,()=>load(start)));return;}
+              const first=result.pages[0].page,last=result.pages.at(-1).page;
+              box.append(el('p',null,'Leheküljed '+first+'–'+last+' / '+result.page_count+' · kontrollimata väljavõte'));
+              if(result.status!=='window_unverified')box.append(stateBox('warning','Mõni lehekülg või väli vajab käsitsi kontrolli. Väljavõte ei ole täielik.'));
+              for(const p of result.pages){
+                const section=el('section');section.append(el('h5',null,'Lehekülg '+p.page),el('p','muted',pageStates[p.status]||'Kontrollimata'));
+                if(p.text){
+                  const src=el('textarea');src.value=p.text;src.readOnly=true;src.rows=6;src.setAttribute('aria-label','Lehekülg '+p.page+' allikatekst');section.append(src);
+                  for(const c of p.candidates)section.append(el('p','muted','Lk '+p.page+', rida '+c.source_line+': '+c.label+' · võimalik '+labels[c.kind].toLowerCase()));
+                  if(p.candidate_status==='too_many_candidates')section.append(stateBox('warning','Liiga palju ettepanekuid; kontrolli lehekülge käsitsi.'));
+                }
+                box.append(section);
+              }
+              if(start>1)box.append(button('Eelmised leheküljed','secondary-btn','safe-page-prev',()=>load(Math.max(1,start-8))));
+              if(result.next_page!=null)box.append(button('Järgmised leheküljed','secondary-btn','safe-page-next',()=>load(result.next_page)));
+            }catch(e){if(live()&&box.isConnected&&mine===request)box.replaceChildren(stateBox('error',errText(e)),button('Proovi uuesti','secondary-btn',null,()=>load(start)));}
+          }
+          panel.append(button('Vaata PDF-i lehekülgi','secondary-btn','safe-page-open',()=>load(1)),box);
+        }
         const past=el('div');past.id='safe-history-list';
         panel.append(button('Vormimustandite ajalugu','secondary-btn','safe-history',async()=>{
           try{const items=(await call(API+'/'+d.id+'/history')).data;if(!live()||!past.isConnected)return;

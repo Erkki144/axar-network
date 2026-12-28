@@ -41,3 +41,53 @@ def test_safe_original_upload_and_draft_workflow(browser,auth_server):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors,errors
     ctx.close()
+
+
+def _page_review_pdf(count=9):
+    """Tiny synthetic PDF; no real authority text or personal data."""
+    kids=" ".join(f"{4+2*i} 0 R" for i in range(count))
+    objects=[b"<< /Type /Catalog /Pages 2 0 R >>",
+             f"<< /Type /Pages /Kids [{kids}] /Count {count} >>".encode(),
+             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    for i in range(count):
+        stream=f"BT /F1 14 Tf 50 700 Td (Temperatuur {i+1}) Tj ET".encode()
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {5+2*i} 0 R >>".encode())
+        objects.append(b"<< /Length "+str(len(stream)).encode()+b" >>\nstream\n"+stream+b"\nendstream")
+    raw=b"%PDF-1.4\n";offsets=[]
+    for i,o in enumerate(objects,1):
+        offsets.append(len(raw));raw+=f"{i} 0 obj\n".encode()+o+b"\nendobj\n"
+    end=len(raw);raw+=f"xref\n0 {len(objects)+1}\n0000000000 65535 f \n".encode()
+    for off in offsets:raw+=f"{off:010d} 00000 n \n".encode()
+    return raw+f"trailer\n<< /Size {len(objects)+1} /Root 1 0 R >>\nstartxref\n{end}\n%%EOF\n".encode()
+
+
+def test_safe_pdf_page_review_does_not_change_draft(browser,auth_server):
+    import os
+    ctx=browser.new_context(viewport={"width":390,"height":844})
+    page=ctx.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+    try:
+        page.goto(auth_server.base+"/office/")
+        page.fill("#login-tenant","demo");page.fill("#login-user","owner");page.fill("#login-password",OWNER_PW)
+        page.fill("#login-totp",auth.totp_at(auth_server.env["_TOTP"],int(time.time())//30+1));page.click("#login-submit")
+        expect(page.locator("#today-figures")).to_be_visible()
+        page.click("#office-tab-safe");page.fill("#safe-title","Sünteetiline üheksa lehekülge")
+        page.locator("#safe-file").set_input_files({"name":"plaan.pdf","mimeType":"application/pdf","buffer":_page_review_pdf()})
+        page.click("#safe-upload");expect(page.locator("#safe-draft")).to_contain_text("vormimustand v1")
+        initial=page.locator("#safe-fields .inv-form").count()
+        page.click("#safe-page-open");review=page.locator("#safe-page-review")
+        expect(review.get_by_text("Originaali lehekülgede ülevaatus",exact=True)).to_be_visible()
+        if review.get_by_text("Leheküljed 1–8 / 9",exact=False).count():
+            expect(review).to_contain_text("Lk 1, rida 1: Temperatuur 1")
+            page.click("#safe-page-next");expect(review).to_contain_text("Leheküljed 9–9 / 9")
+            expect(review).to_contain_text("Lk 9, rida 1: Temperatuur 9")
+            expect(review.locator("#safe-page-next")).to_have_count(0)
+            page.click("#safe-page-prev");expect(review).to_contain_text("Leheküljed 1–8 / 9")
+        else:
+            assert os.getenv("AXAR_EXPECT_SAFE_PDF_READER")!="1",review.inner_text()
+            expect(review).to_contain_text("Lehekülgi ei saanud lugeda")
+        expect(page.locator("#safe-draft")).to_contain_text("vormimustand v1")
+        expect(page.locator("#safe-fields .inv-form")).to_have_count(initial)
+        expect(page.locator("#safe-publish")).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert not errors,errors
+    finally:ctx.close()

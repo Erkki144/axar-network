@@ -68,3 +68,21 @@ No financial or stock invariant changes. I10 authorization/scope and I09
 evidence/history are implicated: exact original download, tenant and realm
 separation, current owner gate, append-only revision & stale edit guard,
 body bounds, unknown never means approved. Synthetic tests only.
+
+## Bounded PDF review windows (S3a, F173)
+
+Owner's archived original can be inspected as successive windows of up to
+8 pages, independent of the old whole-document 64k text/200-field ceiling.
+The reader checks the archived SHA-256 and exact bytes, commits only the
+existing original-read audit, then reads each page locally outside that
+transaction. Total reader time is bounded; page output and candidate counts
+are capped. Page numbering, page-local lines, extractor identifier and
+extracted page-text SHA-256 are returned. Empty/unreadable/oversized pages
+are explicitly incomplete, not zero checks or a valid empty plan; use a
+verified transcription if necessary. Candidate frequency and limit remain
+blank. The source window is private, not cached, not a document approval,
+not a saved form or a published plan. Browser navigation is read-only and
+preserves the current draft. Next, bind selected source excerpts to
+immutable form-field evidence with page/table/row/cell anchors and explicit
+review of missing pages before activating the reviewed plan. Do not equate
+layout text with a correctly interpreted table or historical observation.

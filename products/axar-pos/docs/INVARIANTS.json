@@ -1503,13 +1503,26 @@
     },
     {
       "id": "I11",
-      "rule": "SAFE source originals and form revisions remain private and immutable; extracted or user-reviewed draft fields are never regulatory approval or actual measurements. Actual typed online observations belong to the exact reviewed publication, assigned current staff and business day; missing/failed entries never become pass or get overwritten. An out-of-limit observation remains an immutable deviation; actual corrective action and typed recheck precede independent review, without automatic stock release.",
+      "rule": "SAFE source originals and form revisions remain private and immutable; extracted or user-reviewed draft fields are never regulatory approval or actual measurements. Actual typed online observations belong to the exact reviewed publication, assigned current staff and business day; missing/failed entries never become pass or get overwritten. An out-of-limit observation remains an immutable deviation; actual corrective action and typed recheck precede independent review, without automatic stock release. A bounded PDF review window retains page-local line anchors and explicit unreadable pages, never implying a complete review or changing a form.",
       "failure_catalog_ids": [
         "F167",
         "F168",
-        "F169"
+        "F169",
+        "F173"
       ],
       "backend": [
+        {
+          "node": "tests/test_safe_source_pages.py::test_source_page_window_preserves_original_and_draft",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_safe_source_pages.py::test_source_pages_retain_exact_per_page_evidence",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_safe_source_pages.py::test_source_pages_explicitly_report_missing_and_oversized",
+          "minimum_cases": 1
+        },
         {
           "node": "tests/test_safe_documents.py::test_private_original_and_only_draft_fields",
           "minimum_cases": 1
@@ -1556,6 +1569,10 @@
         }
       ],
       "browser": [
+        {
+          "node": "tests_e2e/test_safe_documents_ui.py::test_safe_pdf_page_review_does_not_change_draft",
+          "minimum_cases": 1
+        },
         {
           "node": "tests_e2e/test_safe_documents_ui.py::test_safe_original_upload_and_draft_workflow",
           "minimum_cases": 1
