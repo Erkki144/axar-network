@@ -1,5 +1,6 @@
 // PEOPLE owner view. No payroll payment, rates are explicit management inputs.
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
+import { contractPanel } from './office-people-contracts.mjs';
 
 const API = '/api/v1/admin/people';
 const ZONE = 'Europe/Tallinn';
@@ -34,7 +35,7 @@ const plusDays=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUT
 const weekStart=day=>{const d=new Date(day+'T00:00:00Z');return plusDays(day,-((d.getUTCDay()+6)%7));};
 const hrs = n => n == null ? 'Puudub' : (n/3600).toLocaleString('et-EE',{maximumFractionDigits:2})+' h';
 
-export function createPeopleCostsOffice({call,el,stateBox,button,field,errText}) {
+export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,canContracts}) {
   let day = null, weekDay = null, generation=0;
   let afterSave = null, rosterSearch='', rosterLocation='';
   const input=(id,type='text',value='')=>{const x=el('input');x.id=id;x.type=type;x.value=value;return x;};
@@ -97,8 +98,10 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText})
       for(const [label,anchor] of [['Ülevaade','result'],['Nädalagraafik','week'],['Tegelik tööaeg','work'],['Palgatingimused','pay'],['Töötaja ligipääs','portal'],['Kulud','cost'],['Jagatud kulud','shared'],['Päevakinnitus','close'],['Seadistused','settings']]){
         quick.append(button(label,'secondary-btn','people-nav-'+anchor,()=>body.querySelector('#people-section-'+anchor)?.scrollIntoView({block:'start'})));
       }
+      if(canContracts?.())quick.append(button('Lepingud','secondary-btn','people-nav-contracts',()=>body.querySelector('#people-section-contracts')?.scrollIntoView({block:'start'})));
       const resultHead=title('Müügikoha päevatulemus'); resultHead.id='people-section-result';
       body.replaceChildren(head,quick,el('p','muted','Juhtimisarvestus, mitte lõplik palgaarvestus. Müük käibemaksuta; kulu puudumisel kasumit ei oletata.'),resultHead);
+      if(canContracts?.() && staff.length)body.insertBefore(contractPanel({call,el,stateBox,button,field},staff,terms),resultHead);
       const totals=el('dl','shift-figures people-summary');
       const incomplete=result.places.filter(r=>r.operating_result_cents==null).length;
       const unallocated=Object.values(result.shared_unallocated||{}).reduce((a,b)=>a+b,0);

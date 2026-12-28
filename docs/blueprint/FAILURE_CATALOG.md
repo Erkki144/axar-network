@@ -206,3 +206,5 @@ assertion ebaõnnestuma; kogumis- või käivitusviga ei loeta mutatsiooni tabami
 Muud kataloogi read ei ole automaatselt mutatsiooniga valideeritud.
 
 ADR: `products/axar-pos/docs/MONEY_INVARIANTS.md`.
+
+| F161 | Private contract draft, exact review or reading is confused with a signature/payroll; prior version or employee boundary lost | PRIME PEOPLE #33, I10 | encrypted append-only revisions, exact acknowledgement and owner/own-employee access; never activate employment or pay by reading | `tests/test_people_contracts.py::test_contract_preparation_own_document_and_no_signature_or_pay_change`, `tests/test_people_contracts.py::test_contract_rejects_bad_link_dates_and_demo_identity`, `tests_e2e/test_people_portal_ui.py::test_people_contract_review_is_not_signature` |

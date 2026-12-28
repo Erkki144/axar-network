@@ -90,7 +90,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const salesUi = createSalesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
-  const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e) });
+  const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e),canContracts:()=>!me()?.demo && me()?.roles?.includes('owner') });
   const intelligenceUi = createIntelligenceOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
   const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock,
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),

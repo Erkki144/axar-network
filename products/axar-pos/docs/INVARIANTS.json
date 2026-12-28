@@ -1139,7 +1139,8 @@
         "F141",
         "F142",
         "F143",
-        "F145"
+        "F145",
+        "F161"
       ],
       "backend": [
         {
@@ -1277,6 +1278,14 @@
         {
           "node": "tests/test_people_positions.py::test_legacy_conflicting_job_rates_abort_upgrade_without_changing_history",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_contracts.py::test_contract_preparation_own_document_and_no_signature_or_pay_change",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_contracts.py::test_contract_rejects_bad_link_dates_and_demo_identity",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -1314,6 +1323,10 @@
         },
         {
           "node": "tests_e2e/test_people_costs_ui.py::test_unknown_job_requires_explicit_registry_action_and_preserves_input",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_portal_ui.py::test_people_contract_review_is_not_signature",
           "minimum_cases": 1
         }
       ]

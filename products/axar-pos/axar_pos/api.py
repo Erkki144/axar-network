@@ -1200,7 +1200,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             status = response.status_code
             response.headers["X-Request-ID"] = rid
-            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/")) or request.url.path=="/api/v1/admin/people/portal-invites":
+            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/")) or request.url.path=="/api/v1/admin/people/portal-invites" or request.url.path.startswith("/api/v1/admin/people/contracts"):
                 response.headers["Cache-Control"]="no-store"
             for name, value in browser_guard.HEADERS.items():
                 response.headers.setdefault(name, value)
@@ -2669,6 +2669,50 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def personal_ack(body: people_portal.AckIn, who: Who, s: Db):
         portal_enabled()
         return people_portal.acknowledge(s,who,body,settings.clock())
+
+    from . import people_contracts as pc
+
+    @app.get("/api/v1/admin/people/contracts")
+    def admin_contracts(who: Who,s: Db,staff_id: str | None=None):
+        portal_enabled()
+        return pc.listing(s,who,staff_id)
+
+    @app.post("/api/v1/admin/people/contracts",status_code=201)
+    def admin_contract_draft(body: pc.DraftIn,who: Who,s: Db):
+        portal_enabled()
+        r=people_save(s,lambda:pc.save_draft(s,who,body,require_box(),settings.clock()))
+        return pc.out(s,r)
+
+    @app.post("/api/v1/admin/people/contracts/transition",status_code=201)
+    def admin_contract_transition(body: pc.ReviewIn,who: Who,s: Db):
+        portal_enabled()
+        r=people_save(s,lambda:pc.transition(s,who,body,require_box(),settings.clock()))
+        return pc.out(s,r)
+
+    @app.get("/api/v1/admin/people/contracts/{series_id}")
+    def admin_contract_detail(series_id: str,who: Who,s: Db,revision: Annotated[int | None, Query(ge=1)]=None):
+        portal_enabled()
+        return people_save(s,lambda:pc.detail(s,who,series_id,require_box(),settings.clock(),revision))
+
+    @app.get("/api/v1/admin/people/contracts/{series_id}/history")
+    def admin_contract_history(series_id: str,who: Who,s: Db):
+        portal_enabled()
+        return pc.history(s,who,series_id)
+
+    @app.get("/api/v1/people/contracts")
+    def employee_contracts(who: Who,s: Db):
+        portal_enabled()
+        return pc.listing(s,who)
+
+    @app.get("/api/v1/people/contracts/{series_id}")
+    def employee_contract_detail(series_id: str,who: Who,s: Db):
+        portal_enabled()
+        return people_save(s,lambda:pc.detail(s,who,series_id,require_box(),settings.clock()))
+
+    @app.post("/api/v1/people/contracts/acknowledge")
+    def employee_contract_ack(body: pc.AckIn,who: Who,s: Db):
+        portal_enabled()
+        return people_save(s,lambda:pc.acknowledge(s,who,body,settings.clock()))
 
     from . import people_shared_cost
 

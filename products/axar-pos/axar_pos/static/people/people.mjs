@@ -65,9 +65,31 @@ async function show(){
     const data=await call('/schedule?date_from='+day+'&days=7');
     if(mine!==generation||!token)return;
     const tz=data.timezone;root.replaceChildren(E('h1','Tere, '+data.name+'!'),E('p',data.company,'muted'));
-    const nav=E('nav','','nav');for(const [id,label] of [['schedule','Minu graafik'],['attendance','Minu tööaeg']]){
+    const nav=E('nav','','nav');for(const [id,label] of [['schedule','Minu graafik'],['attendance','Minu tööaeg'],['contracts','Minu lepingud']]){
       const b=button(label,()=>{mode=id;show();},'quiet','view-'+id);b.setAttribute('aria-pressed',String(mode===id));nav.append(b);}
     root.append(nav);
+    if(mode==='contracts'){
+      const rows=await call('/contracts');if(mine!==generation||!token)return;
+      root.append(E('h2','Minu dokumendid'),E('p','Lugemisest märku andmine ei ole digiallkiri.','muted'));
+      if(!rows.length)root.append(E('p','Sulle ei ole praegu avaldatud ühtegi dokumenti.','muted'));
+      for(const r of rows){
+        const c=E('section','','card'),msg=E('div');
+        const kind={employment:'Tööleping',amendment:'Lepingu lisa',termination:'Lõpetamise dokument'};
+        c.append(E('h3',kind[r.kind]||'Dokument'),E('p','Versioon '+r.revision+' · '+(r.acknowledged_at?'Lugemine kinnitatud':'Lugemine kinnitamata'),'muted'));
+        c.append(button('Vaata dokumenti',async()=>{
+          try{const d=await call('/contracts/'+encodeURIComponent(r.series_id));if(mine!==generation||!token)return;
+            msg.replaceChildren(E('h3',d.document.title),E('p',d.document.employer+' · '+d.document.employee),
+              E('p','Jõustub: '+d.document.effective_from),E('p',d.document.terms,'contract-text'));
+            if(d.document.pay_term){const t=d.document.pay_term;msg.append(E('p','Seotud tasukokkulepe: '+(t.gross_cents/100).toLocaleString('et-EE')+' € · '+(t.kind==='hourly'?'tunnitasu':'kuutasu')));}
+            if(!d.acknowledged_at)msg.append(button('Olen dokumendi läbi lugenud (ei allkirjasta)',async()=>{
+              try{await call('/contracts/acknowledge',{series_id:d.series_id,revision:d.revision,content_hash:d.content_hash});if(mine===generation)await show();}
+              catch(e){error(msg,'Dokumenti ei saanud kinnitada. Värskenda ja proovi uuesti.');}
+            },'wide','contract-ack'));
+          }catch(e){if(mine===generation)error(msg,'Dokumenti ei õnnestunud avada.');}
+        },'quiet','contract-'+r.series_id),msg);root.append(c);
+      }
+      return;
+    }
     const week=E('div','','week');
     week.append(button('‹ Eelmine',()=>{day=add(day,-7);show();},'quiet','prev'),E('strong',brief(day)+' – '+brief(add(day,6))),button('Järgmine ›',()=>{day=add(day,7);show();},'quiet','next'));root.append(week);
     if(mode==='attendance'){
