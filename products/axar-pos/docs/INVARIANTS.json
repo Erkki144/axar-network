@@ -1184,7 +1184,8 @@
         "F161",
         "F162",
         "F163",
-        "F164"
+        "F164",
+        "F170"
       ],
       "backend": [
         {
@@ -1480,6 +1481,14 @@
         {
           "node": "tests_e2e/test_people_access_template_ui.py::test_named_permission_template_preview_separate_person_save_and_archive",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_costs_ui.py::test_pending_expense_save_preserves_next_workflow_controls",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_people_costs_ui.py::test_failed_expense_save_keeps_input_and_restores_only_enabled_controls",
+          "minimum_cases": 1
         }
       ]
     },
@@ -1517,6 +1526,10 @@
         },
         {
           "node": "tests/test_safe_registers.py::test_publish_draft_limits_and_no_backdated_plan",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_safe_registers.py::test_owner_records_actual_measurement_without_impersonating_assignee",
           "minimum_cases": 1
         }
       ],

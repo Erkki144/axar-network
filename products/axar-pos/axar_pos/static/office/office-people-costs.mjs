@@ -49,6 +49,7 @@ const hrs = n => n == null ? 'Puudub' : (n/3600).toLocaleString('et-EE',{maximum
 export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,canClock,canContracts}) {
   let day = null, weekDay = null, generation=0;
   let afterSave = null, rosterSearch='', rosterLocation='',pendingOpen=null;
+  const pendingWrites=new WeakSet();
   const input=(id,type='text',value='')=>{const x=el('input');x.id=id;x.type=type;if(type==='datetime-local')x.step='1';x.value=value;return x;};
   const select=(id,options,value)=>{const x=el('select');x.id=id;for(const [v,t] of options){const o=el('option',null,t);o.value=String(v);x.append(o);}if(value!=null)x.value=String(value);return x;};
   const names=(people,id)=>people.find(x=>String(x.id)===String(id))?.display_name || id;
@@ -79,14 +80,21 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
       return pairs.find(([from])=>e.message?.includes(from))?.[1]||errText(e);
     };
     const b=button(label,'primary-btn',id,async()=>{
-      if(busy)return;let data;
+      if(busy||pendingWrites.has(body))return;let data;
       try{data=read();}catch(e){msg.replaceChildren(stateBox('error',e.message));return;}
       const encoded=JSON.stringify(data);
       if(encoded!==last){last=encoded;key=crypto.randomUUID();}
-      busy=true;b.disabled=true;
-      try{await call(API+path,{method:'POST',body:{...data,request_key:key}});key=null;last='';afterSave=typeof section==='function'?section():section;await render(body);}
-      catch(e){msg.replaceChildren(stateBox('error',translate(e)));}
-      finally{busy=false;b.disabled=false;}
+      // A successful write refreshes this whole view. Until it has finished,
+      // do not let the next form be edited and then replaced by that refresh.
+      // Preserve controls that were already disabled for business reasons.
+      busy=true;pendingWrites.add(body);body.setAttribute('aria-busy','true');
+      const controls=[...body.querySelectorAll('button,input,select,textarea')].filter(c=>!c.disabled);
+      controls.forEach(c=>{c.disabled=true;});
+      const saving=el('p','muted','Salvestan…');saving.setAttribute('role','status');msg.replaceChildren(saving);
+      try{await call(API+path,{method:'POST',body:{...data,request_key:key}});key=null;last='';
+        if(body.isConnected){afterSave=typeof section==='function'?section():section;await render(body);}}
+      catch(e){if(body.isConnected)msg.replaceChildren(stateBox('error',translate(e)));}
+      finally{busy=false;pendingWrites.delete(body);body.removeAttribute('aria-busy');controls.forEach(c=>{if(c.isConnected)c.disabled=false;});}
     });
     b.type='button';form.append(b,msg);return b;
   }

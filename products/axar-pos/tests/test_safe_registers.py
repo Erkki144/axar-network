@@ -120,3 +120,22 @@ def test_safe_operational_db_is_append_only_and_location_scoped(world,shop,datab
             c.execute(text(f"DELETE FROM {table}"))
     with pytest.raises(RuntimeError,match="SAFE operational evidence"):
         _migrate(database_urls[1],"0097",down=True)
+
+def test_owner_records_actual_measurement_without_impersonating_assignee(world,shop):
+    owner=shop["adm"];sid=shop["cashier"]
+    worker,_=onboard(world,owner,sid,"safe-owner-record@example.invalid")
+    d,draft=prepare(owner,shop["loc"]);day=owner.get(A+"/daily").json()["business_day"]
+    r=owner.post(A+"/publications",publish_payload(d,draft,day,sid));assert r.status_code==201,r.text
+    plan=r.json();measurement={"request_key":key(),"publication_id":plan["id"],"expected_hash":plan["hash"],
+        "expected_business_day":day,"field_index":0,"temperature_tenths":40}
+    r=owner.post(A+"/observations",measurement);assert r.status_code==201,r.text
+    observed=r.json();assert observed["outcome"]=="pass" and observed["value"]==40
+    assert observed["recorded_by"]==owner.get("/api/v1/auth/me").json()["staff_id"] and observed["recorded_by"]!=sid
+    visible=worker.get(P+"/daily").json()["plans"][0]["fields"][0]["observation"]
+    assert visible=={"outcome":"pass","observed_at":observed["observed_at"]}
+    assert owner.post(A+"/observations",measurement).json()==observed
+    assert worker.post(P+"/observations",{**measurement,"request_key":key()}).status_code==409
+    rows=owner.get(A+"/daily").json()["plans"][0]["fields"]
+    assert rows[0]["observation"]==observed and rows[0]["assigned_staff_id"]==sid
+    with world.app.state.admin_engine.connect() as c:
+        assert c.scalar(text("select count(*) from safe_observations"))==1

@@ -392,3 +392,60 @@ def test_unknown_job_requires_explicit_registry_action_and_preserves_input(page)
     page.click("#people-work-save")
     expect(page.locator("#people-work")).to_contain_text("Teenindaja")
     expect(page.locator("#people-positions")).to_contain_text("Teenindaja")
+
+def test_pending_expense_save_preserves_next_workflow_controls(page):
+    base=page.srv.base
+    with httpx.Client(base_url=base,headers=MGR) as c:
+        loc=c.get("/api/v1/admin/locations").json()["locations"][0]["id"]
+    page.goto(base+"/office/");page.click("#office-tab-people-costs")
+    expect(page.locator("#people-result")).to_be_visible()
+    page.select_option("#people-exp-place",str(loc))
+    page.fill("#people-exp-amount","10")
+    page.select_option("#people-exp-status","confirmed")
+    held=[]
+    def intercept(route):
+        if route.request.method=="POST":held.append(route)
+        else:route.continue_()
+    page.route("**/api/v1/admin/people/day-costs",intercept)
+    try:
+        with page.expect_request(lambda r:r.method=="POST" and r.url.endswith("/day-costs")):
+            page.click("#people-exp-save")
+        # The old UI allowed navigating/filling the next form while its entire DOM
+        # was about to be replaced by the pending write's refresh.
+        expect(page.locator("#people-nav-close")).to_be_disabled(timeout=1000)
+        expect(page.locator(f"#people-zero-reason-{loc}")).to_be_disabled()
+    finally:
+        for route in held:route.continue_()
+        page.unroute("**/api/v1/admin/people/day-costs",intercept)
+    expect(page.locator("#people-expenses")).to_contain_text("10,00 €")
+    expect(page.locator("#people-nav-close")).to_be_enabled()
+    page.click("#people-nav-close")
+    page.fill(f"#people-zero-reason-{loc}","Kiosk oli suletud")
+    page.check(f"#people-zero-confirm-{loc}")
+    page.click(f"#people-zero-save-{loc}")
+    expect(page.get_by_text("Tööaeg 0 h – eraldi kinnitatud: Kiosk oli suletud")).to_be_visible()
+
+def test_failed_expense_save_keeps_input_and_restores_only_enabled_controls(page):
+    base=page.srv.base
+    page.goto(base+"/office/");page.click("#office-tab-people-costs")
+    expect(page.locator("#people-result")).to_be_visible()
+    expect(page.locator("#people-nav-week")).to_be_disabled()
+    page.fill("#people-exp-amount","12,34")
+    page.select_option("#people-exp-status","confirmed")
+    held=[]
+    def intercept(route):
+        if route.request.method=="POST":held.append(route)
+        else:route.continue_()
+    page.route("**/api/v1/admin/people/day-costs",intercept)
+    with page.expect_request(lambda r:r.method=="POST" and r.url.endswith("/day-costs")):
+        page.click("#people-exp-save")
+    expect(page.locator("#people-nav-close")).to_be_disabled()
+    assert len(held)==1
+    held[0].fulfill(status=503,content_type="application/json",body='{"detail":"Synthetic temporary error"}')
+    page.unroute("**/api/v1/admin/people/day-costs",intercept)
+    expect(page.locator("#people-exp-save")).to_be_enabled()
+    expect(page.locator("#people-exp-amount")).to_have_value("12,34")
+    expect(page.locator("#people-nav-week")).to_be_disabled()
+    expect(page.locator("#people-expenses")).not_to_contain_text("12,34 €")
+    page.click("#people-exp-save")
+    expect(page.locator("#people-expenses")).to_contain_text("12,34 €")
