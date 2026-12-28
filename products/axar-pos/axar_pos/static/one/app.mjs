@@ -1408,7 +1408,7 @@ function renderProductGrid(root) {
   for (const p of [...S.products].sort((a, b) => groups.indexOf(a.category) - groups.indexOf(b.category) || a.name.localeCompare(b.name, 'et') || a.id - b.id)) {
     if (p.variant_of_id && ids.has(p.variant_of_id)) continue;   // chosen in the base product's dialog
     if (p.category !== shown) { shown = p.category; const h = el('h3', 'menu-group', shown); h.dataset.category = shown; grid.append(h); }
-    const b = el('button', `product ${tone.get(p.category)}`); b.type = 'button';
+    const b = el('button', 'product'); b.dataset.tone = tone.get(p.category); b.type = 'button';
     b.dataset.product = String(p.id); b.dataset.category = p.category; b.dataset.name = p.name.toLocaleLowerCase('et');
     b.dataset.sku = (p.sku || '').toLocaleLowerCase('et');
     b.dataset.codes = [p, ...(p.variants ? variantsOf(p) : [])].flatMap((x) => x.barcodes).join(' ');

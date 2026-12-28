@@ -349,7 +349,7 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .back-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .back-head .section-label { margin: 0; }
 @media (min-width: 981px) and (hover: hover) and (pointer: fine) {
-  .office-app { --ctl: 40px; }
+  .office-app { --ctl: 40px; --ctl-col: 32px; }
   .office-bar { padding: 8px 20px; gap: 12px; flex-wrap: nowrap; }
   .office-bar .brand { flex-direction: row; align-items: baseline; gap: 8px; margin: 0; padding: 0; }
   .office-bar .brand-name { display: flex; align-items: baseline; gap: 5px; }
@@ -423,27 +423,27 @@ td > .cnt-at { margin-left: 8px; }
 .list-tools:has(.list-find, .list-in) { margin-bottom: 8px; }
 .office-app .office-main :is(.list-tools, .inv-side) :is(input[type=search], select) { width: auto; min-width: 0; min-height: var(--ctl,48px); margin: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); color: var(--ink); }
 .office-app .office-main .list-tools .list-find { flex: 0 1 240px; }
-.list-check, .list-sort { display: inline-flex; align-items: center; gap: 8px; min-height: var(--ctl,44px); font-size: 14px; }
+.list-check, .list-sort { display: inline-flex; align-items: center; gap: 8px; min-height: var(--ctl,48px); font-size: 14px; }
 .list-sort { display: none; }
 .list-none { margin: 8px 0; }
-.office-main .listed .list-by { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-align: inherit; }
+.office-main .listed .list-by { display: inline-flex; align-items: center; gap: 4px; min-height: var(--ctl-col,48px); margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-align: inherit; }
 .listed .list-by::after { content: "↕"; opacity: .45; }
 .listed th[aria-sort=ascending] .list-by::after { content: "↑"; opacity: 1; }
 .listed th[aria-sort=descending] .list-by::after { content: "↓"; opacity: 1; }
 .listed th:is([aria-sort=ascending], [aria-sort=descending]) { color: var(--ink); }
 .office-main .sales-table .list-group > td { padding: 0; background: var(--soft); }
-.office-main .list-group-name { display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--ctl,44px); margin: 0; padding: 4px 14px; border: 0; border-radius: 0; background: var(--soft); color: var(--ink); font-size: 14px; font-weight: 700; text-align: left; }
+.office-main .list-group-name { display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--ctl,48px); margin: 0; padding: 4px 14px; border: 0; border-radius: 0; background: var(--soft); color: var(--ink); font-size: 14px; font-weight: 700; text-align: left; }
 .list-group-name::before { content: "▸"; color: var(--quiet); }
 .list-group-name[aria-expanded=true]::before { content: "▾"; }
 .list-group-count { font-weight: 400; font-size: 13px; color: var(--quiet); font-variant-numeric: tabular-nums; }
 .inv-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .list-modes { display: flex; flex-wrap: wrap; gap: 4px; }
-.office-main .list-mode { display: inline-flex; align-items: center; gap: 6px; min-height: var(--ctl,44px); margin: 0; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--white); color: var(--ink); font-size: 13px; font-weight: 700; }
+.office-main .list-mode { display: inline-flex; align-items: center; gap: 6px; min-height: var(--ctl,48px); margin: 0; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--white); color: var(--ink); font-size: 13px; font-weight: 700; }
 .office-main .list-mode[aria-pressed=true] { border-color: var(--brand); background: var(--brand); color: var(--white); }
 .list-mode[aria-pressed=true] .list-group-count { color: inherit; }
 .office-main .inv-offer-list .list-group-name { position: sticky; top: 0; z-index: 1; border-radius: 8px; }
 .office-app .office-main .cat-products .cat-open { padding: 0; border: 0; background: none; color: var(--brand); text-align: left; text-decoration: underline; text-underline-offset: 3px; }
-@media (max-width: 640px) { .list-search { flex: 1 1 100%; } .office-app .office-main .list-tools .list-find { flex: 1; } .list-sort { display: inline-flex; flex: 1 1 100%; } .office-app .office-main .list-tools .list-order { flex: 1; }  .stock-rows > tbody > tr.list-group { padding: 0; } .stock-rows > .list-bar { display: block; } }
+@media (max-width: 640px) { .list-search { flex: 1 1 100%; } .office-app .office-main .list-tools .list-find { flex: 1; } .list-sort { display: inline-flex; flex: 1 1 100%; } .office-app .office-main .list-tools .list-order { flex: 1; }  .stock-rows > tbody > tr.list-group { padding: 0; } .stock-rows > .list-bar { display: block; } .listed > thead { display: none; } .office-app .office-tabs { margin-right: -16px; } }
 @media (min-width: 981px) {
   .office-main .inv-recipes { grid-template-columns: 340px minmax(0, 1fr); align-items: start; }
   .office-main .inv-offer-list { max-height: calc(100vh - 300px); min-height: 240px; overflow-y: auto; }

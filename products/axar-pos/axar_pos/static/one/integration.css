@@ -507,9 +507,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .category-bar{gap:8px;padding-bottom:10px}.category-btn{font-size:14px}
 .product-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
 .product{min-height:72px;padding:10px 12px;justify-content:space-between;gap:4px;border-radius:12px;border-color:var(--line)}
-.product.sand{background:var(--sand)}.product.rose{background:var(--rose)}.product.sky{background:var(--sky)}.product.mint{background:var(--ok-soft)}.product.lilac{background:var(--lilac)}
+.product[data-tone=sand]{background:var(--sand)}.product[data-tone=rose]{background:var(--rose)}.product[data-tone=sky]{background:var(--sky)}.product[data-tone=mint]{background:var(--ok-soft)}.product[data-tone=lilac]{background:var(--lilac)}
 .product-name{font-size:14px}.product-price{font-size:13px;margin-top:0}
-.product .product-left{position:static;align-self:flex-start}
+/* on the edge of the tile: it neither covers the name nor changes the height when it comes */
+.product .product-left{top:-9px;right:6px;padding:1px 8px;border:1px solid var(--white)}
 .menu-group{grid-column:1/-1;margin:6px 0 0;font-size:14px;font-weight:700;color:var(--quiet)}
 .menu-group:first-child{margin-top:0}
 .cart-price{align-self:flex-start;font-size:14px;padding-top:0}.cart-name{font-size:14px;line-height:1.2}@media(min-width:981px) and (max-height:900px){.cart-detail{margin:1px 0 3px}}
@@ -522,3 +523,4 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .ticket-start+.ticket-ready{margin-top:8px}.ticket-list li{font-size:16px}
 .stats-grid{gap:8px}.stat{padding:12px 16px;border-radius:12px}.stat strong{font-size:22px;margin-top:4px}.stat p{margin:4px 0 0}
 @media(min-width:981px){.stats-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.product.sold-out{background:var(--page)}

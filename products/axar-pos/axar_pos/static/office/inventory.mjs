@@ -220,6 +220,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     sel.dataset.goods = prefix; if (skip) sel.dataset.skip = String(skip);
     for (const x of inUse(goods, keep)) putGoods(sel, x, prefix);
   }
+  /** Nothing is chosen for the person (F158), unless there is only one thing to choose. */
+  function onlyOne(sel) { const real = [...sel.options].filter((o) => o.value); if (real.length === 1) sel.value = real[0].value; }
   /** One more goods in the choices, under its own group once the goods have groups at all. */
   function putGoods(sel, x, prefix) {
     const o = option(`${prefix}${x.id}`, `${x.name} (${UOM_ET[x.uom] || x.uom})`); const end = [...sel.children].find((c) => c.value === 'new' || c.dataset.after) || null;
@@ -2353,7 +2355,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const other = st.warehouses.find((w) => String(w.id) !== from.value);
     to.append(...st.warehouses.map((w) => option(w.id, w.name, w === other)));
     const it = el('select'); it.id = 'tr-item';
-    it.append(option('', '– vali kaup –', true)); goodsSelect(it, st.items); remember('tr-from', from); remember('tr-to', to);
+    it.append(option('', '– vali kaup –', true)); goodsSelect(it, st.items); onlyOne(it); remember('tr-from', from); remember('tr-to', to);
     const amount = qtyBox('tr', it); const { qty } = amount;
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'tr-msg';
     const past = earlier('tr-when', 'Juhtus varem?', 'Millal liigutati');
@@ -2415,7 +2417,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const g2 = el('optgroup'); g2.label = 'Menüütoode (portsjonid)'; g2.dataset.after = 'goods';
     for (const o of st.offers.filter((o) => o.stock_mode !== 'none')) g2.append(option(`p${o.id}`, `${o.name} (portsjon)`));
     what.append(option('', '– vali kaup –', true)); if (g2.children.length) what.append(g2);
-    goodsSelect(what, st.items, { prefix: 'i' });
+    goodsSelect(what, st.items, { prefix: 'i' }); onlyOne(what);
     const qty = el('input'); qty.id = 'wo-qty'; qty.inputMode = 'decimal'; qty.placeholder = 'nt 2 või 0,5';
     const unit = unitPick('wo-unit', false); unit.id = 'wo-unit';
     const woUom = () => (what.value.startsWith('i') ? item(Number(what.value.slice(1)))?.uom : null);

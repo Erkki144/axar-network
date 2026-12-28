@@ -6,10 +6,11 @@ easy to use. Walks every till screen and dialog and every office and stock
 tab at phone (390 px) and desktop (1366 px) width and fails on:
 
 * any HTTP answer >= 400, browser console error or page error;
-* a visible control smaller than 40 x 40 px (touch target);
+* a visible control smaller than 40 x 40 px (touch target); in the office on a wide screen with a mouse 32 px high
+  (owner 28.12: tighter), while the same wide screen used by finger keeps 40;
 * an input or select without a label;
-* anything wider than the screen (except the office tab strip, which
-  scrolls sideways on purpose).
+* anything wider than the screen (except what stands in a strip that scrolls sideways on purpose
+  and itself fits the screen).
 
 AXAR_SHOT_DIR=... keeps a full-page screenshot of every screen for review.
 """
@@ -24,6 +25,11 @@ from test_cashier_ui import add, open_drawer, wait_quote
 OUT = os.environ.get("AXAR_SHOT_DIR")
 AUDIT_JS = r"""
 (name) => {
+  const mouse = document.querySelector('.office-app') && innerWidth > 980 && matchMedia('(hover: hover) and (pointer: fine)').matches;
+  const low = mouse ? 32 : 40;
+  const inStrip = (e) => { for (let x = e.parentElement; x; x = x.parentElement) {
+    if (['auto', 'scroll'].includes(getComputedStyle(x).overflowX) && x.scrollWidth > x.clientWidth) { const b = x.getBoundingClientRect(); return b.left >= -1 && b.right <= innerWidth + 1; } }
+    return false; };
   const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !e.closest('[hidden]'); };
   const desc = (e) => (e.id ? '#' + e.id : '') + (e.className && typeof e.className === 'string' ? '.' + e.className.split(' ').join('.') : '') + ' "' + ((e.textContent || e.value || e.placeholder || e.getAttribute('aria-label') || '').trim().slice(0, 30)) + '"';
@@ -31,12 +37,12 @@ AUDIT_JS = r"""
   for (const e of document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, summary, [role=tab]')) {
     if (!vis(e)) continue;
     const r = e.getBoundingClientRect();
-    if (e.type !== 'checkbox' && e.type !== 'radio' && (r.height < 40 || r.width < 40)) out.small.push(desc(e) + ` ${Math.round(r.width)}x${Math.round(r.height)}`);
+    if (e.type !== 'checkbox' && e.type !== 'radio' && (r.height < low || r.width < 40)) out.small.push(desc(e) + ` ${Math.round(r.width)}x${Math.round(r.height)}`);
     if (['INPUT','SELECT','TEXTAREA'].includes(e.tagName)) {
       const lab = e.closest('label') || (e.id && document.querySelector(`label[for="${e.id}"]`)) || e.getAttribute('aria-label') || e.getAttribute('aria-labelledby') || e.title;
       if (!lab) out.unlabeled.push(desc(e));
     }
-    if (r.right > innerWidth + 1 || r.left < -1) out.overflow.push(desc(e) + ` right=${Math.round(r.right)}`);
+    if ((r.right > innerWidth + 1 || r.left < -1) && !inStrip(e)) out.overflow.push(desc(e) + ` right=${Math.round(r.right)}`);
   }
   if (document.documentElement.scrollWidth > innerWidth + 1) out.overflow.push(`PAGE scrollWidth=${document.documentElement.scrollWidth} > ${innerWidth}`);
   for (const e of document.querySelectorAll('body *')) {
@@ -49,7 +55,7 @@ AUDIT_JS = r"""
 """
 
 def run(browser, server, w, h, tag):
-    ctx = browser.new_context(viewport={"width": w, "height": h})
+    ctx = browser.new_context(viewport={"width": w, "height": h}, **({"has_touch": True, "is_mobile": True} if tag == "touch" else {}))
     p = ctx.new_page()
     log = {"failed": [], "console": [], "pageerror": [], "screens": []}
     p.on("response", lambda r: log["failed"].append(f"{r.status} {r.request.method} {r.url.split('/',3)[-1]}") if r.status >= 400 else None)
@@ -103,7 +109,7 @@ def run(browser, server, w, h, tag):
     return log
 
 
-@pytest.mark.parametrize("width,height,tag", [(390, 844, "phone"), (1366, 850, "desk")])
+@pytest.mark.parametrize("width,height,tag", [(390, 844, "phone"), (1366, 850, "desk"), (1366, 850, "touch")])
 def test_every_till_and_office_screen_works_and_is_comfortable(browser, server, width, height, tag):
     log = run(browser, server, width, height, tag)
     assert log["failed"] == [] and log["console"] == [] and log["pageerror"] == [], log
