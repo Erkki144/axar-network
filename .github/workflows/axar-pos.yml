@@ -86,7 +86,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30   # 19.5 min on a slow runner (#254, 23.12), all green
+    timeout-minutes: 45   # #404 reached 93% at the old 30-min cap; retain full suite + evidence + mutations
     defaults:
       run:
         working-directory: products/axar-pos
