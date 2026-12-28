@@ -20,7 +20,7 @@
 .sales-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
 .sales-table th,.sales-table td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--page)}
 .sales-table td.num,.sales-table th.num{text-align:right;font-variant-numeric:tabular-nums}
-.sales-table button{min-height:48px;border-radius:10px;border:1px solid var(--brand-soft);background:var(--soft);color:var(--brand);font-weight:700;padding:0 12px}
+.sales-table button{min-height:48px;border-radius:12px;border:1px solid var(--brand-soft);background:var(--soft);color:var(--brand);font-weight:700;padding:0 12px}
 .demo-banner{background:var(--warn-soft);color:var(--warn);border:1px dashed var(--warn-line);border-radius:12px;padding:10px 14px;font-size:12px;margin-bottom:14px}
 .manager-actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
 .manager-actions .secondary-btn{width:auto;margin-top:0}
@@ -32,14 +32,14 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .order-message.ok{background:var(--ok-soft);color:var(--ok)}
 .ticket.done{opacity:.6}
 .auth-screen{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:16px;background:var(--night)}
-.auth-card{width:min(420px,100%);background:var(--white);border-radius:20px;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.auth-card{width:min(420px,100%);background:var(--white);border-radius:16px;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
 .auth-card h2{margin:0 0 4px;font-size:22px}
 .auth-card .muted{margin:0 0 14px}
 .staff-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin:12px 0}
 .staff-btn{padding:14px 10px;border-radius:12px;border:1px solid var(--line);background:var(--paper);font-weight:600;cursor:pointer}
 .staff-btn.selected{border-color:var(--brand);background:var(--ok-soft)}
 .auth-card input{width:100%;font-size:22px;padding:12px;border-radius:12px;border:1px solid var(--edge);letter-spacing:.2em}
-.lock-button{margin-top:8px;font-size:12px;padding:6px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.4);background:transparent;color:inherit;cursor:pointer}
+.lock-button{margin-top:8px;font-size:12px;padding:6px 10px;border-radius:12px;border:1px solid rgba(255,255,255,.4);background:transparent;color:inherit;cursor:pointer}
 .approval-box{border:1px dashed var(--warn-line);background:var(--rose);border-radius:12px;padding:12px;margin:10px 0}
 .approval-box select,.approval-box input{width:100%;margin-top:6px;padding:8px;border-radius:8px;border:1px solid var(--edge)}
 .auth-screen[hidden]{display:none}
@@ -54,7 +54,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .pin-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
 .pin-key{min-height:56px;border-radius:12px;border:1px solid var(--line);background:var(--paper);font-size:22px;font-weight:700}
 .pin-key.ok{background:var(--brand);color:var(--white);border-color:var(--brand)}
-.lock-top{display:none;border:0;background:var(--page);border-radius:10px;min-width:40px;min-height:36px;font-size:16px}
+.lock-top{display:none;border:0;background:var(--page);border-radius:12px;min-width:40px;min-height:36px;font-size:16px}
 .mini-cart{display:none}
 @media(max-width:640px){
   .lock-top:not([hidden]){display:inline-block}
@@ -77,7 +77,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .inv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
 .inv-field{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--quiet);font-weight:700}
 .inv-field[hidden]{display:none}
-.inv-form input,.inv-form select,.inv-editor input,.inv-editor select{min-height:44px;border:1px solid var(--edge);border-radius:10px;padding:0 10px;font-size:14px;background:var(--white)}
+.inv-form input,.inv-form select,.inv-editor input,.inv-editor select{min-height:44px;border:1px solid var(--edge);border-radius:12px;padding:0 10px;font-size:14px;background:var(--white)}
 .inv-line{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--white)}
 .inv-line .inv-item{flex:2 1 180px}.inv-line .inv-qty,.inv-line .inv-net{flex:1 1 110px;min-width:0}
 .inv-line [hidden]{display:none}
@@ -99,7 +99,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .inv-summary .summary-line{font-size:14px}
 @media(max-width:640px){.inv-recipes{grid-template-columns:1fr}.nav-item{width:20%}}
 /* table bill payments (C3) */
-.bill-sums{background:var(--paper);border-radius:14px;padding:14px 16px;margin:12px 0}
+.bill-sums{background:var(--paper);border-radius:12px;padding:14px 16px;margin:12px 0}
 .bill-sums .summary-line.grand{font-size:16px;color:var(--deep);font-weight:800;margin:6px 0 0;border-top:1px dashed var(--line);padding-top:10px}
 .bill-sums .summary-line.grand strong{font-size:22px;color:var(--deep)}
 .bill-sums .summary-line.bad strong{color:var(--warn)}
@@ -120,7 +120,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 
 /* Office (#60 P0-2): reconciliation rows, review queue */
 .recon-list{list-style:none;margin:12px 0;padding:0;display:grid;gap:8px}
-.recon-row{border:1px solid var(--line);border-left-width:6px;border-radius:10px;padding:10px 12px;background:var(--white)}
+.recon-row{border:1px solid var(--line);border-left-width:6px;border-radius:12px;padding:10px 12px;background:var(--white)}
 .recon-row.ok{border-left-color:var(--ok-bright)}
 .recon-row.warning{border-left-color:var(--warn-strong)}
 .recon-row.fail{border-left-color:var(--bad);background:var(--rose)}
@@ -226,7 +226,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .tender-buttons:has(> .tender-btn[hidden]){grid-template-columns:1fr}
 .delivered-btn{background:var(--ok);border-color:var(--ok);color:var(--white);font-weight:800;min-height:48px}
 .send-btn{background:var(--sand);border-color:var(--warn-line);color:var(--warn)}
-.kitchen-hint{font-size:12px;color:var(--warn);background:var(--sand);border-radius:10px;padding:8px 10px;margin:0 0 10px;line-height:1.5}
+.kitchen-hint{font-size:12px;color:var(--warn);background:var(--sand);border-radius:12px;padding:8px 10px;margin:0 0 10px;line-height:1.5}
 /* Bill payment screen */
 .pay-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;background:var(--soft);border-radius:16px;padding:16px 18px;margin:12px 0}
 .pay-hero small{display:block;font-size:12px;color:var(--quiet);font-weight:800;letter-spacing:.08em}
@@ -236,11 +236,11 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .method-tabs button{min-height:60px;font-size:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
 .method-tabs button span{font-size:18px}
 .split-even{display:flex;gap:8px;flex-wrap:wrap;margin:-6px 0 14px}
-.split-even button{flex:1;min-height:44px;background:var(--white);border:1px dashed var(--brand-soft);border-radius:10px;font-weight:800;color:var(--brand);font-size:12px}
+.split-even button{flex:1;min-height:44px;background:var(--white);border:1px dashed var(--brand-soft);border-radius:12px;font-weight:800;color:var(--brand);font-size:12px}
 .change-big{display:flex;justify-content:space-between;align-items:center;background:var(--sand);border-radius:12px;padding:12px 14px;margin:0 0 6px;font-weight:800;color:var(--warn)}
 .change-big strong{font-size:26px}
 .demo-terminal{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--faint);margin:4px 0 6px}
-.demo-terminal select{min-height:40px;border:1px solid var(--line);border-radius:10px;padding:0 8px;background:var(--white)}
+.demo-terminal select{min-height:40px;border:1px solid var(--line);border-radius:12px;padding:0 8px;background:var(--white)}
 .bill-steps{margin:0 0 10px;padding-left:18px;font-size:12px;color:var(--quiet);line-height:1.7}
 .kitchen-sent{background:var(--sand);border:1px solid var(--warn-line);border-radius:12px;padding:10px 14px;margin:10px 0;color:var(--warn);font-weight:800}
 .kitchen-sent strong{font-size:22px}
@@ -257,11 +257,11 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .ticket-age.late{color:var(--bad);font-weight:800}
 .bill-sums:has(> .pay-hero){background:none;border:0;padding:0}
 /* Kitchen note per line ("ilma sibulata") */
-.note-btn{min-height:48px;padding:0 12px;border:1px dashed var(--warn-line);background:var(--rose);border-radius:10px;font-size:12px;font-weight:800;color:var(--warn);margin-left:auto}
+.note-btn{min-height:48px;padding:0 12px;border:1px dashed var(--warn-line);background:var(--rose);border-radius:12px;font-size:12px;font-weight:800;color:var(--warn);margin-left:auto}
 .note-btn.has-note{border-style:solid;background:var(--warn-soft)}
 .cart-note{font-size:12px;font-weight:800;color:var(--warn);margin-top:3px}
 .note-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
-.note-chips button{min-height:44px;padding:0 12px;border:1px solid var(--warn-line);background:var(--rose);border-radius:22px;font-weight:700;color:var(--warn)}
+.note-chips button{min-height:44px;padding:0 12px;border:1px solid var(--warn-line);background:var(--rose);border-radius:16px;font-weight:700;color:var(--warn)}
 .ticket-moved{display:block;font-size:12px;font-weight:600;color:var(--quiet)}
 .station-tag.to-table{background:var(--info-strong);color:var(--white);font-size:12px;letter-spacing:0}
 .ticket-note{font-weight:800;color:var(--bad);line-height:1.4;padding-left:16px}
@@ -312,7 +312,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 
 /* Owner 08.12: customer pickup display (order numbers only) */
 .pickup-board { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
-.pickup-col { background: var(--white); border: 1px solid var(--line); border-radius: 18px; padding: 22px; min-height: 60vh; }
+.pickup-col { background: var(--white); border: 1px solid var(--line); border-radius: 16px; padding: 22px; min-height: 60vh; }
 .pickup-col h2 { margin: 0 0 16px; font-size: 26px; }
 .pickup-col.ready { background: var(--ok-soft); border-color: var(--brand-soft); }
 .pickup-numbers { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 14px; }
@@ -327,11 +327,11 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .ticket-start { margin-top: 8px; min-height: 48px; width: 100%; }
 /* Owner 08.12: which variant ("Latte · kaerapiim") */
 .variant-list { display: grid; gap: 8px; margin: 12px 0; }
-.variant-option { display: flex; justify-content: space-between; align-items: center; min-height: 56px; padding: 0 16px; font-size: 18px; border-radius: 10px; border: 1px solid var(--info-soft); background: var(--white); }
+.variant-option { display: flex; justify-content: space-between; align-items: center; min-height: 56px; padding: 0 16px; font-size: 18px; border-radius: 12px; border: 1px solid var(--info-soft); background: var(--white); }
 .variant-option:disabled { opacity: .5; }
 .variant-price { font-weight: 700; }
 /* Courses (owner 08.12): "Kohe" / "Käik 2" chip on a bill line, "Saada käik N" and the K2 tag on the KDS. */
-.course-btn { min-height: 48px; padding: 0 12px; border: 1px dashed var(--info-line); background: var(--paper); border-radius: 10px; font-size: 12px; font-weight: 800; color: var(--info); }
+.course-btn { min-height: 48px; padding: 0 12px; border: 1px dashed var(--info-line); background: var(--paper); border-radius: 12px; font-size: 12px; font-weight: 800; color: var(--info); }
 .course-btn.has-course { border-style: solid; background: var(--info-soft); }
 .course-btn:disabled { opacity: .55; }
 .fire-btn { background: var(--info-soft); border-color: var(--info-line); color: var(--info); }
@@ -404,7 +404,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .kds-grid>.pay-state{grid-column:1/-1;margin:0}
 /* Till guide (#32): points at the next control, never presses it. */
 .guide-button{border:1px solid var(--brand-soft);background:var(--soft);color:var(--brand);border-radius:12px;min-width:48px;min-height:48px;padding:0 12px;font-size:13px;font-weight:800;white-space:nowrap}
-.guide-panel{position:fixed;z-index:30;left:112px;bottom:20px;width:min(360px,calc(100vw - 32px));background:var(--night);color:var(--white);border-radius:18px;padding:18px 18px 14px;box-shadow:0 18px 50px #0b1f2766}
+.guide-panel{position:fixed;z-index:30;left:112px;bottom:20px;width:min(360px,calc(100vw - 32px));background:var(--night);color:var(--white);border-radius:16px;padding:18px 18px 14px;box-shadow:0 18px 50px #0b1f2766}
 .guide-panel.top{bottom:auto;top:96px}
 .guide-title{margin:0 0 8px;font-size:16px;font-weight:800;color:var(--mint)}
 .guide-text{margin:0 0 12px;font-size:16px;line-height:1.5;color:var(--white)}
@@ -425,11 +425,11 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 /* Guide on/off per device: the whole row is the 48 px target; the real checkbox covers it, invisible. */
 .guide-check{position:relative;display:flex;align-items:center;gap:12px;min-height:48px;margin:4px 0 8px;cursor:pointer;font-size:14px;font-weight:700}
 .guide-check input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
-.guide-check-box{flex:none;width:26px;height:26px;border-radius:7px;border:2px solid var(--mint);display:grid;place-items:center}
+.guide-check-box{flex:none;width:26px;height:26px;border-radius:6px;border:2px solid var(--mint);display:grid;place-items:center}
 .guide-check input:checked+.guide-check-box::after{content:'✓';font-weight:900;color:var(--deep)}
 .guide-check input:checked+.guide-check-box{background:var(--mint)}
 .guide-check input:focus-visible+.guide-check-box{outline:3px solid var(--warn-bright);outline-offset:2px}
-.guide-check.setting{margin:0;padding:0 14px;border:1px solid var(--brand-soft);border-radius:13px;background:var(--soft);color:var(--brand)}
+.guide-check.setting{margin:0;padding:0 14px;border:1px solid var(--brand-soft);border-radius:12px;background:var(--soft);color:var(--brand)}
 .guide-check.setting .guide-check-box{border-color:var(--brand)}
 .guide-check.setting input:checked+.guide-check-box{background:var(--brand)}
 .guide-check.setting input:checked+.guide-check-box::after{color:var(--white)}
@@ -470,12 +470,12 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 /* PRODUCT CORE G1: stock item register - group tree left, searchable table right */
 .grp-wrap { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .grp-tree { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 8px; }
-.grp-node { min-height: 48px; text-align: left; border: 1px solid var(--line); background: var(--white); border-radius: 10px; padding: 0 12px; font-weight: 700; color: var(--brand); }
+.grp-node { min-height: 48px; text-align: left; border: 1px solid var(--line); background: var(--white); border-radius: 12px; padding: 0 12px; font-weight: 700; color: var(--brand); }
 .grp-node.active { background: var(--navy); color: var(--white); border-color: var(--navy); }
 .grp-node.grp-archived:not(.active) { color: var(--quiet); }
 .grp-node.grp-archived { font-weight: 400; font-style: italic; }
 .grp-tools, .grp-new-item, .grp-move { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
-.grp-tools input, .grp-new-item input, .grp-new-item select, .grp-move select, #item-q { min-height: 48px; border: 1px solid var(--edge); border-radius: 10px; padding: 0 10px; font-size: 16px; background: var(--white); flex: 1 1 200px; min-width: 0; }
+.grp-tools input, .grp-new-item input, .grp-new-item select, .grp-move select, #item-q { min-height: 48px; border: 1px solid var(--edge); border-radius: 12px; padding: 0 10px; font-size: 16px; background: var(--white); flex: 1 1 200px; min-width: 0; }
 .grp-tools .secondary-btn, .grp-move .secondary-btn { width: auto; margin: 0; }
 .grp-new-item .primary-btn, .grp-plan .primary-btn { width: auto; min-height: 48px; }
 .grp-pick { display: inline-flex; min-width: 48px; min-height: 48px; align-items: center; justify-content: center; cursor: pointer; }
@@ -499,4 +499,4 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .item-edit .dialog-error, .sup-edit .dialog-error { min-height: 0; margin: 8px 0 0; font-size: 16px; font-weight: 700; }
 .edit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .edit-actions button, .item-edit-open, .sup-edit-open { width: auto; margin: 0; min-height: 48px; }
-#sup-q { min-height: 48px; width: 100%; max-width: 420px; border: 1px solid var(--edge); border-radius: 10px; padding: 0 10px; font-size: 16px; background: var(--white); }
+#sup-q { min-height: 48px; width: 100%; max-width: 420px; border: 1px solid var(--edge); border-radius: 12px; padding: 0 10px; font-size: 16px; background: var(--white); }

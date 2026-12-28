@@ -37,3 +37,9 @@ def test_every_letter_size_is_one_of_the_steps():
         sizes = {float(v) for v in re.findall(r"font-size:\s*([\d.]+)px", _css(sheet))}
         assert sizes <= SIZES, (sheet, sizes - SIZES)
         assert not re.findall(r"font-size:\s*[\d.]+rem", _css(sheet)), sheet
+
+
+def test_corners_are_rounded_in_a_few_ways_only():
+    for sheet in SHEETS:
+        radii = {int(v) for v in re.findall(r"border-radius:\s*(\d+)px\s*[;}]", _css(sheet))}
+        assert radii <= {6, 8, 12, 16, 999}, (sheet, radii)      # small tag, small field, button and card, panel, pill

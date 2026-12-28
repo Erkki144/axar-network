@@ -373,7 +373,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     });
     tools.append(field(g ? 'Alamrühma nimi' : 'Uue rühma nimi', gName), gAdd);
     if (g && wholeCompany()) {
-      const ren = el('button', 'secondary-btn', 'Nimeta ümber'); ren.type = 'button'; ren.id = 'grp-rename';
+      const ren = el('button', 'secondary-btn', 'Muuda nime'); ren.type = 'button'; ren.id = 'grp-rename';
       press(ren, 'click', async () => {
         if (!gName.value.trim()) { refuse(msg, 'Kirjuta uus nimi lahtrisse.', gName); return; }
         try { await api(`/api/v1/inventory/item-groups/${g.id}`, { method: 'PUT', body: { name: gName.value.trim(), parent_id: g.parent_id, sort: g.sort, active: g.active } }); work.settle(tools); renderItems(body, { sel: g.id }); }

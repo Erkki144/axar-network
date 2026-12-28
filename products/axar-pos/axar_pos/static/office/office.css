@@ -37,7 +37,7 @@ body.office-app { display: block; min-height: 100vh; }
 .shift-figures .fig-ok dd { color: var(--ok-bright); }
 /* Comfortable form controls in every office screen (touch-friendly, 44px). */
 .office-app .inv-field input:not([type=checkbox]), .office-app .inv-field select {
-  min-height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--white);
+  min-height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 12px; background: var(--white);
   font-size: 16px; color: var(--ink); max-width: 420px; width: 100%; }
 .office-app .inv-field { margin: 6px 0; }
 .office-app .recon-row .secondary-btn { width: auto; }
@@ -58,19 +58,19 @@ body.office-app { display: block; min-height: 100vh; }
 .office-app details > summary { min-height: 44px; display: flex; align-items: center; padding: 0 4px; }
 .office-app .cat-list { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; }
 .office-app .cat-list .cat-open { width: 100%; min-height: 44px; text-align: left; padding: 0 14px;
-  border: 1px solid var(--line); border-radius: 10px; background: var(--white); font-size: 16px; color: var(--ink); cursor: pointer; }
+  border: 1px solid var(--line); border-radius: 12px; background: var(--white); font-size: 16px; color: var(--ink); cursor: pointer; }
 .office-app .cat-list .cat-open:hover, .office-app .cat-list .cat-open:focus-visible { border-color: var(--brand-mid); }
-.office-app .outlet-list { min-height: 44px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 10px; background: var(--white); font-size: 16px; }
+.office-app .outlet-list { min-height: 44px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 12px; background: var(--white); font-size: 16px; }
 /* Floor map (owner 09.12) */
 .floor-place { margin: 18px 0 26px; }
 .floor-grid { display: grid; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
-.floor-cell { min-height: 56px; border-radius: 10px; font-size: 12px; font-weight: 800; padding: 4px; }
+.floor-cell { min-height: 56px; border-radius: 12px; font-size: 12px; font-weight: 800; padding: 4px; }
 .floor-cell.empty { border: 1px dashed var(--edge); background: var(--paper); color: var(--faint); }
 .floor-cell.table { border: 1px solid var(--brand-mid); background: var(--soft); color: var(--brand); }
 .floor-cell.selected, .floor-chip.selected { box-shadow: inset 0 0 0 3px var(--focus); }
 .floor-unplaced { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 .floor-unplaced .secondary-btn { width: auto; margin-top: 0; }
-.floor-edit { margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--white); }
+.floor-edit { margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
 /* UX-3 (#60 UX gate): office to WCAG 2.2 AA text contrast and 48 px targets like the till.
    Brand on the white bar was 1.44/2.36:1, field labels 4.29:1, empty floor cells 2.18:1. */
 .office-bar .brand-glyph { color: var(--ok); }
@@ -131,7 +131,7 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .cat-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; }
 .cat-head .inv-field { flex: 1 1 260px; max-width: 420px; margin: 0; }
 .office-app .cat-head .secondary-btn { width: auto; margin: 0; padding: 0 20px; }
-.office-app .cat-new-price { width: 130px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 10px; font: inherit; font-weight: 600; }
+.office-app .cat-new-price { width: 130px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 12px; font: inherit; font-weight: 600; }
 .office-app .cat-new-price:disabled { background: var(--page); color: var(--quiet); }
 .cat-prices .cat-table th { text-align: left; font-size: 13px; color: var(--muted); }
 .cat-prices .cat-table td, .cat-prices .cat-table th { padding: 4px 16px 4px 0; }
@@ -260,7 +260,7 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
   .sales-table.stock-rows.grp-items > tbody > tr > td:nth-child(2) { grid-column: 2 / -1; font-size: 16px; font-weight: 700; }
   .sales-table.stock-rows.grp-items > tbody > tr > td:last-child { grid-column: 2 / -1; }
 }
-.cnt-qty { width: 8em; min-height: 48px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--white); color: inherit; font: inherit; font-size: 16px; }
+.cnt-qty { width: 8em; min-height: 48px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 12px; background: var(--white); color: inherit; font: inherit; font-size: 16px; }
 /* A tick and its words stand on one line. */
 .inv-field:has(> input[type=checkbox]) { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; min-height: 48px; }
 .inv-field > input[type=checkbox] { flex: none; width: 22px; height: 22px; min-height: 0; margin: 0; }
@@ -292,10 +292,10 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .office-search label { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; color: var(--muted); }
 .office-search input { flex: 1; min-width: 0; min-height: 48px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 12px; background: var(--white); font-size: 16px; color: var(--ink); }
 .search-hits { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; right: 0; max-height: min(70vh, 560px); overflow-y: auto;
-  padding: 8px; background: var(--white); border: 1px solid var(--edge); border-radius: 14px; box-shadow: 0 16px 40px rgba(17, 44, 55, .18); }
+  padding: 8px; background: var(--white); border: 1px solid var(--edge); border-radius: 12px; box-shadow: 0 16px 40px rgba(17, 44, 55, .18); }
 .search-hits h2 { margin: 8px 8px 2px; font-size: 12px; color: var(--muted); }
 .search-hits p { margin: 10px 8px; }
-.search-hit { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 48px; padding: 4px 10px; border: 0; border-radius: 10px;
+.search-hit { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 48px; padding: 4px 10px; border: 0; border-radius: 12px;
   background: transparent; text-align: left; font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
 .search-hit:hover, .search-hit:focus-visible { background: var(--soft); }
 .search-hit small { color: var(--muted); }
