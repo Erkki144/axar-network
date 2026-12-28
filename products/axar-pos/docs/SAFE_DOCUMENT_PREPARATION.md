@@ -86,3 +86,30 @@ preserves the current draft. Next, bind selected source excerpts to
 immutable form-field evidence with page/table/row/cell anchors and explicit
 review of missing pages before activating the reviewed plan. Do not equate
 layout text with a correctly interpreted table or historical observation.
+
+## Selected page evidence and explicit scope review (S3b, F175)
+
+Select proposed source lines in a bounded window. The server validates the
+original hash, re-extracts the exact page and candidate line (no client text),
+and appends a new immutable revision after the existing location lock and
+exact previous revision/hash check. A new page-based draft needs explicit
+replacement opt-in; its previous revision remains in history. Selection
+across windows appends new anchors without overwriting existing field edits.
+Each anchor binds original digest, page, page-local line and page-text digest
+via the immutable draft payload. No frequency, limit or reading is invented.
+The short selected text cannot be changed into a replacement transcription.
+The owner is shown which pages supplied selected anchors, not a fictional
+review percentage; editing never implies review. Owner must explicitly check
+scope and record a rationale including unselected or manually read pages
+before publication can be configured. This is human attestation, not a
+verified regulator approval or automated full-document interpretation. The
+published payload retains exact scope/version; owner daily fields display
+source page and line, employee sees only assigned operational fields. Raw
+source text stays in the private source register. Actual typed measurement
+and independent correction/closure still follow existing guarded paths.
+
+Visual flow: archive original → select relevant source lines → review and
+save → configure/publish. Explicit transition, visible progress, next-page
+continuation, dirty-edit protection, history; no hidden steps or automatic
+writes to operational records. Structural table/cell anchors, OCR and richer
+rule timing/equipment remain separate work.

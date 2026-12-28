@@ -1508,9 +1508,14 @@
         "F167",
         "F168",
         "F169",
-        "F173"
+        "F173",
+        "F175"
       ],
       "backend": [
+        {
+          "node": "tests/test_safe_source_pages.py::test_selected_pages_are_versioned_and_never_implicitly_reviewed",
+          "minimum_cases": 1
+        },
         {
           "node": "tests/test_safe_source_pages.py::test_source_page_window_preserves_original_and_draft",
           "minimum_cases": 1
@@ -1569,6 +1574,10 @@
         }
       ],
       "browser": [
+        {
+          "node": "tests_e2e/test_safe_documents_ui.py::test_safe_pdf_selected_sources_require_review_and_preserve_edits",
+          "minimum_cases": 1
+        },
         {
           "node": "tests_e2e/test_safe_documents_ui.py::test_safe_pdf_page_review_does_not_change_draft",
           "minimum_cases": 1

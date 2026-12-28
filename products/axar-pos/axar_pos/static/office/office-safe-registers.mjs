@@ -43,6 +43,7 @@ export function safeRegisters({call,el,stateBox,button,field,errText}){
         for(const f of plan.fields){
           const box=el('div','inv-form people-form-grid');box.append(el('strong',null,f.label),
             el('p','muted',f.deviation?.state==='reviewed_closed'?'Kõrvalekalle · üle vaadatud':states[f.state]||f.state),el('p','muted','Tähtaeg '+actualClock(f.due_minute,data.cutoff_hour)+' · '+f.limit_text));
+          if(f.source_anchor)box.append(el('p','muted','Allikas · vorm v'+f.source_anchor.source_revision+' · lk '+f.source_anchor.page+', rida '+f.source_anchor.line));
           if(f.observation){if(f.deviation){const h=el('div');box.append(button('Kõrvalekalde ajalugu','secondary-btn',null,()=>deviation.history(h,f.observation.id,live)),h);}box.append(el('p',null,showValue(f.observation,f)));if(f.observation.note)box.append(el('p','muted',f.observation.note));}
           else if(f.state==='pending'||f.state==='overdue'){
             const value=f.kind==='check'?select('safe-measure-'+plan.id+'-'+f.field_index,[['','Vali tegelik vastus'],['yes','Jah'],['no','Ei']]):
