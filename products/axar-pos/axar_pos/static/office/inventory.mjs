@@ -89,7 +89,7 @@ const slug = (s) => s.normalize('NFKD').replace(/[^\w]+/g, '-').replace(/^-|-$/g
 // crypto.randomUUID is missing where the office is opened without https (a local server by its address)
 export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join(''));
 
-export const INVENTORY_TABS = [['invoices', 'Arved'], ['stock', 'Laoseis'], ['items', 'Kaubad'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'],
+export const INVENTORY_TABS = [['invoices', 'Ostuarved'], ['stock', 'Laoseis'], ['items', 'Kaubad'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'],
   ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['allergens', 'Allergeenid'], ['warehouses', 'Laod']];
 
 export function createInventory({ api, el, stateBox, announce, ApiError, wholeCompany = () => true, canRebalance = () => false, openRebalance = () => {} }) {

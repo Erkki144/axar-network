@@ -83,7 +83,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     } catch (e) {
       if (!current()) return;
       // Do not trap the operator on an error screen or present old totals as current.
-      body.replaceChildren(el('div', 'section-label', 'Arved'), dateRow(body), searchRow(body));
+      body.replaceChildren(el('div', 'section-label', 'Müügiarved'), dateRow(body), searchRow(body));
       if (placesLoaded) body.append(filterRow(body, false));
       body.append(stateBox('error', errText(e)),
         button('Proovi uuesti', 'primary-btn', 'invoices-retry', () => render(body)));
@@ -91,7 +91,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     }
     const d = st.data;
     body.replaceChildren(
-      el('div', 'section-label', 'Arved'),
+      el('div', 'section-label', 'Müügiarved'),
       el('p', 'muted', 'Kõik kassaarved ühes logis: arve number, kassa, kassapidaja, makseviis, käibemaks, ' +
         'olek ja kreeditarved. Arvet ei muudeta – tagastus on uus kreeditarve, mis viitab algsele arvele.'),
       dateRow(body),

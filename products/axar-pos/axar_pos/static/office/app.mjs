@@ -42,7 +42,7 @@ function firstKey(what) {
 }
 
 async function api(path, { method = 'GET', body, headers = {}, binary = false } = {}) {
-  const saves = method !== 'GET' && !LOOKS.test(path);
+  const saves = method !== 'GET' && !LOOKS.test(path) && !path.startsWith('/api/v1/admin/safe/');
   const what = saves && `${S.person} ${method} ${path} ${JSON.stringify(body)}`;
   const key = saves && firstKey(what);
   const lost = (text) => {
@@ -91,7 +91,7 @@ const toOffice = (tab, at) => { officeUi.choose(tab, at); showArea('office'); };
 const toInventory = (tab, look) => { inventoryUi.show(tab, look); showArea('inventory'); };
 const searchUi = createSearch({ box: $('office-search-box'), input: $('office-search'), panel: $('office-search-hits'), api, el,
   errText: (e) => said(e) || e.message,
-  views: () => [...officeUi.views().map((v) => ({ ...v, go: () => toOffice(v.key) })),
+  views: () => [...officeUi.views().map((v) => ({ ...v, go: () => toOffice(v.tab || v.key, v.at) })),
     ...INVENTORY_TABS.map(([k, label]) => ({ key: `inventory:${k}`, label, group: 'Ladu', go: () => toInventory(k) }))],
   open: {
     product: (p) => toOffice('catalog', { product: p.id }),

@@ -23,8 +23,8 @@ from axar_scout.target import load  # noqa: E402
 from conftest import Server  # noqa: E402
 
 TILL_MENU = ["Kiirmüük", "Lauad", "Köök", "Väljastus", "Vahetus"]
-OFFICE_TABS = ["Täna", "AI abiline", "Müük", "Arved", "Ülekanded", "Vahetused", "Kaod", "Tooted ja hinnad", "Toorainekulu", "Kassamenüü", "Kohad ja kassad", "Lauad", "Köögid",
-               "Töötajad", "Meeskond", "Töö ja kulud", "Seadmed", "Kooskõla", "Võrguühenduseta kirjed", "Kassa seaded"]
+OFFICE_TABS = ["Täna", "AI abiline", "Müük", "Müügiarved", "Ülekanded", "Kassavahetused", "Kaod", "Tooted ja hinnad", "Toorainekulu", "Kassamenüü", "Kohad ja kassad", "Lauad", "Köögid", "Seadmed",
+               "Töötajad", "Meeskond", "Töö ja kulud", "Kooskõla", "Võrguühenduseta kirjed", "Kassa seaded"]
 
 
 @pytest.fixture

@@ -102,7 +102,7 @@ def test_nothing_runs_over_the_edge(page, width):
 
 def test_the_menu_stands_in_groups_at_the_side_and_slides_on_a_phone(page):
     open_first(page)
-    expect(page.locator(".office-group")).to_have_text(["Müük ja raha", "Tooted", "Kohad ja inimesed", "Kontroll ja seaded"])
+    expect(page.locator(".office-group")).to_have_text(["Müük ja raha", "Tooted", "Kohad ja seadmed", "Personal", "Kontroll ja seaded"])
     menu, body = page.locator(".office-tabs"), page.locator("#office-body")
     page.set_viewport_size({"width": 1280, "height": 900})
     m, b = menu.bounding_box(), body.bounding_box()
