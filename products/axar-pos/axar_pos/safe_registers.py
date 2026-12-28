@@ -183,6 +183,8 @@ def daily(s,who,box,settings,day=None,location=None):
     ids=[p.id for p in active]
     observations={(o.publication_id,o.field_index):o for o in s.scalars(select(SafeObservation).where(
         SafeObservation.tenant_id==who.tenant_id,SafeObservation.business_day==day,SafeObservation.publication_id.in_(ids)))} if ids else {}
+    from . import safe_deviations
+    deviations=safe_deviations.state_map(s,who.tenant_id,[o.id for o in observations.values() if o.outcome=="deviation"])
     result=[]
     for p in active:
         data=_payload(p,box);fields=[]
@@ -197,7 +199,7 @@ def daily(s,who,box,settings,day=None,location=None):
                 else:out={"outcome":observation.outcome,"observed_at":observation.observed_at.isoformat()}
             f={k:v for k,v in rule.items() if k not in ("source_line",)}
             fields.append({**f,"state":observation.outcome if observation else _state(p,rule,day,now,settings),
-                           "observation":out})
+                           "observation":out,"deviation":deviations.get(observation.id) if observation else None})
         if fields:
             name=s.scalar(select(Location.name).where(Location.tenant_id==who.tenant_id,Location.id==p.location_id))
             result.append({**_metadata(p,box,private=False),"location_name":name,"fields":fields})

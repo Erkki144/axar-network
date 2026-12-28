@@ -1494,10 +1494,11 @@
     },
     {
       "id": "I11",
-      "rule": "SAFE source originals and form revisions remain private and immutable; extracted or user-reviewed draft fields are never regulatory approval or actual measurements. Actual typed online observations belong to the exact reviewed publication, assigned current staff and business day; missing/failed entries never become pass or get overwritten.",
+      "rule": "SAFE source originals and form revisions remain private and immutable; extracted or user-reviewed draft fields are never regulatory approval or actual measurements. Actual typed online observations belong to the exact reviewed publication, assigned current staff and business day; missing/failed entries never become pass or get overwritten. An out-of-limit observation remains an immutable deviation; actual corrective action and typed recheck precede independent review, without automatic stock release.",
       "failure_catalog_ids": [
         "F167",
-        "F168"
+        "F168",
+        "F169"
       ],
       "backend": [
         {
@@ -1529,6 +1530,14 @@
           "minimum_cases": 1
         },
         {
+          "node": "tests/test_safe_deviations.py::test_deviation_persists_failed_recheck_then_independent_close",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_safe_deviations.py::test_owner_cannot_verify_own_corrective_action",
+          "minimum_cases": 1
+        },
+        {
           "node": "tests/test_safe_registers.py::test_owner_records_actual_measurement_without_impersonating_assignee",
           "minimum_cases": 1
         },
@@ -1545,6 +1554,14 @@
         {
           "node": "tests_e2e/test_safe_registers_ui.py::test_safe_publish_owner_and_employee_mobile_measurement",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_safe_registers_ui.py::test_safe_pending_measurement_preserves_other_actual_input",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests_e2e/test_safe_registers_ui.py::test_safe_committed_write_failed_refresh_retains_other_input",
+          "minimum_cases": 4
         }
       ]
     }

@@ -262,6 +262,8 @@ def migrate(engine: Engine) -> None:
             conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_staff_tenant_id ON staff (tenant_id, id)")
             conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_location_tenant_id ON locations (tenant_id, id)")
             conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_warehouse_tenant_id ON warehouses (tenant_id, id)")
+            # SAFE deviation uses the immutable original observation in the same tenant.
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_safe_observation_scope ON safe_observations (tenant_id, id)")
             # 0080: source archive composite FK needs the same parent key on upgraded SQLite.
             conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_supplier_document_tenant_id ON supplier_documents (tenant_id, id)")
             conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_people_work_staff_id ON people_work_revisions (tenant_id, staff_id, id)")

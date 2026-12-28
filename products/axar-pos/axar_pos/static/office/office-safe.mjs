@@ -2,11 +2,12 @@
 // authority decision, a published HACCP plan, or a completed measurement.
 import {newKey} from './inventory.mjs';
 import {safeRegisters} from './office-safe-registers.mjs';
+import {deviationOffice} from './office-safe-deviations.mjs';
 const API='/api/v1/admin/safe/documents',LIMIT=8*1024*1024;
 const labels={temperature:'Temperatuur',check:'Kontroll',text:'Tekst / märge'};
 const draftStates={suggestions_only:'Tuvastatud ettepanekud',manual_fields_needed:'Vajab käsitsi välju',too_many_candidates:'Liiga palju ettepanekuid; vajab jaotamist',user_reviewed_draft:'Muudetud mustand'};
 export function createSafeOffice({call,el,stateBox,button,field,errText}) {
-  let seq=0, selected=null;const registers=safeRegisters({call,el,stateBox,button,field,errText});
+  let seq=0, selected=null;const registers=safeRegisters({call,el,stateBox,button,field,errText});const deviations=deviationOffice({call,el,stateBox,button,field,errText});
   const input=(id,type='text',value='')=>{const e=el('input');e.type=type;e.id=id;e.value=value;return e;};
   const text=(id,value='')=>{const e=el('textarea');e.id=id;e.value=value;e.rows=5;e.maxLength=64000;return e;};
   const options=(id,rows,value)=>{const e=el('select');e.id=id;for(const [v,label] of rows){const o=el('option',null,label);o.value=v;e.append(o);}if(value!=null)e.value=String(value);return e;};
@@ -22,9 +23,12 @@ export function createSafeOffice({call,el,stateBox,button,field,errText}) {
       const name=input('safe-title'),ref=input('safe-reference'),file=input('safe-file','file');file.accept='.pdf,.png,.jpg,.jpeg,.txt,.asice,.bdoc,.docx,.xlsx';name.maxLength=200;ref.maxLength=200;
       const transcript=text('safe-transcription'),msg=el('div');msg.setAttribute('aria-live','polite');
       const form=el('div','inv-form people-form-grid');
-      const list=el('div');list.id='safe-documents';const panel=el('section');panel.id='safe-draft';const daily=el('section');daily.id='safe-daily';
+      const list=el('div');list.id='safe-documents';const panel=el('section');panel.id='safe-draft';const daily=el('section');daily.id='safe-daily';const queue=el('section');queue.id='safe-deviation-queue';
+      daily.dataset.safeOperational='true';queue.dataset.safeOperational='true';
+      const refreshDaily=()=>registers.renderDaily(daily,live,null,daily.querySelector('#safe-daily-date')?.value||null,refreshQueue,body);
+      const refreshQueue=()=>deviations.render(queue,live,refreshDaily,body);
       const notice=el('p','muted','Lisa ametkonnaga seotud originaaldokument. Viide on sinu sisestatud teave, mitte AXARi kontrollitud ametlik kinnitus. PDF-i tekst loetakse kohapeal, kui lugeja on olemas. Skanni, Wordi, Exceli või allkirjakonteineri korral kleebi kontrollitav ärakiri; konteinerit ei avata ega allkirju kontrollita automaatselt. Kõik väljad jäävad mustandiks.');
-      body.replaceChildren(title,notice,form,msg,el('h3',null,'Dokumendiregister'),list,panel,daily);
+      body.replaceChildren(title,notice,form,msg,el('h3',null,'Dokumendiregister'),list,panel,daily,queue);
       let uploadKey=null,lastUpload='';
       form.append(field('Müügikoht',place),field('Dokumendi nimetus',name),field('Ametkonna või kinnituse viide (kui olemas)',ref),
         field('Originaalfail (kuni 8 MB: PDF, pilt, TXT, DOCX, XLSX, ASiC-E)',file),field('Kontrollitav tekst (vajadusel)',transcript),
@@ -117,9 +121,9 @@ export function createSafeOffice({call,el,stateBox,button,field,errText}) {
         const preview=el('section');preview.id='safe-preview';preview.append(el('h4',null,'Tühja registri eelvaade (ei salvesta mõõtmisi)'));
         for(const c of r.fields){const value=input('',c.kind==='temperature'?'number':c.kind==='check'?'checkbox':'text');value.disabled=true;preview.append(field(c.label+(c.unit?' ('+c.unit+')':''),value));}
         panel.append(preview);const publication=el('section');publication.id='safe-publication';panel.append(publication);
-        registers.publication(publication,r,d,staff,live,()=>registers.renderDaily(daily,live)).catch(e=>{if(live()&&publication.isConnected)publication.replaceChildren(stateBox('error',errText(e)));});
+        registers.publication(publication,r,d,staff,live,refreshDaily,body).catch(e=>{if(live()&&publication.isConnected)publication.replaceChildren(stateBox('error',errText(e)));});
       }
-      showDraft();await registers.renderDaily(daily,live);
+      showDraft();await refreshDaily();await refreshQueue();
     }catch(e){if(live())body.replaceChildren(stateBox('error',errText(e)),button('Proovi uuesti','secondary-btn',null,()=>render(body)));}
   }
   return {render};
