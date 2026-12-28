@@ -194,14 +194,14 @@ def test_people_migration_refuses_destroying_recorded_evidence(people,app,databa
     owner=database_urls[1]
     # Empty additive PEOPLE schema can roll back and up without losing existing staff/locations.
     assert _migrate(owner,"0054",down=True)[0]=="0054"
-    assert _migrate(owner,"head")[0]=="0070"
+    assert _migrate(owner,"head")[0]=="0084"
     with app.state.session_factory() as s:
         assert s.scalar(select(Staff.display_name).where(Staff.id=="people-1"))=="Synthetic worker"
     row=ok(term(m,"term-base001"))
     with pytest.raises(RuntimeError,match="PEOPLE evidence exists"):
         _migrate(owner,"0054",down=True)
     with app.state.admin_engine.connect() as c:
-        assert c.scalar(text("select version_num from alembic_version"))=="0070"
+        assert c.scalar(text("select version_num from alembic_version"))=="0084"
     assert ok(m.get(P+"/terms"),200)[0]["id"]==row["id"]
 
 

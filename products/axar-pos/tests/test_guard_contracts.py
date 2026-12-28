@@ -113,6 +113,7 @@ TABLE_COVERAGE: dict[str, str] = {
     "books_deliveries": "R8.books_export",
     # stock
     "stock_movements": "R10.stock_ledger", "stock_balances": "R10.stock_ledger",
+    "stock_transfer_batches": "R10.stock_ledger",
     "recipes": "R9.stock_consumption", "recipe_lines": "R9.stock_consumption",
     "sale_consumption_plans": "R9.stock_consumption", "product_stock_settings": "R9.stock_consumption",
     "sales_warehouse_settings": "R9.stock_consumption",
@@ -134,6 +135,8 @@ TABLE_COVERAGE: dict[str, str] = {
     "price_versions": "R14.sale_prices", "products": "R14.sale_prices",
 }
 NOT_A_LEDGER: dict[str, str] = {
+    "stock_transfer_intents": "Unposted exact user intent; no money or stock until confirmed in stock_transfer_batches.",
+    "receiving_sources": "Private non-financial original evidence; tenant/document FK and immutable source digest verified at archive and download (I04/I09); ordinary supplier document and stock ledger remain reconciled.",
     "tenants": "reference data", "locations": "reference data", "registers": "reference data",
     "tax_rates": "versioned reference data, read-only for the app",
     "dining_tables": "reference data",

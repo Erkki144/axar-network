@@ -58,6 +58,7 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     if (w.till_entries) row('till_entries', `${many(w.till_entries, 'kassa kirje', 'kassa kirjet')} vajab ülevaatamist`, 'Võrguühenduseta tehtud kirjed, mida server ei saanud ise vastu võtta', () => open('quarantine'));
     if (w.prices) row('prices', `${many(w.prices, 'hind', 'hinda')} ootab sinu kinnitust`, null, () => open('catalog'));
     if (w.own_prices) row('own_prices', `${many(w.own_prices, 'sinu pandud hind', 'sinu pandud hinda')} ootab teise inimese kinnitust`, null, () => open('catalog'));
+    if (w.to_order && canSeePeople()) row('rebalance', 'Enne ostu vaata sisemist varu', 'Täienda teistest ladudest, jättes nende kaitstud varu alles', () => open('intelligence', 'order_advice'));
     if (w.to_order) row('to_order', `${many(w.to_order, 'kaup', 'kaupa')} on alla miinimumi`, 'Ladu → Laoseis → Tellimine', () => openStock());
     if (!rows.length) { const ok = stateBox('ok', 'Midagi ei oota.'); ok.id = 'today-nothing'; return ok; }
     const list = el('ul', 'cat-list'); list.id = 'today-waiting';

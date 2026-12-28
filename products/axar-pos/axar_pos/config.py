@@ -73,6 +73,11 @@ class Settings:
     # Realtime feed: DB poll interval per open stream and session re-check.
     stream_poll_s: float = 0.5
     stream_auth_recheck_s: float = 15.0
+    # AXAR Intelligence: explicit opt-in, credentials secret-store/environment only.
+    ai_external_enabled: bool = False
+    ai_model: str | None = None
+    ai_api_key: str | None = field(default=None,repr=False)
+    ai_daily_attempt_limit: int = 0
     clock: Callable[[], datetime] = field(default=utc_now)
 
     def pilot_problems(self) -> list[str]:
@@ -133,4 +138,9 @@ class Settings:
             central_public_key=os.environ.get("AXAR_POS_CENTRAL_PUBLIC_KEY") or None,
             till_idle_minutes=int(os.environ.get("AXAR_POS_TILL_IDLE_MINUTES", "15")),
             db_pool_timeout_s=float(os.environ.get("AXAR_POS_DB_POOL_TIMEOUT", "5")),
+            ai_external_enabled=os.environ.get("AXAR_AI_EXTERNAL_ENABLED") == "1",
+            ai_model=os.environ.get("AXAR_AI_MODEL") or None,
+            ai_api_key=os.environ.get("AXAR_AI_API_KEY") or None,
+            ai_daily_attempt_limit=int(os.environ.get("AXAR_AI_DAILY_ATTEMPT_LIMIT", "0")),
+
         )

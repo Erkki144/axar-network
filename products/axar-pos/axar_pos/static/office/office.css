@@ -350,3 +350,49 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .people-job-field button{margin-top:.35rem;width:100%}
 .people-job-field button[hidden]{display:none!important}
 .people-job-field>div:empty{display:none}
+
+/* AXAR Intelligence: quick data cards, one search and narrow-screen-safe controls. */
+.ai-prompt{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end;margin:16px 0}
+.ai-question{box-sizing:border-box;width:100%;min-height:84px;resize:vertical;font:inherit;padding:12px}
+.ai-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}
+.ai-filters input,.ai-filters select,.ai-actions button,.ai-prompt button{min-height:48px;box-sizing:border-box;max-width:100%}
+.ai-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.ai-status{font-size:.875rem;font-weight:600}
+.ai-output{min-width:0;margin:20px 0}
+.ai-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:12px}
+.ai-card{border:1px solid #718096;border-radius:12px;padding:14px;min-width:0}
+.ai-card h4{margin:0 0 12px;overflow-wrap:anywhere}
+.ai-values{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:0}
+.ai-values dt,.ai-values dd{margin:0;overflow-wrap:anywhere}
+.ai-values dd{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.ai-missing{font-weight:500;opacity:.85}
+.ai-measure{display:block;width:100%;height:14px;margin-top:12px}
+@media(max-width:600px){.ai-prompt{grid-template-columns:1fr}.ai-prompt button{width:100%}.ai-actions button{flex:1 1 140px}}
+
+.ai-prompt[hidden]{display:none}
+.ai-detail{margin:12px 0}
+.ai-detail summary{cursor:pointer;padding:12px 8px;min-height:48px;box-sizing:border-box;font-weight:600;overflow-wrap:anywhere}
+.ai-source-review{margin:16px 0}
+.ai-source-fields{border:0;padding:0;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:16px}
+.ai-source-editor,.ai-source-original,.ai-source-row{min-width:0;display:grid;gap:8px;align-content:start}
+.ai-source-row{border:1px solid var(--border,#bfc9d0);border-radius:8px;padding:12px;margin:12px 0}
+.ai-source-picture{min-width:0;overflow-wrap:anywhere}
+.ai-source-picture img{max-width:100%;height:auto;max-height:75vh;object-fit:contain}
+.ai-source-fields input:not([type=checkbox]),.ai-source-fields textarea,.ai-source-fields select,.ai-source-fields button{min-height:48px;box-sizing:border-box;max-width:100%;width:100%}
+.ai-source-fields input[type=checkbox]{width:24px;height:24px;vertical-align:middle}
+@media(max-width:700px){.ai-source-fields{grid-template-columns:minmax(0,1fr)}}
+.ai-source-archive{margin:16px 0;min-width:0;display:grid;gap:8px}
+.ai-source-archive input,.ai-source-archive button{min-height:48px;box-sizing:border-box;max-width:100%}
+.ai-source-picture canvas{display:block;width:100%;height:auto;max-height:70vh;object-fit:contain;background:white;border-radius:8px;border:1px solid #bfc9d0}
+@media(min-width:701px){
+ .ai-source-original{position:sticky;top:12px;align-self:start}
+ .ai-source-editor,.ai-source-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}
+ .ai-source-editor>#source-lines,.ai-source-editor>button,.ai-source-editor>#source-selection,.ai-source-editor>label:last-of-type,
+ .ai-source-row>h4,.ai-source-row>label:first-of-type,.ai-source-row>p,.ai-source-row>button{grid-column:1/-1}
+}
+.ai-transfer{min-width:0;display:block}
+.ai-transfer textarea{font:inherit;font-size:16px;width:100%;max-width:100%;box-sizing:border-box;min-height:120px}
+.ai-transfer button{min-height:48px;max-width:100%;margin:8px 0}
+.ai-transfer .ai-card{margin:8px 0;overflow-wrap:anywhere}
+.ai-transfer input[type=checkbox]{width:24px;height:24px}
+.ai-transfer p{overflow-wrap:anywhere}

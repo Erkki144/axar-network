@@ -1156,10 +1156,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             status = response.status_code
             response.headers["X-Request-ID"] = rid
-            if request.url.path.startswith("/api/v1/people/") or request.url.path=="/api/v1/admin/people/portal-invites":
+            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/")) or request.url.path=="/api/v1/admin/people/portal-invites":
                 response.headers["Cache-Control"]="no-store"
             for name, value in browser_guard.HEADERS.items():
                 response.headers.setdefault(name, value)
+            worker_policy=browser_guard.ocr_worker_policy(request.url.path)
+            if worker_policy is not None:
+                response.headers["Content-Security-Policy"]=worker_policy
             return response
         finally:
             route = request.scope.get("route")
@@ -1186,6 +1189,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         form: Annotated[tuple[str, str] | None, Depends(form_once.form_key)] = None,
     ) -> auth.Principal:
         who = person(request, s, authorization, x_device_token, x_tenant_id, x_cashier_id, x_role)
+        # Recheck the *current* owner permission before any cached form answer
+        # can short-circuit the route handler. A former owner cannot replay it.
+        if request.url.path.startswith("/api/v1/admin/ai/"):
+            ai_gateway.require_owner(who,settings)
         form_once.begin(s, request, form, tenant_id=who.tenant_id, staff_id=who.staff_id, now=settings.clock())
         return who
 
@@ -1294,6 +1301,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return RedirectResponse("/office/", status_code=307)
 
     app.mount("/office", NoCacheStatic(directory=STATIC / "office", html=True), name="office")
+    ocr_assets=STATIC.parent / "ocr_assets"
+    if ocr_assets.is_dir():
+        app.mount("/ocr-local", NoCacheStatic(directory=ocr_assets, html=False), name="ocr-local")
     app.mount("/people", NoCacheStatic(directory=STATIC / "people", html=True), name="people")
 
 
@@ -3850,10 +3860,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s, who.tenant_id, document_id, line_no, status=body.status, received_qty_micro=body.received_qty_micro,
             received_pack_count=body.received_pack_count, received_net_cents=body.received_net_cents,
             note=body.note, actor=who.staff_id, now=settings.clock())
-        changed_by(s, who, "stock.line_checked", {"document": document_id, "line": line_no, "now": {
-            k: v for k, v in check_out(c).items() if k not in ("checked_by", "checked_at")},
-            "was": None if was is None else {"status": was.status, "received_qty_micro": was.received_qty_micro,
-                                             "received_net_cents": was.received_net_cents}})
+        # AuthEvent.detail is bounded to 300 characters. The full note already
+        # lives in the immutable ReceivingCheck. Link that row rather than
+        # truncating JSON (escaped quotes and Unicode notes can exceed the bound).
+        def check_values(row):
+            return None if row is None else {"status": row.status,
+                "received_qty_micro": row.received_qty_micro, "received_net_cents": row.received_net_cents}
+        detail = json.dumps({"document": document_id, "line": line_no, "check_id": c.id,
+                             "now": check_values(c), "was": check_values(was)}, separators=(",", ":"))
+        auth.audit(s, settings.clock(), "stock.line_checked", "ok", tenant_id=who.tenant_id,
+                   staff_id=who.staff_id, device_id=who.device_id, session_id=who.session_id, detail=detail)
         s.commit()
         return check_out(c)
 
@@ -4484,6 +4500,112 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ------------------------------------------------------------ AI proposals (ADR-0007, CORE P0)
     # AI files proposals server-side (proposals.submit); there is no route by which an AI writes.
     # People review here; approving runs the ordinary domain command as that person.
+
+    from . import ai_gateway, ai_receiving, receiving_source, transfer_advice
+
+    @app.get("/api/v1/admin/ai/status")
+    def intelligence_status(who: Who):
+        ai_gateway.require_owner(who,settings)
+        now=settings.clock()
+        return {**ai_gateway.status(settings),"business_date":services.business_date_for(now,settings).isoformat()}
+
+    @app.post("/api/v1/admin/ai/plan")
+    def intelligence_plan(body: ai_gateway.Question, who: Who, s: Db):
+        if not body.question.strip():
+            raise services.DomainError("question is empty")
+        ai_gateway.reserve(s,who,settings,settings.clock())
+        return ai_gateway.provider_plan(settings,body.question)
+
+    @app.post("/api/v1/admin/ai/read")
+    def intelligence_read(body: ai_gateway.ReadPlan, who: Who, s: Db):
+        return ai_gateway.execute(s,who,settings,body,settings.clock())
+
+    @app.post("/api/v1/admin/ai/receiving/parse-text")
+    def intelligence_receiving_parse_text(body: ai_receiving.TextInput, who: Who):
+        return ai_receiving.parse_text(who,settings,body)
+
+    @app.post("/api/v1/admin/ai/receiving/preview")
+    def intelligence_receiving_preview(body: ai_receiving.Extraction, who: Who, s: Db):
+        return ai_receiving.preview(s,who,settings,body)
+
+    @app.post("/api/v1/admin/ai/receiving/prepare")
+    def intelligence_receiving_prepare(body: ai_receiving.Prepare, who: Who, s: Db):
+        return ai_receiving.prepare(s,who,settings,body)
+
+    @app.post("/api/v1/admin/ai/receiving/archive", status_code=201)
+    async def intelligence_receiving_archive(request: Request, who: Who, s: Db):
+        from pydantic import ValidationError
+        from starlette.concurrency import run_in_threadpool
+        ai_gateway.require_owner(who,settings)
+        if request.headers.get("content-type","").split(";")[0].strip().lower() != "application/json":
+            raise ai_receiving.InvalidExtraction("source upload must be JSON")
+        raw=bytearray()
+        async for part in request.stream():
+            if len(raw)+len(part) > receiving_source.MAX_REQUEST:
+                return JSONResponse(status_code=413,content={"error":"source_too_large","message":"source upload too large"})
+            raw.extend(part)
+        try:
+            body=receiving_source.SourceUpload.model_validate_json(bytes(raw))
+        except ValidationError:
+            raise ai_receiving.InvalidExtraction("invalid source archive request") from None
+        result,created=await run_in_threadpool(receiving_source.archive,s,who,settings,body,SupplierDocIn)
+        return JSONResponse(result,status_code=201 if created else 200)
+
+    @app.get("/api/v1/admin/ai/receiving/sources")
+    def intelligence_receiving_sources(who: Who, s: Db, doc_no: Annotated[str, Query(min_length=1,max_length=64)]):
+        return receiving_source.search(s,who,settings,doc_no)
+
+    @app.get("/api/v1/admin/ai/receiving/sources/{document_id}")
+    def intelligence_receiving_source(document_id: str, who: Who, s: Db):
+        return receiving_source.metadata(s,who,settings,document_id)
+
+    @app.get("/api/v1/admin/ai/receiving/sources/{document_id}/original")
+    def intelligence_receiving_original(document_id: str, who: Who, s: Db):
+        raw,media_type=receiving_source.original(s,who,settings,document_id)
+        suffix={"image/png":"png","image/jpeg":"jpg","application/pdf":"pdf"}[media_type]
+        return Response(raw,media_type="application/octet-stream",headers={
+            "Content-Disposition":f'attachment; filename="source.{suffix}"',
+            "X-Content-Type-Options":"nosniff","Cache-Control":"no-store"})
+
+    @app.post("/api/v1/admin/ai/transfers/prepare-intent",status_code=201)
+    def intelligence_transfer_prepare_intent(body: transfer_advice.Confirm,who: Who,s: Db,response: Response):
+        result,created=transfer_advice.prepare_intent(s,who,settings,body)
+        if not created:response.status_code=200
+        return result
+
+    @app.get("/api/v1/admin/ai/transfers/intent")
+    def intelligence_transfer_intent(who: Who,s: Db,request_key: Annotated[str,Query(pattern=r"^[A-Za-z0-9-]{8,64}$")]):
+        return transfer_advice.intent_status(s,who,settings,request_key)
+
+    @app.post("/api/v1/admin/ai/transfers/confirm-intent",status_code=201)
+    def intelligence_transfer_confirm_intent(body: transfer_advice.IntentConfirmation,who: Who,s: Db,response: Response):
+        result,created=transfer_advice.confirm_intent(s,who,settings,body)
+        if not created:response.status_code=200
+        return result
+
+    @app.get("/api/v1/admin/ai/transfers/history")
+    def intelligence_transfer_history(who: Who,s: Db):
+        return transfer_advice.history(s,who,settings)
+
+    @app.post("/api/v1/admin/ai/transfers/parse-text")
+    def intelligence_transfer_parse(body: transfer_advice.TextPlan,who: Who):
+        return transfer_advice.parse_text(who,settings,body)
+
+    @app.post("/api/v1/admin/ai/transfers/preview")
+    def intelligence_transfer_preview(body: transfer_advice.Plan,who: Who,s: Db):
+        return transfer_advice.preview(s,who,settings,body)
+
+    @app.post("/api/v1/admin/ai/transfers/confirm",status_code=201)
+    def intelligence_transfer_confirm(body: transfer_advice.Confirm,who: Who,s: Db,response: Response):
+        # Compatibility route still creates the exact durable intent first.
+        prepared,_=transfer_advice.prepare_intent(s,who,settings,body)
+        if prepared["status"]=="posted":
+            response.status_code=200
+            return prepared["result"]
+        result,created=transfer_advice.confirm_intent(s,who,settings,
+            transfer_advice.IntentConfirmation(request_key=body.request_key,confirmed=True))
+        if not created:response.status_code=200
+        return result
 
     AiReviewer = Annotated[auth.Principal, Depends(need("ai.review"))]
 

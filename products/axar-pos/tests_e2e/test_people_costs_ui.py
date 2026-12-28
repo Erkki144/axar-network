@@ -1,4 +1,6 @@
 """Actual owner/demo office workflow, synthetic data only."""
+from datetime import date, timedelta
+
 import httpx
 from playwright.sync_api import expect
 from conftest import HEADERS
@@ -23,7 +25,10 @@ def test_people_work_two_places_rates_and_cost_result(page):
     page.goto(base+"/office/")
     page.click("#office-tab-people-costs")
     expect(page.locator("#people-result")).to_be_visible()
-    day=page.locator("#people-date").input_value()
+    # The recorded shifts must already have ended even when CI runs before noon.
+    day=(date.fromisoformat(page.locator("#people-date").input_value())-timedelta(days=1)).isoformat()
+    page.fill("#people-date",day)
+    expect(page.locator("#people-term-effective")).to_have_value(day+"T00:00")
     # Base agreement 8€/h, Tiiger cook 10€/h. All through actual forms.
     page.select_option("#people-term-staff",sid)
     page.fill("#people-term-gross","8")
@@ -89,6 +94,8 @@ def test_people_work_two_places_rates_and_cost_result(page):
     page.click("#people-exp-save")
     expect(page.locator("#people-result tr",has_text="Tiiger")).to_contain_text("−30,00 €")
     page.reload()
+    expect(page.locator("#people-date")).to_be_visible()
+    page.fill("#people-date",day)
     expect(page.locator("#people-result tr",has_text="Tiiger")).to_contain_text("−30,00 €")
     page.locator("#people-result").scroll_into_view_if_needed()
     page.screenshot(path="/tmp/AXAR-PEOPLE-office.png")
