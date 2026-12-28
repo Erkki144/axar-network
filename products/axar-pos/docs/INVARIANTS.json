@@ -1194,7 +1194,9 @@
         "F162",
         "F163",
         "F164",
-        "F170"
+        "F170",
+        "F179",
+        "F181"
       ],
       "backend": [
         {
@@ -1424,6 +1426,42 @@
         {
           "node": "tests/test_people_access_templates.py::test_template_apply_is_separate_and_edit_does_not_change_person",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_preview.py::test_catering_menu_actual_recipe_and_cost_scope",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_preview.py::test_catering_missing_cost_is_not_zero",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_preview.py::test_catering_future_recipe_current_stock_and_line_pricing",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_preview.py::test_catering_no_stock_source_cannot_assert_profit",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_preview.py::test_catering_tenant_and_strict_input",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_preview.py::test_catering_current_price_approved_at_exact_clock_is_available",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_preview.py::test_catering_requires_choice_of_real_variant",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_preview.py::test_catering_refuses_to_round_display_quantity_outside_exact_range",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_preview.py::test_catering_meta_and_exact_display_contract",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -1497,6 +1535,26 @@
         },
         {
           "node": "tests_e2e/test_people_costs_ui.py::test_failed_expense_save_keeps_input_and_restores_only_enabled_controls",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catering_preview_ui.py::test_catering_menu_builder_recalculates_ingredients_and_margin",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catering_preview_ui.py::test_catering_quantity_and_margin_display_remain_exact",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_office_search_ui.py::test_a_view_is_found_by_its_name_and_by_what_is_done_there",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_office_search_ui.py::test_personnel_is_a_distinct_domain_and_workflows_are_searchable",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_office_today_ui.py::test_the_menu_stands_in_groups_at_the_side_and_slides_on_a_phone",
           "minimum_cases": 1
         }
       ]

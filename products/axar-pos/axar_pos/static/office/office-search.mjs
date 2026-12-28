@@ -2,7 +2,8 @@
 //
 // Views are found here by their name or by what is done in them; the rest is asked from the server,
 // which answers only with what this person may open. Every result is a button that opens its view.
-const WORDS = {                                    // what people call it when they look for it
+const WORDS = {
+  catering: 'catering peoteenus sündmus üritus menüümeister pakkumise kalkulatsioon inimeste arv',                                    // what people call it when they look for it
   safe: 'haccp toiduohutus enesekontroll temperatuur dokumendid puhastus',
   today: 'avaleht ülevaade', shifts: 'z aruanne päeva lõpetamine sahtel sularaha kassavahetus', sales: 'aruanne analüüs käive csv', invoices: 'tšekk arve number müügiarve',
   receivables: 'pank maksed võlg kliendi arve', losses: 'tühistus maha kantud', margins: 'marginaal kallines', catalog: 'hind hinnakiri menüü käibemaks triipkood', staff: 'pin õigused inimesed personal töötajakaart',
