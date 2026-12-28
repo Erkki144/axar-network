@@ -31,6 +31,9 @@ def test_manager_team_board_uses_own_locations_and_no_private_hr_data(world,shop
     assert all(field not in serialized for field in ("gross_cents","pay_term","password","email","device_id","correction_note"))
     assert manager.get(B+"?location_id="+str(l2)).status_code==404
     assert manager.get(A+"/terms").status_code==403
+    assert manager.get(A+"/work-history/"+first["series_id"]).status_code==403
+    h=owner.get(A+"/work-history/"+first["series_id"])
+    assert h.status_code==200 and h.headers["cache-control"]=="no-store" and h.json()[0]["revision"]==1
     # Owner sees both locations; staff names are not duplicated by shifts.
     both=ok(owner.get(B),200)
     assert {r["location_id"] for r in both["rows"]}=={l1,l2}

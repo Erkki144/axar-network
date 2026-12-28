@@ -18,14 +18,17 @@ export function createPeopleTeamOffice({call,el,stateBox,button,field,errText,op
       const view=el('select');view.id='team-group';for(const [v,t] of [['places','Müügikohad ja ametid'],['employees','Kõik töötajad']]){const o=el('option',null,t);o.value=v;view.append(o);}view.value=group;
       const list=el('div');list.id='team-results';
       controls.append(field('Kuupäev',date),field('Müügikoht',filter),field('Otsi',query),field('Vaade',view),button('Värskenda','secondary-btn','team-refresh',()=>render(body)));
-      if(openCosts&&canPlan?.())controls.append(button('Graafik ja tööaeg','secondary-btn','team-planning',openCosts));
+      if(openCosts&&canPlan?.())controls.append(button('Graafik ja tööaeg','secondary-btn','team-planning',()=>openCosts()));
       body.replaceChildren(title,el('p','muted','Seis '+new Intl.DateTimeFormat('et-EE',{timeZone:data.timezone,hour:'2-digit',minute:'2-digit'}).format(new Date(data.as_of))+' · ainult kinnitatud serveriandmed. Registreerimata ei tähenda puuduvat töötajat.'),controls,list);
       const employees=new Map(data.employees.map(x=>[x.id,x]));
       const names=new Map(data.locations.map(x=>[x.id,x.name]));
       const time=iso=>iso?new Intl.DateTimeFormat('et-EE',{timeZone:data.timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(iso)):'—';
       function card(r){
         const c=el('div','card');c.append(el('strong',null,employees.get(r.staff_id)?.name||''),el('p',null,(r.job||'Amet täpsustamata')+' · '+names.get(r.location_id)),el('p','muted',(r.kind==='plan'?'Plaan':r.kind==='clock'?'Kellast':'Tööaeg')+' '+time(r.start)+'–'+time(r.end)+' · '+(text[r.status]||r.status)));
-        if(r.coverage)c.append(el('p',r.coverage==='not_recorded'?'notice':'muted',text[r.coverage]||r.coverage));return c;
+        if(r.coverage)c.append(el('p',r.coverage==='not_recorded'?'notice':'muted',text[r.coverage]||r.coverage));
+        if(r.plan_start)c.append(el('p','muted','Seotud graafik '+time(r.plan_start)+'–'+time(r.plan_end)));
+        if(r.series_id&&canPlan?.())c.append(button('Ava vahetus','secondary-btn',null,()=>openCosts(r.series_id,day)));
+        return c;
       }
       function paint(){
         const q=search.trim().toLocaleLowerCase('et-EE');

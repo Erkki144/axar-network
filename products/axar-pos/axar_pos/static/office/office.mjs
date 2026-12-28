@@ -92,8 +92,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const salesUi = createSalesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const teamUi=createPeopleTeamOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,
-    openCosts:()=>{st.tab='people-costs';remember(st.tab);render(root);},canPlan:()=>me()?.demo||me()?.roles?.includes('owner')});
-  const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e),canClock:()=>!me()?.demo&&me()?.roles?.includes('owner') });
+    openCosts:(series=null,day=null)=>{st.teamWork=series?{series,day}:null;st.tab='people-costs';remember(st.tab);render(root);},canPlan:()=>me()?.demo||me()?.roles?.includes('owner')});
+  const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e),canClock:()=>!me()?.demo&&me()?.roles?.includes('owner'),canContracts:()=>!me()?.demo&&me()?.roles?.includes('owner') });
   const intelligenceUi = createIntelligenceOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
   const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock,
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
@@ -131,7 +131,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'menu') await menuUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
     else if (st.tab === 'team-board') await teamUi.render(body);
-    else if (st.tab === 'people-costs') await peopleCostsUi.render(body);
+    else if (st.tab === 'people-costs') {const target=st.teamWork;st.teamWork=null;if(target)await peopleCostsUi.openWork(body,target.series,target.day);else await peopleCostsUi.render(body);}
     else if (st.tab === 'intelligence') { const initial=st.intelligenceTool; st.intelligenceTool=null; await intelligenceUi.render(body,initial); }
     else if (st.tab === 'places') await placesUi.render(body);
     else if (st.tab === 'devices') await devicesUi.render(body);

@@ -1,6 +1,7 @@
 // PEOPLE owner view. No payroll payment, rates are explicit management inputs.
 import { clockReviewPanel } from './office-people-clock-review.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
+import { contractPanel } from './office-people-contracts.mjs';
 
 const API = '/api/v1/admin/people';
 const ZONE = 'Europe/Tallinn';
@@ -45,9 +46,9 @@ const plusDays=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUT
 const weekStart=day=>{const d=new Date(day+'T00:00:00Z');return plusDays(day,-((d.getUTCDay()+6)%7));};
 const hrs = n => n == null ? 'Puudub' : (n/3600).toLocaleString('et-EE',{maximumFractionDigits:2})+' h';
 
-export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,canClock}) {
+export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,canClock,canContracts}) {
   let day = null, weekDay = null, generation=0;
-  let afterSave = null, rosterSearch='', rosterLocation='';
+  let afterSave = null, rosterSearch='', rosterLocation='',pendingOpen=null;
   const input=(id,type='text',value='')=>{const x=el('input');x.id=id;x.type=type;if(type==='datetime-local')x.step='1';x.value=value;return x;};
   const select=(id,options,value)=>{const x=el('select');x.id=id;for(const [v,t] of options){const o=el('option',null,t);o.value=String(v);x.append(o);}if(value!=null)x.value=String(value);return x;};
   const names=(people,id)=>people.find(x=>String(x.id)===String(id))?.display_name || id;
@@ -109,9 +110,11 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
         quick.append(button(label,'secondary-btn','people-nav-'+anchor,()=>body.querySelector('#people-section-'+anchor)?.scrollIntoView({block:'start'})));
       }
       if(canClock?.())quick.append(button('Kella ülevaatus','secondary-btn','people-nav-clock',()=>body.querySelector('#people-section-clock')?.scrollIntoView({block:'start'})));
+      if(canContracts?.())quick.append(button('Lepingud','secondary-btn','people-nav-contracts',()=>body.querySelector('#people-section-contracts')?.scrollIntoView({block:'start'})));
       const resultHead=title('Müügikoha päevatulemus'); resultHead.id='people-section-result';
       body.replaceChildren(head,quick,el('p','muted','Juhtimisarvestus, mitte lõplik palgaarvestus. Müük käibemaksuta; kulu puudumisel kasumit ei oletata.'),resultHead);
       if(canClock?.())body.insertBefore(clockReviewPanel({call,el,stateBox,button,field},day,staff,locations,positions,()=>{afterSave='work';return render(body);}),resultHead);
+      if(canContracts?.() && staff.length)body.insertBefore(contractPanel({call,el,stateBox,button,field},staff,terms),resultHead);
       const totals=el('dl','shift-figures people-summary');
       const incomplete=result.places.filter(r=>r.operating_result_cents==null).length;
       const unallocated=Object.values(result.shared_unallocated||{}).reduce((a,b)=>a+b,0);
@@ -272,10 +275,28 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
       const editWork=r=>{edited=r;fromWeek=false;editorTitle.textContent='Muudad vahetust · '+names(staff,r.staff_id);cancelEdit.hidden=false;wp.value=r.staff_id;wp.disabled=true;wk.value=r.kind;wk.disabled=true;updateWorkLabels();wl.value=String(r.location_id);job.value=r.position;job.dispatchEvent(new Event('input'));
         ws.value=r.status;wstart.value=wallExact(r.starts_at);wend.value=wallExact(r.ends_at);reason.value='';breaks.replaceChildren();
         r.breaks.forEach(b=>addBreak(wallExact(b.start),wallExact(b.end),b.paid,b));wf.scrollIntoView({block:'start'});};
+      const history=el('section','inv-form');history.id='people-work-history';history.hidden=true;
+      let historyGeneration=0;
+      async function showHistory(r){
+        const g=++historyGeneration;history.hidden=false;history.replaceChildren(el('p','muted','Laadin versiooniajalugu…'));
+        try{const {data:versions}=await call(API+'/work-history/'+encodeURIComponent(r.series_id));
+          if(g!==historyGeneration||!history.isConnected)return;
+          history.replaceChildren(title('Vahetuse versiooniajalugu · '+names(staff,r.staff_id)),
+            table(['Versioon','Olek','Koht / amet','Algus','Lõpp','Pausid','Muutmise põhjus','Salvestatud'],versions.map(v=>[
+              v.revision,statusText[v.status]||v.status,placeName(locations,v.location_id)+' · '+v.position,
+              displayWall(v.starts_at),displayWall(v.ends_at)||'—',v.breaks.map(b=>displayWall(b.start)+'–'+displayWall(b.end)+' '+(b.paid?'tasustatud':'tasustamata')).join('; '),
+              v.correction_note,displayWall(v.created_at)]),'people-work-history-table'),
+            button('Sulge ajalugu','secondary-btn','people-work-history-close',()=>{historyGeneration++;history.hidden=true;history.replaceChildren();}));
+          history.scrollIntoView({block:'start'});
+        }catch(e){if(g===historyGeneration)history.replaceChildren(stateBox('error',errText(e)));}
+      }
+      const workActions=r=>{const box=el('div');if(r.status!=='cancelled')box.append(button('Muuda','secondary-btn',null,()=>editWork(r)));
+        box.append(button('Ajalugu','secondary-btn',null,()=>showHistory(r)));return box;};
       body.append(table(['Töötaja','Koht','Amet','Liik','Algus','Lõpp','Olek',''],work.map(r=>[
         names(staff,r.staff_id),placeName(locations,r.location_id),r.position,r.kind==='plan'?'Graafik':'Tegelik',
         displayWall(r.starts_at),displayWall(r.ends_at)||'Tööl',planState(r),
-        r.status==='cancelled'?'—':button('Muuda','secondary-btn',null,()=>editWork(r))]),'people-work'));
+        workActions(r)]),'people-work'),history);
+      if(pendingOpen){const target=work.find(r=>r.series_id===pendingOpen);pendingOpen=null;if(target&&target.status!=='cancelled')queueMicrotask(()=>editWork(target));}
       const weekHead=title('Nädalagraafik');weekHead.id='people-section-week';body.append(weekHead);
       const nav=el('div','inv-head');
       nav.append(button('Eelmine nädal','secondary-btn','people-week-prev',()=>{weekDay=plusDays(monday,-7);render(body).then(()=>body.querySelector('#people-section-week')?.scrollIntoView({block:'start'}));}),
@@ -418,5 +439,5 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
       }
     }catch(e){if(mine===generation)body.replaceChildren(stateBox('error',errText(e)),button('Proovi uuesti','secondary-btn',null,()=>render(body)));}
   }
-  return {render};
+  return {render,openWork:(body,series,d)=>{day=d||day;weekDay=day;pendingOpen=series;return render(body);}};
 }

@@ -39,3 +39,33 @@ def test_manager_team_by_location_role_and_employee(browser,auth_server):
     page.fill("#team-search","does not exist");expect(page.locator("#team-results")).to_contain_text("Ühtegi sobivat töötajat ei leitud.")
     assert page.locator("#office-body").evaluate("(e)=>e.scrollWidth<=e.clientWidth")
     assert not errors,errors;ctx.close()
+
+
+def test_owner_opens_work_from_team_in_two_clicks_and_checks_exact_history(browser,auth_server):
+    from test_server_auth import OWNER_PW
+    base=auth_server.base;headers=auth_server.owner_headers
+    loc=httpx.get(base+"/api/v1/admin/locations",headers=headers).json()["locations"][0]
+    now=datetime.now(ZoneInfo("Europe/Tallinn")).replace(second=0,microsecond=0)
+    start=now+timedelta(minutes=5);end=start+timedelta(hours=1)
+    r=httpx.post(base+"/api/v1/admin/people/work",headers=headers,json={"request_key":str(uuid.uuid4()),
+        "staff_id":auth_server.staff["Kati"],"location_id":loc["id"],"position":"Kokk","create_position":True,
+        "kind":"plan","status":"draft","starts_at":start.isoformat(),"ends_at":end.isoformat()})
+    assert r.status_code==201,r.text
+    ctx=browser.new_context(viewport={"width":1280,"height":900});page=ctx.new_page()
+    page.goto(base+"/office/");page.fill("#login-tenant","demo");page.fill("#login-user","owner")
+    page.fill("#login-password",OWNER_PW);page.fill("#login-totp",auth.totp_at(auth_server.env["_TOTP"],int(time.time())//30+1))
+    page.click("#login-submit");expect(page.locator("#today-figures")).to_be_visible()
+    # Two navigation/selection presses from the authenticated Office start.
+    page.click("#office-tab-team-board")
+    page.get_by_role("button",name="Ava vahetus").click()
+    expect(page.locator("#people-edit-title")).to_contain_text("Kati")
+    expect(page.locator("#people-work-job")).to_have_value("Kokk")
+    revised=end+timedelta(minutes=30)
+    page.fill("#people-work-end",revised.strftime("%Y-%m-%dT%H:%M"))
+    page.click("#people-work-save")  # one save; no staff/place/job re-entry
+    expect(page.locator("#people-work")).to_contain_text(revised.strftime("%H:%M"))
+    page.locator("#people-work tr",has_text="Kati").get_by_role("button",name="Ajalugu").click()
+    expect(page.locator("#people-work-history-table tbody tr")).to_have_count(2)
+    expect(page.locator("#people-work-history-table")).to_contain_text(end.strftime("%H:%M"))
+    expect(page.locator("#people-work-history-table")).to_contain_text(revised.strftime("%H:%M"))
+    ctx.close()

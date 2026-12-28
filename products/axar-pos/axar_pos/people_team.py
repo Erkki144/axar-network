@@ -32,7 +32,7 @@ def board(s,tenant,day,now,settings,scope=None,location_id=None):
     def planrow(r,state):
         staff_ids.add(r.staff_id)
         rows.append({"staff_id":r.staff_id,"location_id":r.location_id,"job":r.position,
-                     "kind":"plan","status":state,"start":r.starts_at.isoformat(),"end":r.ends_at.isoformat() if r.ends_at else None})
+                     "series_id":r.series_id,"kind":"plan","status":state,"start":r.starts_at.isoformat(),"end":r.ends_at.isoformat() if r.ends_at else None})
     for r,_ in people_portal.published(s,tenant).values():
         if r.status=="approved" and overlaps(r):planrow(r,"published")
     for r in pa.latest_work(s,tenant,kind="plan"):
@@ -47,7 +47,7 @@ def board(s,tenant,day,now,settings,scope=None,location_id=None):
             paused=bool(r.get("breaks") and r["breaks"][-1]["end"] is None)
             status="observed_break" if paused else "observed_working"
         rows.append({"staff_id":r["staff_id"],"location_id":r["location_id"],"job":r.get("position_name"),
-                     "kind":"clock","status":status,"start":r["starts_at"],"end":r.get("ends_at"),
+                     "series_id":r.get("work_series_id"),"kind":"clock","status":status,"start":r["starts_at"],"end":r.get("ends_at"),
                      "plan_start":r.get("planned_start"),"plan_end":r.get("planned_end")})
     for r in pa.latest_work(s,tenant,kind="attendance"):
         if r.series_id in linked or r.status=="cancelled" or not overlaps(r):continue
@@ -55,7 +55,7 @@ def board(s,tenant,day,now,settings,scope=None,location_id=None):
         state="approved" if r.status=="approved" else "draft"
         if r.starts_at<=now and r.ends_at is None:state="recorded_open"
         rows.append({"staff_id":r.staff_id,"location_id":r.location_id,"job":r.position,
-                     "kind":"attendance","status":state,"start":r.starts_at.isoformat(),"end":r.ends_at.isoformat() if r.ends_at else None})
+                     "series_id":r.series_id,"kind":"attendance","status":state,"start":r.starts_at.isoformat(),"end":r.ends_at.isoformat() if r.ends_at else None})
     people={r.id:{"id":r.id,"name":r.display_name,"active":r.active,"assigned_location_ids":sorted(assigned.get(r.id,set()))}
             for r in s.scalars(select(Staff).where(Staff.tenant_id==tenant,Staff.id.in_(staff_ids)))
             if r.active or any(v["staff_id"]==r.id for v in rows)}

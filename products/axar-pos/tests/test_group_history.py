@@ -143,7 +143,7 @@ def test_legacy_group_upgrade_preserves_existing_receipt_and_journal(shop,forge,
         with engine.connect() as c:
             assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0057", "0085"}
         assert snapshot()==before
-        assert _migrate(database_urls[1],"head")[0]=="0090"
+        assert _migrate(database_urls[1],"head")[0]=="0093"
     else:
         # A disposable pre-upgrade SQLite schema; the legacy receipt already
         # had NULL values, so no evidence is lost by removing the new columns.
