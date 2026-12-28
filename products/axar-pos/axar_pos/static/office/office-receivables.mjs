@@ -246,6 +246,24 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
 
   function lineList(body) {
     const wrap = el('div');
+    const list = el('ul', 'recon-list'); list.id = 'bank-line-list';
+    // Replacement can detach the old rows and a just-opened decision.
+    // Keep filters/paging independent, but never act on disappearing rows.
+    let pending = 0;
+    const restore = new Set();
+    function lockRows() {
+      pending++;
+      list.inert = true;
+      list.setAttribute('aria-busy', 'true');
+      for (const control of list.querySelectorAll('button,input,textarea,select')) {
+        if (!control.disabled) { restore.add(control); control.disabled = true; }
+      }
+      return () => {
+        if (--pending) return;
+        for (const control of restore) if (list.contains(control)) control.disabled = false;
+        restore.clear(); list.inert = false; list.removeAttribute('aria-busy');
+      };
+    }
     wrap.append(el('div', 'section-label', 'Pangaread'));
     if (!st.lines.length && !st.onlyReview) { wrap.append(stateBox('ok', 'Ühtegi pangarida pole veel imporditud.')); return wrap; }
     if (st.totals.bank_review_count || st.onlyReview) {
@@ -254,6 +272,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
       const only = button(st.onlyReview ? 'Näita kõiki pangaridu' : `Näita ainult üle vaadatavaid (${st.totals.bank_review_count})`,
         'secondary-btn', 'bank-line-review', async () => {
           only.disabled = true; said.replaceChildren();
+          const releaseRows = lockRows();
           const next = !st.onlyReview;                 // takes effect with its own list, never before it
           try {
             const { data } = await call(linePath(next));
@@ -263,11 +282,10 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
           } catch (e) {
             if (!body.contains(wrap)) return;
             said.replaceChildren(stateBox('error', errText(e))); only.disabled = false;
-          }
+          } finally { releaseRows(); }
         });
       wrap.append(only, said);
     }
-    const list = el('ul', 'recon-list'); list.id = 'bank-line-list';
     for (const l of st.lines) {
       const review = l.needs_review;
       const li = el('li', `recon-row ${review ? 'fail' : 'ok'}`); li.dataset.bankTx = l.bank_tx_id; li.dataset.status = l.status;
@@ -290,12 +308,14 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
       const failed = el('div');
       const more = button('Näita vanemaid pangaridu', 'secondary-btn', 'bank-line-more', async () => {
         more.disabled = true; failed.replaceChildren();
+        const releaseRows = lockRows();
         try {
           const { data } = await call(`${linePath()}&before=${st.lines.at(-1).id}`);
           if (!body.contains(wrap)) return;
           st.lines = [...st.lines, ...data]; st.moreLines = data.length === PAGE_SIZE;
           wrap.replaceWith(lineList(body));
         } catch (e) { if (body.contains(wrap)) { failed.replaceChildren(stateBox('error', errText(e))); more.disabled = false; } }
+        finally { releaseRows(); }
       });
       wrap.append(more, failed);
     }

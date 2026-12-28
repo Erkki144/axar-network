@@ -83,7 +83,9 @@ def test_somebody_else_decided_first_and_the_office_says_so(office):
     bring(srv, ("TX-1", 400, "Mari"), ("TX-2", -300, "Pank"))
     open_tab(p)
     p.click("#bank-line-review")
+    expect(p.locator("#bank-line-review")).to_have_text("Näita kõiki pangaridu")
     row(p, "TX-1").get_by_role("button", name="Lahenda").click()
+    expect(row(p, "TX-1").get_by_role("button", name="Kanna 4,00 €")).to_be_visible()
     line = next(x for x in call(srv, "GET", BANK) if x["bank_tx_id"] == "TX-1")
     call(srv, "POST", f"{BANK}/{line['id']}/decisions", {"version": 0, "note": "Ei ole arve makse"})
     row(p, "TX-1").get_by_role("button", name="Kanna 4,00 €").click()
@@ -121,3 +123,32 @@ def test_the_right_invoice_is_found_by_name_and_a_late_answer_changes_nothing(of
     assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
     find.fill("sellist pole")
     expect(row(p, "TX-1")).to_contain_text("Sellist tasumata arvet ei leitud.")
+
+
+def test_pending_bank_filter_does_not_eat_decision_press(office):
+    p,srv=office,office.srv
+    transfer_invoice(srv)
+    bring(srv,("TX-1",400,"Mari"),("TX-2",-300,"Pank"))
+    open_tab(p)
+    held=[];pattern="**/receivables/bank-transactions?view=review*"
+    def hold(route):held.append(route)
+    p.route(pattern,hold)
+    try:
+        with p.expect_request(pattern):p.click("#bank-line-review")
+        expect(row(p,"TX-1").get_by_role("button",name="Lahenda")).to_be_disabled(timeout=1500)
+        assert len(held)==1
+        held.pop(0).fulfill(status=503,content_type="application/json",body='{"detail":"Synthetic temporary error"}')
+        expect(row(p,"TX-1").get_by_role("button",name="Lahenda")).to_be_enabled()
+    finally:
+        p.unroute(pattern,hold)
+        for route in held:
+            try:route.abort()
+            except Exception:pass
+    p.click("#bank-line-review")
+    expect(p.locator("#bank-line-review")).to_have_text("Näita kõiki pangaridu")
+    row(p,"TX-1").get_by_role("button",name="Lahenda").click()
+    expect(row(p,"TX-1").get_by_role("button",name="Kanna 4,00 €")).to_be_visible()
+    row(p,"TX-1").get_by_role("button",name="Kanna 4,00 €").click()
+    expect(row(p,"TX-1")).to_have_count(0)
+    assert call(srv,"GET","/api/v1/receivables/invoices")[0]["paid_cents"]==400
+    assert len(next(x for x in call(srv,"GET",BANK) if x["bank_tx_id"]=="TX-1")["decisions"])==1
