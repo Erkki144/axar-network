@@ -62,7 +62,7 @@ def test_owner_configures_scoped_manager_view_draft_publish_and_revokes(world,sh
         with pytest.raises(RuntimeError,match="PEOPLE access decision"):
             _migrate(database_urls[1],"0093",down=True)
         with w.app.state.admin_engine.connect() as c:
-            assert c.scalar(text("select version_num from alembic_version"))=="0099"
+            assert c.scalar(text("select version_num from alembic_version"))=="0100"
             assert c.scalar(text("select count(*) from people_access_revisions"))==3
 
 def test_person_role_change_invalidates_old_delegated_rights(world,shop):

@@ -8,3 +8,25 @@ C1a is deliberately not yet a full catering product: form is unsaved; C1b adds e
 Tests: `tests/test_catering_preview.py` and `tests_e2e/test_catering_preview_ui.py`, guard/module-map tests, full existing regression required. Browser desktop/mobile checks and future recipe vs original current stock, no duplicate consumption, missing cost/strict quantity. Sample 20 soups at 12.40 gross = 200 net, 4 kg at 5/kg = 20 food, 15 labour, explicit zero remaining categories, 165 estimated result; change to 60 → 12 kg required, current 10 kg, 2 kg missing, 525 result. Not business forecast.
 
 Independent C1a review: price selection now uses current approved versions (same-day no earlier than current local time; future default noon displayed), variant chooser requires explicit product identity, monetary/quantity aggregate browser exact bounds and named missing categories. Preview has no form-answer write/cache. Server exposes configured calendar date/timezone. These fix three failing synthetic counterexamples from review; not a new domain or stock change.
+
+## C1b-1: internal event estimates (F180)
+
+Sündmused: search and reopen saved event estimates, save an explicit next
+revision after recalculation. A stable event draft ID and tenant/location/warehouse
+identity refer to append-only revisions. Each revision stores the canonical
+request, server-recomputed estimate, exact evidence digest, actor, time and
+request identity. Replaying a successful request returns its original revision;
+conflicting content or stale revision or price evidence is refused. The existing
+location row serializes competing writes. Current price/stock changes never
+rewrite old revisions. PostgreSQL application grants permit only reading and
+appending these two registers; populated evidence prevents destructive downgrade.
+No booking, stock reservation, labour assignment, ledger, customer data, invoice,
+real payment or communication is created by saving an estimate.
+
+The current Office flow reopens the latest saved revision; the read API exposes
+prior revisions and history. No named reusable menu templates, phase/portion
+advice, customer offer or approved PEOPLE time allocation is implied. Pending
+save retries use the same request while the workspace remains open; cross-reload
+uncertain-save recovery is not yet demonstrated. Changes to a saved draft require
+explicit recalculation; editing or navigating to another draft does not implicitly
+post any business transaction.

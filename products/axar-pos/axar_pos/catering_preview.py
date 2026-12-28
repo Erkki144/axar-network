@@ -7,6 +7,8 @@ A missing source, price or cost is never treated as zero.
 from __future__ import annotations
 
 from collections import defaultdict
+import hashlib
+import json
 from datetime import date, datetime, time
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
@@ -24,6 +26,13 @@ Cents = Annotated[int, Field(strict=True, ge=0, le=100_000_000)]
 Count = Annotated[int, Field(strict=True, ge=1, le=10_000)]
 COST_CATEGORIES = ("labour", "transport", "rental", "packaging", "other", "overhead")
 MAX_EXACT_BROWSER_INT = 2**53 - 1
+
+
+def estimate_hash(estimate) -> str:
+    """Same economic evidence across different calculation timestamps."""
+    known = {k:v for k,v in estimate.items() if k not in ("priced_at","price_at","estimate_hash")}
+    raw = json.dumps(known,sort_keys=True,separators=(",",":"),ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
 
 
 def _browser_int(number: int | None) -> int | None:
@@ -154,10 +163,12 @@ def preview(s: Session, tenant_id: str, *, body: PreviewIn, warehouse: Warehouse
     margin_out_of_range = margin is not None and abs(margin) > MAX_EXACT_BROWSER_INT
     if margin_out_of_range:
         margin = None
-    return {"status": "estimate_only", "priced_at": now.isoformat(), "price_at": day.isoformat(), "event_date": body.event_date.isoformat(),
+    out = {"status": "estimate_only", "priced_at": now.isoformat(), "price_at": day.isoformat(), "event_date": body.event_date.isoformat(),
             "warehouse_id": warehouse.id, "guests": body.guests, "menu": menu, "goods": goods,
             "gross_cents": gross_total, "vat_cents": vat_total, "net_cents": net, "food_cost_cents": food,
             "other_costs_cents": cost_lines, "missing_costs": missing, "total_cost_cents": estimate,
             "estimated_result_cents": result, "margin_bp": margin, "margin_out_of_range": margin_out_of_range,
             "gross_per_guest_cents": None if gross_total is None else inventory.muldiv(gross_total, 1, body.guests),
             "capacity_checked": False, "allergen_lineage_checked": False, "reserved": False}
+    out["estimate_hash"] = estimate_hash(out)
+    return out
