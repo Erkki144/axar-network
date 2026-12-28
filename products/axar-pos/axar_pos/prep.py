@@ -85,7 +85,8 @@ def _usual(item: int, day: date, open_days: list[date], used: dict, began: dict)
 
 def _over(s: Session, tenant_id: str, wh: Warehouse, today: date) -> bool:
     """Sold today and every drawer of the place is closed: today takes nothing more."""
-    sold = s.scalar(select(StockMovement.id).where(StockMovement.tenant_id == tenant_id, StockMovement.warehouse_id == wh.id,
-                                                   StockMovement.kind == "sale_consumption", StockMovement.business_date == today).limit(1))
-    return sold is not None and s.scalar(select(DrawerSession.id).join(Register, Register.id == DrawerSession.register_id).where(
+    if s.scalar(select(StockMovement.id).where(StockMovement.tenant_id == tenant_id, StockMovement.warehouse_id == wh.id,
+                                               StockMovement.kind == "sale_consumption", StockMovement.business_date == today).limit(1)) is None:
+        return False
+    return s.scalar(select(DrawerSession.id).join(Register, Register.id == DrawerSession.register_id).where(
         DrawerSession.tenant_id == tenant_id, Register.location_id == wh.location_id, DrawerSession.status == "open").limit(1)) is None
