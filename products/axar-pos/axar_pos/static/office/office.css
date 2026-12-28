@@ -426,7 +426,7 @@ td > .cnt-at { margin-left: 8px; }
 .list-check, .list-sort { display: inline-flex; align-items: center; gap: 8px; min-height: var(--ctl,48px); font-size: 14px; }
 .list-sort { display: none; }
 .list-none { margin: 8px 0; }
-.office-main .listed .list-by { display: inline-flex; align-items: center; gap: 4px; min-height: var(--ctl-col,48px); margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-align: inherit; }
+.office-main .listed .list-by { display: inline-flex; align-items: center; gap: 4px; min-width: var(--ctl-col,48px); min-height: var(--ctl-col,48px); margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-align: inherit; }
 .listed .list-by::after { content: "↕"; opacity: .45; }
 .listed th[aria-sort=ascending] .list-by::after { content: "↑"; opacity: 1; }
 .listed th[aria-sort=descending] .list-by::after { content: "↓"; opacity: 1; }
