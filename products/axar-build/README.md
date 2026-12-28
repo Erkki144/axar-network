@@ -15,7 +15,7 @@ See on **arenduse juhtkiht** ja on POS-ist/OFFICE-ist lahus: oma andmebaas, oma 
 | GitHubi issue sidumine: vaikimisi **kuiv käivitus**, päris ainult lipu + tõendiga | `adapters.DryRunGitHub/RestGitHub` | `test_live_github_mapper…` |
 | Mudeliühendused näitavad **päris olekut**: seadistamata / hind määramata / eelarve 0 / väljakõned keelatud / valmis | `gateway.connection_states` | `test_model_connections…` |
 | **Mudelivärav**: iga kõne (Claude, Gemini, OpenAI, Ollama, mock-local) läheb ühest uksest — peatamislüliti, ülesande `paid_model` luba, eelarve **broneering enne kõnet** (halvim juht), pärast tegelik hind; ebaõnnestunud kõne broneering jääb kuluks | `gateway.Gateway.call` | `tests/test_gateway.py` |
-| Adapterid vormistavad päringu ja loevad vastuse iga pakkuja formaadis — tõestatud **salvestatud vastustega**, võrku ei minda | `gateway.PROVIDERS` | „each paid provider…“ |
+| Adapterid vormistavad päringu ja loevad vastuse iga pakkuja formaadis — tõestatud **salvestatud vastustega**, juhtpaneeli vaikerežiim ei kasuta võrku | `gateway.PROVIDERS` | „each paid provider…“ |
 | Hind ja mudeli ID tulevad omanikult (`AXAR_BUILD_PRICE_CLAUDE="sisend,väljund"` senti miljoni tokeni kohta, `AXAR_BUILD_CLAUDE_MODEL`), mitte koodist | `gateway.price` | „price must be set…“ |
 | Marsruutimine eesmärgi järgi (classify / implement / review / architecture_review); ülevaataja ei ole kunagi sama mudel, mis ülesande tegi | `gateway.route`, `GET /api/models/route` | „review never goes…“ |
 | Kõnede pearaamat: prompt läheb välja ainult redigeeritult, salvestatakse ainult räsi, kulu ja tokenid | `ModelCall` | „prompt is redacted…“ |
@@ -61,14 +61,21 @@ Päris kasutuses: `AXAR_BUILD_DATABASE_URL=postgresql+psycopg://…` ja `AXAR_BU
    sama secret, sündmused: **Pull requests, Check runs, Pull request reviews, Issue comments** (viimane toob agentide vastused).
 3. Ilma secretita vastab endpoint 503 ja juhtpaneel näitab „Webhook: seadistamata“.
 
+## Kohalik päris koodiettepaneku worker (opt-in)
+
+[`LOCAL_PATCH_WORKER.md`](LOCAL_PATCH_WORKER.md) kirjeldab eraldi `python -m axar_build.local_worker`
+käsku: üks valitud READY ülesanne, üks kinnitatud Git commit ja fail, kohalik Ollama päring olemasoleva
+Gateway kaudu, kontrollitud patch ja HANDOFF. Ei käivita genereeritud koodi ega ava PR-i. Simuleeritud
+worker ja juhtpaneeli nupp jäävad eraldi; UI mudeliseis kirjeldab jätkuvalt UI enda transporti.
+
 ## Mis EI tööta veel (ausalt)
 
-- **Ükski päris AI-mudel ei ole ühendatud.** Adapterid on olemas ja testitud salvestatud vastustega, aga selles versioonis **pole
-  võrgutransporti**: ka võtme, mudeli ID, hinna ja eelarvega on olek „väljakõned keelatud“. Päris transport tuleb eraldi
-  ülevaadatud PR-is pärast omaniku luba (võtmed, eelarve, millised mudelid).
-- Marsruutimise järjekord on ajutine, kuni mudeleid on meie endi ülesannetel võrreldud (võrdlustest on järgmine samm).
-- **Worker ei kirjuta koodi ega ava PR-i.** Pidev Claude'i jooksutaja vajab: (1) masinat/runnerit, kus see töötab, (2) GitHubi
-  tõendit õigustega `issues:write`, `contents:write` ainult `claude/*` harudele, `pull_requests:write`, (3) mudeli API võtit ja eelarvet.
+- **Päris pilvemudelid ei ole ühendatud.** Ainult eraldi opt-in kohaliku Ollama workeri loopback-transport
+  on lisatud; daemon peab olema omaniku kontrollitud local-only režiimis. Tegeliku mudeli kvaliteet ja
+  omaniku Ubuntu ühendus vajavad praktilist kinnitamist.
+- Marsruutimise järjekord on ajutine, kuni mudeleid on meie endi ülesannetel võrreldud.
+- **Worker ei ava PR-i ega käivita genereeritud koodi.** Kohalik patch on esimene päris väljund, mitte
+  läbitud toote test ega väljalaskeluba. Mitme faili arendus, isoleeritud test/PR runner ja püsitsükkel on veel lahti.
 - GitHubi issue'd luuakse ainult siis, kui `AXAR_BUILD_GITHUB_LIVE=1` + `AXAR_BUILD_GITHUB_TOKEN` + `AXAR_BUILD_GITHUB_REPO` on seatud.
 - Juhtpaneel ei ole kuskil avaldatud — ainult kohalik käivitus. Avaldamine vajab omaniku luba ja majutust.
 - Notioni peeglit pole (valikuline, hiljem ainult lugemiseks).
