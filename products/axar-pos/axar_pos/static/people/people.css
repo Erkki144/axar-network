@@ -6,3 +6,4 @@
 .auth-app{display:block;border:1px solid var(--line);border-radius:10px;padding:.7rem;text-align:center;color:var(--green);font-weight:650;margin-top:.7rem;text-decoration:none}
 /* Larger tap surface, including small week navigation controls. */
 button,.auth-app{min-height:48px;min-width:44px}
+.contract-text { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -2547,7 +2547,57 @@ class PeoplePlanningSettings(Base):
     __table_args__=(CheckConstraint("default_start_minutes >= 0 AND default_start_minutes < 1440 AND default_duration_minutes > 0 AND default_duration_minutes <= 1440",name="ck_people_planning_defaults"),)
 
 
-APPEND_ONLY = (StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+class PeopleContractRevision(Base):
+    """Private, immutable contract preparation evidence, never signature proof."""
+    __tablename__ = "people_contract_revisions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    staff_id: Mapped[str] = mapped_column(String(36))
+    series_id: Mapped[str] = mapped_column(String(36))
+    revision: Mapped[int]
+    state: Mapped[str] = mapped_column(String(16))
+    kind: Mapped[str] = mapped_column(String(16))
+    parent_series_id: Mapped[str | None] = mapped_column(String(36))
+    pay_term_id: Mapped[str | None] = mapped_column(String(36))
+    content_enc: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id","staff_id"], ["staff.tenant_id","staff.id"]),
+        ForeignKeyConstraint(["tenant_id","staff_id","pay_term_id"],
+                             ["people_pay_terms.tenant_id","people_pay_terms.staff_id","people_pay_terms.id"]),
+        UniqueConstraint("tenant_id","series_id","revision",name="uq_people_contract_revision"),
+        UniqueConstraint("tenant_id","staff_id","id",name="uq_people_contract_staff_id"),
+        UniqueConstraint("tenant_id","request_key",name="uq_people_contract_request"),
+        CheckConstraint("revision >= 1 AND state IN ('draft','review','withdrawn')",
+                        name="ck_people_contract_state"),
+        CheckConstraint("kind IN ('employment','amendment','termination')",
+                        name="ck_people_contract_kind"),
+    )
+
+
+class PeopleContractAcknowledgment(Base):
+    """Employee has read this exact review version. This is NOT a signature."""
+    __tablename__ = "people_contract_acknowledgments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    staff_id: Mapped[str] = mapped_column(String(36))
+    contract_revision_id: Mapped[str] = mapped_column(String(36))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    acknowledged_at: Mapped[datetime]
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id","staff_id"],["staff.tenant_id","staff.id"]),
+        ForeignKeyConstraint(["tenant_id","staff_id","contract_revision_id"],
+                             ["people_contract_revisions.tenant_id","people_contract_revisions.staff_id","people_contract_revisions.id"]),
+        UniqueConstraint("tenant_id","staff_id","contract_revision_id",name="uq_people_contract_ack"),
+    )
+
+
+APPEND_ONLY = (PeopleContractRevision, PeopleContractAcknowledgment, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck, SaleGroupReceiptProof, SaleGroupProof)
