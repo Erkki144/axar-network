@@ -126,6 +126,9 @@ export const SAID = [
   [/^Viga 422$/, () => 'Mõni lahter on tühi, vigane või liiga pikk. Kontrolli andmeid.'],
 ];
 
+/** Which goods a refused move was short of (their numbers), so the form can show the lines. */
+export const shortOf = (e) => (/not enough stock to move for item\(s\) ([\d, ]+)/.exec(e.message)?.[1] || '').split(', ').filter(Boolean).map(Number);
+
 /** The refusal in Estonian; what is not known here is shown as it came. */
 export function said(e) {
   const text = e?.message || '';
