@@ -2,6 +2,7 @@
 // recipe editor with live cost. All amounts and costs come from the server;
 // the browser only parses what the user typed and formats what it received.
 import { press } from './once.mjs';
+import { renderOpeningStock } from './opening-stock.mjs';
 import { createFileBox } from './file-box.mjs';
 import { enterPresses, nextField, onEnter, unsavedWork, wrong, wrongField } from './fill.mjs';
 import { said } from './stock-words.mjs';
@@ -17,7 +18,7 @@ const KIND_ET = {
   refund_late_cost: 'Tagastus: arve hinnavahe tagasi lattu',
   refund_restock: 'Tagastus lattu (müügikõlblik)',   // #48
   transfer_out: 'Liikumine välja', transfer_in: 'Liikumine sisse',   // #14
-  write_off: 'Mahakandmine', count_gain: 'Inventuuri ülejääk', count_loss: 'Inventuuri puudujääk',   // #60 S1
+  opening_balance: 'Alginventuur', write_off: 'Mahakandmine', count_gain: 'Inventuuri ülejääk', count_loss: 'Inventuuri puudujääk',   // #60 S1
 };
 const REASON_ET = { spoiled: 'Riknenud', damaged: 'Purunenud / kahjustatud', expired: 'Aegunud', staff: 'Töötaja toit',
   sample: 'Degusteerimine / näidis', other: 'Muu (kirjuta selgitus)' };
@@ -2465,6 +2466,9 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       el('p', 'muted', 'Loe kaup üle. Kinnitamisel kantakse vahe (ülejääk või puudujääk) lattu keskmise omahinnaga. ' +
         'Pärast loendushetke tehtud müügid jäävad alles.'));
     if (flash) body.append(stateBox('ok', flash));
+    const opening = el('button', 'secondary-btn', 'Alginventuur'); opening.type='button'; opening.id='opening-stock-button';
+    opening.addEventListener('click', () => renderOpeningStock(body,{api,el,field,stateBox,announce,errText,fillOwn,goodsSelect,items:st.items,whName,formatQty,parseQty,wholeCompany,back:()=>renderCounts(body)}));
+    body.append(opening);
     const wh = el('select'); wh.id = 'cnt-wh';
     const mayAct = fillOwn(wh);
     const note = el('input'); note.id = 'cnt-note'; note.maxLength = 300; note.placeholder = 'nt kuu lõpp';

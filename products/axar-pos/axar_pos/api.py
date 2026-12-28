@@ -711,6 +711,24 @@ class WriteOffIn(Strict):
     lines: Annotated[list[WriteOffLineIn], Field(min_length=1, max_length=50)]
 
 
+class OpeningLineIn(Strict):
+    item_id: Id
+    qty_micro: Annotated[int, Field(strict=True, ge=1, le=10**15)]
+    value_cents: Annotated[int, Field(strict=True, ge=0, le=10**12)]
+    confirm_zero_value: Annotated[bool, Field(strict=True)] = False
+
+
+class OpeningPostIn(Strict):
+    cutover_confirmed: Annotated[bool, Field(strict=True)]
+
+
+class OpeningIn(Strict):
+    warehouse_id: Id
+    as_of: datetime
+    source: Annotated[str, Field(min_length=1, max_length=300)]
+    lines: Annotated[list[OpeningLineIn], Field(min_length=1, max_length=1000)]
+
+
 class CountIn(Strict):
     """#60 S1: a stocktake of one warehouse at the moment as_of (default now)."""
     warehouse_id: Id
@@ -4226,6 +4244,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/write-offs")
     def inv_write_offs(who: Stockkeeper, s: Db):
         return inventory.list_write_offs(s, who.tenant_id, who.visible_locations())
+
+    # Opening stock is a separate first-use balance, not an ordinary count gain.
+    from . import opening_stock
+
+    @app.post("/api/v1/inventory/opening-stock", status_code=201)
+    def inv_opening_prepare(body: OpeningIn, who: Stockkeeper, s: Db, response: Response,
+                            idempotency_key: Annotated[str, Header(min_length=8,max_length=64)]):
+        _own_warehouse(s,who,body.warehouse_id,"opening stock belongs to your own warehouse")
+        now=settings.clock()
+        row,created=opening_stock.prepare(s,who.tenant_id,warehouse_id=body.warehouse_id,as_of=body.as_of,
+            source=body.source,lines=[x.model_dump() for x in body.lines],key=idempotency_key,actor=who.staff_id,now=now,
+            audit=lambda event,row:changed_by(s,who,event,{"opening":row.id,"warehouse":row.warehouse_id,"value_cents":row.total_cents},now))
+        if not created:response.status_code=200
+        return opening_stock.out(s,row)
+
+    @app.get("/api/v1/inventory/opening-stock")
+    def inv_opening_list(who:Stockkeeper,s:Db):
+        return opening_stock.list_openings(s,who.tenant_id,who.visible_locations())
+
+    @app.get("/api/v1/inventory/opening-stock/{intent_id}")
+    def inv_opening_get(intent_id:str,who:Stockkeeper,s:Db):
+        row=opening_stock._intent(s,who.tenant_id,intent_id)
+        _own_warehouse(s,who,row.warehouse_id,"opening stock belongs to your own warehouse")
+        return opening_stock.out(s,row)
+
+    def opening_decide(intent_id,who,s,response,action):
+        row=opening_stock._intent(s,who.tenant_id,intent_id)
+        _own_warehouse(s,who,row.warehouse_id,"opening stock belongs to your own warehouse")
+        if action=="posted":whole_company_sums(who)
+        now=settings.clock()
+        row,created=opening_stock.decide(s,who.tenant_id,intent_id,action=action,actor=who.staff_id,now=now,
+            bdate_for=lambda t:services.business_date_for(t,settings),
+            audit=lambda event,row:changed_by(s,who,event,{"opening":row.id,"warehouse":row.warehouse_id,"value_cents":row.total_cents},now))
+        response.status_code=201 if created else 200
+        return opening_stock.out(s,row)
+
+    @app.post("/api/v1/inventory/opening-stock/{intent_id}/post",status_code=201)
+    def inv_opening_post(intent_id:str,body:OpeningPostIn,who:Stockkeeper,s:Db,response:Response):
+        if not body.cutover_confirmed:
+            raise inventory.InvalidInventory("confirm that the warehouse has not gone live and all stock counts are verified")
+        return opening_decide(intent_id,who,s,response,"posted")
+
+    @app.post("/api/v1/inventory/opening-stock/{intent_id}/cancel",status_code=201)
+    def inv_opening_cancel(intent_id:str,who:Stockkeeper,s:Db,response:Response):
+        return opening_decide(intent_id,who,s,response,"cancelled")
 
     @app.post("/api/v1/inventory/counts", status_code=201)
     def inv_count_new(body: CountIn, who: Stockkeeper, s: Db):
