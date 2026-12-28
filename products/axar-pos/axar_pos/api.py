@@ -1218,7 +1218,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             status = response.status_code
             response.headers["X-Request-ID"] = rid
-            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/","/api/v1/admin/people/contracts","/api/v1/admin/people/work-history/","/api/v1/admin/people/team-plan","/api/v1/admin/people/team-clock")) or ("/api/v1/admin/staff/" in request.url.path and request.url.path.endswith("/people-access")) or request.url.path in ("/api/v1/admin/people/portal-invites","/api/v1/admin/people/punches","/api/v1/admin/people/clock-review","/api/v1/admin/people/team-board"):
+            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/","/api/v1/admin/people/contracts","/api/v1/admin/people/work-history/","/api/v1/admin/people/team-plan","/api/v1/admin/people/team-clock","/api/v1/admin/people/access-templates")) or ("/api/v1/admin/staff/" in request.url.path and request.url.path.endswith("/people-access")) or request.url.path in ("/api/v1/admin/people/portal-invites","/api/v1/admin/people/punches","/api/v1/admin/people/clock-review","/api/v1/admin/people/team-board"):
                 response.headers["Cache-Control"]="no-store"
             for name, value in browser_guard.HEADERS.items():
                 response.headers.setdefault(name, value)
@@ -2648,7 +2648,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.rollback()
             raise services.Conflict("PEOPLE evidence changed; refresh and retry with the same request key") from None
 
-    from . import people_portal, people_punch_store, people_punch_review, people_team, people_access, people_delegated_time
+    from . import people_portal, people_punch_store, people_punch_review, people_team, people_access, people_delegated_time, people_access_templates
 
     @app.get("/api/v1/people/punches")
     def people_punch_status(who: Who,s: Db):
@@ -2680,6 +2680,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             data["jobs"]=[{"id":j.id,"name":j.name} for j in s.scalars(select(PeoplePosition).where(
                 PeoplePosition.tenant_id==who.tenant_id,PeoplePosition.active.is_(True)).order_by(PeoplePosition.name,PeoplePosition.id))]
         return data
+
+    @app.get("/api/v1/admin/people/access-templates")
+    def people_access_templates_list(who: Who,s: Db):
+        portal_enabled()
+        return people_access_templates.listing(s,who)
+
+    @app.post("/api/v1/admin/people/access-templates",status_code=201)
+    def people_access_template_save(body:people_access_templates.TemplateIn,who: Who,s: Db):
+        portal_enabled()
+        return people_save(s,lambda:people_access_templates.save(s,who,body,settings.clock()))
+
+    @app.get("/api/v1/admin/people/access-templates/{template_id}/history")
+    def people_access_template_history(template_id: str,who: Who,s: Db):
+        portal_enabled()
+        return people_access_templates.history(s,who,template_id)
 
     @app.get("/api/v1/admin/staff/{staff_id}/people-access")
     def staff_people_access(staff_id:str,who:Who,s:Db):
