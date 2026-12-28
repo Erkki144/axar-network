@@ -391,7 +391,7 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
  .ai-source-row>h4,.ai-source-row>label:first-of-type,.ai-source-row>p,.ai-source-row>button{grid-column:1/-1}
 }
 .ai-transfer{min-width:0;display:block}
-.ai-transfer textarea{font:inherit;width:100%;max-width:100%;box-sizing:border-box;min-height:120px}
+.ai-transfer textarea{font:inherit;font-size:16px;width:100%;max-width:100%;box-sizing:border-box;min-height:120px}
 .ai-transfer button{min-height:48px;max-width:100%;margin:8px 0}
 .ai-transfer .ai-card{margin:8px 0;overflow-wrap:anywhere}
 .ai-transfer input[type=checkbox]{width:24px;height:24px}
