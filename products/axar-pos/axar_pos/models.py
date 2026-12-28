@@ -15,8 +15,10 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     TypeDecorator,
@@ -98,7 +100,8 @@ class Location(Base):
     kds_warn_min: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
     kds_late_min: Mapped[int] = mapped_column(Integer, default=15, server_default="15")
 
-    __table_args__ = (UniqueConstraint("tenant_id", "code"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "code"),
+                      Index("uq_location_tenant_id", "tenant_id", "id", unique=True))
 
 
 class Register(Base):
@@ -1255,6 +1258,7 @@ class SupplierDocument(Base):
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "supplier_id", "doc_type", "doc_no", name="uq_supplier_document"),
+        Index("uq_supplier_document_tenant_id", "tenant_id", "id", unique=True),
         # NULL means a standalone purchase; PostgreSQL and SQLite both allow
         # multiple NULLs in a unique index. A non-NULL delivery note is claimable once.
         Index("uq_supplier_document_note_link", "tenant_id", "matches_document_id", unique=True),
@@ -1273,6 +1277,28 @@ class SupplierInvoiceNote(Base):
 
     __table_args__ = (Index("uq_supplier_invoice_note", "tenant_id", "note_id", unique=True,
                             postgresql_where=text("active"), sqlite_where=text("active")),)
+
+class ReceivingSource(Base):
+    """Private original bytes and immutable reviewed OCR evidence, one source per draft."""
+    __tablename__ = "receiving_sources"
+    document_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    source_sha256: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    media_type: Mapped[str] = mapped_column(String(32))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    evidence_json: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "document_id"], ["supplier_documents.tenant_id", "supplier_documents.id"],
+                             name="fk_receiving_source_document_tenant"),
+        UniqueConstraint("tenant_id", "source_sha256", name="uq_receiving_source_hash"),
+        CheckConstraint("length(source_sha256) = 64 AND length(request_hash) = 64", name="ck_receiving_source_digest"),
+        CheckConstraint("size_bytes BETWEEN 1 AND 8388608 AND length(content) = size_bytes", name="ck_receiving_source_size"),
+        CheckConstraint("media_type IN ('image/png','image/jpeg','application/pdf')", name="ck_receiving_source_type"),
+    )
 
 
 class SupplierDocumentLine(Base):
@@ -1434,6 +1460,38 @@ class SupplierCreditLine(Base):
     __table_args__ = (CheckConstraint("net_cents > 0", name="ck_supplier_credit_amount"),
                       Index("uq_supplier_credit_source", "tenant_id", "source", unique=True,
                             postgresql_where=text("active"), sqlite_where=text("active")))
+
+class StockTransferIntent(Base):
+    """Durably prepared, not posted. An exact reviewed transfer may be retried after a browser restart."""
+    __tablename__ = "stock_transfer_intents"
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    request_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    request_hash: Mapped[str] = mapped_column(String(64))
+    preview_hash: Mapped[str] = mapped_column(String(64))
+    plan_json: Mapped[str] = mapped_column(Text)
+    preview_json: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("length(request_hash)=64 AND length(preview_hash)=64",name="ck_transfer_intent_hash"),
+    )
+
+
+class StockTransferBatch(Base):
+    """One explicitly confirmed, ordered batch of existing paired transfers."""
+    __tablename__ = "stock_transfer_batches"
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"),index=True)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    preview_hash: Mapped[str] = mapped_column(String(64))
+    evidence_json: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        UniqueConstraint("tenant_id","request_key",name="uq_stock_transfer_batch_request"),
+        CheckConstraint("length(request_hash)=64 AND length(preview_hash)=64",name="ck_transfer_batch_hash"),
+    )
 
 
 class StockBalance(Base):
@@ -1782,8 +1840,9 @@ class Staff(Base):
     pin_index: Mapped[str | None] = mapped_column(String(80), nullable=True)
     failed_pin_attempts: Mapped[int] = mapped_column(Integer, default=0)
     pin_locked_until: Mapped[datetime | None] = mapped_column(nullable=True)
-    # Back-office (strong) login: only managers/owners get these.
+    # Shared strong login credentials; portal credentials never authorize Office.
     login: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    credential_kind: Mapped[str] = mapped_column(String(8), default="admin", server_default="admin")
     password_hash: Mapped[str | None] = mapped_column(String(200), nullable=True)
     totp_secret_enc: Mapped[str | None] = mapped_column(String(200), nullable=True)
     totp_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -1802,6 +1861,7 @@ class Staff(Base):
         UniqueConstraint("tenant_id", "display_name", name="uq_staff_name"),
         UniqueConstraint("tenant_id", "login", name="uq_staff_login"),
         UniqueConstraint("tenant_id", "pin_index", name="uq_staff_pin_index"),
+        Index("uq_staff_tenant_id", "tenant_id", "id", unique=True),
     )
 
 
@@ -2101,7 +2161,322 @@ class DayClosure(Base):
     )
 
 
-APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+# PEOPLE management cost data; not a legal payroll ledger or payment instruction.
+class PeoplePayTerm(Base):
+    """Effective-dated immutable gross terms. Global monthly pool, optional hourly job/place override."""
+    __tablename__ = "people_pay_terms"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    staff_id: Mapped[str] = mapped_column(String(36))
+    location_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    position: Mapped[str] = mapped_column(String(100))
+    scope_key: Mapped[str] = mapped_column(String(180))
+    effective_at: Mapped[datetime]
+    kind: Mapped[str] = mapped_column(String(8))
+    gross_cents: Mapped[int] = mapped_column(BigInteger)
+    employer_cost_bp: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    monthly_paid_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "staff_id"], ["staff.tenant_id", "staff.id"]),
+        ForeignKeyConstraint(["tenant_id", "location_id"], ["locations.tenant_id", "locations.id"]),
+        UniqueConstraint("tenant_id", "staff_id", "scope_key", "effective_at", name="uq_people_term_effective"),
+        UniqueConstraint("tenant_id", "staff_id", "id", name="uq_people_term_staff_id"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_people_term_request"),
+        CheckConstraint("gross_cents >= 0 AND (employer_cost_bp IS NULL OR employer_cost_bp >= 10000)",
+                        name="ck_people_term_amount"),
+        CheckConstraint("(kind = 'monthly' AND location_id IS NULL AND scope_key = '*' AND monthly_paid_minutes IS NOT NULL AND monthly_paid_minutes > 0) OR "
+                        "(kind = 'hourly' AND monthly_paid_minutes IS NULL)", name="ck_people_term_kind"),
+    )
+
+
+class PeopleWorkRevision(Base):
+    """Each plan/attendance revision is an immutable observation or correction."""
+    __tablename__ = "people_work_revisions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    staff_id: Mapped[str] = mapped_column(String(36))
+    location_id: Mapped[int] = mapped_column(Integer)
+    position: Mapped[str] = mapped_column(String(100))
+    series_id: Mapped[str] = mapped_column(String(36))
+    revision: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(10))  # plan or attendance
+    status: Mapped[str] = mapped_column(String(10))  # draft, approved, cancelled
+    starts_at: Mapped[datetime]
+    ends_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    unpaid_breaks_json: Mapped[str] = mapped_column(Text)  # all break observations, paid flag preserved
+    correction_note: Mapped[str] = mapped_column(String(300))
+    pay_term_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "staff_id"], ["staff.tenant_id", "staff.id"]),
+        ForeignKeyConstraint(["tenant_id", "location_id"], ["locations.tenant_id", "locations.id"]),
+        ForeignKeyConstraint(["tenant_id", "staff_id", "pay_term_id"],
+                             ["people_pay_terms.tenant_id", "people_pay_terms.staff_id", "people_pay_terms.id"]),
+        UniqueConstraint("tenant_id", "series_id", "revision", name="uq_people_work_revision"),
+        Index("uq_people_work_staff_id", "tenant_id", "staff_id", "id", unique=True),
+        UniqueConstraint("tenant_id", "request_key", name="uq_people_work_request"),
+        Index("ix_people_work_staff", "tenant_id", "staff_id", "kind", "starts_at"),
+        CheckConstraint("revision >= 1 AND kind IN ('plan','attendance') AND status IN ('draft','approved','cancelled')",
+                        name="ck_people_work_state"),
+        CheckConstraint("ends_at IS NULL OR ends_at > starts_at", name="ck_people_work_duration"),
+        CheckConstraint("(kind <> 'plan' AND status <> 'approved') OR ends_at IS NOT NULL",
+                        name="ck_people_work_closed"),
+    )
+
+
+class PeopleDayCostRevision(Base):
+    """User's explicit daily expense evidence; corrections append, absence is unknown."""
+    __tablename__ = "people_day_cost_revisions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(Integer)
+    business_date: Mapped[date] = mapped_column(Date)
+    category: Mapped[str] = mapped_column(String(10))  # rent / other
+    revision: Mapped[int] = mapped_column(Integer)
+    amount_cents: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(10))  # estimated / confirmed
+    note: Mapped[str] = mapped_column(String(300))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "location_id"], ["locations.tenant_id", "locations.id"]),
+        UniqueConstraint("tenant_id", "location_id", "business_date", "category", "revision",
+                         name="uq_people_day_cost_revision"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_people_day_cost_request"),
+        CheckConstraint("revision >= 1 AND category IN ('rent','other') AND status IN ('estimated','confirmed')",
+                        name="ck_people_day_cost_state"),
+    )
+
+
+class PeopleRecurringCost(Base):
+    """Effective-dated monthly operating estimate. Daily evidence can override it."""
+    __tablename__ = "people_recurring_costs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(Integer)
+    category: Mapped[str] = mapped_column(String(10))
+    effective_from: Mapped[date] = mapped_column(Date)
+    monthly_cents: Mapped[int] = mapped_column(BigInteger)
+    active: Mapped[bool] = mapped_column(default=True)
+    note: Mapped[str] = mapped_column(String(300))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "location_id"], ["locations.tenant_id", "locations.id"]),
+        UniqueConstraint("tenant_id", "location_id", "category", "effective_from", name="uq_people_recurring_effective"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_people_recurring_request"),
+        CheckConstraint("monthly_cents >= 0 AND category IN ('rent','other')", name="ck_people_recurring_amount"),
+    )
+
+
+class PeopleResultClose(Base):
+    """Immutable management day result snapshot. No general ledger entry."""
+    __tablename__ = "people_result_closes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(Integer)
+    business_date: Mapped[date] = mapped_column(Date)
+    revision: Mapped[int] = mapped_column(Integer)
+    snapshot_json: Mapped[str] = mapped_column(Text)
+    snapshot_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(12))
+    reason: Mapped[str] = mapped_column(String(300))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "location_id"], ["locations.tenant_id", "locations.id"]),
+        UniqueConstraint("tenant_id", "location_id", "business_date", "revision", name="uq_people_result_close"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_people_close_request"),
+        CheckConstraint("revision >= 1 AND status IN ('provisional','confirmed')", name="ck_people_close_state"),
+    )
+
+
+
+
+class PeoplePortalInvite(Base):
+    """Owner-issued single-use onboarding code, never a stored plaintext token."""
+    __tablename__ = "people_portal_invites"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    staff_id: Mapped[str] = mapped_column(String(36))
+    email: Mapped[str] = mapped_column(String(64))
+    token_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    used_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "staff_id"], ["staff.tenant_id", "staff.id"]),
+        UniqueConstraint("tenant_id", "token_hash", name="uq_people_portal_invite_token"),
+    )
+
+
+class PeopleScheduleAck(Base):
+    """Acknowledgment is evidence of this precise published schedule revision."""
+    __tablename__ = "people_schedule_acks"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    staff_id: Mapped[str] = mapped_column(String(36))
+    work_revision_id: Mapped[str] = mapped_column(String(36))
+    acknowledged_at: Mapped[datetime]
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "staff_id", "work_revision_id"],
+                             ["people_work_revisions.tenant_id", "people_work_revisions.staff_id", "people_work_revisions.id"]),
+        UniqueConstraint("tenant_id", "staff_id", "work_revision_id", name="uq_people_schedule_ack"),
+    )
+
+
+class PeopleSharedCostRevision(Base):
+    """One monthly cost pool revision. Payment due and accrual are separate facts."""
+    __tablename__ = "people_shared_cost_revisions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    pool_key: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(100))
+    period_start: Mapped[date] = mapped_column(Date)
+    category: Mapped[str] = mapped_column(String(10))
+    revision: Mapped[int] = mapped_column(Integer)
+    accrual_cents: Mapped[int] = mapped_column(BigInteger)
+    payment_due_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    status: Mapped[str] = mapped_column(String(10))
+    source_ref: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    note: Mapped[str] = mapped_column(String(300))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    __table_args__ = (
+        UniqueConstraint("tenant_id","id",name="uq_people_shared_cost_id"),
+        UniqueConstraint("tenant_id","pool_key","period_start","revision",name="uq_people_shared_cost_revision"),
+        UniqueConstraint("tenant_id","request_key",name="uq_people_shared_cost_request"),
+        UniqueConstraint("tenant_id","source_ref",name="uq_people_shared_cost_source"),
+        CheckConstraint("revision >= 1 AND category IN ('rent','other') AND status IN ('estimated','confirmed')",
+                        name="ck_people_shared_cost_state"),
+    )
+
+
+class PeopleSharedCostWeight(Base):
+    __tablename__ = "people_shared_cost_weights"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    revision_id: Mapped[str] = mapped_column(String(36))
+    location_id: Mapped[int] = mapped_column(Integer)
+    weight_bp: Mapped[int] = mapped_column(Integer)
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id","revision_id"],["people_shared_cost_revisions.tenant_id","people_shared_cost_revisions.id"]),
+        ForeignKeyConstraint(["tenant_id","location_id"],["locations.tenant_id","locations.id"]),
+        UniqueConstraint("tenant_id","revision_id","location_id",name="uq_people_shared_cost_weight"),
+        CheckConstraint("weight_bp > 0 AND weight_bp <= 10000",name="ck_people_shared_weight"),
+    )
+
+
+class PeopleZeroWorkReview(Base):
+    """Explicit owner evidence for a place/day with no work, not missing data."""
+    __tablename__ = "people_zero_work_reviews"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(Integer)
+    business_date: Mapped[date] = mapped_column(Date)
+    revision: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10))
+    no_allocated_labour: Mapped[bool] = mapped_column()
+    reason: Mapped[str] = mapped_column(String(300))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id","location_id"],["locations.tenant_id","locations.id"]),
+        UniqueConstraint("tenant_id","location_id","business_date","revision",name="uq_people_zero_work_revision"),
+        UniqueConstraint("tenant_id","request_key",name="uq_people_zero_work_request"),
+        CheckConstraint("revision >= 1 AND status IN ('declared','withdrawn')",name="ck_people_zero_work_state"),
+    )
+
+
+class PeoplePosition(Base):
+    """Stable business job identity, deliberately unrelated to access roles."""
+    __tablename__ = "people_positions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    active: Mapped[bool] = mapped_column()
+    revision: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime]
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    __table_args__=(UniqueConstraint("tenant_id","id",name="uq_people_position_id"),UniqueConstraint("tenant_id","request_key",name="uq_people_position_request"))
+
+
+class PeoplePositionAlias(Base):
+    """Names are reserved to the same identity; old names remain historical."""
+    __tablename__ = "people_position_aliases"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    position_id: Mapped[str] = mapped_column(String(36))
+    name: Mapped[str] = mapped_column(String(100))
+    name_key: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime]
+    __table_args__=(
+        ForeignKeyConstraint(["tenant_id","position_id"],["people_positions.tenant_id","people_positions.id"]),
+        UniqueConstraint("tenant_id","name_key",name="uq_people_position_alias"),
+    )
+
+
+class PeoplePositionLink(Base):
+    """New immutable link without rewriting old pay or work records."""
+    __tablename__ = "people_position_links"
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"),index=True)
+    staff_id: Mapped[str] = mapped_column(String(36))
+    position_id: Mapped[str] = mapped_column(String(36))
+    term_id: Mapped[str | None] = mapped_column(String(36),nullable=True)
+    work_revision_id: Mapped[str | None] = mapped_column(String(36),nullable=True)
+    __table_args__=(
+        ForeignKeyConstraint(["tenant_id","position_id"],["people_positions.tenant_id","people_positions.id"]),
+        ForeignKeyConstraint(["tenant_id","staff_id","term_id"],["people_pay_terms.tenant_id","people_pay_terms.staff_id","people_pay_terms.id"]),
+        ForeignKeyConstraint(["tenant_id","staff_id","work_revision_id"],["people_work_revisions.tenant_id","people_work_revisions.staff_id","people_work_revisions.id"]),
+        UniqueConstraint("tenant_id","term_id",name="uq_people_position_term"),
+        UniqueConstraint("tenant_id","work_revision_id",name="uq_people_position_work"),
+        CheckConstraint("(term_id IS NULL) <> (work_revision_id IS NULL)",name="ck_people_position_link"),
+    )
+
+
+class PeoplePlanningSettings(Base):
+    __tablename__="people_planning_settings"
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"),primary_key=True)
+    default_start_minutes: Mapped[int] = mapped_column(Integer)
+    default_duration_minutes: Mapped[int] = mapped_column(Integer)
+    revision: Mapped[int] = mapped_column(Integer)
+    updated_at: Mapped[datetime]
+    updated_by: Mapped[str] = mapped_column(String(64))
+    __table_args__=(CheckConstraint("default_start_minutes >= 0 AND default_start_minutes < 1440 AND default_duration_minutes > 0 AND default_duration_minutes <= 1440",name="ck_people_planning_defaults"),)
+
+
+APPEND_ONLY = (StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot)

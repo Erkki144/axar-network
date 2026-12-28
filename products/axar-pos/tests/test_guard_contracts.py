@@ -113,6 +113,7 @@ TABLE_COVERAGE: dict[str, str] = {
     "books_deliveries": "R8.books_export",
     # stock
     "stock_movements": "R10.stock_ledger", "stock_balances": "R10.stock_ledger",
+    "stock_transfer_batches": "R10.stock_ledger",
     "recipes": "R9.stock_consumption", "recipe_lines": "R9.stock_consumption",
     "sale_consumption_plans": "R9.stock_consumption", "product_stock_settings": "R9.stock_consumption",
     "sales_warehouse_settings": "R9.stock_consumption",
@@ -134,6 +135,8 @@ TABLE_COVERAGE: dict[str, str] = {
     "price_versions": "R14.sale_prices", "products": "R14.sale_prices",
 }
 NOT_A_LEDGER: dict[str, str] = {
+    "stock_transfer_intents": "Unposted exact user intent; no money or stock until confirmed in stock_transfer_batches.",
+    "receiving_sources": "Private non-financial original evidence; tenant/document FK and immutable source digest verified at archive and download (I04/I09); ordinary supplier document and stock ledger remain reconciled.",
     "tenants": "reference data", "locations": "reference data", "registers": "reference data",
     "tax_rates": "versioned reference data, read-only for the app",
     "dining_tables": "reference data",
@@ -163,6 +166,20 @@ NOT_A_LEDGER: dict[str, str] = {
     "edge_sync_state": "edge-node cursor; R13 checks the documents it produced",
     "permission_snapshots": "identity (#81 O2b): who may work on a till; append-only, checked at ingest",
     "sync_outbox": "edge-node queue; R13 checks central effects",
+    "people_pay_terms": "effective-dated management pay inputs; append-only and separate from legal payroll",
+    "people_work_revisions": "management attendance/planning evidence; no payroll posting; work-revision tests",
+    "people_day_cost_revisions": "explicit management cost evidence; not a GL posting; append-only revisions",
+    "people_recurring_costs": "versioned management cost estimates; not a GL posting",
+    "people_result_closes": "immutable management result snapshots; not a GL posting",
+    "people_portal_invites": "identity onboarding; token hashes only, audited",
+    "people_schedule_acks": "immutable employee acknowledgment of published revision, no financial posting",
+    "people_shared_cost_revisions": "monthly shared cost inputs and actual source revisions, no GL posting",
+    "people_shared_cost_weights": "explicit immutable cost allocation basis with tenant-paired foreign keys",
+    "people_zero_work_reviews": "explicit append-only no-work declaration and withdrawal, not payroll posting",
+    "people_positions": "business job settings, separate from login roles; audited",
+    "people_position_aliases": "immutable historical name reservation",
+    "people_position_links": "immutable tenant-paired job identity links",
+    "people_planning_settings": "defaults for new plans only; audited and version-checked",
     "ai_proposals": "proposals only; an approved one runs a domain command whose ledger is checked (R14 for prices)",
 }
 

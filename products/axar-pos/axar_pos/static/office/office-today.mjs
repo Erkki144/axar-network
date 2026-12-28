@@ -4,7 +4,7 @@
 // decided. Today is compared with the same weekday a week earlier up to the same time of day.
 import { formatEuro } from '../one/format.mjs';
 
-export function createTodayOffice({ call, el, stateBox, button, errText, open, openStock }) {
+export function createTodayOffice({ call, el, stateBox, button, errText, open, openStock, canSeePeople = () => false }) {
   const day = (iso, extra = {}) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE', { timeZone: 'UTC', ...extra });
   const clock = (iso) => new Date(iso).toLocaleTimeString('et-EE', { timeZone: 'Europe/Tallinn', hour: '2-digit', minute: '2-digit' });
   const signed = (cents) => `${cents > 0 ? '+' : ''}${formatEuro(cents)}`;
@@ -28,6 +28,7 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     const head = el('div', 'inv-head');
     head.append(el('div', 'section-label', `Täna, ${day(d.business_date, { weekday: 'long', day: 'numeric', month: 'long' })}`),
       button('Värskenda', 'secondary-btn', 'today-refresh', () => render(body)));
+    if (canSeePeople()) head.append(button('Päevakasum ja tööjõukulu','secondary-btn','today-people-costs',()=>open('people-costs')));
     body.replaceChildren(head, el('p', 'muted', `Seis kell ${clock(d.at)}. Müük koos käibemaksuga, tagastused maha arvatud.`),
       figures(d), el('h2', 'today-title', 'Ootab sind'), waiting(d.waiting));
     if (d.sold_out.length) body.append(el('h2', 'today-title', 'Otsas'), soldOut(d));
@@ -58,6 +59,7 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     if (w.prices) row('prices', `${many(w.prices, 'hind', 'hinda')} ootab sinu kinnitust`, null, () => open('catalog'));
     if (w.own_prices) row('own_prices', `${many(w.own_prices, 'sinu pandud hind', 'sinu pandud hinda')} ootab teise inimese kinnitust`, null, () => open('catalog'));
     if (w.over_cost?.length) row('over_cost', `${w.over_cost.length} toote tooraine on üle piiri`, w.over_cost.slice(0, 3).join(', ') + (w.over_cost.length > 3 ? ` ja veel ${w.over_cost.length - 3}` : ''), () => open('margins'));
+    if (w.to_order && canSeePeople()) row('rebalance', 'Enne ostu vaata sisemist varu', 'Täienda teistest ladudest, jättes nende kaitstud varu alles', () => open('intelligence', 'order_advice'));
     if (w.to_order) row('to_order', `${many(w.to_order, 'kaup', 'kaupa')} on alla miinimumi`, 'Ladu → Laoseis → Tellimine', () => openStock());
     if (!rows.length) { const ok = stateBox('ok', 'Midagi ei oota.'); ok.id = 'today-nothing'; return ok; }
     const list = el('ul', 'cat-list'); list.id = 'today-waiting';

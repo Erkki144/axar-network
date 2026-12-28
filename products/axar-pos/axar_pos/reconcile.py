@@ -67,6 +67,7 @@ from .models import (
     SaleLine,
     SaleRefundState,
     StockMovement,
+    StockTransferBatch, StockTransferIntent,
     Supplier,
     SupplierDocument,
     Warehouse,
@@ -553,7 +554,8 @@ def _source_doubt(ev: OutboxEvent, rows: list, sale, applied: datetime, products
             could |= goods.around(p.variant_of_id, at)
             known = known and goods.proven(p.variant_of_id, at)
         if not known:
-            unknown += [n] if took[n] else []
+            # An empty consumption plan is not evidence that the earlier offer was untracked.
+            unknown.append(n)
         elif any(mode == "item" for mode, _ in could | took[n]) and not (took[n] and took[n] <= could):
             wrong += [] if not took[n] and ("none", None) in could else [n]
     if rows and not places.silent(sale.location_id, planned):
@@ -605,6 +607,37 @@ def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: Container
                    reason="more put back than the sale took out")
 
 
+def _transfer_batch_evidence(s: Session,tenant_id: str,f: _Finding) -> None:
+    expected={}
+    for batch,intent in s.execute(select(StockTransferBatch,StockTransferIntent).outerjoin(StockTransferIntent,
+            (StockTransferIntent.tenant_id==StockTransferBatch.tenant_id)&(StockTransferIntent.request_key==StockTransferBatch.request_key))
+            .where(StockTransferBatch.tenant_id==tenant_id)):
+        if intent is not None and (intent.request_hash,intent.preview_hash,intent.created_by)!=(batch.request_hash,batch.preview_hash,batch.created_by):
+            f.fail(reason="transfer batch disagrees with prepared intent",batch_id=batch.id)
+        try:
+            data=json.loads(batch.evidence_json)
+            if data["batch_id"]!=batch.id or not data["posted"] or not data["legs"]:
+                raise ValueError("invalid batch")
+            for n,leg in enumerate(data["legs"],1):
+                ref=leg["transfer_id"]
+                i=leg["item"]["id"];w=leg["source"]["id"];d=leg["destination"]["id"];q=leg["quantity"]["qty_micro"];v=leg["value_cents"]
+                if ref!=f"{batch.id}:{n}" or ref in expected or not isinstance(q,int) or q<=0 or w==d:
+                    raise ValueError("invalid transfer leg")
+                expected[ref]=[("transfer_out",i,w,-q,-v,0,1),("transfer_in",i,d,q,v,0,1)]
+        except (ValueError,TypeError,KeyError):
+            f.fail(reason="invalid transfer batch evidence",batch_id=batch.id)
+    refs=list(expected)
+    for start in range(0,len(refs),500):
+        chunk=refs[start:start+500];actual=defaultdict(list)
+        for m in s.scalars(select(StockMovement).where(StockMovement.tenant_id==tenant_id,
+                     StockMovement.ref_type=="transfer",StockMovement.ref_id.in_(chunk))):
+            actual[m.ref_id].append((m.kind,m.item_id,m.warehouse_id,m.qty_micro,m.value_cents,m.cogs_cents,m.ref_line))
+        for ref in chunk:
+            f.checked+=1
+            if sorted(actual[ref])!=sorted(expected[ref]):
+                f.fail(reason="transfer batch leg disagrees with ledger",transfer_id=ref)
+
+
 def _stock_ledger(s: Session, tenant_id: str) -> _Finding:
     """R10: every stock balance equals the sum of its movements (qty and
     value). Negative stock is allowed by design but listed as a warning."""
@@ -619,6 +652,7 @@ def _stock_ledger(s: Session, tenant_id: str) -> _Finding:
     f.checked += r["purchase_cost_evidence"]["checked"]
     for row in r["purchase_cost_evidence"]["open"]:
         f.wait(**row)
+    _transfer_batch_evidence(s,tenant_id,f)
     return f
 
 

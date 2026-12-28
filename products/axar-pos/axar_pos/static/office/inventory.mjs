@@ -91,7 +91,7 @@ export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : [...crypt
 export const INVENTORY_TABS = [['invoices', 'Arved'], ['stock', 'Laoseis'], ['items', 'Kaubad'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'],
   ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['allergens', 'Allergeenid'], ['warehouses', 'Laod']];
 
-export function createInventory({ api, el, stateBox, announce, ApiError, wholeCompany = () => true }) {
+export function createInventory({ api, el, stateBox, announce, ApiError, wholeCompany = () => true, canRebalance = () => false, openRebalance = () => {} }) {
   const st = { tab: 'invoices', items: [], suppliers: [], warehouses: [], offers: [], recipeOffer: null, card: null, count: null,
     find: {},                                      // what is looked for among the invoices
     last: {},                                      // the warehouses and the reason chosen last time in each form
@@ -1870,6 +1870,11 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const said = el('div'); said.id = 'ord-msg'; said.setAttribute('role', flash?.error ? 'alert' : 'status');
     if (flash) said.append(stateBox(flash.error ? 'error' : 'ok', flash.error || flash.ok));
     body.replaceChildren(bar, said);
+    if(data.lines.length && canRebalance()){
+      const rebalance=el('button','secondary-btn','Kontrolli esmalt sisemisi laosiirdeid');rebalance.type='button';rebalance.id='ord-rebalance';
+      rebalance.addEventListener('click',openRebalance);
+      body.append(rebalance,el('p','muted','AXAR võib leida kauba teisest müügikohast, enne kui tellid juurde.'));
+    }
     const places = st.warehouses.filter((w) => w.can_receive); if (places.length) body.append(newOrder(places, body));
     for (const [key, g] of groups) if (!g.advised.length) body.append(adviceGroup(key, g, body, open.has(key)));
     const coming = sent.filter((o) => o.state === 'open'); const done = sent.filter((o) => o.state !== 'open');
