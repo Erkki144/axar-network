@@ -62,7 +62,7 @@ def test_catering_menu_builder_recalculates_ingredients_and_margin(page):
 
 def test_catering_quantity_and_margin_display_remain_exact(page):
     page.goto(page.srv.base+"/office/")
-    values=page.evaluate("""async () => {
+    values=page.evaluate(r"""async () => {
       const {displayScaledInteger}=await import('/office/office-catering.mjs');
       return [[9007199254740991,6],[-9007199254740991,6],[9007199254740991,2],
         [999999999999999,6],[4000000,6],[8500,2],[null,2]].map(([v,d])=>

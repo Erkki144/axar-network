@@ -35,6 +35,12 @@ def test_a_view_is_found_by_its_name_and_by_what_is_done_there(page):
     page.fill("#office-search", "köögid")
     hit(page, "Vaated", "Köögid").click()
     expect(page.locator("#office-tab-kitchens")).to_have_attribute("aria-selected", "true")
+    # Generic cost lookup stays on recipe costing, while event work is discoverable.
+    for term in ("sündmus", "kalkulatsioon", "menüümeister"):
+        page.fill("#office-search", term)
+        expect(hit(page, "Vaated", "Menüümeister")).to_be_visible()
+        hit(page, "Vaated", "Menüümeister").click()
+        expect(page.locator("#office-tab-catering")).to_have_attribute("aria-selected", "true")
 
 
 def test_a_product_goods_a_till_and_an_invoice_open_where_they_are(page):
@@ -101,7 +107,7 @@ def test_the_answers_fit_the_screen(page, width):
 def test_personnel_is_a_distinct_domain_and_workflows_are_searchable(page):
     start(page)
     expect(page.locator(".office-group")).to_have_text(
-        ["Müük ja raha", "Tooted", "Kohad ja seadmed", "Personal", "Kontroll ja seaded"]
+        ["Müük ja raha", "Catering", "Tooted", "Kohad ja seadmed", "Personal", "Kontroll ja seaded"]
     )
     for term, label, tab in [
         ("graafik", "Meeskond", "team-board"),

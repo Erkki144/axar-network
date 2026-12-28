@@ -1195,7 +1195,8 @@
         "F163",
         "F164",
         "F170",
-        "F179"
+        "F179",
+        "F181"
       ],
       "backend": [
         {
@@ -1542,6 +1543,18 @@
         },
         {
           "node": "tests_e2e/test_catering_preview_ui.py::test_catering_quantity_and_margin_display_remain_exact",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_office_search_ui.py::test_a_view_is_found_by_its_name_and_by_what_is_done_there",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_office_search_ui.py::test_personnel_is_a_distinct_domain_and_workflows_are_searchable",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_office_today_ui.py::test_the_menu_stands_in_groups_at_the_side_and_slides_on_a_phone",
           "minimum_cases": 1
         }
       ]
