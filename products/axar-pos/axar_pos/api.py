@@ -43,7 +43,7 @@ class NoCacheStatic(StaticFiles):
 
 from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, margin_guard, menu_studio, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
-from . import people_admin
+from . import people_admin, catering_preview
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
@@ -4823,6 +4823,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                         yield_micro=body.yield_micro,
                                         on=services.business_date_for(settings.clock(), settings),
                                         warehouse_ids=_purchase_warehouses(s, who))
+
+    @app.get("/api/v1/inventory/catering/meta")
+    def catering_preview_meta(who: Stockkeeper):
+        local = settings.clock().astimezone(ZoneInfo(settings.business_timezone))
+        return {"today": local.date().isoformat(), "timezone": settings.business_timezone}
+
+    @app.post("/api/v1/inventory/catering/preview")
+    def catering_menu_preview(body: catering_preview.PreviewIn, who: Stockkeeper, s: Db):
+        """Read-only internal menu and cost estimate; no proposal, sale or reservation is posted."""
+        wh = _own_warehouse(s, who, body.warehouse_id, "estimate in your own location's warehouse")
+        return catering_preview.preview(s, who.tenant_id, body=body, warehouse=wh,
+                                        now=settings.clock(), timezone=settings.business_timezone)
 
     @app.get("/api/v1/inventory/offers")
     def inv_offers(who: Stockkeeper, s: Db):

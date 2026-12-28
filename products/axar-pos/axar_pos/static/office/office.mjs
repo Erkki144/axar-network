@@ -24,6 +24,7 @@ import { createSafeOffice } from './office-safe.mjs';
 import { createPeopleTeamOffice } from './office-people-team.mjs';
 import { createPeopleCostsOffice } from './office-people-costs.mjs';
 import { createIntelligenceOffice } from './office-intelligence.mjs';
+import { createCateringOffice } from './office-catering.mjs';
 import { createInvoicesOffice } from './office-invoices.mjs';
 import { createDrafts, enterPresses, wrongField } from './fill.mjs';
 import { said } from './office-words.mjs';
@@ -34,6 +35,7 @@ const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
 const GROUPS = [
   ['', [['today', 'Täna'], ['intelligence', 'AI abiline']]],
   ['Müük ja raha', [['sales', 'Müük'], ['invoices', 'Müügiarved'], ['receivables', 'Ülekanded'], ['shifts', 'Kassavahetused'], ['losses', 'Kaod']]],
+  ['Catering', [['catering', 'Menüümeister']]],
   ['Tooted', [['catalog', 'Tooted ja hinnad'], ['margins', 'Toorainekulu'], ['menu', 'Kassamenüü']]],
   ['Kohad ja seadmed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['devices', 'Seadmed']]],
   ['Personal', [['staff', 'Töötajad'], ['team-board', 'Meeskond'], ['people-costs', 'Töö ja kulud']]],
@@ -103,6 +105,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
     errText: (e) => errText(e),
     open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } if (tab === 'intelligence') st.intelligenceTool=day; st.tab = tab; remember(tab); render(root); } });
+  const cateringUi = createCateringOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
   const invoicesUi = createInvoicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
 
@@ -130,6 +133,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const { receipt, row } = st; st.receipt = null; st.row = null;
     if (st.tab === 'today') await todayUi.render(body);
     else if (st.tab === 'recon') renderRecon(body);
+    else if (st.tab === 'catering') await cateringUi.render(body);
     else if (st.tab === 'catalog') await catalogUi.render(body);
     else if (st.tab === 'margins') await marginsUi.render(body);
     else if (st.tab === 'menu') await menuUi.render(body);
