@@ -219,13 +219,29 @@ def test_till_and_office_are_separate_applications():
                       "/api/v1/auth/pin-login", "/api/v1/tables"):
         assert forbidden not in office_js, forbidden
     imports = [l for l in office_js.splitlines() if l.startswith("import ")]
-    # shared helpers that only draw: money formatting, the X/Z report view, waiting for a press to end
-    shared = ("'../one/format.mjs'", "'../one/closing-report.mjs'", "'../one/press.mjs'")
+    # Only individually approved, realm-neutral presentation helpers may cross app paths.
+    shared = ("'../one/format.mjs'", "'../one/closing-report.mjs'", "'../one/press.mjs'",
+              "'../ui-shared/safe-draft.mjs'")
     assert all("'./" in l or any(s in l for s in shared) for l in imports), imports
+    people_js = "\n".join(p.read_text(encoding="utf-8") for p in (STATIC_ONE.parent / "people").glob("*.mjs"))
+    people_imports = [l for l in people_js.splitlines() if l.startswith("import ")]
+    assert all("'./" in l or "'../ui-shared/safe-draft.mjs'" in l for l in people_imports), people_imports
+    # The neutral helper is a DOM-only, memory-only presentation guard. It may
+    # not import an application, invoke API/network code or persist credentials.
+    neutral = STATIC_ONE.parent / "shared"
+    assert {p.name for p in neutral.iterdir() if p.is_file()} == {"safe-draft.mjs"}
+    helper = (neutral / "safe-draft.mjs").read_text(encoding="utf-8")
+    assert not re.search(r"\b(import|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|localStorage|sessionStorage|indexedDB|document\s*\.\s*cookie|eval)\b", helper)
+    assert "/api/" not in helper and "Authorization" not in helper
+    assert "ui-shared/safe-draft.mjs" not in till_js
 
 
 def test_office_and_pos_urls(client):
     assert client.get("/office/").status_code == 200
     assert "AXAR ONE — kontor" in client.get("/office/").text
+    shared = client.get("/ui-shared/safe-draft.mjs")
+    assert shared.status_code == 200 and "export async function safeWrite" in shared.text
+    assert shared.headers.get("cache-control") == "no-store"
+    assert client.get("/ui-shared/people.mjs").status_code == 404
     r = client.get("/pos/", follow_redirects=False)
     assert r.status_code == 307 and r.headers["location"] == "/one/"

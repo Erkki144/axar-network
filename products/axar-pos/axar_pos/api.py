@@ -1367,6 +1367,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if ocr_assets.is_dir():
         app.mount("/ocr-local", NoCacheStatic(directory=ocr_assets, html=False), name="ocr-local")
     app.mount("/people", NoCacheStatic(directory=STATIC / "people", html=True), name="people")
+    # Neutral, DOM-only shared asset. The three application realms remain separate.
+    app.mount("/ui-shared", NoCacheStatic(directory=STATIC / "shared", html=False), name="ui-shared")
 
 
     @app.get("/setup", include_in_schema=False)
@@ -2791,6 +2793,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     from . import safe_documents as safe
     from . import safe_registers as sr
+    from . import safe_deviations as sdv
+
+    @app.get("/api/v1/admin/safe/deviations")
+    def safe_office_deviations(who: Who,s: Db,location_id: int|None=None):
+        safe.require_owner(who)
+        return sdv.listing(s,who,require_box(),location_id)
+
+    @app.get("/api/v1/admin/safe/deviations/{observation_id}")
+    def safe_office_deviation(observation_id: str,who: Who,s: Db):
+        safe.require_owner(who)
+        return sdv.detail(s,who,observation_id,require_box())
+
+    @app.post("/api/v1/admin/safe/deviations/{observation_id}",status_code=201)
+    def safe_office_deviation_event(observation_id: str,body: sdv.ActionIn,who: Who,s: Db):
+        safe.require_owner(who)
+        return people_save(s,lambda:sdv.append(s,who,observation_id,body,require_box(),settings))
+
+    @app.get("/api/v1/people/safe/deviations")
+    def safe_own_deviations(who: Who,s: Db):
+        portal_enabled()
+        return sdv.listing(s,who,require_box())
+
+    @app.post("/api/v1/people/safe/deviations/{observation_id}",status_code=201)
+    def safe_own_deviation_event(observation_id: str,body: sdv.ActionIn,who: Who,s: Db):
+        portal_enabled()
+        return people_save(s,lambda:sdv.append(s,who,observation_id,body,require_box(),settings))
+
 
     @app.post("/api/v1/admin/safe/publications",status_code=201)
     def safe_publish(body: sr.PublishIn,who: Who,s: Db):

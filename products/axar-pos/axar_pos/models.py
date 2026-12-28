@@ -2853,12 +2853,37 @@ class SafeObservation(Base):
     __table_args__=(
         ForeignKeyConstraint(["tenant_id","publication_id"],["safe_publications.tenant_id","safe_publications.id"]),
         ForeignKeyConstraint(["tenant_id","recorded_by"],["staff.tenant_id","staff.id"]),
+        Index("uq_safe_observation_scope","tenant_id","id",unique=True),
         UniqueConstraint("tenant_id","publication_id","business_day","field_index",name="uq_safe_observation_daily"),
         UniqueConstraint("tenant_id","request_key",name="uq_safe_observation_request"),
         CheckConstraint("field_index >= 0 AND field_index < 200 AND outcome IN ('pass','deviation','recorded')",name="ck_safe_observation"),
     )
 
-APPEND_ONLY = (SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+
+class SafeDeviationEvent(Base):
+    """Separate immutable containment, typed recheck and independent review."""
+    __tablename__="safe_deviation_events"
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"),index=True)
+    observation_id: Mapped[str] = mapped_column(String(36))
+    sequence: Mapped[int]
+    kind: Mapped[str] = mapped_column(String(16))
+    outcome: Mapped[str] = mapped_column(String(16))
+    payload_enc: Mapped[str] = mapped_column(Text)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(36))
+    created_at: Mapped[datetime]
+    __table_args__=(
+        ForeignKeyConstraint(["tenant_id","observation_id"],["safe_observations.tenant_id","safe_observations.id"]),
+        ForeignKeyConstraint(["tenant_id","created_by"],["staff.tenant_id","staff.id"]),
+        UniqueConstraint("tenant_id","observation_id","sequence",name="uq_safe_deviation_sequence"),
+        UniqueConstraint("tenant_id","request_key",name="uq_safe_deviation_request"),
+        CheckConstraint("sequence >= 1 AND ((kind='action' AND outcome='recorded') OR (kind='recheck' AND outcome IN ('pass','deviation')) OR (kind='verify' AND outcome='verified'))",name="ck_safe_deviation_event"),
+    )
+
+APPEND_ONLY = (SafeDeviationEvent, SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck, SaleGroupReceiptProof, SaleGroupProof)

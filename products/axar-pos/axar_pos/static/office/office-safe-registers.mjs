@@ -1,5 +1,7 @@
 // Exact reviewed daily plan and actual online entries; owner view only.
 import {newKey} from './inventory.mjs';
+import {deviationOffice} from './office-safe-deviations.mjs';
+import {markSafeDraft,markSafeCommitted,safeReadFailed,safeWrite} from '../ui-shared/safe-draft.mjs';
 const API='/api/v1/admin/safe';
 const states={pending:'Ootel',overdue:'Tähtaja ületanud',missing:'Puudub',scheduled:'Plaanis',pass:'Piirides',deviation:'Kõrvalekalle · lahendamata',recorded:'Märge salvestatud'};
 function tenths(raw){
@@ -24,48 +26,55 @@ export function safeRegisters({call,el,stateBox,button,field,errText}){
     if(f.kind==='check')return obs.value?'Jah':'Ei';
     return String(obs.value);
   }
-  async function renderDaily(target,live,location=null,day=null){
-    target.replaceChildren(el('h3',null,'Igapäevased kontrollregistrid'),el('p','muted','Laadin…'));
+  const deviation=deviationOffice({call,el,stateBox,button,field,errText});
+  async function renderDaily(target,live,location=null,day=null,onRecorded=()=>{},scope=target){
+    if(!target.children.length)target.append(el('h3',null,'Igapäevased kontrollregistrid'),el('p','muted','Laadin…'));
     try{
       const path=API+'/daily?'+new URLSearchParams({...location?{location_id:String(location)}:{},...day?{day}:{}});
       const {data}=await call(path);if(!live()||!target.isConnected)return;
       const date=input('safe-daily-date','date',data.business_day);
-      date.addEventListener('change',()=>renderDaily(target,live,location,date.value));
+      date.addEventListener('change',()=>safeWrite(scope,null,()=>renderDaily(target,live,location,date.value,onRecorded,scope)));
       target.replaceChildren(el('h3',null,'Igapäevased kontrollregistrid'),field('Äripäev',date),
-        button('Värskenda','secondary-btn','safe-daily-refresh',()=>renderDaily(target,live,location,date.value)),
+        button('Värskenda','secondary-btn','safe-daily-refresh',()=>safeWrite(scope,null,()=>renderDaily(target,live,location,date.value,onRecorded,scope))),
         el('p','muted','Mõõtmine salvestatakse serveri tegeliku aja järgi. Kõrvalekalle jääb lahendamata kuni eraldi järelkontrollini.'));
       if(!data.plans.length)target.append(el('p','muted','Selleks päevaks pole avaldatud ühtegi plaani.'));
       for(const plan of data.plans){
         const section=el('section');section.append(el('h4',null,plan.location_name+' · '+plan.title));
         for(const f of plan.fields){
           const box=el('div','inv-form people-form-grid');box.append(el('strong',null,f.label),
-            el('p','muted',states[f.state]||f.state),el('p','muted','Tähtaeg '+actualClock(f.due_minute,data.cutoff_hour)+' · '+f.limit_text));
-          if(f.observation){box.append(el('p',null,showValue(f.observation,f)));if(f.observation.note)box.append(el('p','muted',f.observation.note));}
+            el('p','muted',f.deviation?.state==='reviewed_closed'?'Kõrvalekalle · üle vaadatud':states[f.state]||f.state),el('p','muted','Tähtaeg '+actualClock(f.due_minute,data.cutoff_hour)+' · '+f.limit_text));
+          if(f.observation){if(f.deviation){const h=el('div');box.append(button('Kõrvalekalde ajalugu','secondary-btn',null,()=>deviation.history(h,f.observation.id,live)),h);}box.append(el('p',null,showValue(f.observation,f)));if(f.observation.note)box.append(el('p','muted',f.observation.note));}
           else if(f.state==='pending'||f.state==='overdue'){
             const value=f.kind==='check'?select('safe-measure-'+plan.id+'-'+f.field_index,[['','Vali tegelik vastus'],['yes','Jah'],['no','Ei']]):
               input('safe-measure-'+plan.id+'-'+f.field_index,'text');
             if(f.kind==='temperature')value.inputMode='decimal';
             const note=input('safe-measure-note-'+plan.id+'-'+f.field_index),msg=el('div');
+            const group=JSON.stringify(['daily',data.business_day,plan.id,plan.hash,f.field_index]);
+            markSafeDraft(value,group,'value');markSafeDraft(note,group,'note');
             let key=null,last='';
             box.append(field('Tegelik '+(f.kind==='temperature'?'temperatuur (°C)':f.kind==='check'?'vastus':'märge'),value),field('Märkus',note),
-              button('Salvesta mõõtmine','primary-btn','safe-record-'+plan.id+'-'+f.field_index,async()=>{
+              button('Salvesta mõõtmine','primary-btn','safe-record-'+plan.id+'-'+f.field_index,async()=>safeWrite(scope,group,async()=>{
                 try{
                   if(!value.value.trim())throw Error('Sisesta tegelik mõõtmine.');
                   const payload={publication_id:plan.id,expected_hash:plan.hash,expected_business_day:data.business_day,field_index:f.field_index,note:note.value,
                     ...(f.kind==='temperature'?{temperature_tenths:tenths(value.value)}:f.kind==='check'?{check_value:value.value==='yes'}:{text_value:value.value})};
                   const raw=JSON.stringify(payload);if(raw!==last){last=raw;key=newKey();}
                   await call(API+'/observations',{method:'POST',body:{...payload,request_key:key}});
-                  if(live())await renderDaily(target,live,location,date.value);
+                  markSafeCommitted(scope,group);
+                  if(live()){await renderDaily(target,live,location,date.value,onRecorded,scope);await onRecorded();}
                 }catch(e){if(live())msg.replaceChildren(stateBox('error',errText(e)));}
-              }),msg);
+              })),msg);
           }
           section.append(box);
         }
         target.append(section);
       }
-    }catch(e){if(live())target.replaceChildren(stateBox('error',errText(e)));}
+    }catch(e){if(live()){
+      if(e.status===401||e.status===403)target.replaceChildren(stateBox('error',errText(e)));
+      else safeReadFailed(target,'safe-daily-retry',()=>safeWrite(scope,null,async()=>{await renderDaily(target,live,location,day,onRecorded,scope);await onRecorded();}));
+    }}
   }
-  async function publication(target,draft,document,staff,live,refresh){
+  async function publication(target,draft,document,staff,live,refresh,scope=target){
     if(draft.generation_status!=='user_reviewed_draft'||!draft.fields.length){
       target.replaceChildren(el('p','muted','Avaldamiseks salvesta esmalt kontrollitud väljade mustand. Sagedus peab olema „iga päev”; teised sagedused on veel arendamisel.'));return;
     }
@@ -97,7 +106,7 @@ export function safeRegisters({call,el,stateBox,button,field,errText}){
       });
     }
     let key=null,last='';
-    target.append(button('Avalda päevaplaan','primary-btn','safe-publish',async()=>{
+    target.append(button('Avalda päevaplaan','primary-btn','safe-publish',async()=>safeWrite(scope,null,async()=>{
       try{
         const payload={document_id:document.id,expected_revision:draft.revision,expected_hash:draft.hash,effective_day:day.value,
           acknowledged:confirm.checked,review_note:reason.value,rules:entries.map(x=>x())};
@@ -105,7 +114,7 @@ export function safeRegisters({call,el,stateBox,button,field,errText}){
         await call(API+'/publications',{method:'POST',body:{...payload,request_key:key}});
         if(live()){msg.replaceChildren(stateBox('ok','Päevaplaan avaldatud.'));await refresh();}
       }catch(e){if(live())msg.replaceChildren(stateBox('error',errText(e)));}
-    }),msg);
+    })),msg);
   }
   return {renderDaily,publication};
 }

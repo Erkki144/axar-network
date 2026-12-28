@@ -28,6 +28,10 @@ POS, OFFICE, READ, AUTH, PEOPLE = "pos", "office", "read", "auth", "people"
 
 # (path template) -> realm. Methods share a realm per path.
 ROUTE_REALMS: dict[str, str] = {
+    "/api/v1/admin/safe/deviations": OFFICE,
+    "/api/v1/admin/safe/deviations/{observation_id}": OFFICE,
+    "/api/v1/people/safe/deviations": PEOPLE,
+    "/api/v1/people/safe/deviations/{observation_id}": PEOPLE,
     "/api/v1/admin/safe/publications": OFFICE,
     "/api/v1/admin/safe/daily": OFFICE,
     "/api/v1/admin/safe/observations": OFFICE,
