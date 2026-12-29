@@ -33,24 +33,24 @@ def test_back_and_forward_walk_the_views_and_a_reload_stays(page):
     start(page)
     at(page, "#kontor/today")
     tab(page, "sales").click(); at(page, "#kontor/sales")
-    page.click("#area-inventory"); at(page, "#ladu/invoices")
+    page.click('[data-tab="invoices"]'); at(page, "#ladu/invoices")
     page.click('[data-tab="stock"]'); at(page, "#ladu/stock")
     page.click('[data-tab="stock"]')                                      # the same view again is not a new step
     page.go_back(); at(page, "#ladu/invoices")
-    expect(page.locator('[data-tab="invoices"]')).to_have_attribute("aria-selected", "true")
+    expect(page.locator('[data-tab="invoices"]')).to_have_attribute("aria-current", "page")
     page.go_back()
-    expect(tab(page, "sales")).to_have_attribute("aria-selected", "true")
+    expect(tab(page, "sales")).to_have_attribute("aria-current", "page")
     page.go_forward(); page.go_forward()
-    expect(page.locator('[data-tab="stock"]')).to_have_attribute("aria-selected", "true")
+    expect(page.locator('[data-tab="stock"]')).to_have_attribute("aria-current", "page")
     page.reload()
-    expect(page.locator('[data-tab="stock"]')).to_have_attribute("aria-selected", "true")
+    expect(page.locator('[data-tab="stock"]')).to_have_attribute("aria-current", "page")
     expect(page).to_have_title(re.compile("^Laoseis · "))
 
 
 @pytest.mark.parametrize("wrong", ["#kontor/puudub", "#ladu/puudub", "#ladu/stock/999999", "#kontor/<b>", "#mujal/1"])
 def test_an_address_that_leads_nowhere_opens_an_ordinary_view(page, wrong):
     start(page, wrong)
-    expect(page.locator('.office-tabs [aria-selected="true"]')).to_have_count(1)
+    expect(page.locator("#office-menu [aria-current]")).to_have_count(1)
     expect(page.locator("#office-root")).not_to_contain_text("Laadin")
 
 
@@ -101,7 +101,7 @@ def test_a_shift_opens_the_invoices_of_its_own_till(page):
 
 def test_goods_open_their_card_from_every_list_and_unsaved_work_waits(page):
     start(page)
-    page.click("#area-inventory")
+    page.click('[data-tab="invoices"]')
     add_goods(page, "Jahu", "Kartul")
     page.click('[data-tab="items"]')
     page.get_by_role("button", name="Laokaart: Jahu").click()

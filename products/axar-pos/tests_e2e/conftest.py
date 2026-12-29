@@ -10,6 +10,7 @@ import fcntl
 import itertools
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -21,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from playwright.sync_api import Error, Page, TimeoutError, sync_playwright
+from playwright.sync_api import Error, Locator, Page, TimeoutError, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = json.loads((Path(__file__).with_name("modules.json")).read_text(encoding="utf-8"))
@@ -73,6 +74,52 @@ def _wait_for_function(self, expression, *, arg=None, timeout=30_000, polling=No
 
 
 Page.wait_for_function = _wait_for_function
+
+
+# ------------------------------------------------- the office menu (menu.mjs)
+# A view stands inside its group, and on a phone the menu itself is opened first. A test presses the view it wants;
+# the way there is walked with real presses, as a person does.
+
+_IN_MENU = re.compile(r"^#office-tab-|^\[data-tab=")
+
+
+def _way_in_the_menu(target) -> None:
+    target.wait_for(state="attached")
+    page = target.page
+    if target.is_visible() or not target.evaluate("(b) => !!b.closest('#office-menu')"):
+        return
+    opener = page.locator("#office-menu-open")
+    if opener.is_visible() and opener.get_attribute("aria-expanded") == "false":
+        _press(opener)
+    if not target.is_visible():
+        _press(page.locator(".menu-part", has=target).locator(".menu-group"))
+
+
+_press, _page_click = Locator.click, Page.click
+
+
+def _locator_click(self, **kw):
+    if any(_IN_MENU.search(x) for x in str(self).split("selector='")[-1].split(" >> ")):
+        _way_in_the_menu(self)
+    return _press(self, **kw)
+
+
+def _click(self, selector, **kw):
+    if _IN_MENU.search(selector):
+        _way_in_the_menu(self.locator(selector))
+    return _page_click(self, selector, **kw)
+
+
+Locator.click, Page.click = _locator_click, _click
+
+
+def office_views(page) -> list[str]:
+    """Every view in this person's office menu, as something to press."""
+    page.wait_for_selector("#office-menu [aria-current]", state="attached")
+    found = page.evaluate("""[...document.querySelectorAll('#office-menu [id^=office-tab-], #office-menu [data-tab]')]
+        .map((b) => b.id ? '#' + b.id : `[data-tab="${b.dataset.tab}"]`)""")
+    assert len(found) > 25, found
+    return found
 
 
 HEADERS = {"X-Tenant-ID": "demo", "X-Cashier-ID": "kassa1"}

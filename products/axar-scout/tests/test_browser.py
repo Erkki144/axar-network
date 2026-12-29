@@ -253,3 +253,28 @@ def test_the_same_menu_is_walked_once_and_another_menu_is_still_explored(browser
     assert {" > ".join(s["clicks"]) for s in m["states"]} == {
         "", "Müük", "Arved", "Seaded", "Ladu", "Ladu > Kaubad", "Ladu > Laod"}
     assert len(opened) == 1 + 4 + 3                                       # not 1 + 4 + 4 * 4: the store's menu only
+
+
+GROUPED = """<!doctype html><meta charset="utf-8"><title>g</title><nav id=n></nav><h1 id=h></h1><script>
+const menu = { Avaleht: null, Müük: ['Aruanded', 'Arved'], Ladu: ['Laoseis', 'Kaubad'] };
+let at = 'Avaleht', open = null;
+function draw() { h.textContent = at; n.replaceChildren();
+  const view = (x) => { const b = document.createElement('button'); b.textContent = x; if (x === at) b.setAttribute('aria-current', 'page');
+    b.onclick = () => { at = x; draw(); }; n.append(b); };
+  for (const [g, views] of Object.entries(menu)) { if (!views) { view(g); continue; }
+    const b = document.createElement('button'); b.textContent = g; b.setAttribute('aria-expanded', String(open === g));
+    b.onclick = () => { open = open === g ? null : g; draw(); }; n.append(b); if (open === g) views.forEach(view); } }
+draw();
+</script>"""
+
+
+def test_views_inside_a_closed_menu_group_are_found_and_the_group_is_no_screen(browser, pages, tmp_path):
+    """30.12: the office menu opens group by group. Pressing a group changes no screen, and its views were never seen."""
+    d, base, *_ = pages
+    (d / "grouped.html").write_text(GROUPED, encoding="utf-8")
+    t = from_dict({"id": "grouped", "name": "grouped", "base_url": base, "authorization": AUTH, "entry": ["/grouped.html"],
+                   "limits": {"delay_ms": 0, "settle_ms": 50, "max_depth": 1}})
+    m = explore(browser, t, tmp_path / "s", None)
+    assert {" > ".join(s["clicks"]) for s in m["states"]} == {
+        "", "Müük > Aruanded", "Müük > Arved", "Ladu > Laoseis", "Ladu > Kaubad"}
+    assert not m["truncated"] and {s["depth"] for s in m["states"]} == {0, 1}

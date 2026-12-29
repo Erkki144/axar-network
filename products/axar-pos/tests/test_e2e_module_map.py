@@ -37,8 +37,9 @@ def test_no_browser_test_leaves_the_till_before_the_payment_is_answered():
 def test_the_self_scan_opens_every_view_of_the_office_menu():
     """27.12 (#379): a new view was missing from the list, and only the 24-minute browser job said so."""
     import ast
-    menu = (E2E.parent / "axar_pos/static/office/office.mjs").read_text(encoding="utf-8")
-    views = re.findall(r"\['[\w-]+', '([^']+)'\]", menu[menu.index("const GROUPS = ["):menu.index("const TABS =")])
+    menu = (E2E.parent / "axar_pos/static/office/office-navigation.mjs").read_text(encoding="utf-8")
+    menu = menu[:menu.index("export const MENU")]
+    views = re.findall(r"\['(?!inventory:)[a-z-]+', '([^']+)', '", menu)
     scan = ast.parse((E2E / "test_scout_self_scan.py").read_text(encoding="utf-8"))
     listed = next(ast.literal_eval(n.value) for n in scan.body if isinstance(n, ast.Assign) and n.targets[0].id == "OFFICE_TABS")
-    assert [v for v in views if v != "Tegevuste logi"] == listed          # the log needs a real login: not in the demo
+    assert [v for v in views if v not in ("Tegevuslogi", "Enesekontroll")] == listed          # these need a real login: not in the demo

@@ -92,8 +92,8 @@ def test_a_half_written_invoice_waits_and_learns_the_goods_added_meanwhile(page)
     focused(p, ".inv-line:nth-child(2) .inv-sup-name")
     add_goods(p, "Sool")                                                          # it was missing: added in between
     expect(p.locator('[data-tab="invoices"]')).to_have_text("Ostuarved · pooleli")
-    p.click("#area-office")
-    p.click("#area-inventory")
+    p.click("#office-tab-today")
+    p.click('[data-tab="invoices"]')
     tab(p, "invoices")
     expect(p.locator("#inv-kept")).to_contain_text("pooleli töö on alles")
     expect(p.locator("#inv-no")).to_have_value("A-1")
@@ -104,8 +104,8 @@ def test_a_half_written_invoice_waits_and_learns_the_goods_added_meanwhile(page)
     focused(p, ".inv-line:nth-child(2) .inv-qty")
     assert api(p, "/api/v1/inventory/suppliers")[1] == []                          # a mistake leaves nothing half made
     line.nth(1).locator(".inv-qty").fill("5")
-    p.click("#area-office")                                                       # straight from the half-written page
-    p.click("#area-inventory")
+    p.click("#office-tab-today")                                                       # straight from the half-written page
+    p.click('[data-tab="invoices"]')
     expect(line.nth(1).locator(".inv-qty")).to_have_value("5")
     line.nth(1).locator(".inv-net").fill("3,00")
     line.nth(1).locator(".inv-net").press("Enter")
@@ -133,9 +133,9 @@ def test_the_supplier_code_is_dropped_with_another_supplier_after_coming_back(pa
     p.locator(".inv-item").select_option(label="Jahu (kg)")
     p.locator(".inv-remember input").check()
     tab(p, "stock")
-    p.click("#area-office")
+    p.click("#office-tab-today")
     p.evaluate("document.body.dispatchEvent(new Event('change', { bubbles: true }))")   # a change elsewhere on the page
-    p.click("#area-inventory")
+    p.click('[data-tab="invoices"]')
     tab(p, "invoices")
     expect(p.locator(".inv-remember input")).to_be_checked()
     p.select_option("#inv-supplier", label="Teine")

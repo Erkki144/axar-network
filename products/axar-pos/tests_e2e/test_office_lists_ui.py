@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import expect
 
+from conftest import office_views
 from test_inventory_ui import open_inventory, page  # noqa: F401  (fixture)
 from test_stocktake_ui import call
 
@@ -125,8 +126,7 @@ def test_recipes_stand_in_the_menus_groups_and_are_found_by_what_they_are_made_o
 
 def test_products_stand_in_their_groups_with_the_price(lists):
     p = lists
-    p.get_by_role("button", name="Kontor", exact=True).first.click()
-    p.click('#office-tabs [data-tab="catalog"]' if p.locator('#office-tabs [data-tab="catalog"]').count() else '[role="tab"]:has-text("Tooted ja hinnad")')
+    p.click("#office-tab-catalog")
     t = ".cat-products"
     expect(p.locator(t)).to_be_visible()
     seen = names(p, t)
@@ -155,7 +155,7 @@ def test_a_day_reads_day_first_in_every_browser(browser, page):  # noqa: F811
     for locale, said in (("en-US", "05.06.2026"), ("et-EE", None)):
         p = browser.new_context(locale=locale, viewport={"width": 1280, "height": 800}).new_page()
         p.goto(f"{page.srv.base}/office/")
-        p.wait_for_selector("#office-tabs, .office-tabs")
+        p.wait_for_selector("#office-menu [aria-current]")
         p.click("#office-tab-invoices")
         p.fill("#invoices-to", "2026-06-05")
         p.fill("#invoices-from", "2026-06-05")
@@ -196,15 +196,10 @@ def test_no_view_shows_a_day_as_the_computer_keeps_it(lists):
     """„2026-12-28“ is for the computer: every view of the office and the stockroom writes 28.12.2026."""
     p = lists
     seen = {}
-    for area in ("inventory", "office"):
-        p.click(f"#area-{area}")
-        tabs = p.locator(".office-tabs .category-btn")
-        expect(tabs.nth(9)).to_be_attached()                       # the menu of this area is drawn
-        for i in range(tabs.count()):
-            name = tabs.nth(i).inner_text()
-            tabs.nth(i).click()
-            p.wait_for_timeout(300)                                # the live stream never lets the network be idle
-            p.wait_for_function("!document.querySelector('.office-main').innerText.includes('Laadin')")
-            if raw := p.evaluate(RAW):
-                seen[name] = raw
+    for key in office_views(p):
+        p.click(key)
+        p.wait_for_timeout(300)                                    # the live stream never lets the network be idle
+        p.wait_for_function("!document.querySelector('.office-main').innerText.includes('Laadin')")
+        if raw := p.evaluate(RAW):
+            seen[key] = raw
     assert seen == {}

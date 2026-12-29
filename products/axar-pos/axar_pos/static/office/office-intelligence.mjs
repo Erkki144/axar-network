@@ -12,8 +12,8 @@ const LABELS = {
   stock: 'Laoseis', staffing: 'Tööjõud', order_advice: 'Tellimisvajadus',
 };
 const SOURCES = {
-  sales: 'Müügiaruanne', site_result: 'Töö ja kulud · päevatulemus',
-  stock: 'Ladu · laoseis', staffing: 'Töö ja kulud · töötajad',
+  sales: 'Müügiaruanne', site_result: 'Tööaeg ja töötasu · päevatulemus',
+  stock: 'Ladu · laoseis', staffing: 'Tööaeg ja töötasu · töötajad',
   order_advice: 'Ladu · tellimisvajadus',
 };
 const missing = 'Andmed puuduvad';

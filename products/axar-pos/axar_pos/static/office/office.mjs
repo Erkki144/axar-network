@@ -33,11 +33,10 @@ import { createDrafts, enterPresses, wrongField } from './fill.mjs';
 import { said } from './office-words.mjs';
 import { OUTCOME_ET, eventEt } from './log-words.mjs';
 import { press } from './once.mjs';
-import { OFFICE_GROUPS as GROUPS, officeLabel } from './office-navigation.mjs';
+import { OFFICE_VIEWS as TABS, officeGroup, officeLabel } from './office-navigation.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
-// The canonical names and group order live in office-navigation.mjs.
-const TABS = GROUPS.flatMap(([, tabs]) => tabs);
+// Names, groups and their order: office-navigation.mjs.
 const COMPANY_TABS = ['staff', 'devices', 'settings', 'receivables'];        // refused to the manager of one place (F117, F127)
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
 const TAB_KEY = 'axar.office.tab';
@@ -113,25 +112,10 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   async function render(container) {
     rendered();
     root = container; root.replaceChildren();
-    const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    // A tab the server would refuse is not offered at all (the server still decides).
+    // A view the server would refuse is not offered at all (the server still decides). The menu itself: menu.mjs.
     if (!can(st.tab)) st.tab = 'today';
     at(st.tab, st.tab === 'catalog' ? catalogUi.openId() : null, labelOf(st.tab));
-    for (const [group, all] of GROUPS) {
-      const shown = all.filter(offered);
-      if (group && shown.length) { const name = el('span', 'office-group', group); name.setAttribute('role', 'presentation'); tabs.append(name); }
-      for (const [k, label] of shown) {
-        const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => {
-          st.tab = k; remember(k); render(root);
-        });
-        b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k));
-        tabs.append(b);
-      }
-    }
-    tabs.classList.add('office-tabs');
-    const body = el('section', 'inv-body'); body.id = 'office-body';
-    const page = el('div', 'office-page'); page.append(tabs, body); root.append(page);
-    tabs.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+    const body = el('section', 'inv-body'); body.id = 'office-body'; root.append(body);
     if (needsLogin()) { renderLogin(body); return; }
     const { receipt, row } = st; st.receipt = null; st.row = null;
     if (st.tab === 'today') await todayUi.render(body);
@@ -723,7 +707,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const offered = ([k]) => (k!=='safe'||(!me()?.demo&&me()?.roles?.includes('owner'))) && (k!=='team-board'||me()?.people_team!==false) && (!['people-costs','intelligence'].includes(k) || me()?.demo === true || me()?.roles?.includes('owner')) && (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
   /** The views this person has, for the search box. */
   const views = () => {
-    const visible=GROUPS.flatMap(([group,tabs])=>tabs.filter(offered).map(([key,label])=>({key,label,group:group||'Kontor'})));
+    const visible=TABS.filter(offered).map(([key,label])=>({key,label,group:officeGroup(key)||'Kontor'}));
     // Exact subview destinations, not a second registry; same owner/demo rules as the actual PEOPLE screen.
     if(offered(['people-costs'])) {
       for(const [section,label] of [['week','Nädalagraafik'],['work','Tegelik tööaeg'],['pay','Palgatingimused'],['portal','Töötaja ligipääs'],['close','Päevatulemuse kinnitamine']])
@@ -748,5 +732,5 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const reading = { today: todayUi, sales: salesUi };
   const live = { tab: () => st.tab, reads: () => Boolean(reading[st.tab]) && !needsLogin(), redraw: () => render(root),
     reread: () => { const body = root?.querySelector('#office-body'); return body ? reading[st.tab]?.reread(body) : null; } };
-  return { render, views, choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
+  return { render, views, can, choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
 }

@@ -16,7 +16,7 @@ from test_cashier_ui import add, open_drawer, pay
 def open_inventory(p):
     """#76: stock lives in the office application, not in the till."""
     p.goto(f"{p.srv.base}/office/")
-    p.click("#area-inventory")
+    p.click('[data-tab="invoices"]')
 
 
 def open_till(p):

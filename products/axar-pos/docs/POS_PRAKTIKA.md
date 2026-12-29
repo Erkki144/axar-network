@@ -436,6 +436,16 @@ Hinda ega käibemaksu see ei muuda. Laua arve on alati kohapeal.
 - Kood: `dishes.py`, migratsioon 0108. Testid: `tests/test_dish_cards.py`, `tests/test_kitchen_events.py`,
   `tests_e2e/test_dish_cards_ui.py`.
 
+### 4.17 Kontori menüü (#415, omanik 30.12)
+
+- Üks menüü kogu kontorile; „Kontor / Ladu“ ülemine valik kadus. Rühmad on töö järgi: Ülevaade, AI-assistent, Müük ja
+  finantsid, Catering, Tooted ja retseptid, Ladu, Personal, Enesekontroll, Müügikohad ja seadmed, Süsteem ja seadistused.
+- Rühm avaneb oma nime all, korraga üks. Vaateni on kuni kaks vajutust; ühe vaatega rühm on kohe vaade.
+- Arvutis seisab menüü vasakul, telefonis ja tahvlis avaneb see „☰“ alt üle lehe ning nupul on avatud vaate nimi.
+- Vanad nimed jäid otsingusõnadeks, vaadete aadressid ja nuppude tunnused ei muutunud.
+- Nimed ja rühmad on ühes failis `static/office/office-navigation.mjs`. Menüü ei anna õigusi: vaate näitab roll.
+- Rühma avamine ei lae ega kaota midagi; pooleli laotööd näitab sõna „pooleli“ vaate või suletud rühma juures.
+
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 
 1. **Üks peamine järgmine samm on alati kõige suurem nupp.** Ostukorvis on need Sularaha ja Kaart,

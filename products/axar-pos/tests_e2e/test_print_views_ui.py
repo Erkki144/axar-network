@@ -16,11 +16,9 @@ def test_every_view_prints_as_a_sheet_that_says_what_it_is(browser, auth_server)
     p.set_viewport_size({"width": 1366, "height": 768})
     w.visit()
     bad, views = [], 0
-    for area in ("office", "inventory"):
-        p.click("#area-" + area)
-        p.wait_for_timeout(400)
-        keys = p.evaluate("""[...document.querySelectorAll('.inv-tabs [id^=office-tab-], .inv-tabs [data-tab]')]
-            .map((b) => [b.id ? '#' + b.id : `[data-tab="${b.dataset.tab}"]`, b.textContent.trim()])""")
+    for _once in (1,):
+        keys = p.evaluate("""[...document.querySelectorAll('#office-menu [id^=office-tab-], #office-menu [data-tab]')]
+            .map((b) => [b.id ? '#' + b.id : `[data-tab="${b.dataset.tab}"]`, b.querySelector('strong').textContent])""")
         for key, name in keys:
             p.click(key)
             p.wait_for_timeout(500)

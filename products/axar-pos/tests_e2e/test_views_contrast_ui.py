@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import expect
 
-from conftest import Server
+from conftest import Server, office_views
 from test_cashier_ui import add, open_drawer, wait_quote
 from test_till_contrast_ui import LOW_CONTRAST
 
@@ -88,14 +88,10 @@ def test_every_office_tab(browser, srv, w, h, touch):
     ctx = browser.new_context(viewport={"width": w, "height": h}, has_touch=touch, is_mobile=touch)
     p = ctx.new_page()
     p.goto(f"{srv.base}/office/")
-    p.wait_for_selector("#office-tab-recon")
-    tabs = p.locator('[id^="office-tab-"]')
-    ids = [tabs.nth(i).get_attribute("id") for i in range(tabs.count())]
-    assert len(ids) >= 10, ids
     seen = {}
-    for tab in ids:
-        p.click(f"#{tab}")
-        expect(p.locator(f"#{tab}")).to_have_attribute("aria-selected", "true")
+    for tab in office_views(p):
+        p.click(tab)
+        expect(p.locator(tab)).to_have_attribute("aria-current", "page")
         settle(p)
         check(p, tab, seen, 48 if touch or w < 981 else 32)
     assert_clean(seen, (w, h))

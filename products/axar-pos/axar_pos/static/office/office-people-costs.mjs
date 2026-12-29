@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // PEOPLE for the owner: one question per view (docs/discovery/people-office.md). No payroll payment, rates are explicit management inputs.
 import { contractPanel } from './office-people-contracts.mjs';
 import { createShiftEditor } from './office-people-editor.mjs';
@@ -56,7 +57,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
   async function render(body) {
     const mine=++generation;const fresh=root!==body||!body.querySelector('.people-views');root=body;
     const alive=()=>mine===generation&&body.isConnected;
-    if(fresh)body.replaceChildren(el('div','section-label','Töö ja kulud'),el('p','muted','Laadin…'));
+    if(fresh)body.replaceChildren(el('div','section-label',officeLabel('people-costs')),el('p','muted','Laadin…'));
     try {
       const today=(await call('/api/v1/admin/today')).data.business_date;day=day||today;weekDay=weekDay||day;
       const [{data:staff},{data:places},{data:terms},{data:positions},{data:planning}]=await Promise.all([
@@ -77,7 +78,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
         target=null;}
       else if(wasView===view)window.scrollTo(window.scrollX,at);
       if(pendingOpen){const p=pendingOpen;pendingOpen=null;p(box,base);}
-    }catch(e){if(alive())body.replaceChildren(el('div','section-label','Töö ja kulud'),stateBox('error',errText(e)),button('Proovi uuesti','secondary-btn','people-retry',()=>render(body)));}
+    }catch(e){if(alive())body.replaceChildren(el('div','section-label',officeLabel('people-costs')),stateBox('error',errText(e)),button('Proovi uuesti','secondary-btn','people-retry',()=>render(body)));}
   }
   /** Opens a section in its own view: 'week', 'work', 'clock', 'pay', 'portal', 'contracts', 'result', 'close', 'cost', 'shared', 'settings'. */
   function show(section) {
@@ -85,7 +86,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
     view=HOME[section]||'week';target=section===view?null:section;return root?.isConnected?hold(()=>render(root)):undefined;
   }
   function header(body) {
-    const head=el('div','people-head');const nav=el('nav','people-views');nav.setAttribute('aria-label','Töö ja kulude vaated');
+    const head=el('div','people-head');const nav=el('nav','people-views');nav.setAttribute('aria-label',`${officeLabel('people-costs')}: vaated`);
     for(const [id,label] of VIEWS){const b=button(label,'people-view-btn','people-nav-'+id,()=>show(id));if(id===view)b.setAttribute('aria-current','page');nav.append(b);}
     head.append(nav);requestAnimationFrame(()=>{const b=nav.querySelector('[aria-current]');if(b)nav.scrollLeft=b.offsetLeft-(nav.clientWidth-b.offsetWidth)/2;});
     if(view!=='week'&&view!=='settings') {
@@ -103,7 +104,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
     }
     return head;
   }
-  const noPlaces=(box,locations)=>{if(locations.length)return false;box.append(stateBox('warning','Lisa müügikoht vaates „Kohad ja kassad“, et graafikut ja kulusid hallata.'));return true;};
+  const noPlaces=(box,locations)=>{if(locations.length)return false;box.append(stateBox('warning','Lisa müügikoht vaates „Müügikohad ja kassad“, et graafikut ja kulusid hallata.'));return true;};
 
   async function drawWeek(box,base,alive,today) {
     if(noPlaces(box,base.locations)){box.prepend(heading('Nädalagraafik','week'));return true;}

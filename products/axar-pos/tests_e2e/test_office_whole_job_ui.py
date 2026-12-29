@@ -154,7 +154,7 @@ class Work:
             with self.p.expect_response("**/auth/login") as r:
                 self.p.click("#login-submit")
             self.session = r.value.text()
-        self.p.wait_for_selector("#office-nav:not([hidden])")
+        self.p.wait_for_selector("#office-menu [aria-current]", state="attached")
         self.settle()
 
     # ---------------------------------------------------------- the hand
@@ -189,11 +189,11 @@ class Work:
 
 
 def stock(w, tab):
-    w.go("#area-inventory", f"[data-tab={tab}]")
+    w.go(f"[data-tab={tab}]")
 
 
 def office(w, tab):
-    w.go("#area-office", f"#office-tab-{tab}")
+    w.go(f"#office-tab-{tab}")
 
 
 # ------------------------------------------------------------------ the jobs: each is filled and returns its button

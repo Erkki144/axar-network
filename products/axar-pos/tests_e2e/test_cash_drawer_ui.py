@@ -122,5 +122,5 @@ def test_office_shift_day_buttons_move_one_day_and_back_to_today(phone, server):
     assert office.locator("#shift-day").input_value() == today
     expect(office.locator("#shift-today")).to_have_count(0)
     office.reload()                                                    # the office reopens on the last tab
-    expect(office.locator("#office-tab-shifts")).to_have_attribute("aria-selected", "true")
+    expect(office.locator("#office-tab-shifts")).to_have_attribute("aria-current", "page")
     office.close()

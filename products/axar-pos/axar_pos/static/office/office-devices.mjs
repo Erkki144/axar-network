@@ -61,7 +61,7 @@ export function createDevicesOffice({ call, el, stateBox, announce, button, fiel
     const save = button('Loo sidumiskood', 'primary-btn', 'device-new-save', async () => {
       const r = regOf(Number(reg.value));
       if (!name.value.trim()) { refuse(msg, 'Sisesta seadme nimi.', name); return; }
-      if (!r) { refuse(msg, st.registers.length ? 'Vali kassa.' : 'Lisa enne kassa: Kohad ja kassad.', reg); return; }
+      if (!r) { refuse(msg, st.registers.length ? 'Vali kassa.' : 'Lisa enne kassa: Müügikohad ja kassad.', reg); return; }
       try {
         const { data } = await call('/api/v1/admin/enrollment-codes', { method: 'POST', body: {
           location_id: r.location.id, register_id: r.id, device_name: name.value.trim() } });

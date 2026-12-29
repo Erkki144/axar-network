@@ -15,7 +15,7 @@ export function createCateringOffice(ui) {
 
   /** ``open``: an event to go straight to. */
   async function render(body, open = null) {
-    body.replaceChildren(el('div', 'section-label', 'Catering · menüümeister'), el('p', 'muted', 'Laadin sündmusi…'));
+    body.replaceChildren(el('div', 'section-label', 'Catering · sündmused'), el('p', 'muted', 'Laadin sündmusi…'));
     let base;
     try {
       const [offers, warehouses, meta, menus] = await Promise.all([call('/api/v1/inventory/offers'), call('/api/v1/inventory/warehouses'),

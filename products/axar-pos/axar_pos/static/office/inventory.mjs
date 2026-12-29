@@ -1,6 +1,7 @@
 // AXAR ONE — inventory screens (#14): invoice inbox, stock & stock card,
 // recipe editor with live cost. All amounts and costs come from the server;
 // the browser only parses what the user typed and formats what it received.
+import { STOCK_VIEWS } from './office-navigation.mjs';
 import { press } from './once.mjs';
 import { renderOpeningStock } from './opening-stock.mjs';
 import { createFileBox } from './file-box.mjs';
@@ -95,12 +96,7 @@ const slug = (s) => s.normalize('NFKD').replace(/[^\w]+/g, '-').replace(/^-|-$/g
 // crypto.randomUUID is missing where the office is opened without https (a local server by its address)
 export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join(''));
 
-export const INVENTORY_TABS = [['invoices', 'Ostuarved'], ['stock', 'Laoseis'], ['items', 'Kaubad'], ['transfers', 'Liikumised'], ['writeoffs', 'Mahakandmine'],
-  ['counts', 'Inventuur'], ['recipes', 'Retseptid'], ['production', 'Tootmine'], ['allergens', 'Allergeenid'], ['warehouses', 'Laod']];
-
-/** The side menu, by what a person came to do. Every view stands in exactly one group. */
-export const STOCK_GROUPS = [['Riiul', ['stock', 'counts', 'transfers', 'writeoffs']], ['Ost', ['invoices']],
-  ['Köök', ['recipes', 'production', 'allergens']], ['Nimekirjad', ['items', 'warehouses']]];
+export { STOCK_VIEWS as INVENTORY_TABS };
 
 export function createInventory({ api, el, stateBox, announce, ApiError, wholeCompany = () => true, canRebalance = () => false, openRebalance = () => {},
   openProduct = () => {}, openCard = () => {}, at = () => {} }) {
@@ -277,6 +273,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     current = null;
     work.prune([...st.kept.values()].map((k) => k.body).concat([...st.recipes.values()]));
   }
+  /** Something typed in this view is not saved yet: said beside its name in the menu. */
+  const unfinished = (tab) => keptOf(tab).length > 0 || (tab === 'recipes' && st.recipes.size > 0) || (current?.tab === tab && work.in(current.body));
   function keptBar(startOver) {
     const bar = el('div', 'inv-kept'); bar.id = 'inv-kept'; bar.setAttribute('role', 'status');
     const b = el('button', 'secondary-btn', 'Alusta uuesti'); b.type = 'button'; b.id = 'inv-start-over';
@@ -299,16 +297,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const own = keptKey(st.tab, st.card, st.order); const key = st.exact || own !== st.tab ? own : keptOf(st.tab)[0] || own; st.exact = false;
     const aside = st.kept.get(key); st.kept.delete(key);
     const kept = aside && work.in(aside.body) ? aside : null;       // saved while the person was elsewhere: draw it anew
-    const open = (k) => keptOf(k).length > 0 || (k === 'recipes' && st.recipes.size > 0);
-    const tabs = el('div', 'inv-tabs office-tabs'); tabs.setAttribute('role', 'tablist');
-    const page = (body) => { const p = el('div', 'office-page'); p.append(tabs, body); root.append(p); tabs.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' }); };
-    for (const [k, label, group] of STOCK_GROUPS.flatMap(([g, ks]) => ks.map((k, i) => [k, INVENTORY_TABS.find((t) => t[0] === k)[1], i ? null : g]))) {
-      if (group) { const name = el('span', 'office-group', group); name.setAttribute('role', 'presentation'); tabs.append(name); }
-      const b = el('button', `category-btn${st.tab === k ? ' active' : ''}`, k !== st.tab && open(k) ? `${label} · pooleli` : label); b.type = 'button';
-      b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k)); b.dataset.tab = k;
-      b.addEventListener('click', () => { putAside(); st.tab = k; st.card = null; st.count = null; st.order = null; render(root); });
-      tabs.append(b);
-    }
+    const page = (body) => root.append(body);
     if (kept) {
       const { body } = kept; current = { tab: st.tab, body }; st.count = kept.count; st.card = kept.card; st.order = kept.order;
       here();
@@ -1637,7 +1626,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   /** The address of what is on screen: the view, and in the stock the open card or the ordering page. */
   const ORDER_AT = { list: 'tellimine', levels: 'miinimumid' };
   function here() {
-    const label = INVENTORY_TABS.find(([k]) => k === st.tab)?.[1];
+    const label = STOCK_VIEWS.find(([k]) => k === st.tab)?.[1];
     if (st.tab !== 'stock') at(st.tab, null, label);
     else at('stock', st.card ? st.card.item_id : ORDER_AT[st.order] || null, st.card?.name || label);
   }
@@ -2940,7 +2929,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       if (!look.mode || look.mode === 'recipe') for (const x of made) {
         if (q && !lower(x.name).includes(q)) continue;
         const b = el('button', 'inv-offer inv-made'); b.type = 'button'; b.dataset.made = x.name; shown += 1; b.append(el('strong', null, x.name), el('small', null, 'partii retsept'));
-        b.addEventListener('click', () => { st.prodItem = x.id; root.querySelector('[data-tab="production"]').click(); });
+        b.addEventListener('click', () => { st.prodItem = x.id; show('production'); render(root); });
         if (!groups.has('Pooltooted')) groups.set('Pooltooted', []); groups.get('Pooltooted').push(b);
       }
       const names = [...groups.keys()].sort((a, b) => (a === 'Pooltooted') - (b === 'Pooltooted') || groupOrder(a, b)); const out = [];
@@ -3775,5 +3764,5 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     st.card = look?.card ? { item_id: look.card } : null;
     st.order = look?.order === 'tellimine' ? 'list' : look?.order === 'miinimumid' ? 'levels' : null; }
 
-  return { render, refresh, offerPanel, recipePanel, forget, show };
+  return { render, refresh, offerPanel, recipePanel, unfinished, forget, show };
 }

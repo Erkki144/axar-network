@@ -41,7 +41,7 @@ def days_ago(srv, drawer_id: int, days: int) -> str:
 def test_the_office_opens_on_today_with_the_money_of_the_sales_view(page):
     rep = sold(page.srv)["rep"]
     open_first(page)
-    expect(page.locator("#office-tab-today")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#office-tab-today")).to_have_attribute("aria-current", "page")
     net = euro(rep["totals"]["net_cents"])
     expect(page.locator('#today-figures [data-fig="net"] dd')).to_have_text(net)
     expect(page.locator('#today-figures [data-fig="count"] dd')).to_have_text("2")
@@ -77,10 +77,10 @@ def test_goods_below_the_minimum_lead_to_the_stock_view(page):
     open_first(page)
     expect(page.locator('[data-waits="till_entries"]')).to_contain_text("1 kassa kirje vajab")
     page.locator('[data-waits="to_order"]').click()
-    expect(page.locator('[data-tab="stock"]')).to_have_attribute("aria-selected", "true")
-    page.click("#area-office")
+    expect(page.locator('[data-tab="stock"]')).to_have_attribute("aria-current", "page")
+    page.click("#office-tab-today")
     page.locator('[data-waits="till_entries"]').click()
-    expect(page.locator("#office-tab-quarantine")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#office-tab-quarantine")).to_have_attribute("aria-current", "page")
 
 
 def test_no_answer_is_said_and_can_be_asked_again(page):
@@ -97,28 +97,4 @@ def test_nothing_runs_over_the_edge(page, width):
     sold(page.srv)
     page.set_viewport_size({"width": width, "height": 844})
     open_first(page)
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-
-
-def test_the_menu_stands_in_groups_at_the_side_and_slides_on_a_phone(page):
-    open_first(page)
-    expect(page.locator(".office-group")).to_have_text(["Müük ja finantsid", "Catering", "Tooted ja menüüd", "Personal", "Müügikohad ja seadmed", "Kontroll ja seaded"])
-    menu, body = page.locator(".office-tabs"), page.locator("#office-body")
-    page.set_viewport_size({"width": 1280, "height": 900})
-    m, b = menu.bounding_box(), body.bounding_box()
-    assert m["x"] + m["width"] <= b["x"]
-    # Every old route is still one press away, but the rail must never wrap into two columns.
-    buttons = menu.locator("button[role=tab]").all()
-    assert len(buttons) >= 20
-    xs = [n.bounding_box()["x"] for n in buttons]
-    assert max(xs) - min(xs) < 1
-    assert menu.evaluate("(e) => e.scrollWidth <= e.clientWidth + 1")
-    expect(page.locator("#office-tab-catering")).to_have_text("Sündmused ja kalkulatsioonid")
-    expect(page.locator("#office-tab-people-costs")).to_have_text("Tööaeg ja töötasu")
-    page.click("#office-tab-settings")                                   # the last one is one press away too
-    expect(page.locator("#office-tab-settings")).to_have_attribute("aria-selected", "true")
-    page.set_viewport_size({"width": 390, "height": 844})
-    m, b = menu.bounding_box(), body.bounding_box()
-    assert m["y"] + m["height"] <= b["y"] and m["height"] < 80
-    page.click("#office-tab-log" if page.locator("#office-tab-log").count() else "#office-tab-staff")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

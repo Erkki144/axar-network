@@ -9,6 +9,8 @@ import { setUpPrint } from './print.mjs';
 import { said } from './office-words.mjs';
 import { INVENTORY_TABS, createInventory, newKey } from './inventory.mjs';
 import { createAddress } from './address.mjs';
+import { createMenu } from './menu.mjs';
+import { officeGroup } from './office-navigation.mjs';
 import { createSearch } from './office-search.mjs';
 import { createLive } from './office-live.mjs';
 import { createOffice } from './office.mjs';
@@ -102,11 +104,11 @@ const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, who
   canRebalance: () => S.me?.demo === true || S.me?.roles?.includes('owner'),
   openRebalance: () => toOffice('intelligence',{aiTool:'order_advice'}),
   openProduct: (id) => toOffice('catalog', { product: id }), openCard: (id) => toInventory('stock', { card: id }),
-  at: (...a) => address.at('inventory', ...a) });
+  at: (tab, id, label) => { address.at('inventory', tab, id, label); menu.at(`inventory:${tab}`, label); } });
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   openStock: (look) => { toInventory('stock', look); },
   recipePanel: (...a) => inventoryUi.recipePanel(...a),
-  at: (...a) => address.at('office', ...a),
+  at: (tab, id, label) => { address.at('office', tab, id, label); menu.at(tab, label); },
   rendered: () => live.clear(),
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
@@ -125,7 +127,7 @@ const toInventory = (tab, look) => { inventoryUi.show(tab, look); showArea('inve
 const searchUi = createSearch({ box: $('office-search-box'), input: $('office-search'), panel: $('office-search-hits'), api, el,
   errText: (e) => said(e) || e.message,
   views: () => [...officeUi.views().map((v) => ({ ...v, go: () => toOffice(v.tab || v.key, v.at) })),
-    ...INVENTORY_TABS.map(([k, label]) => ({ key: `inventory:${k}`, label, group: 'Ladu', go: () => toInventory(k) }))],
+    ...INVENTORY_TABS.map(([k, label]) => ({ key: `inventory:${k}`, label, group: officeGroup(`inventory:${k}`), go: () => toInventory(k) }))],
   open: {
     product: (p) => toOffice('catalog', { product: p.id }),
     item: (i) => toInventory('items', { sel: i.active ? 'all' : 'off', q: i.sku }),
@@ -135,11 +137,16 @@ const searchUi = createSearch({ box: $('office-search-box'), input: $('office-se
     receipt: (q) => toOffice('invoices', { receipt: q }),
   } });
 
+const menu = createMenu({ box: $('office-menu'), opener: $('office-menu-open'), el,
+  has: (key) => key.startsWith('inventory:') || officeUi.can(key),
+  unfinished: (key) => key.startsWith('inventory:') && inventoryUi.unfinished(key.slice(10)),
+  go: (key) => (key.startsWith('inventory:') ? toInventory(key.slice(10)) : toOffice(key)) });
+
 setUpPrint({ button: $('office-print'), root: $('office-root'), me: () => S.me });
 
 function renderLogin(message) {
   $('office-search-box').hidden = true; searchUi.clear();
-  $('office-nav').hidden = true; $('office-print').hidden = true; $('office-logout').hidden = true; $('office-who').hidden = true;
+  menu.show(false); $('office-print').hidden = true; $('office-logout').hidden = true; $('office-who').hidden = true;
   const root = $('office-root');
   const form = el('form', 'office-login'); form.id = 'office-login-form';
   form.append(el('h1', null, 'Kontori sisselogimine'),
@@ -176,7 +183,7 @@ async function signedIn() {
   const person = `${data.tenant_id}/${data.staff_id}`;
   if (S.person !== person) { if (S.person) address.clear(); forgetPerson(); S.cursor = null; }        // another company counts its changes from another number
   S.person = person;
-  $('office-search-box').hidden = false; $('office-nav').hidden = false; $('office-print').hidden = false; $('office-logout').hidden = false;
+  $('office-search-box').hidden = false; menu.show(true); $('office-print').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
   $('announcer').textContent = 'Kontori sisselogimine õnnestus';                 // read aloud; who can see sees the office
   if (!address.go()) showArea(S.area);
@@ -185,7 +192,6 @@ async function signedIn() {
 
 function showArea(area) {
   S.area = area; live.clear();
-  document.querySelectorAll('[data-area]').forEach((b) => b.classList.toggle('active', b.dataset.area === area));
   const root = $('office-root'); root.replaceChildren();
   if (area === 'inventory') inventoryUi.render(root); else officeUi.render(root);
 }
@@ -242,7 +248,6 @@ async function startLive() {
 
 // ------------------------------------------------------------------ start
 
-document.querySelectorAll('[data-area]').forEach((b) => b.addEventListener('click', () => showArea(b.dataset.area)));
 $('office-logout').addEventListener('click', () => logout());
 
 (async function start() {

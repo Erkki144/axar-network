@@ -361,7 +361,7 @@ def owner_publishes_the_safety_plan(day, office):
 
 def invoice(office, no, supplier, place, lines, new=()):
     """One purchase invoice, posted. ``lines``: goods -> (quantity, cents)."""
-    office.click("#area-inventory")
+    office.click('[data-tab="invoices"]')
     office.click('[data-tab="invoices"]')
     office.click("#new-invoice")
     known = office.locator("#inv-supplier option", has_text=supplier)
@@ -398,7 +398,7 @@ def owner_makes_the_menu(day, office):
     ok(office.ask("POST", "/api/v1/inventory/items", json={"sku": "SUPIPOHI", "name": "Supipõhi", "uom": "l", "kind": "ingredient"}))
     office.reload()                                     # the office reads the list of goods when it opens,
     day.office_sign_in(office, "Mari")                  # and a reloaded office asks who is there
-    office.click("#area-inventory")
+    office.click('[data-tab="invoices"]')
     _recipe(office, SOUP, "Supipõhi (l)", "0,25")
     office.locator(f'.inv-offer[data-offer="{LEMONADE}"]').click()
     office.select_option("#link-item", label="Limonaadipudel")
@@ -443,7 +443,7 @@ def mart_sees_and_changes_nothing_of_sadam(day, office):
     b, today = day.place["B"], day.clock.day.isoformat()
     for tab in ("staff", "people-costs", "devices", "settings"):
         expect(office.locator(f"#office-tab-{tab}")).to_have_count(0)
-    office.click("#area-office")
+    office.click("#office-tab-today")
     for tab in ("today", "sales", "shifts", "team-board", "places"):
         office.click(f"#office-tab-{tab}")
         expect(office.locator("#office-body")).not_to_contain_text("Laadin")
@@ -688,7 +688,7 @@ def cook_and_waiter_reach_no_pay_and_no_prices(day):
         assert set(answers.values()) <= {401, 403}, (who, answers)
         page.goto(f"{day.srv.base}/office/")            # the till's sign-in opens nothing here
         expect(page.locator("#login-submit")).to_be_visible()
-        expect(page.locator("#office-nav")).to_be_hidden()
+        expect(page.locator("#office-menu")).to_be_hidden()
 
 
 def piret_sells_at_sadam(day):
@@ -706,7 +706,7 @@ def piret_sells_at_sadam(day):
 # ---------------------------------------------------------------- 15:00 the shelf, 17:00 the evening
 
 def mart_counts_the_lemonade(day, office, want):
-    office.click("#area-inventory")
+    office.click('[data-tab="invoices"]')
     office.click('[data-tab="counts"]')
     expect(office.locator("#cnt-wh option")).to_have_count(1)       # his own stock only
     office.fill("#cnt-note", "Limonaad üle loetud")
@@ -748,7 +748,7 @@ def mart_approves_the_hours(day):
 
 
 def close_the_day(office, place):
-    office.click("#area-office")
+    office.click("#office-tab-today")
     office.click("#office-tab-shifts")
     office.click(f"#z-close-{place['id']}")
     office.click(f"#z-confirm-{place['id']}")
@@ -796,7 +796,7 @@ def the_screens_say_the_same(day, office, want, own_place_only):
     """What a person reads: Täna, Müük and the day's Z. Mart reads place A, Mari the company."""
     a, b = want["A"], want["B"]
     net, vat = (a[k] if own_place_only else a[k] + b[k] for k in ("net", "vat"))
-    office.click("#area-office")
+    office.click("#office-tab-today")
     office.click("#office-tab-today")
     expect(office.locator('#today-figures [data-fig="net"] dd')).to_have_text(f"{told(net)} €")
     if not own_place_only:
@@ -809,7 +809,7 @@ def the_screens_say_the_same(day, office, want, own_place_only):
     office.click("#office-tab-shifts")
     shift = office.locator("#shift-list li", has_text="Kesklinn")
     expect(shift.locator('[data-fig="counted"] dd')).to_have_text(re.compile(re.escape(f"{told(a['drawer'])} €")))
-    office.click("#area-inventory")
+    office.click('[data-tab="invoices"]')
     office.click('[data-tab="stock"]')
     stock = a["stock_value"] if own_place_only else a["stock_value"] + b["stock_value"]
     expect(office.locator("#inv-body .inv-total")).to_contain_text(f"{told(stock)} €")

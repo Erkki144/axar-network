@@ -62,7 +62,7 @@
   }
   const nav = navEls.map((el, i) => ({ name: name(el), selected: selected(el), tag: el.tagName.toLowerCase(),
     group: clean(el.closest("nav,[role=navigation],[role=tablist],[role=menubar],[role=menu]")?.getAttribute("aria-label") || ""),
-    index: i, disabled: !!(el.disabled || el.getAttribute("aria-disabled") === "true"), ...(rootOnceSelector && el.matches(rootOnceSelector) && el.id
+    index: i, ...(el.hasAttribute("aria-expanded") ? { expanded: el.getAttribute("aria-expanded") === "true" } : {}), disabled: !!(el.disabled || el.getAttribute("aria-disabled") === "true"), ...(rootOnceSelector && el.matches(rootOnceSelector) && el.id
       ? { root_once_id: el.id } : {}) })).filter((n) => n.name);
 
   const buttons = all("button,[role=button],input[type=button],input[type=submit]")

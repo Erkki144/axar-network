@@ -60,7 +60,7 @@ function before(root) {
     document.title = (only?.name || node.dataset.name || title).replace(/[:/\\]/g, '-');
     if (node.matches('.paper, .paper-sheet')) return;
   } else leaveOutForms(root);
-  const view = root.querySelector('.inv-tabs .active')?.textContent.trim() || 'Kontor'; const now = when(new Date().toISOString());
+  const view = document.querySelector('#office-menu [aria-current] strong')?.textContent.trim() || 'Kontor'; const now = when(new Date().toISOString());
   head = make('div', 'print-head');
   head.append(make('strong', null, company()), make('span', null, view), make('span', null, `Prinditud ${now}`));
   if (!node) {

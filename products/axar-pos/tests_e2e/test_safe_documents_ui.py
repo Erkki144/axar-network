@@ -50,14 +50,15 @@ def test_an_owner_has_the_whole_office_menu_in_sight(browser,auth_server):
     page.fill("#login-tenant","demo");page.fill("#login-user","owner");page.fill("#login-password",OWNER_PW)
     page.fill("#login-totp",auth.totp_at(auth_server.env["_TOTP"],int(time.time())//30+1));page.click("#login-submit")
     expect(page.locator("#today-figures")).to_be_visible()
-    rows=page.locator(".office-tabs .category-btn")
-    expect(rows).to_have_count(23)
+    menu=page.locator("#office-menu");rows=menu.locator("button:visible")
+    expect(menu.locator('[id^="office-tab-"], [data-tab]')).to_have_count(33)
+    page.click('[data-group="Ladu"]')                     # the longest group
     for height in (720,800,1079,1080):
         page.set_viewport_size({"width":1280,"height":height})
-        last=rows.last.bounding_box();menu=page.locator(".office-tabs")
+        last=rows.last.bounding_box()
         assert last["y"]+last["height"]<=height,(height,last)
         assert menu.evaluate("m=>m.scrollHeight<=m.clientHeight"),height
-        low=page.evaluate("[...document.querySelectorAll('.office-tabs .category-btn')].filter(b=>b.offsetHeight<32||b.scrollWidth>b.clientWidth).map(b=>b.textContent)")
+        low=page.evaluate("[...document.querySelectorAll('#office-menu button')].filter(b=>b.checkVisibility()).filter(b=>b.offsetHeight<32||b.scrollWidth>b.clientWidth).map(b=>b.textContent)")
         assert not low,(height,low)                       # 32 px for a mouse, no name cut off
     ctx.close()
 

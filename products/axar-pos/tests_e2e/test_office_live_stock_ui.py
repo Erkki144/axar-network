@@ -18,7 +18,7 @@ def test_a_change_between_the_list_and_the_live_channel_is_shown(page):  # noqa:
     held, opened = [], threading.Event()
     p.route("**/api/v1/events/stream**", lambda r: (held.append(r), opened.set()) if not held else r.continue_())
     p.goto(f"{srv.base}/office/")
-    p.click("#area-inventory")
+    p.click('[data-tab="invoices"]')
     p.locator('[data-tab="stock"]').click()
     expect(p.locator("#inv-body")).to_contain_text("Laos pole veel midagi")
     assert opened.is_set()

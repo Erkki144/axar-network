@@ -163,7 +163,7 @@ def _bistro_day(browser, tmp_path, db):
             expect(pending).to_have_count(left)
 
         # ------------------------------------------------------------ morning: goods arrive in packs
-        office.click("#area-inventory")
+        office.click('[data-tab="invoices"]')
         _invoice_in_packs(office, "T-1", "Talu OÜ", "Kartul", "ingredient", "kg", "Kott 25 kg", "25", "2",
                           "40,00", "= 50 kg")
         _invoice_in_packs(office, "J-1", "Joogid OÜ", "Cola pudel", "resale", "pcs", "Kast 24 tk", "24", "1",
@@ -233,7 +233,7 @@ def _bistro_day(browser, tmp_path, db):
 
         # ------------------------------------------------------------ afternoon: breakage and the stocktake
         mart.on("dialog", lambda d: d.accept())                                  # "Kinnita inventuur?" -> yes
-        mart.click("#area-inventory")
+        mart.click('[data-tab="invoices"]')
         mart.click('[data-tab="writeoffs"]')
         mart.select_option("#wo-item", label="Cola pudel (tk)")
         mart.select_option("#wo-reason", value="damaged")

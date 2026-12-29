@@ -498,7 +498,7 @@ def test_unsaved_stock_work_waits_for_its_own_person_only(browser, auth_server):
     answer = {}
     page.on("response", lambda r: answer.update(body=r.text()) if r.url.endswith("/auth/login") and r.ok else None)
     _office_login(page, auth_server)
-    page.click("#area-inventory")
+    page.click('[data-tab="invoices"]')
 
     def write(name):
         page.click('[data-tab="warehouses"]')
