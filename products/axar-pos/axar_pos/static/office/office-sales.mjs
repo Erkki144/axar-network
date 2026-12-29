@@ -3,7 +3,7 @@
 // Read only. Every amount comes from the server and matches the day closing (Z)
 // and the invoice log; this screen adds nothing up. The comparison is the same
 // weekdays earlier (a Monday against a Monday).
-import { day, today as localDay, when } from '../one/dates.mjs';
+import { clock, day, today as localDay, when } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
 const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht']];
@@ -42,8 +42,23 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     } catch (e) { if (mine === asked) out.replaceChildren(stateBox('error', errText(e))); }
   }
 
+  /** Something was sold meanwhile: the same period again, the chosen dates, place and split stay as they are. */
+  async function reread(body) {
+    const nav = body.querySelector('.day-nav'); const out = body.querySelector('#sales-out');
+    if (!nav || !out || !st.places) return;
+    const mine = ++asked;
+    try {
+      const { data } = await call(`/api/v1/admin/sales-report?${query()}`);
+      if (mine !== asked || !out.isConnected) return;
+      const at = out.contains(document.activeElement) ? document.activeElement.id : null;
+      body.setAttribute('aria-live', 'off');                    // not read aloud after every sale
+      draw(body, nav, out, data);
+      if (at) document.getElementById(at)?.focus({ preventScroll: true });
+    } catch { /* the old numbers stay, with the time they are from */ }
+  }
+
   function draw(body, nav, out, rep) {
-    if (st.places.length > 1) {
+    if (st.places.length > 1 && !nav.querySelector('#sales-place')) {
       const place = el('select'); place.id = 'sales-place';
       place.append(new Option('Kõik kohad', ''), ...st.places.map((p) => new Option(p.name, String(p.id))));
       place.value = st.place;
@@ -73,8 +88,9 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       const b = button(label, 'category-btn', `sales-by-${key}`, () => show(key));
       b.setAttribute('aria-pressed', 'false'); splits.append(b);
     }
+    const at = el('p', 'muted', `Seis kell ${clock(new Date().toISOString())}.`); at.id = 'sales-at';
     splits.append(button('Laadi CSV', 'secondary-btn', 'sales-csv', download));
-    out.replaceChildren(dl, compared(rep), splits, holder);
+    out.replaceChildren(dl, compared(rep), at, splits, holder);
     show(st.split);
   }
 
@@ -132,5 +148,5 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     } catch (e) { announce(errText(e)); }
   }
 
-  return { render };
+  return { reread, render };
 }

@@ -58,7 +58,7 @@ const SOLD_AS_ET = { recipe: 'keskuses müüdud retseptitootena', item: 'keskuse
 const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus', drawer_open: 'Vahetuse avamine', cash_move: 'Sularaha liikumine', drawer_close: 'Vahetuse sulgemine' };
 const DRAWER_CASH_ET = { drawer_open: 'algraha', cash_move: 'summa', drawer_close: 'loetud raha' };
 
-export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, openStock = () => {}, me = () => null }) {
+export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, openStock = () => {}, me = () => null, rendered = () => {} }) {
   const st = { tab: recalled(), token: null, report: null, trace: null, busy: false };
   let root = null;
   const drafts = createDrafts(el);
@@ -112,6 +112,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
 
   async function render(container) {
+    rendered();
     root = container; root.replaceChildren();
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
     // A tab the server would refuse is not offered at all (the server still decides).
@@ -752,5 +753,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     if (at.product) catalogUi.show(at.product);
   }
 
-  return { render, views, choose, forget, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
+  // What others change (office-live.mjs): a view that is only read can read itself again.
+  const reading = { today: todayUi, sales: salesUi };
+  const live = { tab: () => st.tab, reads: () => Boolean(reading[st.tab]) && !needsLogin(), redraw: () => render(root),
+    reread: () => { const body = root?.querySelector('#office-body'); return body ? reading[st.tab]?.reread(body) : null; } };
+  return { render, views, choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
 }

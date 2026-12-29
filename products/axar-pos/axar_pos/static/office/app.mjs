@@ -8,6 +8,7 @@
 import { said } from './office-words.mjs';
 import { INVENTORY_TABS, createInventory, newKey } from './inventory.mjs';
 import { createSearch } from './office-search.mjs';
+import { createLive } from './office-live.mjs';
 import { createOffice } from './office.mjs';
 import { press } from './once.mjs';
 import { forgetLists } from './lists.mjs';
@@ -76,6 +77,7 @@ async function api(path, { method = 'GET', body, headers = {}, binary = false } 
   let data;
   try { data = res.ok && binary ? await res.blob() : isJson ? await res.json() : await res.text(); }
   catch { if (res.ok) throw lost('Serveri vastus katkes.'); data = null; }
+  if (saves && res.ok) live.saved();
   if (saves && res.status < 500) unsure.delete(what);
   else if (saves && !unsure.has(what)) unsure.set(what, { key, at: Date.now() });      // 502, 504: nobody knows whether it was saved
   if (!res.ok) {
@@ -94,9 +96,11 @@ const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, who
   openRebalance: () => toOffice('intelligence',{aiTool:'order_advice'}) });
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   openStock: () => { toInventory('stock'); },
+  rendered: () => live.clear(),
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
 let officeUi = newOffice();
+const live = createLive({ button: $('office-news'), root: $('office-root'), ui: () => officeUi, onScreen: () => S.me && S.area === 'office' });
 /** Nothing of one person is left for the next: no unsaved work, no PIN, key or code that was shown once (F97). */
 function forgetPerson() { forgetLists(); inventoryUi.forget(); officeUi = newOffice(); }
 
@@ -152,7 +156,7 @@ async function signedIn() {
   S.me = data;
   // Signed out by time: the same person finds the unsaved work again. Anybody else finds nothing of it.
   const person = `${data.tenant_id}/${data.staff_id}`;
-  if (S.person !== person) forgetPerson();
+  if (S.person !== person) { forgetPerson(); S.cursor = null; }        // another company counts its changes from another number
   S.person = person;
   $('office-search-box').hidden = false; $('office-nav').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
@@ -162,7 +166,7 @@ async function signedIn() {
 }
 
 function showArea(area) {
-  S.area = area;
+  S.area = area; live.clear();
   document.querySelectorAll('[data-area]').forEach((b) => b.classList.toggle('active', b.dataset.area === area));
   const root = $('office-root'); root.replaceChildren();
   if (area === 'inventory') inventoryUi.render(root); else officeUi.render(root);
@@ -184,7 +188,7 @@ async function logout(message) {
 // The office listens only to invalidations (ids, never data) and re-reads the
 // stock view through the permission-checked API.
 
-function stopLive() { if (S.live) S.live.abort(); S.live = null; }
+function stopLive() { live.stop(); if (S.live) S.live.abort(); S.live = null; }
 
 async function startLive() {
   stopLive();
@@ -200,13 +204,15 @@ async function startLive() {
       let i;
       while ((i = buf.indexOf('\n\n')) >= 0) {
         const frame = buf.slice(0, i); buf = buf.slice(i + 2);
-        let type = '', id = null;
+        let type = '', id = null, mine = false;
         for (const line of frame.split('\n')) {
           if (line.startsWith('event:')) type = line.slice(6).trim();
           else if (line.startsWith('id:')) id = line.slice(3).trim();
+          else if (id && line.startsWith('data:')) { try { mine = JSON.parse(line.slice(5)).mine === true; } catch { /* then it is news */ } }
           else if (type === 'hello' && line.startsWith('data:')) { try { S.cursor ??= JSON.parse(line.slice(5)).seq; } catch { /* ignore */ } }
         }
         if (id) S.cursor = Number(id);
+        if (type) live.heard(type, mine);
         // hello = the channel is open now: re-read what is on screen, as the till does. What was booked after
         // the screen was read but before this came to neither of them (F91).
         if ((type === 'hello' || type.startsWith('stock.')) && S.area === 'inventory') inventoryUi.refresh();

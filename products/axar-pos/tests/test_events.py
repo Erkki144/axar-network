@@ -439,3 +439,17 @@ def test_inprocess_worker_runs_with_the_app_lifespan(settings):
     threads = [t.name for t in __import__("threading").enumerate()]
     assert "axar-worker" not in threads                                  # stopped on shutdown
     app.state.engine.dispose(); app.state.admin_engine.dispose()
+
+
+def test_the_feed_says_what_this_very_session_did():
+    """A screen is not told its own save as news; without a session (demo, a consumer) it is always news."""
+    def ev(actor):
+        return OutboxEvent(recorded_seq=1, type="pos.sale.completed", aggregate_type="sale", aggregate_id="1",
+                           aggregate_version=1, location_id=1, actor=actor)
+    mine = '{"kind":"staff","session_id":"s1","staff_id":"x"}'
+    assert events.invalidation(ev(mine), "s1")["mine"] is True
+    assert events.invalidation(ev(mine), "s2")["mine"] is False
+    assert not {"actor", "session_id", "staff_id"} & set(events.invalidation(ev(mine), "s2"))
+    for nobody in (None, '{"kind":"system"}', '{"kind":"staff","session_id":null}'):
+        assert events.invalidation(ev(nobody), None)["mine"] is False
+        assert events.invalidation(ev(nobody), "s1")["mine"] is False
