@@ -10,7 +10,7 @@
 //   of the tenant sees the same bill. Each edit is a compare-and-swap on the
 //   order version, so a stale device gets 409 and reloads instead of
 //   overwriting; paying a bill closes it in the same server transaction.
-import { clockPanel } from './people-clock.mjs';
+import { clockPanel, clockUnsure } from './people-clock.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
@@ -1308,6 +1308,7 @@ const MODE_PERMS = { express: ['sale'], tables: ['orders'], kitchen: ['kitchen.r
   manager: ['drawer', 'sales.read'] };
 // The view "Vahetus" also holds everybody's own clock: whoever is signed in by name comes there to start and end work.
 const hasOwnClock = () => AUTH.mode === 'server' && !!AUTH.me?.staff_id;
+const clockScope = () => (AUTH.me && AUTH.session ? AUTH.me.tenant_id + ':' + AUTH.me.staff_id + ':' + AUTH.deviceInfo?.id : null);
 const hasPermFor = (m) => (MODE_PERMS[m] || []).some(can);
 const modeAllowed = (m) => hasPermFor(m) || (m === 'manager' && hasOwnClock());
 const firstAllowedMode = () => (!can('sale') && can('kitchen.update') ? 'kitchen' : VIEW_MODES.find(modeAllowed) || 'express');
@@ -2086,8 +2087,7 @@ async function renderManager() {
   close.addEventListener('click', closeDrawerDialog);
   actions.append(close, guideSetting());
   const salesBox = el('section'); salesBox.id = 'sales-list';
-  if(hasOwnClock())root.append(clockPanel({api,el,stateBox,
-    staffScope:()=>AUTH.me&&AUTH.session?AUTH.me.tenant_id+':'+AUTH.me.staff_id+':'+AUTH.deviceInfo?.id:null}));
+  if(hasOwnClock())root.append(clockPanel({api,el,stateBox,staffScope:clockScope}));
   if (!hasPermFor('manager')) { root.append(guideSetting()); return; }   // a cook: the own clock, no drawer and no sales
   root.append(stats, actions, receiptLookup(), salesBox);
   stats.append(el('p', 'muted-p', 'Laadin aruannet…'));
@@ -3992,8 +3992,10 @@ async function loadWorkspace() {
   BOOT.ready = true;
   const want = BOOT.wantMode; BOOT.wantMode = null;      // a view tapped while loading wins over the saved one
   renderNavPermissions();
-  activateMode(want || view?.mode || firstAllowedMode());
-  if (view?.tableId && (!want || want === view.mode)) await restoreTable(view.tableId);
+  // An unsure clock press comes first: with one more press the person is on the clock, or sees that they already are.
+  const unsure = hasOwnClock() && clockUnsure(clockScope()) ? 'manager' : null;
+  activateMode(want || unsure || view?.mode || firstAllowedMode());
+  if (view?.tableId && S.mode === view.mode) await restoreTable(view.tableId);
   if (restored) { scheduleQuote(); announce(`Ostukorv taastati (${restored} toodet).`); }
   checkPendingJournal(); // crash/reload recovery before any new sale
   startLive();

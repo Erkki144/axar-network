@@ -353,3 +353,34 @@ def test_a_cook_starts_and_ends_work_on_the_kitchen_screen(browser, auth_server,
     page.click("#clock-end")
     expect(page.locator("#clock-start")).to_be_visible()
     assert errors == []
+
+
+def test_a_clock_press_without_an_answer_is_the_first_thing_after_the_next_sign_in(browser, auth_server):  # noqa: F811
+    """The kitchen screen says nothing about it, so a cook could work a whole day off the clock."""
+    add_cook(auth_server)
+    page = device(browser, auth_server, "KASSA2", "Köögiekraan", {"width": 1280, "height": 800}, [])
+    pin_login(page, LIIS)
+    page.click('[data-mode="manager"]')
+    expect(page.locator("#clock-start")).to_be_visible()
+
+    def lose(route):
+        if route.request.method != "POST":
+            return route.fallback()
+        route.fetch()                                          # the server has it, the till never hears
+        return route.abort()
+    page.route("**/api/v1/people/punches", lose)
+    page.click("#clock-start")
+    expect(page.locator("#clock-refresh")).to_be_visible()
+    page.unroute("**/api/v1/people/punches")
+    page.click("#lock-button")
+    pin_login(page, LIIS)
+    expect(page.locator("#people-clock")).to_contain_text("Eelmise toimingu vastus on kontrollimata.")
+    page.click("#clock-retry")
+    expect(page.locator("#clock-end")).to_be_visible()
+    page.click("#lock-button")
+    pin_login(page, LIIS)
+    expect(page.locator('[data-mode="kitchen"]')).to_have_attribute("aria-current", "page")
+    punches = page.evaluate("""async () => (await (await fetch('/api/v1/people/punches', { headers: {
+        'X-Device-Token': localStorage.getItem('axar.one.device.v1'),
+        Authorization: 'Bearer ' + sessionStorage.getItem('axar.one.session.v1') } })).json()).status""")
+    assert punches == "working"
