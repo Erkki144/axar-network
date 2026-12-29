@@ -916,13 +916,30 @@ def own_list(s: Session, tenant_id: str, location_id: int, *, actor: str, now: d
     return pl
 
 
+def _only_theirs(s: Session, tenant_id: str, wanted: list[dict], places: frozenset) -> None:
+    """Owner 28.12: the manager of a place may propose what that place charges, and nothing that reaches further:
+    not the base price, not another place, not a price list that another place uses too or that nobody uses."""
+    for w in wanted:
+        if w.get("price_list_id") is not None:
+            used_at = set(s.scalars(select(Location.id).where(Location.tenant_id == tenant_id,
+                                                              Location.price_list_id == w["price_list_id"])))
+        else:
+            used_at = {w["location_id"]} if w.get("location_id") is not None else set()
+        if not used_at or not used_at <= places:
+            raise Forbidden("the manager of a place proposes prices of the own place only")
+
+
 def propose_product_prices(s: Session, tenant_id: str, product_id: int, wanted: list[dict], *, actor: str, now: datetime,
-                           valid_from: datetime | None = None, reason: str | None = None) -> list[PriceVersion]:
+                           valid_from: datetime | None = None, reason: str | None = None,
+                           places: frozenset | None = None) -> list[PriceVersion]:
     """Several prices of one product, all or none. Each of ``wanted`` is for the base (neither id), for a list
     (``price_list_id``) or for a place that has no list yet (``location_id``), and says ``price_cents``, "not sold"
     (None) or ``follows_base``. The person's own waiting proposal for the same place is replaced; another person's
-    must be decided first. Nothing here changes what a till charges: that takes the second person's approval."""
+    must be decided first. Nothing here changes what a till charges: that takes the second person's approval.
+    ``places``: the places of a place manager; None = the whole company."""
     _turn(s, tenant_id, "prices")
+    if places is not None:
+        _only_theirs(s, tenant_id, wanted, places)
     p = _product(s, tenant_id, product_id)
     out: list[PriceVersion] = []
     seen: set[int | None] = set()
