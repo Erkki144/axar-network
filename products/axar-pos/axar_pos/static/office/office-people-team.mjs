@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // Operational team board only. No private HR, payroll or grant changes.
 import { teamClock } from './office-team-clock.mjs';
 import { clock as time } from '../one/dates.mjs';
@@ -14,7 +15,7 @@ export function createPeopleTeamOffice({call,el,stateBox,button,field,errText,op
     try {
       const {data}=await call('/api/v1/admin/people/team-board'+(day?'?day='+day:''));
       if(mine!==generation||!body.isConnected)return;day=data.day;
-      const title=el('h2','today-title','Meeskond');const controls=el('div','inv-form people-form-grid');
+      const title=el('h2','today-title',officeLabel('team-board'));const controls=el('div','inv-form people-form-grid');
       const date=el('input');date.type='date';date.id='team-date';date.value=day;
       date.addEventListener('change',()=>{day=date.value||day;render(body);});
       const filter=el('select');filter.id='team-location';for(const [v,t] of [['','Kõik lubatud müügikohad'],...data.locations.map(x=>[String(x.id),x.name])]){const o=el('option',null,t);o.value=v;filter.append(o);}filter.value=place;

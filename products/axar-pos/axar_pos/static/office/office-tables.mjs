@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: tables and the floor map of each place (owner 09.12, "saalikaart").
 //
 // The office draws the room as a grid: tap a table, then tap an empty square to move it
@@ -31,7 +32,7 @@ export function createTablesOffice({ call, el, stateBox, announce, button, field
 
   /** From what was read last: opening and closing a form asks nothing of the server and takes no time. */
   function draw(body) {
-    body.replaceChildren(el('div', 'section-label', 'Lauad ja saalikaart'),
+    body.replaceChildren(el('div', 'section-label', officeLabel('tables')),
       el('p', 'muted', 'Puuduta lauda ja siis tühja ruutu, et laud sinna tõsta. Puuduta tühja ruutu, et sinna uus laud lisada. ' +
         'Kassa näitab laudu samas kohas ja värviga: köögis, valmis – vii lauda, osaliselt tasutud.'));
     if (st.msg) { body.append(stateBox(st.msg[0], st.msg[1])); st.msg = null; }

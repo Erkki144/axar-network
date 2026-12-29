@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: places (outlets) and their tills (#27, first slice).
 //
 // A new company is set up in the browser, no SQL: the owner adds a place and its tills,
@@ -35,7 +36,7 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
 
   /** From what was read last: opening and closing a form asks nothing of the server and takes no time. */
   function draw(body) {
-    body.replaceChildren(el('div', 'section-label', 'Kohad ja kassad'),
+    body.replaceChildren(el('div', 'section-label', officeLabel('places')),
       el('p', 'muted', `${st.canAdd ? 'Lisa müügikohad ja nende kassad. Uus koht saab kohe oma lao.' : 'Siin on sinu koht ja selle kassad.'} ` +
         'Kood on püsiv (aruanded, import); nime saab muuta. Kassat ei kustutata, see lülitatakse välja – tšekid ja päevik jäävad alles. ' +
         `Uus kassa müüb, kui ${READY()}.`));

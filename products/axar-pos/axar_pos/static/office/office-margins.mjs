@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: how much of the price the ingredients cost, and which offers cost too much (margin_guard.py).
 //
 // The server does the sums and names the reason and the lowest price that is enough; here the person agrees or types
@@ -21,14 +22,14 @@ export function createMarginsOffice({ call, el, stateBox, announce, button, fiel
     if (!body.querySelector('#margins')) body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     let data;
     try { ({ data } = await call('/api/v1/pricing/margins')); } catch (e) {
-      body.replaceChildren(el('div', 'section-label', 'Toorainekulu'), stateBox('error', errText(e)),
+      body.replaceChildren(el('div', 'section-label', officeLabel('margins')), stateBox('error', errText(e)),
         button('Proovi uuesti', 'secondary-btn', 'margins-refresh', () => render(body)));
       return;
     }
     if (!body.isConnected) return;
     const box = el('div'); box.id = 'margins';
     const head = el('div', 'inv-head');
-    head.append(el('div', 'section-label', 'Toorainekulu'), button('Värskenda', 'secondary-btn', 'margins-refresh', () => render(body)));
+    head.append(el('div', 'section-label', officeLabel('margins')), button('Värskenda', 'secondary-btn', 'margins-refresh', () => render(body)));
     box.append(head, el('p', 'muted', 'Kui suure osa müügihinnast võtab tooraine. Hind on arvestatud ilma käibemaksuta, kulu on sama mis retsepti lehel.'));
     if (st.msg) { box.append(stateBox('ok', st.msg)); st.msg = null; }
     box.append(...limitForms(data, body));

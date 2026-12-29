@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: losses of a period (button audit G9).
 //
 // Two kinds of loss are recorded at the till with a reason and an approver:
@@ -29,7 +30,7 @@ export function createLossesOffice({ call, el, stateBox, button, field, errText,
       button('Eile', 'secondary-btn', 'losses-yesterday', () => set(shift(today, -1), shift(today, -1))),
       button('7 päeva', 'secondary-btn', 'losses-week', () => set(shift(today, -6), today)),
       button('See kuu', 'secondary-btn', 'losses-month', () => set(`${today.slice(0, 8)}01`, today)));
-    body.replaceChildren(el('div', 'section-label', 'Kaod'),
+    body.replaceChildren(el('div', 'section-label', officeLabel('losses')),
       el('p', 'muted', 'Maha kantud tagastused (kaup ei läinud lattu tagasi) ja köögile saadetud, hiljem tühistatud road – ' +
         'põhjuse, kassapidaja ja kinnitanud juhatajaga. Tühistusel hinda ei salvestata, seepärast on see kogusena.'),
       quick, el('p', 'muted-p', 'Laadin…'));

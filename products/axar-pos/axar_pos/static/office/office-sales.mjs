@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: sales of a period by product, hour, person and place.
 //
 // Read only. Every amount comes from the server and matches the day closing (Z)
@@ -36,7 +37,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       button('7 päeva', 'secondary-btn', 'sales-week', () => set(shift(today, -6), today)),
       button('See kuu', 'secondary-btn', 'sales-month', () => set(`${today.slice(0, 8)}01`, today)));
     const out = el('div'); out.id = 'sales-out'; out.append(el('p', 'muted-p', 'Laadin…'));
-    body.replaceChildren(el('div', 'section-label', 'Müük'),
+    body.replaceChildren(el('div', 'section-label', officeLabel('sales')),
       el('p', 'muted', 'Müük koos käibemaksuga, tagastused maha arvatud. Tagastus kuulub päeva, mil raha tagasi anti.'), nav, out);
     try {
       st.places ??= (await call('/api/v1/admin/locations')).data.locations;

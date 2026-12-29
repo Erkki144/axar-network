@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR Intelligence R2: a company owner can read actual AXAR data even when
 // the optional hosted planner is disabled. Browser code has no provider key.
 import { formatEuro } from '../one/format.mjs';
@@ -30,7 +31,7 @@ export function createIntelligenceOffice({call,el,stateBox,button,field,errText}
     const ownGeneration=++generation;
     body.replaceChildren();
     const h=el('div','inv-head');
-    h.append(el('div','section-label','AXAR Intelligence'),el('span','ai-status','Kontrollin ühendust…'));
+    h.append(el('div','section-label',officeLabel('intelligence')),el('span','ai-status','Kontrollin ühendust…'));
     body.append(h,el('p','muted','Küsi ettevõtte andmeid. Raha, kogused ja tööaeg arvutab AXAR, mitte AI.'));
     const statusBox=el('div','ai-provider-status');statusBox.id='ai-provider-status';
     const question=el('textarea','ai-question');question.id='ai-question';question.rows=2;question.maxLength=1000;
