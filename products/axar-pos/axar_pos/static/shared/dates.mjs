@@ -48,10 +48,20 @@ export function sayDays(root) {
   for (const kind of ['input', 'change']) root.addEventListener(kind, (e) => { if (e.target.matches?.(BOX)) say(e.target); });
   all();
 }
-/** "2026-12-28T10:05" typed in a box is that moment where the business is. */
+/** Every moment that a wall time of the business was: one as a rule, none in the hour the clocks skip, two in the hour
+ *  they repeat. */
+export function momentsOf(typed) {
+  const full = typed.length === 16 ? `${typed}:00` : typed; const naive = Date.parse(`${full}Z`); const found = [];
+  if (!Number.isFinite(naive)) return found;
+  for (let offset = -720; offset <= 840; offset += 15) {          // every zone there is, also the half and quarter hours
+    const at = new Date(naive - offset * 60000).toISOString();
+    if (inBox(at, true) === full) found.push(at);
+  }
+  return found;
+}
+/** "2026-12-28T10:05" typed in a box is that moment where the business is; when it is not one moment, nobody guesses. */
 export function typedMoment(typed) {
-  const asUtc = Date.parse(`${typed}Z`);
-  const shown = (ms) => { const p = parts(ms); return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}Z`); };
-  let at = asUtc - (shown(asUtc) - asUtc); at = asUtc - (shown(at) - at);          // twice: the clocks change between
-  return new Date(at).toISOString();
+  const found = momentsOf(typed);
+  if (found.length !== 1) throw Error('Sel ööl keerati kella: seda kellaaega ei olnud või oli see kaks korda. Vali aeg enne või pärast seda tundi.');
+  return found[0];
 }

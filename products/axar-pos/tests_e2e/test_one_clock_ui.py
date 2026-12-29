@@ -40,3 +40,19 @@ def test_till_and_office_show_the_time_of_the_business(browser, tmp_path, size):
         ctx.close()
     finally:
         srv.stop()
+
+
+def test_a_count_at_an_hour_that_never_was_is_refused_in_words(browser, server):
+    page = browser.new_page()
+    page.goto(f"{server.base}/office/")
+    page.click("#area-inventory")
+    page.click('[data-tab="counts"]')
+    page.get_by_role("button", name="Loetud varem paberile?").click()
+    page.locator("#cnt-when").fill("2026-03-29T03:30")
+    page.locator("#cnt-new").click()
+    expect(page.locator("#cnt-msg")).to_contain_text("Sel ööl keerati kella")
+    expect(page.locator("#cnt-new")).to_be_enabled()
+    page.locator("#cnt-when").fill("2026-03-29T04:30")                          # the next hour was there once
+    page.locator("#cnt-new").click()
+    expect(page.locator("#cnt-new")).to_have_count(0)
+    page.close()

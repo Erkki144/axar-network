@@ -60,13 +60,13 @@ def test_midnight_and_another_zone(js):
         "kept": "01.02.2026 04:15"}
 
 
-def test_the_hour_that_is_missing_or_comes_twice_is_never_guessed_for_a_shift(js):
+def test_the_hour_that_is_missing_or_comes_twice_is_never_guessed(js):
     out = js(SAY + """const all = {};
       for (const [z, missing, twice] of [['Europe/Tallinn', '2026-03-29T03:30', '2026-10-25T03:30'], ['America/New_York', '2026-03-08T02:30', '2026-11-01T01:30']]) {
-        d.setZone(z); all[z] = [say(() => kit.instant(missing)), say(() => kit.instant(twice))]; }
+        d.setZone(z); all[z] = [say(() => kit.instant(missing)), say(() => kit.instant(twice)), say(() => d.typedMoment(missing)), say(() => d.typedMoment(twice))]; }
       d.setZone('Europe/Tallinn'); all.night = (Date.parse(kit.instant('2026-10-25T06:00')) - Date.parse(kit.instant('2026-10-24T22:00'))) / 3600000;
       all.bad = say(() => d.setZone('Mars/Olympus')); all.after = d.clock('2026-01-01T10:00:00Z'); console.log(JSON.stringify(all));""")
-    assert out == {"Europe/Tallinn": ["refused"] * 2, "America/New_York": ["refused"] * 2,
+    assert out == {"Europe/Tallinn": ["refused"] * 4, "America/New_York": ["refused"] * 4,
                    "night": 9, "bad": "refused", "after": "12:00"}                # the night the clocks go back is an hour longer
 
 

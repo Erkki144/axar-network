@@ -617,8 +617,8 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
         }
       }
       if (!prices.length) { msg.replaceChildren(stateBox('error', 'Ühtegi hinda ei muudetud.')); return undefined; }
-      const valid = from.value ? typedMoment(from.value) : null;
       try {
+        const valid = from.value ? typedMoment(from.value) : null;
         await call(`/api/v1/pricing/products/${p.id}/prices`, { method: 'POST', body: { prices, valid_from: valid, reason: reason.value.trim() || null } });
         announce('Hinnamuudatus esitati kinnitamiseks');
         await render(body);
