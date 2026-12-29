@@ -14,7 +14,7 @@ from playwright.sync_api import expect
 from conftest import HEADERS
 from test_cashier_ui import add, open_drawer, wait_quote
 from test_live_redraw_press_ui import HOLD
-from test_open_bill_price_ui import reprice, table
+from test_open_bill_price_ui import MANAGER, reprice, table
 from test_sold_out_open_price_ui import tile
 
 MODES = pytest.mark.parametrize("mode", ["express", "tables"])
@@ -105,10 +105,44 @@ def test_the_message_and_the_chosen_category_button_survive(phone, server):
     expect(chosen).to_be_focused()
 
 
-def test_a_press_on_a_table_menu_is_not_lost_to_a_new_price(phone, server):
+def rename(server, name, new):
+    pid = next(p["id"] for p in server.api("/api/v1/products") if p["name"] == name)
+    path = f"{server.base}/api/v1/catalog/products/{pid}"
+    version = httpx.get(path, headers=MANAGER, timeout=5).json()["version"]
+    r = httpx.put(path, json={"version": version, "name": new}, headers=MANAGER, timeout=5)
+    assert r.status_code == 200, r.text
+
+
+@MODES
+def test_a_new_name_builds_the_menu_anew_and_the_hand_stays(phone, server, mode):
+    """The tiles are built again when another menu comes: what is typed, chosen and in use is carried over."""
+    open_drawer(phone)
+    at(phone, mode)
+    add(phone, "Kohv")
+    wait_quote(phone)
+    old = tile(phone, "Kohv").element_handle()
+    rename(server, "Päevasupp", "Supp ja leib")
+    expect(tile(phone, "Supp ja leib")).to_have_count(1)
+    expect(tile(phone, "Päevasupp")).to_have_count(0)
+    assert not old.evaluate("x => x.isConnected")
+    expect(tile(phone, "Kohv")).to_be_focused()
+    phone.locator("#category-bar button", has_text="Kohv").click()
+    phone.fill("#product-search", "koh")
+    rename(server, "Supp ja leib", "Päevasupp")
+    expect(phone.locator('#product-grid .product[aria-label*="Päevasupp"]')).to_have_count(1)
+    expect(phone.locator("#category-bar button", has_text="Kohv")).to_have_class("category-btn active")
+    expect(phone.locator("#product-search")).to_have_value("koh")
+    expect(phone.locator("#product-search")).to_be_focused()
+    expect(phone.locator("#product-grid .product:visible")).to_have_count(1)
+
+
+@pytest.mark.parametrize("anew", [False, True])
+def test_a_press_on_a_table_menu_is_not_lost_to_a_new_price(phone, server, anew):
     open_drawer(phone)
     at(phone, "tables")
     phone.evaluate(HOLD, r"/api/v1/products\?")
+    if anew:                                                        # not only the price: every tile is built again
+        rename(server, "Päevasupp", "Supp ja leib")
     reprice(server, "Kohv", 410)
     phone.wait_for_function("window.held > 0")
     kohv = tile(phone, "Kohv")
