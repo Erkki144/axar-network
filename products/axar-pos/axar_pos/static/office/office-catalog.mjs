@@ -33,6 +33,9 @@ const SAID = [
   [/cannot be moved under itself/, () => 'Rühma ei saa panna iseenda alla.'],
   [/the groups changed meanwhile/, () => 'Rühmad on vahepeal muutunud. Ava vaade uuesti ja proovi siis.'],
   [/still has active subgroups/, () => 'Rühmas on kasutusel alamrühmi. Tõsta või arhiveeri need enne.'],
+  [/another person's proposal for this price waits/, () => 'Sellele hinnale on teine inimene juba ettepaneku teinud. Kinnita või lükka see enne tagasi.'],
+  [/has got a price list meanwhile/, () => 'Koht sai vahepeal oma hinnakirja. Ava toode uuesti.'],
+  [/prices of the shared list wait/, () => 'Ühise hinnakirja hinnad ootavad kinnitust. Otsusta need enne.'],
   [/the product group is archived/, () => 'Rühm või selle ülemrühm on arhiveeritud. Vali aktiivne rühm.'],
 ];
 
@@ -60,6 +63,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     after: (r) => (r.prices ? ` Teise inimese kinnitust ootab ${r.prices} hinda.` : ''),
   });
 
+  const placed = (v) => (v.places?.length ? v.places.join(' + ') : v.price_list_name);          // a price is for a place
   const priceText = (c) => (c == null ? 'ei müüda' : formatEuro(c));
   function select(id, options, value) {
     const s = el('select'); if (id) s.id = id;
@@ -162,13 +166,13 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     for (const v of rows) {
       const li = el('li', 'recon-row warning'); li.dataset.version = v.id;
       const top = el('div', 'recon-top');
-      const title = el('strong', null, `${v.product_name} · ${v.price_list_name}: ${priceText(v.price_cents)}`);
+      const title = el('strong', null, `${v.product_name} · ${placed(v)}: ${v.follows_base ? 'tagasi põhihinnale' : priceText(v.price_cents)}`);
       if (!v.own && byProduct.get(priceOf(v)) === 1) {
         const pick = el('input', 'cat-pick'); pick.type = 'checkbox'; pick.value = v.id;
         pick.addEventListener('change', count); picks.push(pick);
         const l = el('label', 'cat-check'); l.append(pick, title); top.append(l);
       } else top.append(title);
-      top.append(el('small', null, `${v.current_cents == null ? '' : `praegu ${priceText(v.current_cents)} · `}esitas ${v.created_by_name || v.created_by} · ${when(v.created_at)} · kehtib alates ${when(v.valid_from)}`));
+      top.append(el('small', null, `${(v.current_cents ?? v.base_cents) == null ? '' : `praegu ${priceText(v.current_cents ?? v.base_cents)} · `}esitas ${v.created_by_name || v.created_by} · ${when(v.created_at)} · kehtib alates ${when(v.valid_from)}`));
       li.append(top);
       if (v.reason) li.append(el('p', 'muted', `Põhjus: ${v.reason}`));
       const out = el('div'); out.setAttribute('role', 'status');
@@ -409,7 +413,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       card.replaceChildren(head, seen, pricesSeen(p), stockBox(p));
       return;
     }
-    card.replaceChildren(head, ...said, form, hint, flags, save, msg, stockBox(p), pricesBox(body, p), variantsBox(body, p));
+    card.replaceChildren(head, ...said, form, hint, flags, save, msg, pricesBox(body, p), stockBox(p), variantsBox(body, p));
   }
 
   const stockText = (p) => (p.stock_mode === 'recipe' ? 'retsept' : p.stock_mode === 'item' ? 'laokaup' : p.variant_of_id ? 'ladu nagu põhitootel' : 'laoga sidumata');
@@ -463,67 +467,106 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     return box;
   }
 
+  /** One row: the places that share these prices. A place with its own price list or none stands alone. */
+  const placeNames = (row) => row.places.map((x) => x.name).join(' + ') || `Hinnakiri „${row.list_name}“ (ükski koht ei kasuta)`;
+  const placeHead = (row) => {
+    const td = el('td', null, placeNames(row));
+    if (row.places.length > 1) td.append(el('small', 'cat-shared', `ühine hinnakiri „${row.list_name}“`));
+    return td;
+  };
+  function placeNow(row) {
+    const td = el('td', 'price-now');
+    td.append(el('strong', null, priceText(row.price_cents)));
+    td.append(el('small', null, row.price_cents == null && !row.own ? 'hind kinnitamata' : row.own ? 'oma hind' : 'põhihind'));
+    if (row.next) td.append(el('small', 'price-next', `alates ${when(row.next.valid_from)}: ${row.next.follows_base ? 'põhihind' : priceText(row.next.price_cents)}`));
+    for (const t of row.late_tills) td.append(el('small', 'price-late', `${t.name}: uus hind pole veel kohal, viimati ühenduses ${when(t.goods_at)}`));
+    return td;
+  }
+
   function pricesSeen(p) {
     const box = el('div', 'cat-prices'); box.id = 'cat-prices';
-    const table = el('table', 'cat-table');
-    const thead = el('tr'); for (const h of ['Hinnakiri', 'Kehtiv hind']) thead.append(el('th', null, h));
+    const table = el('table', 'cat-table place-prices');
+    const thead = el('tr'); for (const h of ['Müügikoht', 'Praegu']) thead.append(el('th', null, h));
     table.append(thead);
-    for (const row of p.prices) {
-      const tr = el('tr');
-      tr.append(el('td', null, row.name), el('td', null, row.price_list_id == null || row.override ? priceText(row.price_cents) : 'põhihind'));
-      table.append(tr);
-    }
-    box.append(el('div', 'section-label', 'Hinnad'), table);
+    const first = el('tr'); first.append(el('td', null, 'Põhihind'), el('td', null, priceText(p.prices[0].price_cents))); table.append(first);
+    for (const row of p.places) { const tr = el('tr'); tr.append(placeHead(row), placeNow(row)); table.append(tr); }
+    box.append(el('div', 'section-label', 'Hinnad müügikohtades'), table);
     return box;
   }
 
   function pricesBox(body, p) {
     const box = el('div', 'cat-prices'); box.id = 'cat-prices';
-    box.append(el('div', 'section-label', 'Hinnad'),
-      el('p', 'muted', 'Uus hind on ettepanek: see hakkab kehtima alles siis, kui teine inimene selle kinnitab.'));
-    const table = el('table', 'cat-table');
-    const thead = el('tr'); for (const h of ['Hinnakiri', 'Kehtiv hind', 'Uus hind', '']) thead.append(el('th', null, h));
+    box.append(el('div', 'section-label', 'Hinnad müügikohtades'),
+      el('p', 'muted', 'Põhihind kehtib igas kohas, millel ei ole oma hinda. Kirjuta hind ainult sinna, kus see muutub. Uus hind hakkab kehtima, kui teine inimene on selle kinnitanud.'));
+    const table = el('table', 'cat-table place-prices');
+    const thead = el('tr'); for (const h of ['Müügikoht', 'Praegu', 'Edaspidi', 'Uus hind (€)']) thead.append(el('th', null, h));
     table.append(thead);
-    for (const row of p.prices) {
-      const tr = el('tr'); tr.dataset.list = row.price_list_id == null ? 'base' : String(row.price_list_id);
-      const cur = row.price_list_id == null ? priceText(row.price_cents) : row.override ? priceText(row.price_cents) : 'põhihind';
-      const input = el('input', 'cat-new-price'); input.placeholder = row.price_list_id == null ? '0,00' : 'põhihind'; input.inputMode = 'decimal';
-      input.setAttribute('aria-label', `${row.name}: uus hind`);
-      if (row.price_cents != null) input.value = centsToInput(row.price_cents);
-      const notSold = el('input'); notSold.type = 'checkbox'; notSold.className = 'cat-not-sold';
-      notSold.checked = !!row.override && row.price_cents == null; input.disabled = notSold.checked;
-      notSold.addEventListener('change', () => { input.disabled = notSold.checked; });
-      const td = el('td');
-      if (row.price_list_id != null) { const l = el('label', 'cat-check'); l.append(notSold, el('span', null, 'ei müüda')); td.append(l); }
-      tr.append(el('td', null, row.name), el('td', null, cur), el('td'), td);
-      tr.children[2].append(input);
-      table.append(tr);
+    const msg = el('div'); msg.id = 'price-msg'; msg.setAttribute('role', 'status');
+    const rows = [];
+    const add = (key, name, head, now, target, cents, own) => {
+      const tr = el('tr'); tr.dataset.list = key;
+      const input = el('input', 'cat-new-price'); input.inputMode = 'decimal'; input.autocomplete = 'off';
+      input.setAttribute('aria-label', `${name}: uus hind`); input.placeholder = cents == null ? '0,00' : centsToInput(cents);
+      const what = el('td');
+      let mode = null;
+      if (target) {
+        mode = select(null, [['base', 'Põhihind'], ['own', 'Oma hind'], ['none', 'Ei müüda siin']], !own ? 'base' : cents == null ? 'none' : 'own');
+        mode.className = 'price-mode'; mode.setAttribute('aria-label', `${name}: mis hinnaga edaspidi`);
+        mode.dataset.was = mode.value;
+        // The two fields never contradict each other: a price typed is an own price, another choice empties the field.
+        mode.addEventListener('change', () => { if (mode.value === 'own') input.focus(); else input.value = ''; });
+        input.addEventListener('input', () => { if (input.value.trim()) mode.value = 'own'; });
+        what.append(mode);
+        if (target.row.places.length > 1) {
+          for (const x of target.row.places) {
+            head.append(button(`${x.name}: oma hinnad`, 'secondary-btn price-apart', null, async () => {
+              try {
+                await call(`/api/v1/pricing/outlets/${x.id}/own-list`, { method: 'POST', body: {} });
+                announce(`${x.name}: oma hinnakiri tehtud, hinnad jäid samaks`); await render(body);
+              } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+            }));
+          }
+        }
+      }
+      const td = el('td'); td.append(input);
+      tr.append(head, now, what, td); table.append(tr);
+      [...tr.cells].forEach((c, i) => { c.dataset.label = ['Müügikoht', 'Praegu', 'Edaspidi', 'Uus hind (€)'][i]; });
+      if (!target) tr.classList.add('price-base');
+      rows.push({ name, input, mode, target, cents, own });
+    };
+    const base = p.prices[0].price_cents;
+    add('base', 'Põhihind', el('td', null, 'Põhihind'), el('td', null, base == null ? 'kinnitamata' : priceText(base)), null, base, true);
+    const only = p.places.length === 1 && p.places[0].places.length === 1 && p.places[0].price_list_id == null;
+    for (const row of only ? [] : p.places) {        // one place: the base price is its price
+      add(row.price_list_id == null ? row.key : String(row.price_list_id), placeNames(row), placeHead(row), placeNow(row),
+        { row, id: row.price_list_id == null ? { location_id: row.places[0].id } : { price_list_id: row.price_list_id } }, row.price_cents, row.own);
     }
     const reason = el('input'); reason.id = 'price-reason'; reason.placeholder = 'nt tarnija hind tõusis';
     const from = el('input'); from.id = 'price-from'; from.type = 'datetime-local';
-    const msg = el('div'); msg.id = 'price-msg'; msg.setAttribute('role', 'status');
     const submit = button('Esita hinnamuudatus kinnitamiseks', 'primary-btn', 'price-submit', async () => {
-      const proposals = [];
-      for (const tr of table.querySelectorAll('tr[data-list]')) {
-        const row = p.prices.find((r) => (r.price_list_id == null ? 'base' : String(r.price_list_id)) === tr.dataset.list);
-        const notSold = tr.querySelector('.cat-not-sold')?.checked;
-        const raw = tr.querySelector('.cat-new-price').value;
-        const cents = notSold ? null : parseEuroInput(raw);
-        if (!notSold && cents === null) { if (raw.trim()) { msg.replaceChildren(stateBox('error', `Vigane hind: ${raw}`)); wrongField(tr.querySelector('.cat-new-price')); return; } continue; }
-        if (!notSold && cents === row.price_cents) continue;            // unchanged
-        if (notSold && row.override && row.price_cents == null) continue;
-        proposals.push({ product_id: p.id, price_list_id: row.price_list_id, price_cents: cents });
+      const prices = [];
+      const bad = (text, x) => { msg.replaceChildren(stateBox('error', text)); wrongField(x); };
+      for (const r of rows) {
+        const typed = r.input.value.trim();
+        const cents = typed ? parseEuroInput(typed) : null;
+        if (typed && cents === null) return bad(`${r.name}: vigane hind ${typed}. Kirjuta näiteks 6,50.`, r.input);
+        if (!r.target) { if (typed && cents !== r.cents) prices.push({ price_cents: cents }); continue; }
+        if (r.mode.value === 'own') {
+          if (!typed && r.mode.dataset.was !== 'own') return bad(`${r.name}: kirjuta oma hind.`, r.input);
+          if (typed && !(r.own && cents === r.cents)) prices.push({ ...r.target.id, price_cents: cents });
+        } else if (r.mode.value !== r.mode.dataset.was) {
+          prices.push({ ...r.target.id, price_cents: null, follows_base: r.mode.value === 'base' });
+        }
       }
-      if (!proposals.length) { msg.replaceChildren(stateBox('error', 'Ühtegi hinda ei muudetud.')); return; }
+      if (!prices.length) { msg.replaceChildren(stateBox('error', 'Ühtegi hinda ei muudetud.')); return undefined; }
       const valid = from.value ? typedMoment(from.value) : null;
       try {
-        for (const x of proposals) {
-          await call('/api/v1/pricing/prices', { method: 'POST', body: { ...x, valid_from: valid, reason: reason.value.trim() || null } });
-        }
-        msg.replaceChildren(stateBox('ok', `Esitatud ${proposals.length} hinda. Need kehtivad pärast teise inimese kinnitust.`));
+        await call(`/api/v1/pricing/products/${p.id}/prices`, { method: 'POST', body: { prices, valid_from: valid, reason: reason.value.trim() || null } });
         announce('Hinnamuudatus esitati kinnitamiseks');
         await render(body);
+        body.querySelector('#price-msg')?.replaceChildren(stateBox('ok', `Esitatud ${prices.length} ${prices.length === 1 ? 'hind' : 'hinda'}. Kassas hakkab see kehtima pärast teise inimese kinnitust.`));
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+      return undefined;
     });
     enterPresses([...table.querySelectorAll('.cat-new-price'), reason], submit);
     const form = el('div', 'cat-form'); form.append(field('Põhjus (valikuline)', reason), field('Kehtib alates (tühi = kinnitamise hetkest)', from));
@@ -533,7 +576,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       const ul = el('ul', 'trace-list');
       for (const h of p.history) {
         const list = h.price_list_id == null ? 'Põhihind' : (st.lists.find((l) => l.id === h.price_list_id)?.name || h.price_list_id);
-        ul.append(el('li', null, `${list}: ${priceText(h.price_cents)} · ${STATUS_ET[h.status]} · alates ${when(h.valid_from)} · esitas ${h.created_by}${h.decided_by ? `, otsustas ${h.decided_by}` : ''}`));
+        ul.append(el('li', null, `${list}: ${h.follows_base ? 'põhihind' : priceText(h.price_cents)} · ${STATUS_ET[h.status]} · alates ${when(h.valid_from)} · esitas ${h.created_by}${h.decided_by ? `, otsustas ${h.decided_by}` : ''}`));
       }
       det.append(ul); box.append(det);
     }

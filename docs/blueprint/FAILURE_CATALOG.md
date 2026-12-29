@@ -161,6 +161,8 @@ Koodi teistest süsteemidest ei kopeerita. Võetakse ainult rikkeklass ja disain
 | F156 | Enne inventuuri toimunud müük või arve, mis jõudis raamatusse hiljem, muutis loetud laoseisu | ülevaatus 28.12, korratud testiga | hiljem saabunud varasem kanne tasaarvestatakse loendushetkel | `tests/test_stocktake.py::test_a_sale_from_before_the_count_that_arrives_after_it_leaves_the_counted_number` |
 | F158 | Pärast mahakandmise või liikumise salvestamist hüppas valik vaikselt nimekirja esimesele kaubale ja järgmine kanne tabas valet kaupa | brauseritest 28.12 | valik jääb tühjaks: „– vali kaup –“ | `tests_e2e/test_stock_time_ui.py::test_a_bottle_broken_before_the_count_is_booked_with_its_own_time` |
 | F159 | Hinna algusaeg loeti arvuti ajavööndis: teises vööndis arvutist sisestatud hind hakkas kehtima valel tunnil | ülevaatus 28.12, korratud testiga | sisestatud aeg on alati Eesti aeg (`one/dates.mjs`) | `tests_e2e/test_office_lists_ui.py::test_the_start_of_a_price_is_the_time_in_estonia` |
+| F165 | Kontor näitas tooteid rühmades, mida ei olnud: need olid ainult sõnad toote küljes, neid ei saanud järjestada ega neisse tooteid tõsta | ülevaatus 28.12 | sõnadest tehakse ühe vajutusega päris rühmad, kassas jääb kõik samaks | `tests_e2e/test_groups_ui.py::test_the_headings_become_groups_products_move_and_the_till_follows` |
+| F166 | Koht, millele oli kord antud oma hind, ei saanud enam põhihinnale tagasi: põhihinna muutus sinna ei jõudnud | ülevaatus 28.12 | „põhihind“ on omaette otsus (`follows_base`), mille kinnitab teine inimene | `tests/test_place_prices.py::test_a_place_goes_back_to_the_base_price_and_follows_it` |
 
 ## Kontrollitavad esmased allikad
 

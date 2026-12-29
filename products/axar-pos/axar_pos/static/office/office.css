@@ -135,6 +135,21 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .office-app .cat-new-price:disabled { background: var(--page); color: var(--quiet); }
 .cat-prices .cat-table th { text-align: left; font-size: 13px; color: var(--muted); }
 .cat-prices .cat-table td, .cat-prices .cat-table th { padding: 4px 16px 4px 0; }
+.cat-prices .place-prices { width: 100%; max-width: 760px; border-collapse: collapse; }
+.place-prices tr + tr > td { border-top: 1px solid var(--line); vertical-align: middle; }
+.place-prices small { display: block; font-size: 12px; color: var(--muted); } .place-prices .price-now strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.place-prices .price-next { color: var(--brand-mid); } .place-prices .price-late { color: var(--warn); }
+.place-prices .price-base > td { font-weight: 700; white-space: nowrap; }
+.office-app .place-prices :is(.cat-new-price, .price-mode) { box-sizing: border-box; width: 100%; min-width: 0; min-height: var(--ctl,48px); padding: 0 12px; border: 1px solid var(--edge); border-radius: 12px; background: var(--white); color: var(--ink); }
+.place-prices td:nth-child(4) { width: 130px; } .place-prices td:nth-child(3) { width: 190px; }
+.office-app .place-prices .price-apart { min-height: var(--ctl-col,48px); margin: 6px 6px 0 0; padding: 0 12px; font-size: 13px; }
+@media (max-width: 760px) {
+  .place-prices:has(.cat-new-price), .place-prices:has(.cat-new-price) tbody { display: block; } .place-prices:has(.cat-new-price) tr:first-child { display: none; }
+  .place-prices:has(.cat-new-price) tr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .place-prices:has(.cat-new-price) tr > td { width: auto; border: 0; padding: 0; } .place-prices .price-base > td:nth-child(3) { visibility: hidden; }
+  .place-prices:has(.cat-new-price) td[data-label]:nth-child(n+3)::before { content: attr(data-label); display: block; margin-bottom: 6px; font-size: 12px; font-weight: 700; color: var(--muted); }
+}
+
 .office-app #cat-new .q-actions { align-items: center; }
 .office-app #cat-new .q-actions button { margin: 0; min-height: var(--ctl, 48px); }
 @media (min-width: 641px) { .office-app #card-save, .office-app #price-submit, .office-app #variant-add { width: auto; padding: 0 28px; } }

@@ -84,6 +84,11 @@ def _out(row, fields) -> dict:
     return {f: v.isoformat() if isinstance(v, date) else v for f, v in values}
 
 
+def _price(v: PriceVersion) -> dict:
+    """``follows_base`` is there only when it is so: an older till reads every other price as before."""
+    return {**_out(v, _PRICE), **({"follows_base": True} if v.follows_base else {})}
+
+
 def _last_claimed_number(s: Session, tenant_id: str, register_id: int) -> int:
     """The highest receipt number the tills of this register printed, by their own journals. An entry that
     waits for review or was dismissed has no sale row here, and a recorded one may have another number here."""
@@ -139,7 +144,8 @@ def goods(s: Session, device: Device) -> dict:
         "groups": rows(ProductGroup, _GROUP),
         "products": rows(Product, _PRODUCT),
         "barcodes": rows(ProductBarcode, ("id", "product_id", "code")),
-        "prices": rows(PriceVersion, _PRICE, PriceVersion.status == "approved", here),
+        "prices": [_price(v) for v in s.scalars(select(PriceVersion).where(
+            PriceVersion.tenant_id == tid, PriceVersion.status == "approved", here).order_by(PriceVersion.id))],
         "limits": _out(limits, _LIMITS) if limits else None,
     }
 

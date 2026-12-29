@@ -16,7 +16,7 @@ import hashlib
 import json
 import logging
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Callable
 
 from sqlalchemy import select
@@ -30,6 +30,7 @@ log = logging.getLogger("axar.edge_catalog")
 
 EVERY_S = 30.0
 TIMEOUT_S = 30.0
+GOODS_AT_EVERY = timedelta(minutes=5)
 KIND = "catalog/v1"
 
 # (device token, version this till has) -> (HTTP status, JSON); an exception = no answer
@@ -43,11 +44,16 @@ class NotUsable(Exception):
 # ------------------------------------------------------------------- central
 
 
-def answer(s: Session, device: Device, have: str | None, secret_key: str) -> dict:
+def answer(s: Session, device: Device, have: str | None, secret_key: str, now: datetime | None = None) -> dict:
     goods = edge_setup.goods(s, device)
     text = authority._canonical({"kind": KIND, "device_id": device.id, "goods": goods})
     version = hashlib.sha256(text.encode()).hexdigest()
     if version == have:
+        now = now or datetime.now(timezone.utc)
+        told = max((datetime.fromisoformat(r["decided_at"]) for r in goods["prices"] if r["decided_at"]), default=None)
+        if (device.goods_at is None or now - device.goods_at >= GOODS_AT_EVERY      # not a write every half minute
+                or (told is not None and device.goods_at < told)):                  # but at once after a new price
+            device.goods_at = now
         return {"device_id": device.id, "version": version, "body": None, "signature": None}
     return {"device_id": device.id, "version": version, "body": text, "signature": authority._sign(secret_key, text)}
 

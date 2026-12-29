@@ -46,6 +46,7 @@
   "test_easy_count_ui.py": ["ladu"],
   "test_stock_time_ui.py": ["ladu"],
   "test_groups_ui.py": ["kontor", "ladu"],
+  "test_place_prices_ui.py": ["kontor", "kassa"],
   "test_office_lists_ui.py": ["kontor", "ladu"],
   "test_office_tight_ui.py": ["kontor", "ladu"],
   "test_stocktake_ui.py": ["ladu"],

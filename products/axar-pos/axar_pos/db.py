@@ -302,6 +302,11 @@ def migrate(engine: Engine) -> None:
                 conn.exec_driver_sql("ALTER TABLE stock_counts ADD COLUMN as_you_go BOOLEAN NOT NULL DEFAULT 0")
             if "counted_at" not in {c["name"] for c in inspect(conn).get_columns("stock_count_lines")}:
                 conn.exec_driver_sql("ALTER TABLE stock_count_lines ADD COLUMN counted_at DATETIME")
+            # 0096: no price went back to the base price before it, and no till had said that it has every price.
+            if "follows_base" not in {c["name"] for c in inspect(conn).get_columns("price_versions")}:
+                conn.exec_driver_sql("ALTER TABLE price_versions ADD COLUMN follows_base BOOLEAN NOT NULL DEFAULT 0")
+            if "goods_at" not in {c["name"] for c in inspect(conn).get_columns("devices")}:
+                conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN goods_at DATETIME")
             _allow_an_invoice_twice_on_a_sale_line(conn)
             _allow_a_discount_beside_its_invoice(conn)
             _let_the_log_tell_the_whole(conn)
