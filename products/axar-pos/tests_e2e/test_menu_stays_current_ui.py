@@ -135,3 +135,25 @@ def test_a_category_that_is_gone_does_not_leave_an_empty_menu(phone, server):
     reprice(server, "Kohv", 410)
     expect(phone.locator("#category-bar button.active")).to_have_text("Kõik")
     expect(price(phone, "Kohv")).to_be_visible()
+
+
+def test_the_same_menu_again_leaves_the_tiles_standing(browser, server):
+    """The first word of the live stream (and each new connection) reads the menu again. The till built every tile anew,
+    just after it had opened: a tile was gone from under the finger, and CI measured one that no longer stood."""
+    p = browser.new_page()
+    held = []
+    p.route("**/api/v1/events/stream*", lambda r: held.append(r) if not held else r.continue_())
+    p.goto(f"{server.base}/one/")
+    p.wait_for_selector("#product-grid .product")
+    while not held:
+        p.wait_for_timeout(20)
+    p.wait_for_timeout(500)                                         # what the opening itself asked for has been answered
+    p.evaluate("window.stood = [...document.querySelectorAll('#product-grid > *')]")
+    with p.expect_response(lambda r: "/api/v1/products" in r.url):
+        held[0].continue_()
+    p.wait_for_timeout(300)
+    assert p.evaluate("[window.stood.length > 12, window.stood.every((x) => x.isConnected)]") == [True, True]
+    reprice(server, "Kohv", 410)                                    # a new price is written on the tile that stands
+    expect(price(p, "Kohv")).to_have_text("4,10 €")
+    assert p.evaluate("window.stood.every((x) => x.isConnected)")
+    p.close()

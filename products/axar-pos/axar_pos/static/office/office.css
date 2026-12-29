@@ -313,7 +313,7 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
   padding: 8px; background: var(--white); border: 1px solid var(--edge); border-radius: 12px; box-shadow: 0 16px 40px rgba(17, 44, 55, .18); }
 .search-hits h2 { margin: 8px 8px 2px; font-size: 12px; color: var(--muted); }
 .search-hits p { margin: 10px 8px; }
-.search-hit { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: var(--ctl, 48px); padding: 4px 10px; border: 0; border-radius: 12px;
+.search-hit { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: max(44px, var(--ctl, 48px)); padding: 4px 10px; border: 0; border-radius: 12px;
   background: transparent; text-align: left; font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
 .search-hit:hover, .search-hit:focus-visible { background: var(--soft); }
 .search-hit small { color: var(--muted); }
@@ -383,6 +383,12 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
   .office-app .transfer-form > button { margin: 0; align-self: flex-end; }
   .office-app .transfer-form > [role=status] { flex: 1 1 100%; }
   .office-app .transfer-form > [role=status]:empty { display: none; }
+  /* „= 1000 g“ hangs under the quantity: beside it, it left the field 26 px wide and the number out of sight */
+  .office-main .transfer-form:has(.unit-echo) { row-gap: 22px; padding-bottom: 22px; }
+  .office-app .transfer-form:has(.unit-echo) > .inv-field { flex-basis: 136px; }
+  .office-app .transfer-form > .inv-field:has(> .qty-with-unit) { flex-basis: 186px; }
+  .transfer-form .qty-with-unit { position: relative; }
+  .transfer-form .unit-echo { position: absolute; top: 100%; left: 2px; padding-top: 2px; white-space: nowrap; }
   .office-main .inv-offer-list { gap: 2px; }
   .office-main .inv-offer { flex-direction: row; align-items: center; justify-content: space-between; min-height: 36px; padding: 6px 12px; }
   .office-main .cnt-tools { padding: 10px 16px; background: var(--white); border: 1px solid var(--line); border-radius: 12px; width: fit-content; max-width: 100%; }
