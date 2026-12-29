@@ -143,7 +143,7 @@ def test_catering_meta_and_exact_display_contract(inv):
     from pytest import raises
     from axar_pos.inventory import InvalidInventory
     result=inv["m"].get("/api/v1/inventory/catering/meta")
-    assert result.status_code==200 and result.json()=={"today":"2026-03-10","timezone":"Europe/Tallinn"}
+    assert result.status_code==200 and {k:result.json()[k] for k in ("today","timezone","whole_company")}=={"today":"2026-03-10","timezone":"Europe/Tallinn","whole_company":True}
     assert catering_preview._browser_int(2**53-1)==2**53-1
     with raises(InvalidInventory):
         catering_preview._browser_int(2**53)

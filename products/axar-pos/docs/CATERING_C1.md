@@ -34,3 +34,24 @@ post any business transaction.
 ## C1b2a: read-only version history (F182)
 
 Use Versiooniajalugu on an open saved event. History is an independent read-only panel: the latest 100 version metadata entries and exact version-number lookup (including older entries), using the existing scoped endpoints. View title, event date, guest count, historical calculations and source times, saved explicit cost inputs and recorded staff ID/time. Current unsaved editor, estimate and expected revision do not change; stale or failed read responses cannot replace another selection or the current editor. Closing history never saves or recalculates. No change to persistence schema, customer records, stock or finance. Recovery across global navigation/reload remains a separate next slice.
+
+## CAT-2: events, menus by course and the client's page
+
+Office → Catering opens a list of events in the order of their day (coming / past, search), each with the price per guest and
+the result or what is still missing. An event is one page: who and when, the menu by courses, other costs, and beside them the
+figures, which follow what is typed; an older answer never replaces a newer one and figures of earlier input are dimmed. One
+press saves: it works out the figures of what is on the screen first. When prices or stock moved since, the server refuses, the
+page works the figures out again and asks to look before saving. When somebody else saved first, nothing is overwritten.
+
+**Menu templates** (`catering_menu_revisions`, migration 0102): name, place or the whole company, lines with count, basis,
+proposed price and course. Append-only versions, `expected_revision`, `request_key`; only a manager of all places saves one for
+the whole company. A template is copied into an event; changing it later changes no event.
+
+**Client's page** `GET /catering/drafts/{id}/offer`: a projection of one exact saved version — dishes, quantities, prices, VAT,
+total and price per guest. It holds no cost, margin, stock, recipe or staff; refused while a price is missing. It is a draft to
+print: no link is sent, nothing is accepted, booked, reserved or invoiced.
+
+Unsaved work is asked about on the page's own "← Sündmused"; it is still lost when another view of the menu is opened, until
+the separate recovery slice arrives. Past events show the saved figures and are not worked out again.
+
+Not here yet: acceptance and amendments, calendar and capacity, kitchen and packing sheets, invoice and actual result.

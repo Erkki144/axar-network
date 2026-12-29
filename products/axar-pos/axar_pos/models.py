@@ -2930,7 +2930,30 @@ class CateringDraftRevision(Base):
     )
 
 
-APPEND_ONLY = (CateringDraft, CateringDraftRevision, SafeDeviationEvent, SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+class CateringMenuRevision(Base):
+    """One version of a named catering menu; the newest one is in use. No price list, stock or money."""
+    __tablename__ = "catering_menu_revisions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    menu_id: Mapped[str] = mapped_column(String(36))
+    revision: Mapped[int] = mapped_column(Integer)
+    location_id: Mapped[int | None] = mapped_column(Integer, nullable=True)      # none: the whole company's
+    name: Mapped[str] = mapped_column(String(120))
+    active: Mapped[bool]
+    lines_json: Mapped[str] = mapped_column(Text)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "location_id"], ["locations.tenant_id", "locations.id"]),
+        UniqueConstraint("tenant_id", "menu_id", "revision", name="uq_catering_menu_revision"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_catering_menu_request"),
+        CheckConstraint("revision >= 1", name="ck_catering_menu_revision"),
+    )
+
+
+APPEND_ONLY = (CateringMenuRevision, CateringDraft, CateringDraftRevision, SafeDeviationEvent, SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck, SaleGroupReceiptProof, SaleGroupProof)

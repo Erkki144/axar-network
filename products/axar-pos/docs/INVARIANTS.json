@@ -1482,6 +1482,22 @@
           "minimum_cases": 1
         },
         {
+          "node": "tests/test_catering_menus.py::test_a_menu_is_saved_once_changed_as_a_new_version_and_put_away",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_menus.py::test_two_people_change_a_menu_at_once_one_is_refused",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_menus.py::test_a_menu_refuses_unknown_goods_courses_and_other_companies",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_menus.py::test_the_client_offer_adds_up_and_tells_nothing_of_our_costs",
+          "minimum_cases": 1
+        },
+        {
           "node": "tests/test_catering_draft_scope.py::test_catering_location_manager_sees_only_own_draft",
           "minimum_cases": 1
         }

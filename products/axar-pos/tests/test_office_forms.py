@@ -106,6 +106,8 @@ SETUP = {
                "admin_table_update", "admin_kitchen_timers", "admin_kitchen_routes", "pos_settings_put"],
     "orders.py": ["set_table_active"],
     "payments.py": ["decide_bank_line", "bank_line"],
+    "catering_menus.py": ["save"],
+    "catering_offer.py": ["offer"],
 }
 
 

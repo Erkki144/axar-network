@@ -30,3 +30,25 @@ def test_catering_location_manager_sees_only_own_draft(world,shop):
     assert manager.get(P+f"/drafts/{other}/history").status_code==404
     denied=manager.post(P+"/drafts",{**data[1][1],"request_key":"manager-other-place"})
     assert denied.status_code==403,denied.text
+
+
+def test_a_place_manager_keeps_menus_of_the_own_place(world, shop):
+    w, owner = world, shop["adm"]
+    l1, l2 = w.ids[("t-a", "L1")], w.ids[("t-a", "L2")]
+    pid = next(p["id"] for p in owner.get(P.replace("/catering", "/offers")).json() if p["sku"] == "KOHV")
+    ask = lambda key, name, place, **more: {"request_key": key, "expected_revision": 0, "name": name, "location_id": place,
+                                            "lines": [{"product_id": pid, "count": 1}], **more}
+    whole = owner.post(P + "/menus", ask("menu-whole-1", "Kõigi kohvipaus", None)).json()
+    other = owner.post(P + "/menus", ask("menu-other-1", "Teise koha oma", l2)).json()
+    mid = w.staff(owner, "Synthetic menu manager", [("manager", l1)], "8892")
+    manager = manager_office(shop, w, mid, login="menu-manager")
+    own = manager.post(P + "/menus", ask("menu-own-1", "Oma koht", l1))
+    assert own.status_code == 201, own.text
+    seen = {m["name"]: m["may_change"] for m in manager.get(P + "/menus").json()}
+    assert seen == {"Kõigi kohvipaus": False, "Oma koht": True}
+    assert manager.post(P + "/menus", ask("menu-own-2", "Kõigile", None)).status_code == 403
+    assert manager.post(P + "/menus", ask("menu-own-3", "Teise kohta", l2)).status_code == 403
+    assert manager.post(P + "/menus", ask("menu-own-4", "Muudan", l1, menu_id=other["menu_id"]) | {"expected_revision": 1}).status_code == 404
+    taken = ask("menu-own-5", "Võtan endale", l1, menu_id=whole["menu_id"]) | {"expected_revision": 1}
+    assert manager.post(P + "/menus", taken).status_code == 409
+    assert {m["name"] for m in owner.get(P + "/menus").json()} == {"Kõigi kohvipaus", "Oma koht", "Teise koha oma"}

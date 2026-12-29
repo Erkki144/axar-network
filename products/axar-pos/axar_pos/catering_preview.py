@@ -25,6 +25,7 @@ Id = Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
 Cents = Annotated[int, Field(strict=True, ge=0, le=100_000_000)]
 Count = Annotated[int, Field(strict=True, ge=1, le=10_000)]
 COST_CATEGORIES = ("labour", "transport", "rental", "packaging", "other", "overhead")
+SECTIONS = ("welcome", "starter", "main", "side", "dessert", "drinks", "other")      # the order on the offer
 MAX_EXACT_BROWSER_INT = 2**53 - 1
 
 
@@ -50,6 +51,7 @@ class MenuLine(Strict):
     count: Count
     basis: Literal["per_guest", "fixed"] = "per_guest"
     proposed_unit_gross_cents: Cents | None = None
+    section: Literal["welcome", "starter", "main", "side", "dessert", "drinks", "other"] | None = None
 
 
 class Costs(Strict):
@@ -113,7 +115,7 @@ def preview(s: Session, tenant_id: str, *, body: PreviewIn, warehouse: Warehouse
                 raise inventory.InvalidInventory("ingredient amount exceeds estimate limit")
             item_refs.append({"item_id": item, "qty_micro": q, "recipe_id": recipe, "recipe_version": version})
         unpriced |= line_gross is None
-        menu.append({"product_id": p.id, "name": p.name, "quantity": qty, "basis": line.basis,
+        menu.append({"product_id": p.id, "name": p.name, "section": line.section, "quantity": qty, "basis": line.basis,
                      "count": line.count, "unit_gross_cents": gross, "price_source": price_source,
                      "price_version": price_version, "vat_rate_bp": rate, "gross_cents": line_gross,
                      "vat_cents": vat, "net_cents": None if vat is None else line_gross - vat,
@@ -163,11 +165,16 @@ def preview(s: Session, tenant_id: str, *, body: PreviewIn, warehouse: Warehouse
     margin_out_of_range = margin is not None and abs(margin) > MAX_EXACT_BROWSER_INT
     if margin_out_of_range:
         margin = None
+    # What part of the sale the goods take: 25,00 % = 2500. Left out where a screen could not show it exactly.
+    food_share = inventory.muldiv(food, 10_000, net) if food is not None and net else None
+    if food_share is not None and food_share > 1_000_000:
+        food_share = None
     out = {"status": "estimate_only", "priced_at": now.isoformat(), "price_at": day.isoformat(), "event_date": body.event_date.isoformat(),
             "warehouse_id": warehouse.id, "guests": body.guests, "menu": menu, "goods": goods,
             "gross_cents": gross_total, "vat_cents": vat_total, "net_cents": net, "food_cost_cents": food,
             "other_costs_cents": cost_lines, "missing_costs": missing, "total_cost_cents": estimate,
             "estimated_result_cents": result, "margin_bp": margin, "margin_out_of_range": margin_out_of_range,
+            "food_cost_bp": food_share,
             "gross_per_guest_cents": None if gross_total is None else inventory.muldiv(gross_total, 1, body.guests),
             "capacity_checked": False, "allergen_lineage_checked": False, "reserved": False}
     out["estimate_hash"] = estimate_hash(out)

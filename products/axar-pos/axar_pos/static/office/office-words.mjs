@@ -2,6 +2,14 @@
 // tests/test_office_forms.py: every refusal a person can meet in these forms is here, and nothing else is.
 
 export const SAID = [
+  [/^product not found/, () => 'Toodet enam ei ole. Võta see menüüst välja ja proovi uuesti.'],
+  [/catering menu not found/, () => 'Seda menüümalli enam ei ole. Ava vaade uuesti.'],
+  [/catering menu with this name already exists/, () => 'Sellise nimega menüü on juba olemas. Vali teine nimi või ava olemasolev.'],
+  [/catering menu changed/, () => 'Keegi muutis seda menüüd vahepeal. Ava vaade uuesti ja proovi siis.'],
+  [/place of a saved menu cannot be changed/, () => 'Salvestatud menüü kohta ei saa vahetada. Salvesta see uue nimega.'],
+  [/menu for the whole company is saved by/, () => 'Kogu ettevõtte menüüd salvestab omanik või kõigi kohtade juhataja. Vali oma koht.'],
+  [/save the menu in your own location/, () => 'Menüüd saad salvestada ainult oma kohta.'],
+  [/client offer needs a price on every line/, () => 'Pakkumises peab igal real olema hind. Lisa puuduvad hinnad ja salvesta uuesti.'],
   [/wrong login, password or code/, () => 'Kasutajanimi, parool või kood on vale. Oota rakenduses uut koodi ja proovi uuesti.'],
   [/too many failed logins/, () => 'Liiga palju valesid katseid. Oota veidi ja proovi siis uuesti.'],
   [/a place with code (\S+) already exists/, (m) => `Koht koodiga ${m[1]} on juba olemas. Kood peab olema ettevõttes ainulaadne.`],

@@ -43,7 +43,7 @@ class NoCacheStatic(StaticFiles):
 
 from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
-from . import people_admin, people_week, catering_preview, catering_drafts
+from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
@@ -4922,9 +4922,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                         warehouse_ids=_purchase_warehouses(s, who))
 
     @app.get("/api/v1/inventory/catering/meta")
-    def catering_preview_meta(who: Stockkeeper):
+    def catering_preview_meta(who: Stockkeeper, s: Db):
         local = settings.clock().astimezone(ZoneInfo(settings.business_timezone))
-        return {"today": local.date().isoformat(), "timezone": settings.business_timezone}
+        visible = who.visible_locations()
+        places = s.execute(select(Location.id, Location.name).where(Location.tenant_id == who.tenant_id).order_by(Location.name)).all()
+        return {"today": local.date().isoformat(), "timezone": settings.business_timezone, "whole_company": visible is None,
+                "places": [{"id": i, "name": n} for i, n in places if visible is None or i in visible]}
 
     @app.post("/api/v1/inventory/catering/preview")
     def catering_menu_preview(body: catering_preview.PreviewIn, who: Stockkeeper, s: Db):
@@ -4947,8 +4950,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inventory/catering/drafts")
     def catering_draft_list(who: Stockkeeper, s: Db, q: Annotated[str | None, Query(max_length=100)] = None,
-                            limit: Annotated[int, Query(ge=1,le=200)] = 100):
-        return catering_drafts.listing(s, who, q, limit)
+                            limit: Annotated[int, Query(ge=1,le=200)] = 100,
+                            when: Literal["all", "upcoming", "past"] = "all"):
+        today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
+        return catering_drafts.listing(s, who, q, limit, when=when, today=today)
 
     @app.get("/api/v1/inventory/catering/drafts/{draft_id}")
     def catering_draft_detail(draft_id: str, who: Stockkeeper, s: Db,
@@ -4959,6 +4964,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def catering_draft_history(draft_id: str, who: Stockkeeper, s: Db,
                                limit: Annotated[int, Query(ge=1,le=200)] = 100):
         return catering_drafts.history(s, who, draft_id, limit)
+
+    @app.get("/api/v1/inventory/catering/drafts/{draft_id}/offer")
+    def catering_client_offer(draft_id: str, who: Stockkeeper, s: Db,
+                              revision: Annotated[int | None, Query(ge=1, le=DB_INT_MAX)] = None):
+        """One exact saved version as the client may see it: no costs, margin, stock or staff."""
+        return catering_offer.offer(s, who, draft_id, revision)
+
+    @app.get("/api/v1/inventory/catering/menus")
+    def catering_menu_list(who: Stockkeeper, s: Db):
+        return catering_menus.listing(s, who)
+
+    @app.post("/api/v1/inventory/catering/menus", status_code=201)
+    def catering_menu_save(body: catering_menus.MenuIn, who: Stockkeeper, s: Db, response: Response):
+        out, created = catering_menus.save(s, who, body, settings.clock())
+        if created:
+            changed_by(s, who, "catering.menu_saved", {"menu": out["menu_id"], "name": out["name"],
+                                                       "revision": out["revision"], "active": out["active"]})
+            s.commit()
+        else:
+            response.status_code = 200
+        return out
 
     @app.get("/api/v1/inventory/offers")
     def inv_offers(who: Stockkeeper, s: Db):
