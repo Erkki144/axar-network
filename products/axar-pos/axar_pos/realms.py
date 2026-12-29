@@ -28,6 +28,20 @@ POS, OFFICE, READ, AUTH, PEOPLE = "pos", "office", "read", "auth", "people"
 
 # (path template) -> realm. Methods share a realm per path.
 ROUTE_REALMS: dict[str, str] = {
+    "/api/v1/admin/safe/deviations": OFFICE,
+    "/api/v1/admin/safe/deviations/{observation_id}": OFFICE,
+    "/api/v1/people/safe/deviations": PEOPLE,
+    "/api/v1/people/safe/deviations/{observation_id}": PEOPLE,
+    "/api/v1/admin/safe/publications": OFFICE,
+    "/api/v1/admin/safe/daily": OFFICE,
+    "/api/v1/admin/safe/observations": OFFICE,
+    "/api/v1/people/safe/daily": PEOPLE,
+    "/api/v1/people/safe/observations": PEOPLE,
+    "/api/v1/admin/safe/documents": OFFICE,
+    "/api/v1/admin/safe/documents/{document_id}": OFFICE,
+    "/api/v1/admin/safe/documents/{document_id}/original": OFFICE,
+    "/api/v1/admin/safe/documents/{document_id}/history": OFFICE,
+    "/api/v1/admin/safe/documents/{document_id}/draft": OFFICE,
     # --- till: selling, tables, kitchen, drawer, payments, sync from edge tills
     "/api/v1/products": POS,
     "/api/v1/menu": POS,

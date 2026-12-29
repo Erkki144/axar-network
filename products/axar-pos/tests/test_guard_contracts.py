@@ -136,6 +136,13 @@ TABLE_COVERAGE: dict[str, str] = {
     "price_versions": "R14.sale_prices", "products": "R14.sale_prices",
 }
 NOT_A_LEDGER: dict[str, str] = {
+    "catering_drafts": "Internal event identity, not confirmed work or money",
+    "catering_draft_revisions": "Immutable internal menu estimate; no financial or stock posting",
+    "safe_deviation_events": "Append-only corrective and independent review evidence, no automatic release or ledger posting",
+    "safe_publications": "Immutable human-reviewed monitoring schema, not government approval or financial posting",
+    "safe_observations": "Immutable typed online daily observations, not inventory or money",
+    "safe_documents": "Private encrypted immutable food-safety source, no posting or regulatory approval",
+    "safe_form_revisions": "Versioned candidate forms, no active plan or operational readings",
     "stock_transfer_intents": "Unposted exact user intent; no money or stock until confirmed in stock_transfer_batches.",
     "receiving_sources": "Private non-financial original evidence; tenant/document FK and immutable source digest verified at archive and download (I04/I09); ordinary supplier document and stock ledger remain reconciled.",
     "tenants": "reference data", "locations": "reference data", "registers": "reference data",

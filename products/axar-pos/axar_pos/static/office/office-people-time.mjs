@@ -6,7 +6,7 @@ const FITS = 10;          // minutes: a start and an end this near to the plan g
 const minutes = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 60000);
 const signed = (n) => (n === 0 ? '0 min' : `${n > 0 ? '+' : '−'}${Math.abs(n)} min`);
 
-export function createTimeView({ call, el, stateBox, button, field, errText, editor, canClock }) {
+export function createTimeView({ call, el, stateBox, button, field, errText, editor, canClock, hold }) {
   const ui = tools(el); let note = null; const keys = new Map();
   const keyOf = (id, data) => { if (!keys.has(id)) keys.set(id, sameKey()); return keys.get(id).of(data); };
 
@@ -45,8 +45,8 @@ export function createTimeView({ call, el, stateBox, button, field, errText, edi
       && Math.abs(minutes(c.starts_at, p.starts_at)) <= FITS && Math.abs(minutes(c.ends_at, p.ends_at)) <= FITS);
 
     function act(x) {
-      const cell = el('div', 'people-act'); const c = x.clock; const w = x.work; const msg = el('div');
-      const tryIt = async (work) => { msg.replaceChildren(); try { await work(); } catch (e) { msg.replaceChildren(stateBox('error', refusal(e.message) || errText(e))); } };
+      const cell = el('div', 'people-act'); const c = x.clock; const w = x.work; const msg = el('div'); let wrongOne = null;
+      const tryIt = async (work) => { msg.replaceChildren(); await hold(async () => { try { await work(); } catch (e) { msg.replaceChildren(stateBox('error', refusal(e.message) || errText(e))); } }); if (wrongOne) { wrongField(wrongOne); wrongOne = null; } };
       if (c?.status === 'unreviewed') {
         const pauses = (c.breaks || []).map((b, n) => { const s = ui.select(`clock-break-${c.source_id}-${n}`, [['', 'Vali…'], ['paid', 'Tasustatud'], ['unpaid', 'Tasustamata']]); cell.append(field(`Paus ${span(b.start, b.end)}`, s)); return s; });
         let job = null; let why = null;
@@ -56,13 +56,13 @@ export function createTimeView({ call, el, stateBox, button, field, errText, edi
         }
         cell.append(button('Kinnita', 'primary-btn', `clock-review-${c.source_id}`, () => tryIt(async () => {
           const empty = [...pauses, job, why].find((f) => f && !f.value.trim());
-          if (empty) { wrongField(empty); throw Error(empty === job ? 'Vali amet.' : empty === why ? 'Kellal ametit ei valitud. Lisa selgitus.' : 'Määra iga pausi kohta, kas see on tasustatud.'); }
+          if (empty) { wrongOne = empty; throw Error(empty === job ? 'Vali amet.' : empty === why ? 'Kellal ametit ei valitud. Lisa selgitus.' : 'Määra iga pausi kohta, kas see on tasustatud.'); }
           await approveClock([clockItem(c, { breaks_paid: pauses.map((s) => s.value === 'paid'), ...(job ? { position_id: job.value, note: why.value.trim() } : {}) })]);
         })));
       } else if (c?.status === 'held') {
         const why = ui.input(`clock-note-${c.source_id}`); why.maxLength = 300;
         cell.append(field('Selgitus (töötunde ei loo)', why), button('Märgi selgitatuks', 'secondary-btn', `clock-held-${c.source_id}`, () => tryIt(async () => {
-          if (why.value.trim().length < 3) { wrongField(why); throw Error('Lisa selgitus.'); }
+          if (why.value.trim().length < 3) { wrongOne = why; throw Error('Lisa selgitus.'); }
           const data = { source_id: c.source_id, source_hash: c.source_hash, action: 'held_explained', note: why.value.trim() };
           await call(`${API}/clock-review`, { method: 'POST', body: { ...data, request_key: keyOf(c.source_id, data) } }); await reopen('Selgitus salvestatud.');
         })));
@@ -104,9 +104,9 @@ export function createTimeView({ call, el, stateBox, button, field, errText, edi
     const waits = lines.filter((x) => need(x) < 2).length; const ok = actual.filter((r) => r.status === 'approved' && r.ends_at);
     const paid = ok.reduce((n, r) => n + (Date.parse(r.ends_at) - Date.parse(r.starts_at)) / 1000 - r.breaks.filter((b) => !b.paid).reduce((m, b) => m + (Date.parse(b.end) - Date.parse(b.start)) / 1000, 0), 0);
     const head = ui.heading('Tegelik tööaeg', 'work'); const bar = el('div', 'people-bar'); bar.id = 'people-section-clock';
-    if (fits.length) bar.append(button(`Kinnita kõik plaaniga klappivad (${fits.length})`, 'primary-btn', 'people-time-approve-all', async () => {
+    if (fits.length) bar.append(button(`Kinnita kõik plaaniga klappivad (${fits.length})`, 'primary-btn', 'people-time-approve-all', () => hold(async () => {
       try { await approveClock(fits.map((x) => clockItem(x.clock))); } catch (e) { box.querySelector('#people-time-note').replaceChildren(stateBox('error', errText(e))); }
-    }));
+    })));
     bar.append(button('Lisa tööaeg käsitsi', 'secondary-btn', 'people-time-add', () => open({ kind: 'attendance' })));
     const said = el('div'); said.id = 'people-time-note'; if (note) { said.append(note); note = null; }
     box.append(head, el('p', 'muted', `Ootab sind ${waits} · kinnitatud ${ok.length} vahetust, ${hours(paid)}.${fits.length ? ` Klapib: algus ja lõpp kuni ${FITS} minutit plaanist, pausideta. Kinnitatakse kella aeg, mitte plaan.` : ''}`), bar, said,

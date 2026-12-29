@@ -12,25 +12,39 @@ const LACKS={revenue:['müük ei ole tõendatud',null],cogs:['kaubakulu ei ole t
 
 export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,canClock,canContracts}) {
   const {input,select,table,heading,more}=tools(el);
-  const editor=createShiftEditor({call,el,stateBox,button,field,errText});
-  const weekView=createWeekView({call,el,stateBox,button,field,errText,editor});
-  const timeView=createTimeView({call,el,stateBox,button,field,errText,editor,canClock});
-  let day=null,weekDay=null,view='week',generation=0,root=null,afterSave=null,pendingOpen=null,target=null;
+  let root=null;const writing=new WeakSet();
+  /** One write at a time on this page (F170). A successful write draws the view again: until that is done nothing else can be
+   * edited and then lost under it. What was disabled for its own reason stays disabled, a refusal gives the page back as it was. */
+  async function hold(work) {
+    const body=root;if(!body||writing.has(body))return;
+    const at=document.activeElement;writing.add(body);body.setAttribute('aria-busy','true');
+    const controls=[...body.querySelectorAll('button,input,select,textarea')].filter(c=>!c.disabled);
+    for(const c of controls)c.disabled=true;
+    try{await work();}
+    finally{writing.delete(body);body.removeAttribute('aria-busy');for(const c of controls)if(c.isConnected)c.disabled=false;
+      if(at?.isConnected&&body.contains(at)&&document.activeElement===document.body)at.focus({preventScroll:true});}
+  }
+  const editor=createShiftEditor({call,el,stateBox,button,field,errText,hold});
+  const weekView=createWeekView({call,el,stateBox,button,field,errText,editor,hold});
+  const timeView=createTimeView({call,el,stateBox,button,field,errText,editor,canClock,hold});
+  let day=null,weekDay=null,view='week',generation=0,afterSave=null,pendingOpen=null,target=null;
   const placeName=(locations,id)=>locations.find(x=>String(x.id)===String(id))?.name || id;
   const names=(people,id)=>people.find(x=>String(x.id)===String(id))?.display_name || id;
-  const saved=section=>{afterSave=section;return render(root);};
+  // The person may have opened another page while the answer was on its way: then nothing is drawn.
+  const saved=section=>{if(!root?.isConnected)return undefined;afterSave=section;return render(root);};
   function saveForm(form,label,id,read,path,section) {
-    const msg=el('div');let last='',key=null,busy=false;
+    const msg=el('div');let last='',key=null;
     const translate=e=>refusal(e.message)||errText(e);
     const b=button(label,'primary-btn',id,async()=>{
-      if(busy)return;let data;
+      let data;
       try{data=read();}catch(e){msg.replaceChildren(stateBox('error',e.message));return;}
       const encoded=JSON.stringify(data);
       if(encoded!==last){last=encoded;key=crypto.randomUUID();}
-      busy=true;b.disabled=true;
-      try{await call(API+path,{method:'POST',body:{...data,request_key:key}});key=null;last='';await saved(section);}
-      catch(e){msg.replaceChildren(stateBox('error',translate(e)));}
-      finally{busy=false;b.disabled=false;}
+      await hold(async()=>{
+        const saving=el('p','muted','Salvestan…');saving.setAttribute('role','status');msg.replaceChildren(saving);
+        try{await call(API+path,{method:'POST',body:{...data,request_key:key}});key=null;last='';await saved(section);}
+        catch(e){msg.replaceChildren(stateBox('error',translate(e)));}
+      });
     });
     b.type='button';form.append(b,msg);return b;
   }
@@ -51,10 +65,13 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
       const box=el('div','people-view');box.dataset.view=view;const at=window.scrollY;const wasView=body.querySelector('.people-view')?.dataset.view;
       const shown=await DRAW[view](box,base,alive,today);
       if(shown===false||!alive())return;
-      body.replaceChildren(header(body),box);
+      const kept=editor.isOpen();body.replaceChildren(header(body),box);if(kept)editor.move(box);
       if(!base.people.length)box.prepend(stateBox('warning','Töötajaid pole registris. Lisa nad vaates „Töötajad“. Kulusid ja nulltööaega saab siiski kirja panna.'));
       if(afterSave){const h=box.querySelector('#people-section-'+afterSave);if(h){const n=el('p','people-saved','Salvestatud.');n.setAttribute('role','status');h.after(n);}afterSave=null;}
-      if(target){box.querySelector('#people-section-'+target)?.scrollIntoView({block:'start'});target=null;}
+      if(target){const h=box.querySelector('#people-section-'+target);
+        if(h){h.tabIndex=-1;h.focus({preventScroll:true});h.scrollIntoView({block:'start'});}
+        else if(target==='contracts'&&canContracts?.())box.prepend(stateBox('warning','Lepingu loomiseks lisa kõigepealt töötaja.'));
+        target=null;}
       else if(wasView===view)window.scrollTo(window.scrollX,at);
       if(pendingOpen){const p=pendingOpen;pendingOpen=null;p(box,base);}
     }catch(e){if(alive())body.replaceChildren(el('div','section-label','Töö ja kulud'),stateBox('error',errText(e)),button('Proovi uuesti','secondary-btn','people-retry',()=>render(body)));}
@@ -322,9 +339,9 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
       activeJob.type='checkbox';activeJob.id='people-position-active';amend.hidden=true;
       let editingJob=null;
       const saveJob=button('Salvesta ameti muudatus','primary-btn','people-position-save',async()=>{
-        if(!editingJob)return;saveJob.disabled=true;
-        try{await call(API+'/positions/'+editingJob.id,{method:'PUT',body:{name:currentName.value.trim(),active:activeJob.checked,expected_revision:editingJob.revision}});
-          await saved('settings');}catch(e){jobMsg.replaceChildren(stateBox('error',errText(e)));}finally{saveJob.disabled=false;}
+        if(!editingJob)return;
+        await hold(async()=>{try{await call(API+'/positions/'+editingJob.id,{method:'PUT',body:{name:currentName.value.trim(),active:activeJob.checked,expected_revision:editingJob.revision}});
+          await saved('settings');}catch(e){jobMsg.replaceChildren(stateBox('error',errText(e)));}});
       });
       amend.append(field('Ameti uus nimi',currentName),field('Aktiivne (lubatud uutele vahetustele)',activeJob),saveJob,button('Loobu','secondary-btn','people-position-cancel',()=>{editingJob=null;amend.hidden=true;jobMsg.replaceChildren();}),jobMsg);
       box.append(table(['Amet','Varasemad nimed','Olek',''],positions.map(p=>[p.name,p.aliases.join(', ')||'—',p.active?'Aktiivne':'Arhiveeritud',
@@ -336,8 +353,8 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
       const saveDefaults=button('Salvesta vaikeseaded','primary-btn','people-default-save',async()=>{
         const raw=defaultStart.value.trim(),[h,m]=raw.split(':').map(Number),mins=Number(defaultDuration.value)*60;
         if(!/^(?:[01]?[0-9]|2[0-3]):[0-5][0-9]$/.test(raw)||!Number.isInteger(mins)||mins<1||mins>1440){configMsg.replaceChildren(stateBox('error','Kontrolli algusaega ja kestust.'));return;}
-        saveDefaults.disabled=true;try{await call(API+'/planning-settings',{method:'PUT',body:{default_start_minutes:h*60+m,default_duration_minutes:mins,expected_revision:planning.revision}});
-          await saved('settings');}catch(e){configMsg.replaceChildren(stateBox('error',errText(e)));}finally{saveDefaults.disabled=false;}
+        await hold(async()=>{try{await call(API+'/planning-settings',{method:'PUT',body:{default_start_minutes:h*60+m,default_duration_minutes:mins,expected_revision:planning.revision}});
+          await saved('settings');}catch(e){configMsg.replaceChildren(stateBox('error',errText(e)));}});
       });
       config.append(field('Uue vahetuse vaikealgus (24 h)',defaultStart),field('Vahetuse vaikekestus tundides',defaultDuration),saveDefaults,configMsg);
       box.append(heading('Graafiku vaikeseaded'),el('p','muted','Praegu: '+fmtMinute(planning.default_start_minutes)+' · '+(planning.default_duration_minutes/60).toLocaleString('et-EE')+' h. Vaikeseaded täidavad ainult uusi mustandeid.'),config);
@@ -345,7 +362,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
   }
 
   return {render,show,
-    openSection:(body,section)=>{root=body;view=HOME[section]||'week';target=section===view?null:section;return render(body);},
+    openSection:(body,section)=>{view=HOME[section]||'week';target=section;return render(body);},
     openWork:(body,series,d)=>{day=d||day;weekDay=day;view='work';
       pendingOpen=async(box,base)=>{const {data}=await call(API+'/work?business_date='+day);const row=data.find(r=>r.series_id===series&&r.status!=='cancelled');
         if(row&&box.isConnected)editor.open({host:box,data:base,row,day,saved:()=>saved('work')});};

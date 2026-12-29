@@ -1,7 +1,7 @@
 // The week: who works when and where, what it costs, and the two presses that make a week (copy, publish).
 import { API, clock, dayOf, eur, hours, instant, plusDays, readable, refusal, shortDay, span, tools, wall, weekday, weekNumber } from './office-people-kit.mjs';
 
-export function createWeekView({ call, el, stateBox, button, field, errText, editor }) {
+export function createWeekView({ call, el, stateBox, button, field, errText, editor, hold }) {
   const ui = tools(el); const st = { search: '', place: '', phoneDay: null, note: null, bulk: null };
 
   /** base: {people, staff, locations, positions, terms, planning}; go(day) draws another week. */
@@ -63,7 +63,7 @@ export function createWeekView({ call, el, stateBox, button, field, errText, edi
       if (!items.length) { bulk.replaceChildren(stateBox('warning', what === 'copy' ? 'Eelmises nädalas ei ole vahetusi, mida kopeerida.' : 'Avaldamata mustandeid ei ole.'), ...lines(skipped)); return; }
       const id = crypto.randomUUID(); items = items.map((x, n) => ({ ...x, request_key: `${id}-${n}` }));
       const box2 = el('div', 'people-ask');
-      const go2 = button(what === 'copy' ? `Kopeeri ${items.length} vahetust` : `Avalda ${items.length} vahetust`, 'primary-btn', 'people-bulk-go', async () => {
+      const go2 = button(what === 'copy' ? `Kopeeri ${items.length} vahetust` : `Avalda ${items.length} vahetust`, 'primary-btn', 'people-bulk-go', () => hold(async () => {
         try {
           const { data } = await call(`${API}/work-batch`, { method: 'POST', body: { items } });
           const verb = what === 'copy' ? 'Kopeeritud' : 'Avaldatud'; const all = [...skipped, ...data.refused.map((r) => `${name(items[r.index].staff_id)} ${readable(items[r.index].starts_at)}: ${refusal(r.reason) || r.reason}`)];
@@ -71,7 +71,7 @@ export function createWeekView({ call, el, stateBox, button, field, errText, edi
           note.append(stateBox(all.length ? 'warning' : 'ok', `${verb} ${data.saved.length} vahetust.${all.length ? ` Vahele jäi ${all.length}:` : ''}`), ...lines(all));
           st.note = note; await refresh();
         } catch (e) { box2.querySelector('.state-box')?.remove(); box2.append(stateBox('error', errText(e))); }
-      });
+      }));
       box2.append(el('p', null, st.place ? `${words} Ainult koht: ${placeName(Number(st.place))}.` : words), ...lines(skipped),
         go2, button('Loobu', 'secondary-btn', 'people-bulk-cancel', () => bulk.replaceChildren()));
       bulk.replaceChildren(box2); go2.focus({ preventScroll: true });

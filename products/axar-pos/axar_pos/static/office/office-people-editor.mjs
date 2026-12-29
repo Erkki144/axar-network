@@ -1,8 +1,8 @@
 // One shift, planned or worked, edited beside the page it belongs to. The buttons say what happens; the server decides if it may.
-import { wrong, wrongField } from './fill.mjs';
+import { onEnter, wrong, wrongField } from './fill.mjs';
 import { API, clock, clockText, dayOf, hours, instant, jobNamed, plusDays, readable, refusal, sameKey, shortDay, span, STATUS, tools, wall, weekday } from './office-people-kit.mjs';
 
-export function createShiftEditor({ call, el, stateBox, button, field, errText }) {
+export function createShiftEditor({ call, el, stateBox, button, field, errText, hold }) {
   const ui = tools(el);
   let panel = null; let clean = ''; let look = () => ''; let back = null;
 
@@ -17,6 +17,9 @@ export function createShiftEditor({ call, el, stateBox, button, field, errText }
     }
     panel.remove(); panel = null; if (back?.isConnected) back.focus({ preventScroll: true }); return true;
   }
+
+  /** The page behind was drawn again: the panel moves to it with everything that is typed. */
+  function move(host) { host.append(panel); }
 
   /** o: {host, data:{people, locations, positions, terms, planning}, kind, row, staff, day, place, week, prefill, saved(result)} */
   function open(o) {
@@ -144,15 +147,15 @@ export function createShiftEditor({ call, el, stateBox, button, field, errText }
         });
       } finally { date.value = own; }
     }
-    const keys = sameKey(); let busy = false;
+    const saving = { value: false };
+    const keys = sameKey();
     async function save(status) {
-      if (busy) return;
+      if (saving.value) return;
       msg.replaceChildren();
       let items;
       try { items = read(status); } catch (e) { msg.replaceChildren(stateBox('error', e.message)); if (e.input) wrongField(e.input); return; }
-      busy = true; const all = [...panel.querySelectorAll('.people-panel-actions button')]; for (const b of all) b.disabled = true;
-      const id = keys.of(items);
-      try {
+      const id = keys.of(items); saving.value = true;
+      await hold(async () => { try {
         if (items.length === 1) await call(`${API}/work`, { method: 'POST', body: { ...items[0], request_key: id } });
         else {
           const { data } = await call(`${API}/work-batch`, { method: 'POST', body: { items: items.map((x, n) => ({ ...x, request_key: `${id}-${n}` })) } });
@@ -162,12 +165,12 @@ export function createShiftEditor({ call, el, stateBox, button, field, errText }
             // What was refused is what is left to do: the saved days are not offered a second time.
             const left = data.refused.map((r) => dayOf(items[r.index].starts_at));
             date.value = left[0]; for (const [x] of boxes) x.checked = left.slice(1).includes(x.dataset.day);
-            hideOwn(); show(); clean = look(); return;
+            hideOwn(); show(); clean = ''; return;            // still unsaved: closing asks
           }
         }
         keys.done(); clean = look(); close(true); await o.saved({ status, count: items.length });
       } catch (e) { msg.replaceChildren(stateBox('error', refusal(e.message) || errText(e))); }
-      finally { busy = false; for (const b of all) b.disabled = false; }
+      }); saving.value = false;
     }
 
     reason.disabled = row?.status !== 'approved';
@@ -197,6 +200,7 @@ export function createShiftEditor({ call, el, stateBox, button, field, errText }
     for (const x of [date, from, to]) { x.addEventListener('input', show); x.addEventListener('change', () => { show(); hideOwn(); }); x.addEventListener('blur', show); }
     breaks.addEventListener('input', show); breaks.addEventListener('change', show);
     job.addEventListener('input', jobs); staff.addEventListener('change', jobs);
+    onEnter(panel, () => save('draft'));            // Enter never publishes: that is a press of its own
     for (const b of start0?.breaks || []) addBreak(b);
     o.host.append(panel); jobs(); hideOwn(); show();
     look = () => JSON.stringify([...panel.querySelectorAll('input, select')].map((x) => (x.type === 'checkbox' ? x.checked : x.value)));
@@ -226,5 +230,5 @@ export function createShiftEditor({ call, el, stateBox, button, field, errText }
     }));
     return box;
   }
-  return { open, close, isOpen };
+  return { open, close, isOpen, move };
 }

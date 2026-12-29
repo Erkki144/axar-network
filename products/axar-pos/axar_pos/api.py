@@ -43,7 +43,7 @@ class NoCacheStatic(StaticFiles):
 
 from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, margin_guard, menu_studio, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
-from . import people_admin, people_week
+from . import people_admin, people_week, catering_preview, catering_drafts
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
@@ -1218,7 +1218,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             status = response.status_code
             response.headers["X-Request-ID"] = rid
-            if request.url.path.startswith(("/api/v1/people/","/api/v1/admin/ai/","/api/v1/admin/people/contracts","/api/v1/admin/people/work-history/","/api/v1/admin/people/team-plan","/api/v1/admin/people/team-clock","/api/v1/admin/people/access-templates")) or ("/api/v1/admin/staff/" in request.url.path and request.url.path.endswith("/people-access")) or request.url.path in ("/api/v1/admin/people/portal-invites","/api/v1/admin/people/punches","/api/v1/admin/people/clock-review","/api/v1/admin/people/team-board"):
+            if request.url.path.startswith(("/api/v1/admin/safe/","/api/v1/people/","/api/v1/admin/ai/","/api/v1/admin/people/contracts","/api/v1/admin/people/work-history/","/api/v1/admin/people/team-plan","/api/v1/admin/people/team-clock","/api/v1/admin/people/access-templates")) or ("/api/v1/admin/staff/" in request.url.path and request.url.path.endswith("/people-access")) or request.url.path in ("/api/v1/admin/people/portal-invites","/api/v1/admin/people/punches","/api/v1/admin/people/clock-review","/api/v1/admin/people/team-board"):
                 response.headers["Cache-Control"]="no-store"
             for name, value in browser_guard.HEADERS.items():
                 response.headers.setdefault(name, value)
@@ -1367,6 +1367,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if ocr_assets.is_dir():
         app.mount("/ocr-local", NoCacheStatic(directory=ocr_assets, html=False), name="ocr-local")
     app.mount("/people", NoCacheStatic(directory=STATIC / "people", html=True), name="people")
+    # Neutral, DOM-only shared asset. The three application realms remain separate.
+    app.mount("/ui-shared", NoCacheStatic(directory=STATIC / "shared", html=False), name="ui-shared")
 
 
     @app.get("/setup", include_in_schema=False)
@@ -2788,6 +2790,134 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def personal_ack(body: people_portal.AckIn, who: Who, s: Db):
         portal_enabled()
         return people_portal.acknowledge(s,who,body,settings.clock())
+
+    from . import safe_documents as safe
+    from . import safe_registers as sr
+    from . import safe_deviations as sdv
+
+    @app.get("/api/v1/admin/safe/deviations")
+    def safe_office_deviations(who: Who,s: Db,location_id: int|None=None):
+        safe.require_owner(who)
+        return sdv.listing(s,who,require_box(),location_id)
+
+    @app.get("/api/v1/admin/safe/deviations/{observation_id}")
+    def safe_office_deviation(observation_id: str,who: Who,s: Db):
+        safe.require_owner(who)
+        return sdv.detail(s,who,observation_id,require_box())
+
+    @app.post("/api/v1/admin/safe/deviations/{observation_id}",status_code=201)
+    def safe_office_deviation_event(observation_id: str,body: sdv.ActionIn,who: Who,s: Db):
+        safe.require_owner(who)
+        return people_save(s,lambda:sdv.append(s,who,observation_id,body,require_box(),settings))
+
+    @app.get("/api/v1/people/safe/deviations")
+    def safe_own_deviations(who: Who,s: Db):
+        portal_enabled()
+        return sdv.listing(s,who,require_box())
+
+    @app.post("/api/v1/people/safe/deviations/{observation_id}",status_code=201)
+    def safe_own_deviation_event(observation_id: str,body: sdv.ActionIn,who: Who,s: Db):
+        portal_enabled()
+        return people_save(s,lambda:sdv.append(s,who,observation_id,body,require_box(),settings))
+
+
+    @app.post("/api/v1/admin/safe/publications",status_code=201)
+    def safe_publish(body: sr.PublishIn,who: Who,s: Db):
+        safe.require_owner(who)
+        return people_save(s,lambda:sr.publish(s,who,body,require_box(),settings))
+
+    @app.get("/api/v1/admin/safe/daily")
+    def safe_office_daily(who: Who,s: Db,day: date|None=None,location_id: int|None=None):
+        safe.require_owner(who)
+        return sr.daily(s,who,require_box(),settings,day,location_id)
+
+    @app.post("/api/v1/admin/safe/observations",status_code=201)
+    def safe_office_observation(body: sr.ObservationIn,who: Who,s: Db):
+        safe.require_owner(who)
+        return people_save(s,lambda:sr.record(s,who,body,require_box(),settings))
+
+    @app.get("/api/v1/people/safe/daily")
+    def safe_own_daily(who: Who,s: Db):
+        portal_enabled()
+        return sr.daily(s,who,require_box(),settings)
+
+    @app.post("/api/v1/people/safe/observations",status_code=201)
+    def safe_own_observation(body: sr.ObservationIn,who: Who,s: Db):
+        portal_enabled()
+        return people_save(s,lambda:sr.record(s,who,body,require_box(),settings))
+
+
+    @app.get("/api/v1/admin/safe/documents")
+    def safe_documents_list(who: Who,s: Db,location_id: int|None=None):
+        safe.require_owner(who)
+        return safe.listing(s,who,require_box(),location_id)
+
+    @app.post("/api/v1/admin/safe/documents",status_code=201)
+    async def safe_documents_upload(request: Request,who: Who,s: Db):
+        from pydantic import ValidationError
+        safe.require_owner(who)
+        if request.headers.get("content-type","").split(";")[0].strip().lower()!="application/json":
+            raise safe.InvalidSource("SAFE source upload must be JSON")
+        raw=bytearray()
+        async for part in request.stream():
+            if len(raw)+len(part)>safe.MAX_REQUEST:
+                return JSONResponse(status_code=413,content={"error":"source_too_large","message":"SAFE source upload too large"})
+            raw.extend(part)
+        try:
+            body=safe.Upload.model_validate_json(bytes(raw))
+        except ValidationError:
+            raise safe.InvalidSource("invalid SAFE source upload") from None
+        return await run_in_threadpool(people_save,s,lambda:safe.upload(s,who,body,require_box(),settings.clock()))
+
+    @app.get("/api/v1/admin/safe/documents/{document_id}")
+    def safe_documents_detail(document_id: str,who: Who,s: Db):
+        safe.require_owner(who)
+        return safe.detail(s,who,document_id,require_box())
+
+    @app.get("/api/v1/admin/safe/documents/{document_id}/history")
+    def safe_documents_history(document_id: str,who: Who,s: Db):
+        safe.require_owner(who)
+        return safe.history(s,who,document_id,require_box())
+
+    @app.get("/api/v1/admin/safe/documents/{document_id}/original")
+    def safe_documents_original(document_id: str,who: Who,s: Db):
+        safe.require_owner(who)
+        raw=people_save(s,lambda:safe.original(s,who,document_id,require_box(),settings.clock()))
+        return Response(raw,media_type="application/octet-stream",headers={
+            "Content-Disposition":'attachment; filename="safe-original"',
+            "X-Content-Type-Options":"nosniff","Cache-Control":"no-store"})
+
+    from . import safe_source_pages as source_pages
+
+    @app.get("/api/v1/admin/safe/documents/{document_id}/pages")
+    def safe_document_pages(document_id: str,who: Who,s: Db,
+                            start: Annotated[int, Query(ge=1,le=10000)]=1,
+                            count: Annotated[int, Query(ge=1,le=8)]=8):
+        safe.require_owner(who)
+        box=require_box()
+        def read_original():
+            d=safe.doc(s,who,document_id)
+            if d.media_type!="application/pdf":
+                raise safe.InvalidSource("page review requires a PDF original")
+            return safe.original(s,who,document_id,box,settings.clock())
+        # Commit the existing read audit before slow local extraction.
+        original=people_save(s,read_original)
+        result=source_pages.inspect_pdf(original,start,count)
+        return JSONResponse(result,headers={"Cache-Control":"no-store"})
+
+    @app.post("/api/v1/admin/safe/documents/{document_id}/page-selection",status_code=201)
+    def safe_page_selection(document_id: str,body: source_pages.PageSelection,who: Who,s: Db):
+        safe.require_owner(who)
+        box=require_box()
+        prior,raw=people_save(s,lambda:source_pages.prepare_selection(s,who,document_id,body,box,settings.clock()))
+        if prior is not None:return prior
+        extracted=source_pages.selected_evidence(raw,body)
+        return people_save(s,lambda:source_pages.persist_selection(s,who,document_id,body,extracted,box,settings.clock()))
+
+    @app.post("/api/v1/admin/safe/documents/{document_id}/draft",status_code=201)
+    def safe_form_draft(document_id: str,body: safe.Draft,who: Who,s: Db):
+        safe.require_owner(who)
+        return people_save(s,lambda:safe.save_draft(s,who,document_id,body,require_box(),settings.clock()))
 
     from . import people_contracts as pc
 
@@ -4711,6 +4841,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                         yield_micro=body.yield_micro,
                                         on=services.business_date_for(settings.clock(), settings),
                                         warehouse_ids=_purchase_warehouses(s, who))
+
+    @app.get("/api/v1/inventory/catering/meta")
+    def catering_preview_meta(who: Stockkeeper):
+        local = settings.clock().astimezone(ZoneInfo(settings.business_timezone))
+        return {"today": local.date().isoformat(), "timezone": settings.business_timezone}
+
+    @app.post("/api/v1/inventory/catering/preview")
+    def catering_menu_preview(body: catering_preview.PreviewIn, who: Stockkeeper, s: Db):
+        """Read-only internal menu and cost estimate; no proposal, sale or reservation is posted."""
+        wh = _own_warehouse(s, who, body.warehouse_id, "estimate in your own location's warehouse")
+        return catering_preview.preview(s, who.tenant_id, body=body, warehouse=wh,
+                                        now=settings.clock(), timezone=settings.business_timezone)
+
+    @app.post("/api/v1/inventory/catering/drafts", status_code=201)
+    def catering_draft_save(body: catering_drafts.SaveIn, who: Stockkeeper, s: Db, response: Response):
+        wh = _own_warehouse(s, who, body.preview.warehouse_id, "save estimate in your own location")
+        out, created = catering_drafts.save(s, who, body, wh, settings.clock(), settings.business_timezone)
+        if created:
+            changed_by(s, who, "catering.draft_revision", {"draft": out["draft_id"],
+                                     "revision": out["revision"], "snapshot_hash": out["snapshot_hash"]})
+            s.commit()
+        else:
+            response.status_code = 200
+        return out
+
+    @app.get("/api/v1/inventory/catering/drafts")
+    def catering_draft_list(who: Stockkeeper, s: Db, q: Annotated[str | None, Query(max_length=100)] = None,
+                            limit: Annotated[int, Query(ge=1,le=200)] = 100):
+        return catering_drafts.listing(s, who, q, limit)
+
+    @app.get("/api/v1/inventory/catering/drafts/{draft_id}")
+    def catering_draft_detail(draft_id: str, who: Stockkeeper, s: Db,
+                              revision: Annotated[int | None, Query(ge=1,le=DB_INT_MAX)] = None):
+        return catering_drafts.detail(s, who, draft_id, revision)
+
+    @app.get("/api/v1/inventory/catering/drafts/{draft_id}/history")
+    def catering_draft_history(draft_id: str, who: Stockkeeper, s: Db,
+                               limit: Annotated[int, Query(ge=1,le=200)] = 100):
+        return catering_drafts.history(s, who, draft_id, limit)
 
     @app.get("/api/v1/inventory/offers")
     def inv_offers(who: Stockkeeper, s: Db):

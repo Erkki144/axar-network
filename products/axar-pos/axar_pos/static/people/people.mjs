@@ -1,4 +1,6 @@
 // Employee realm only. No Office/POS imports, no financial credentials.
+import {showSafe} from './people-safe.mjs';
+import {safeReadFailed,safeWrite} from '../ui-shared/safe-draft.mjs';
 const root=document.querySelector('#root'), logout=document.querySelector('#logout');
 const prefix='/api/v1/people';
 let token=null, day=null, mode='schedule', generation=0, busy=false;
@@ -65,9 +67,26 @@ async function show(){
     const data=await call('/schedule?date_from='+day+'&days=7');
     if(mine!==generation||!token)return;
     const tz=data.timezone;root.replaceChildren(E('h1','Tere, '+data.name+'!'),E('p',data.company,'muted'));
-    const nav=E('nav','','nav');for(const [id,label] of [['schedule','Minu graafik'],['attendance','Minu tööaeg'],['contracts','Minu lepingud']]){
+    const nav=E('nav','','nav');for(const [id,label] of [['schedule','Minu graafik'],['attendance','Minu tööaeg'],['contracts','Minu lepingud'],['safe','Minu enesekontroll']]){
       const b=button(label,()=>{mode=id;show();},'quiet','view-'+id);b.setAttribute('aria-pressed',String(mode===id));nav.append(b);}
     root.append(nav);
+    if(mode==='safe'){
+      const content=E('section');content.dataset.safeOperational='true';root.append(content);
+      const live=()=>mine===generation&&!!token&&content.isConnected;
+      async function refreshSafe(){
+        const stage=E('section');
+        try{
+          await showSafe({root:stage,scope:root,E,button,field,error,call,live,refresh:refreshSafe});
+          if(live())content.replaceChildren(...stage.childNodes);
+        }catch(e){
+          if(!live())return;
+          if(e.status===401){authView(false);return;}
+          if(e.status===403){error(content,friendly(e));return;}
+          safeReadFailed(content,'safe-refresh-retry',()=>safeWrite(root,null,refreshSafe));
+        }
+      }
+      await refreshSafe();return;
+    }
     if(mode==='contracts'){
       const rows=await call('/contracts');if(mine!==generation||!token)return;
       root.append(E('h2','Minu dokumendid'),E('p','Lugemisest märku andmine ei ole digiallkiri.','muted'));

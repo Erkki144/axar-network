@@ -31,7 +31,7 @@ KEEP = timedelta(days=2)
 AGAIN = {"/api/v1/admin/staff/{staff_id}/credentials", "/api/v1/admin/staff/{staff_id}/pin/generate",
          "/api/v1/admin/enrollment-codes", "/api/v1/admin/people/portal-invites"}
 # Domain-idempotent but state-bound: repeat must recheck the currently published revision.
-LIVE_CHECK = {"/api/v1/admin/people/access-templates","/api/v1/admin/people/team-clock/review","/api/v1/admin/people/team-clock/approve","/api/v1/admin/staff/{staff_id}/people-access", "/api/v1/admin/people/team-plan", "/api/v1/people/acknowledge", "/api/v1/admin/ai/read",
+LIVE_CHECK = {"/api/v1/inventory/catering/preview","/api/v1/inventory/catering/drafts","/api/v1/admin/people/access-templates","/api/v1/admin/people/team-clock/review","/api/v1/admin/people/team-clock/approve","/api/v1/admin/staff/{staff_id}/people-access", "/api/v1/admin/people/team-plan", "/api/v1/people/acknowledge", "/api/v1/admin/ai/read",
               "/api/v1/admin/ai/receiving/preview", "/api/v1/admin/ai/receiving/prepare", "/api/v1/admin/ai/receiving/parse-text", "/api/v1/admin/ai/transfers/parse-text", "/api/v1/admin/ai/transfers/preview", "/api/v1/admin/ai/transfers/prepare-intent", "/api/v1/admin/ai/transfers/confirm-intent", "/api/v1/admin/ai/transfers/confirm"}  # fresh evidence, never cached read
 # Shown once and never stored: the repeated answer comes without it.
 SECRET = {"/api/v1/admin/staff": ("pin",), "/api/v1/admin/staff/{staff_id}/return": ("pin",)}

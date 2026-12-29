@@ -110,5 +110,5 @@ def test_punch_migrated_rls_append_only_and_data_bearing_rollback_refused(punche
     with pytest.raises(RuntimeError,match="Raw time observations"):
         _migrate(database_urls[1],"0086",down=True)
     with w.app.state.admin_engine.connect() as c:
-        assert c.scalar(text("SELECT version_num FROM alembic_version"))=="0095"
+        assert c.scalar(text("SELECT version_num FROM alembic_version"))=="0100"
         assert c.scalar(text("SELECT count(*) FROM people_punch_observations"))==1
