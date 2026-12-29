@@ -52,7 +52,7 @@ def dish(cl, times=1, **what):
 def test_the_office_writes_it_and_the_cook_sees_it_with_the_goods(k, cook):  # noqa: F811
     a, p = k["a"], {"product_id": k["product"]}
     assert ok(cook.get(f"{K}/dishes")) == []                          # nothing to show yet
-    recipe(a, [k["flour"], k["butter"]], output_item_id=k["dough"])
+    recipe(a, [k["flour"], k["butter"]], output_item_id=k["dough"], yield_micro=2 * KG)
     ok(a.post(f"{I}/recipes", {"valid_from": "2026-01-01", "yield_micro": KG, **p, "lines": [
         {"item_id": k["dough"], "qty_micro": 80_000}, {"item_id": k["salt"], "qty_micro": 5_000, "loss_bp": 2000}]}))
     saved = ok(words(a, **p))
@@ -73,7 +73,7 @@ def test_the_office_writes_it_and_the_cook_sees_it_with_the_goods(k, cook):  # n
 
     dough = dish(cook, 3, output_item_id=k["dough"])                  # from the dish to what is made for it
     assert (dough["name"], dough["makes_micro"], dough["makes_uom"], dough["allergens"]) == (
-        "Tainas", 3 * KG, "kg", {"contains": ["milk"], "known": True})
+        "Tainas", 6 * KG, "kg", {"contains": ["milk"], "known": True})
     assert [(g["name"], g["qty_micro"]) for g in dough["goods"]] == [("Jahu", 300_000), ("Või", 300_000)]
     assert [(x["name"], x["picture"], x["steps"]) for x in ok(cook.get(f"{K}/dishes"))] == [("Kohv", second[0], True), ("Tainas", None, False)]
 

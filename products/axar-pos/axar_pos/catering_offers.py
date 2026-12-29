@@ -353,8 +353,11 @@ def start(s: Session, who, draft_id: str, today: date) -> dict:
 
 def kitchen(s: Session, who, offer_id: str, draft_id: str) -> dict:
     """For the kitchen: what, how much, when and where, what it contains today. No price, no cost, no contract."""
-    rows = _seen(s, who, offer_id)
-    r, marks = rows[-1], _marks(s, who.tenant_id, [offer_id]).get(offer_id, [])
+    r, marks = _seen(s, who, offer_id)[-1], _marks(s, who.tenant_id, [offer_id]).get(offer_id, [])
+    return _kitchen(s, who, r, draft_id, _state(r.revision, marks) == "accepted" and marks[-1].draft_id == draft_id)
+
+
+def _kitchen(s: Session, who, r: CateringOfferRevision, draft_id: str, confirmed: bool) -> dict:
     p = _payload(r)
     ask = next((o for o in p["request"]["options"] if o["draft_id"] == draft_id), None)
     if ask is None:
@@ -362,8 +365,7 @@ def kitchen(s: Session, who, offer_id: str, draft_id: str) -> dict:
     d = catering_drafts.detail(s, who, ask["draft_id"], ask["revision"])
     e, sheet = d["estimate"], p["sheet"]
     known = _allergens(s, who.tenant_id, e, date.fromisoformat(d["event_date"]))
-    state = _state(r.revision, marks)
-    return {"number": r.number, "revision": r.revision, "confirmed": state == "accepted" and marks[-1].draft_id == draft_id,
+    return {"number": r.number, "revision": r.revision, "confirmed": confirmed,
             "title": d["title"], "event_date": d["event_date"], "guests": d["guests"], "client": sheet["client"]["name"],
             "contact": sheet["client"]["contact"], "phone": sheet["client"]["phone"],
             **{k: sheet[k] for k in ("place", "starts", "ends", "venue", "service")},
@@ -376,17 +378,21 @@ def kitchen(s: Session, who, offer_id: str, draft_id: str) -> dict:
 
 def for_cooks(s: Session, who, today: date) -> list[dict]:
     """The events a client has confirmed, from today on, at this person's place: the dishes and portions.
-    The client's name and phone stay in the office."""
+    What the client confirmed stands until something newer is confirmed: a new version being written only marks it
+    ``changing``. The client's name and phone stay in the office."""
     M, D, V = CateringOfferMark, CateringDraft, CateringDraftRevision
-    stmt = (select(M.offer_id, M.draft_id).join(D, (D.tenant_id == M.tenant_id) & (D.id == M.draft_id))
+    stmt = (select(M.offer_id).join(D, (D.tenant_id == M.tenant_id) & (D.id == M.draft_id))
             .where(M.tenant_id == who.tenant_id, M.kind == "accepted",
                    select(V.id).where(V.tenant_id == M.tenant_id, V.draft_id == M.draft_id, V.event_date >= today).exists()).distinct())
     visible = who.visible_locations()
     if visible is not None:
         stmt = stmt.where(D.location_id.in_(visible))
     out = []
-    for offer_id, draft_id in s.execute(stmt):
-        k = kitchen(s, who, offer_id, draft_id)
-        if k["confirmed"] and k["event_date"] >= today.isoformat():
-            out.append({f: k[f] for f in ("number", "title", "event_date", "guests", "place", "starts", "ends", "venue", "service", "sections")})
+    offers = list(s.scalars(stmt))
+    marks = _marks(s, who.tenant_id, offers)
+    for offer_id in offers:
+        rows, yes = _seen(s, who, offer_id), [m for m in marks[offer_id] if m.kind == "accepted"][-1]
+        k = _kitchen(s, who, next(r for r in rows if r.revision == yes.revision), yes.draft_id, True)
+        if k["event_date"] >= today.isoformat():
+            out.append({"changing": rows[-1].revision != yes.revision} | {f: k[f] for f in ("number", "title", "event_date", "guests", "place", "starts", "ends", "venue", "service", "sections")})
     return sorted(out, key=lambda x: (x["event_date"], x["starts"] or "", x["number"]))

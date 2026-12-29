@@ -116,6 +116,7 @@ export function createDishView({ api, el, openModal, stateBox }) {
       const drawEvents = (rows) => { events.replaceChildren(...rows.map((e) => {
         const d = el('details', 'dish-event'); d.dataset.event = e.title;
         d.append(el('summary', null, `${shortDay(e.event_date)}${e.starts ? ` kell ${e.starts}` : ''} · ${e.title} · ${e.guests} külalist`));
+        if (e.changing) d.append(el('p', 'dish-note', 'Kontor muudab seda üritust. Küsi enne ettevalmistust üle.'));
         if (e.venue) d.append(el('p', 'muted-p', e.venue));
         for (const s of e.sections) for (const l of s.lines) {
           const b = btn('dish-order', null, () => open({ product_id: l.product_id }, l.quantity, { back: again })); b.append(el('strong', null, `${l.quantity} × ${l.name}`),
