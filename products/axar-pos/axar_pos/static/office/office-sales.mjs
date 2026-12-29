@@ -8,16 +8,18 @@ import { formatEuro } from '../one/format.mjs';
 
 const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht']];
 
-export function createSalesOffice({ call, el, stateBox, announce, button, field, errText }) {
+export function createSalesOffice({ call, el, stateBox, announce, button, field, errText, openProduct, openPerson, canOpenPerson = () => false }) {
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const span = (r) => (r.from === r.to ? day(r.from) : `${day(r.from)}–${day(r.to)}`);
   const st = { from: null, to: null, place: '', split: 'product', places: null };
+  let again = () => {};                            // draws this view anew with the present choices
   let asked = 0;                                   // only the answer to the last question is shown
 
   const query = (extra = {}) => new URLSearchParams({ date_from: st.from, date_to: st.to,
     ...(st.place ? { location_id: st.place } : {}), ...extra });
 
   async function render(body) {
+    again = () => render(body);
     const mine = ++asked;
     st.to = st.to || localDay(); st.from = st.from || st.to;
     const today = localDay();
@@ -118,7 +120,11 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     for (const r of rows) {
       const name = key === 'hour' ? `${String(r.hour).padStart(2, '0')}:00–${String((r.hour + 1) % 24).padStart(2, '0')}:00` : r.name;
       const tr = el('tr'); tr.dataset.row = name;
-      const th = el('th', null, name); th.scope = 'row';
+      const opens = key === 'product' ? () => openProduct(r.product_id)
+        : key === 'place' ? () => { st.place = String(r.location_id); st.split = 'product'; again(); }
+          : key === 'person' && r.staff_id && canOpenPerson() ? () => openPerson(r.staff_id) : null;
+      const th = el('th', null, opens ? null : name); th.scope = 'row';
+      if (opens) th.append(button(name, 'link-btn row-link', `sales-open-${r.product_id ?? r.location_id ?? r.staff_id}`, opens));
       if (key === 'group') { th.style.overflowWrap = 'anywhere'; th.style.maxWidth = 'min(65vw, 40rem)'; }
       if (key === 'group' && r.path?.length && rows.filter(x=>x.name===r.name).length>1)
         th.append(el('small',null,`Rühma ID-ahel: ${r.path.map(part=>part[0]).join(' › ')}`));
@@ -148,5 +154,8 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     } catch (e) { announce(errText(e)); }
   }
 
-  return { reread, render };
+  /** Another view asks for these days and this place: what was chosen here before gives way. */
+  function look({ from, to = from, place = '' }) { st.from = from; st.to = to; st.place = String(place ?? ''); }
+
+  return { reread, render, look };
 }

@@ -11,7 +11,7 @@ import { formatEuro } from '../one/format.mjs';
 
 const VOID_ET = { CUSTOMER_CHANGED: 'Klient loobus', KITCHEN_ERROR: 'Köök tegi vea', WRONG_ITEM: 'Vale toode', OTHER: 'Muu põhjus' };
 
-export function createLossesOffice({ call, el, stateBox, button, field, errText }) {
+export function createLossesOffice({ call, el, stateBox, button, field, errText, openInvoice }) {
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const st = { from: null, to: null };
 
@@ -82,7 +82,8 @@ export function createLossesOffice({ call, el, stateBox, button, field, errText 
         el('small', null, `${day(w.business_date)} · tagastus nr ${w.refund_label || w.refund_no} · ${w.location} · ${w.register} · ` +
           `põhjus: ${w.reason}${w.refund_reason ? ` (tagastus: ${w.refund_reason})` : ''} · ` +
           `kassas ${w.cashier || '—'}, kinnitas ${w.approved_by || '—'}`));
-      li.append(top); list.append(li);
+      li.append(top); if (w.receipt_no) li.append(button('Ava arve', 'secondary-btn', null, () => openInvoice(String(w.receipt_no))));
+      list.append(li);
     }
     wrap.append(list);
     return wrap;

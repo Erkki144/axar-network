@@ -41,7 +41,7 @@ const SAID = [
   [/the product group is archived/, () => 'Rühm või selle ülemrühm on arhiveeritud. Vali aktiivne rühm.'],
 ];
 
-export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateBox, announce, button, field, errText: plainErr }) {
+export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateBox, announce, button, field, errText: plainErr, opened = () => {} }) {
   const st = { q: '', product: null, groups: [], lists: [], approved: null, card: null, group: null, notice: null, sel: 'all', old: [], said: null };
   const errText = (e) => {
     for (const [re, say] of SAID) { const m = re.exec(e.message || ''); if (m) return say(m); }
@@ -342,6 +342,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
   /** ``keep``: the card is only redrawn (a price was proposed, a group added): what the person has typed on it
    *  and not saved yet stays. Opening a product from the list shows it as the server has it. */
   async function openProduct(body, id, { keep = false } = {}) {
+    opened(id);
     const typed = keep && st.card?.id === id ? st.card.fields.filter((f) => f.now() !== f.was).map((f) => [f.key, f.now()]) : [];
     st.product = id;
     const card = body.querySelector('#cat-card');
@@ -817,7 +818,9 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
   }
 
   /** The product whose card the next render opens. */
-  function show(id) { st.product = id; st.card = null; }
+  /** No product: the list alone. What was typed on a card and not saved waits there for its product. */
+  function show(id) { if (id != null && st.card?.id !== id) st.card = null; st.product = id; }
+  const openId = () => st.product ?? null;
 
-  return { render, show };
+  return { render, show, openId };
 }

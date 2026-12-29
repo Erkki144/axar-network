@@ -56,7 +56,7 @@ export function parseStatement(text) {
   return { lines };
 }
 
-export function createReceivablesOffice({ call, el, stateBox, announce, button, field, errText }) {
+export function createReceivablesOffice({ call, el, stateBox, announce, button, field, errText, openInvoice }) {
   const st = { invoices: [], lines: [], totals: null, result: null, showPaid: false, draft: '', moreLines: false, onlyReview: false };
   const keys = new Map();   // the same choice sent again after a lost answer is the same request
   const invoicePath = () => `/api/v1/receivables/invoices?view=${st.showPaid ? 'all' : 'open'}&limit=${PAGE_SIZE}`;
@@ -113,7 +113,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
         ...(i.credited_cents ? [['credited', 'Krediteeritud', i.credited_cents]] : []), ['due', 'Võlgu', i.outstanding_cents]]) {
         const w = el('div', 'fig'); w.dataset.fig = k; w.append(el('dt', null, label), el('dd', null, formatEuro(v))); dl.append(w);
       }
-      li.append(top, dl);
+      li.append(top, dl, button('Ava arve', 'secondary-btn', null, () => openInvoice(String(i.reference_no))));
       list.append(li);
     }
     if (shown.length) wrap.append(list);

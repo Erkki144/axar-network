@@ -30,6 +30,7 @@ import { createCateringOffice } from './office-catering.mjs';
 import { createInvoicesOffice } from './office-invoices.mjs';
 import { createDrafts, enterPresses, wrongField } from './fill.mjs';
 import { said } from './office-words.mjs';
+import { OUTCOME_ET, eventEt } from './log-words.mjs';
 import { press } from './once.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
@@ -58,7 +59,7 @@ const SOLD_AS_ET = { recipe: 'keskuses müüdud retseptitootena', item: 'keskuse
 const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus', drawer_open: 'Vahetuse avamine', cash_move: 'Sularaha liikumine', drawer_close: 'Vahetuse sulgemine' };
 const DRAWER_CASH_ET = { drawer_open: 'algraha', cash_move: 'summa', drawer_close: 'loetud raha' };
 
-export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, openStock = () => {}, me = () => null, rendered = () => {} }) {
+export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, openStock = () => {}, me = () => null, rendered = () => {}, at = () => {} }) {
   const st = { tab: recalled(), token: null, report: null, trace: null, busy: false };
   let root = null;
   const drafts = createDrafts(el);
@@ -78,7 +79,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   }
   function field(label, input) { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; }
   const catalogUi = createCatalogOffice({ wholeCompany: () => me()?.whole_company !== false, call: (...a) => call(...a), stockPanel, el, stateBox, announce, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e), opened: (id) => { if (st.tab === 'catalog') at('catalog', id, labelOf('catalog')); } });
   const menuUi = createMenuStudio({ call: (...a) => call(...a), el, stateBox, button, field, errText });
   const staffUi = createStaffOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e),canPolicy:()=>!me()?.demo&&me()?.roles?.includes('owner') });
@@ -87,23 +88,24 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const tablesUi = createTablesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const placesUi = createPlacesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e), go: (tab) => go(tab) });
   const kitchensUi = createKitchensOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const receivablesUi = createReceivablesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e), openInvoice: (number) => go('invoices', { receipt: number }) });
   const lossesUi = createLossesOffice({ call: (...a) => call(...a), el, stateBox, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e), openInvoice: (number) => go('invoices', { receipt: number }) });
   const marginsUi = createMarginsOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e), openProduct: (id) => go('catalog', { product: id }) });
   const salesUi = createSalesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e), openProduct: (id) => go('catalog', { product: id }),
+    openPerson: (id) => go('staff', { row: ['staff', id] }), canOpenPerson: () => can('staff') });
   const teamUi=createPeopleTeamOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,
     openCosts:(series=null,day=null)=>{st.teamWork=series?{series,day}:null;st.tab='people-costs';remember(st.tab);render(root);},canPlan:()=>me()?.demo||me()?.roles?.includes('owner')});
   const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e),canClock:()=>!me()?.demo&&me()?.roles?.includes('owner'),canContracts:()=>!me()?.demo&&me()?.roles?.includes('owner') });
   const safeUi=createSafeOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
   const intelligenceUi = createIntelligenceOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
-  const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock,
+  const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock, go: (tab, look) => go(tab, look),
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
     errText: (e) => errText(e),
     open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } if (tab === 'intelligence') st.intelligenceTool=day; if (tab === 'people-costs') st.peopleSection=day; st.tab = tab; remember(tab); render(root); } });
@@ -111,12 +113,18 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const invoicesUi = createInvoicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
 
+  const can = (tab) => TABS.some((x) => x[0] === tab && offered(x));
+  const labelOf = (tab) => TABS.find(([k]) => k === tab)?.[1];
+  /** From a number, a name or a row to the view where it is explained or changed. */
+  function go(tab, look = {}) { choose(tab, look); render(root); }
+
   async function render(container) {
     rendered();
     root = container; root.replaceChildren();
     const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
     // A tab the server would refuse is not offered at all (the server still decides).
-    if (!TABS.some((x) => x[0] === st.tab && offered(x))) st.tab = 'today';
+    if (!can(st.tab)) st.tab = 'today';
+    at(st.tab, st.tab === 'catalog' ? catalogUi.openId() : null, labelOf(st.tab));
     for (const [group, all] of GROUPS) {
       const shown = all.filter(offered);
       if (group && shown.length) { const name = el('span', 'office-group', group); name.setAttribute('role', 'presentation'); tabs.append(name); }
@@ -368,7 +376,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       li.append(top, figures(d));
       const open = button(st.shift === d.id ? 'Peida liikumised' : 'Näita liikumisi', 'secondary-btn shift-open', null,
         () => { st.shift = st.shift === d.id ? null : d.id; renderShifts(body); });
-      li.append(open);
+      li.append(open, button('Selle kassa arved', 'secondary-btn shift-invoices', null,
+        () => go('invoices', { invoices: { from: st.shiftDay, to: st.shiftDay, register: d.register.id } })));
       if (d.stranded) li.append(strandedClose(d, body));
       if (st.shift === d.id) li.append(await shiftDetail(d.id));
       list.append(li);
@@ -512,24 +521,6 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   // Every login, approval, PIN / till-grant change, device and settings change
   // is stored append-only on the server; here it is readable afterwards.
 
-  const EVENT_ET = {
-    'bootstrap.owner': 'Omanik loodud', 'login.password': 'Kontori sisselogimine', 'login.pin': 'Kassa PIN-sisselogimine',
-    logout: 'Väljalogimine', 'session.revoked': 'Sessioon lõpetatud', 'device.enroll': 'Seade seotud',
-    'device.revoke': 'Seade tühistatud', 'enroll_code.create': 'Sidumiskood loodud', 'staff.create': 'Töötaja lisatud', 'staff.renamed': 'Töötaja nimi muudetud', 'staff.roles_set': 'Töötaja rollid muudetud',
-    'staff.pin_set': 'PIN muudetud', 'staff.registers_set': 'Kassaõigused muudetud', 'staff.credentials_set': 'Kontori ligipääs antud',
-    'staff.deactivate': 'Töötaja deaktiveeritud', 'staff.return': 'Töötaja tagasi tööl', 'drawer.closed_in_office': 'Vahetus suletud kontoris', 'pos_settings.changed': 'Kassa seaded muudetud',
-    'stock.item_created': 'Laokaup lisatud', 'stock.supplier_created': 'Tarnija lisatud', 'stock.recipe_saved': 'Retsept salvestatud',
-    'stock.warehouse_created': 'Ladu lisatud', 'stock.warehouse_changed': 'Ladu muudetud', 'stock.transferred': 'Kaup liigutatud',
-    'stock.produced': 'Partii toodetud', 'pricing.list_created': 'Hinnakiri lisatud', 'catalog.imported': 'Tooted loetud sisse failist',
-    'stock.offer_linked': 'Toote laokaup muudetud', 'receipt_series.changed': 'Tšekiseeria muudetud', 'card.late_approval': 'Kaardimakse hiline kinnitus',
-    'card.provider_mismatch': 'Kaardimakse lahknevus', 'sync.conflict': 'Võrguühenduseta kirje konflikt',
-    'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.added_to_closed_shift': 'Ootel kirje lisati oma suletud vahetusse', 'sync.older_price_accepted': 'Kassa müük võeti vastu varasema kinnitatud hinnaga', 'sync.discount_accepted': 'Kassas antud soodustus kinnitati tagantjärele', 'sync.refund_without_stock': 'Kassa tagastus: raha kirjas, laoseis ei muutunud (müük ei võtnud laost)', 'sync.refund_money_only': 'Kassa tagastus võeti vastu ainult rahana, laoseis ei muutunud', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
-  };
-  const APPROVAL_ET = { refund: 'tagastus', drawer_close: 'kassa sulgemine vahega', drawer_cash_out: 'sularaha väljamakse' };
-  const OUTCOME_ET = { ok: 'korras', fail: 'ebaõnnestus', locked: 'lukustatud', denied: 'keelatud', refused: 'tagasi lükatud',
-    grant: 'õigus eemaldatud', conflict: 'konflikt' };
-  const eventEt = (e) => (e.startsWith('approval.') ? `Juhataja kinnitus: ${APPROVAL_ET[e.slice(9)] || e.slice(9)}` : EVENT_ET[e] || e);
-
   async function renderLog(body) {
     const only = el('input'); only.type = 'checkbox'; only.id = 'log-problems'; only.checked = !!st.logProblems;
     only.addEventListener('change', () => { st.logProblems = only.checked; renderLog(body); });
@@ -549,6 +540,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const who = [r.staff_name && `kes: ${r.staff_name}`, r.device_name && `seade: ${r.device_name}`, r.detail_text]
         .filter(Boolean).join(' · ');
       li.append(top, el('p', 'muted log-info', who || '—'));
+      if (r.detail && (!r.detail_text || r.detail.startsWith('{'))) {      // nothing is hidden: the stored record itself is one press away
+        const raw = el('details', 'log-raw'); raw.append(el('summary', null, 'Kirje andmed'), el('code', null, r.detail)); li.append(raw);
+      }
       list.append(li);
     }
     body.append(list);
@@ -746,11 +740,15 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     return visible;
   };
   /** Chooses what the next render shows. ``at``: a product, an invoice number or the row to bring into sight. */
-  function choose(tab, at = {}) {
-    st.tab = tab; remember(tab); st.receipt = at.receipt || null; st.row = at.row || null;
+  function choose(tab, look) {
+    const at = look || {};
+    st.tab = tab; if (labelOf(tab)) remember(tab); st.receipt = at.receipt || null; st.row = at.row || null;
     if(tab==='intelligence')st.intelligenceTool=at.aiTool||null;
     st.peopleSection=tab==='people-costs'?at.peopleSection||null:null;
-    if (at.product) catalogUi.show(at.product);
+    if (at.product !== undefined) catalogUi.show(at.product);
+    if (at.day) { st.shiftDay = at.day; st.shift = null; }
+    if (at.sales) salesUi.look(at.sales);
+    if (at.invoices) invoicesUi.look(at.invoices);
   }
 
   // What others change (office-live.mjs): a view that is only read can read itself again.

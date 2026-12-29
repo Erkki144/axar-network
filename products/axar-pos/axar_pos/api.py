@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
+from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
 from . import people_admin, people_week, catering_preview, catering_drafts
 from .config import Settings
@@ -3903,7 +3903,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    "staff_locked": "töötaja on ajutiselt lukus"}
     _ROLE = {"cashier": "kassapidaja", "waiter": "teenindaja", "kitchen": "köök", "manager": "juhataja", "owner": "omanik"}
 
-    def _readable(detail: str | None, names: dict[str, str], regs: dict[int, str], locs: dict[int, str]) -> str | None:
+    def _readable(detail: str | None, names: dict[str, str], regs: dict[int, str], locs: dict[int, str],
+                  things: dict[tuple[str, int], str]) -> str | None:
         """The audit detail in plain Estonian for OFFICE: names instead of ids;
         internal ids (approval) and modes left out. Unknown parts stay as they are."""
         if not detail:
@@ -3911,6 +3912,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if detail.startswith('{"target": ') and '"was": ' in detail:      # staff.renamed
             d = json.loads(detail)
             return f"kellele: {names.get(d['target'], d['target'])} · endine nimi: {d['was']}"
+        record = log_words.parse(detail)
+        if record is not None:
+            return log_words.say(record, things, locs, regs)
+        if ";" in detail and " " not in detail:                          # internal numbers only (food safety)
+            return None
         parts = re.findall(r"(\w+)=(\[[^\]]*\]|\S+)", detail)
         if not parts:
             return {"same person": "sama inimene ei saa ise kinnitada"}.get(detail, detail)
@@ -3955,11 +3961,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         devices = dict(s.execute(select(auth.Device.id, auth.Device.name)
                                  .where(auth.Device.tenant_id == who.tenant_id)).all())
         regs = {r.id: r.name for r in services.list_registers(s, who.tenant_id)}
-        locs = {r.location_id: r.location.name for r in services.list_registers(s, who.tenant_id)}
+        locs = dict(s.execute(select(Location.id, Location.name).where(Location.tenant_id == who.tenant_id)).all())
+        things = log_words.names(s, who.tenant_id, [d for e in rows if (d := log_words.parse(e.detail))])
         return [{"at": e.at.isoformat(), "event": e.event, "outcome": e.outcome, "staff_id": e.staff_id,
                  "staff_name": names.get(e.staff_id) if e.staff_id else None,
                  "device_id": e.device_id, "device_name": devices.get(e.device_id) if e.device_id else None,
-                 "detail": e.detail, "detail_text": _readable(e.detail, names, regs, locs)} for e in rows]
+                 "detail": e.detail, "detail_text": _readable(e.detail, names, regs, locs, things)} for e in rows]
 
     # ------------------------------------------------------ inventory (#14)
 

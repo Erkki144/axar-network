@@ -5,7 +5,7 @@
 import { clock, day, longDay } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
-export function createTodayOffice({ call, el, stateBox, button, errText, open, openStock, canSeePeople = () => false }) {
+export function createTodayOffice({ call, el, stateBox, button, errText, open, openStock, go, canSeePeople = () => false }) {
   const signed = (cents) => `${cents > 0 ? '+' : ''}${formatEuro(cents)}`;
   const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
   let asked = 0;                                   // only the answer to the last question is shown
@@ -52,13 +52,16 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
   function figures(d) {
     const w = d.week_before; const t = d.totals;
     const dl = el('dl', 'shift-figures'); dl.id = 'today-figures';
-    const fig = (key, label, text) => { const f = el('div', 'fig'); f.dataset.fig = key; f.append(el('dt', null, label), el('dd', null, text)); dl.append(f); };
-    fig('net', 'Müük täna', formatEuro(t.net_cents));
-    fig('count', 'Müüke', String(t.sale_count));
-    if (t.refund_count) fig('refunds', 'Tagastusi', `${t.refund_count} (${formatEuro(-t.refunds_cents)})`);
+    const fig = (key, label, text, opens) => { const f = el('div', 'fig'); f.dataset.fig = key; const dd = el('dd', null, opens ? null : text);
+      if (opens) { const b = button(text, 'link-btn row-link', `today-fig-${key}`, opens); b.setAttribute('aria-label', `${label}: ${text}`); dd.append(b); }
+      f.append(el('dt', null, label), dd); dl.append(f); };
+    const sales = (on) => () => go('sales', { sales: { from: on, to: on } });
+    fig('net', 'Müük täna', formatEuro(t.net_cents), sales(d.business_date));
+    fig('count', 'Müüke', String(t.sale_count), () => go('invoices', { invoices: { from: d.business_date, to: d.business_date } }));
+    if (t.refund_count) fig('refunds', 'Tagastusi', `${t.refund_count} (${formatEuro(-t.refunds_cents)})`, () => go('invoices', { invoices: { from: d.business_date, to: d.business_date } }));
     fig('same', `${day(w.business_date)} samaks ajaks`, formatEuro(w.same_time_cents));
     fig('change', 'Vahe', `${signed(w.change_cents)}${w.change_pct == null ? '' : ` (${w.change_pct > 0 ? '+' : w.change_pct < 0 ? '−' : ''}${Math.abs(w.change_pct)} %)`}`);
-    fig('whole', `${day(w.business_date)} terve päev`, formatEuro(w.whole_day_cents));
+    fig('whole', `${day(w.business_date)} terve päev`, formatEuro(w.whole_day_cents), sales(w.business_date));
     return dl;
   }
 
@@ -74,7 +77,7 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     if (w.own_prices) row('own_prices', `${many(w.own_prices, 'sinu pandud hind', 'sinu pandud hinda')} ootab teise inimese kinnitust`, null, () => open('catalog'));
     if (w.over_cost?.length) row('over_cost', `${w.over_cost.length} toote tooraine on üle piiri`, w.over_cost.slice(0, 3).join(', ') + (w.over_cost.length > 3 ? ` ja veel ${w.over_cost.length - 3}` : ''), () => open('margins'));
     if (w.to_order && canSeePeople()) row('rebalance', 'Enne ostu vaata sisemist varu', 'Täienda teistest ladudest, jättes nende kaitstud varu alles', () => open('intelligence', 'order_advice'));
-    if (w.to_order) row('to_order', `${many(w.to_order, 'kaup', 'kaupa')} on alla miinimumi`, 'Ladu → Laoseis → Tellimine', () => openStock());
+    if (w.to_order) row('to_order', `${many(w.to_order, 'kaup', 'kaupa')} on alla miinimumi`, 'Ladu → Laoseis → Tellimine', () => openStock({ order: 'tellimine' }));
     if (!rows.length) { const ok = stateBox('ok', 'Midagi ei oota.'); ok.id = 'today-nothing'; return ok; }
     const list = el('ul', 'cat-list'); list.id = 'today-waiting';
     for (const r of rows) {
@@ -89,7 +92,8 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     const list = el('ul', 'today-list'); list.id = 'today-sold-out';
     for (const x of d.sold_out) {
       const at = day(x.since);
-      list.append(el('li', null, `${x.product}${d.places.length > 1 ? ` · ${x.place}` : ''} · alates ${at === day(d.business_date) ? '' : `${at} `}${clock(x.since)}`));
+      const li = el('li'); li.append(button(x.product, 'link-btn row-link', `today-out-${x.product_id}-${x.location_id}`, () => go('catalog', { product: x.product_id })));
+      li.append(`${d.places.length > 1 ? ` · ${x.place}` : ''} · alates ${at === day(d.business_date) ? '' : `${at} `}${clock(x.since)}`); list.append(li);
     }
     return list;
   }
@@ -100,8 +104,10 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     const thead = el('thead'); thead.append(hr); const rows = el('tbody');
     for (const p of d.places) {
       const tr = el('tr'); tr.dataset.place = String(p.location_id);
-      const th = el('th', null, p.name); th.scope = 'row';
-      th.append(el('small', null, p.open_shifts ? `${many(p.open_shifts, 'kassa', 'kassat')} avatud` : 'kassad suletud'));
+      const th = el('th'); th.scope = 'row';
+      th.append(button(p.name, 'link-btn row-link', `today-place-${p.location_id}`, () => go('sales', { sales: { from: d.business_date, to: d.business_date, place: p.location_id } })));
+      const tills = el('small'); tills.append(button(p.open_shifts ? `${many(p.open_shifts, 'kassa', 'kassat')} avatud` : 'kassad suletud', 'link-btn row-link', `today-tills-${p.location_id}`, () => go('shifts', { day: d.business_date })));
+      th.append(tills);
       tr.append(th, el('td', 'num', formatEuro(p.net_cents)), el('td', 'num', formatEuro(p.same_time_cents)));
       rows.append(tr);
     }

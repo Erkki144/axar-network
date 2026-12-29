@@ -7,6 +7,7 @@
 // session; nothing is shared with a till running in another tab.
 import { said } from './office-words.mjs';
 import { INVENTORY_TABS, createInventory, newKey } from './inventory.mjs';
+import { createAddress } from './address.mjs';
 import { createSearch } from './office-search.mjs';
 import { createLive } from './office-live.mjs';
 import { createOffice } from './office.mjs';
@@ -93,9 +94,12 @@ async function api(path, { method = 'GET', body, headers = {}, binary = false } 
 
 const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false,
   canRebalance: () => S.me?.demo === true || S.me?.roles?.includes('owner'),
-  openRebalance: () => toOffice('intelligence',{aiTool:'order_advice'}) });
+  openRebalance: () => toOffice('intelligence',{aiTool:'order_advice'}),
+  openProduct: (id) => toOffice('catalog', { product: id }), openCard: (id) => toInventory('stock', { card: id }),
+  at: (...a) => address.at('inventory', ...a) });
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
-  openStock: () => { toInventory('stock'); },
+  openStock: (look) => { toInventory('stock', look); },
+  at: (...a) => address.at('office', ...a),
   rendered: () => live.clear(),
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
@@ -104,6 +108,11 @@ const live = createLive({ button: $('office-news'), root: $('office-root'), ui: 
 /** Nothing of one person is left for the next: no unsaved work, no PIN, key or code that was shown once (F97). */
 function forgetPerson() { forgetLists(); inventoryUi.forget(); officeUi = newOffice(); }
 
+/** Back, Forward, a reload or a saved link: the view and the record its address names. */
+const address = createAddress({ ready: () => Boolean(S.me), open: ({ area, tab, id }) => {
+  if (area === 'inventory') toInventory(INVENTORY_TABS.some(([k]) => k === tab) ? tab : 'stock', { exact: true, ...(typeof id === 'number' ? { card: id } : id ? { order: id } : {}) });
+  else toOffice(tab, tab === 'catalog' ? { product: typeof id === 'number' ? id : null } : {});
+} });
 const toOffice = (tab, at) => { officeUi.choose(tab, at); showArea('office'); };
 const toInventory = (tab, look) => { inventoryUi.show(tab, look); showArea('inventory'); };
 const searchUi = createSearch({ box: $('office-search-box'), input: $('office-search'), panel: $('office-search-hits'), api, el,
@@ -156,12 +165,12 @@ async function signedIn() {
   S.me = data;
   // Signed out by time: the same person finds the unsaved work again. Anybody else finds nothing of it.
   const person = `${data.tenant_id}/${data.staff_id}`;
-  if (S.person !== person) { forgetPerson(); S.cursor = null; }        // another company counts its changes from another number
+  if (S.person !== person) { if (S.person) address.clear(); forgetPerson(); S.cursor = null; }        // another company counts its changes from another number
   S.person = person;
   $('office-search-box').hidden = false; $('office-nav').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
   $('announcer').textContent = 'Kontori sisselogimine õnnestus';                 // read aloud; who can see sees the office
-  showArea(S.area);
+  if (!address.go()) showArea(S.area);
   startLive();
 }
 
@@ -180,7 +189,7 @@ function signedOut(message) {
 async function logout(message) {
   const token = S.token;
   if (token) await api('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
-  S.person = null; forgetPerson();
+  S.person = null; forgetPerson(); address.clear();
   signedOut(message || 'Oled välja logitud.');
 }
 

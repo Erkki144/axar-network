@@ -534,5 +534,10 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
   /** Look for one number from every day, as if it was typed into this view's own search. */
   function find(body, number) { st.receipt = number.replace(/^#/, ''); st.expanded = null; st.limit = 200; return render(body, true); }
 
-  return { render, find };
+  /** Another view asks for these days (and one till): the filters left here before give way. */
+  function look({ from, to = from, register = '' }) {
+    Object.assign(st, { from, to, register: String(register), receipt: '', location: '', method: '', status: '', expanded: null, limit: 200 });
+  }
+
+  return { render, find, look };
 }

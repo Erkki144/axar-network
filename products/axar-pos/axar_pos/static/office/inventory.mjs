@@ -99,7 +99,8 @@ export const INVENTORY_TABS = [['invoices', 'Ostuarved'], ['stock', 'Laoseis'], 
 export const STOCK_GROUPS = [['Riiul', ['stock', 'counts', 'transfers', 'writeoffs']], ['Ost', ['invoices']],
   ['Köök', ['recipes', 'production', 'allergens']], ['Nimekirjad', ['items', 'warehouses']]];
 
-export function createInventory({ api, el, stateBox, announce, ApiError, wholeCompany = () => true, canRebalance = () => false, openRebalance = () => {} }) {
+export function createInventory({ api, el, stateBox, announce, ApiError, wholeCompany = () => true, canRebalance = () => false, openRebalance = () => {},
+  openProduct = () => {}, openCard = () => {}, at = () => {} }) {
   const st = { tab: 'invoices', items: [], suppliers: [], warehouses: [], offers: [], recipeOffer: null, card: null, count: null,
     find: {},                                      // what is looked for among the invoices
     last: {},                                      // the warehouses and the reason chosen last time in each form
@@ -264,8 +265,11 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
 
   // Nothing typed is lost (owner 25.12): a page with unsaved work is put aside when the person looks at
   // another tab, and comes back as it was. A saved form is drawn again, so its fields are gone from the page.
+  /** Unsaved work on the card of one item waits for that item: another item's card is not covered by it. */
+  const keptKey = (tab, card, order) => (card ? `${tab}/${card.item_id}` : order ? `${tab}/${order}` : tab);
+  const keptOf = (tab) => [...st.kept.keys()].filter((k) => (k === tab || k.startsWith(`${tab}/`)) && work.in(st.kept.get(k).body));
   function putAside() {
-    if (current && work.in(current.body)) st.kept.set(current.tab, { body: current.body, count: st.count, card: st.card, order: st.order });
+    if (current && work.in(current.body)) st.kept.set(keptKey(current.tab, st.card, st.order), { body: current.body, count: st.count, card: st.card, order: st.order });
     current = null;
     work.prune([...st.kept.values()].map((k) => k.body).concat([...st.recipes.values()]));
   }
@@ -287,9 +291,11 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   async function render(container) {
     putAside();
     root = container; root.replaceChildren();
-    const aside = st.kept.get(st.tab); st.kept.delete(st.tab);
+    // the menu brings back whatever is unfinished there; an address or a link opens exactly what it names
+    const own = keptKey(st.tab, st.card, st.order); const key = st.exact || own !== st.tab ? own : keptOf(st.tab)[0] || own; st.exact = false;
+    const aside = st.kept.get(key); st.kept.delete(key);
     const kept = aside && work.in(aside.body) ? aside : null;       // saved while the person was elsewhere: draw it anew
-    const open = (k) => work.in(st.kept.get(k)?.body) || (k === 'recipes' && st.recipes.size > 0);
+    const open = (k) => keptOf(k).length > 0 || (k === 'recipes' && st.recipes.size > 0);
     const tabs = el('div', 'inv-tabs office-tabs'); tabs.setAttribute('role', 'tablist');
     const page = (body) => { const p = el('div', 'office-page'); p.append(tabs, body); root.append(p); tabs.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' }); };
     for (const [k, label, group] of STOCK_GROUPS.flatMap(([g, ks]) => ks.map((k, i) => [k, INVENTORY_TABS.find((t) => t[0] === k)[1], i ? null : g]))) {
@@ -301,6 +307,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     }
     if (kept) {
       const { body } = kept; current = { tab: st.tab, body }; st.count = kept.count; st.card = kept.card; st.order = kept.order;
+      here();
       body.querySelector('#inv-kept')?.remove();
       body.prepend(keptBar(() => { work.settle(body); st.count = null; st.card = null; st.order = null; render(root); }));
       page(body);
@@ -309,7 +316,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       return;
     }
     const body = el('section', 'inv-body'); body.id = 'inv-body';
-    page(body); current = { tab: st.tab, body }; work.watch(body);
+    page(body); current = { tab: st.tab, body }; work.watch(body); here();
     body.append(el('p', 'muted-p', 'Laadin…'));
     try { await loadMasters(); } catch (e) { body.replaceChildren(stateBox('error', `Laoandmeid ei saanud laadida: ${errText(e)}`)); return; }
     if (!body.isConnected) return;                 // a newer tab took the screen while this one loaded
@@ -437,7 +444,10 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       tr.dataset.group = r.group_id == null ? 'Rühmata' : path(r.group_id);
       const pick = el('input', 'item-pick'); pick.type = 'checkbox'; pick.value = String(r.id); pick.setAttribute('aria-label', `Vali ${r.name}`);
       const lab = el('label', 'grp-pick'); if (picks) lab.append(pick); const c0 = el('td'); c0.append(lab);
-      tr.append(c0, el('td', null, r.name), el('td', null, r.sku), el('td', null, ITEM_KIND_ET[r.kind] || r.kind), el('td', 'num item-left', have.has(r.sku) ? formatQty(have.get(r.sku), r.uom) : `– ${UOM_ET[r.uom]}`));
+      const card = el('button', 'link-btn row-link', r.name); card.type = 'button'; card.setAttribute('aria-label', `Laokaart: ${r.name}`);
+      card.addEventListener('click', () => openCard(r.id));
+      const c1 = el('td'); if (sel === 'off') c1.textContent = r.name; else c1.append(card);
+      tr.append(c0, c1, el('td', null, r.sku), el('td', null, ITEM_KIND_ET[r.kind] || r.kind), el('td', 'num item-left', have.has(r.sku) ? formatQty(have.get(r.sku), r.uom) : `– ${UOM_ET[r.uom]}`));
       const edit = el('button', 'secondary-btn item-edit-open', 'Muuda'); edit.type = 'button'; edit.setAttribute('aria-label', `Muuda: ${r.name}`);
       edit.addEventListener('click', () => {
         const now = pane.querySelector('#item-edit');
@@ -1592,6 +1602,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       api('/api/v1/inventory/stock'), api('/api/v1/inventory/price-variances'), api('/api/v1/inventory/to-order')]);
     await pressOver();
     if (gen !== stockGen) return;
+    here();
     const top = el('div', 'back-head'); top.append(el('div', 'section-label', 'Laoseis'));
     body.replaceChildren(top, el('p', 'muted', 'Väärtus on keskmise omahinnaga, km-ta. Müük võtab kauba laost ise.'), ...hiddenNote(rows));
     const order = el('button', 'secondary-btn', low.lines.length ? `Tellimine (${low.lines.length})` : 'Tellimine'); order.type = 'button'; order.id = 'ord-open';
@@ -1600,18 +1611,18 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     if (!rows.length) { body.append(el('p', 'muted-p', 'Laos pole veel midagi. Kinnita esimene ostuarve.')); return; }
     const table = el('table', 'sales-table inv-stock'); table.dataset.find = 'otsi kaupa'; const th = el('thead'); const hr = el('tr');
     const many = st.warehouses.length > 1;
-    for (const h of ['Kaup', ...(many ? ['Ladu'] : []), 'Kogus', 'Väärtus', 'Keskmine hind', '']) hr.append(el('th', null, h));
+    for (const h of ['Kaup', ...(many ? ['Ladu'] : []), 'Kogus', 'Väärtus', 'Keskmine hind']) hr.append(el('th', null, h));
     th.append(hr); const tb = el('tbody');
     let total = 0;
     for (const r of rows) {
       total += r.value_cents;
       const tr = el('tr'); tr.dataset.item = r.sku; tr.dataset.group = r.group || 'Rühmata'; if (r.negative) tr.classList.add('negative');
-      const open = el('button', null, 'Laokaart'); open.type = 'button'; open.setAttribute('aria-label', `Laokaart: ${r.name}`);
+      const open = el('button', 'link-btn row-link', r.name); open.type = 'button'; open.setAttribute('aria-label', `Laokaart: ${r.name}`);
       open.addEventListener('click', () => { st.card = r; renderCard(body); });
       const td = el('td'); td.append(open);
-      tr.append(el('td', null, r.name), ...(many ? [el('td', 'inv-wh', whName(r.warehouse_id))] : []),
+      tr.append(td, ...(many ? [el('td', 'inv-wh', whName(r.warehouse_id))] : []),
         el('td', 'num', formatQty(r.qty_micro, r.uom) + (r.negative ? ' ⚠' : '')),
-        costCell(r.value_cents), el('td', 'num', r.unit_cost_micro ? unitCost(r.unit_cost_micro, r.uom) : '—'), td);
+        costCell(r.value_cents), el('td', 'num', r.unit_cost_micro ? unitCost(r.unit_cost_micro, r.uom) : '—'));
       tb.append(tr);
     }
     rowsOf(table, th, tb);
@@ -1619,7 +1630,23 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     if (variances.length) body.append(varianceBox(variances));
   }
 
-  const openStock = (body) => (st.card ? renderCard(body) : st.order === 'levels' ? renderLevels(body)
+  /** The address of what is on screen: the view, and in the stock the open card or the ordering page. */
+  const ORDER_AT = { list: 'tellimine', levels: 'miinimumid' };
+  function here() {
+    const label = INVENTORY_TABS.find(([k]) => k === st.tab)?.[1];
+    if (st.tab !== 'stock') at(st.tab, null, label);
+    else at('stock', st.card ? st.card.item_id : ORDER_AT[st.order] || null, st.card?.name || label);
+  }
+  /** A card asked for by its number alone gets its name and unit from the goods list; goods that are gone are said to be. */
+  const openStock = async (body) => {
+    if (st.card && !st.card.name) {
+      const x = item(st.card.item_id);
+      if (!x) { st.card = null; await renderStock(body); body.prepend(stateBox('none', 'Seda kaupa enam ei leitud. Siin on kogu laoseis.')); return; }
+      st.card = { item_id: x.id, name: x.name, uom: x.uom };
+    }
+    await showStock(body);
+  };
+  const showStock = (body) => (st.card ? renderCard(body) : st.order === 'levels' ? renderLevels(body)
     : st.order ? renderOrder(body) : renderStock(body));
 
   // ---------------------------------------------------------------- ordering (roadmap 3.6)
@@ -1842,7 +1869,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   }
 
   async function renderOrder(body, flash = null) {
-    const gen = ++stockGen;
+    const gen = ++stockGen; here();
     const [{ data }, { data: sent }] = await Promise.all([api('/api/v1/inventory/to-order'), api('/api/v1/inventory/orders')]);
     const groups = new Map();
     const group = (wh, sid, made = false) => {
@@ -2075,7 +2102,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
 
   async function renderCard(body) {
     const gen = ++stockGen;
-    const r = st.card;
+    const r = st.card; here();
     // A live redraw (a sale at the till) must not wipe the pack form someone is typing in: the panel
     // of the same item is kept as it is (typed text, open state, messages); it is built only for a new item.
     const kept = body.querySelector('#inv-packs');
@@ -2143,7 +2170,11 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const draw = (d, note = null, before = null) => {
       count(d.recipes.length + d.offers.length);
       const msg = el('div'); msg.id = 'use-msg'; msg.setAttribute('role', 'status'); if (note) msg.append(note);
-      if (d.offers.length) box.replaceChildren(el('p', null, `Müüakse otse laost: ${d.offers.join(', ')}.`)); else box.replaceChildren();
+      if (d.offers.length) {
+        const sold = el('p', null, 'Müüakse otse laost: ');
+        d.sold_as.forEach((p, i) => { const b = el('button', 'link-btn row-link', p.name); b.type = 'button'; b.addEventListener('click', () => openProduct(p.product_id)); sold.append(i ? ', ' : '', b); });
+        box.replaceChildren(sold);
+      } else box.replaceChildren();
       if (!d.recipes.length) { box.append(...(d.offers.length ? [] : [el('p', 'muted', 'Seda kaupa ei kasuta ükski retsept.')]), msg); return; }
       const to = el('select'); to.id = 'use-to'; to.append(option('', `– ei vaheta, jääb ${r.name} –`));
       goodsSelect(to, st.items.filter((x) => x.id !== r.id), { skip: r.id }); if (before) to.value = before.to;
@@ -2929,6 +2960,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       return;
     }
     const offer = st.offers.find((o) => o.id === st.recipeOffer);
+    const product = el('button', 'link-btn row-link', `Tootekaart: ${offer.name}`); product.type = 'button'; product.id = 'recipe-product';
+    product.addEventListener('click', () => openProduct(offer.id)); editor.append(product);
     const redraw = async () => {                   // after a save; the person may have moved on meanwhile
       work.settle(editor); await loadMasters();
       if (st.recipeOffer !== offer.id) { st.recipes.delete(offer.id); return; }
@@ -3217,11 +3250,12 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
 
   /** G8: the offer sells a ready stock item (a bottle, a bun), one piece per sale. The server decides
    * which items may be sold so; an item once entered as an ingredient is marked resale goods here. */
+  const cardLink = (x) => { const b = el('button', 'link-btn row-link', `Laokaart: ${x.name}`); b.type = 'button'; b.addEventListener('click', () => openCard(x.id)); return b; };
   function stockLink(offer, redraw) {
     const box = el('div', 'inv-form transfer-form'); box.id = 'stock-link';
     const linked = offer.stock_mode === 'item' ? item(offer.stock_item_id) : null;
     if (!wholeCompany()) {
-      if (linked) box.append(el('p', 'muted', `Iga müük võtab laost 1 tk: ${linked.name}.`));
+      if (linked) box.append(el('p', 'muted', 'Iga müük võtab laost 1 tk:'), cardLink(linked));
       box.append(elsewhere()); return box;
     }
     const msg = el('div'); msg.id = 'link-msg'; msg.setAttribute('role', 'status');
@@ -3699,14 +3733,16 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
    * never touches a form the user is typing in. */
   async function refresh() {
     const body = root && root.querySelector('#inv-body');
-    if (!body || st.tab !== 'stock') return;
+    if (!body || st.tab !== 'stock' || (st.card && !st.card.name)) return;      // the card is only being opened
     if (st.order === 'levels') return;             // a form: the person is typing in it
     if (body.contains(document.activeElement) && document.activeElement.matches('.ord-qty, .ord-from, .ord-new-from, .ord-add, #ord-new select')) return;    // typing a quantity
     try { await (st.card ? renderCard(body) : st.order ? renderOrder(body) : renderStock(body)); } catch { /* next event or reopen */ }
   }
 
   /** The tab the next render opens; unsaved work of the one before is put aside there as always. */
-  function show(tab, look = null) { putAside(); st.tab = tab; st.look = look; st.card = null; st.count = null; st.order = null; }
+  function show(tab, look = null) { putAside(); st.tab = tab; st.look = look; st.count = null; st.exact = Boolean(look?.exact);
+    st.card = look?.card ? { item_id: look.card } : null;
+    st.order = look?.order === 'tellimine' ? 'list' : look?.order === 'miinimumid' ? 'levels' : null; }
 
   return { render, refresh, offerPanel, forget, show };
 }

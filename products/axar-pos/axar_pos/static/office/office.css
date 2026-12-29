@@ -819,3 +819,10 @@ td > .cnt-at { margin-left: 8px; }
 .catering-shortage{color:var(--bad)}
 .catering-result{display:grid;gap:12px}
 @media(max-width:680px){.catering-line{grid-template-columns:repeat(2,minmax(0,1fr))}.catering-line>strong{grid-column:1/-1}.catering-workspace{min-width:0}.catering-matches{max-height:200px}}
+
+/* A name or a number that opens what it speaks of: it looks the same in every list. */
+.office-app .office-main .row-link { display: inline-flex; align-items: center; min-height: 28px; margin: 0; padding: 0; border: 0; background: none; color: var(--brand); font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; cursor: pointer; }
+.office-app .office-main .row-link:hover, .office-app .office-main .row-link:focus-visible { text-decoration-color: currentColor; }
+.log-raw summary { min-height: 28px; font-size: 14px; color: var(--muted); cursor: pointer; }
+.log-raw code { overflow-wrap: anywhere; font-size: 14px; }
+@media (pointer: coarse) { .office-app .office-main .row-link, .log-raw summary { min-height: 44px; } }
