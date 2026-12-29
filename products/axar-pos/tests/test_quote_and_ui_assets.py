@@ -103,6 +103,7 @@ def test_ui_has_no_client_side_money_authority():
         "`${API}/clock-approve`", "`${API}/clock-review`", "`${API}/positions`", "`${API}/work-batch`", "`${API}/work-batch`", "`${API}/work`", "`${API}/work`",
         # identity (RFC-0002): enrol, PIN login, logout, two step-up approvals
         "'/api/v1/auth/devices/enroll'", "'/api/v1/auth/pin-login'", "'/api/v1/auth/logout'",
+        "'/api/v1/auth/approvals'",  # 29.12: a manager's word for a whole bill's discount
         "'/api/v1/auth/approvals'", "'/api/v1/auth/approvals'", "'/api/v1/auth/approvals'",
         "'/api/v1/auth/approvals'",
         # inventory screens (#14): master data, invoice draft/post, recipes
@@ -151,6 +152,8 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/auth/login'", "'/api/v1/auth/logout'",
         "`/api/v1/sales/${sale.id}/kitchen`",  # 07.12: paid counter sale -> kitchen ticket (no money moves)
         "`/api/v1/orders/${o.id}/void`",  # 07.12: void a sent item on an OPEN bill (no money moves)
+        "`/api/v1/orders/${o.id}/discount`",  # 29.12: % off every line of an OPEN bill, also the counter's
+        "`/api/v1/orders/${order.id}/discount`",  # the same discount again after the counter basket was written anew
         "`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`",  # 07.12: % off a line of an OPEN bill
         "`/api/v1/orders/${o.id}/move`", "`/api/v1/orders/${o.id}/merge`",  # 07.12: tables; no money moves
         "`/api/v1/orders/${o.id}/release`",  # F63: an EMPTY bill is closed; the server refuses goods or money

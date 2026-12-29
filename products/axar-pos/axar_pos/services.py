@@ -865,6 +865,7 @@ def create_cash_sale(
     closed_shift_id: int | None = None,
     reporting_group_paths: list[str | None] | None = None,
     away: bool = False,
+    entry=None,
 ) -> tuple[Sale, bool]:
     """Create a cash sale on one register. Returns ``(sale, replayed)``.
 
@@ -877,6 +878,8 @@ def create_cash_sale(
     that arrives later (only ``sync`` passes it, after checking the time). It
     decides the business date, VAT rate, price, recipe and stock moment;
     ``now`` stays the time of recording. None = made now.
+
+    ``entry(sale, lines)``: what the journal entry says beside the sale itself (a bill: its table, tenders, discounts).
 
     ``printed_receipt``: (number, label) the till already gave the customer for such a sale.
     ``prices_before``: price it as a till that knew only the prices approved before this moment
@@ -991,7 +994,7 @@ def create_cash_sale(
                                 "tendered_cents": tendered_cents, "local_time": now.isoformat(),
                                 "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                                   else []) for ln, rq in zip(sale_lines, lines)],
-                                **stock_modes, **extra_lines(sale_lines), **({"away": True} if away else {}),
+                                **stock_modes, **extra_lines(sale_lines), **({"away": True} if away else {}), **(entry(sale, sale_lines) if entry else {}),
                                 "reporting_group_paths": reporting_groups.wire(sale_lines),
                                 "expect": {"total_cents": total, "cash_due_cents": cash_due,
                                            "register_receipt_no": register_receipt_no,

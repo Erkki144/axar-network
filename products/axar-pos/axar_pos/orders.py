@@ -355,7 +355,8 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
 
     F62: a product keeps the price it had when it was put on the bill, also when more of it is
     added, on whichever line; taken off and put on again it gets the price of that moment. A
-    counter basket is written anew before it is paid, so it always takes the price of now.
+    counter basket is written anew before it is paid, so it always takes the price of now
+    and no discount: one given to an abandoned basket never reaches the next customer.
 
     ``away``: the customer takes it along. Only the counter's hidden bill says so."""
     from . import availability, catalog
@@ -435,6 +436,8 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
             s.add(ln)
         ln.quantity, ln.unit_price_cents, ln.note, ln.course = w.quantity, w.unit_price_cents, w.note, w.course
         ln.held_price_cents, ln.priced_at = prices[w.product_id]
+        if order.table.kind == "express":
+            _put_discount(ln, None)
         ln.extras = extras.dump([held_extras[x] for x in w.extras])
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     s.commit()
@@ -905,11 +908,24 @@ def pay_order_cash(s: Session, *, tenant_id: str, order_id: str, expected_versio
             "order_id": order_id, "table_id": order.table_id, "status": "paid", "version": expected_version + 1,
             "sale_id": sale.id}, aggregate_type="order", aggregate_id=order_id,
             aggregate_version=expected_version + 1, now=now, location_id=order.location_id)
+        if ticket_plan is not None:                 # #68: a counter sale's ticket is written with it
+            ticket_plan.write(sess, sale, now)
 
+    def entry(sale: Sale, sold: list[SaleLine]) -> dict:
+        from . import payments
+        from .models import Payment
+        return payments.bill_entry(s, settings, order, sold, [Payment(
+            id=str(uuid.uuid4()), tenant_id=tenant_id, order_id=order_id, method="cash", status="captured",
+            amount_cents=sale.total_cents, rounding_cents=sale.cash_rounding_cents, tendered_cents=sale.tendered_cents,
+            change_cents=sale.change_cents, drawer_session_id=sale.drawer_session_id, created_by=cashier_id,
+            created_at=now)], now)
+
+    counter = order.table.kind == "express"
+    ticket_plan = CounterTicketPlan(s, tenant_id, register_id, [ln.product_id for ln in lines]) if counter else None
     return services.create_cash_sale(
         s, tenant_id=tenant_id, register_id=register_id, cashier_id=cashier_id,
         idempotency_key=idempotency_key, lines=lines, tendered_cents=tendered_cents,
-        settings=settings, now=now, before_commit=close_order,
+        settings=settings, now=now, before_commit=close_order, away=order.away, entry=entry,
         hash_extra={"order_id": order_id, "order_version": expected_version},
         actor_device_id=actor_device_id, actor_session_id=actor_session_id,
     )
@@ -1050,26 +1066,59 @@ def discount_request_hash(order_id: str, product_id: int, pct: int, reason_code:
                   **({} if line_id is None else {"line_id": line_id})})
 
 
-def set_discount(s: Session, tenant_id: str, order_id: str, expected_version: int, *, product_id: int,
-                 pct: int | None, reason_code: str | None, reason_text: str | None, actor: str,
-                 approved_by: str | None, now: datetime, before_commit=None, line_id: int | None = None) -> Order:
+def bill_discount_hash(order_id: str, version: int, pct: int, reason_code: str, reason_text: str | None) -> str:
+    """What a manager approves on a whole bill: this bill as it stands (its version), this percentage, this reason."""
+    return _hash({"order_id": order_id, "version": version, "whole_bill": True, "pct": pct, "reason_code": reason_code,
+                  "reason_text": (reason_text or "").strip() or None})
+
+
+def set_bill_discount(s: Session, tenant_id: str, order_id: str, expected_version: int, *, pct: int | None,
+                      reason_code: str | None, reason_text: str | None, actor: str, approved_by: str | None,
+                      now: datetime, before_commit=None) -> Order:
+    """The same percentage off every line now on the bill (owner 29.12), in place of what the lines had; NULL takes
+    all of them away. Each line keeps its own cents, so a refund, a split and the report work as with a line's own."""
+    text = _discount_text(pct, reason_code, reason_text)
+    order = get_order(s, tenant_id, order_id)
+    if not order.lines:
+        raise InvalidOrder("order is empty")
+    _bump(s, tenant_id, order_id, expected_version, now)       # open bill + version check
+    for line in order.lines:
+        _put_discount(line, pct, reason_code, text, actor, approved_by)
+    _order_event(s, order, "order.changed", now, version=expected_version + 1)
+    if before_commit is not None:
+        before_commit(s)
+    s.commit()
+    return get_order(s, tenant_id, order_id)
+
+
+def _discount_text(pct: int | None, reason_code: str | None, reason_text: str | None) -> str | None:
     text = (reason_text or "").strip() or None
     if pct is not None:
         if not 1 <= pct <= 100 or reason_code not in services.DISCOUNT_REASONS:
             raise services.InvalidDiscount("a discount is 1-100 % with a known reason")
         if reason_code == "OTHER" and (text is None or len(text) < 3):
             raise services.InvalidDiscount("describe the reason (at least 3 characters)")
+    return text
+
+
+def _put_discount(line: OrderLine, pct: int | None, reason_code: str | None = None, text: str | None = None,
+                  actor: str | None = None, approved_by: str | None = None) -> None:
+    if pct is None:
+        reason_code = text = actor = approved_by = None
+    line.discount_pct, line.discount_reason, line.discount_text = pct, reason_code, text
+    line.discount_by, line.discount_approved_by = actor, approved_by
+
+
+def set_discount(s: Session, tenant_id: str, order_id: str, expected_version: int, *, product_id: int,
+                 pct: int | None, reason_code: str | None, reason_text: str | None, actor: str,
+                 approved_by: str | None, now: datetime, before_commit=None, line_id: int | None = None) -> Order:
+    text = _discount_text(pct, reason_code, reason_text)
     order = get_order(s, tenant_id, order_id)
     line = _line(s, order, expected_version, product_id, line_id)
     if line is None:
         raise NotFound("this item is not on the bill")
     _bump(s, tenant_id, order_id, expected_version, now)       # open bill + version check
-    if pct is None:
-        line.discount_pct = line.discount_reason = line.discount_text = None
-        line.discount_by = line.discount_approved_by = None
-    else:
-        line.discount_pct, line.discount_reason, line.discount_text = pct, reason_code, text
-        line.discount_by, line.discount_approved_by = actor, approved_by
+    _put_discount(line, pct, reason_code, text, actor, approved_by)
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     if before_commit is not None:
         before_commit(s)

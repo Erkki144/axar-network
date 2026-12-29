@@ -138,6 +138,8 @@ const S = {
   bill: null, // table bill payment dialog (C3)
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
   tickets: [], kitchens: [], kdsKitchen: null, ticketsError: '', kdsActionError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
+  off: null,                  // the counter sale's discount: { pct, reason, text, approved, sig, orderId, version }
+  offLost: false,             // a manager had approved one and the basket changed after it
   away: false,                // the counter's next customer takes it along (owner 29.12)
   walkin: {},                 // registerId -> basket lines (see ``basketLines``); this tab's copy in SS_BASKET
   left: {},                   // {product id: how many more the goods here are enough for}, only where it is few
@@ -249,8 +251,12 @@ const lineBody = (ln) => ({
   ...(ln.extras?.length ? { extras: extraIds(ln) } : {}),
 });
 // Quote lines carry the bill line's discount (owner 07.12) so the till shows the server's discounted price.
-const requestLines = (lines) => lines.map(({ line: ln }) => (ln.discount_pct
-  ? { ...lineBody(ln), discount_pct: ln.discount_pct, discount_reason: ln.discount_reason } : lineBody(ln)));
+const requestLines = (lines) => lines.map(({ line: ln }) => {
+  const off = ln.discount_pct ? ln : S.mode === 'express' && S.off ? { discount_pct: S.off.pct, discount_reason: S.off.reason } : null;
+  return off ? { ...lineBody(ln), discount_pct: off.discount_pct, discount_reason: off.discount_reason } : lineBody(ln);
+});
+/** What the counter's hidden bill was written from: the goods and whether they are taken along. */
+const counterSig = () => JSON.stringify([S.registerId, S.away, (S.walkin[S.registerId] || []).map(lineBody)]);
 const cartSig = (lines) => JSON.stringify([S.registerId, S.mode === 'tables' ? [S.order?.id, S.order?.version] : null, requestLines(lines)]);
 const paymentLocked = () => Boolean(
   (S.payment && ['sending', 'unconfirmed'].includes(S.payment.state))
@@ -488,7 +494,9 @@ function changeQuantity(p, lineId, delta) {
   });
 }
 
-function cartChanged() { saveBasket(); drawBasket(); scheduleQuote(); }   // saved at once, drawn when no button is held
+function cartChanged() {
+  if (S.off?.approved && S.off.sig !== counterSig()) { S.off = null; S.offLost = true; announce('Korv muutus: juhataja soodustus vajab uut kinnitust.'); }
+  saveBasket(); drawBasket(); scheduleQuote(); }   // saved at once, drawn when no button is held
 
 // ------------------------------------------------- kitchen note per line
 // Owner 07.12: "ilma sibulata". Quick chips for the usual requests plus free text;
@@ -613,7 +621,8 @@ const DISCOUNT_PCTS = [5, 10, 15, 20, 25, 50, 100];
 const DISCOUNT_REASONS = [['STAFF', 'Töötaja'], ['REGULAR', 'Püsiklient'], ['COMPLAINT', 'Heastamine'],
   ['PROMO', 'Kampaania'], ['OTHER', 'Muu põhjus']];
 const discountLabel = (d) => (d.discount_reason === 'OTHER' && d.discount_text) || (DISCOUNT_REASONS.find(([c]) => c === d.discount_reason)?.[1] || '').toLowerCase();
-const discountNeedsApproval = (pct) => AUTH.mode === 'server' && pct > (S.order?.discount_free_pct ?? 10)
+const discountLimit = () => S.discounting?.order?.discount_free_pct ?? S.order?.discount_free_pct ?? 10;
+const discountNeedsApproval = (pct) => AUTH.mode === 'server' && pct > discountLimit()
   && !(AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
 
 function openDiscountDialog(p, lineId) {
@@ -626,13 +635,78 @@ function openDiscountDialog(p, lineId) {
   openModal((c) => renderDiscount(c));
 }
 
+/** The whole bill of a table, or the counter's sale (owner 29.12): the same percentage off every line now on it. */
+async function openBillDiscount() {
+  if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne arve muutmist.'); return; }
+  if (S.orderBusy || !cartLines().length) return;
+  const counter = S.mode === 'express';
+  if (!counter && S.order?.status !== 'open') return;
+  const lines = counter ? [] : S.order.lines;
+  const same = counter ? S.off && { discount_pct: S.off.pct, discount_reason: S.off.reason, discount_text: S.off.text }
+    : lines.every((x) => x.discount_pct && x.discount_pct === lines[0].discount_pct && x.discount_reason === lines[0].discount_reason) ? lines[0] : null;
+  const d = { whole: true, counter, order: null, orderId: S.order?.id, pct: same?.discount_pct || null, reason: same?.discount_reason || '',
+    text: same?.discount_text || '', approverId: '', approverPin: '', approvalId: null, state: 'edit', error: '',
+    replaces: !same && lines.some((x) => x.discount_pct), had: Boolean(same) || lines.some((x) => x.discount_pct) };
+  if (counter) {
+    // The server's hidden bill of this counter: the discount and a manager's word are given on it.
+    openModal((c) => c.replaceChildren(stateBox('busy', 'Valmistan arvet…')));
+    S.orderBusy = true;
+    try { d.order = await writeCounterOrder(); }
+    catch (e) { openModal((c) => c.replaceChildren(stateBox('error', `Soodustust ei saa anda: ${e.message}`))); return; }
+    finally { S.orderBusy = false; }
+    if (d.order.status !== 'open') { openModal((c) => c.replaceChildren(stateBox('error', 'Osa arvest on juba makstud: soodustust enam ei muudeta.'))); return; }
+  }
+  S.discounting = d;
+  openModal((c) => renderDiscount(c));
+}
+
+async function submitBillDiscount(pct) {
+  const d = S.discounting;
+  if (!d || d.state === 'sending') return;
+  const draw = () => { if (S.discounting === d) renderDiscount($('modal-content')); };
+  S.orderQueue = S.orderQueue.then(async () => {
+    const o = d.counter ? d.order : S.order;
+    if (!o || (!d.counter && o.id !== d.orderId)) { d.state = 'error'; d.error = 'arve on vahetunud'; draw(); return; }
+    const want = pct ? { version: o.version, pct, reason_code: d.reason, ...(d.reason === 'OTHER' ? { reason_text: d.text.trim() } : {}) } : { version: o.version, pct: null };
+    const asks = Boolean(pct) && discountNeedsApproval(pct);
+    d.state = 'sending'; d.error = ''; draw();
+    S.orderBusy = true;
+    try {
+      const headers = {};
+      if (asks) {
+        const { data } = await api('/api/v1/auth/approvals', { method: 'POST', body: { action: 'bill_discount', ...approverBody(d), request: { order_id: o.id, ...want } } })
+          .catch((e) => { if (e.code !== 'order_changed') e.message = `juhataja kinnitus ebaõnnestus: ${e.message}`; throw e; });
+        headers['X-Approval-Id'] = data.approval_id;
+      }
+      const { data } = await api(`/api/v1/orders/${o.id}/discount`, { method: 'PUT', body: want, headers });
+      if (d.counter) {
+        S.off = pct ? { pct, reason: d.reason, text: d.reason === 'OTHER' ? d.text.trim() : '', approved: asks, sig: counterSig(), orderId: data.id, version: data.version } : null;
+        S.offLost = false;
+      } else if (S.order?.id === data.id) S.order = data;
+      S.discounting = null; closeModal();
+      const said = pct ? `Soodustus ${pct} % antud kogu arvele.` : 'Soodustus eemaldatud kogu arvelt.';
+      if (d.counter) { announce(said); cartChanged(); } else setOrderMessage(said, 'ok');
+    } catch (e) {
+      d.state = 'error'; d.error = e.message;
+      if (e instanceof ApiError && e.code === 'order_changed') {
+        d.error = 'arvet muudeti vahepeal – vaata summa üle ja proovi uuesti';
+        if (d.counter) d.order = (await api(`/api/v1/orders/${o.id}`)).data; else { S.orderGen++; await reloadOrder(); }
+      }
+      draw();
+    } finally { d.approverPin = ''; S.orderBusy = false; }
+    if (!d.counter) refreshTableView();
+  }).catch(() => { S.orderBusy = false; });
+}
+
 function renderDiscount(c) {
   const d = S.discounting; if (!d) return;
+  const submit = d.whole ? submitBillDiscount : submitDiscount;
   c.replaceChildren();
   const busy = d.state === 'sending';
-  const title = el('h2', null, `Soodustus: ${d.name}`); title.id = 'dialog-title';
-  const limit = S.order?.discount_free_pct ?? 10;
-  c.append(title, el('p', 'muted', AUTH.mode === 'server' ? `Kuni ${limit} % annad ise, suurema soodustuse kinnitab teine juhataja.` : 'Soodustus kehtib selle rea kogu kogusele.'));
+  const title = el('h2', null, d.counter ? 'Soodustus kogu müügile' : d.whole ? 'Soodustus kogu arvele' : `Soodustus: ${d.name}`); title.id = 'dialog-title';
+  const limit = discountLimit();
+  c.append(title, el('p', 'muted', AUTH.mode === 'server' ? `Kuni ${limit} % annad ise, suurema soodustuse kinnitab teine juhataja.` : d.whole ? 'Soodustus kehtib kõigile praegustele ridadele.' : 'Soodustus kehtib selle rea kogu kogusele.'));
+  if (d.replaces) c.append(el('p', 'muted', 'Ridadel juba antud soodustused asendatakse sellega.'));
   const pcts = el('div', 'note-chips discount-pcts'); pcts.setAttribute('role', 'group'); pcts.setAttribute('aria-label', 'Protsent');
   for (const v of DISCOUNT_PCTS) {
     const b = el('button', d.pct === v ? 'selected' : null, v === 100 ? 'Tasuta (100 %)' : `${v} %`); b.type = 'button';
@@ -662,11 +736,11 @@ function renderDiscount(c) {
   if (busy) c.append(stateBox('busy', 'Salvestan soodustust…'));
   if (d.state === 'error') c.append(stateBox('error', `Soodustust ei salvestatud: ${d.error}`));
   ok.disabled = busy || !valid();
-  ok.addEventListener('click', () => submitDiscount(d.pct));
+  ok.addEventListener('click', () => submit(d.pct));
   c.append(ok);
   if (d.had) {
     const rm = el('button', 'secondary-btn', 'Eemalda soodustus'); rm.type = 'button'; rm.id = 'discount-remove'; rm.disabled = busy;
-    rm.addEventListener('click', () => submitDiscount(null));
+    rm.addEventListener('click', () => submit(null));
     c.append(rm);
   }
 }
@@ -1083,7 +1157,7 @@ function saveBasket() {
   try {
     const lines = S.walkin[S.registerId] || [];
     // Said before the first product it stays; once a basket is emptied or paid the next customer starts at „Kohapeal“.
-    if (!lines.length) { if (basketHad) { S.away = false; basketHad = false; } sessionStorage.removeItem(SS_BASKET); return; }
+    if (!lines.length) { if (basketHad) { S.away = false; S.off = null; S.offLost = false; basketHad = false; } sessionStorage.removeItem(SS_BASKET); return; }
     basketHad = true;
     // A product's first line is saved under its id, the next ones under "id:2", "id:3".
     const qty = {}, price = {}, note = {}, extras = {}, seen = {};
@@ -1095,7 +1169,8 @@ function saveBasket() {
       if (ln.note) note[k] = ln.note;
       if (ln.extras?.length) extras[k] = extraIds(ln);
     }
-    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty, price, note, extras, away: S.away }));
+    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty, price, note, extras, away: S.away, off: S.off,
+      orderId: S.expressOrderId }));
   } catch { /* private mode / full: the basket stays in memory as before */ }
 }
 
@@ -1149,6 +1224,9 @@ function restoreBasket() {
   }
   S.walkin[S.registerId] = lines;
   S.away = lines.length > 0 && rec.away === true;
+  const o = rec.off;
+  S.off = lines.length && o && isInt(o.pct, 1, 100) && DISCOUNT_REASONS.some(([c]) => c === o.reason) && typeof o.sig === 'string' ? o : null;
+  S.expressOrderId = lines.length && UUID_RE.test(rec.orderId || '') ? rec.orderId : null;
   return lines.length;
 }
 
@@ -1164,7 +1242,7 @@ function drawDining() {
 }
 function setAway(on) {
   if (paymentLocked() || S.orderBusy) return;
-  S.away = on; saveBasket(); drawDining();
+  S.away = on; cartChanged();
   announce(on ? 'Kaasa' : 'Kohapeal');
 }
 const drawBasket = () => whenReleased(renderBasket);
@@ -1336,6 +1414,9 @@ function renderTotals() {
   const ready = S.quote && S.quoteSig === cartSig(lines);
   const q = ready ? S.quote : null;
   $('subtotal').textContent = q ? formatEuro(q.total_cents) : lines.length ? '…' : formatEuro(0);
+  const offCents = q ? q.lines.reduce((n, x) => n + (x.discount_cents || 0), 0) : 0;
+  $('discount-line').hidden = !offCents;
+  $('discount-sum').textContent = formatEuro(-offCents);
   $('vat').textContent = q ? formatEuro(q.vat_cents) : lines.length ? '…' : formatEuro(0);
   const r = q ? q.cash_rounding_cents : 0;
   $('rounding').textContent = `${r > 0 ? '+' : ''}${formatEuro(r)}`;
@@ -1383,8 +1464,16 @@ function renderTotals() {
   const split = $('split-button');
   // Express (S1): card / transfer go through the register's hidden express bill.
   split.hidden = !tills;
-  split.textContent = partly ? 'Jääk: sularaha, kaart või ülekanne' : 'Jaga: sularaha ja kaart';
+  split.textContent = partly ? 'Jääk: sularaha, kaart või ülekanne' : 'Jaga makse';
   split.disabled = pay.disabled && !resuming;
+  const all = S.mode === 'tables' ? S.order?.lines || [] : [];
+  const off = S.mode === 'express' ? S.off && { discount_pct: S.off.pct, discount_reason: S.off.reason, discount_text: S.off.text }
+    : all.length && all.every((x) => x.discount_pct && x.discount_pct === all[0].discount_pct) ? all[0] : null;
+  const give = $('bill-discount');
+  give.hidden = !tills || !lines.length || partly || resuming || !can('orders');
+  give.disabled = S.orderBusy || paymentLocked();
+  give.classList.toggle('has-discount', Boolean(off));
+  give.textContent = off ? `−${off.discount_pct} % · ${discountLabel(off)}` : S.offLost && S.mode === 'express' ? 'Küsi soodustusele uus kinnitus' : S.mode === 'tables' ? '% Kogu arvele' : '% Soodustus';
 }
 
 let drawerDrawn = '';
@@ -2759,13 +2848,14 @@ async function submitPayment() {
   p.state = 'sending'; p.error = ''; // set before awaiting the lock: double-tap guard
   renderPayment($('modal-content'));
   const rec = { op: 'sale', key: p.key, path, body, headers: {}, cartKey: p.cartKey, createdAt: new Date().toISOString() };
+  const counter = !p.orderId || p.orderId === S.expressOrderId;
   const out = await runMoneyOperation(rec, () => clearPaidCart(p.cartKey));
   if (out.blocked) {
     p.error = out.blocked;
     if (retry) p.state = 'unconfirmed'; else { p.state = 'error'; p.key = null; p.bodySig = null; }
   } else if (out.data) {
     p.state = 'done'; p.sale = out.data;
-    await showReceipt(out.data, out.cleaned ? '' : CLEANUP_WARNING, { kitchen: !p.orderId });
+    await showReceipt(out.data, out.cleaned ? '' : CLEANUP_WARNING, { kitchen: counter });
     refreshDrawer();
     return;
   } else if (isUncertain(out.err)) {
@@ -2862,6 +2952,56 @@ async function openBillPayment(method = 'cash', split = false) {
   await loadBill();
 }
 
+/** The counter's basket on the server's hidden bill, with its discount. A partly paid bill keeps its frozen lines. */
+async function writeCounterOrder() {
+  const lines = cartLines().map(({ line }) => lineBody(line));
+  const sig = counterSig();
+  let { data: order } = await api(`/api/v1/registers/${S.registerId}/express-order`, { method: 'POST' });
+  const off = S.off;
+  const written = off && off.sig === sig && off.orderId === order.id && off.version === order.version;
+  if (order.status === 'open' && !written) {
+    if (!lines.length) throw new Error('ostukorv on tühi');
+    // An earlier try may have left its lines on the hidden bill: each one is used again for a line of the same product.
+    const left = [...order.lines];
+    const named = lines.map((ln) => {
+      const at = left.findIndex((x) => x.product_id === ln.product_id);
+      return at < 0 ? ln : { extras: [], ...ln, line_id: left.splice(at, 1)[0].line_id };
+    });
+    ({ data: order } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines: named, away: S.away } }));
+    if (off?.approved) {                       // the manager's word was for the bill as it stood
+      S.off = null; S.offLost = true; cartChanged();
+      throw new Error('arve muutus – juhataja peab soodustuse uuesti kinnitama');
+    }
+    if (off) {
+      ({ data: order } = await api(`/api/v1/orders/${order.id}/discount`, { method: 'PUT',
+        body: { version: order.version, pct: off.pct, reason_code: off.reason, ...(off.text ? { reason_text: off.text } : {}) } }));
+      Object.assign(off, { sig, orderId: order.id, version: order.version });
+    }
+  }
+  S.expressOrderId = order.id;
+  saveBasket();
+  return order;
+}
+
+/** Cash for a counter sale with a discount: the same dialog as any cash sale, paid from the hidden bill that holds the discount. */
+async function openDiscountedCash() {
+  const sig = cartSig(cartLines());
+  if (S.payment?.sig === sig && S.payment.state === 'unconfirmed') { openModal(renderPayment); return; }
+  if (S.orderBusy || !S.quote || S.quoteSig !== sig) return;
+  const due = S.quote.cash_due_cents;
+  S.orderBusy = true;
+  openModal((c) => c.replaceChildren(stateBox('busy', 'Valmistan arvet…')));
+  try {
+    const order = await writeCounterOrder();
+    if (order.status !== 'open') { S.orderBusy = false; await openExpressBill('cash'); return; }
+    S.payment = { sig, cartKey: `order:${order.id}`, lines: [], away: false, orderId: order.id, version: order.version,
+      due, key: null, bodySig: null, tendered: due, state: 'input', error: '', sale: null };
+    openModal(renderPayment);
+  } catch (e) {
+    openModal((c) => c.replaceChildren(stateBox('error', `Arvet ei saanud luua: ${e.message}`)));
+  } finally { S.orderBusy = false; }
+}
+
 /**
  * Express card / transfer / split (day simulation S1). The register has one
  * hidden express table on the server; the walk-in basket becomes its order and
@@ -2872,22 +3012,10 @@ async function openBillPayment(method = 'cash', split = false) {
 async function openExpressBill(method = 'card', split = false) {
   if (S.mode !== 'express' || !S.registerId || S.orderBusy) return;
   if (S.bill?.state === 'unconfirmed' && S.bill.orderId === S.expressOrderId) { openModal(renderBill); await loadBill(); return; }
-  const lines = requestLines(cartLines());
   S.orderBusy = true;
   openModal((c) => c.replaceChildren(stateBox('busy', 'Valmistan arvet…')));
   try {
-    let { data: order } = await api(`/api/v1/registers/${S.registerId}/express-order`, { method: 'POST' });
-    if (order.status === 'open') {
-      if (!lines.length) throw new Error('ostukorv on tühi');
-      // An earlier try may have left its lines on the hidden bill: each one is used again for a line of the same product.
-      const left = [...order.lines];
-      const named = lines.map((ln) => {
-        const at = left.findIndex((x) => x.product_id === ln.product_id);
-        return at < 0 ? ln : { extras: [], ...ln, line_id: left.splice(at, 1)[0].line_id };
-      });
-      ({ data: order } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines: named, away: S.away } }));
-    }
-    S.expressOrderId = order.id;
+    const order = await writeCounterOrder();
     S.bill = newBill(order.id, `order:${order.id}`, method, split || order.status === 'partially_paid', 'loading');
     openModal(renderBill);
     await loadBill();
@@ -3212,9 +3340,8 @@ async function billPaid(orderId, data, note = '') {
   const { payment, bill } = data;
   refreshDrawer();
   if (bill.sale_id) {
-    clearPaidCart(`order:${orderId}`);
     const express = orderId === S.expressOrderId;
-    if (express) { S.expressOrderId = null; clearPaidCart(`walkin:${S.registerId}`); }
+    clearPaidCart(`order:${orderId}`);
     S.bill = null;
     try {
       const { data: sale } = await api(`/api/v1/sales/${bill.sale_id}`);
@@ -3305,11 +3432,13 @@ function clearPaidCart(key) {
     // The server closed the bill in the payment transaction: nothing durable
     // is kept on this device, we only drop our view of it.
     const id = key.slice('order:'.length);
+    // The counter's hidden bill was its basket, also when the answer came after this page was opened again.
+    if (id === S.expressOrderId) { S.expressOrderId = null; S.walkin[S.registerId] = []; }
     if (S.order?.id === id) { S.order = null; S.tableId = null; S.orderGen++; saveView(); }
     S.tables.forEach((tb) => { if (tb.open_order?.id === id) tb.open_order = null; });
     loadTables().then(drawTables);
   } else if (key.startsWith('walkin:')) {
-    S.walkin[key.split(':')[1]] = [];
+    S.walkin[key.split(':')[1]] = []; S.expressOrderId = null;
   } // legacy 'table:' keys (device-local demo bills of PR #12): nothing left to clean
   S.quote = null; S.quoteSig = '';
   if (S.mode === 'tables') drawTables();
@@ -4228,7 +4357,8 @@ document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('clic
 // Tables: one-shot cash stays the quick path; a partially paid bill (or a
 // pending tender) always continues in the split-payment dialog.
 const startPayment = () => withKitchenFirst(() => (S.mode === 'tables' && (S.order?.status === 'partially_paid' || S.bill?.state === 'unconfirmed')
-  ? openBillPayment() : openPayment()));
+  ? openBillPayment() : S.mode === 'express' && S.off ? openDiscountedCash() : openPayment()));
+$('bill-discount').addEventListener('click', openBillDiscount);
 $('split-button').addEventListener('click', () => withKitchenFirst(() => (S.mode === 'express' ? openExpressBill('cash', true) : openBillPayment('cash', true))));
 $('card-button').addEventListener('click', () => withKitchenFirst(() => (S.mode === 'express' ? openExpressBill('card') : openBillPayment('card'))));
 $('pay-button').addEventListener('click', startPayment);

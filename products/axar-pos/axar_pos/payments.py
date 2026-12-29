@@ -545,17 +545,8 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                                   prices_before=prices_before)
     from . import reporting_groups
     reporting_groups.attach(s, tenant_id, lines, reporting_group_paths)
-    # F62: lines sold at an earlier price than today's; the centre proves each one from its own prices.
-    from . import catalog
-    held = [[ln.line_no, rq.held_price_cents, rq.priced_at.isoformat()] for ln, rq in zip(lines, _lines(order))
-            if rq.held_price_cents is not None and rq.unit_price_cents is None and rq.priced_at is not None
-            and catalog.resolve(s, tenant_id, s.get(Product, ln.product_id), order.location_id, made_at,
-                                before=prices_before)[0] != rq.held_price_cents]
-    # The bill's own line each receipt line comes from: a dish and its extras come from one.
-    on_bill: list[OrderLine] = []
-    dishes = iter(order.lines)
-    for ln in lines:
-        on_bill.append(on_bill[-1] if ln.extra_of else next(dishes))
+    described = bill_entry(s, settings, order, lines, [p for p in st.payments if p.status in ("captured", "pending")],
+                           made_at, prices_before)
     total = sum(x.gross_cents for x in lines)
     if total != st.total:
         raise BillChanged("prices changed while settling; reload the bill")
@@ -599,20 +590,13 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     # sync. The centre records it from ``payments`` (``record_till_bill``).
     journal.record(s, settings, tenant_id=tenant_id, register_id=register_id, entry_type="sale",
                    entity_id=sale_id, summary=journal.sale_summary(sale, lines), now=now,
-                   payload={"kind": "bill", "register_code": services.get_register(s, tenant_id, register_id).code,
-                            "cashier_id": actor, "order_id": order.id, "local_time": now.isoformat(),
+                   payload={**described, "register_code": services.get_register(s, tenant_id, register_id).code,
+                            "cashier_id": actor, "local_time": now.isoformat(),
                             "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                               else []) for ln, rq in zip(lines, _lines(order))],
-                            **stock_modes, **({"held": held} if held else {}), **services.extra_lines(lines),
+                            **stock_modes, **services.extra_lines(lines),
                             **({"away": True} if order.away else {}),
                             "reporting_group_paths": reporting_groups.wire(lines),
-                            "tenders": [[p.method, p.amount_cents] for p in st.payments
-                                        if p.status in ("captured", "pending")],
-                            "table": {"kind": order.table.kind, "code": order.table.code, "name": order.table.name},
-                            "payments": [_till_payment(s, settings, p) for p in st.payments
-                                         if p.status in ("captured", "pending")],
-                            **({"discounts": [_till_discount(ln, ol) for ln, ol in zip(lines, on_bill, strict=True) if ln.discount_pct]}
-                               if any(ln.discount_pct for ln in lines) else {}),
                             "expect": {"total_cents": total, "cash_due_cents": sale.cash_due_cents,
                                        "register_receipt_no": register_receipt_no,
                                        "receipt_label": receipt_label}})
@@ -641,6 +625,30 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
 
 
 # ------------------------------------------------------- a bill settled on a till
+
+
+def bill_entry(s: Session, settings: Settings, order: Order, lines: list, paid: list[Payment], made_at: datetime,
+               prices_before: datetime | None = None) -> dict:
+    """What a journal entry says of a bill beside its goods, however it was paid: the table, the tenders, the prices
+    held from before a change and every discount with the people behind it. The centre records the bill from this."""
+    from . import catalog
+
+    # F62: lines sold at an earlier price than today's; the centre proves each one from its own prices.
+    held = [[ln.line_no, rq.held_price_cents, rq.priced_at.isoformat()] for ln, rq in zip(lines, _lines(order))
+            if rq.held_price_cents is not None and rq.unit_price_cents is None and rq.priced_at is not None
+            and catalog.resolve(s, order.tenant_id, s.get(Product, ln.product_id), order.location_id, made_at,
+                                before=prices_before)[0] != rq.held_price_cents]
+    # The bill's own line each receipt line comes from: a dish and its extras come from one.
+    on_bill: list[OrderLine] = []
+    dishes = iter(order.lines)
+    for ln in lines:
+        on_bill.append(on_bill[-1] if ln.extra_of else next(dishes))
+    off = [_till_discount(ln, ol) for ln, ol in zip(lines, on_bill, strict=True) if ln.discount_pct]
+    return {"kind": "bill", "order_id": order.id,
+            "table": {"kind": order.table.kind, "code": order.table.code, "name": order.table.name},
+            "tenders": [[p.method, p.amount_cents] for p in paid],
+            "payments": [_till_payment(s, settings, p) for p in paid],
+            **({"held": held} if held else {}), **({"discounts": off} if off else {})}
 
 
 def _till_payment(s: Session, settings: Settings, p: Payment) -> dict:

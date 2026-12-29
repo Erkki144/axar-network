@@ -17,10 +17,10 @@ rea soodustus, tühistus põhjuse ja PIN-iga, osa- ja segamaksed, tagastused, X/
 | K2 | Päris tšeki- ja köögiprinter | praegu prindib brauser; köögil on ainult printeri nimi | omanik: printeri mudel |
 | K3 | Päris kaarditerminal | praegu proovimaksed | omanik: leping ja mudel |
 | K4 | Tšeki kohustuslikud andmed | ettevõtte andmed, juriidiline ülevaatus | #294, omanik ja PRIME |
-| K5 | Kohapeal või kaasa | praegu ainult märkus köögile; aruandes ei paista | järgmine |
+| K5 | Kohapeal või kaasa | tehtud harus: korv, tšekk, köök, aruanne | kontroll ja ühendamine |
 | K6 | Kombod ja päevapakkumine ühe hinnaga | supp + kohv ühe nupuga, käibemaks jaguneb õigesti | järgmine |
 | K7 | Ajahinnad ja kampaaniad | lõunahind, happy hour; praegu käsitsi soodustus | järgmine |
-| K8 | Soodustus letimüügis ja kogu arvele | praegu ainult laua arve rida haaval | järgmine |
+| K8 | Soodustus letimüügis ja kogu arvele | tehtud harus: sama piir ja juhataja kinnitus | kontroll ja ühendamine |
 | K9 | Pooleli müügi ootele panek | järgmine klient, kui esimene otsib rahakotti | järgmine |
 | K10 | Jootraha | terminalil ja kassas, eraldi käibest | omaniku otsus maksustamise kohta |
 | K11 | Kinkekaart ja vautšer jäägiga | praegu ainult tooteliik | hiljem |

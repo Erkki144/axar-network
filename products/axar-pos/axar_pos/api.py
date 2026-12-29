@@ -472,6 +472,14 @@ class OrderDiscountIn(Strict):
     reason_text: Annotated[str, Field(max_length=140)] | None = None
 
 
+class BillDiscountIn(Strict):
+    """Owner 29.12: % off every line now on the bill (null pct takes all discounts away)."""
+    version: Version
+    pct: Pct | None
+    reason_code: DiscountReason | None = None
+    reason_text: Annotated[str, Field(max_length=140)] | None = None
+
+
 class KitchenIn(Strict):
     """Owner 08.12: a kitchen / bar of a place and the printer its tickets print on."""
     location_id: Id
@@ -613,6 +621,14 @@ class DiscountApprovalRequest(Strict):
     reason_text: Annotated[str, Field(max_length=140)] | None = None
 
 
+class BillDiscountApprovalRequest(Strict):
+    order_id: Annotated[str, Field(min_length=1, max_length=36)]
+    version: Version
+    pct: Pct
+    reason_code: DiscountReason
+    reason_text: Annotated[str, Field(max_length=140)] | None = None
+
+
 class OrderVoidApprovalRequest(Strict):
     order_id: Annotated[str, Field(min_length=1, max_length=36)]
     product_id: Id
@@ -623,7 +639,7 @@ class OrderVoidApprovalRequest(Strict):
 
 
 class ApprovalIn(Strict):
-    action: Literal["refund", "drawer_close", "drawer_cash_out", "order_void", "discount"]
+    action: Literal["refund", "drawer_close", "drawer_cash_out", "order_void", "discount", "bill_discount"]
     # #81: omit = the manager types only their PIN (the server finds them).
     approver_id: Annotated[str | None, Field(min_length=1, max_length=36)] = None
     pin: Annotated[str, Field(min_length=1, max_length=16)]
@@ -1931,6 +1947,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                      "ticket": ticket_out(ticket),
                                      "order": order_out(orders.get_order(s, who.tenant_id, order_id))})
 
+    def discount_word(s: Session, who, body, approval_id: str | None, now: datetime, action: str, asked):
+        """Who stands behind a discount: up to the POS limit the seller, above it a manager. (approved_by, before_commit)"""
+        if body.pct is not None and body.reason_code is None:
+            raise services.InvalidDiscount("a discount needs a reason")
+        if body.pct is None or body.pct <= orders.discount_free_pct(s, who.tenant_id):
+            return None, None
+        if who.demo or who.roles & set(auth.MANAGER_ROLES):
+            return who.staff_id or who.cashier_id, None
+        a = auth.peek_approval(s, who, approval_id, action, asked(), now)
+        return a.approver_id, lambda sess, used=a.id: auth.consume_approval(sess, used, now)
+
+    @app.put("/api/v1/orders/{order_id}/discount")
+    def bill_discount(order_id: str, body: BillDiscountIn, who: Waiter, s: Db,
+                      x_approval_id: Annotated[str | None, Header(max_length=36)] = None):
+        """% off the whole bill (owner 29.12), also a counter sale's. Above the POS limit a DIFFERENT manager
+        approves exactly this bill as it stands, percentage and reason (single use)."""
+        visible_order(s, who, order_id)
+        now = settings.clock()
+        approved_by, before_commit = discount_word(s, who, body, x_approval_id, now, "bill_discount", lambda: (
+            orders.bill_discount_hash(order_id, body.version, body.pct, body.reason_code, body.reason_text)))
+        return order_out(orders.set_bill_discount(
+            s, who.tenant_id, order_id, body.version, pct=body.pct, reason_code=body.reason_code,
+            reason_text=body.reason_text, actor=who.staff_id or who.cashier_id, approved_by=approved_by, now=now,
+            before_commit=before_commit))
+
     @app.put("/api/v1/orders/{order_id}/lines/{product_id}/discount")
     def order_discount(order_id: str, product_id: int, body: OrderDiscountIn, who: Waiter, s: Db,
                        x_approval_id: Annotated[str | None, Header(max_length=36)] = None):
@@ -1938,20 +1979,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         DIFFERENT manager approves exactly this line, percentage and reason (single use)."""
         visible_order(s, who, order_id)
         now = settings.clock()
-        if body.pct is not None and body.reason_code is None:
-            raise services.InvalidDiscount("a discount needs a reason")
-        approved_by, before_commit = None, None
-        limit = orders.discount_free_pct(s, who.tenant_id)
-        if body.pct is not None and body.pct > limit:
-            if who.demo or who.roles & set(auth.MANAGER_ROLES):
-                approved_by = who.staff_id or who.cashier_id
-            else:
-                a = auth.peek_approval(s, who, x_approval_id, "discount", orders.discount_request_hash(
-                    order_id, product_id, body.pct, body.reason_code, body.reason_text, body.line_id), now)
-                approved_by = a.approver_id
-
-                def before_commit(sess, approval_id=a.id):
-                    auth.consume_approval(sess, approval_id, now)
+        approved_by, before_commit = discount_word(s, who, body, x_approval_id, now, "discount", lambda: (
+            orders.discount_request_hash(order_id, product_id, body.pct, body.reason_code, body.reason_text, body.line_id)))
         o = orders.set_discount(s, who.tenant_id, order_id, body.version, product_id=product_id, line_id=body.line_id, pct=body.pct,
                                 reason_code=body.reason_code, reason_text=body.reason_text,
                                 actor=who.staff_id or who.cashier_id, approved_by=approved_by, now=now,
@@ -2516,6 +2545,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             r = DiscountApprovalRequest.model_validate(body.request)
             visible_order(s, who, r.order_id)
             req_hash = orders.discount_request_hash(r.order_id, r.product_id, r.pct, r.reason_code, r.reason_text, r.line_id)
+        elif body.action == "bill_discount":
+            r = BillDiscountApprovalRequest.model_validate(body.request)
+            visible_order(s, who, r.order_id)
+            req_hash = orders.bill_discount_hash(r.order_id, r.version, r.pct, r.reason_code, r.reason_text)
         elif body.action == "drawer_close":
             r = DrawerCloseApprovalRequest.model_validate(body.request)
             req_hash = drawer_close_hash(r.drawer_id, r.counted_cents)

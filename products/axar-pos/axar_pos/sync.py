@@ -515,7 +515,9 @@ def _bill_tenders(s: Session, tenant_id: str, device_id: str, payload: dict, reg
         method, by = r.get("method"), r.get("by")
         if method not in ("cash", "card") or r.get("status") != "captured":
             raise _Quarantine("invalid payload: a bill payment must be captured cash or card")
-        amount = _integer(r.get("amount_cents"), "amount_cents", minimum=1, maximum=MAX_CENTS)
+        # Nothing is taken only for a bill that is wholly on the house.
+        amount = _integer(r.get("amount_cents"), "amount_cents", maximum=MAX_CENTS,
+                          minimum=0 if total == 0 and method == "cash" and len(payload["payments"]) == 1 else 1)
         rounding = _integer(r.get("rounding_cents"), "rounding_cents", minimum=-MAX_CENTS, maximum=MAX_CENTS)
         tendered, change = (_integer(r.get(k), k, minimum=0, maximum=MAX_CENTS) for k in ("tendered_cents", "change_cents"))
         if not isinstance(by, str) or not 1 <= len(by) <= 64:

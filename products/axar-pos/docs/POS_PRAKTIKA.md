@@ -126,8 +126,11 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
   Summad arvutab alati server: rida = hind × kogus − soodustus (ümardatud sendini).
 - Soodustusega rea tagastamisel makstakse tagasi täpselt see, mis maksti, mitte täishinda.
   Kontroll R2 nõuab, et iga müügirea summa võrduks hind × kogus − soodustus.
-- **Veel tegemata:** soodustus kiirmüügis (letis), soodustus kogu arvele ja soodustuste aruanne
-  päeva lõpus.
+- **Leti müük ja kogu arve (29.12):** maksenuppude all on „% Soodustus“ (laual „% Kogu arvele“). Sama protsent ja põhjus
+  läheb igale reale, mis on praegu arvel, ja asendab ridadel juba antud soodustused. Letis kehtib see kogu korvile ka siis,
+  kui hiljem midagi lisatakse. Üle piiri antud soodustuse kinnitab juhataja **selle arve kohta, nagu see parajasti on**: kui
+  korv muutub, kaob soodustus ja nupp palub uut kinnitust. Pooleli jäänud korvi soodustus ei jõua kunagi järgmise kliendini.
+- **Veel tegemata:** soodustuste aruanne päeva lõpus.
 
 ### 4.3 Laua tõstmine ja arvete ühendamine (07.12, PR pos-table-transfer)
 
@@ -389,6 +392,12 @@ Kontoris öeldakse tootekaardil, millega seda pakutakse: ainult see toode või k
 - **Vanem kassa**, mis lisanditest ei tea, muudab kogust ja lisandid jäävad reale alles.
 
 Ei ole veel: kohustuslik valik mitme hulgast lisandite rühmana („vali 2 lisandit“), tasuta lisandid kuni N tükini.
+
+### 4.15 Kohapeal või kaasa (29.12)
+
+Leti müügil on korvi peal „Kohapeal | Kaasa“ (telefonis ka maksenuppude kõrval). Uus klient algab alati „Kohapeal“. Valik läheb
+müügile, tšekile ja köögi piletile („KAASA“) ning kontori müügiaruandes on mõlema summa eraldi; tagastus läheb algse müügi poolele.
+Hinda ega käibemaksu see ei muuda. Laua arve on alati kohapeal.
 
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 

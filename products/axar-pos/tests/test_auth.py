@@ -133,8 +133,8 @@ class Client:
     def post(self, path, body=None, headers=None):
         return self.c.post(path, json=body, headers={**self.h, **(headers or {})})
 
-    def put(self, path, body=None):
-        return self.c.put(path, json=body, headers=self.h)
+    def put(self, path, body=None, headers=None):
+        return self.c.put(path, json=body, headers={**self.h, **(headers or {})})
 
     def sell(self, register_id, qty=1, tendered=1000, key=None):
         pid = next(p["id"] for p in self.get("/api/v1/products").json())

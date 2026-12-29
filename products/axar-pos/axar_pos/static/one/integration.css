@@ -550,3 +550,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .dining:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:10px 20px;padding:4px;background:var(--page);border-radius:12px}
 .dining button{min-height:var(--ctl,48px);border:0;border-radius:8px;background:transparent;color:var(--quiet);font-size:16px;font-weight:700}
 .dining button[aria-pressed=true]{background:var(--deep);color:var(--white)}
+
+/* Split and the whole bill's discount side by side; alone each takes the whole row (owner 29.12) */
+.pay-more{display:flex;gap:8px}.pay-more>button{flex:1 1 0;min-width:0;padding-inline:8px}
+#bill-discount.has-discount{border-color:var(--deep);color:var(--deep);background:var(--mint)}
