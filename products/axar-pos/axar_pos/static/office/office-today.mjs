@@ -27,7 +27,7 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     const head = el('div', 'inv-head');
     head.append(el('div', 'section-label', `Täna, ${longDay(d.business_date)}`),
       button('Värskenda', 'secondary-btn', 'today-refresh', () => render(body)));
-    if (canSeePeople()) head.append(button('Päevakasum ja tööjõukulu','secondary-btn','today-people-costs',()=>open('people-costs')));
+    if (canSeePeople()) head.append(button('Päevakasum ja tööjõukulu','secondary-btn','today-people-costs',()=>open('people-costs','result')));
     body.replaceChildren(head, el('p', 'muted', `Seis kell ${clock(d.at)}. Müük koos käibemaksuga, tagastused maha arvatud.`),
       figures(d), el('h2', 'today-title', 'Ootab sind'), waiting(d.waiting));
     if (d.sold_out.length) body.append(el('h2', 'today-title', 'Otsas'), soldOut(d));

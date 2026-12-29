@@ -7,6 +7,7 @@
 // password + TOTP). The office session token lives in memory only and never
 // replaces the till's own session.
 import { clock as time, today as localDay, when } from '../one/dates.mjs';
+import { saveBar } from './save-bar.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 import { previewMeta, printReport, reportView, zMeta } from '../one/closing-report.mjs';
 import { createCatalogOffice } from './office-catalog.mjs';
@@ -105,7 +106,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock,
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
     errText: (e) => errText(e),
-    open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } if (tab === 'intelligence') st.intelligenceTool=day; st.tab = tab; remember(tab); render(root); } });
+    open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } if (tab === 'intelligence') st.intelligenceTool=day; if (tab === 'people-costs') st.peopleSection=day; st.tab = tab; remember(tab); render(root); } });
   const cateringUi = createCateringOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
   const invoicesUi = createInvoicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
@@ -142,14 +143,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'team-board') await teamUi.render(body);
     else if (st.tab === 'people-costs') {
       const target=st.teamWork, section=st.peopleSection;st.teamWork=null;st.peopleSection=null;
-      if(target)await peopleCostsUi.openWork(body,target.series,target.day);else await peopleCostsUi.render(body);
-      if(section && body.isConnected) {
-        const heading=body.querySelector('#people-section-'+section);
-        if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});heading.scrollIntoView({block:'start'});}
-        else if(section==='contracts' && body.querySelector('#people-nav-contracts')) {
-          body.prepend(stateBox('warning','Lepingu loomiseks lisa kõigepealt töötaja.'));
-        }
-      }
+      if(target)await peopleCostsUi.openWork(body,target.series,target.day);
+      else if(section)await peopleCostsUi.openSection(body,section);else await peopleCostsUi.render(body);
     }
     else if (st.tab === 'safe') await safeUi.render(body);
     else if (st.tab === 'intelligence') { const initial=st.intelligenceTool; st.intelligenceTool=null; await intelligenceUi.render(body,initial); }
@@ -184,7 +179,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         const { data } = await api('/api/v1/auth/login', { method: 'POST', noLock: true, body: {
           tenant_id: tenantId(), login: login.value.trim(), password: pw.value, totp: totp.value.trim() } });
         st.token = data.token; pw.value = ''; totp.value = '';
-        announce('Kontori sisselogimine õnnestus'); render(root);
+        render(root);
       } catch (e) { msg.textContent = said(e) || e.message; pw.value = ''; totp.value = ''; }
     });
     const form = el('div', 'inv-form');
@@ -608,7 +603,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         refundFree.value = centsToInput(data.refund_free_cents);
         refundStaff.value = centsToInput(data.refund_free_staff_cents_24h);
         drafts.drop('settings/');
-        msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhatajata kuni ${data.discount_free_pct} % · ${data.refund_free_cents > 0 && data.refund_free_staff_cents_24h > 0 ? `tagastus ilma juhatajata kuni ${formatEuro(data.refund_free_cents)} tšeki ja ${formatEuro(data.refund_free_staff_cents_24h)} töötaja kohta 24 h jooksul` : 'iga tagastus juhataja kinnitusega'}. Kassad saavad uue piirangu järgmisel ühendusel.`));
+        announce('Kassa seaded salvestatud'); msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhatajata kuni ${data.discount_free_pct} % · ${data.refund_free_cents > 0 && data.refund_free_staff_cents_24h > 0 ? `tagastus ilma juhatajata kuni ${formatEuro(data.refund_free_cents)} tšeki ja ${formatEuro(data.refund_free_staff_cents_24h)} töötaja kohta 24 h jooksul` : 'iga tagastus juhataja kinnitusega'}. Kassad saavad uue piirangu järgmisel ühendusel.`));
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
     const rule = (title, words, ...fields) => { const r = el('section', 'set-rule'); const say = el('div'); say.append(el('div', 'section-label', title), words); const put = el('div', 'set-put'); put.append(...fields); r.append(say, put); return r; };
@@ -624,7 +619,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       rule('Tagastused',
       el('p', 'muted', 'Summa tšeki kohta, mille kassapidaja tagastab ise (sularaha ja arvega müük). Mitme tagastuse summa liidetakse. Lisaks on igal töötajal 24 tunni libisev piir kõigi tšekkide peale kokku – vahetuse vahetus ega uus sisselogimine seda ei nulli. Suurema summa kinnitab juhataja oma PIN-iga. Kaardimakse tagastus vajab alati juhatajat. Kui kumbki piir on 0, kinnitab iga tagastuse juhataja. X- ja Z-aruanne näitab ilma juhatajata tagastused eraldi.'),
       field('Ilma juhatajata kuni (€ tšeki kohta)', refundFree),
-      field('Töötaja kohta kokku (€ 24 h jooksul)', refundStaff)), save, drafts.mark('settings/'), msg);
+      field('Töötaja kohta kokku (€ 24 h jooksul)', refundStaff)), saveBar(save), drafts.mark('settings/'), msg);
     enterPresses(inputs, save);
   }
 

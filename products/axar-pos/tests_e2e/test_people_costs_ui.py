@@ -4,6 +4,7 @@ from datetime import date, timedelta
 import httpx
 from playwright.sync_api import expect
 from conftest import HEADERS
+from people_views import add_time, form, go, on_day
 from test_inventory_ui import page  # noqa:F401
 
 MGR={**HEADERS,"X-Role":"manager"}
@@ -24,10 +25,12 @@ def test_people_work_two_places_rates_and_cost_result(page):
         sid=staff.json()["id"]
     page.goto(base+"/office/")
     page.click("#office-tab-people-costs")
+    go(page,"result")
     expect(page.locator("#people-result")).to_be_visible()
     # The recorded shifts must already have ended even when CI runs before noon.
     day=(date.fromisoformat(page.locator("#people-date").input_value())-timedelta(days=1)).isoformat()
-    page.fill("#people-date",day)
+    on_day(page,day)
+    go(page,"pay");form(page,"terms");form(page,"term")
     expect(page.locator("#people-term-effective")).to_have_value(day+"T00:00")
     # Base agreement 8€/h, Tiiger cook 10€/h. All through actual forms.
     page.select_option("#people-term-staff",sid)
@@ -44,35 +47,28 @@ def test_people_work_two_places_rates_and_cost_result(page):
     page.fill("#people-term-burden","125")
     page.click("#people-term-save")
     expect(page.locator("#people-terms")).to_contain_text("10,00 €")
+    go(page,"work")
     def record(place,job,start,end):
-        page.select_option("#people-work-staff",sid)
-        page.select_option("#people-work-place",str(place))
-        page.fill("#people-work-job",job)
-        if page.locator("#people-work-job-create").is_visible():
-            page.click("#people-work-job-create")
-            expect(page.locator("#people-work-job-create")).to_be_hidden()
-        page.select_option("#people-work-kind","attendance")
-        page.select_option("#people-work-status","approved")
-        page.fill("#people-work-start",day+"T"+start)
-        page.fill("#people-work-end",day+"T"+end)
-        page.click("#people-work-save")
+        add_time(page,staff=sid,place=place,job=job,day=day,start=start,end=end)
     record(x,"teenindaja","08:00","10:00")
     expect(page.locator("#people-work")).to_contain_text("teenindaja")
     record(y,"kokk","10:00","12:00")
     expect(page.locator("#people-work")).to_contain_text("kokk")
+    go(page,"result")
     expect(page.locator("#people-result")).to_contain_text("20,00 €")
     expect(page.locator("#people-result")).to_contain_text("25,00 €")
     # A weekly plan is separately visible and not charged to actual pay.
-    page.select_option("#people-work-staff",sid)
+    go(page,"week")
+    page.locator("#people-week tbody tr",has_text="Näidistöötaja").get_by_role("button",name="+ vahetus",exact=True).first.click()
     page.select_option("#people-work-place",str(y))
     page.fill("#people-work-job","kokk")
-    page.select_option("#people-work-kind","plan")
-    page.select_option("#people-work-status","draft")
-    page.fill("#people-work-start",day+"T13:00")
-    page.fill("#people-work-end",day+"T15:00")
+    page.fill("#people-work-date",day)
+    page.fill("#people-work-start","13:00")
+    page.fill("#people-work-end","15:00")
     page.click("#people-work-save")
     expect(page.locator("#people-week")).to_contain_text("Tiiger · kokk")
     # Recurring calendar-day cost is an estimate; actual daily cost can replace it.
+    go(page,"cost");form(page,"rec")
     page.select_option("#people-rec-place",str(y))
     page.select_option("#people-rec-cat","rent")
     page.fill("#people-rec-amount","310")
@@ -80,7 +76,9 @@ def test_people_work_two_places_rates_and_cost_result(page):
     page.click("#people-rec-save")
     expect(page.locator("#people-recurring")).to_contain_text("310,00 €")
     # Explicit cost inputs, not default zero.
+    go(page,"result")
     expect(page.locator("#people-result")).to_contain_text("Puudub")
+    go(page,"cost");form(page,"exp")
     page.select_option("#people-exp-place",str(y))
     page.select_option("#people-exp-cat","rent")
     page.fill("#people-exp-amount","5")
@@ -92,18 +90,21 @@ def test_people_work_two_places_rates_and_cost_result(page):
     page.fill("#people-exp-amount","0")
     page.select_option("#people-exp-status","confirmed")
     page.click("#people-exp-save")
+    expect(page.locator("#people-expenses tbody tr")).to_have_count(2)
+    go(page,"result")
     expect(page.locator("#people-result tr",has_text="Tiiger")).to_contain_text("−30,00 €")
     page.reload()
-    expect(page.locator("#people-date")).to_be_visible()
-    page.fill("#people-date",day)
+    go(page,"result")
+    on_day(page,day)
     expect(page.locator("#people-result tr",has_text="Tiiger")).to_contain_text("−30,00 €")
     page.locator("#people-result").scroll_into_view_if_needed()
     page.screenshot(path="/tmp/AXAR-PEOPLE-office.png")
-    page.locator("#people-week").scroll_into_view_if_needed()
+    go(page,"week")
     page.screenshot(path="/tmp/AXAR-PEOPLE-week.png")
     page.set_viewport_size({"width":390,"height":844})
-    expect(page.locator("#people-result")).to_be_visible()
     expect(page.locator("#people-week")).to_be_visible()
+    go(page,"result")
+    expect(page.locator("#people-result")).to_be_visible()
     page.locator("#people-result").scroll_into_view_if_needed()
     page.screenshot(path="/tmp/AXAR-PEOPLE-mobile.png")
     assert not errors,errors
@@ -120,6 +121,7 @@ def test_people_planner_one_click_prefill_and_mobile_result_no_clipping(page):
         sid=person.json()["id"]
     page.goto(base+"/office/")
     page.click("#office-tab-people-costs")
+    go(page,"pay");form(page,"terms");form(page,"term")
     day=page.locator("#people-date").input_value()
     # Real UI records the known agreement. It is then offered as a suggestion,
     # never as a posted attendance record.
@@ -138,14 +140,14 @@ def test_people_planner_one_click_prefill_and_mobile_result_no_clipping(page):
     page.click("#people-term-save")
     expect(page.locator("#people-terms")).to_contain_text("teenindaja")
     # Two clicks from the weekly grid for a default one-shift plan: start and confirm.
-    page.click("#people-nav-week")
+    go(page,"week")
     row=page.locator("#people-week tbody tr",has_text="Graafiku näidis")
     # Pick a date in the selected week no earlier than the agreement.
     row.get_by_role("button",name="+ vahetus",exact=True).last.click()
     expect(page.locator("#people-work-staff")).to_have_value(sid)
     expect(page.locator("#people-work-place")).to_have_value(str(loc))
     expect(page.locator("#people-work-job")).to_have_value("teenindaja")
-    expect(page.locator("#people-work-kind")).to_have_value("plan")
+    expect(page.locator("#people-edit-title")).to_have_text("Uus vahetus")      # a plan, never a worked time
     page.click("#people-work-save")
     expect(page.locator("#people-week")).to_contain_text("teenindaja")
     expect(page.locator("#people-section-week + .people-saved")).to_have_text("Salvestatud.")
@@ -153,19 +155,26 @@ def test_people_planner_one_click_prefill_and_mobile_result_no_clipping(page):
     page.click("#people-work-save")
     expect(page.get_by_role("alert",name="")).to_contain_text("samal ajal juba teine vahetus")
     expect(page.locator("#people-work-job")).to_have_value("teenindaja")
+    page.click("#people-work-cancel")
+    if page.locator("#people-work-drop").count():page.click("#people-work-drop")
     assert page.locator("#people-week tbody tr",has_text="Graafiku näidis").get_by_role("button",name="teenindaja",exact=False).count()==1
     page.locator("#people-week tbody tr",has_text="Graafiku näidis").get_by_role("button",name="teenindaja",exact=False).click()
     expect(page.locator("#people-edit-title")).to_contain_text("Muudad vahetust")
     page.click("#people-work-cancel")
+    expect(page.locator("#people-panel")).to_have_count(0)
+    page.locator("#people-week tbody tr",has_text="Graafiku näidis").get_by_role("button",name="+ vahetus",exact=True).last.click()
     expect(page.locator("#people-work-staff")).to_be_enabled()
     expect(page.locator("#people-edit-title")).to_have_text("Uus vahetus")
+    page.click("#people-work-cancel")
     page.click("#people-week-next")
     expect(page.locator("#people-week")).not_to_contain_text("teenindaja")
-    expect(page.locator("#people-date")).to_have_value(day)
+    go(page,"work")
+    expect(page.locator("#people-date")).to_have_value(day)                      # another week on screen, the same business day
+    go(page,"week")
     page.click("#people-week-prev")
     expect(page.locator("#people-week")).to_contain_text("teenindaja")
     page.set_viewport_size({"width":390,"height":844})
-    page.click("#people-nav-result")
+    go(page,"result")
     expect(page.locator("#people-result")).to_be_visible()
     # Every money cell, including result/status, is in the viewport without
     # horizontal scroll (the seven-day planning grid is deliberately scrollable).
@@ -227,7 +236,7 @@ def test_people_roster_ten_outlets_twenty_workers_filter_preserves_conflicts(pag
     expect(page.locator("#people-week tbody tr")).to_have_count(1)
     filtered=time.perf_counter()-start
     page.select_option("#people-week-place",str(locations[1]))
-    expect(page.locator("#people-week")).to_contain_text("Teises kohas:")
+    expect(page.locator("#people-week")).to_contain_text("Teises kohas")
     expect(page.locator("#people-week tbody tr").get_by_role("button",name="Teises kohas:",exact=False)).to_have_count(6)
     expect(page.locator("#people-week")).to_contain_text("(jätkub)")
     page.locator("#people-week tbody tr").get_by_role("button",name="+ vahetus",exact=True).last.click()
@@ -243,8 +252,7 @@ def test_people_roster_ten_outlets_twenty_workers_filter_preserves_conflicts(pag
     expect(page.locator("#people-week")).to_contain_text("Testkoht 01 · kokk")
     saved=time.perf_counter()-start
     expect(page.locator("#people-week tbody tr")).to_have_count(1)
-    expect(page.locator("#people-week")).to_contain_text("Teises kohas:")
-    page.locator("#people-section-week").scroll_into_view_if_needed()
+    expect(page.locator("#people-week")).to_contain_text("Teises kohas")
     page.screenshot(path="/tmp/AXAR-PEOPLE-roster-scale.png")
     print(f"PEOPLE_UX_20x10 initial={load:.3f}s worker_filter={filtered:.3f}s save_and_refresh={saved:.3f}s")
 
@@ -259,9 +267,8 @@ def test_shared_rent_real_office_two_places_estimate_invoice_and_no_filter_reall
         person=c.post("/api/v1/admin/staff",json={"display_name":"Näidistöötaja","roles":[{"role":"cashier","location_id":x}]})
         assert person.status_code==201
     page.goto(base+"/office/");page.click("#office-tab-people-costs")
-    day=page.locator("#people-date").input_value()
     # Actual Office form: payment due and expense are different.
-    page.click("#people-nav-shared")
+    go(page,"shared");form(page,"shared")
     page.fill("#people-shared-key","synth-rent")
     page.fill("#people-shared-name","Jagatud rendi näidis")
     page.fill("#people-shared-accrual","310")
@@ -281,9 +288,11 @@ def test_shared_rent_real_office_two_places_estimate_invoice_and_no_filter_reall
     page.click("#people-shared-save")
     expect(page.locator("#people-shared-costs")).to_contain_text("Jaotamata: 124,00 €")
     expect(page.locator("#people-shared-costs tbody tr")).to_have_count(1)
-    page.reload();expect(page.locator("#people-shared-costs")).to_contain_text("620,00 €")
+    page.reload();go(page,"shared")
+    expect(page.locator("#people-shared-costs")).to_contain_text("620,00 €")
+    go(page,"result")
     expect(page.locator("#people-shared-day")).to_be_visible()
-    page.click("#people-nav-shared")
+    go(page,"shared");form(page,"shared")
     page.select_option("#people-shared-existing","synth-rent")
     page.screenshot(path="/tmp/AXAR-shared-rent-office.png")
     assert page.locator("#people-shared-costs tbody tr").count()==1
@@ -296,7 +305,7 @@ def test_closed_site_can_record_cost_and_zero_work_without_any_staff(page):
         assert c.get("/api/v1/admin/staff").json()==[]
     page.goto(base+"/office/");page.click("#office-tab-people-costs")
     expect(page.get_by_text("Töötajaid pole registris.",exact=False)).to_be_visible()
-    page.click("#people-nav-cost")
+    go(page,"cost");form(page,"exp")
     page.select_option("#people-exp-place",str(loc))
     page.select_option("#people-exp-cat","rent")
     page.fill("#people-exp-amount","10")
@@ -307,14 +316,16 @@ def test_closed_site_can_record_cost_and_zero_work_without_any_staff(page):
     page.fill("#people-exp-amount","0")
     page.select_option("#people-exp-status","confirmed")
     page.click("#people-exp-save")
+    expect(page.locator("#people-expenses tbody tr")).to_have_count(2)
+    go(page,"close")
     expect(page.locator("#people-result")).to_contain_text("Puudub")
-    page.click("#people-nav-close")
     page.fill(f"#people-zero-reason-{loc}","Kiosk oli suletud")
     page.check(f"#people-zero-confirm-{loc}")
     page.click(f"#people-zero-save-{loc}")
     expect(page.get_by_text("Tööaeg 0 h – eraldi kinnitatud: Kiosk oli suletud")).to_be_visible()
     expect(page.locator("#people-result")).to_contain_text("−10,00 €")
-    page.reload();expect(page.locator("#people-result")).to_contain_text("−10,00 €")
+    page.reload();go(page,"result")
+    expect(page.locator("#people-result")).to_contain_text("−10,00 €")
     page.click("#people-nav-close")
     page.fill(f"#people-zero-reason-{loc}","Kontrollimata tööaeg")
     page.click(f"#people-zero-save-{loc}")
@@ -353,10 +364,10 @@ def test_people_settings_names_and_defaults_are_editable_and_touch_targets_work(
         .reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);const a=lum(c.color),b=lum(c.backgroundColor);
       return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5;
     }""")
-    page.click("#people-nav-week")
+    go(page,"week")
     page.locator("#people-week tbody tr").get_by_role("button",name="+ vahetus",exact=True).last.click()
-    expect(page.locator("#people-work-start")).to_have_value(__import__("re").compile(r"T08:30$"))
-    expect(page.locator("#people-work-end")).to_have_value(__import__("re").compile(r"T15:00$"))
+    expect(page.locator("#people-work-start")).to_have_value("08:30")
+    expect(page.locator("#people-work-end")).to_have_value("15:00")
     page.select_option("#people-work-place",str(loc));page.fill("#people-work-job","Peakokk")
     page.click("#people-work-save")
     expect(page.locator("#people-week")).to_contain_text("Peakokk")
@@ -365,10 +376,13 @@ def test_people_settings_names_and_defaults_are_editable_and_touch_targets_work(
     page.fill("#people-default-start","10:00");page.fill("#people-default-duration","8")
     page.click("#people-default-save")
     expect(page.get_by_text("Praegu: 10:00",exact=False)).to_be_visible()
+    go(page,"week")
     expect(page.locator("#people-week")).to_contain_text("08:30–15:00")
-    page.reload();expect(page.locator("#people-default-start")).to_have_value("10:00")
+    page.reload();go(page,"settings")
+    expect(page.locator("#people-default-start")).to_have_value("10:00")
+    go(page,"week")
     expect(page.locator("#people-week")).to_contain_text("08:30–15:00")
-    page.click("#people-nav-settings");page.screenshot(path="/tmp/AXAR-PEOPLE-settings-office.png")
+    go(page,"settings");page.screenshot(path="/tmp/AXAR-PEOPLE-settings-office.png")
     page.set_viewport_size({"width":390,"height":844})
     assert page.locator("#people-default-save").evaluate("(e)=>{const r=e.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth}")
 
@@ -380,7 +394,8 @@ def test_unknown_job_requires_explicit_registry_action_and_preserves_input(page)
         s=c.post("/api/v1/admin/staff",json={"display_name":"Näidistöötaja","roles":[{"role":"cashier","location_id":loc}]})
         assert s.status_code==201
     page.goto(base+"/office/");page.click("#office-tab-people-costs")
-    page.click("#people-nav-work");page.select_option("#people-work-place",str(loc))
+    page.locator("#people-week tbody tr").get_by_role("button",name="+ vahetus",exact=True).first.click()
+    page.select_option("#people-work-place",str(loc))
     page.fill("#people-work-job","Teenidaja")
     page.click("#people-work-save")
     expect(page.get_by_role("alert",name="")).to_contain_text("Amet puudub registrist")
@@ -390,7 +405,8 @@ def test_unknown_job_requires_explicit_registry_action_and_preserves_input(page)
     page.fill("#people-work-job","Teenindaja");page.click("#people-work-job-create")
     expect(page.locator("#people-work-job-create")).to_be_hidden()
     page.click("#people-work-save")
-    expect(page.locator("#people-work")).to_contain_text("Teenindaja")
+    expect(page.locator("#people-week")).to_contain_text("Teenindaja")
+    go(page,"settings")
     expect(page.locator("#people-positions")).to_contain_text("Teenindaja")
 
 def test_pending_expense_save_preserves_next_workflow_controls(page):
@@ -398,7 +414,7 @@ def test_pending_expense_save_preserves_next_workflow_controls(page):
     with httpx.Client(base_url=base,headers=MGR) as c:
         loc=c.get("/api/v1/admin/locations").json()["locations"][0]["id"]
     page.goto(base+"/office/");page.click("#office-tab-people-costs")
-    expect(page.locator("#people-result")).to_be_visible()
+    go(page,"cost");form(page,"exp");form(page,"shared")
     page.select_option("#people-exp-place",str(loc))
     page.fill("#people-exp-amount","10")
     page.select_option("#people-exp-status","confirmed")
@@ -412,14 +428,15 @@ def test_pending_expense_save_preserves_next_workflow_controls(page):
             page.click("#people-exp-save")
         # The old UI allowed navigating/filling the next form while its entire DOM
         # was about to be replaced by the pending write's refresh.
-        expect(page.locator("#people-nav-close")).to_be_disabled(timeout=1000)
-        expect(page.locator(f"#people-zero-reason-{loc}")).to_be_disabled()
+        expect(page.locator("#people-nav-result")).to_be_disabled(timeout=1000)
+        expect(page.locator("#people-shared-name")).to_be_disabled()
     finally:
         for route in held:route.continue_()
         page.unroute("**/api/v1/admin/people/day-costs",intercept)
     expect(page.locator("#people-expenses")).to_contain_text("10,00 €")
-    expect(page.locator("#people-nav-close")).to_be_enabled()
-    page.click("#people-nav-close")
+    expect(page.locator("#people-nav-result")).to_be_enabled()
+    expect(page.locator("#people-shared-name")).to_be_enabled()
+    go(page,"close")
     page.fill(f"#people-zero-reason-{loc}","Kiosk oli suletud")
     page.check(f"#people-zero-confirm-{loc}")
     page.click(f"#people-zero-save-{loc}")
@@ -428,8 +445,8 @@ def test_pending_expense_save_preserves_next_workflow_controls(page):
 def test_failed_expense_save_keeps_input_and_restores_only_enabled_controls(page):
     base=page.srv.base
     page.goto(base+"/office/");page.click("#office-tab-people-costs")
-    expect(page.locator("#people-result")).to_be_visible()
-    expect(page.locator("#people-nav-week")).to_be_disabled()
+    go(page,"cost");form(page,"exp");form(page,"shared")
+    expect(page.locator("#people-shared-source")).to_be_disabled()               # an estimate has no invoice line
     page.fill("#people-exp-amount","12,34")
     page.select_option("#people-exp-status","confirmed")
     held=[]
@@ -439,13 +456,14 @@ def test_failed_expense_save_keeps_input_and_restores_only_enabled_controls(page
     page.route("**/api/v1/admin/people/day-costs",intercept)
     with page.expect_request(lambda r:r.method=="POST" and r.url.endswith("/day-costs")):
         page.click("#people-exp-save")
-    expect(page.locator("#people-nav-close")).to_be_disabled()
+    expect(page.locator("#people-nav-result")).to_be_disabled()
     assert len(held)==1
     held[0].fulfill(status=503,content_type="application/json",body='{"detail":"Synthetic temporary error"}')
     page.unroute("**/api/v1/admin/people/day-costs",intercept)
     expect(page.locator("#people-exp-save")).to_be_enabled()
     expect(page.locator("#people-exp-amount")).to_have_value("12,34")
-    expect(page.locator("#people-nav-week")).to_be_disabled()
+    expect(page.locator("#people-nav-result")).to_be_enabled()
+    expect(page.locator("#people-shared-source")).to_be_disabled()
     expect(page.locator("#people-expenses")).not_to_contain_text("12,34 €")
     page.click("#people-exp-save")
     expect(page.locator("#people-expenses")).to_contain_text("12,34 €")

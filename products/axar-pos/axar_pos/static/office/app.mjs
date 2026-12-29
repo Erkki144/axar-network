@@ -19,8 +19,17 @@ const DEMO_IDENTITY = { 'X-Tenant-ID': 'demo', 'X-Cashier-ID': 'kontor', 'X-Role
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const announce = (s) => { $('announcer').textContent = s; };
-const stateBox = (cls, text) => { const d = el('div', `pay-state ${cls}`, text); d.setAttribute('role', cls === 'error' ? 'alert' : 'status'); return d; };
+// What was done is said to everyone: read aloud, and shown for a moment at the edge of the window.
+let saidTimer = 0;
+const announce = (s) => { const box = $('announcer'); box.textContent = s; box.classList.toggle('shown', Boolean(s)); clearTimeout(saidTimer); saidTimer = setTimeout(() => box.classList.remove('shown'), 6000); };
+let pressed = -Infinity;
+for (const kind of ['click', 'keydown']) document.addEventListener(kind, () => { pressed = performance.now(); }, true);
+/** The answer to a press must be seen: when it stands outside the window, the window moves to it, no further than needed. */
+const bringInSight = (box) => requestAnimationFrame(() => {
+  if (!box.isConnected || performance.now() - pressed > 10_000) return;
+  const r = box.getBoundingClientRect(); if (r.height && (r.top < 0 || r.bottom > innerHeight - 72)) box.scrollIntoView({ block: 'center' });
+});
+const stateBox = (cls, text) => { const d = el('div', `pay-state ${cls}`, text); d.setAttribute('role', cls === 'error' ? 'alert' : 'status'); if (cls === 'error') bringInSight(d); return d; };
 
 class ApiError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
@@ -147,7 +156,7 @@ async function signedIn() {
   S.person = person;
   $('office-search-box').hidden = false; $('office-nav').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
-  announce('Kontori sisselogimine õnnestus');
+  $('announcer').textContent = 'Kontori sisselogimine õnnestus';                 // read aloud; who can see sees the office
   showArea(S.area);
   startLive();
 }

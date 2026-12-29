@@ -5,6 +5,7 @@
 // selected table. The till shows the tables where they stand. The server validates every
 // change (one table per square, a table with an open bill stays on) and audits it.
 
+import { saveBar } from './save-bar.mjs';
 import { createDrafts, enterPresses, enterSteps, wrongField } from './fill.mjs';
 
 const MAX_ROWS = 20, MAX_COLS = 12;
@@ -141,8 +142,8 @@ export function createTablesOffice({ call, el, stateBox, announce, button, field
         } catch (e) { refuse(msg, errText(e), /code already/.test(e.message) ? code : null); }
       });
     enterSteps([name, seats], go); enterPresses([code], go);
-    wrap.append(el('div', 'section-label', `Uus laud: rida ${at.r}, veerg ${at.c}`), field('Nimi', name), field('Kohti', seats), field('Kood (valikuline)', code), go,
-      button('Loobu', 'secondary-btn', null, () => { drafts.drop(form); st.add = null; draw(body); }), drafts.mark(form), msg);
+    wrap.append(el('div', 'section-label', `Uus laud: rida ${at.r}, veerg ${at.c}`), field('Nimi', name), field('Kohti', seats), field('Kood (valikuline)', code),
+      saveBar(go, button('Loobu', 'secondary-btn', null, () => { drafts.drop(form); st.add = null; draw(body); })), drafts.mark(form), msg);
     return wrap;
   }
 

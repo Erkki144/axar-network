@@ -222,6 +222,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
               () => send({ invoice_id: i.id, amount_cents: fits }, `${formatEuro(fits)} kantud arvele ${i.invoice_no}.`)));
             return row;
           }));
+          if (mine === 1) li.scrollIntoView({ block: 'nearest' });       // the invoices make the form longer than the window
           if (!data.length) list.append(el('li', 'muted', find.value.trim() ? 'Sellist tasumata arvet ei leitud.' : 'Tasumata arveid ei ole.'));
         } catch (e) { if (mine === asked) list.replaceChildren(el('li', null, said(e) || errText(e))); }
       };
@@ -299,7 +300,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
         li.append(el('p', 'muted', d.kind === 'invoice' ? `${formatEuro(d.amount_cents)} kantud arvele ${d.invoice_no} · ${day(d.created_at)}`
           : `Üle vaadatud: ${d.note} · ${day(d.created_at)}`));
       }
-      if (review) { const open = button('Lahenda', 'secondary-btn', null, () => decide(body, l, li, open)); li.append(open); }
+      if (review) { const open = button('Lahenda', 'secondary-btn', null, () => { decide(body, l, li, open); li.scrollIntoView({ block: 'nearest' }); }); li.append(open); }
       list.append(li);
     }
     if (st.onlyReview && !st.lines.length) wrap.append(stateBox('ok', 'Kõik pangaread on üle vaadatud.'));

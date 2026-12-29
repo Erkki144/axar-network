@@ -8,6 +8,7 @@ export function createPeopleTeamOffice({call,el,stateBox,button,field,errText,op
     observed_break:'Pausil · registreeritud',open:'Avatud',recorded_open:'Avatud käsikande järgi',unreviewed:'Kontrollimata',
     held:'Vajab selgitust',inconsistent:'Vastuolu',upcoming:'Tulekul',not_recorded:'Tööle tulek registreerimata',
     ended_unrecorded:'Lõppenud plaan · tööaeg registreerimata',observed:'Tööaja tõend olemas',different_job:'Tööaja amet erineb plaanist'};
+  const cards=(items)=>{const box=el('div','team-cards');box.append(...items);return box;};
   async function render(body) {
     const mine=++generation;body.replaceChildren(el('p','muted','Laadin meeskonda…'));
     try {
@@ -30,7 +31,7 @@ export function createPeopleTeamOffice({call,el,stateBox,button,field,errText,op
       const employees=new Map(data.employees.map(x=>[x.id,x]));
       const names=new Map(data.locations.map(x=>[x.id,x.name]));
       function card(r){
-        const c=el('div','card');c.append(el('strong',null,employees.get(r.staff_id)?.name||''),el('p',null,(r.job||'Amet täpsustamata')+' · '+names.get(r.location_id)),el('p','muted',(r.kind==='plan'?'Plaan':r.kind==='clock'?'Kellast':'Tööaeg')+' '+time(r.start)+'–'+time(r.end)+' · '+(text[r.status]||r.status)));
+        const c=el('div','card team-card');c.append(el('strong',null,employees.get(r.staff_id)?.name||''),el('p',null,(r.job||'Amet täpsustamata')+' · '+names.get(r.location_id)),el('p','muted',(r.kind==='plan'?'Plaan':r.kind==='clock'?'Kellast':'Tööaeg')+' '+time(r.start)+'–'+time(r.end)+' · '+(text[r.status]||r.status)));
         if(r.coverage)c.append(el('p',r.coverage==='not_recorded'?'notice':'muted',text[r.coverage]||r.coverage));
         if(r.plan_start)c.append(el('p','muted','Seotud graafik '+time(r.plan_start)+'–'+time(r.plan_end)));
         if(r.series_id&&canPlan?.())c.append(button('Ava vahetus','secondary-btn',null,()=>openCosts(r.series_id,day)));
@@ -43,7 +44,7 @@ export function createPeopleTeamOffice({call,el,stateBox,button,field,errText,op
         list.replaceChildren();
         if(group==='employees'){
           const visible=data.employees.filter(e=>(!place||e.assigned_location_ids.includes(Number(place))||rows.some(r=>r.staff_id===e.id))&&(!q||e.name.toLocaleLowerCase('et-EE').includes(q)||rows.some(r=>r.staff_id===e.id)));
-          for(const e of visible){const section=el('section','inv-form');section.append(el('h3',null,e.name));const own=rows.filter(r=>r.staff_id===e.id);section.append(...(own.length?own.map(card):[el('p','muted','Valitud päeval pole planeeritud ega registreeritud tööd.') ]));list.append(section);}
+          for(const e of visible){const section=el('section','inv-form');section.append(el('h3',null,e.name));const own=rows.filter(r=>r.staff_id===e.id);section.append(own.length?cards(own.map(card)):el('p','muted','Valitud päeval pole planeeritud ega registreeritud tööd.'));list.append(section);}
         }else for(const loc of data.locations.filter(x=>!place||String(x.id)===place)){
           const section=el('section','inv-form');section.append(el('h3',null,loc.name));
           const mine=rows.filter(r=>r.location_id===loc.id);const jobs=[...new Set(mine.map(r=>r.job||'Amet täpsustamata'))];
@@ -52,9 +53,9 @@ export function createPeopleTeamOffice({call,el,stateBox,button,field,errText,op
           const planned=new Set(mine.filter(r=>r.kind==='plan'&&r.status==='published'&&isNow(r)).map(r=>r.staff_id)).size;
           const present=new Set(mine.filter(r=>['observed_working','observed_break','recorded_open'].includes(r.status)&&isNow(r)).map(r=>r.staff_id)).size;
           section.append(el('p','muted','Hetkel plaanis: '+planned+' · registreeritud: '+present));
-          for(const job of jobs){section.append(el('h4',null,job));for(const r of mine.filter(r=>(r.job||'Amet täpsustamata')===job))section.append(card(r));}
+          for(const job of jobs){section.append(el('h4',null,job),cards(mine.filter(r=>(r.job||'Amet täpsustamata')===job).map(card)));}
           const without=data.employees.filter(e=>e.assigned_location_ids.includes(loc.id)&&!mine.some(r=>r.staff_id===e.id)&&(!q||e.name.toLocaleLowerCase('et-EE').includes(q)));
-          if(without.length){section.append(el('h4',null,'Kohta määratud, vahetus puudub'));for(const e of without)section.append(el('p','muted',e.name));}
+          if(without.length){section.append(el('h4',null,'Kohta määratud, vahetus puudub'),el('p','muted team-free',without.map(e=>e.name).join(' · ')));}
           if(!mine.length&&!without.length)section.append(el('p','muted','Plaan või tööaja tõend puudub.'));list.append(section);
         }
         if(!list.children.length)list.append(el('p','muted','Ühtegi sobivat töötajat ei leitud.'));

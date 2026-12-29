@@ -10,6 +10,7 @@
 import { createFileBox } from './file-box.mjs';
 import { codesOf, enterPresses, scanCodes, wrongField } from './fill.mjs';
 import { typedMoment, when } from '../one/dates.mjs';
+import { saveBar } from './save-bar.mjs';
 import { makeList } from './lists.mjs';
 import { countBelow, groupMover, groupTree } from './group-tools.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
@@ -417,7 +418,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       return;
     }
     const where = menuUsageBox(p);
-    card.replaceChildren(head, ...said, form, hint, flags, save, msg, pricesBox(body, p), stockBox(p), where.box, variantsBox(body, p));
+    card.replaceChildren(head, ...said, form, hint, flags, saveBar(save), msg, pricesBox(body, p), stockBox(p), where.box, variantsBox(body, p));
     where.load();
   }
 
@@ -514,7 +515,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     });
     enterPresses([label, price], add);
     const form = el('div', 'cat-form'); form.append(field('Variandi nimi', label), field('Hind (€)', price));
-    box.append(ul, form, add, msg);
+    box.append(ul, form, saveBar(add), msg);
     return box;
   }
 
@@ -627,7 +628,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     });
     enterPresses([...table.querySelectorAll('.cat-new-price'), reason], submit);
     const form = el('div', 'cat-form'); form.append(field('Põhjus (valikuline)', reason), field('Kehtib alates (tühi = kinnitamise hetkest)', from));
-    box.append(table, form, submit, msg);
+    box.append(table, form, saveBar(submit), msg);
     if (p.history.length) {
       const det = el('details'); det.append(el('summary', null, `Hinnaajalugu (${p.history.length})`));
       const ul = el('ul', 'trace-list');
@@ -779,7 +780,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     form.append(field('Nimi', name), field('Ülemrühm', parent), field('Uue toote käibemaks', tax), field('Uus toode valmistatakse', station));
     wrap.append(form);
     if (g) { const l = el('label', 'cat-check'); l.append(active, el('span', null, 'Kasutusel')); wrap.append(l); }
-    wrap.append(go, msg);
+    wrap.append(saveBar(go), msg);
     return wrap;
   }
 
@@ -811,7 +812,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       table.append(tr);
     }
     enterPresses([name], add);
-    box.append(table, field('Uue hinnakirja nimi', name), add, msg);
+    box.append(table, field('Uue hinnakirja nimi', name), saveBar(add), msg);
     return box;
   }
 

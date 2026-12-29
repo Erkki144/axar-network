@@ -665,7 +665,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 114
+SAVES = 121
 PARTS = 4
 
 
@@ -947,6 +947,8 @@ def test_a_new_save_is_looked_at_here():
     shift or a day; receipt series; kitchen routes; many goods moved to a group and headings made into groups
     (test_groups_ui.py; a second press sets the same group again); a place leaves a
     shared price list (test_place_prices_ui.py; a second press finds it done).
+    PEOPLE (shifts, copy and publish of a week, clock time) has its whole jobs, with a lost answer and a double press,
+    in test_people_week_ui.py and test_people_clock_ui.py.
     """
     from pathlib import Path
 

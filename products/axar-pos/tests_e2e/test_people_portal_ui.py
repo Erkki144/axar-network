@@ -6,6 +6,7 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 from test_server_auth import auth_server, OWNER_PW  # noqa:F401
+from people_views import go
 from axar_pos import auth
 
 
@@ -26,7 +27,7 @@ def test_people_employee_phone_invite_publish_change_and_ack(browser,auth_server
     office.click("#login-submit")
     expect(office.locator("#today-figures")).to_be_visible()
     office.click("#office-tab-people-costs")
-    office.click("#people-nav-portal")
+    go(office,"portal")
     sid=auth_server.staff["Kati"]
     office.select_option("#people-invite-staff",sid)
     office.fill("#people-invite-email","kati@example.invalid")
@@ -48,18 +49,21 @@ def test_people_employee_phone_invite_publish_change_and_ack(browser,auth_server
     expect(worker.get_by_text("Sel nädalal pole sulle avaldatud vahetusi.")).to_be_visible()
     # Draft remains invisible; explicit owner publication.
     day=office.locator("#people-date").input_value()
-    office.click("#people-nav-work");office.select_option("#people-work-staff",sid)
+    go(office,"week")
+    office.locator("#people-week tbody tr",has_text="Kati").get_by_role("button",name="+ vahetus",exact=True).first.click()
+    office.fill("#people-work-date",day)
     office.select_option("#people-work-place",str(first["id"]))
     office.fill("#people-work-job","teenindaja")
     office.click("#people-work-job-create")
     expect(office.locator("#people-work-job-create")).to_be_hidden()
-    office.fill("#people-work-start",day+"T09:00");office.fill("#people-work-end",day+"T11:00")
+    office.fill("#people-work-start","09:00");office.fill("#people-work-end","11:00")
     office.click("#people-work-save")
+    expect(office.locator("#people-week")).to_contain_text("Mustand")
+    go(office,"work")
     expect(office.locator("#people-work")).to_contain_text("Mustand")
     worker.reload();expect(worker.get_by_text("Sel nädalal pole sulle avaldatud vahetusi.")).to_be_visible()
     office.locator("#people-work tr",has_text="teenindaja").get_by_role("button",name="Muuda").click()
-    office.select_option("#people-work-status","approved")
-    office.click("#people-work-save");expect(office.locator("#people-work")).to_contain_text("Avaldatud")
+    office.click("#people-work-publish");expect(office.locator("#people-work")).to_contain_text("Avaldatud")
     worker.reload();expect(worker.get_by_text("Sinu avaldatud vahetused")).to_be_visible()
     expect(worker.locator(".shift")).to_have_count(1)
     worker.get_by_role("button",name="Sain vahetusest aru").click()
@@ -68,8 +72,8 @@ def test_people_employee_phone_invite_publish_change_and_ack(browser,auth_server
     office.locator("#people-work tr",has_text="teenindaja").get_by_role("button",name="Muuda").click()
     office.fill("#people-work-job","kokk");office.click("#people-work-job-create");expect(office.locator("#people-work-job-create")).to_be_hidden();office.fill("#people-work-reason","Sünteetiline muudatus")
     office.select_option("#people-work-place",str(second))
-    office.fill("#people-work-start",day+"T10:00");office.fill("#people-work-end",day+"T12:00")
-    office.click("#people-work-save")
+    office.fill("#people-work-start","10:00");office.fill("#people-work-end","12:00")
+    office.click("#people-work-publish")
     expect(office.locator("#people-work")).to_contain_text("kokk")
     worker.reload();expect(worker.locator(".shift .pill")).to_have_text("Muudetud")
     expect(worker.locator(".shift")).to_contain_text("Enne:")
@@ -81,10 +85,10 @@ def test_people_employee_phone_invite_publish_change_and_ack(browser,auth_server
     worker.screenshot(path="/tmp/AXAR-PEOPLE-worker-phone.png")
     # Stale phone must not acknowledge a newer revision even when open in old tab.
     office.locator("#people-work tr",has_text="kokk").get_by_role("button",name="Muuda").click()
-    office.fill("#people-work-start",day+"T10:30")
-    office.fill("#people-work-end",day+"T12:30")
+    office.fill("#people-work-start","10:30")
+    office.fill("#people-work-end","12:30")
     office.fill("#people-work-reason","Uus kellaaeg")
-    office.click("#people-work-save")
+    office.click("#people-work-publish")
     expect(office.locator("#people-work")).to_contain_text("10:30")
     worker.get_by_role("button",name="Sain vahetusest aru").click()
     expect(worker.get_by_role("alert")).to_contain_text("Graafikut muudeti")
@@ -110,7 +114,7 @@ def test_people_contract_review_is_not_signature(browser,auth_server):
     office.fill("#login-tenant","demo");office.fill("#login-user","owner");office.fill("#login-password",OWNER_PW)
     office.fill("#login-totp",auth.totp_at(auth_server.env["_TOTP"],int(time.time())//30+1))
     office.click("#login-submit");expect(office.locator("#today-figures")).to_be_visible()
-    office.click("#office-tab-people-costs");office.click("#people-nav-portal")
+    office.click("#office-tab-people-costs");go(office,"portal")
     sid=auth_server.staff["Kati"]
     office.select_option("#people-invite-staff",sid)
     office.fill("#people-invite-email","kati-contract@example.invalid")
