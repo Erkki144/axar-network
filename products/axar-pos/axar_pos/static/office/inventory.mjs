@@ -4,6 +4,7 @@
 import { press } from './once.mjs';
 import { renderOpeningStock } from './opening-stock.mjs';
 import { createFileBox } from './file-box.mjs';
+import { createDishCards } from './dish-card.mjs';
 import { enterPresses, nextField, onEnter, unsavedWork, wrong, wrongField } from './fill.mjs';
 import { said, shortOf } from './stock-words.mjs';
 import { byCode, countSaver, matches, reviewOf } from './stock-count.mjs';
@@ -12,7 +13,7 @@ import { day as dayOf, lately, today, typedMoment, when } from '../one/dates.mjs
 import { groupOrder, makeList } from './lists.mjs';
 import { countBelow, groupMover, groupTree } from './group-tools.mjs';
 import { pressOver } from '../one/press.mjs';
-import { ALLERGENS, allergen } from './allergen-words.mjs';
+import { ALLERGENS, allergen } from '../ui-shared/allergen-words.mjs';
 import { printSheet } from './print.mjs';
 
 const SCALE = 1_000_000n;
@@ -111,6 +112,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   let root = null; let current = null;             // the page on screen: {tab, body}
   const work = unsavedWork(); let saver = null;     // saver: counted numbers on their way (stock-count.mjs)
 
+  const dishCards = createDishCards({ api, el, announce, stateBox, errText: (e) => errText(e), wholeCompany: () => wholeCompany(), work });
   async function loadMasters() {
     const [items, suppliers, warehouses, offers, groups] = await Promise.all([
       api('/api/v1/inventory/items'), api('/api/v1/inventory/suppliers'),
@@ -2975,7 +2977,9 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       if (st.recipeOffer !== offer.id) { st.recipes.delete(offer.id); return; }
       if (current?.tab === 'recipes') await renderRecipes(current.body);
     };
-    if (offer.stock_mode === 'item') { editor.append(el('div', 'section-label', `Laokaup: ${offer.name}`), stockLink(offer, redraw)); return; }
+    if (offer.stock_mode === 'item') {
+      editor.append(el('div', 'section-label', `Laokaup: ${offer.name}`), stockLink(offer, redraw), (await dishCards.card({ product_id: offer.id }, offer.name)).node); return;
+    }
     await recipeEditor(editor, offer, redraw);
     if (wholeCompany()) editor.append(el('div', 'section-label', 'Või müü valmis laokaupa'), stockLink(offer, redraw));
   }
@@ -2988,6 +2992,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       editor.append(el('div', 'section-label', `Retsept: ${offer.name}`), el('p', 'muted', !current ? 'Retsepti veel pole.'
         : `Kehtib alates ${dayOf(current.valid_from)}. Kogused ühe portsjoni kohta.${offer.stock_mode === 'recipe' ? '' : ' Praegu müük seda ei kasuta.'}`), seen, everywhere());
       if (current) costPreview(seen, () => ({ body: { product_id: offer.id, lines: linesOf(current) } }), (data) => renderCost(seen, data))();
+      editor.append((await dishCards.card({ product_id: offer.id }, offer.name)).node);
       return;
     }
     editor.append(el('div', 'section-label', `Retsept: ${offer.name}`),
@@ -3010,6 +3015,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       else addRow(made.id);
       (empty || rows.lastElementChild).querySelector('.inv-qty').focus();
     });
+    const dish = await dishCards.card({ product_id: offer.id }, offer.name);
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const save = el('button', 'primary-btn', 'Salvesta uus versioon'); save.type = 'button'; save.id = 'recipe-save';
     press(save, 'click', async () => {
@@ -3018,14 +3024,32 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       if (!lines.length) { msg.textContent = 'Lisa vähemalt üks koostisosa koos kogusega.'; return; }
       msg.textContent = '';
       save.disabled = true;
+      if (!await dish.save()) { msg.textContent = 'Retsept on salvestamata: paranda enne valmistamise juhis.'; save.disabled = false; return; }
       try {
         await api('/api/v1/inventory/recipes', { method: 'POST', body: { product_id: offer.id, lines, valid_from: today() } });
         announce('Retsept salvestatud'); await redraw();
       } catch (e) { msg.textContent = errText(e); save.disabled = false; }
     });
     rows.addEventListener('input', () => { msg.textContent = ''; });      // what it said is being put right
-    editor.append(rows, add, lossNote(), fresh, result, msg, save);
-    preview();
+    editor.append(rows, add, lossNote(), fresh, result, msg, save, dish.node);
+    preview(); const before = JSON.stringify(readRecipeLines(rows));
+    return () => dish.touched() || JSON.stringify(readRecipeLines(rows)) !== before;
+  }
+
+  /** The recipe, the pictures and the steps of one dish, for a menu that is being written elsewhere in the office.
+   * ``ways.unsaved()`` says whether something typed here is not saved; ``ways.saved()`` is called after a new recipe. */
+  async function recipePanel(box, productId, ways, saved = '') {
+    box.replaceChildren(el('p', 'muted-p', 'Laadin…'));
+    try {
+      const [items, offers] = await Promise.all([api('/api/v1/inventory/items'), api('/api/v1/inventory/offers')]);
+      st.items = items.data; st.offers = offers.data;
+      const offer = st.offers.find((o) => o.id === productId);
+      if (!offer) throw new Error('Toodet ei leitud.');
+      const pane = el('div', 'inv-editor'); const one = async () => { const d = await dishCards.card({ product_id: offer.id }, offer.name); ways.unsaved = d.touched; return d; };
+      if (offer.stock_mode === 'item') pane.append(el('p', 'muted', `${offer.name} on valmis laokaup: retsepti ei ole.`), (await one()).node);
+      else ways.unsaved = await recipeEditor(pane, offer, () => { ways.saved(); return recipePanel(box, productId, ways, 'Retsept salvestatud.'); }) || ways.unsaved;
+      box.replaceChildren(...(saved ? [stateBox('ok', saved)] : []), pane);
+    } catch (e) { box.replaceChildren(stateBox('error', errText(e))); }
   }
 
   /** Stock group choice with „+ uus rühm“. ``resolve()`` gives the group id (null = none), making the new group first. */
@@ -3496,7 +3520,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
         ? `Kehtib alates ${dayOf(current.valid_from)}. Ühest partiist valmib ${exactQty(current.yield_micro, out.uom)}.` : 'Retsepti veel pole.'), seen, everywhere());
       if (!current) return;
       costPreview(seen, () => ({ body: { yield_micro: current.yield_micro, lines: linesOf(current) } }), (data) => { showCost(seen)(data); seen.prepend(costLines(data)); })();
-      area.append(produceForm(out, current, body)); return;
+      area.append(produceForm(out, current, body), (await dishCards.card({ output_item_id: out.id }, out.name)).node); return;
     }
     area.append(el('div', 'section-label', `Partii retsept: ${out.name}`),
       el('p', 'muted', current ? `Kehtiv versioon ${current.version} (alates ${dayOf(current.valid_from)}). Salvestamine loob uue versiooni; tehtud partiid ei muutu.`
@@ -3515,6 +3539,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     yieldIn.addEventListener('input', preview);
     const add = el('button', 'secondary-btn', '+ koostisosa'); add.type = 'button'; add.id = 'prod-add';
     add.addEventListener('click', () => addRow());
+    const dish = await dishCards.card({ output_item_id: out.id }, out.name);
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const save = el('button', 'secondary-btn', 'Salvesta retsept'); save.type = 'button'; save.id = 'prod-recipe-save';
     enterPresses([yieldIn], save);
@@ -3524,6 +3549,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
       if (!lines.length) { msg.textContent = 'Lisa vähemalt üks koostisosa koos kogusega.'; return; }
       if (y === null) { msg.textContent = `Kirjuta, kui palju partiist valmib (${u}).`; wrongField(yieldIn); return; }
       msg.textContent = ''; save.disabled = true;
+      if (!await dish.save()) { msg.textContent = 'Retsept on salvestamata: paranda enne valmistamise juhis.'; save.disabled = false; return; }
       try {
         await api('/api/v1/inventory/recipes', { method: 'POST', body: { output_item_id: out.id, lines, yield_micro: y, valid_from: today() } });
         announce('Partii retsept salvestatud'); produceKey = null; renderProduction(body);
@@ -3533,6 +3559,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     area.append(rows, add, lossNote(), field(`Partiist valmib (${u})`, yieldIn), cost, msg, save);
     preview();
     if (current) area.append(produceForm(out, current, body));
+    area.append(dish.node);
   }
 
   const batchCount = (n) => { const v = /^\d{1,5}$/.test(n.value.trim()) ? Number(n.value.trim()) : 0; return v >= 1 && v <= 10000 ? v : 0; };
@@ -3748,5 +3775,5 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     st.card = look?.card ? { item_id: look.card } : null;
     st.order = look?.order === 'tellimine' ? 'list' : look?.order === 'miinimumid' ? 'levels' : null; }
 
-  return { render, refresh, offerPanel, forget, show };
+  return { render, refresh, offerPanel, recipePanel, forget, show };
 }

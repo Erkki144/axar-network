@@ -71,7 +71,7 @@ async function api(path, { method = 'GET', body, headers = {}, binary = false } 
     return new ApiError(0, 'network', saves ? `${text} Vajuta uuesti: topelt midagi ei salvestata.` : text);
   };
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => ctl.abort(), body?.content_b64 ? 60_000 : TIMEOUT_MS);      // a picture over a phone's connection
   let res;
   try {
     res = await fetch(path, { method, cache: 'no-store', signal: ctl.signal,
@@ -105,6 +105,7 @@ const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, who
   at: (...a) => address.at('inventory', ...a) });
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   openStock: (look) => { toInventory('stock', look); },
+  recipePanel: (...a) => inventoryUi.recipePanel(...a),
   at: (...a) => address.at('office', ...a),
   rendered: () => live.clear(),
   authMode: () => 'office-app',                                 // login is this app's job

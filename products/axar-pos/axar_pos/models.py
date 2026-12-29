@@ -1874,6 +1874,50 @@ class RecipeLine(Base):
     loss_bp: Mapped[int | None] = mapped_column(Integer, nullable=True)     # the share of it that is thrown away
 
 
+class DishCard(Base):
+    """How a dish (or a batch product) is made (``dishes.py``). What goes into it is its recipe."""
+
+    __tablename__ = "dish_cards"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True)
+    output_item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"), nullable=True)
+    version: Mapped[int] = mapped_column(Integer)
+    minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    steps: Mapped[str] = mapped_column(Text)                   # one line is one step
+    updated_by: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+    __table_args__ = (UniqueConstraint("tenant_id", "id", name="uq_dish_card_scope"),
+                      UniqueConstraint("tenant_id", "product_id", name="uq_dish_card_product"),
+                      UniqueConstraint("tenant_id", "output_item_id", name="uq_dish_card_item"),
+                      CheckConstraint("(product_id IS NULL) <> (output_item_id IS NULL)", name="ck_dish_card_one_dish"))
+
+
+class DishPicture(Base):
+    """A picture of a dish. The picture itself never changes; only its place among the others does."""
+
+    __tablename__ = "dish_pictures"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    card_id: Mapped[int] = mapped_column(Integer)
+    position: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    thumb: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+    __table_args__ = (ForeignKeyConstraint(["tenant_id", "card_id"], ["dish_cards.tenant_id", "dish_cards.id"], name="fk_dish_picture_card"),
+                      UniqueConstraint("tenant_id", "card_id", "sha256", name="uq_dish_picture_once"),
+                      CheckConstraint("length(content) BETWEEN 1 AND 1500000 AND length(thumb) BETWEEN 1 AND 100000",
+                                      name="ck_dish_picture_size"))
+
+
 class ProductionBatch(Base):
     __tablename__ = "production_batches"
 

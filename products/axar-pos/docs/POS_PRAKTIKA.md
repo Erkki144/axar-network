@@ -420,6 +420,22 @@ Leti müügil on korvi peal „Kohapeal | Kaasa“ (telefonis ka maksenuppude k�
 müügile, tšekile ja köögi piletile („KAASA“) ning kontori müügiaruandes on mõlema summa eraldi; tagastus läheb algse müügi poolele.
 Hinda ega käibemaksu see ei muuda. Laua arve on alati kohapeal.
 
+### 4.16 Roakaart: pildid, sammud ja koka vaade (30.12)
+
+- **Kontoris** on iga retsepti juures „Pildid ja valmistamine“: kuni 8 pilti, sammud (iga samm uuel real) ja aeg. Sama
+  avaneb tootekaardil, pooltoote juures ja cateringi menüüs roa nupust „Retsept ja pildid“, nii et pooleli menüü jääb alles.
+  Telefonis avab „+ Lisa pilt“ kaamera või galerii. Foto tehakse enne saatmist väiksemaks. Server võtab vastu ainult JPEG-i ja
+  eemaldab telefoni lisatud andmed (asukoht, omanik).
+- **Köögis** puudutab kokk piletil rooga ja näeb pilti, koostisosi tellitud koguse järgi, samme, allergeene ja tellimuse
+  märkust. Portsjonite arvu saab muuta ja tehtud sammu maha tõmmata. Pooltoode avaneb samast loetelust.
+- **„Retseptid ja üritused“** köögivaates: kõik retseptid otsinguga ja kinnitatud cateringi sündmused oma kohas, koos
+  portsjonite arvuga.
+- Reeglid: koostis tuleb alati kehtivast retseptist, kaart seda ei korda. Kokk ei näe hinda, omahinda ega kliendi andmeid.
+  Kontrollimata kaubaga roog on „KONTROLLIMATA“. Kaart kehtib kõigis kohtades, seda muudab omanik või kõigi kohtade
+  juhataja. Võrguühenduseta kassasse kaardid veel ei liigu.
+- Kood: `dishes.py`, migratsioon 0108. Testid: `tests/test_dish_cards.py`, `tests/test_kitchen_events.py`,
+  `tests_e2e/test_dish_cards_ui.py`.
+
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 
 1. **Üks peamine järgmine samm on alati kõige suurem nupp.** Ostukorvis on need Sularaha ja Kaart,

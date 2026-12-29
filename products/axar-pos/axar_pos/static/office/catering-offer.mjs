@@ -3,7 +3,7 @@
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 import { day, longDay, when } from '../one/dates.mjs';
 import { SECTIONS, displayScaledInteger } from './catering-result.mjs';
-import { allergen } from './allergen-words.mjs';
+import { allergen } from '../ui-shared/allergen-words.mjs';
 import { printPart } from './print.mjs';
 
 const P = '/api/v1/inventory/catering';

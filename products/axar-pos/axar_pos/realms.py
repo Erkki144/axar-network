@@ -83,6 +83,10 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/kitchen/tickets/{ticket_id}/ready": POS,
     "/api/v1/kitchen/tickets/{ticket_id}/start": POS,   # owner 08.12: "töös"
     "/api/v1/kitchen/timers": POS,
+    "/api/v1/kitchen/dishes": POS,               # owner 30.12: the cook sees how a dish is made
+    "/api/v1/kitchen/dish": POS,
+    "/api/v1/kitchen/pictures/{picture_id}": POS,
+    "/api/v1/kitchen/events": POS,
     "/api/v1/kitchen/tickets/{ticket_id}/recall": POS,
     "/api/v1/kitchen/tickets/{ticket_id}/served": POS,
     "/api/v1/kitchen/pickup": POS,

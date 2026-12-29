@@ -2,6 +2,13 @@
 // tests/test_office_forms.py: every refusal of inventory.py and item_groups.py is here, and nothing else is.
 
 export const SAID = [
+  [/the dish card was changed meanwhile/, () => 'Keegi muutis seda juhist vahepeal. Kopeeri oma tekst, ava retsept uuesti ja vaata üle.'],
+  [/a dish has enough pictures/, () => 'Ühel roal on kuni 8 pilti. Eemalda enne mõni.'],
+  [/the picture is too large/, () => 'Pilt on liiga suur. Vali teine pilt.'],
+  [/not a JPEG picture/, () => 'Seda faili ei saa pildina avada. Vali JPEG- või PNG-pilt.'],
+  [/dish not found/, () => 'Seda toodet enam ei ole. Ava vaade uuesti.'],
+  [/one dish or one batch product/, () => 'Vali üks roog või üks pooltoode.'],
+  [/picture not found/, () => 'Seda pilti enam ei ole. Ava retsept uuesti.'],
   [/an item with this SKU exists/, () => 'Selle koodiga laokaup on juba olemas. Vaata ka „Kasutusest väljas“.'],
   [/goods with this name exist already: (.+)/, (m) => `Sellise nimega laokaup on juba olemas (kood ${m[1]}). Vali see nimekirjast või anna teine nimi.`],
   [/a warehouse with this code exists/, () => 'Sellise koodiga ladu on juba olemas.'],

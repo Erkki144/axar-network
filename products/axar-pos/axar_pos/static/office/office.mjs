@@ -60,7 +60,7 @@ const SOLD_AS_ET = { recipe: 'keskuses müüdud retseptitootena', item: 'keskuse
 const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus', drawer_open: 'Vahetuse avamine', cash_move: 'Sularaha liikumine', drawer_close: 'Vahetuse sulgemine' };
 const DRAWER_CASH_ET = { drawer_open: 'algraha', cash_move: 'summa', drawer_close: 'loetud raha' };
 
-export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, openStock = () => {}, me = () => null, rendered = () => {}, at = () => {} }) {
+export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, recipePanel, openStock = () => {}, me = () => null, rendered = () => {}, at = () => {} }) {
   const st = { tab: recalled(), token: null, report: null, trace: null, busy: false };
   let root = null;
   const drafts = createDrafts(el);
@@ -110,7 +110,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
     errText: (e) => errText(e),
     open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } if (tab === 'intelligence') st.intelligenceTool=day; if (tab === 'people-costs') st.peopleSection=day; st.tab = tab; remember(tab); render(root); } });
-  const cateringUi = createCateringOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
+  const cateringUi = createCateringOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,recipePanel});
   const invoicesUi = createInvoicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
 

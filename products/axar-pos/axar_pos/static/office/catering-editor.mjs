@@ -8,7 +8,7 @@ const P = '/api/v1/inventory/catering';
 const WAIT_MS = 350;                                       // after the last key, before the figures are asked again
 const whole = (input) => (/^\d+$/.test(input.value) && Number(input.value) > 0 && Number(input.value) <= 10000 ? Number(input.value) : null);
 
-export function createEditor({ call, el, stateBox, button, field, errText }, { offers, warehouses, meta, menus }, { back, offer }) {
+export function createEditor({ call, el, stateBox, button, field, errText, recipePanel }, { offers, warehouses, meta, menus }, { back, offer }) {
   const box = el('div', 'catering-workspace'); box.id = 'catering';
   const rows = []; const costInputs = new Map();
   let saved = null;                                        // { id, revision } of the event on the server
@@ -55,9 +55,27 @@ export function createEditor({ call, el, stateBox, button, field, errText }, { o
     course.addEventListener('change', () => { place(model); course.focus(); changed(); });
     const off = button('✕', 'secondary-btn catering-off', null, () => { rows.splice(rows.indexOf(model), 1); row.remove(); shape(); changed(); });
     off.setAttribute('aria-label', `Eemalda: ${p.name}`);
-    row.append(el('strong', null, p.name), field('Kogus', count), field('Arvestus', basis), field('Ühiku hind KM-ga', price), field('Käik', course), sum, off);
+    const dish = el('div', 'catering-name'); dish.append(el('strong', null, p.name));
+    const how = button('Retsept ja pildid', 'link-btn row-link', null, () => dishDialog(p, how)); how.dataset.recipe = p.id; how.setAttribute('aria-label', `Retsept ja pildid: ${p.name}`); dish.append(how);
+    row.append(dish, field('Kogus', count), field('Arvestus', basis), field('Ühiku hind KM-ga', price), field('Käik', course), sum, off);
     rows.push(model); place(model); changed();
     if (focus) pickMsg.textContent = `Lisatud: ${p.name}.`;
+  }
+
+  /** The recipe of a dish over the menu: the menu being written stays as it is underneath. */
+  function dishDialog(p, from) {
+    const over = el('dialog', 'dish-dialog'); over.id = 'dish-dialog'; over.setAttribute('aria-label', `Retsept ja pildid: ${p.name}`);
+    const box = el('div'); let newRecipe = false; const ways = { unsaved: () => false, saved: () => { newRecipe = true; } };
+    const ask = stateBox('unconfirmed', 'Siin on salvestamata muudatusi. Salvesta need või sulge salvestamata.'); ask.hidden = true;
+    const shut = button('Sulge', 'secondary-btn', 'dish-dialog-close', () => {
+      if (ways.unsaved() && ask.hidden) { ask.hidden = false; shut.textContent = 'Sulge salvestamata'; return; }
+      over.close();
+    });
+    box.addEventListener('input', () => { ask.hidden = true; shut.textContent = 'Sulge'; });
+    const head = el('div', 'dish-dialog-head'); head.append(el('h2', null, p.name), shut);
+    over.addEventListener('cancel', (e) => { e.preventDefault(); shut.click(); });
+    over.addEventListener('close', () => { over.remove(); from.focus(); if (newRecipe) changed(); });       // the cost is counted anew
+    over.append(head, ask, box); (from.closest('.office-main') || document.body).append(over); over.showModal(); recipePanel(box, p.id, ways);
   }
 
   // ------------------------------------------------------------ what can be added

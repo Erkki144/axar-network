@@ -136,6 +136,8 @@ TABLE_COVERAGE: dict[str, str] = {
     "price_versions": "R14.sale_prices", "products": "R14.sale_prices",
 }
 NOT_A_LEDGER: dict[str, str] = {
+    "dish_cards": "How a dish is made; what it takes from stock is its recipe",
+    "dish_pictures": "Pictures of a dish",
     "product_extras": "Which extras are offered with which products; a sold extra is a sale line of its own",
     "catering_menu_revisions": "Named menus: products and quantities, no money or stock",
     "catering_offer_revisions": "An offer as printed; not a sale, invoice, reservation or stock move",

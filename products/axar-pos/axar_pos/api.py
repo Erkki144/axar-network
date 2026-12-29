@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
+from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
 from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers
 from .config import Settings
@@ -2248,6 +2248,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             q = q.where(Kitchen.location_id == who.location_id)
         return [{"id": k.id, "name": k.name, "printer_name": k.printer_name, "location_id": k.location_id}
                 for k in s.scalars(q.order_by(Kitchen.name))]
+
+    def _dish_day():
+        return services.business_date_for(settings.clock(), settings)
+
+    def _jpeg(s, who, picture_id: str, small: bool) -> Response:
+        # a picture never changes under its id, so the device keeps it; nobody else's cache may
+        return Response(dishes.picture(s, who.tenant_id, picture_id, small), media_type="image/jpeg",
+                        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=86400, immutable"})
+
+    @app.get("/api/v1/kitchen/dishes")
+    def kitchen_dishes(who: KitchenReader, s: Db):
+        """The cook's book: every dish with a recipe, steps or a picture."""
+        return dishes.book(s, who.tenant_id, _dish_day())
+
+    @app.get("/api/v1/kitchen/dish")
+    def kitchen_dish(who: KitchenReader, s: Db, product_id: int | None = None, output_item_id: int | None = None,
+                     times: Annotated[int, Query(ge=1, le=10_000)] = 1):
+        """How one dish is made, with the goods for that many portions. No price, no cost."""
+        return dishes.for_cook(s, who.tenant_id, dishes.Dish(product_id=product_id, output_item_id=output_item_id), times, _dish_day())
+
+    @app.get("/api/v1/kitchen/pictures/{picture_id}")
+    def kitchen_picture(picture_id: str, who: KitchenReader, s: Db, small: bool = False):
+        return _jpeg(s, who, picture_id, small)
+
+    @app.get("/api/v1/kitchen/events")
+    def kitchen_events(who: KitchenReader, s: Db):
+        """Confirmed catering at this place from today on: what to make and how many."""
+        return catering_offers.for_cooks(s, who, settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date())
 
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/ready")
     def kitchen_ready(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
@@ -4576,6 +4604,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                                   "output_item": r.output_item_id, "lines": len(r.lines)})
         s.commit()
         return {"id": r.id, "version": r.version, "valid_from": r.valid_from.isoformat()}
+
+    @app.get("/api/v1/inventory/dish-card")
+    def inv_dish_card(who: Stockkeeper, s: Db, product_id: int | None = None, output_item_id: int | None = None):
+        return dishes.card(s, who.tenant_id, dishes.Dish(product_id=product_id, output_item_id=output_item_id))
+
+    @app.post("/api/v1/inventory/dish-card")
+    def inv_dish_card_save(body: dishes.CardIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)                       # F125: like the recipe, it holds in every place
+        if dishes.save(s, who, body, settings.clock()):
+            changed_by(s, who, "stock.dish_card_saved", {"product": body.product_id, "output_item": body.output_item_id})
+        s.commit()
+        return dishes.card(s, who.tenant_id, body)
+
+    @app.post("/api/v1/inventory/dish-pictures", status_code=201)
+    def inv_dish_picture_add(body: dishes.PictureIn, who: Stockkeeper, s: Db, response: Response):
+        tenant_wide(who)
+        ident, new = dishes.add_picture(s, who, body, settings.clock())
+        if new:
+            changed_by(s, who, "stock.dish_picture_added", {"product": body.product_id, "output_item": body.output_item_id, "picture": ident})
+        else:
+            response.status_code = 200
+        s.commit()
+        return dishes.card(s, who.tenant_id, body)
+
+    @app.get("/api/v1/inventory/dish-pictures/{picture_id}")
+    def inv_dish_picture(picture_id: str, who: Stockkeeper, s: Db, small: bool = False):
+        return _jpeg(s, who, picture_id, small)
+
+    @app.post("/api/v1/inventory/dish-pictures/{picture_id}/remove")
+    def inv_dish_picture_remove(picture_id: str, who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        p = dishes.remove_picture(s, who.tenant_id, picture_id)
+        changed_by(s, who, "stock.dish_picture_removed", {"card": p.card_id, "picture": picture_id})
+        s.commit()
+        return {"removed": picture_id}
+
+    @app.post("/api/v1/inventory/dish-pictures/{picture_id}/first")
+    def inv_dish_picture_first(picture_id: str, who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        dishes.first_picture(s, who.tenant_id, picture_id)
+        changed_by(s, who, "stock.dish_picture_first", {"picture": picture_id})
+        s.commit()
+        return {"first": picture_id}
 
     @app.get("/api/v1/inventory/items/{item_id}/used-in")
     def inv_used_in(item_id: int, who: Stockkeeper, s: Db):

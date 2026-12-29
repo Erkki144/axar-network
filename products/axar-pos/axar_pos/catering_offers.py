@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from . import allergens, catering_drafts, catering_offer, catering_preview, journal, services
 from .catering_drafts import canonical, digest
-from .models import CateringOfferMark, CateringOfferRevision, Location, Staff, Tenant
+from .models import CateringDraft, CateringDraftRevision, CateringOfferMark, CateringOfferRevision, Location, Staff, Tenant
 from .money import vat_from_gross
 
 Key = Annotated[str, Field(min_length=8, max_length=64, pattern=r"^[a-zA-Z0-9-]+$")]
@@ -367,8 +367,26 @@ def kitchen(s: Session, who, offer_id: str, draft_id: str) -> dict:
             "title": d["title"], "event_date": d["event_date"], "guests": d["guests"], "client": sheet["client"]["name"],
             "contact": sheet["client"]["contact"], "phone": sheet["client"]["phone"],
             **{k: sheet[k] for k in ("place", "starts", "ends", "venue", "service")},
-            "sections": [{"section": k, "lines": [{"name": x["name"], "quantity": x["quantity"],
+            "sections": [{"section": k, "lines": [{"product_id": x["product_id"], "name": x["name"], "quantity": x["quantity"],
                                                    "allergens": known.get(x["product_id"], {"contains": [], "known": False})}
                                                   for x in e["menu"] if (x.get("section") or "other") == k]}
                          for k in catering_preview.SECTIONS if any((x.get("section") or "other") == k for x in e["menu"])],
             "goods": [{"name": g["name"], "uom": g["uom"], "required_micro": g["required_micro"]} for g in e["goods"]]}
+
+
+def for_cooks(s: Session, who, today: date) -> list[dict]:
+    """The events a client has confirmed, from today on, at this person's place: the dishes and portions.
+    The client's name and phone stay in the office."""
+    M, D, V = CateringOfferMark, CateringDraft, CateringDraftRevision
+    stmt = (select(M.offer_id, M.draft_id).join(D, (D.tenant_id == M.tenant_id) & (D.id == M.draft_id))
+            .where(M.tenant_id == who.tenant_id, M.kind == "accepted",
+                   select(V.id).where(V.tenant_id == M.tenant_id, V.draft_id == M.draft_id, V.event_date >= today).exists()).distinct())
+    visible = who.visible_locations()
+    if visible is not None:
+        stmt = stmt.where(D.location_id.in_(visible))
+    out = []
+    for offer_id, draft_id in s.execute(stmt):
+        k = kitchen(s, who, offer_id, draft_id)
+        if k["confirmed"] and k["event_date"] >= today.isoformat():
+            out.append({f: k[f] for f in ("number", "title", "event_date", "guests", "place", "starts", "ends", "venue", "service", "sections")})
+    return sorted(out, key=lambda x: (x["event_date"], x["starts"] or "", x["number"]))

@@ -842,7 +842,6 @@ td > .cnt-at { margin-left: 8px; }
 .catering-card h2 { margin: 0; }
 .catering-course h3 { margin: 4px 0 0; font-size: 14px; color: var(--quiet); }
 .catering-line { display: grid; grid-template-columns: minmax(110px, 1.5fr) 68px 144px 100px 120px 44px; gap: 2px 8px; align-items: end; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.catering-line > strong { align-self: center; overflow-wrap: anywhere; }
 .catering-sum { grid-column: 1 / -2; grid-row: 2; color: var(--quiet); font-size: 13px; }
 .office-app .catering-off { min-width: 44px; width: 44px; padding: 0; }
 .catering-heads { padding: 0; border: 0; font-size: 13px; font-weight: 700; color: var(--quiet); }
@@ -891,7 +890,7 @@ td > .cnt-at { margin-left: 8px; }
 .no-line-prices .line-price { display: none; }
 .check-row { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
 .check-row input { width: 22px; height: 22px; }
-@media (max-width: 1180px) { .catering-heads { display: none; } .catering-page { grid-template-columns: minmax(0, 1fr) 290px; } .catering-line { grid-template-columns: 68px minmax(0, 1fr) 96px minmax(0, 1fr) 44px; } .catering-line > strong { grid-column: 1 / -1; } .catering-sum { grid-row: 3; } .catering-about { grid-template-columns: 2fr 1fr; } }
+@media (max-width: 1180px) { .catering-heads { display: none; } .catering-page { grid-template-columns: minmax(0, 1fr) 290px; } .catering-line { grid-template-columns: 68px minmax(0, 1fr) 96px minmax(0, 1fr) 44px; } .catering-line > .catering-name { grid-column: 1 / -1; } .catering-sum { grid-row: 3; } .catering-about { grid-template-columns: 2fr 1fr; } }
 @media (max-width: 860px) {
   .catering-page { grid-template-columns: minmax(0, 1fr); }
   .catering-about { grid-template-columns: 1fr 1fr; } .catering-about > :first-child, .catering-about > :last-child { grid-column: 1 / -1; }
@@ -974,3 +973,14 @@ td > .cnt-at { margin-left: 8px; }
 .kitchen-tick::before { content: "☐"; font-size: 18px; }
 @media (max-width: 640px) { .offer-parties, .offer-top { grid-template-columns: 1fr; } .offer-top > div:last-child { text-align: left; } .offer-fee { grid-template-columns: 1fr 100px; } }
 @media print { .offer-parties { grid-template-columns: 1fr 1fr; } .offer-top { grid-template-columns: 1fr auto; } .offer-top > div:last-child { text-align: right; } .offer-option, .offer-sums, .offer-pay { break-inside: avoid-page; } .offer-option + .offer-option { break-before: page; } }
+/* Pictures and steps of a dish (dish-card.mjs), beside its recipe and over a catering menu. */
+.dish-card { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
+.dish-pictures { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0 12px; }
+.dish-one { margin: 0; width: 168px; } .dish-one .dish-picture { height: 120px; }
+.dish-one-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; } .office-app .dish-one-acts .secondary-btn { width: auto; flex: 1 1 auto; padding: 0 8px; margin: 0; font-size: 13px; }
+.dish-add { position: relative; display: inline-flex; align-items: center; justify-content: center; width: auto; min-height: var(--ctl, 44px); padding: 0 18px; cursor: pointer; overflow: hidden; }
+.dish-add input { position: absolute; inset: 0; opacity: 0; cursor: pointer; } .dish-add:focus-within { outline: 3px solid var(--brand); outline-offset: 2px; }
+.dish-words { display: grid; gap: 4px 16px; margin-top: 12px; } .dish-words textarea { width: 100%; min-height: 132px; padding: 10px 12px; font: inherit; line-height: 1.5; border: 1px solid var(--edge); border-radius: 8px; } .dish-words #dish-minutes { max-width: 120px; }
+.dish-dialog { width: min(860px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; border: 0; border-radius: 16px; padding: 20px; color: var(--ink); background: var(--white); } .dish-dialog::backdrop { background: var(--deep); opacity: .5; }
+.dish-dialog-head { position: sticky; top: -20px; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: -20px -20px 12px; padding: 12px 20px; background: var(--white); border-bottom: 1px solid var(--line); } .dish-dialog-head h2 { margin: 0; font-size: 22px; } .office-app .dish-dialog-head .secondary-btn { width: auto; margin: 0; }
+.catering-name { align-self: center; min-width: 0; overflow-wrap: anywhere; } .catering-name strong { display: block; } .office-app .catering-name .link-btn { min-height: 44px; padding: 0; font-size: 13px; }

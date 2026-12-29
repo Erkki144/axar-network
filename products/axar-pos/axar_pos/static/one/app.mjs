@@ -12,6 +12,7 @@
 //   overwriting; paying a bill closes it in the same server transaction.
 import { clockPanel, clockUnsure } from './people-clock.mjs';
 import { clock, day, setZone, today, when } from './dates.mjs';
+import { createDishView } from './dish-view.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
@@ -61,9 +62,9 @@ class ApiError extends Error {
 }
 class NetworkError extends Error {}
 
-async function api(path, { method = 'GET', body, headers = {}, noLock = false } = {}) {
+async function api(path, { method = 'GET', body, headers = {}, noLock = false, binary = false } = {}) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => ctl.abort(), binary ? 30_000 : TIMEOUT_MS);
   let res;
   try {
     res = await fetch(path, {
@@ -81,7 +82,7 @@ async function api(path, { method = 'GET', body, headers = {}, noLock = false } 
   }
   setOnline(true);
   const isJson = (res.headers.get('content-type') || '').includes('json');
-  const data = isJson ? await res.json().catch(() => null) : await res.text();
+  const data = isJson ? await res.json().catch(() => null) : binary && res.ok ? await res.blob() : await res.text();
   if (!res.ok) {
     let msg = (data && (data.message || (typeof data.detail === 'string' ? data.detail : null))) || `Viga ${res.status}`;
     if (data && OFFLINE_MSG[data.error]) { msg = OFFLINE_MSG[data.error]; refreshOfflineBanner(); }
@@ -2104,8 +2105,11 @@ function renderKitchen() {
   // kitchen it is and then shows and finishes only that kitchen's lines.
   const kitchens = el('div', 'kds-filter kds-kitchens'); kitchens.id = 'kds-kitchens'; kitchens.setAttribute('role', 'group');
   kitchens.setAttribute('aria-label', 'Köök'); kitchens.hidden = true;
-  root.append(kitchens, filter, grid);
+  const book = el('button', 'secondary-btn', 'Retseptid ja üritused'); book.type = 'button'; book.id = 'dish-book'; book.addEventListener('click', () => dishes.showBook());
+  const tools = el('div', 'kds-tools'); tools.append(filter, book);
+  root.append(kitchens, tools, grid);
   renderTicketGrid();
+  dishes.load().then(drawTickets).catch(() => { /* the button says it when it is pressed */ });
   loadTimers();
   loadKitchens().then(loadTickets);
 }
@@ -2248,7 +2252,11 @@ function renderTicketGrid() {
     const list = el('ul', 'ticket-list');
     for (const it of tk.lines) {
       if (!shows(it)) continue;
-      const li = el('li', tk.void ? 'voided' : null, `${it.quantity} × ${it.name}`);
+      const li = el('li', tk.void ? 'voided' : null);
+      if (!tk.void && dishes.has(it.product_id)) {                     // the picture, the goods for this many and the steps
+        const see = el('button', 'ticket-dish', `${it.quantity} × ${it.name}`); see.type = 'button'; see.setAttribute('aria-label', `${it.quantity} × ${it.name}: retsept`);
+        see.addEventListener('click', () => dishes.open({ product_id: it.product_id }, it.quantity, { note: [it.extras, it.note].filter(Boolean).join(' · ') })); li.append(see);
+      } else li.append(`${it.quantity} × ${it.name}`);
       if (it.kitchen && !S.kdsKitchen) li.append(el('span', 'station-tag kitchen-tag', it.kitchen.toUpperCase()));
       else if (it.station && !S.kdsKitchen) li.append(el('span', `station-tag ${it.station}`, it.station === 'bar' ? 'BAAR' : 'KÖÖK'));
       if (it.course) li.append(el('span', 'station-tag course-tag', `K${it.course}`));
@@ -2609,6 +2617,7 @@ function closeModal() {
   const next = [opener, $('pay-button'), document.querySelector('#product-grid .product:not([disabled])')].find(canFocus);
   if (next) next.focus();
 }
+const dishes = createDishView({ api: (...a) => api(...a), el, openModal: (...a) => openModal(...a), stateBox: (...a) => stateBox(...a) });
 const stateBox = (cls, text) => { const d = el('div', `pay-state ${cls}`, text); d.setAttribute('role', cls === 'error' || cls === 'unconfirmed' ? 'alert' : 'status'); return d; };
 
 // --------------------------------------------------------------------- drawer
