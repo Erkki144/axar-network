@@ -4369,13 +4369,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 for p in catalog.list_products(s, who.tenant_id, group_id=group_id, ungrouped=ungrouped, query=q,
                                                include_inactive=include_inactive)]
 
+    def card_for(who: auth.Principal, s: Session, product_id: int, now: datetime) -> dict:
+        """The product card as this person sees it. A save answers with the same card as the read after it."""
+        card, mine = catalog.product_card(s, who.tenant_id, product_id, now), who.visible_locations()
+        for row in card["places"]:           # whose price this person may propose; the server checks it again
+            row["yours"] = mine is None or bool(row["places"]) and {x["id"] for x in row["places"]} <= mine
+        return card
+
     @app.post("/api/v1/catalog/products", status_code=201)
     def cat_product_new(body: ProductCreateIn, who: CatalogWriter, s: Db):
         tenant_wide(who)
         now = settings.clock()
         p, v = catalog.create_product(s, who.tenant_id, actor=who.staff_id, now=now, **body.model_dump())
         s.commit()
-        return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v) if v else None}
+        return {"product": card_for(who, s, p.id, now), "price_draft": catalog.version_out(v) if v else None}
 
     @app.post("/api/v1/catalog/products/{product_id}/variants", status_code=201)
     def cat_variant_new(product_id: int, body: VariantCreateIn, who: CatalogWriter, s: Db):
@@ -4385,7 +4392,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         p, v = catalog.create_variant(s, who.tenant_id, product_id, actor=who.staff_id, now=now, label=body.label,
                                       price_cents=body.base_price_cents, sku=body.sku)
         s.commit()
-        return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v) if v else None}
+        return {"product": card_for(who, s, p.id, now), "price_draft": catalog.version_out(v) if v else None}
 
     @app.get("/api/v1/catalog/export")
     def cat_export(who: CatalogWriter, s: Db):
@@ -4411,10 +4418,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/catalog/products/{product_id}")
     def cat_product(product_id: int, who: CatalogWriter, s: Db):
-        card, mine = catalog.product_card(s, who.tenant_id, product_id, settings.clock()), who.visible_locations()
-        for row in card["places"]:           # whose price this person may propose; the server checks it again
-            row["yours"] = mine is None or bool(row["places"]) and {x["id"] for x in row["places"]} <= mine
-        return card
+        return card_for(who, s, product_id, settings.clock())
 
     @app.get("/api/v1/catalog/products/{product_id}/impact")
     def cat_product_impact(product_id: int, who: CatalogWriter, s: Db):
@@ -4434,7 +4438,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             changed_by(s, who, "stock.offer_linked", {"product_id": p.id, "before": {"mode": mode},
                                                       "after": {"mode": p.stock_mode}}, now)
         s.commit()
-        return catalog.product_card(s, who.tenant_id, product_id, now)
+        return card_for(who, s, product_id, now)
 
     @app.get("/api/v1/pricing/lists")
     def price_lists(who: CatalogWriter, s: Db):
