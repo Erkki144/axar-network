@@ -8,7 +8,7 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from test_cashier_ui import add, no_horizontal_scroll, open_drawer, pay, sales
+from test_cashier_ui import add, no_horizontal_scroll, open_drawer, pay, sales, wait_quote
 
 KG = 1_000_000
 OFFICE = {"X-Tenant-ID": "demo", "X-Cashier-ID": "mart", "X-Role": "manager"}
@@ -82,6 +82,43 @@ def test_the_number_follows_the_basket_the_sale_and_the_delivery(few):
     expect(p.locator("#basket-count")).to_have_text("5")
     expect(p.locator("#pay-button")).to_be_enabled()
     shot(p, "laos-0-telefon")
+
+
+@pytest.mark.parametrize("by", ["cash", "card"])
+def test_a_sale_on_its_way_is_not_counted_twice(few, by):
+    """The server has taken the sale, its answer is still on the way: the paid basket must not be taken off once more."""
+    p = few
+    api(p.srv, "POST", f"/api/v1/inventory/documents/{p.doc}/post")
+    soup = tile(p, "Päevasupp").locator(".product-left")
+    expect(soup).to_have_text("Jääb 6")
+    open_drawer(p)
+    add(p, "Päevasupp", 2)
+    expect(soup).to_have_text("Jääb 4")
+    held = []
+    p.route("**/api/v1/sales/cash" if by == "cash" else "**/api/v1/orders/*/payments", lambda r: held.append((r, r.fetch())))
+    asked = []
+    p.on("response", lambda r: asked.append(r.url) if "/left?" in r.url else None)
+    if by == "cash":
+        pay(p, "20,00")
+    else:
+        wait_quote(p)
+        p.locator("#card-button:visible, #mini-card:visible").first.click()
+        p.click("#bill-confirm")
+    seen = []
+    for _ in range(25):                                                 # the live stream tells of the sale meanwhile
+        seen.append(soup.inner_text())
+        p.wait_for_timeout(100)
+    assert held and set(seen) == {"Jääb 4"}, seen
+    asked.clear()
+    held[0][0].fulfill(response=held[0][1])
+    expect(p.locator("#basket-count")).to_have_text("0")
+    for _ in range(50):
+        if asked:
+            break
+        p.wait_for_timeout(100)
+    assert asked, "after the payment the number is asked again"
+    p.wait_for_timeout(300)
+    assert soup.inner_text() == "Jääb 4"
 
 
 def test_another_tables_bill_counts_and_a_lost_line_claims_nothing(few):
