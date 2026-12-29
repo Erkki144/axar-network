@@ -141,7 +141,7 @@ def test_legacy_group_upgrade_preserves_existing_receipt_and_journal(shop,forge,
     if engine.dialect.name=="postgresql":
         _migrate(database_urls[1],"0057",down=True)
         with engine.connect() as c:
-            assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0057", "0085"}
+            assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0057", "0085", "0096"}
         assert snapshot()==before
         assert _migrate(database_urls[1],"head")[0]=="0101"
     else:

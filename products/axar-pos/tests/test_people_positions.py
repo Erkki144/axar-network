@@ -54,7 +54,7 @@ def test_populated_upgrade_links_old_names_without_rewriting(people,app,database
     if database_urls[1]:
         _migrate(database_urls[1],"0069",down=True)
         with app.state.admin_engine.connect() as c:
-            assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0069", "0082", "0060"}
+            assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0069", "0096", "0060"}
     else:
         with app.state.admin_engine.begin() as c:
             for t in ("people_position_links","people_position_aliases","people_planning_settings","people_positions"):
@@ -106,7 +106,7 @@ def test_legacy_conflicting_job_rates_abort_upgrade_without_changing_history(peo
     if database_urls[1]:
         _migrate(database_urls[1], '0069', down=True)
         with app.state.admin_engine.connect() as c:
-            assert set(c.scalars(text('SELECT version_num FROM alembic_version'))) == {'0069', '0082', '0060'}
+            assert set(c.scalars(text('SELECT version_num FROM alembic_version'))) == {'0069', '0096', '0060'}
     else:
         with app.state.admin_engine.begin() as c:
             for table in ('people_position_links','people_position_aliases','people_planning_settings','people_positions'):
@@ -131,4 +131,4 @@ def test_legacy_conflicting_job_rates_abort_upgrade_without_changing_history(peo
         assert 'people_positions' not in inspect(app.state.admin_engine).get_table_names()
         if database_urls[1]:
             with app.state.admin_engine.connect() as c:
-                assert set(c.scalars(text('SELECT version_num FROM alembic_version'))) == {'0069', '0082', '0060'}
+                assert set(c.scalars(text('SELECT version_num FROM alembic_version'))) == {'0069', '0096', '0060'}

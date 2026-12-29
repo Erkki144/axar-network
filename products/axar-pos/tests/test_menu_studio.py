@@ -529,7 +529,7 @@ def test_legacy_menu_draft_upgrade_does_not_invent_source(a,app,database_urls,tw
     if engine.dialect.name=='postgresql':
         _migrate(database_urls[1],'0059',down=True)
         with app.state.admin_engine.connect() as c:
-            assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0059", "0085"}
+            assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0059", "0085", "0096"}
         assert _migrate(database_urls[1],'head')[0]=='0101'
     else:
         with engine.begin() as c:
