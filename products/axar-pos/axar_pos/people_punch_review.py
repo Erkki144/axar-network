@@ -88,12 +88,13 @@ def pending_by_location(s,tenant,start,end):
     return result
 
 def save(s,tenant,body,actor,now):
+    pa.storable(body)
     old=pa._replay(s,tenant,Review,body)
     if old:return old
     source=s.scalar(select(Raw).where(Raw.tenant_id==tenant,Raw.id==body.source_id))
     if not source:raise services.NotFound("clock source not found")
-    pa._staff(s,tenant,source.staff_id,active=False,lock=True)
-    pa._location(s,tenant,source.location_id,lock=True)
+    pa._staff(s,tenant,source.staff_id,active=False,lock="work")
+    pa._location(s,tenant,source.location_id,lock="work")
     old=pa._replay(s,tenant,Review,body)
     if old:return old
     if s.scalar(select(Review.id).where(Review.tenant_id==tenant,Review.source_id==source.id)):

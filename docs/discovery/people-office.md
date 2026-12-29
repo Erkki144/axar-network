@@ -27,3 +27,8 @@ Omaniku soov 28.12: loogiline, kaasaegne ja päriselt töötav tööriist. See l
 5. Topeltvajutus või kadunud vastus ei loo teist vahetust.
 6. Telefonis on korraga üks päev, mitte seitse kitsast veergu.
 7. Kopeeritud nädal on alati mustand. Töötaja näeb graafikut alles pärast avaldamist.
+8. Iga rida on omaette lühike tehing. Kassa müük, kellavajutus ja teine salvestaja ei oota kogu nädalat. Kui vastus läheb kaduma, teeb sama vajutus ülejäänu lõpuni: igal real on oma võti.
+9. Üle 100 rea läheb osade kaupa ja edenemine on näha. Tulemus on üks: „Avaldatud X. Tagasi lükatud Y“ ja põhjused nimeliselt.
+10. Ridade järjekord ei otsusta. Tagasi lükatud rida proovitakse uuesti, kuni midagi veel läbi läheb. Kaks planeeritud vahetust võivad vahetada kohad (mõlemad või mitte kumbki). Tegelikud tööajad ei või: vorm ütleb, mida teha.
+11. „Müük nädal varem“ tuleb samast müügisündmusest nagu päevatulemus. Teise kohta viidud kassa vana müüki kaasa ei võta.
+12. Pühapäeva hiline ja esmaspäeva varane vahetus on märgitud mõlemas nädalas; planeeritavas nädalas on eelmine vahetus kirjas.
