@@ -98,6 +98,7 @@ export const SAID = [
   [/reason must be one of/, () => 'Vali põhjus.'],
   [/say what happened: a note is required/, () => 'Kirjuta, mis juhtus.'],
   [/as_of needs a time zone|a count cannot be at a moment in the future/, () => 'Loendushetk ei saa olla tulevikus. Kontrolli arvuti kella.'],
+  [/counted later in a count that is already posted: (.+)/, (m) => `Need on hiljem üle loetud ja juba kinnitatud teises inventuuris: ${m[1]}. Loe need uuesti või jäta lahter tühjaks.`],
   [/confirm that nothing is left/, () => 'Kogus 0: märgi „jah, 0“, et laos tõesti midagi pole.'],
   [/a count of this warehouse at/, () => 'Selle lao hilisem inventuur on juba kinnitatud.'],
   [/this count is |a posted count cannot be cancelled/, () => 'Seda inventuuri enam muuta ei saa. Ava inventuuride nimekiri uuesti.'],

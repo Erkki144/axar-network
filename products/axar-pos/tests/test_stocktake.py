@@ -230,7 +230,8 @@ def test_blind_view_hides_book_quantities_and_differences(st):
     enter(st, c["id"], [(st["potato"], 9 * KG, False)])
     blind = st["m"].get(f"/api/v1/inventory/counts/{c['id']}?blind=true").json()
     assert blind["blind"] is True and "gain_cents" not in blind["summary"]
-    assert all(set(x) == {"item_id", "sku", "name", "uom", "counted_qty_micro", "confirm_zero"}
+    assert all(set(x) == {"item_id", "sku", "name", "uom", "counted_qty_micro", "confirm_zero", "counted_at",
+                          "group", "packs", "barcodes"}
                for x in blind["lines"])
     seen = st["m"].get(f"/api/v1/inventory/counts/{c['id']}").json()
     assert next(x for x in seen["lines"] if x["item_id"] == st["potato"])["book_qty_micro"] == 10 * KG
@@ -261,8 +262,8 @@ def test_a_counted_zero_needs_confirmation(st):
 
 def test_a_sale_after_the_count_moment_is_not_lost(st):
     """Counted 9.5 kg at 10:00. At 10:05 two soups (0.4 kg) are sold and consumed before posting.
-    Book at 10:00 was 10 kg -> loss 0.5 kg; the shelf now has 9.5 - 0.4 = 9.1 kg."""
-    c = new_count(st).json()
+    Book at 10:00 was 10 kg -> loss 0.5 kg; the shelf now has 9.5 - 0.4 = 9.1 kg. (Typed in from paper later.)"""
+    c = new_count(st, as_of=st["clock"].at).json()
     st["clock"].at += timedelta(minutes=5)
     sell(st, [("SUPP", 2)])
     run(st)
@@ -274,6 +275,95 @@ def test_a_sale_after_the_count_moment_is_not_lost(st):
     assert (line["book_qty_micro"], line["adjustment_qty_micro"], line["adjustment_value_cents"]) == (
         10 * KG, -500_000, -250)
     assert stock(st, st["potato"]) == (9_100_000, 4_550)
+    recon_ok(st)
+
+
+def test_goods_sold_before_their_shelf_is_counted_are_not_missing(st):
+    """The count starts at 10:00 with 24 bottles. At 10:05 two are sold. At 10:10 the shelf is counted: 22.
+    Nothing is missing, so nothing may be booked and 22 stay in stock."""
+    c = new_count(st).json()
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("COLA", 2)])
+    run(st)
+    st["clock"].at += timedelta(minutes=5)
+    assert enter(st, c["id"], [(st["bottle"], 22 * KG, False)]).status_code == 200
+    p = post(st, c["id"])
+    assert p.status_code == 200, p.text
+    assert (p.json()["summary"]["loss_cents"], stock(st, st["bottle"])[0] // KG) == (0, 22)
+    recon_ok(st)
+
+
+def test_goods_sold_after_their_shelf_was_counted_leave_the_counted_number(st):
+    """The other order: the shelf is counted first (24 - 1 broken = 23), then two are sold: 21 are left."""
+    c = new_count(st).json()
+    st["clock"].at += timedelta(minutes=5)
+    enter(st, c["id"], [(st["bottle"], 23 * KG, False)])
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("COLA", 2)])
+    run(st)
+    enter(st, c["id"], [(st["bottle"], 23 * KG, False)])     # sent once more unchanged: counted then, not now
+    p = post(st, c["id"]).json()
+    assert (p["summary"]["loss_cents"], stock(st, st["bottle"])[0] // KG) == (BOTTLE_NET, 21)
+    recon_ok(st)
+
+
+def test_a_recount_is_compared_with_the_book_of_its_own_moment(st):
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["bottle"], 20 * KG, False)])     # a mistake
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("COLA", 2)])
+    run(st)
+    st["clock"].at += timedelta(minutes=5)
+    enter(st, c["id"], [(st["bottle"], 22 * KG, False)])
+    p = post(st, c["id"]).json()
+    assert (p["summary"]["loss_cents"], p["summary"]["gain_cents"], stock(st, st["bottle"])[0] // KG) == (0, 0, 22)
+
+
+def test_the_draft_shows_the_same_difference_that_is_booked(st):
+    c = new_count(st).json()
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("COLA", 2)])
+    run(st)
+    st["clock"].at += timedelta(minutes=5)
+    enter(st, c["id"], [(st["bottle"], 21 * KG, False)])
+    keys = ("book_qty_micro", "adjustment_qty_micro", "adjustment_value_cents")
+    shown, booked = ({x["item_id"]: [x[k] for k in keys] for x in d["lines"]}[st["bottle"]] for d in (
+        st["m"].get(f"/api/v1/inventory/counts/{c['id']}").json(), post(st, c["id"]).json()))
+    assert shown == booked == [22 * KG, -1 * KG, -BOTTLE_NET]
+
+
+def test_a_sale_before_the_shelf_was_counted_must_be_in_stock_first(st):
+    c = new_count(st).json()
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("COLA", 2)])                                  # the worker has not run
+    st["clock"].at += timedelta(minutes=5)
+    enter(st, c["id"], [(st["bottle"], 22 * KG, False)])
+    assert st["m"].get(f"/api/v1/inventory/counts/{c['id']}").json()["pending_stock_events"] == 1
+    r = post(st, c["id"])
+    assert (r.status_code, r.json()["error"]) == (409, "pending_stock_events")
+    run(st)
+    assert post(st, c["id"]).status_code == 200
+    assert stock(st, st["bottle"])[0] == 22 * KG
+
+
+@pytest.mark.parametrize("newer_first", [False, True])
+def test_two_counts_of_one_warehouse_book_one_difference_once(st, newer_first):
+    """Two people count the same shelf (22 of 24) at 10:05 and 10:10: two are missing, not four, whichever count is
+    confirmed first. Goods only one of them counted are never in the way."""
+    first, second = new_count(st).json(), new_count(st).json()
+    st["clock"].at += timedelta(minutes=5)
+    enter(st, first["id"], [(st["bottle"], 22 * KG, False)])
+    st["clock"].at += timedelta(minutes=5)
+    enter(st, second["id"], [(st["bottle"], 22 * KG, False), (st["potato"], 9 * KG, False)])
+    st["clock"].at += timedelta(minutes=5)
+    if newer_first:
+        assert post(st, second["id"]).status_code == 200
+        r = post(st, first["id"])
+        assert (r.status_code, r.json()["error"]) == (409, "count_order")
+    else:
+        assert post(st, first["id"]).status_code == 200
+        assert post(st, second["id"]).status_code == 200
+    assert (stock(st, st["bottle"])[0], stock(st, st["potato"])[0]) == (22 * KG, 9 * KG)
     recon_ok(st)
 
 
@@ -297,7 +387,7 @@ def test_an_unbooked_sale_before_the_count_moment_blocks_posting_until_the_worke
 def test_a_draft_says_that_sales_are_still_on_their_way_so_its_differences_are_not_final(st):
     sell(st, [("SUPP", 2)])                                          # 0.4 kg, not consumed yet
     st["clock"].at += timedelta(minutes=5)
-    cid = new_count(st).json()["id"]
+    cid = new_count(st, as_of=st["clock"].at).json()["id"]
     sell(st, [("SUPP", 1)])                                          # same instant as the count: belongs to it
     st["clock"].at += timedelta(minutes=5)
     sell(st, [("SUPP", 1)])                                          # after the count: not its business
@@ -317,7 +407,7 @@ def test_a_draft_says_that_sales_are_still_on_their_way_so_its_differences_are_n
 
 
 def test_a_sale_after_the_count_moment_does_not_block_posting(st):
-    c = new_count(st).json()
+    c = new_count(st, as_of=st["clock"].at).json()
     st["clock"].at += timedelta(minutes=5)
     sell(st, [("SUPP", 1)])                                          # after as_of, not consumed yet
     enter(st, c["id"], [(st["potato"], 10 * KG, False)])
@@ -506,5 +596,5 @@ def test_the_service_layer_refuses_what_the_api_schema_also_refuses(st):
     c = new_count(st).json()["id"]
     with st["app"].state.session_factory() as s:
         with pytest.raises(inventory.InvalidInventory, match="cannot be negative"):
-            inventory.set_count_lines(s, "t-a", c, [(st["potato"], -KG, False)])
+            inventory.set_count_lines(s, "t-a", c, [(st["potato"], -KG, False)], now=st["clock"].at)
     assert stock(st, st["potato"]) == (10 * KG, POT_NET) and moves(st, "write_off") == 0
