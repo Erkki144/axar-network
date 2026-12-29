@@ -171,6 +171,17 @@ jobs:
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40   # 18-24 min green (27.12); 25 cancelled one at 85 % on a slow runner (#338)
+    services:
+      postgres:             # only for the shared day below; every other browser test keeps SQLite, as on a till
+        image: postgres:16
+        env:
+          POSTGRES_USER: axar_owner
+          POSTGRES_PASSWORD: ci_only_owner_pw   # throwaway CI container, not a secret
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U axar_owner" --health-interval 2s
+          --health-timeout 5s --health-retries 30
     defaults:
       run:
         working-directory: products/axar-pos
@@ -193,6 +204,10 @@ jobs:
       - run: python -m pytest tests_e2e -n 2 --dist worksteal -p no:cacheprovider -o addopts= -rA -vv --durations=10 --timeout=420 --junitxml="$RUNNER_TEMP/axar-browser.xml"
         env:
           AXAR_TEST_LOCAL_OCR: "1"
+      - name: One shared working day on PostgreSQL, as in the cloud (row level security applies)
+        run: python -m pytest tests_e2e/test_shared_day_ui.py -k from_an_empty_install -p no:cacheprovider -o addopts= -rA --timeout=600
+        env:
+          AXAR_TEST_PG: postgresql+psycopg://axar_owner:ci_only_owner_pw@127.0.0.1:5432
       - name: Product Core invariant evidence (browser)
         run: python scripts/check_invariant_evidence.py --lane browser --report "$RUNNER_TEMP/axar-browser.xml"
 

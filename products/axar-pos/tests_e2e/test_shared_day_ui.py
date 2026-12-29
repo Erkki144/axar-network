@@ -28,6 +28,8 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from playwright.sync_api import expect
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
 import shared_day_oracle as oracle
 from axar_pos import auth
@@ -837,7 +839,34 @@ def the_registers_agree(office):
 
 # ---------------------------------------------------------------- the day
 
-def test_a_shared_day_from_an_empty_install_to_the_owners_result(browser, tmp_path):
+@pytest.fixture
+def database():
+    """Where the day is kept: SQLite as on a till, or with ``AXAR_TEST_PG`` a new PostgreSQL database that the server
+    reaches as ``axar_app``, the role that row level security binds, as in the cloud."""
+    base = os.environ.get("AXAR_TEST_PG")
+    if not base:
+        yield {}
+        return
+    name, password = f"axar_day_{uuid.uuid4().hex[:12]}", "axar_app_test_only"      # the password tests/conftest.py uses
+    admin = create_engine(f"{base}/postgres", isolation_level="AUTOCOMMIT")
+    with admin.connect() as c:
+        c.execute(text("SELECT pg_advisory_lock(8115)"))                      # the role is shared with the server suite
+        if c.scalar(text("SELECT 1 FROM pg_roles WHERE rolname = 'axar_app'")) is None:
+            c.execute(text(f"CREATE ROLE axar_app LOGIN PASSWORD '{password}'"))
+        c.execute(text("SELECT pg_advisory_unlock(8115)"))
+        c.execute(text(f'CREATE DATABASE "{name}"'))
+    app = make_url(f"{base}/{name}").set(username="axar_app", password=password).render_as_string(hide_password=False)
+    try:
+        yield {"AXAR_POS_DATABASE_URL": app, "AXAR_POS_ADMIN_DATABASE_URL": f"{base}/{name}"}
+        with create_engine(f"{base}/{name}").connect() as c:                  # the day was really kept here, not in a file
+            assert c.scalar(text("SELECT count(*) FROM sales")) > 0
+    finally:
+        with admin.connect() as c:
+            c.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        admin.dispose()
+
+
+def test_a_shared_day_from_an_empty_install_to_the_owners_result(browser, tmp_path, database):
     _not_across_midnight(300)
     want = oracle.expected()
     clock_file = tmp_path / "clock"
@@ -845,7 +874,7 @@ def test_a_shared_day_from_an_empty_install_to_the_owners_result(browser, tmp_pa
     hours.at("07:00")
     srv = DayServer(tmp_path, {"AXAR_POS_DEMO_IDENTITY": None, "AXAR_POS_SEED_DEMO": None, "AXAR_POS_SECRET_KEY": KEY,
                                "AXAR_POS_SETUP_CODE": CODE, "AXAR_POS_INPROCESS_WORKER": "1",
-                               "SHARED_DAY_CLOCK": str(clock_file)})
+                               "SHARED_DAY_CLOCK": str(clock_file), **database})
     day = Day(browser, srv, hours)
     try:
         owner_starts_the_company(day)
