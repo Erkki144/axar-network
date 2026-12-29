@@ -14,13 +14,14 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
   const st = { from: null, to: null, place: '', split: 'product', places: null };
   let again = () => {};                            // draws this view anew with the present choices
   let asked = 0;                                   // only the answer to the last question is shown
+  let drawing = false, missed = false;             // news during a load waits for its answer: it must not leave „Laadin…“ on the screen
 
   const query = (extra = {}) => new URLSearchParams({ date_from: st.from, date_to: st.to,
     ...(st.place ? { location_id: st.place } : {}), ...extra });
 
   async function render(body) {
     again = () => render(body);
-    const mine = ++asked;
+    const mine = ++asked; drawing = true; missed = false;
     st.to = st.to || localDay(); st.from = st.from || st.to;
     const today = localDay();
     const set = (f, t) => { st.from = f; st.to = t; render(body); };
@@ -42,12 +43,15 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       const { data } = await call(`/api/v1/admin/sales-report?${query()}`);
       if (mine === asked) draw(body, nav, out, data);
     } catch (e) { if (mine === asked) out.replaceChildren(stateBox('error', errText(e))); }
+    if (mine === asked) { drawing = false; if (missed) { missed = false; await reread(body); } }
   }
 
   /** Something was sold meanwhile: the same period again, the chosen dates, place and split stay as they are. */
   async function reread(body) {
     const nav = body.querySelector('.day-nav'); const out = body.querySelector('#sales-out');
-    if (!nav || !out || !st.places) return;
+    if (!nav || !out) return;
+    if (drawing) { missed = true; return; }
+    if (!st.places) return;
     const mine = ++asked;
     try {
       const { data } = await call(`/api/v1/admin/sales-report?${query()}`);

@@ -38,7 +38,7 @@ def buy(p, no, name, qty, net, kind=None, uom=None):
 
 def stock_row(p, name):
     p.locator('[data-tab="stock"]').click()
-    return p.locator(f"tr[data-item]:has(td:text-is('{name}'))")
+    return p.locator(f"tr[data-item]:has(:text-is('{name}'))")
 
 
 def test_bottle_is_linked_sold_refunded_to_stock_and_unlinked(page):  # noqa: F811

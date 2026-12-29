@@ -2960,7 +2960,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       return;
     }
     const offer = st.offers.find((o) => o.id === st.recipeOffer);
-    const product = el('button', 'link-btn row-link', `Tootekaart: ${offer.name}`); product.type = 'button'; product.id = 'recipe-product';
+    const product = el('button', 'link-btn row-link', 'Tootekaart'); product.type = 'button'; product.id = 'recipe-product'; product.setAttribute('aria-label', `Tootekaart: ${offer.name}`);
     product.addEventListener('click', () => openProduct(offer.id)); editor.append(product);
     const redraw = async () => {                   // after a save; the person may have moved on meanwhile
       work.settle(editor); await loadMasters();
