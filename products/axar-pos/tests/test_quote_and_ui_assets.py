@@ -251,3 +251,10 @@ def test_office_and_pos_urls(client):
     assert client.get("/ui-shared/people.mjs").status_code == 404
     r = client.get("/pos/", follow_redirects=False)
     assert r.status_code == 307 and r.headers["location"] == "/one/"
+
+
+def test_browser_tests_reach_the_parts_of_a_people_view_as_a_person_does():
+    """These buttons stand inside a view, so a test opens the view first: ``people_views.go`` (seven SAFE tests did not)."""
+    short_cut = re.compile(r"""click\(["']#people-nav-(portal|contracts|shared|clock)""")
+    tests = Path(__file__).parents[1] / "tests_e2e"
+    assert [f.name for f in tests.glob("*.py") if short_cut.search(f.read_text(encoding="utf-8"))] == []
