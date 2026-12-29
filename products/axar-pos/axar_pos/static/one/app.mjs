@@ -1371,7 +1371,12 @@ function activateMode(next) {
   scheduleQuote();
 }
 
+/** What the tiles are built from. The price and „otsas“ are left out: paintProduct writes them on the tiles that stand. */
+const menuShape = () => JSON.stringify(S.products.map((p) => ({ ...p, price_cents: 0, sold_out: false })));
+let menuDrawn = '';
+
 function renderProductGrid(root) {
+  menuDrawn = menuShape();
   const wrapper = el('section'); wrapper.id = 'product-module';
   const toolbar = el('div', 'toolbar');
   const head = el('div'); head.append(el('div', 'section-label', 'Menüü'), el('div', 'section-caption', 'Vali toode ühe puudutusega'));
@@ -1486,10 +1491,12 @@ function filterProducts() {
 function renderExpress() { const root = $('view-root'); root.replaceChildren(); renderProductGrid(root); }
 
 /** Redraw the menu under the cashier's hands: only the products change. The typed search, the message, the
- * scrolling and the button or field in use stay (F79: also right after a tap, and also at a table). */
+ * scrolling and the button or field in use stay (F79: also right after a tap, and also at a table).
+ * The same products again (the first word of the live stream, a new connection): the tiles under the hand stay. */
 function redrawMenu() {
   const old = $('product-module');        // none: it waited for a press that opened another view
   if (!old) return;
+  if (menuDrawn === menuShape()) { S.products.forEach((p) => paintProduct(p)); return; }
   const typed = $('product-search'); const said = $('sold-out-note'); const cats = $('category-bar').scrollLeft;
   const used = old.contains(document.activeElement) ? document.activeElement : null;
   const fresh = document.createDocumentFragment();
