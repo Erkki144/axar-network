@@ -12,6 +12,7 @@ import httpx
 from playwright.sync_api import expect
 
 from test_office_admin import MANAGER, office, open_office, post, registers  # noqa: F401  (fixture)
+from test_office_invoices_ui import sale
 
 
 def places(srv):
@@ -84,3 +85,40 @@ def test_duplicate_code_and_open_drawer_are_refused_with_a_reason(office):  # no
     p.locator('[data-register="KASSA1"] .register-toggle').click()
     expect(p.locator('[data-register="KASSA1"] [role=status]')).to_contain_text("sahtel on avatud")
     assert places(srv) == before
+
+
+def test_new_names_do_not_change_an_old_receipt_or_a_closed_day(office):  # noqa: F811
+    """F144: the office renames a place and a till; the old receipt reads as printed, a new one has the new names."""
+    p, srv = office, office.srv
+    reg = registers(srv)["KASSA1"]
+    place = next(x for x in places(srv).values() if any(r["id"] == reg for r in x["registers"]))
+    till = next(r for r in place["registers"] if r["id"] == reg)
+    post(srv, "/api/v1/drawer/open", {"register_id": reg, "opening_float_cents": 5000}, key=False)
+    old = sale(srv, "KOHV", 1)
+
+    def receipt(x):
+        p.click("#office-tab-invoices")
+        p.fill("#invoices-search", str(x["receipt_no"]))
+        p.press("#invoices-search", "Enter")
+        p.click(f"#invoice-receipt-btn-{x['receipt_no']}")
+        text = p.locator(f'[data-detail="{x["id"]}"] pre')
+        expect(text).to_contain_text("Kohv")
+        return text.inner_text()
+
+    open_office(p)
+    before = receipt(old)
+    assert f"{place['name']} · {till['name']}"[:40] in before
+    p.click("#office-tab-places")
+    box = p.locator(f'.place-box[data-location="{place["code"]}"]')
+    box.locator(".place-edit").click()
+    p.locator(".place-edit-name").fill("Uus koht")
+    p.locator(".place-save").click()
+    expect(p.locator(f'.place-box[data-location="{place["code"]}"]')).to_contain_text("Uus koht")
+    p.locator('[data-register="KASSA1"] .register-edit').click()
+    p.locator('[data-register="KASSA1"] .register-edit-name').fill("Uus kassa")
+    p.locator('[data-register="KASSA1"] .register-save').click()
+    expect(p.locator('[data-register="KASSA1"]')).to_contain_text("Uus kassa")
+    new = sale(srv, "KOHV", 1)
+    p.reload()
+    assert receipt(old) == before
+    assert "Uus koht · Uus kassa" in receipt(new)

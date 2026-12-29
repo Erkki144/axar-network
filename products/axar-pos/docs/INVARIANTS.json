@@ -138,7 +138,8 @@
         "F31",
         "F35",
         "F47",
-        "F48"
+        "F48",
+        "F144"
       ],
       "backend": [
         {
@@ -180,6 +181,18 @@
         {
           "node": "tests/test_till_card_refund.py::test_in_a_closed_shift_it_changes_no_cash_and_no_count",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_place_names.py::test_receipts_printed_again_keep_the_names_of_their_day",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_place_names_closed_day.py::test_a_closed_day_stays_proven_after_new_names",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_place_names_closed_day.py::test_new_names_do_not_hide_changed_money",
+          "minimum_cases": 2
         }
       ],
       "browser": [

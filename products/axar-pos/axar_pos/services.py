@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 from sqlalchemy.orm.attributes import set_committed_value
 
-from . import events
+from . import events, place_names
 from .config import Settings
 from .models import (
     Device,
@@ -1774,7 +1774,7 @@ def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashie
         "SIMULEERITUD TŠEKK / DEMO".center(width),
         "-" * width,
         f"Tšekk nr {sale.receipt_label or sale.receipt_no}",
-        f"{sale.register.location.name} · {sale.register.name}"[:width],
+        place_names.line_at(sale.register, sale.created_at, object_session(sale))[:width],
         f"Aeg {local:%d.%m.%Y %H:%M}",
         f"Kassiir {cashier_name or sale.cashier_id}"[:width],
         "-" * width,
@@ -1851,7 +1851,7 @@ def render_refund_receipt_text(refund: Refund, tenant_name: str, settings: Setti
         "-" * width,
         f"Tagastus nr {refund.refund_label or refund.refund_no}",
         f"Algne tšekk nr {refund.original_sale.receipt_label or refund.original_sale.receipt_no}",
-        f"{refund.register.location.name} · {refund.register.name}"[:width],
+        place_names.line_at(refund.register, refund.created_at, object_session(refund))[:width],
         f"Aeg {local:%d.%m.%Y %H:%M}",
         ("Kinnitus: kassapiir, ilma juhatajata" if refund.approver_role == FREE_REFUND_ROLE
          else f"Kinnitas {refund.approved_by} ({refund.approver_role})")[:width],
