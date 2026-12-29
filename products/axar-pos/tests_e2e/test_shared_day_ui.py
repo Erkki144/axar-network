@@ -711,8 +711,8 @@ def mart_counts_the_lemonade(day, office, want):
     office.click("#cnt-new")
     row = office.locator(".inv-count-lines tbody tr", has_text="Limonaadipudel")
     row.locator(".cnt-qty").fill(str(want["stock_qty"]["Limonaadipudel"]))
-    office.click("#cnt-save")
-    expect(office.locator("#inv-body")).to_contain_text("Laoseisu see veel ei muuda")
+    row.locator(".cnt-qty").press("Tab")                            # every line is kept as it is counted
+    expect(office.locator("#cnt-saved")).to_have_text("Kõik loetu on salvestatud.")
     _post_count(office)
     expect(office.locator("#inv-body .section-label")).to_contain_text("Kinnitatud")
     expect(office.locator("#inv-body .cnt-summary")).to_contain_text(f"puudujääk {told(want['loss'])}")

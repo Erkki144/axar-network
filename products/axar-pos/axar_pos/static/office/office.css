@@ -548,7 +548,8 @@ td > .cnt-at { margin-left: 8px; }
   .office-app .office-main :is(.inv-form > .q-actions:has(> .primary-btn), .save-bar, #cat-new > .q-actions, .ord-group > .ord-bar:has(> .primary-btn), #prod-editor > .produce-form) {
     position: sticky; bottom: 0; z-index: 2; margin-bottom: 0; padding: 8px 0; background: var(--page); }
   .office-app .office-main #prod-editor > .produce-form { padding: 8px 16px; background: var(--white); }
-  .office-app .office-main .grp-tree { max-height: calc(100vh - 16px); overflow-y: auto; }
+  /* the groups stay beside a long list, with what makes a new one under them */
+  .office-app .office-main .grp-left { position: sticky; top: 8px; align-self: start; max-height: calc(100vh - 16px); overflow-y: auto; }
 }
 /* A laptop window is about 650 px high: the list a person came for starts high, and a row holds its buttons beside its words. */
 @media (min-width: 981px) and (hover: hover) and (pointer: fine) {
@@ -657,7 +658,7 @@ td > .cnt-at { margin-left: 8px; }
   .people-shift-out::after, .people-key-out::before { content: '●'; }
   .people-shift-seen::after, .people-key-seen::before { content: '✓'; }
 
-  .office-app .office-main .people-week-cell .people-shift ~ .people-add { position: absolute; right: 1px; bottom: 1px; width: 24px; min-width: 24px; height: 24px; min-height: 24px; padding: 0; overflow: hidden; color: transparent; }
+  .office-app .office-main .people-week-cell .people-shift ~ .people-add { position: absolute; right: 1px; bottom: 1px; width: 24px; min-width: 24px; height: 24px; min-height: 24px; padding: 0; overflow: hidden; font-size: 0; }
   .people-week-cell .people-shift ~ .people-add::before { content: '+' / ''; display: block; text-align: center; font-size: 16px; line-height: 22px; color: var(--brand); }
   .people-key { display: flex; gap: 16px; margin: 0 0 6px; font-size: 13px; }
   .people-key span::before { margin-right: 5px; color: var(--brand); }
