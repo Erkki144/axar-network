@@ -185,3 +185,14 @@ def test_two_tills_close_the_bills_of_a_table_at_the_same_moment(a, app):
         assert {x.status for x in s.scalars(select(Order))} == {"paid"}
         versions = [(e.aggregate_id, e.aggregate_version, e.type) for e in s.scalars(select(OutboxEvent).where(OutboxEvent.aggregate_type == "order"))]
         assert len(versions) == len(set(versions))
+
+
+def test_an_empty_bill_of_a_table_with_a_guests_bill_is_not_a_free_table(a, app):
+    o = ok(set_lines(a, open_order(a, "A1"), [("KOHV", 2)]))
+    left = ok(part(a, o, [("KOHV", 1)]))
+    emptied = ok(set_lines(a, left, []))
+    other = ok(set_lines(a, open_order(a, "A2"), [("SAI", 1)]))
+    r = a.post(f"/api/v1/orders/{other['id']}/move", {"version": other["version"], "table_id": table_id(a, "A1")})
+    assert (r.status_code, r.json()["error"]) == (409, "table_occupied")
+    ok(a.post(f"/api/v1/orders/{o['id']}/release", {"version": emptied["version"]}))
+    assert (table(a)["id"], table(a)["bills"]) == (left["split_to"], 1)              # the guest still has to pay
