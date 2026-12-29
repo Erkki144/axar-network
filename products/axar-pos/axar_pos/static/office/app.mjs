@@ -100,15 +100,20 @@ async function api(path, { method = 'GET', body, headers = {}, binary = false } 
 
 // --------------------------------------------------------------- screens
 
+/** A view that loaded slowly may answer when the person is already elsewhere: only the area on screen says where they are. */
+function saidAt(area, tab, id, label) {
+  if (area !== S.area) return;
+  address.at(area, tab, id, label); menu.at(area === 'inventory' ? `inventory:${tab}` : tab, label);
+}
 const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false,
   canRebalance: () => S.me?.demo === true || S.me?.roles?.includes('owner'),
   openRebalance: () => toOffice('intelligence',{aiTool:'order_advice'}),
   openProduct: (id) => toOffice('catalog', { product: id }), openCard: (id) => toInventory('stock', { card: id }),
-  at: (tab, id, label) => { address.at('inventory', tab, id, label); menu.at(`inventory:${tab}`, label); } });
+  at: (tab, id, label) => saidAt('inventory', tab, id, label) });
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   openStock: (look) => { toInventory('stock', look); },
   recipePanel: (...a) => inventoryUi.recipePanel(...a),
-  at: (tab, id, label) => { address.at('office', tab, id, label); menu.at(tab, label); },
+  at: (tab, id, label) => saidAt('office', tab, id, label),
   rendered: () => live.clear(),
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });

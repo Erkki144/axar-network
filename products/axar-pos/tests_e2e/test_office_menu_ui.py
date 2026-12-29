@@ -99,3 +99,25 @@ def test_the_keyboard_keeps_its_place(page):  # noqa: F811
     p.keyboard.press("Enter")
     expect(p.locator("#office-tab-staff")).to_have_attribute("aria-current", "page")
     expect(p.locator("#office-tab-staff")).to_be_focused()
+
+
+def test_a_slow_view_does_not_take_the_place_back(page):  # noqa: F811
+    """30.12: the stock answered after the person had gone on; the menu and the address then said they were in the stock."""
+    p = page
+    start(p, 1366, 768)
+    held, free = [], []
+    p.route("**/api/v1/inventory/stock", lambda r: r.continue_() if free else held.append(r))
+    p.click('[data-tab="stock"]')
+    for _ in range(100):
+        p.wait_for_timeout(50)
+        if held:
+            break
+    p.click("#office-tab-places")
+    expect(p.locator("#office-body")).to_contain_text("Kesklinna kohvik")
+    assert held
+    free.append(1)
+    for r in held:
+        r.continue_()
+    p.wait_for_timeout(700)
+    expect(p).to_have_url(re.compile("#kontor/places$"))
+    expect(p.locator("#office-tab-places")).to_have_attribute("aria-current", "page")
