@@ -1269,8 +1269,13 @@ function renderTotals() {
   split.disabled = pay.disabled && !resuming;
 }
 
+let drawerDrawn = '';
 function renderDrawerStatus() {
   const box = $('drawer-status');
+  const at = register();                                     // read again and the same: the button stays under the hand
+  const looks = JSON.stringify([at?.name, at?.location.name, can('drawer'), S.drawer?.id, S.drawer?.expected_cents]);
+  if (looks === drawerDrawn) return;
+  drawerDrawn = looks;
   const focused = box.contains(document.activeElement);      // the button drawn below takes the focus over (F131)
   box.replaceChildren();
   const reg = register();
@@ -2378,7 +2383,7 @@ async function refreshDrawer() {
     if (!(e instanceof NetworkError)) S.drawer = null;
     announce(e.message);
   }
-  renderDrawerStatus(); renderTotals();
+  whenReleased(renderDrawerStatus); renderTotals();
 }
 
 
@@ -3135,9 +3140,12 @@ async function showReceipt(sale, warning = '', opts = {}) {
   done.addEventListener('click', () => { S.payment = null; closeModal(); });
   c.append(title, el('p', 'muted', `Tšekk nr ${sale.receipt_label || sale.receipt_no} · server kinnitas makse.`), change);
   if (warning) c.append(stateBox('unconfirmed', warning));
+  // Above everything that arrives later (and the dialog hangs from the top): the button stands still from the first
+  // moment. Below the receipt it moved under the hand twice, and on a phone it was a scroll away.
+  c.append(done);
   let kitchen = null;
   if (opts.kitchen) { kitchen = el('div', 'kitchen-sent'); kitchen.id = 'kitchen-sent'; kitchen.setAttribute('role', 'status'); c.append(kitchen); }
-  c.append(receipt, done);
+  c.append(receipt);
   if (kitchen) await sendSaleToKitchen(sale, kitchen);
   announce(`Makse kinnitatud. Tagasi ${formatEuro(sale.change_cents)}`);
   try {
