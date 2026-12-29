@@ -25,7 +25,8 @@ from .invoice_log import _csv_text, _euro
 from .models import Location, Product, Refund, RefundLine, Register, Sale, SaleGroupProof, SaleGroupReceiptProof, SaleLine
 
 MAX_DAYS = 92
-SPLITS = {"product": "Toode", "group": "Müügirühm müügihetkel", "hour": "Tund", "person": "Inimene", "place": "Müügikoht"}
+SPLITS = {"product": "Toode", "group": "Müügirühm müügihetkel", "hour": "Tund", "person": "Inimene", "place": "Müügikoht",
+          "dining": "Kohapeal või kaasa"}
 _ZERO = {"sale_count": 0, "refund_count": 0, "sales_cents": 0, "sales_vat_cents": 0, "refunds_cents": 0,
          "refunds_vat_cents": 0}
 
@@ -45,10 +46,13 @@ def _finish(row: dict) -> dict:
 
 
 def _documents(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None):
-    """(is it a sale, when, who, place, total, VAT) of every sale and refund, without loading their lines."""
+    """(is it a sale, when, who, place, total, VAT, taken along) of every sale and refund, without loading their
+    lines. A refund counts where its sale did."""
     for doc, sale in ((Sale, True), (Refund, False)):
-        q = (select(doc.created_at, doc.cashier_id, Register.location_id, doc.total_cents, doc.vat_cents)
-             .join(Register, Register.id == doc.register_id).where(*_in(doc, tenant_id, first, last, places)))
+        q = (select(doc.created_at, doc.cashier_id, Register.location_id, doc.total_cents, doc.vat_cents, Sale.away)
+             .select_from(doc).join(Register, Register.id == doc.register_id).where(*_in(doc, tenant_id, first, last, places)))
+        if not sale:
+            q = q.join(Sale, (Sale.id == Refund.original_sale_id) & (Sale.tenant_id == tenant_id))
         for row in s.execute(q):
             yield (sale, *row)
 
@@ -147,7 +151,7 @@ def _by_group(s: Session, tenant_id: str, first: date, last: date, places: set[i
 
 def _totals(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> dict:
     row = dict(_ZERO)
-    for sale, _at, _who, _place, total, vat in _documents(s, tenant_id, first, last, places):
+    for sale, _at, _who, _place, total, vat, _away in _documents(s, tenant_id, first, last, places):
         _add(row, sale, total, vat)
     return _finish(row)
 
@@ -156,10 +160,11 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
                  places: set[int] | None, names: dict[str, str]) -> dict:
     tz = ZoneInfo(settings.business_timezone)
     known = {x.id: x.name for x in s.scalars(select(Location).where(Location.tenant_id == tenant_id))}
-    totals, hours, people, outlets = dict(_ZERO), {}, {}, {}
-    for sale, at, who, place, total, vat in _documents(s, tenant_id, first, last, places):
+    totals, hours, people, outlets, dining = dict(_ZERO), {}, {}, {}, {}
+    for sale, at, who, place, total, vat, away in _documents(s, tenant_id, first, last, places):
         for row in (totals, hours.setdefault(at.astimezone(tz).hour, dict(_ZERO)),
-                    people.setdefault(who, dict(_ZERO)), outlets.setdefault(place, dict(_ZERO))):
+                    people.setdefault(who, dict(_ZERO)), outlets.setdefault(place, dict(_ZERO)),
+                    dining.setdefault(away, dict(_ZERO))):
             _add(row, sale, total, vat)
     _finish(totals)
     # The day starts at the cut-off hour: 01:00 belongs to the end of the evening, not to the morning.
@@ -181,6 +186,7 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
                             key=by_net),
         "by_place": sorted(({"location_id": k, "name": known.get(k, ""), **_finish(v)} for k, v in outlets.items()),
                            key=by_net),
+        "by_dining": [{"away": k, "name": "Kaasa" if k else "Kohapeal", **_finish(dining[k])} for k in sorted(dining)],
         "previous": {"from": (first - back).isoformat(), "to": (last - back).isoformat(), "totals": before,
                      "change_cents": totals["net_cents"] - before["net_cents"],
                      "change_pct": change_pct(totals["net_cents"], before["net_cents"])},

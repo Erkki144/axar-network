@@ -100,6 +100,7 @@ class SoldOutIn(Strict):
 
 class OrderLinesIn(Strict):
     version: Version
+    away: Annotated[bool, Field(strict=True)] = False       # a counter sale only
     lines: Annotated[list[OrderLineIn], Field(max_length=200)]
 
 
@@ -301,6 +302,7 @@ class ProposalApproveIn(Strict):
 
 class CashSaleIn(Strict):
     register_id: Id
+    away: Annotated[bool, Field(strict=True)] = False       # the customer takes it along
     lines: Annotated[list[SaleLineIn], Field(min_length=1, max_length=200)]
     tendered_cents: Cents
 
@@ -1035,6 +1037,7 @@ def _sale_out(sale: Sale) -> dict:
         "created_at": sale.created_at.isoformat(),
         "business_date": sale.business_date.isoformat(),
         "payment_method": sale.payment_method,
+        "away": sale.away,
         "simulated": True,
         "total_cents": sale.total_cents,
         "net_cents": sale.net_cents,
@@ -1642,6 +1645,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
                                         extras=tuple(extras.Extra(x, "") for x in ln.extras)) for ln in body.lines],
             tendered_cents=body.tendered_cents,
+            away=body.away,
             settings=settings,
             now=sess_now,
             actor_device_id=who.device_id,
@@ -1799,7 +1803,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "id": o.id, "table_id": o.table_id, "table_name": o.table.name, "status": o.status,
             "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id, "merged_into": o.merged_into,
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
-            "fired_course": o.fired_course,
+            "fired_course": o.fired_course, "away": o.away,
             "lines": [{"line_id": ln.id, "product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
                        "unit_price_cents": ln.unit_price_cents, "held_price_cents": ln.held_price_cents, "note": ln.note,
                        "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
@@ -1833,7 +1837,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "moved_from": t.table_name if table_name != t.table_name else None,
                 "status": status, "ticket_status": t.status, "created_at": t.created_at.isoformat(),
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
-                "express": t.kind == "counter", "void": t.kind == "void", "sale_id": t.sale_id,
+                "express": t.kind == "counter", "away": t.away, "void": t.kind == "void", "sale_id": t.sale_id,
                 "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": quantity,
                            "station": ln.station, "note": ln.note, "extras": ln.extras, "kitchen_id": ln.kitchen_id, "course": ln.course,
                            "kitchen": kitchens[ln.kitchen_id].name if ln.kitchen_id in kitchens else None,
@@ -1889,7 +1893,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         o = orders.set_lines(s, who.tenant_id, order_id, body.version,
                              [(x.product_id, x.quantity, x.unit_price_cents, x.note, x.course, x.line_id, x.extras)
                               for x in body.lines],
-                             settings.clock())
+                             settings.clock(), away=body.away)
         return order_out(o)
 
     @app.post("/api/v1/orders/{order_id}/void")

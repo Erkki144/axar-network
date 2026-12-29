@@ -339,7 +339,7 @@ class _Want:
 
 
 def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
-              lines: list[tuple], now: datetime) -> Order:
+              lines: list[tuple], now: datetime, away: bool | None = None) -> Order:
     """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents[, note[, course[, line_id[, extras]]]]])]``.
 
     The third element is the typed amount of an open-price product ("vaba
@@ -355,10 +355,14 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
 
     F62: a product keeps the price it had when it was put on the bill, also when more of it is
     added, on whichever line; taken off and put on again it gets the price of that moment. A
-    counter basket is written anew before it is paid, so it always takes the price of now."""
+    counter basket is written anew before it is paid, so it always takes the price of now.
+
+    ``away``: the customer takes it along. Only the counter's hidden bill says so."""
     from . import availability, catalog
 
     order = get_order(s, tenant_id, order_id)
+    if away and order.table.kind != "express":
+        raise InvalidOrder("only a counter sale is taken along")
     want = [_Want(*item) for item in lines]
     named = {w.product_id for w in want if w.line_id is not None}
     for w in want:
@@ -405,6 +409,8 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
             raise NotFound(f"product {pid} not found")
         held_extras[pid] = extras.Extra(pid, p.name, catalog.price_for(s, tenant_id, p, order.location_id, now), now)
     _bump(s, tenant_id, order_id, expected_version, now)
+    if order.table.kind == "express":
+        order.away = bool(away)
     for ln in order.lines:
         w = kept.get(ln.id)
         if (w.quantity if w else 0) < ln.sent_quantity:
@@ -609,7 +615,7 @@ def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime
     ticket = KitchenTicket(id=str(uuid.uuid4()), tenant_id=tenant_id, location_id=reg.location_id,
                            order_id=None, sale_id=sale_id, kind="counter", ticket_no=no,
                            table_name=f"Leti tellimus · {reg.name}", status="new", idempotency_key=key,
-                           created_at=now)
+                           created_at=now, away=sale.away)
     s.add(ticket)
     for ln in made:
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=ln.name,

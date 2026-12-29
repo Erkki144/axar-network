@@ -35,6 +35,7 @@
     </main>
     <aside class="checkout" id="checkout-panel" aria-label="Ostukorv">
       <div class="checkout-heading"><div><p class="eyebrow">AKTIIVNE TELLIMUS</p><h2 id="basket-title">Kassamüük</h2></div><span class="basket-count" id="basket-count">0</span></div>
+      <div class="dining" id="dining" role="group" aria-label="Kas klient sööb kohapeal või võtab kaasa" hidden><button type="button" id="dine-here" aria-pressed="true">Kohapeal</button><button type="button" id="dine-away" aria-pressed="false">Kaasa</button></div>
       <div class="basket-items" id="basket-items"></div>
       <div class="basket-footer">
         <div class="summary-line"><span>Kaubad kokku</span><strong id="subtotal">0,00 €</strong></div>
@@ -57,7 +58,7 @@
       </div>
     </aside>
   </div>
-  <div id="mini-cart" class="mini-cart" hidden><button type="button" id="mini-view" class="mini-view"><span id="mini-count">0 toodet</span><strong id="mini-total">0,00 €</strong></button><button type="button" id="mini-card" class="mini-pay mini-card" disabled hidden>Kaart</button><button type="button" id="mini-pay" class="mini-pay">Sularaha</button></div>
+  <div id="mini-cart" class="mini-cart" hidden><button type="button" id="mini-view" class="mini-view"><span id="mini-count">0 toodet</span><strong id="mini-total">0,00 €</strong></button><button type="button" id="mini-away" class="mini-away" aria-pressed="false">Kaasa</button><button type="button" id="mini-card" class="mini-pay mini-card" disabled hidden>Kaart</button><button type="button" id="mini-pay" class="mini-pay">Sularaha</button></div>
   <div id="auth-screen" class="auth-screen" hidden><div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title"><div id="auth-content"></div></div></div>
   <div id="modal" class="overlay" hidden role="presentation"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title"><button id="close-modal" type="button" class="close-modal" aria-label="Sulge">×</button><div id="modal-content"></div></div></div>
   <div class="sr-only" id="announcer" aria-live="polite" aria-atomic="true"></div>

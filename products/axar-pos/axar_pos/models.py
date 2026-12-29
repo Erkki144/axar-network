@@ -481,6 +481,8 @@ class Sale(Base):
     # False on older sales and when the plan could not be resolved at sale time (no recipe yet …):
     # then the consumer resolves as before and blocks visibly until the setup is fixed.
     consumption_planned: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    # Owner 29.12: the customer takes it along. Only a counter sale says so; price and VAT are the same.
+    away: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
     lines: Mapped[list["SaleLine"]] = relationship(
         back_populates="sale", order_by="SaleLine.line_no", lazy="selectin"
@@ -841,6 +843,7 @@ class Order(Base):
     merged_into: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True)
     # Owner 08.12 (käigud): the highest course already called to the kitchen.
     fired_course: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    away: Mapped[bool] = mapped_column(default=False, server_default=text("false"))     # see Sale.away
 
     lines: Mapped[list["OrderLine"]] = relationship(
         back_populates="order", order_by="OrderLine.id", lazy="selectin"
@@ -905,6 +908,7 @@ class KitchenTicket(Base):
     ticket_no: Mapped[int] = mapped_column(Integer)
     table_name: Mapped[str] = mapped_column(String(100))
     status: Mapped[str] = mapped_column(String(16), default="new")  # new|in_progress|ready|served
+    away: Mapped[bool] = mapped_column(default=False, server_default=text("false"))     # see Sale.away
     idempotency_key: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime]
     ready_at: Mapped[datetime | None] = mapped_column(nullable=True)

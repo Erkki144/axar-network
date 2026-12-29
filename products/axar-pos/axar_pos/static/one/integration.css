@@ -66,6 +66,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .mini-view{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;background:transparent;border:0;color:var(--line);font-size:14px;padding:0 10px;min-height:var(--ctl,48px)}
   .mini-view strong{color:var(--white);font-size:clamp(14px,4vw,18px);overflow-wrap:anywhere}
   .mini-pay.mini-card{background:var(--info-soft);min-width:64px;color:var(--ink)}
+  .mini-away{min-height:var(--ctl,48px);padding:0 10px;border:1px solid var(--line);border-radius:12px;background:transparent;color:var(--white);font-weight:700;font-size:14px}
+  .mini-away[aria-pressed=true]{background:var(--white);color:var(--ink)}
   .mini-cash-due{display:block;font-size:13px}
   .mini-pay:disabled{opacity:.55}
   .mini-pay{min-height:var(--ctl,48px);min-width:84px;border:0;border-radius:12px;background:var(--mint);color:var(--deep);font-weight:800;font-size:16px}
@@ -326,6 +328,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 @media (max-width: 700px) { .pickup-board { grid-template-columns: 1fr; gap: 12px; } .pickup-col { min-height: 0; padding: 16px; } .pickup-col h2 { margin-bottom: 8px; font-size: 22px; } }
 /* Owner 08.12: "töös" – the kitchen has started this ticket */
 .ticket.started { border-left: 6px solid var(--info-strong); }
+.ticket-kind.away { background: var(--deep); color: var(--white); }
 .ticket-kind.started { background: var(--info-strong); color: var(--white); }
 .ticket-start { margin-top: 8px; min-height: var(--ctl, 48px); width: 100%; }
 /* Owner 08.12: which variant ("Latte · kaerapiim") */
@@ -542,3 +545,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 }
 /* The paid sale: what arrives later (kitchen number, receipt) grows downwards, „Järgmine klient“ stays where it is. */
 .overlay:has(#next-customer){align-items:start}
+
+/* Kohapeal / Kaasa at the counter (owner 29.12) */
+.dining:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:10px 20px;padding:4px;background:var(--page);border-radius:12px}
+.dining button{min-height:var(--ctl,48px);border:0;border-radius:8px;background:transparent;color:var(--quiet);font-size:16px;font-weight:700}
+.dining button[aria-pressed=true]{background:var(--deep);color:var(--white)}

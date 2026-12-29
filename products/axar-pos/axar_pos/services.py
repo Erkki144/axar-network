@@ -864,6 +864,7 @@ def create_cash_sale(
     prices_before: datetime | None = None,
     closed_shift_id: int | None = None,
     reporting_group_paths: list[str | None] | None = None,
+    away: bool = False,
 ) -> tuple[Sale, bool]:
     """Create a cash sale on one register. Returns ``(sale, replayed)``.
 
@@ -887,7 +888,7 @@ def create_cash_sale(
     creates nothing. The same key with a different body is a 409.
     """
     ordered, lines = lines, with_extras(lines)
-    req_hash = _request_hash(register_id, lines, tendered_cents, hash_extra)
+    req_hash = _request_hash(register_id, lines, tendered_cents, {**(hash_extra or {}), "away": True} if away else hash_extra)
 
     existing = _find_by_key(s, tenant_id, idempotency_key)
     if existing is not None:
@@ -974,6 +975,7 @@ def create_cash_sale(
         register_receipt_no=register_receipt_no,
         receipt_label=receipt_label,
         stock_warehouse_id=stock_wh,
+        away=away,
     )
     store_consumption_plan(s, tenant_id, sale, consumption, now)  # #69 part 2: writes only
     s.add(sale)
@@ -989,7 +991,7 @@ def create_cash_sale(
                                 "tendered_cents": tendered_cents, "local_time": now.isoformat(),
                                 "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                                   else []) for ln, rq in zip(sale_lines, lines)],
-                                **stock_modes, **extra_lines(sale_lines),
+                                **stock_modes, **extra_lines(sale_lines), **({"away": True} if away else {}),
                                 "reporting_group_paths": reporting_groups.wire(sale_lines),
                                 "expect": {"total_cents": total, "cash_due_cents": cash_due,
                                            "register_receipt_no": register_receipt_no,
@@ -1811,6 +1813,7 @@ def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashie
         f"{sale.register.location.name} · {sale.register.name}"[:width],
         f"Aeg {local:%d.%m.%Y %H:%M}",
         f"Kassiir {cashier_name or sale.cashier_id}"[:width],
+        *(["KAASA"] if sale.away else []),
         "-" * width,
     ]
     for ln in sale.lines:

@@ -138,6 +138,7 @@ const S = {
   bill: null, // table bill payment dialog (C3)
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
   tickets: [], kitchens: [], kdsKitchen: null, ticketsError: '', kdsActionError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
+  away: false,                // the counter's next customer takes it along (owner 29.12)
   walkin: {},                 // registerId -> basket lines (see ``basketLines``); this tab's copy in SS_BASKET
   left: {},                   // {product id: how many more the goods here are enough for}, only where it is few
   soldOutMarks: 0,            // marks made on this till since it was opened (loadProducts)
@@ -287,7 +288,8 @@ function validRecord(rec) {
     if (rec.path === '/api/v1/sales/cash') {
       // 'table:r:i' = device-local demo bill of PR #12; accepted so an old
       // pending record can still be resolved after an upgrade.
-      return onlyKeys(b, ['register_id', 'lines', 'tendered_cents']) && okLines()
+      return onlyKeys(b, ['register_id', 'lines', 'tendered_cents', 'away']) && okLines()
+        && (b.away === undefined || b.away === true)
         && b.lines.every((l) => onlyKeys(l, ['product_id', 'quantity', 'unit_price_cents', 'note', 'extras']) && isInt(l.product_id, 1, Number.MAX_SAFE_INTEGER) && isInt(l.quantity, 1, 999)
           && (l.unit_price_cents === undefined || isInt(l.unit_price_cents, 1, 10_000_000))
           && (l.note === undefined || isText(l.note, 1, 140))
@@ -1075,11 +1077,14 @@ function retryQuote() { if (S.quoteError && cartLines().length) scheduleQuote({ 
 // ------------------------------------------------------------------- rendering
 
 /** Keep this register's counter basket in this tab (sessionStorage) so a reload does not lose it. */
+let basketHad = false;
 function saveBasket() {
   if (!S.registerId) return;
   try {
     const lines = S.walkin[S.registerId] || [];
-    if (!lines.length) { sessionStorage.removeItem(SS_BASKET); return; }
+    // Said before the first product it stays; once a basket is emptied or paid the next customer starts at „Kohapeal“.
+    if (!lines.length) { if (basketHad) { S.away = false; basketHad = false; } sessionStorage.removeItem(SS_BASKET); return; }
+    basketHad = true;
     // A product's first line is saved under its id, the next ones under "id:2", "id:3".
     const qty = {}, price = {}, note = {}, extras = {}, seen = {};
     for (const ln of lines) {
@@ -1090,7 +1095,7 @@ function saveBasket() {
       if (ln.note) note[k] = ln.note;
       if (ln.extras?.length) extras[k] = extraIds(ln);
     }
-    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty, price, note, extras }));
+    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty, price, note, extras, away: S.away }));
   } catch { /* private mode / full: the basket stays in memory as before */ }
 }
 
@@ -1143,10 +1148,25 @@ function restoreBasket() {
     lines.push(ln);
   }
   S.walkin[S.registerId] = lines;
+  S.away = lines.length > 0 && rec.away === true;
   return lines.length;
 }
 
 // F75: while a finger or the mouse is on a button, the lists below are redrawn after it lifts (press.mjs).
+/** Kohapeal or Kaasa: one press at the counter. A table's guest eats here. */
+function drawDining() {
+  $('dining').hidden = S.mode !== 'express';
+  $('mini-away').hidden = S.mode !== 'express';
+  for (const [id, on] of [['dine-here', !S.away], ['dine-away', S.away], ['mini-away', S.away]]) {
+    $(id).setAttribute('aria-pressed', String(on));
+    $(id).disabled = paymentLocked();
+  }
+}
+function setAway(on) {
+  if (paymentLocked() || S.orderBusy) return;
+  S.away = on; saveBasket(); drawDining();
+  announce(on ? 'Kaasa' : 'Kohapeal');
+}
 const drawBasket = () => whenReleased(renderBasket);
 const drawTables = () => whenReleased(renderTableGrid);
 const drawTickets = () => whenReleased(renderTicketGrid);
@@ -1163,6 +1183,7 @@ function renderBasket() {
   $('basket-title').textContent = !tableMode ? 'Kassamüük'
     : S.order ? `${S.order.table_name} · arve` : S.tableId ? 'Avan arvet…' : 'Vali laud';
   $('basket-count').textContent = String(lines.reduce((n, x) => n + x.quantity, 0));
+  drawDining();
   const box = $('basket-items');
   box.replaceChildren();
   if (!lines.length) {
@@ -2062,7 +2083,7 @@ function renderTicketGrid() {
     const name = el('strong');
     if (tk.void) name.append(el('span', 'ticket-kind void', 'TÜHISTUS'));   // stop making these
     if (started) name.append(el('span', 'ticket-kind started', 'TÖÖS'));
-    if (tk.express) { const k = el('span', 'ticket-kind', 'LETT'); name.append(k, `Tellimus #${tk.ticket_no}`); }
+    if (tk.express) { const k = el('span', `ticket-kind${tk.away ? ' away' : ''}`, tk.away ? 'KAASA' : 'LETT'); name.append(k, `Tellimus #${tk.ticket_no}`); }
     else name.append(`${tk.table_name} · #${tk.ticket_no}`);
     if (tk.moved_from) name.append(el('span', 'ticket-moved', `enne ${tk.moved_from}`));   // F66: the bill moved
     head.append(name, age);
@@ -2663,7 +2684,7 @@ function openPayment() {
     if (!S.quote || S.quoteSig !== sig) return;
     const order = S.mode === 'tables' ? S.order : null;
     if (S.mode === 'tables' && (!order || S.orderBusy)) return;
-    S.payment = { sig, cartKey: cartKey(), lines: requestLines(lines), orderId: order?.id || null, version: order?.version || null,
+    S.payment = { sig, cartKey: cartKey(), lines: requestLines(lines), away: !order && S.away, orderId: order?.id || null, version: order?.version || null,
       due: S.quote.cash_due_cents, key: null, bodySig: null, tendered: S.quote.cash_due_cents, state: 'input', error: '', sale: null };
   }
   openModal(renderPayment);
@@ -2725,7 +2746,7 @@ async function submitPayment() {
   // takes the lines from the order and closes it in the same transaction.
   const body = p.orderId
     ? { version: p.version, register_id: S.registerId, tendered_cents: p.tendered }
-    : { register_id: S.registerId, lines: p.lines, tendered_cents: p.tendered };
+    : { register_id: S.registerId, lines: p.lines, tendered_cents: p.tendered, ...(p.away ? { away: true } : {}) };
   const path = p.orderId ? `/api/v1/orders/${p.orderId}/pay-cash` : '/api/v1/sales/cash';
   const bodySig = JSON.stringify([path, body]);
   if (p.state === 'unconfirmed') {
@@ -2864,7 +2885,7 @@ async function openExpressBill(method = 'card', split = false) {
         const at = left.findIndex((x) => x.product_id === ln.product_id);
         return at < 0 ? ln : { extras: [], ...ln, line_id: left.splice(at, 1)[0].line_id };
       });
-      ({ data: order } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines: named } }));
+      ({ data: order } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines: named, away: S.away } }));
     }
     S.expressOrderId = order.id;
     S.bill = newBill(order.id, `order:${order.id}`, method, split || order.status === 'partially_paid', 'loading');
@@ -4221,6 +4242,9 @@ $('mini-pay').addEventListener('click', () => {
   if (!$('pay-button').disabled) startPayment();
   else $('checkout-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
+$('dine-here').addEventListener('click', () => setAway(false));
+$('dine-away').addEventListener('click', () => setAway(true));
+$('mini-away').addEventListener('click', () => setAway(!S.away));
 $('mini-view').addEventListener('click', () => $('checkout-panel').scrollIntoView({ behavior: 'smooth', block: 'start' }));
 $('send-button').addEventListener('click', sendToKitchen);
 $('fire-course-button').addEventListener('click', (e) => sendToKitchen(Number(e.currentTarget.dataset.course)));

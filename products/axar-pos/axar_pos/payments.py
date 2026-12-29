@@ -582,6 +582,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     sale = Sale(id=sale_id, tenant_id=tenant_id, receipt_no=receipt_no, register_id=register_id,
                 register_receipt_no=register_receipt_no, receipt_label=receipt_label,
                 stock_warehouse_id=stock_wh,  # #69
+                away=order.away,
                 drawer_session_id=drawer.id, cashier_id=actor, idempotency_key=key or f"bill:{order.id}", device_id=device_id,
                 request_hash=_hash({"bill": order.id}), correlation_id=str(uuid.uuid4()), created_at=made_at,
                 business_date=bdate, payment_method=tenders[0] if len(tenders) == 1 else "mixed",
@@ -603,6 +604,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                             "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                               else []) for ln, rq in zip(lines, _lines(order))],
                             **stock_modes, **({"held": held} if held else {}), **services.extra_lines(lines),
+                            **({"away": True} if order.away else {}),
                             "reporting_group_paths": reporting_groups.wire(lines),
                             "tenders": [[p.method, p.amount_cents] for p in st.payments
                                         if p.status in ("captured", "pending")],
@@ -709,7 +711,7 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
                      closed_shift_id: int | None, before_commit, printed_receipt=None,
                      discounts: dict[int, TillDiscount] | None = None,       # by line number, from 1: a product may be on two lines
                      prices_before: datetime | None = None, actor_device_id: str | None = None,
-                     reporting_group_paths: list[str | None] | None = None) -> tuple[Sale, bool]:
+                     reporting_group_paths: list[str | None] | None = None, away: bool = False) -> tuple[Sale, bool]:
     """CENTRAL (only ``sync``): a bill that a till already settled in cash and / or by card, recorded
     as one closed bill with its tenders and its receipt, in one transaction. Nothing is asked from a
     terminal. Each cash tender goes into the shift that took it; the receipt into ``closed_shift_id``
@@ -734,7 +736,7 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
         Product.tenant_id == tenant_id, Product.id.in_({x.product_id for x in lines if x.extra_of}))).all())
     order = Order(id=order_id, tenant_id=tenant_id, location_id=register.location_id,
                   table_id=_till_table(s, tenant_id, register, table_code), status="paid", version=1,
-                  opened_by=cashier_id, created_at=made_at, updated_at=made_at,
+                  opened_by=cashier_id, created_at=made_at, updated_at=made_at, away=away,
                   lines=[OrderLine(tenant_id=tenant_id, product_id=ln.product_id, quantity=ln.quantity,
                                    unit_price_cents=ln.unit_price_cents, held_price_cents=ln.held_price_cents,
                                    priced_at=ln.priced_at, extras=with_it(no), **given(no))

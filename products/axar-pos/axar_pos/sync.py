@@ -361,6 +361,9 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
     tendered = None if bill else _integer(payload.get("tendered_cents"), "tendered_cents", minimum=0, maximum=MAX_CENTS)
     expected_total, expected_cash = _expect_money(payload, "cash_due_cents")
     printed = _printed_receipt(payload)
+    away = payload.get("away", False)
+    if not isinstance(away, bool):
+        raise _Quarantine("invalid payload: away")
     closed_shift = _closed_shift(s, tenant_id, device_id, w, late)
 
     def check_then_record(sess: Session, sale) -> None:
@@ -392,14 +395,16 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
                 made_at=made_at, total_cents=expected_total, cashier_id=cashier, before_commit=check_then_record,
                 discounts=discounts,
                 printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift,
-                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths)
+                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths,
+                away=away)
         else:
             sale, replayed = services.create_cash_sale(
                 s, tenant_id=tenant_id, register_id=reg.id, cashier_id=cashier,
                 idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=tendered,
                 settings=settings, now=now, occurred_at=made_at, before_commit=check_then_record,
                 printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift, hash_extra={"edge_device": device_id},
-                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths)
+                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths,
+                away=away)
     except services.DomainError as e:
         s.rollback()
         raise _Quarantine(f"{e.code}: {e}") from None
