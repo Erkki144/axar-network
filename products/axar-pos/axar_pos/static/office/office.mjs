@@ -29,19 +29,10 @@ import { createInvoicesOffice } from './office-invoices.mjs';
 import { createDrafts, enterPresses, wrongField } from './fill.mjs';
 import { said } from './office-words.mjs';
 import { press } from './once.mjs';
+import { OFFICE_GROUPS as GROUPS, officeLabel } from './office-navigation.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
-// The menu: what belongs together stands together (owner 27.12). Every view stays one press away.
-const GROUPS = [
-  ['', [['today', 'Täna'], ['intelligence', 'AI abiline']]],
-  ['Müük ja raha', [['sales', 'Müük'], ['invoices', 'Müügiarved'], ['receivables', 'Ülekanded'], ['shifts', 'Kassavahetused'], ['losses', 'Kaod']]],
-  ['Catering', [['catering', 'Menüümeister']]],
-  ['Tooted', [['catalog', 'Tooted ja hinnad'], ['margins', 'Toorainekulu'], ['menu', 'Kassamenüü']]],
-  ['Kohad ja seadmed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['devices', 'Seadmed']]],
-  ['Personal', [['staff', 'Töötajad'], ['team-board', 'Meeskond'], ['people-costs', 'Töö ja kulud']]],
-  ['Toiduohutus', [['safe','Enesekontroll']]],
-  ['Kontroll ja seaded', [['recon', 'Kooskõla'], ['quarantine', 'Võrguühenduseta kirjed'], ['log', 'Tegevuste logi'], ['settings', 'Kassa seaded']]],
-];
+// The canonical names and group order live in office-navigation.mjs.
 const TABS = GROUPS.flatMap(([, tabs]) => tabs);
 const COMPANY_TABS = ['staff', 'devices', 'settings', 'receivables'];        // refused to the manager of one place (F117, F127)
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
@@ -196,7 +187,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   function renderRecon(body) {
     body.replaceChildren();
     const head = el('div', 'inv-head');
-    head.append(el('div', 'section-label', 'Registrite kooskõla'),
+    head.append(el('div', 'section-label', officeLabel('recon')),
       button('Kontrolli', 'primary-btn inv-add', 'recon-run', () => runRecon(body)));
     body.append(head, el('p', 'muted', 'Võrdleb kassasahtlit, müüke, makseid, tagastusi, tšekinumbreid, sündmusi, ladu, kööki, arveid ja kassade sünkroonimist. Midagi ei muudeta.'));
     const out = el('div'); out.id = 'recon-out'; body.append(out);
@@ -637,7 +628,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     let rows;
     try { rows = (await call('/api/v1/sync/quarantine?include_dismissed=true')).data; }
     catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
-    body.replaceChildren(el('div', 'section-label', 'Läbivaatust ootavad kassade kirjed'),
+    body.replaceChildren(el('div', 'section-label', officeLabel('quarantine')),
       el('p', 'muted', 'Kassa saatis need kirjed, aga keskserver ei saanud neid rakendada. Paranda põhjus (nt ava kassa) ja proovi uuesti, või lükka tagasi koos põhjusega. Tagasilükkamine ei kinnita raha liikumist ega lahenda rahalist erinevust.'));
     if (!rows.length) { body.append(stateBox('ok', 'Läbivaatust ootavaid kirjeid pole.')); return; }
     const list = el('ul', 'recon-list'); list.id = 'quarantine-list';
@@ -746,8 +737,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     // Exact subview destinations, not a second registry; same owner/demo rules as the actual PEOPLE screen.
     if(offered(['people-costs'])) {
       for(const [section,label] of [['week','Nädalagraafik'],['work','Tegelik tööaeg'],['pay','Palgatingimused'],['portal','Töötaja ligipääs'],['close','Päevatulemuse kinnitamine']])
-        visible.push({key:'people:'+section,label,group:'Personal · Töö ja kulud',tab:'people-costs',at:{peopleSection:section}});
-      if(!me()?.demo&&me()?.roles?.includes('owner'))visible.push({key:'people:contracts',label:'Lepingud',group:'Personal · Töö ja kulud',tab:'people-costs',at:{peopleSection:'contracts'}});
+        visible.push({key:'people:'+section,label,group:'Personal · '+officeLabel('people-costs'),tab:'people-costs',at:{peopleSection:section}});
+      if(!me()?.demo&&me()?.roles?.includes('owner'))visible.push({key:'people:contracts',label:'Lepingud',group:'Personal · '+officeLabel('people-costs'),tab:'people-costs',at:{peopleSection:'contracts'}});
     }
     return visible;
   };

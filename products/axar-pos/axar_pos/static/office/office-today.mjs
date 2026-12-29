@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: the first page. How today goes, what waits for a person, what is sold out.
 //
 // Read only: every number comes from the server and every row that waits opens the view where it is
@@ -13,20 +14,20 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
 
   async function render(body) {
     const mine = ++asked;
-    body.replaceChildren(el('div', 'section-label', 'Täna'), el('p', 'muted-p', 'Laadin…'));
+    body.replaceChildren(el('div', 'section-label', officeLabel('today')), el('p', 'muted-p', 'Laadin…'));
     try {
       const { data } = await call('/api/v1/admin/today');
       if (mine === asked && body.isConnected) draw(body, data);
     } catch (e) {
       if (mine !== asked) return;
-      body.replaceChildren(el('div', 'section-label', 'Täna'), stateBox('error', errText(e)),
+      body.replaceChildren(el('div', 'section-label', officeLabel('today')), stateBox('error', errText(e)),
         button('Proovi uuesti', 'secondary-btn', 'today-refresh', () => render(body)));
     }
   }
 
   function draw(body, d) {
     const head = el('div', 'inv-head');
-    head.append(el('div', 'section-label', `Täna, ${day(d.business_date, { weekday: 'long', day: 'numeric', month: 'long' })}`),
+    head.append(el('div', 'section-label', `${officeLabel('today')} · ${day(d.business_date, { weekday: 'long', day: 'numeric', month: 'long' })}`),
       button('Värskenda', 'secondary-btn', 'today-refresh', () => render(body)));
     if (canSeePeople()) head.append(button('Päevakasum ja tööjõukulu','secondary-btn','today-people-costs',()=>open('people-costs')));
     body.replaceChildren(head, el('p', 'muted', `Seis kell ${clock(d.at)}. Müük koos käibemaksuga, tagastused maha arvatud.`),

@@ -23,8 +23,9 @@ from axar_scout.target import load  # noqa: E402
 from conftest import Server  # noqa: E402
 
 TILL_MENU = ["Kiirmüük", "Lauad", "Köök", "Väljastus", "Vahetus"]
-OFFICE_TABS = ["Täna", "AI abiline", "Müük", "Müügiarved", "Ülekanded", "Kassavahetused", "Kaod", "Menüümeister", "Tooted ja hinnad", "Toorainekulu", "Kassamenüü", "Kohad ja kassad", "Lauad", "Köögid", "Seadmed",
-               "Töötajad", "Meeskond", "Töö ja kulud", "Kooskõla", "Võrguühenduseta kirjed", "Kassa seaded"]
+OFFICE_TABS = ["Ülevaade", "AI-assistent", "Müügiaruanded", "Müügiarved", "Ülekandearved ja laekumised", "Kassavahetused", "Müügikaod", "Sündmused ja kalkulatsioonid", "Tooted ja hinnad", "Toorainekulu ja müügikate", "Kassamenüü",
+               "Töötajad", "Meeskond ja graafikud", "Tööaeg ja töötasu", "Müügikohad ja kassad", "Saaliplaan ja lauad", "Köögid", "Seadmed",
+               "Registrite kontroll", "Sünkroonimise erandid", "Kassaseaded"]
 
 
 @pytest.fixture
@@ -76,7 +77,7 @@ def test_office_every_area_and_tab_opens_without_errors(scanned):
             "Ladu > Tootmine", "Ladu > Laod"} <= reached
     assert not m["truncated"] and not m["stopped_by_time"], m["seconds"]
     assert m["root_navigation_revisits_pruned"] > 0
-    people = next(s for s in m["states"] if s["clicks"] == ["Töö ja kulud"])
+    people = next(s for s in m["states"] if s["clicks"] == ["Tööaeg ja töötasu"])
     disabled = {n["name"] for n in people["nav"] if n.get("disabled")}
     assert {"Nädalagraafik", "Tegelik tööaeg", "Palgatingimused", "Töötaja ligipääs"} <= disabled
     assert m["page_errors"] == [], m["page_errors"]
