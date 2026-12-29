@@ -80,7 +80,10 @@ def test_only_this_registers_sane_basket_is_put_back(tablet, server):
     assert saved["registerId"] == server.api("/api/v1/registers")[0]["id"] and saved["qty"] == {str(kohv): 2}
 
     def reload_with(rec):
-        p.evaluate("([k, v]) => sessionStorage.setItem(k, v)", [STORE, json.dumps(rec) if not isinstance(rec, str) else rec])
+        # Written as the page goes away: the till itself saves the basket whenever the menu or its sums are read again,
+        # and a record written before that was replaced by the good one (1 of 3 runs on a busy machine).
+        p.evaluate("([k, v]) => addEventListener('pagehide', () => sessionStorage.setItem(k, v))",
+                   [STORE, json.dumps(rec) if not isinstance(rec, str) else rec])
         p.reload()
         p.wait_for_selector("#product-grid .product")
 

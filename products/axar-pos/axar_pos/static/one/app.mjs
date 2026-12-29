@@ -370,7 +370,12 @@ function showLeft(left) {
   S.products.forEach((p) => paintProduct(p));
 }
 
-/** Asked again when the basket, the bill or the till changes, and (``again``) when the stock or another bill does. */
+const saleOnItsWay = () => paymentLocked() || S.bill?.state === 'sending'
+  || (S.bill?.state === 'unconfirmed' && S.bill.orderId === S.expressOrderId);
+
+/** Asked again when the basket, the bill or the till changes, and (``again``) when the stock or another bill does.
+ * Not while a payment is on its way: the server may have taken the sale already, and the basket still here would be
+ * taken off a second time („Jääb 2“ for 4). The number that stood stays until the payment is over. */
 function askLeft({ again = false } = {}) {
   if (!['express', 'tables'].includes(S.mode) || !S.registerId) return;
   const basket = S.mode === 'express' ? basketLines().map((ln) => `${ln.product_id}:${ln.quantity}`).join(',') : '';
@@ -380,9 +385,11 @@ function askLeft({ again = false } = {}) {
   const seq = ++LEFT.seq;     // an answer about an older basket is not shown
   clearTimeout(LEFT.timer);
   LEFT.timer = setTimeout(async () => {
+    if (saleOnItsWay()) { askLeft({ again: true }); return; }
     let left = {};
     try { ({ data: { left } } = await api(`/api/v1/registers/${S.registerId}/left?basket=${encodeURIComponent(basket)}`)); } catch { LEFT.sig = ''; }
-    if (seq === LEFT.seq) showLeft(left);
+    if (seq !== LEFT.seq) return;
+    if (saleOnItsWay()) askLeft({ again: true }); else showLeft(left);
   }, LEFT_WAIT_MS);
 }
 
