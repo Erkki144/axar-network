@@ -4,7 +4,7 @@
 import { press } from './once.mjs';
 import { createFileBox } from './file-box.mjs';
 import { enterPresses, nextField, onEnter, unsavedWork, wrong, wrongField } from './fill.mjs';
-import { said } from './stock-words.mjs';
+import { said, shortOf } from './stock-words.mjs';
 import { byCode, countSaver, matches, reviewOf } from './stock-count.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
 import { day as dayOf, lately, today, typedMoment, when } from '../one/dates.mjs';
@@ -252,7 +252,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const show = () => { unit.set(uom()); echo.show(); };
     sel.addEventListener('change', show); show();
     const box = el('span', 'qty-with-unit'); box.append(qty, unit, echo);
-    return { box, qty, read: () => parseQtyIn(qty.value, unit.isSmall()) };
+    return { box, qty, unit, read: () => parseQtyIn(qty.value, unit.isSmall()) };
   }
   /** Choices made last time stay chosen: the next line is usually for the same warehouse and reason. */
   function remember(key, sel) {
@@ -2312,7 +2312,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   const refused = (e) => e instanceof ApiError && e.status > 0 && e.status < 500;      // the server answered: nothing was booked
 
   async function renderTransfers(body, flash) {
-    const { data: done } = await api('/api/v1/inventory/transfers');
+    const [{ data: done }, { data: stock }] = await Promise.all([api('/api/v1/inventory/transfers'), api('/api/v1/inventory/stock')]);
     body.replaceChildren(el('div', 'section-label', 'Liikumised ladude vahel'),
       el('p', 'muted', 'Kaup liigub keskmise omahinnaga: laovaru väärtus kokku ei muutu ja kulusse ei lähe midagi. ' +
         'Rohkem kui laos on, liigutada ei saa.'));
@@ -2329,30 +2329,76 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const msg = el('div'); msg.setAttribute('role', 'status'); msg.id = 'tr-msg';
     const past = earlier('tr-when', 'Juhtus varem?', 'Millal liigutati');
     const go = el('button', 'primary-btn', 'Liiguta'); go.type = 'button'; go.id = 'tr-save'; go.disabled = !mayAct;
+    const more = el('button', 'secondary-btn', 'Lisa veel kaup'); more.type = 'button'; more.id = 'tr-more'; more.disabled = !mayAct;
     enterPresses([qty], go);
+    // One goods is moved with one press. Several: „Lisa veel kaup“ puts the filled line on the list, all go together or none.
+    const lines = []; const list = el('table', 'ord-lines tr-lines'); list.hidden = true;
+    const have = (id) => stock.find((x) => x.item_id === id && String(x.warehouse_id) === from.value)?.qty_micro ?? 0;
+    const hint = el('small', 'use-hint tr-have'); hint.id = 'tr-have'; hint.setAttribute('aria-live', 'polite');
+    const showHave = () => { const x = item(Number(it.value)); hint.textContent = x ? `Laos ${formatQty(have(x.id), x.uom)}` : ''; };
+    const drawLines = (short = []) => {
+      list.hidden = !lines.length; go.textContent = lines.length ? 'Liiguta kõik' : 'Liiguta';
+      const hr = el('tr'); for (const h of ['Kaup', 'Kogus', 'Laos', '']) hr.append(el('th', ['Kogus', 'Laos'].includes(h) ? 'num' : null, h));
+      const th = el('thead'); th.append(hr); const tb = el('tbody');
+      for (const ln of lines) {
+        const x = item(ln.item_id); const tr = el('tr'); tr.dataset.item = x.sku; tr.classList.toggle('short', short.includes(x.id));
+        const q = el('td', 'num', formatQty(ln.qty_micro, x.uom)); q.dataset.label = 'Kogus';
+        const h = el('td', 'num', formatQty(have(x.id), x.uom)); h.dataset.label = 'Laos';
+        const edit = el('button', 'secondary-btn', 'Muuda'); const off = el('button', 'secondary-btn', 'Eemalda');
+        for (const [btn, word] of [[edit, 'Muuda'], [off, 'Eemalda']]) { btn.type = 'button'; btn.setAttribute('aria-label', `${word}: ${x.name}`); }
+        const drop = () => { lines.splice(lines.indexOf(ln), 1); msg.replaceChildren(); drawLines(); };
+        off.addEventListener('click', () => { drop(); it.focus(); });
+        edit.addEventListener('click', () => {
+          if ((it.value || qty.value.trim()) && !take()) return;                    // what stands in the fields goes on the list first
+          drop(); it.value = String(x.id); it.dispatchEvent(new Event('change', { bubbles: true })); qty.value = ln.typed; amount.unit.value = ln.unit;
+          qty.dispatchEvent(new Event('input', { bubbles: true })); qty.focus(); qty.select();
+        });
+        const acts = el('td', 'item-acts'); acts.append(edit, off); tr.append(el('td', null, x.name), q, h, acts); tb.append(tr);
+      }
+      list.replaceChildren(th, tb);
+    };
+    /** The filled fields as a line of the list; false (and the reason on the page) when something is missing. */
+    function take() {
+      const q = amount.read(); const id = Number(it.value);
+      if (!it.value) { refuse(msg, 'Vali kaup.', it); return false; }        // never the first of the list by itself (F158)
+      if (q === null) { refuse(msg, 'Kogus on vigane (nt 4 või 0,5).', qty); return false; }
+      if (lines.some((x) => x.item_id === id)) { refuse(msg, `${item(id).name} on juba nimekirjas. Muuda seda rida.`, it); return false; }
+      if (lines.length >= 50) { refuse(msg, 'Korraga saab liigutada kuni 50 kaupa. Liiguta need ja jätka siis.', it); return false; }
+      lines.push({ item_id: id, qty_micro: q, typed: qty.value, unit: amount.unit.value });
+      it.value = ''; it.dispatchEvent(new Event('change', { bubbles: true })); qty.value = ''; qty.dispatchEvent(new Event('input', { bubbles: true }));
+      msg.replaceChildren(); drawLines(); return true;
+    }
+    it.addEventListener('change', showHave); from.addEventListener('change', () => { showHave(); drawLines(); }); showHave();
+    more.addEventListener('click', () => { if (take()) it.focus(); });
     press(go, 'click', async () => {
-      const q = amount.read();
-      if (!it.value) { refuse(msg, 'Vali kaup.', it); return; }        // never the first of the list by itself (F158)
       if (from.value === to.value) { refuse(msg, 'Vali kaks erinevat ladu.', to); return; }
-      if (q === null) { refuse(msg, 'Kogus on vigane (nt 4 või 0,5).', qty); return; }
-      go.disabled = true;
+      const alone = !lines.length;
+      if ((alone || it.value || qty.value.trim()) && !take()) return;
+      const back = () => { if (alone && lines.length) { const ln = lines.pop(); drawLines(); it.value = String(ln.item_id); it.dispatchEvent(new Event('change', { bubbles: true }));
+        qty.value = ln.typed; amount.unit.value = ln.unit; qty.dispatchEvent(new Event('input', { bubbles: true })); } };
+      const sent = lines.map(({ item_id, qty_micro }) => ({ item_id, qty_micro }));
+      go.disabled = true; more.disabled = true;
       try {
         const { data } = await api('/api/v1/inventory/transfers', { method: 'POST', headers: { 'Idempotency-Key': transferKey },
-          body: { from_warehouse_id: Number(from.value), to_warehouse_id: Number(to.value), lines: [{ item_id: Number(it.value), qty_micro: q }], happened_at: past.iso() } });
+          body: { from_warehouse_id: Number(from.value), to_warehouse_id: Number(to.value), lines: sent, happened_at: past.iso() } });
         transferKey = null;
-        const ln = data.lines[0];
         announce('Kaup liigutatud');
-        await renderTransfers(body, `Liigutatud ${formatQty(ln.qty_micro, ln.uom)} ${ln.name}: ${whName(data.from_warehouse_id)} → ${whName(data.to_warehouse_id)} (${formatEuro(data.value_cents)}).`);
+        const what = data.lines.map((l) => `${formatQty(l.qty_micro, l.uom)} ${l.name}`).join(', ');
+        await renderTransfers(body, `Liigutatud ${what}: ${whName(data.from_warehouse_id)} → ${whName(data.to_warehouse_id)} (${formatEuro(data.value_cents)}).`);
         body.querySelector('#tr-item')?.focus();
       } catch (e) {
-        go.disabled = false;
+        go.disabled = false; more.disabled = false;
         // A refusal changes nothing; a new attempt with changed input gets a new key (F94: at once, on this form).
         if (refused(e)) transferKey = newKey();
-        refuse(msg, errText(e), /not enough/.test(e.message) ? qty : null);
+        const short = shortOf(e);
+        if (alone) back(); else drawLines(short);
+        refuse(msg, short.length && !alone ? `Laos pole nii palju: ${short.map((id) => item(id)?.name).join(', ')}. Midagi ei liigutatud.` : errText(e),
+          alone && short.length ? qty : null);
       }
     });
-    const form = el('div', 'inv-form transfer-form');
-    form.append(field('Kust', from), field('Kuhu', to), field('Kaup', it), field('Kogus', amount.box), go, past.box, msg);
+    const form = el('div', 'inv-form transfer-form move-form');
+    const goods = field('Kaup', it); goods.append(hint);
+    form.append(field('Kust', from), field('Kuhu', to), goods, field('Kogus', amount.box), more, list, go, past.box, msg);
     body.append(form);
     if (!done.length) { body.append(el('p', 'muted-p', 'Liikumisi pole veel tehtud.')); return; }
     const table = el('table', 'sales-table inv-transfers'); table.dataset.find = 'otsi liikumist'; const th = el('thead'); const hr = el('tr');
