@@ -6,6 +6,7 @@
 // a lost or replaced one (its open sessions end at once). The server decides
 // and audits everything; this module only shows its answers.
 
+import { when } from '../one/dates.mjs';
 import { createDrafts, enterSteps, wrongField } from './fill.mjs';
 
 export function createDevicesOffice({ call, el, stateBox, announce, button, field, errText }) {
@@ -14,7 +15,6 @@ export function createDevicesOffice({ call, el, stateBox, announce, button, fiel
   /** The reason beside the button; the field it is about is marked and gets the cursor. */
   const refuse = (msg, text, input) => { msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input); };
 
-  const when = (iso) => (iso ? new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'short' }) : '—');
   const regOf = (id) => st.registers.find((r) => r.id === id);
 
   async function load() {

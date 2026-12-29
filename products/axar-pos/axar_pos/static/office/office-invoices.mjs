@@ -10,6 +10,7 @@
 // manager sees only their own places), status and totals. The only writes are
 // the per-register series settings (prefix + next number, audited by the
 // server) and the journal check, which recomputes the hash-chained log.
+import { day, today as localDay, when as stamp } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
 const STATUS = {
@@ -32,11 +33,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     places: null, series: {}, data: null, expanded: null,
     seriesEdit: null, seriesMsg: null, journal: {}, busy: false,
   };
-  const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
-  const stamp = (iso) => new Date(iso).toLocaleString('et-EE',
-    { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' });
-  const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
   const pct = (bp) => `${(bp / 100).toLocaleString('et-EE')} %`;
 
   let renderGeneration = 0;
@@ -83,8 +80,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     } catch (e) {
       if (!current()) return;
       // Do not trap the operator on an error screen or present old totals as current.
-      body.replaceChildren(el('div', 'section-label', 'Arved'), dateRow(body), searchRow(body));
-      if (placesLoaded) body.append(filterRow(body, false));
+      body.replaceChildren(el('div', 'section-label', 'Arved'), tools(body, placesLoaded, false));
       body.append(stateBox('error', errText(e)),
         button('Proovi uuesti', 'primary-btn', 'invoices-retry', () => render(body)));
       return;
@@ -94,9 +90,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       el('div', 'section-label', 'Arved'),
       el('p', 'muted', 'Kõik kassaarved ühes logis: arve number, kassa, kassapidaja, makseviis, käibemaks, ' +
         'olek ja kreeditarved. Arvet ei muudeta – tagastus on uus kreeditarve, mis viitab algsele arvele.'),
-      dateRow(body),
-      searchRow(body),
-      filterRow(body),
+      tools(body),
       summary(d),
     );
     if (st.receipt) body.append(el('p', 'muted', `Otsin kõigist päevadest numbri „${st.receipt}“ järgi.`));
@@ -116,6 +110,13 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     const others = otherCreditNotes();
     if (others) body.append(others);
     body.append(seriesSection(body));
+  }
+
+  /** Days, number and filters stand on as few rows as the screen allows. */
+  function tools(body, filters = true, canExport = true) {
+    const box = el('div', 'inv-tools'); box.append(dateRow(body), searchRow(body));
+    if (filters) box.append(filterRow(body, canExport));
+    return box;
   }
 
   function dateRow(body) {

@@ -3,14 +3,13 @@
 // Read only. Every amount comes from the server and matches the day closing (Z)
 // and the invoice log; this screen adds nothing up. The comparison is the same
 // weekdays earlier (a Monday against a Monday).
+import { day, today as localDay } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
 const SPLITS = [['product', 'Toode'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht']];
 
 export function createSalesOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
-  const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
   const span = (r) => (r.from === r.to ? day(r.from) : `${day(r.from)}–${day(r.to)}`);
   const st = { from: null, to: null, place: '', split: 'product', places: null };
   let asked = 0;                                   // only the answer to the last question is shown

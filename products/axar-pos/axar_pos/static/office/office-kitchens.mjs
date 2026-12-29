@@ -78,7 +78,8 @@ export function createKitchensOffice({ call, el, stateBox, announce, button, fie
         } catch (e) { refuse(msg, errText(e)); }
       });
     enterSteps([warn, late], save);
-    wrap.append(field('Kollane pärast (min)', warn), field('Punane pärast (min)', late), save, drafts.mark(form), msg);
+    const row = el('div', 'day-nav timer-row'); row.append(field('Kollane pärast (min)', warn), field('Punane pärast (min)', late), save);
+    wrap.append(row, drafts.mark(form), msg);
     return wrap;
   }
 

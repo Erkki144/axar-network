@@ -9,6 +9,8 @@
 // This module only shows server answers and sends the manager's choices.
 import { createFileBox } from './file-box.mjs';
 import { codesOf, enterPresses, scanCodes, wrongField } from './fill.mjs';
+import { typedMoment, when } from '../one/dates.mjs';
+import { makeList } from './lists.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 
 const STATUS_ET = { draft: 'Ootab kinnitust', approved: 'Kinnitatud', rejected: 'Tagasi lükatud', withdrawn: 'Tagasi võetud' };
@@ -57,7 +59,6 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
   });
 
   const priceText = (c) => (c == null ? 'ei müüda' : formatEuro(c));
-  const when = (iso) => new Date(iso).toLocaleString('et-EE');
   function select(id, options, value) {
     const s = el('select'); if (id) s.id = id;
     for (const [v, label] of options) { const o = el('option', null, label); o.value = v; s.append(o); }
@@ -112,7 +113,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
         if (st.product) await openProduct(body, st.product, { keep: true });
         return;
       }
-      body.replaceChildren(pendingBox(body, pending.data), productsBox(body), newProduct(),
+      body.replaceChildren(...(pending.data.length || st.approved ? [pendingBox(body, pending.data), productsBox(body)] : [productsBox(body), pendingBox(body, [])]), newProduct(),
         file.box(() => render(body)), groupsBox(body), listsBox(body, outlets.data),
         ...(st.lists.length ? [listFile.box(() => render(body))] : []));
       if (newForm.box.contains(at)) at.focus({ preventScroll: true });     // the same fields, put back: the cursor too
@@ -124,6 +125,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
 
   function pendingBox(body, rows) {
     const box = el('section', 'cat-box'); box.id = 'cat-pending';
+    if (!rows.length && !st.approved) { box.append(el('p', 'muted', 'Kinnitamist ootavaid hindu pole.')); return box; }
     box.append(el('div', 'section-label', `Kinnitamist ootavad hinnad (${rows.length})`),
       el('p', 'muted', 'Hinna kinnitab alati teine inimene kui see, kes selle esitas. Kinnitatud hind kehtib kassades alates kehtivuse algusest; varasemad müügid ei muutu.'));
     if (st.approved) { box.append(stateBox(...st.approved)); st.approved = null; }
@@ -224,16 +226,20 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       st.q = q.value.trim();
       try {
         const { data } = await call(`/api/v1/catalog/products?include_inactive=true${st.q ? `&q=${encodeURIComponent(st.q)}` : ''}`);
-        const ul = el('ul', 'trace-list cat-list');
+        const table = el('table', 'sales-table stock-rows cat-products'); const th = el('thead'); const hr = el('tr'); const tb = el('tbody');
+        const cols = ['Toode', 'Hind', 'Käibemaks', 'Valmistatakse', 'Ladu']; for (const h of cols) hr.append(el('th', h === 'Hind' ? 'num' : null, h)); th.append(hr);
         for (const p of data) {
-          const li = el('li');
-          li.append(button(`${p.sku} · ${p.name}${p.active ? '' : ' (mitteaktiivne)'}`, 'link-btn cat-open', null, async () => {
+          const tr = el('tr'); tr.dataset.group = p.active ? p.group || 'Rühmata' : 'Kasutusest väljas'; const name = el('td');
+          name.append(button(`${p.sku} · ${p.name}${p.active ? '' : ' (mitteaktiivne)'}`, 'link-btn cat-open', null, async () => {
             await openProduct(body, p.id); card.scrollIntoView({ block: 'start' });      // the list may be long
           }));
-          li.append(el('small', 'muted cat-stock-mode', stockText(p)));
-          ul.append(li);
+          tr.append(name, el('td', 'num', p.price_cents == null ? '–' : formatEuro(p.price_cents)), el('td', null, TAX_ET[p.tax_category] || p.tax_category),
+            el('td', null, (STATION_OPTIONS.find(([k]) => k === p.prep_station)?.[1] || '–').replace(/ \(.*/, '')), el('td', 'cat-stock-mode', stockText(p)));
+          [...tr.cells].forEach((c, n) => { c.dataset.label = cols[n]; }); tb.append(tr);
         }
-        out.replaceChildren(data.length ? ul : el('p', 'muted-p', 'Tooteid ei leitud.'));
+        table.append(th, tb); if (data.length > 1) makeList(table);
+        out.replaceChildren(...(data.length ? [table] : [el('p', 'muted-p', 'Tooteid ei leitud.')]),
+          ...(data.length >= 500 ? [el('p', 'muted', 'Näitan 500 esimest toodet. Ülejäänud leiad otsinguga.')] : []));
       } catch (e) { out.replaceChildren(stateBox('error', errText(e))); }
     };
     q.addEventListener('input', () => { clearTimeout(st.t); st.t = setTimeout(search, 250); });
@@ -429,7 +435,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
         proposals.push({ product_id: p.id, price_list_id: row.price_list_id, price_cents: cents });
       }
       if (!proposals.length) { msg.replaceChildren(stateBox('error', 'Ühtegi hinda ei muudetud.')); return; }
-      const valid = from.value ? new Date(from.value).toISOString() : null;
+      const valid = from.value ? typedMoment(from.value) : null;
       try {
         for (const x of proposals) {
           await call('/api/v1/pricing/prices', { method: 'POST', body: { ...x, valid_from: valid, reason: reason.value.trim() || null } });

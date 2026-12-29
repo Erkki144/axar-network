@@ -1,11 +1,10 @@
 // X (interim shift) and Z (day closure) report view, shared by the till and
 // the office. Display only: every figure comes from the server.
+import { day, when as stamp } from './dates.mjs';
 import { formatEuro } from './format.mjs';
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const METHOD_ET = { cash: 'Sularaha', card: 'Kaart', transfer: 'Ülekanne' };
-const stamp = (iso) => (iso ? new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'short' }) : '—');
-const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('et-EE');
 
 function table(caption, head, rows, foot) {
   const t = el('table', 'report-table');

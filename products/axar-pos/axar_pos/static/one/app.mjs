@@ -10,10 +10,11 @@
 //   of the tenant sees the same bill. Each edit is a compare-and-swap on the
 //   order version, so a stale device gets 409 and reloads instead of
 //   overwriting; paying a bill closes it in the same server transaction.
+import { clock, day, today, when } from './dates.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
-import { whenReleased } from './press.mjs';
+import { pressOver, whenReleased } from './press.mjs';
 import { listenForScans } from './scan.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
@@ -49,6 +50,7 @@ const VIEW_MODES = ['express', 'tables', 'kitchen', 'pickup', 'manager'];
 const PENDING_PATHS = [/^\/api\/v1\/sales\/cash$/, /^\/api\/v1\/sales\/[0-9a-f-]{36}\/refunds$/,
   /^\/api\/v1\/orders\/[0-9a-f-]{36}\/pay-cash$/, /^\/api\/v1\/orders\/[0-9a-f-]{36}\/payments$/,
   /^\/api\/v1\/drawer\/\d+\/movements$/];
+const TONES = ['sand', 'rose', 'sky', 'mint', 'lilac'];
 const ICONS = { Kohv: ['☕', 'sand'], Toit: ['🥐', 'rose'], Joogid: ['💧', 'sky'], Muud: ['📦', 'lilac'] };
 
 // ------------------------------------------------------------------ HTTP layer
@@ -368,7 +370,12 @@ function showLeft(left) {
   S.products.forEach((p) => paintProduct(p));
 }
 
-/** Asked again when the basket, the bill or the till changes, and (``again``) when the stock or another bill does. */
+const saleOnItsWay = () => paymentLocked() || S.bill?.state === 'sending'
+  || (S.bill?.state === 'unconfirmed' && S.bill.orderId === S.expressOrderId);
+
+/** Asked again when the basket, the bill or the till changes, and (``again``) when the stock or another bill does.
+ * Not while a payment is on its way: the server may have taken the sale already, and the basket still here would be
+ * taken off a second time („Jääb 2“ for 4). The number that stood stays until the payment is over. */
 function askLeft({ again = false } = {}) {
   if (!['express', 'tables'].includes(S.mode) || !S.registerId) return;
   const basket = S.mode === 'express' ? basketLines().map((ln) => `${ln.product_id}:${ln.quantity}`).join(',') : '';
@@ -378,9 +385,11 @@ function askLeft({ again = false } = {}) {
   const seq = ++LEFT.seq;     // an answer about an older basket is not shown
   clearTimeout(LEFT.timer);
   LEFT.timer = setTimeout(async () => {
+    if (saleOnItsWay()) { askLeft({ again: true }); return; }
     let left = {};
     try { ({ data: { left } } = await api(`/api/v1/registers/${S.registerId}/left?basket=${encodeURIComponent(basket)}`)); } catch { LEFT.sig = ''; }
-    if (seq === LEFT.seq) showLeft(left);
+    if (seq !== LEFT.seq) return;
+    if (saleOnItsWay()) askLeft({ again: true }); else showLeft(left);
   }, LEFT_WAIT_MS);
 }
 
@@ -1256,12 +1265,17 @@ function renderTotals() {
   const split = $('split-button');
   // Express (S1): card / transfer go through the register's hidden express bill.
   split.hidden = !tills;
-  split.textContent = partly ? 'Jääk: sularaha, kaart või ülekanne' : 'Jaga arve · osa sularahas, osa kaardiga';
+  split.textContent = partly ? 'Jääk: sularaha, kaart või ülekanne' : 'Jaga: sularaha ja kaart';
   split.disabled = pay.disabled && !resuming;
 }
 
+let drawerDrawn = '';
 function renderDrawerStatus() {
   const box = $('drawer-status');
+  const at = register();                                     // read again and the same: the button stays under the hand
+  const looks = JSON.stringify([at?.name, at?.location.name, can('drawer'), S.drawer?.id, S.drawer?.expected_cents]);
+  if (looks === drawerDrawn) return;
+  drawerDrawn = looks;
   const focused = box.contains(document.activeElement);      // the button drawn below takes the focus over (F131)
   box.replaceChildren();
   const reg = register();
@@ -1369,7 +1383,12 @@ function activateMode(next) {
   scheduleQuote();
 }
 
+/** What the tiles are built from. The price and „otsas“ are left out: paintProduct writes them on the tiles that stand. */
+const menuShape = () => JSON.stringify(S.products.map((p) => ({ ...p, price_cents: 0, sold_out: false })));
+let menuDrawn = '';
+
 function renderProductGrid(root) {
+  menuDrawn = menuShape();
   const wrapper = el('section'); wrapper.id = 'product-module';
   const toolbar = el('div', 'toolbar');
   const head = el('div'); head.append(el('div', 'section-label', 'Menüü'), el('div', 'section-caption', 'Vali toode ühe puudutusega'));
@@ -1388,7 +1407,12 @@ function renderProductGrid(root) {
   if (S.markSoldOut) grid.classList.add('marking');
   wrapper.append(toolbar, note, cats, grid);
   root.append(wrapper);
-  const categories = ['Kõik', ...new Set(S.products.map((p) => p.category))];
+  // The groups stand as in the office; without a group of the office, by name and „Muud“ last.
+  const place = new Map();
+  for (const p of S.products) place.set(p.category, Math.min(place.get(p.category) ?? Infinity, p.category_place ?? Infinity));
+  const groups = [...place.keys()].sort((a, b) => (place.get(a) === place.get(b) ? 0 : place.get(a) - place.get(b))
+    || (a === 'Muud') - (b === 'Muud') || a.localeCompare(b, 'et'));
+  const categories = ['Kõik', ...groups];
   if (!categories.includes(S.category)) S.category = 'Kõik';      // its last product is gone: no empty menu
   for (const c of categories) {
     const b = el('button', `category-btn${c === S.category ? ' active' : ''}`, c); b.type = 'button';
@@ -1396,15 +1420,16 @@ function renderProductGrid(root) {
     cats.append(b);
   }
   const ids = new Set(S.products.map((p) => p.id));
-  for (const p of S.products) {
+  const tone = new Map(groups.map((g, i) => [g, ICONS[g]?.[1] || TONES[i % TONES.length]]));
+  let shown = null;
+  for (const p of [...S.products].sort((a, b) => groups.indexOf(a.category) - groups.indexOf(b.category) || a.name.localeCompare(b.name, 'et') || a.id - b.id)) {
     if (p.variant_of_id && ids.has(p.variant_of_id)) continue;   // chosen in the base product's dialog
-    const [icon, tone] = ICONS[p.category] || ICONS.Muud;
-    const b = el('button', 'product'); b.type = 'button';
+    if (p.category !== shown) { shown = p.category; const h = el('h3', 'menu-group', shown); h.dataset.category = shown; grid.append(h); }
+    const b = el('button', 'product'); b.dataset.tone = tone.get(p.category); b.type = 'button';
     b.dataset.product = String(p.id); b.dataset.category = p.category; b.dataset.name = p.name.toLocaleLowerCase('et');
     b.dataset.sku = (p.sku || '').toLocaleLowerCase('et');
     b.dataset.codes = [p, ...(p.variants ? variantsOf(p) : [])].flatMap((x) => x.barcodes).join(' ');
-    const media = el('div', `product-media ${tone}`, icon); media.setAttribute('aria-hidden', 'true');
-    b.append(media, el('span', 'product-name', p.name), el('span', 'product-price'), el('span', 'product-left'));
+    b.append(el('span', 'product-name', p.name), el('span', 'product-price'), el('span', 'product-left'));
     b.addEventListener('click', () => addProduct(p.id));
     grid.append(b);
     paintProduct(p, b);
@@ -1465,6 +1490,11 @@ function filterProducts() {
       || (q.length >= 4 && b.dataset.codes.split(' ').some((c) => c.startsWith(q))));
     b.hidden = !ok; if (ok) visible++;
   });
+  // A heading only where several groups stand together.
+  document.querySelectorAll('#product-grid .menu-group').forEach((h) => {
+    h.hidden = S.category !== 'Kõik' || $('category-bar').childElementCount < 3
+      || !document.querySelector(`#product-grid .product[data-category="${CSS.escape(h.dataset.category)}"]:not([hidden])`);
+  });
   let empty = $('no-products');
   if (!visible && !empty) { empty = el('p', 'muted-p', 'Tooteid ei leitud. Proovi teist otsingut.'); empty.id = 'no-products'; $('product-module').append(empty); }
   if (empty) empty.hidden = visible !== 0;
@@ -1473,10 +1503,12 @@ function filterProducts() {
 function renderExpress() { const root = $('view-root'); root.replaceChildren(); renderProductGrid(root); }
 
 /** Redraw the menu under the cashier's hands: only the products change. The typed search, the message, the
- * scrolling and the button or field in use stay (F79: also right after a tap, and also at a table). */
+ * scrolling and the button or field in use stay (F79: also right after a tap, and also at a table).
+ * The same products again (the first word of the live stream, a new connection): the tiles under the hand stay. */
 function redrawMenu() {
   const old = $('product-module');        // none: it waited for a press that opened another view
   if (!old) return;
+  if (menuDrawn === menuShape()) { S.products.forEach((p) => paintProduct(p)); return; }
   const typed = $('product-search'); const said = $('sold-out-note'); const cats = $('category-bar').scrollLeft;
   const used = old.contains(document.activeElement) ? document.activeElement : null;
   const fresh = document.createDocumentFragment();
@@ -2081,7 +2113,7 @@ async function renderManager() {
   stats.append(el('p', 'muted-p', 'Laadin aruannet…'));
   // The tenant-wide report needs a manager/owner; the sales list (for
   // refunds) is loaded independently so a cashier can still request refunds.
-  let bdate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(new Date());
+  let bdate = today();
   try {
     if (!can('reports')) {                       // do not even ask; show the cashier's own shift instead
       stats.replaceChildren();
@@ -2102,7 +2134,7 @@ async function renderManager() {
         ['Müük', formatEuro(rep.total_cents), `${rep.sale_count} tšekki`],
         ['Tagastused', formatEuro(rep.refund_total_cents), `${rep.refund_count} tagastust`],
         ['Sularaha neto', formatEuro(rep.net_cash_cents), 'laekunud − tagastatud'],
-        ['Käibemaks neto', formatEuro(rep.net_vat_cents), rep.business_date],
+        ['Käibemaks neto', formatEuro(rep.net_vat_cents), day(rep.business_date)],
       ]) {
         const d = el('div', 'stat'); d.append(el('small', null, label), el('strong', null, value), el('p', null, note)); stats.append(d);
       }
@@ -2161,12 +2193,9 @@ function salesTable(sales, { withDate = false } = {}) {
   for (const [h, cls] of [['Tšekk', ''], [withDate ? 'Kuupäev' : 'Aeg', ''], ['Kassa', ''], ['Makse', ''], ['Summa', 'num'], ['', '']]) hr.append(el('th', cls, h));
   thead.append(hr);
   const tbody = el('tbody');
-  const fmt = new Intl.DateTimeFormat('et-EE', withDate
-    ? { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' }
-    : { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' });
   for (const sale of [...sales].reverse()) {
     const tr = el('tr'); tr.dataset.sale = sale.id;
-    const time = fmt.format(new Date(sale.created_at));
+    const time = (withDate ? when : clock)(sale.created_at);
     const reg = S.registers.find((r) => r.id === sale.register_id);
     const td = el('td'); const acts = el('div', 'sale-actions'); td.append(acts);
     const again = el('button', 'sale-receipt', 'Tšekk'); again.type = 'button';
@@ -2354,7 +2383,7 @@ async function refreshDrawer() {
     if (!(e instanceof NetworkError)) S.drawer = null;
     announce(e.message);
   }
-  renderDrawerStatus(); renderTotals();
+  whenReleased(renderDrawerStatus); renderTotals();
 }
 
 
@@ -3085,12 +3114,14 @@ async function sendSaleToKitchen(sale, box) {
   box.replaceChildren(el('span', null, 'Saadan tellimust kööki…'));
   try {
     const { data } = await api(`/api/v1/sales/${sale.id}/kitchen`, { method: 'POST' });
+    await pressOver();                               // the words push „Järgmine klient“ down, away from under the finger
     const t = data.ticket;
     const where = stationWord(t.lines.map((l) => ({ product: { prep_station: l.station } })));
     const no = el('strong', null, `#${t.ticket_no}`); no.id = 'order-number';
     box.replaceChildren(el('span', null, 'Tellimus '), no, el('span', null, ` saadeti ${where}. Ütle kliendile number.`));
     announce(`Tellimus ${t.ticket_no} saadeti ${where}`);
   } catch (e) {
+    await pressOver();
     if (e instanceof ApiError && ['nothing_to_send', 'table_sale'].includes(e.code)) { box.remove(); return; }
     box.replaceChildren(el('span', null, `Kööki saatmine ebaõnnestus (${e.message}). `));
     const again = el('button', 'secondary-btn', 'Saada uuesti kööki'); again.type = 'button'; again.id = 'kitchen-retry';
@@ -3109,15 +3140,20 @@ async function showReceipt(sale, warning = '', opts = {}) {
   done.addEventListener('click', () => { S.payment = null; closeModal(); });
   c.append(title, el('p', 'muted', `Tšekk nr ${sale.receipt_label || sale.receipt_no} · server kinnitas makse.`), change);
   if (warning) c.append(stateBox('unconfirmed', warning));
+  // Above everything that arrives later (and the dialog hangs from the top): the button stands still from the first
+  // moment. Below the receipt it moved under the hand twice, and on a phone it was a scroll away.
+  c.append(done);
   let kitchen = null;
   if (opts.kitchen) { kitchen = el('div', 'kitchen-sent'); kitchen.id = 'kitchen-sent'; kitchen.setAttribute('role', 'status'); c.append(kitchen); }
-  c.append(receipt, done);
+  c.append(receipt);
   if (kitchen) await sendSaleToKitchen(sale, kitchen);
   announce(`Makse kinnitatud. Tagasi ${formatEuro(sale.change_cents)}`);
   try {
     const { data } = await api(`/api/v1/sales/${sale.id}/receipt.txt`);
+    await pressOver();
     receipt.textContent = data;
   } catch (e) {
+    await pressOver();
     receipt.textContent = `Makse on salvestatud, aga tšeki laadimine ebaõnnestus (${e.message}). Tšeki saab hiljem uuesti avada vaatest „Vahetus“ (nupp „Tšekk“).`;
   }
   done.focus();
@@ -3409,7 +3445,7 @@ function renderRecovery(c, note = '', cls = 'unconfirmed') {
       : rec.op === 'sale'
       ? `${rec.body.lines ? `Kassamüük, ${rec.body.lines.length} rida` : 'Lauaarve tasumine'}. Kliendilt vastu võetud ${formatEuro(rec.body.tendered_cents)}.`
       : `Tagastus tšekist, ${rec.body.lines.length} rida. Põhjus: ${rec.body.reason}`;
-    box.append(el('p', 'muted', `${what} Alustatud ${new Date(rec.createdAt).toLocaleString('et-EE', { timeZone: 'Europe/Tallinn' })}.`));
+    box.append(el('p', 'muted', `${what} Alustatud ${when(rec.createdAt)}.`));
     box.append(stateBox(cls, note || 'Server võis selle tehingu juba salvestada. Ära võta raha uuesti vastu ega maksa välja. Vajuta „Proovi uuesti“ – sama tehingut ei registreerita kaks korda.'));
     // Informational only: the way out is still the same-key retry below.
     const st = el('p', 'muted', found.serverStatus === 'recorded' ? 'Serveri andmetel on see tehing salvestatud – „Proovi uuesti“ näitab selle tšekki.'

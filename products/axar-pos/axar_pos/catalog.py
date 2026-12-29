@@ -164,6 +164,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
     gone = availability.sold_out_ids(s, tenant_id, location_id)
     limit = availability.open_price_limit(s, tenant_id)
     groups = {g.id: g.name for g in s.scalars(select(ProductGroup).where(ProductGroup.tenant_id == tenant_id))}
+    place = group_places(s, tenant_id)
     out = []
     rows = list(s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True))
                           .order_by(Product.name)))
@@ -200,7 +201,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
                     "open_price": open_price, "sold_out": p.id in gone,
                     "open_price_max_cents": limit if open_price else None,
                     "price_cents": price, "tax_category": p.tax_category, "barcodes": codes.get(p.id, []),
-                    "category": groups.get(p.group_id) or p.category, "version": p.version,
+                    "category": groups.get(p.group_id) or p.category, "category_place": place.get(p.group_id), "version": p.version,
                     "stock_mode": stock_mode_of(p), "prep_station": p.prep_station})   # #48: the refund dialog offers only allowed dispositions
     return out
 
@@ -260,6 +261,37 @@ def _active_group_path(known: dict[int, ProductGroup], group_id: int) -> None:
 def group_out(g: ProductGroup) -> dict:
     return {"id": g.id, "name": g.name, "parent_id": g.parent_id, "sort": g.sort, "active": g.active,
             "default_tax": g.default_tax, "default_station": g.default_station}
+
+
+def group_paths(s: Session, tenant_id: str) -> dict[int, str]:
+    """„Joogid › Kohv“ of every group: what a list is grouped by."""
+    known = groups_by_id(s, tenant_id)
+    out = {}
+    for gid in known:
+        names, at, seen = [], gid, set()
+        while at in known and at not in seen:              # a damaged tree ends here instead of going round
+            seen.add(at)
+            names.insert(0, known[at].name)
+            at = known[at].parent_id
+        out[gid] = " › ".join(names)
+    return out
+
+
+def group_places(s: Session, tenant_id: str) -> dict[int, int]:
+    """Where each group stands when the tree is read from top to bottom, as the office shows it."""
+    known = groups_by_id(s, tenant_id)
+    below: dict[int | None, list[ProductGroup]] = {}
+    for g in known.values():
+        below.setdefault(g.parent_id if g.parent_id in known else None, []).append(g)
+    out: dict[int, int] = {}
+
+    def walk(at: int | None) -> None:
+        for g in sorted(below.get(at, ()), key=lambda g: (g.sort, g.name.lower(), g.id)):
+            if g.id not in out:
+                out[g.id] = len(out)
+                walk(g.id)
+    walk(None)
+    return out
 
 
 def list_groups(s: Session, tenant_id: str) -> list[dict]:
@@ -397,7 +429,8 @@ def list_products(s: Session, tenant_id: str, *, group_id: int | None = None, in
     if query:
         like = f"%{query.strip().lower()}%"
         q = q.where(func.lower(Product.name).like(like) | func.lower(Product.sku).like(like))
-    return [_product_out(p) for p in s.scalars(q.order_by(Product.name).limit(500))]
+    groups = group_paths(s, tenant_id)
+    return [{**_product_out(p), "group": groups.get(p.group_id) or p.category} for p in s.scalars(q.order_by(Product.name).limit(500))]
 
 
 def _validate(fields: dict) -> None:

@@ -220,7 +220,7 @@ def test_till_and_office_are_separate_applications():
         assert forbidden not in office_js, forbidden
     imports = [l for l in office_js.splitlines() if l.startswith("import ")]
     # shared helpers that only draw: money formatting, the X/Z report view, waiting for a press to end
-    shared = ("'../one/format.mjs'", "'../one/closing-report.mjs'", "'../one/press.mjs'")
+    shared = ("'../one/format.mjs'", "'../one/dates.mjs'", "'../one/closing-report.mjs'", "'../one/press.mjs'")
     assert all("'./" in l or any(s in l for s in shared) for l in imports), imports
 
 

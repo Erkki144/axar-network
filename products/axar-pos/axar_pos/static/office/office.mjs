@@ -6,6 +6,7 @@
 // Server mode: these are back-office actions (owner or tenant-wide manager,
 // password + TOTP). The office session token lives in memory only and never
 // replaces the till's own session.
+import { clock as time, today as localDay, when } from '../one/dates.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 import { previewMeta, printReport, reportView, zMeta } from '../one/closing-report.mjs';
 import { createCatalogOffice } from './office-catalog.mjs';
@@ -303,8 +304,6 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     }
     return dl;
   }
-  const localDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(new Date());
-  const time = (iso) => (iso ? new Date(iso).toLocaleTimeString('et-EE', { hour: '2-digit', minute: '2-digit' }) : '—');
 
   async function renderShifts(body) {
     st.shiftDay = st.shiftDay || localDay();
@@ -406,7 +405,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const reviewNeeded = locationClaims || unassignedClaims || variances.length > 0;
       if (p.closure) {
         item.classList.add(reviewNeeded ? 'warning' : 'ok');
-        top.append(el('small', null, `Z${p.closure.z_no} tehtud · ${p.closure.created_by_name} · ${zStamp(p.closure.created_at)}`));
+        top.append(el('small', null, `Z${p.closure.z_no} tehtud · ${p.closure.created_by_name} · ${when(p.closure.created_at)}`));
         acts.append(button(show ? 'Peida Z' : 'Näita Z-aruannet', 'secondary-btn', `z-show-${loc.id}`,
           () => { st.zShow = show ? null : loc.id; renderShifts(body); }));
         if (show) acts.append(button('Prindi', 'secondary-btn', `z-print-${loc.id}`, printReport));
@@ -462,7 +461,6 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     }
     return box;
   }
-  const zStamp = (iso) => new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'short' });
 
   async function shiftDetail(id) {
     const box = el('div', 'shift-detail'); box.id = 'shift-detail';
@@ -502,7 +500,6 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const OUTCOME_ET = { ok: 'korras', fail: 'ebaõnnestus', locked: 'lukustatud', denied: 'keelatud', refused: 'tagasi lükatud',
     grant: 'õigus eemaldatud', conflict: 'konflikt' };
   const eventEt = (e) => (e.startsWith('approval.') ? `Juhataja kinnitus: ${APPROVAL_ET[e.slice(9)] || e.slice(9)}` : EVENT_ET[e] || e);
-  const stamp = (iso) => new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'medium' });
 
   async function renderLog(body) {
     const only = el('input'); only.type = 'checkbox'; only.id = 'log-problems'; only.checked = !!st.logProblems;
@@ -519,7 +516,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     for (const r of rows) {
       const li = el('li', `recon-row ${r.outcome === 'ok' ? 'ok' : 'fail'}`); li.dataset.event = r.event;
       const top = el('div', 'recon-top');
-      top.append(el('strong', null, eventEt(r.event)), el('small', null, `${stamp(r.at)} · ${OUTCOME_ET[r.outcome] || r.outcome}`));
+      top.append(el('strong', null, eventEt(r.event)), el('small', null, `${when(r.at)} · ${OUTCOME_ET[r.outcome] || r.outcome}`));
       const who = [r.staff_name && `kes: ${r.staff_name}`, r.device_name && `seade: ${r.device_name}`, r.detail_text]
         .filter(Boolean).join(' · ');
       li.append(top, el('p', 'muted log-info', who || '—'));
@@ -581,19 +578,20 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhatajata kuni ${data.discount_free_pct} % · ${data.refund_free_cents > 0 && data.refund_free_staff_cents_24h > 0 ? `tagastus ilma juhatajata kuni ${formatEuro(data.refund_free_cents)} tšeki ja ${formatEuro(data.refund_free_staff_cents_24h)} töötaja kohta 24 h jooksul` : 'iga tagastus juhataja kinnitusega'}. Kassad saavad uue piirangu järgmisel ühendusel.`));
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
-    body.replaceChildren(el('div', 'section-label', 'Võrguühenduseta müük'),
+    const rule = (title, words, ...fields) => { const r = el('section', 'set-rule'); const say = el('div'); say.append(el('div', 'section-label', title), words); const put = el('div', 'set-put'); put.append(...fields); r.append(say, put); return r; };
+    body.replaceChildren(rule('Võrguühenduseta müük',
       el('p', 'muted', `Kui kaua tohib kassa müüa ilma keskserverita (1–${cur.offline_limit_max_hours} h). Piiri ületamisel kassa lukustub; tehtud müügid jäävad alles.`),
-      field('Piirang (tundi)', hours),
-      el('div', 'section-label', 'Vaba summa'),
+      field('Piirang (tundi)', hours)),
+      rule('Vaba summa',
       el('p', 'muted', 'Suurim summa, mille kassapidaja võib vaba summaga tootele (nt „Muu kaup“) ise sisestada. Suurem summa lükatakse tagasi.'),
-      field('Ülempiir (€)', openMax),
-      el('div', 'section-label', 'Soodustused'),
+      field('Ülempiir (€)', openMax)),
+      rule('Soodustused',
       el('p', 'muted', 'Suurim soodustus (%), mille teenindaja või kassapidaja annab ise. Suurema kinnitab teine juhataja oma PIN-iga. 0 = alati juhataja kinnitusega.'),
-      field('Ilma juhatajata kuni (%)', discFree),
-      el('div', 'section-label', 'Tagastused'),
+      field('Ilma juhatajata kuni (%)', discFree)),
+      rule('Tagastused',
       el('p', 'muted', 'Summa tšeki kohta, mille kassapidaja tagastab ise (sularaha ja arvega müük). Mitme tagastuse summa liidetakse. Lisaks on igal töötajal 24 tunni libisev piir kõigi tšekkide peale kokku – vahetuse vahetus ega uus sisselogimine seda ei nulli. Suurema summa kinnitab juhataja oma PIN-iga. Kaardimakse tagastus vajab alati juhatajat. Kui kumbki piir on 0, kinnitab iga tagastuse juhataja. X- ja Z-aruanne näitab ilma juhatajata tagastused eraldi.'),
       field('Ilma juhatajata kuni (€ tšeki kohta)', refundFree),
-      field('Töötaja kohta kokku (€ 24 h jooksul)', refundStaff), save, drafts.mark('settings/'), msg);
+      field('Töötaja kohta kokku (€ 24 h jooksul)', refundStaff)), save, drafts.mark('settings/'), msg);
     enterPresses(inputs, save);
   }
 
@@ -620,7 +618,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         : ENTRY_ET[r.entry_type] || r.entry_type;
       const amount = DRAWER_CASH_ET[r.entry_type] ? `${DRAWER_CASH_ET[r.entry_type]} ${shown(cash)}` : shown(total);
       li.firstChild.append(el('strong', null, `${kind} · väidetud kassa ${typeof p.register_code === 'string' ? p.register_code : '?'} · ${amount} (kassa väide)`),
-        el('small', null, `${r.device_id} #${r.seq} · ${new Date(r.received_at).toLocaleString('et-EE')}`));
+        el('small', null, `${r.device_id} #${r.seq} · ${when(r.received_at)}`));
       const old = r.older_price;
       const plain = r.money_only;
       const off = r.discounts;
@@ -641,7 +639,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         catch (e) { accept.disabled = false; msg.replaceChildren(stateBox('error', errText(e))); }
       });
       if (old) {
-        li.append(el('p', 'q-older', `Kassa müüs varem kinnitatud hinnaga. Uus hind kinnitati ${new Date(old.replaced_at).toLocaleString('et-EE')}, aga polnud veel kassasse jõudnud.`));
+        li.append(el('p', 'q-older', `Kassa müüs varem kinnitatud hinnaga. Uus hind kinnitati ${when(old.replaced_at)}, aga polnud veel kassasse jõudnud.`));
         const ul = el('ul', 'q-older-lines');
         for (const x of old.lines) {
           ul.append(el('li', null, `${x.quantity} × ${x.name}: ${formatEuro(x.charged_unit_cents)}`

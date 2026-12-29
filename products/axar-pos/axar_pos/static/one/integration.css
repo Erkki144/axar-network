@@ -1,7 +1,7 @@
 /* AXAR ONE integration additions (issue #11): register/drawer bar, server
    quote state, payment states. Uses the prototype's palette. */
 .register-bar{padding:16px 22px 0;display:grid;gap:6px}
-.register-bar select{min-height:48px;border:1px solid var(--edge);border-radius:12px;padding:0 12px;font:inherit;font-weight:700;color:var(--ink);background:var(--paper)}
+.register-bar select{min-height:var(--ctl,48px);border:1px solid var(--edge);border-radius:12px;padding:0 12px;font:inherit;font-weight:700;color:var(--ink);background:var(--paper)}
 .drawer-status{font-size:12px;color:var(--quiet);display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-height:20px}
 .drawer-status .secondary-btn{margin-top:4px}
 .quote-state{min-height:18px;font-size:12px;color:var(--quiet);margin:6px 0}
@@ -15,13 +15,13 @@
 .status-pill.offline{background:var(--bad-soft);color:var(--bad-deep)}
 .status-pill.online{background:var(--ok-soft);color:var(--ok)}
 .form-row{display:grid;gap:6px;margin:12px 0}
-.form-row input,.form-row textarea{min-height:48px;border:1px solid var(--edge);border-radius:12px;padding:10px 12px;font:inherit;font-size:16px}
+.form-row input,.form-row textarea{min-height:var(--ctl,48px);border:1px solid var(--edge);border-radius:12px;padding:10px 12px;font:inherit;font-size:16px}
 .refund-line{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--page)}
 .refund-line small{color:var(--quiet)}
 .sales-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
 .sales-table th,.sales-table td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--page)}
 .sales-table td.num,.sales-table th.num{text-align:right;font-variant-numeric:tabular-nums}
-.sales-table button{min-height:48px;border-radius:12px;border:1px solid var(--brand-soft);background:var(--soft);color:var(--brand);font-weight:700;padding:0 12px}
+.sales-table button{min-height:var(--ctl,48px);border-radius:12px;border:1px solid var(--brand-soft);background:var(--soft);color:var(--brand);font-weight:700;padding:0 12px}
 .demo-banner{background:var(--warn-soft);color:var(--warn);border:1px dashed var(--warn-line);border-radius:12px;padding:10px 14px;font-size:12px;margin-bottom:14px}
 .manager-actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
 .manager-actions .secondary-btn{width:auto;margin-top:0}
@@ -61,24 +61,24 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .lock-top:not([hidden]){display:inline-block}
   .mini-cart:not([hidden]){display:flex;position:fixed;left:8px;right:8px;bottom:80px;z-index:8;gap:8px;
     background:var(--night);border-radius:16px;padding:8px;box-shadow:0 10px 30px #0b232c66}
-  .mini-view{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;background:transparent;border:0;color:var(--line);font-size:14px;padding:0 10px;min-height:48px}
+  .mini-view{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;background:transparent;border:0;color:var(--line);font-size:14px;padding:0 10px;min-height:var(--ctl,48px)}
   .mini-view strong{color:var(--white);font-size:clamp(14px,4vw,18px);overflow-wrap:anywhere}
   .mini-pay.mini-card{background:var(--info-soft);min-width:64px;color:var(--ink)}
   .mini-cash-due{display:block;font-size:13px}
   .mini-pay:disabled{opacity:.55}
-  .mini-pay{min-height:48px;min-width:84px;border:0;border-radius:12px;background:var(--mint);color:var(--deep);font-weight:800;font-size:16px}
+  .mini-pay{min-height:var(--ctl,48px);min-width:84px;border:0;border-radius:12px;background:var(--mint);color:var(--deep);font-weight:800;font-size:16px}
   .app-shell{padding-bottom:150px}
 }
 /* ---- inventory screens (#14) ---- */
 .nav-item[hidden]{display:none}
 .inv-tabs{display:flex;gap:9px;margin:4px 0 18px;flex-wrap:wrap}
 .inv-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
-.inv-add{width:auto;min-height:48px;padding:0 20px}
+.inv-add{width:auto;min-height:var(--ctl,48px);padding:0 20px}
 .inv-form{display:flex;flex-direction:column;gap:12px;max-width:980px}
 .inv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
 .inv-field{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--quiet);font-weight:700}
 .inv-field[hidden]{display:none}
-.inv-form input,.inv-form select,.inv-editor input,.inv-editor select{min-height:44px;border:1px solid var(--edge);border-radius:12px;padding:0 10px;font-size:14px;background:var(--white)}
+.inv-form input,.inv-form select,.inv-editor input,.inv-editor select{min-height:var(--ctl,44px);border:1px solid var(--edge);border-radius:12px;padding:0 10px;font-size:14px;background:var(--white)}
 .inv-line{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--white)}
 .inv-line .inv-item{flex:2 1 180px}.inv-line .inv-qty,.inv-line .inv-net{flex:1 1 110px;min-width:0}
 .inv-line [hidden]{display:none}
@@ -107,11 +107,11 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .bill-payments{list-style:none;margin:6px 0 12px;padding:0;font-size:13px}
 .bill-payments li{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--page)}
 .bill-payments li.pay-declined span:first-child{text-decoration:line-through;color:var(--quiet)}
-.bill-payments li .secondary-btn{width:auto;margin:0;min-height:44px}
+.bill-payments li .secondary-btn{width:auto;margin:0;min-height:var(--ctl,44px)}
 .method-tabs{display:flex;gap:8px;margin:14px 0 6px}
-.method-tabs button{flex:1;min-height:48px;border:1px solid var(--line);background:var(--white);border-radius:12px;font-weight:800;color:var(--brand)}
+.method-tabs button{flex:1;min-height:var(--ctl,48px);border:1px solid var(--line);background:var(--white);border-radius:12px;font-weight:800;color:var(--brand)}
 .method-tabs button.active{background:var(--navy);border-color:var(--navy);color:var(--white)}
-.dialog select,.dialog input:not(.tender-input){width:100%;min-height:48px;border:1px solid var(--edge);border-radius:12px;padding:0 12px;margin:8px 0 12px;font-size:16px;background:var(--white)}
+.dialog select,.dialog input:not(.tender-input){width:100%;min-height:var(--ctl,48px);border:1px solid var(--edge);border-radius:12px;padding:0 12px;margin:8px 0 12px;font-size:16px;background:var(--white)}
 
 /* offline limit banner (O1c) */
 .offline-banner{margin:14px 34px 0;padding:12px 16px;border-radius:12px;font-size:13px;font-weight:700;line-height:1.5}
@@ -136,7 +136,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .trace-list{margin:4px 0;padding-left:18px;display:grid;gap:4px}
 .q-older-lines{margin:0 0 12px;padding-left:20px}
 .q-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.q-actions input{flex:1 1 220px;min-height:44px}
+.q-actions input{flex:1 1 220px;min-height:var(--ctl,44px)}
 
 /* A field the user must fix (recipe quantities etc.) */
 .inv-line input.invalid,.inv-line select.invalid{border-color:var(--bad);box-shadow:0 0 0 2px var(--bad-soft)}
@@ -163,7 +163,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .search-wrap input{height:100%}
 /* Owner 07.12: drawer actions in the top row (chip opens "Kassa ja vahetus"); no slogans. */
 .top-right .drawer-status{min-height:0;display:flex;align-items:center}
-.drawer-chip{min-height:44px;border-radius:12px;border:1px solid var(--brand-soft);background:var(--soft);color:var(--brand);font-weight:800;font-size:13px;padding:0 14px;white-space:nowrap}
+.drawer-chip{min-height:var(--ctl,44px);border-radius:12px;border:1px solid var(--brand-soft);background:var(--soft);color:var(--brand);font-weight:800;font-size:13px;padding:0 14px;white-space:nowrap}
 .drawer-chip.closed{background:var(--brand);color:var(--white);border-color:var(--brand)}
 .drawer-chip strong{font-variant-numeric:tabular-nums}
 .drawer-figure{display:flex;justify-content:space-between;align-items:baseline;margin:16px 0;padding:14px 16px;border-radius:12px;background:var(--page)}
@@ -225,7 +225,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .tender-buttons .tender-btn.card:hover:not(:disabled){background:var(--night)}
 .tender-buttons .tender-btn[hidden]{display:none}
 .tender-buttons:has(> .tender-btn[hidden]){grid-template-columns:1fr}
-.delivered-btn{background:var(--ok);border-color:var(--ok);color:var(--white);font-weight:800;min-height:48px}
+.delivered-btn{background:var(--ok);border-color:var(--ok);color:var(--white);font-weight:800;min-height:var(--ctl,48px)}
 .send-btn{background:var(--sand);border-color:var(--warn-line);color:var(--warn)}
 .kitchen-hint{font-size:12px;color:var(--warn);background:var(--sand);border-radius:12px;padding:8px 10px;margin:0 0 10px;line-height:1.5}
 /* Bill payment screen */
@@ -237,7 +237,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .method-tabs button{min-height:60px;font-size:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
 .method-tabs button span{font-size:18px}
 .split-even{display:flex;gap:8px;flex-wrap:wrap;margin:-6px 0 14px}
-.split-even button{flex:1;min-height:44px;background:var(--white);border:1px dashed var(--brand-soft);border-radius:12px;font-weight:800;color:var(--brand);font-size:12px}
+.split-even button{flex:1;min-height:var(--ctl,44px);background:var(--white);border:1px dashed var(--brand-soft);border-radius:12px;font-weight:800;color:var(--brand);font-size:12px}
 .change-big{display:flex;justify-content:space-between;align-items:center;background:var(--sand);border-radius:12px;padding:12px 14px;margin:0 0 6px;font-weight:800;color:var(--warn)}
 .change-big strong{font-size:26px}
 .demo-terminal{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--quiet);margin:4px 0 6px}
@@ -247,7 +247,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .kitchen-sent strong{font-size:22px}
 /* Kitchen display: station filter + tags */
 .kds-filter{display:flex;gap:8px;margin:0 0 14px;flex-wrap:wrap}
-.kds-filter button{min-height:44px;padding:0 18px;border:1px solid var(--line);background:var(--white);border-radius:12px;font-weight:800;color:var(--brand)}
+.kds-filter button{min-height:var(--ctl,44px);padding:0 18px;border:1px solid var(--line);background:var(--white);border-radius:12px;font-weight:800;color:var(--brand)}
 .kds-filter button.active{background:var(--navy);border-color:var(--navy);color:var(--white)}
 .ticket.counter{border-color:var(--warn-line);background:var(--paper)}
 .ticket-kind{display:inline-block;font-size:12px;letter-spacing:.08em;font-weight:800;border-radius:6px;padding:2px 6px;background:var(--warn-soft);color:var(--warn);margin-right:6px}
@@ -258,17 +258,17 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .ticket-age.late{color:var(--bad);font-weight:800}
 .bill-sums:has(> .pay-hero){background:none;border:0;padding:0}
 /* Kitchen note per line ("ilma sibulata") */
-.note-btn{min-height:48px;padding:0 12px;border:1px dashed var(--warn-line);background:var(--rose);border-radius:12px;font-size:12px;font-weight:800;color:var(--warn);margin-left:auto}
-.note-btn.has-note{border-style:solid;background:var(--warn-soft)}
+.note-btn{min-height:var(--ctl,48px);padding:0 12px;border:1px solid var(--line);background:var(--white);border-radius:12px;font-size:12px;font-weight:800;color:var(--quiet);margin-left:auto}
+.note-btn.has-note{border-color:var(--warn-line);color:var(--warn);background:var(--warn-soft)}
 .cart-note{font-size:12px;font-weight:800;color:var(--warn);margin-top:3px}
 .note-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
-.note-chips button{min-height:44px;padding:0 12px;border:1px solid var(--warn-line);background:var(--rose);border-radius:16px;font-weight:700;color:var(--warn)}
+.note-chips button{min-height:var(--ctl,44px);padding:0 12px;border:1px solid var(--warn-line);background:var(--rose);border-radius:16px;font-weight:700;color:var(--warn)}
 .ticket-moved{display:block;font-size:12px;font-weight:600;color:var(--quiet)}
 .station-tag.to-table{background:var(--info-strong);color:var(--white);font-size:12px;letter-spacing:0}
 .ticket-note{font-weight:800;color:var(--bad);line-height:1.4;padding-left:16px}
 
 /* Owner 07.12: void of an item the kitchen already has */
-.void-btn { min-height: 48px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--bad); background: var(--white);
+.void-btn { min-height: var(--ctl, 48px); padding: 0 10px; border-radius: 8px; border: 1px solid var(--bad); background: var(--white);
   color: var(--bad); font-weight: 600; cursor: pointer; }
 .void-btn:disabled { opacity: .5; cursor: not-allowed; }
 .void-qty { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
@@ -286,7 +286,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 }
 
 /* Owner 07.12: line discounts */
-.discount-btn { min-height: 48px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--ok-bright); background: var(--white);
+.discount-btn { min-height: var(--ctl, 48px); padding: 0 10px; border-radius: 8px; border: 1px solid var(--ok-bright); background: var(--white);
   color: var(--ok-bright); font-weight: 600; cursor: pointer; }
 .discount-btn.has-discount { background: var(--ok-bright); color: var(--white); }
 .discount-btn:disabled { opacity: .5; cursor: not-allowed; }
@@ -320,19 +320,19 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .pickup-numbers li { font-size: clamp(36px, 6vw, 72px); font-weight: 800; min-width: 2.4em; text-align: center; }
 .pickup-col.ready .pickup-numbers li { color: var(--ok); }
 .pickup-numbers .pickup-empty { color: var(--edge); }
-.ticket-served { margin-top: 8px; min-height: 48px; }
+.ticket-served { margin-top: 8px; min-height: var(--ctl, 48px); }
 @media (max-width: 700px) { .pickup-board { grid-template-columns: 1fr; } }
 /* Owner 08.12: "töös" – the kitchen has started this ticket */
 .ticket.started { border-left: 6px solid var(--info-strong); }
 .ticket-kind.started { background: var(--info-strong); color: var(--white); }
-.ticket-start { margin-top: 8px; min-height: 48px; width: 100%; }
+.ticket-start { margin-top: 8px; min-height: var(--ctl, 48px); width: 100%; }
 /* Owner 08.12: which variant ("Latte · kaerapiim") */
 .variant-list { display: grid; gap: 8px; margin: 12px 0; }
 .variant-option { display: flex; justify-content: space-between; align-items: center; min-height: 56px; padding: 0 16px; font-size: 18px; border-radius: 12px; border: 1px solid var(--info-soft); background: var(--white); }
 .variant-option:disabled { opacity: .5; }
 .variant-price { font-weight: 700; }
 /* Courses (owner 08.12): "Kohe" / "Käik 2" chip on a bill line, "Saada käik N" and the K2 tag on the KDS. */
-.course-btn { min-height: 48px; padding: 0 12px; border: 1px dashed var(--info-line); background: var(--paper); border-radius: 12px; font-size: 12px; font-weight: 800; color: var(--info); }
+.course-btn { min-height: var(--ctl, 48px); padding: 0 12px; border: 1px dashed var(--info-line); background: var(--paper); border-radius: 12px; font-size: 12px; font-weight: 800; color: var(--info); }
 .course-btn.has-course { border-style: solid; background: var(--info-soft); }
 .course-btn:disabled { opacity: .55; }
 .fire-btn { background: var(--info-soft); border-color: var(--info-line); color: var(--info); }
@@ -388,9 +388,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .product-price{color:var(--quiet)}
 .category-btn{color:var(--quiet)}
 .payment-warning,.safe-note,.cart-detail{font-size:12px}
-.drawer-chip{min-height:48px}
-.sold-out-toggle{min-height:48px}
-.search-wrap{height:auto;min-height:50px}.search-wrap input{min-height:48px}
+.drawer-chip{min-height:var(--ctl,48px)}
+.sold-out-toggle{min-height:var(--ctl,48px)}
+.search-wrap{height:auto;min-height:50px}.search-wrap input{min-height:var(--ctl,48px)}
 /* UX-3 (#60 UX gate): the other till views (tables, kitchen, pickup, shift) to WCAG 2.2 AA and 48 px.
    Table states 2.65/3.41:1, shift stats 2.3/2.95:1, empty-state lines 3.4:1 were below 4.5:1. */
 .table-card small{color:var(--quiet)}
@@ -399,12 +399,12 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .pickup-numbers .pickup-empty{color:var(--quiet)}
 .stat small{color:var(--quiet)}
 .stat p{color:var(--quiet);font-size:12px}
-.kds-filter button,.ticket-ready{min-height:48px}
+.kds-filter button,.ticket-ready{min-height:var(--ctl,48px)}
 .ticket-head small{color:var(--quiet);font-size:12px}
 /* UX-4b (#60): a kitchen error spans the whole row instead of taking a ticket's place in the grid. */
 .kds-grid>.pay-state{grid-column:1/-1;margin:0}
 /* Till guide (#32): points at the next control, never presses it. */
-.guide-button{border:1px solid var(--brand-soft);background:var(--soft);color:var(--brand);border-radius:12px;min-width:48px;min-height:48px;padding:0 12px;font-size:13px;font-weight:800;white-space:nowrap}
+.guide-button{border:1px solid var(--brand-soft);background:var(--soft);color:var(--brand);border-radius:12px;min-width:48px;min-height:var(--ctl,48px);padding:0 12px;font-size:13px;font-weight:800;white-space:nowrap}
 .guide-panel{position:fixed;z-index:30;left:112px;bottom:20px;width:min(360px,calc(100vw - 32px));background:var(--night);color:var(--white);border-radius:16px;padding:18px 18px 14px;box-shadow:0 18px 50px #0b1f2766}
 .guide-panel.top{bottom:auto;top:96px}
 .guide-title{margin:0 0 8px;font-size:16px;font-weight:800;color:var(--mint)}
@@ -412,7 +412,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .guide-step:focus{outline:none}
 .guide-tasks{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
 .guide-row{display:flex;gap:8px;flex-wrap:wrap}
-.guide-btn{min-height:48px;min-width:48px;padding:0 14px;border-radius:12px;border:0;background:var(--mint);color:var(--deep);font-weight:800;font-size:14px}
+.guide-btn{min-height:var(--ctl,48px);min-width:48px;padding:0 14px;border-radius:12px;border:0;background:var(--mint);color:var(--deep);font-weight:800;font-size:14px}
 .guide-btn.ghost{background:transparent;color:var(--white);border:1px solid var(--faint)}
 .guide-ring{position:fixed;z-index:31;pointer-events:none;border:4px solid var(--warn-bright);border-radius:16px;box-shadow:0 0 0 4px var(--white),0 0 18px 6px #f2b70599;transition:all .15s ease}
 .guide-arrow{position:fixed;z-index:31;pointer-events:none;width:32px;text-align:center;font-size:30px;line-height:36px;color:var(--warn-bright);text-shadow:0 1px 3px #0008;animation:guide-bob 1s ease-in-out infinite}
@@ -424,7 +424,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 @media(prefers-reduced-motion:reduce){.guide-arrow{animation:none}.guide-ring{transition:none}}
 @media(max-width:640px){.guide-panel{left:16px;bottom:86px}.guide-panel.top{top:80px}.guide-panel.docked{top:4px}.guide-button{padding:0;font-size:18px}.guide-label{display:none}}
 /* Guide on/off per device: the whole row is the 48 px target; the real checkbox covers it, invisible. */
-.guide-check{position:relative;display:flex;align-items:center;gap:12px;min-height:48px;margin:4px 0 8px;cursor:pointer;font-size:14px;font-weight:700}
+.guide-check{position:relative;display:flex;align-items:center;gap:12px;min-height:var(--ctl,48px);margin:4px 0 8px;cursor:pointer;font-size:14px;font-weight:700}
 .guide-check input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 .guide-check-box{flex:none;width:26px;height:26px;border-radius:6px;border:2px solid var(--mint);display:grid;place-items:center}
 .guide-check input:checked+.guide-check-box::after{content:'✓';font-weight:900;color:var(--deep)}
@@ -439,8 +439,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .receipt-lookup{margin:4px 0 14px}
 .receipt-lookup-form label{display:block;font-size:13px;font-weight:700;color:var(--muted);margin-bottom:6px}
 .receipt-lookup-row{display:flex;gap:8px;align-items:stretch}
-.receipt-lookup-row input{flex:1;min-width:0;min-height:48px;border-radius:12px;border:1px solid var(--brand-soft);padding:0 14px;font-size:16px;background:var(--white);color:var(--deep)}
-.receipt-lookup-row .secondary-btn{width:auto;margin:0;min-height:48px;padding:0 20px}
+.receipt-lookup-row input{flex:1;min-width:0;min-height:var(--ctl,48px);border-radius:12px;border:1px solid var(--brand-soft);padding:0 14px;font-size:16px;background:var(--white);color:var(--deep)}
+.receipt-lookup-row .secondary-btn{width:auto;margin:0;min-height:var(--ctl,48px);padding:0 20px}
 #receipt-found .sales-table{margin-top:6px}
 .inv-packs{margin:8px 0 12px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--white)}
 .inv-packs summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
@@ -453,7 +453,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .inv-remember { display: inline-flex; gap: .3rem; align-items: center; }
 .inv-suggest { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
 .inv-suggest:empty { display: none; }
-.inv-cand { min-height: 44px; padding: .4rem .7rem; border-radius: 8px; }
+.inv-cand { min-height: var(--ctl, 44px); padding: .4rem .7rem; border-radius: 8px; }
 .inv-differs { border: 2px solid var(--warn-strong); }
 .inv-known { color: var(--ok-bright); font-weight: 600; }
 .inv-conflict { color: var(--bad); font-weight: 600; }
@@ -471,15 +471,15 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 /* PRODUCT CORE G1: stock item register - group tree left, searchable table right */
 .grp-wrap { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .grp-tree { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 8px; }
-.grp-node { min-height: 48px; text-align: left; border: 1px solid var(--line); background: var(--white); border-radius: 12px; padding: 0 12px; font-weight: 700; color: var(--brand); }
+.grp-node { min-height: var(--ctl, 48px); text-align: left; border: 1px solid var(--line); background: var(--white); border-radius: 12px; padding: 0 12px; font-weight: 700; color: var(--brand); }
 .grp-node.active { background: var(--navy); color: var(--white); border-color: var(--navy); }
 .grp-node.grp-archived:not(.active) { color: var(--quiet); }
 .grp-node.grp-archived { font-weight: 400; font-style: italic; }
 .grp-tools, .grp-new-item, .grp-move { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
-.grp-tools input, .grp-new-item input, .grp-new-item select, .grp-move select, #item-q { min-height: 48px; border: 1px solid var(--edge); border-radius: 12px; padding: 0 10px; font-size: 16px; background: var(--white); flex: 1 1 200px; min-width: 0; }
+.grp-tools input, .grp-new-item input, .grp-new-item select, .grp-move select, #item-q { min-height: var(--ctl, 48px); border: 1px solid var(--edge); border-radius: 12px; padding: 0 10px; font-size: 16px; background: var(--white); flex: 1 1 200px; min-width: 0; }
 .grp-tools .secondary-btn, .grp-move .secondary-btn { width: auto; margin: 0; }
-.grp-new-item .primary-btn, .grp-plan .primary-btn { width: auto; min-height: 48px; }
-.grp-pick { display: inline-flex; min-width: 48px; min-height: 48px; align-items: center; justify-content: center; cursor: pointer; }
+.grp-new-item .primary-btn, .grp-plan .primary-btn { width: auto; min-height: var(--ctl, 48px); }
+.grp-pick { display: inline-flex; min-width: 48px; min-height: var(--ctl, 48px); align-items: center; justify-content: center; cursor: pointer; }
 .grp-path { color: var(--muted); }
 .grp-plan-list { margin: 6px 0 10px; padding-left: 18px; }
 @media (max-width: 720px) { .grp-wrap { grid-template-columns: minmax(0, 1fr); } .grp-tree { position: static; flex-direction: row; flex-wrap: wrap; } }
@@ -494,10 +494,35 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .inv-find { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 10px 0; }
 .inv-find .inv-field { flex: 0 1 170px; }
 .inv-find .inv-field:first-child { flex: 1 1 240px; max-width: 420px; }
-.inv-find .secondary-btn { width: auto; min-height: 48px; margin: 6px 0; }
+.inv-find .secondary-btn { width: auto; min-height: var(--ctl, 48px); margin: 6px 0; }
 .item-edit, .sup-edit { background: var(--white); border: 1px solid var(--edge); border-radius: 12px; padding: 14px; margin: 12px 0; }
 .item-edit p, .sup-edit p { margin: 8px 0 12px; font-size: 14px; }
 .item-edit .dialog-error, .sup-edit .dialog-error { min-height: 0; margin: 8px 0 0; font-size: 16px; font-weight: 700; }
 .edit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.edit-actions button, .item-edit-open, .sup-edit-open { width: auto; margin: 0; min-height: 48px; }
-#sup-q { min-height: 48px; width: 100%; max-width: 420px; border: 1px solid var(--edge); border-radius: 12px; padding: 0 10px; font-size: 16px; background: var(--white); }
+.edit-actions button, .item-edit-open, .sup-edit-open { width: auto; margin: 0; min-height: var(--ctl, 48px); }
+#sup-q { min-height: var(--ctl, 48px); width: 100%; max-width: 420px; border: 1px solid var(--edge); border-radius: 12px; padding: 0 10px; font-size: 16px; background: var(--white); }
+
+/* The menu: one tile = one name and its price, on the colour of its group; the groups stand one after another. */
+.toolbar{margin:0 0 10px;flex-wrap:nowrap}.toolbar .search-wrap{flex:0 1 420px}.section-caption{display:none}
+.category-bar{gap:8px;padding-bottom:10px}.category-btn{font-size:14px}
+.product-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.product{min-height:72px;padding:10px 12px;justify-content:space-between;gap:4px;border-radius:12px;border-color:var(--line)}
+.product[data-tone=sand]{background:var(--sand)}.product[data-tone=rose]{background:var(--rose)}.product[data-tone=sky]{background:var(--sky)}.product[data-tone=mint]{background:var(--ok-soft)}.product[data-tone=lilac]{background:var(--lilac)}
+.product-name{font-size:14px}.product-price{font-size:13px;margin-top:0}
+/* on the edge of the tile: it neither covers the name nor changes the height when it comes */
+.product .product-left{top:-9px;right:6px;padding:1px 8px;border:1px solid var(--white)}
+.menu-group{grid-column:1/-1;margin:6px 0 0;font-size:14px;font-weight:700;color:var(--quiet)}
+.menu-group:first-child{margin-top:0}
+.cart-price{align-self:flex-start;font-size:14px;padding-top:0}.cart-name{font-size:14px;line-height:1.2}@media(min-width:981px) and (max-height:900px){.cart-detail{margin:1px 0 3px}}
+@media(max-width:640px){.toolbar .section-label{display:none}.toolbar .search-wrap{flex:1 1 auto;order:0;width:auto;margin:0}.product-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.product:hover{transform:none;box-shadow:none;border-color:var(--brand-mid)}.product:active{transform:scale(.98)}
+@media(max-width:640px){.toolbar>div:first-child{display:none}}
+/* Payment, tables, kitchen and shift: nothing breaks in the middle, buttons do not touch */
+.quick-amounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr))}.quick-amounts button{padding:4px 8px;font-size:14px;white-space:nowrap}.quick-amounts button:first-child{grid-column:span 2}
+.workspace-body>*+#product-module{margin-top:18px}
+.ticket-start+.ticket-ready{margin-top:8px}.ticket-list li{font-size:16px}
+.stats-grid{gap:8px}.stat{padding:12px 16px;border-radius:12px}.stat strong{font-size:22px;margin-top:4px}.stat p{margin:4px 0 0}
+@media(min-width:981px){.stats-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.product.sold-out{background:var(--page)}
+/* The paid sale: what arrives later (kitchen number, receipt) grows downwards, „Järgmine klient“ stays where it is. */
+.overlay:has(#next-customer){align-items:start}

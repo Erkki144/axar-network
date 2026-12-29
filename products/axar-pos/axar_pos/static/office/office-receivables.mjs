@@ -7,6 +7,7 @@
 // loads a statement and sees what each line did. Matching, partial payments
 // and surpluses are decided by the server; this module only shows its answers.
 // SANDBOX: there is no bank connection, the statement is imported by hand.
+import { day } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 import { said } from './office-words.mjs';
 
@@ -58,7 +59,6 @@ export function parseStatement(text) {
 export function createReceivablesOffice({ call, el, stateBox, announce, button, field, errText }) {
   const st = { invoices: [], lines: [], totals: null, result: null, showPaid: false, draft: '', moreLines: false, onlyReview: false };
   const keys = new Map();   // the same choice sent again after a lost answer is the same request
-  const day = (iso) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('et-EE') : '—');
   const invoicePath = () => `/api/v1/receivables/invoices?view=${st.showPaid ? 'all' : 'open'}&limit=${PAGE_SIZE}`;
   const linePath = (onlyReview = st.onlyReview) => `/api/v1/receivables/bank-transactions?view=${onlyReview ? 'review' : 'all'}&limit=${PAGE_SIZE}`;
 
