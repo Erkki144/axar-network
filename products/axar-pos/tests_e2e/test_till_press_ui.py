@@ -258,3 +258,51 @@ def test_the_next_customer_is_served_while_the_receipt_arrives(phone, server, ha
     h.up()
     expect(phone.locator("#modal")).to_be_hidden()
     expect(phone.locator("#basket-count")).to_have_text("0")
+
+
+@pytest.mark.parametrize("w,h", [(390, 844), (1280, 800)])
+@pytest.mark.parametrize("name", ["Kohv", "Mineraalvesi 0,5 l"], ids=["for the bar", "nothing to make"])
+def test_the_next_customer_button_stands_still(phone, server, name, w, h):
+    """Aimed at and pressed a moment later: the line of the kitchen went away or the receipt came, the button moved, and
+    the press fell beside it (seen with the clicks written down: 6 ms after the move)."""
+    phone.set_viewport_size({"width": w, "height": h})
+    open_drawer(phone)
+    add(phone, name)
+    phone.evaluate("""() => { window.spots = new Set(); const look = () => { const b = document.querySelector('#next-customer');
+        if (b && b.getClientRects().length) { const r = b.getBoundingClientRect(); window.spots.add(`${Math.round(r.x)},${Math.round(r.y)}`); }
+        requestAnimationFrame(look); }; look(); }""")
+    hold(phone, r"/api/v1/sales/[^/]+/(receipt.txt|kitchen)$")
+    pay(phone, "10,00")
+    phone.wait_for_function("window.held > 0 && window.spots.size > 0")
+    let_go(phone)
+    expect(phone.locator("#receipt")).to_contain_text("Tšekk nr")
+    phone.wait_for_timeout(200)
+    assert len(phone.evaluate("[...window.spots]")) == 1
+    b = phone.locator("#next-customer").bounding_box()
+    assert b["y"] + b["height"] <= h
+
+
+@HANDS
+@pytest.mark.parametrize("state", ["closed", "open", "open and more money"])
+def test_the_till_button_is_pressed_while_the_drawer_is_read_again(phone, server, hand, state):
+    """Every word of the live stream reads the drawer again, and „Ava kassa“ was built anew each time, also when nothing
+    had changed: the press was lost, the shift did not open (local run 29.12)."""
+    if state != "closed":
+        open_drawer(phone)
+        phone.wait_for_timeout(500)
+    if state == "open and more money":
+        def more(route):
+            got = route.fetch().json()
+            got["drawer"]["expected_cents"] += 1000
+            route.fulfill(json=got)
+        phone.route("**/api/v1/registers/*/drawer", more)
+    hold(phone, r"/api/v1/registers/\d+/drawer$")
+    phone.evaluate("dispatchEvent(new Event('online'))")
+    phone.wait_for_function("window.held > 0")
+    h = hand(phone)
+    h.down(phone.locator("#open-drawer" if state == "closed" else "#drawer-menu"))
+    let_go(phone)
+    h.up()
+    expect(phone.locator("#confirm-open-drawer" if state == "closed" else "#menu-close-drawer")).to_be_visible()
+    if state == "open and more money":
+        expect(phone.locator("#drawer-menu strong")).to_have_text("60,00 €")
