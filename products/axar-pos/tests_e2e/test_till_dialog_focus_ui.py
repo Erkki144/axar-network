@@ -13,10 +13,13 @@ product), and the money stays what the server quoted."""
 
 from __future__ import annotations
 
+import uuid
+
+import httpx
 import pytest
 from playwright.sync_api import expect
 
-from conftest import Server
+from conftest import HEADERS, Server
 from test_cashier_ui import add, open_drawer, wait_quote
 from test_server_auth import auth_server, login, till  # noqa: F401  (fixtures)
 
@@ -138,8 +141,30 @@ def test_enter_in_a_dialog_is_not_pressed_again_on_the_button_that_opened_it(bro
     ctx.close()
 
 
+def shift(srv):
+    """An open drawer, whoever opened it."""
+    rid = srv.api("/api/v1/registers")[0]["id"]
+    d = srv.api(f"/api/v1/registers/{rid}/drawer")["drawer"]
+    if not d:
+        r = httpx.post(f"{srv.base}/api/v1/drawer/open", json={"register_id": rid, "opening_float_cents": 5000},
+                       headers=HEADERS, timeout=5)
+        assert r.status_code == 201, r.text
+        d = srv.api(f"/api/v1/registers/{rid}/drawer")["drawer"]
+    return d
+
+
+def money_comes_in(srv, drawer):
+    """Another screen puts 10 euros in: the sum on the button is a new one, so the button is drawn anew. (The same
+    state read again leaves it standing: test_till_press_ui.)"""
+    r = httpx.post(f"{srv.base}/api/v1/drawer/{drawer['id']}/movements", timeout=5,
+                   json={"direction": "in", "amount_cents": 1000, "reason_code": "OTHER", "reason_text": "vahetusraha"},
+                   headers={**HEADERS, "Idempotency-Key": str(uuid.uuid4())})
+    assert r.status_code == 201, r.text
+
+
 def test_the_drawer_button_keeps_the_focus_when_its_state_is_read_again(browser, srv):
     """F131: the state of the drawer comes back at any moment and draws its button anew (#330 CI 27.12)."""
+    drawer = shift(srv)
     ctx = browser.new_context(viewport={"width": 1024, "height": 768})
     p = ctx.new_page()
     p.goto(f"{srv.base}/one/")
@@ -148,8 +173,11 @@ def test_the_drawer_button_keeps_the_focus_when_its_state_is_read_again(browser,
     button.click()
     p.keyboard.press("Escape")
     expect(button).to_be_focused()
+    button.evaluate("b => { b.dataset.old = '1'; }")
+    money_comes_in(srv, drawer)
     with p.expect_response("**/drawer"):
         p.evaluate("window.dispatchEvent(new Event('online'))")
+    expect(p.locator("[data-old]")).to_have_count(0)          # it really was drawn anew
     p.wait_for_timeout(300)
     expect(button).to_be_focused()
     ctx.close()
@@ -157,6 +185,7 @@ def test_the_drawer_button_keeps_the_focus_when_its_state_is_read_again(browser,
 
 def test_the_focus_returns_to_a_button_that_was_drawn_anew_behind_the_dialog(browser, srv):
     """The state of the drawer came back while the dialog was open: its button is a new one, the place is the same."""
+    drawer = shift(srv)
     ctx = browser.new_context(viewport={"width": 1024, "height": 768})
     p = ctx.new_page()
     with p.expect_response("**/drawer"):
@@ -167,6 +196,7 @@ def test_the_focus_returns_to_a_button_that_was_drawn_anew_behind_the_dialog(bro
     button.evaluate("b => { b.dataset.old = '1'; }")
     button.click()
     expect(p.locator("#modal")).to_be_visible()
+    money_comes_in(srv, drawer)
     with p.expect_response("**/drawer"):
         p.evaluate("window.dispatchEvent(new Event('online'))")
     expect(p.locator("[data-old]")).to_have_count(0)          # it really was drawn anew
