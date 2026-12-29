@@ -2,7 +2,7 @@
 import json
 from datetime import timedelta
 
-from test_catering_drafts import P
+from test_catering_drafts import P, request
 from test_catering_offers import ask, event, goods, said, saved  # noqa: F401  (goods: a fixture)
 from test_inventory import inv  # noqa: F401
 
@@ -32,9 +32,8 @@ def test_only_a_confirmed_event_reaches_the_cook(goods, a, clock):  # noqa: F811
     assert len(cook.get(url).json()) == 1                             # the day itself
     clock.at += timedelta(days=1)
     assert cook.get(url).json() == []
-    # An offer for a later day, not confirmed yet, does not bring the past event back.
-    late = event(goods, 4, title="Uus päev", event_date="2026-04-20")
-    r = goods["m"].post(P + "/offers", ask(late, key="offer-request-3", offer_id=out["offer_id"], expected_revision=2, change_reason="uus päev",
-                                           valid_until="2026-04-01", advance_until="2026-04-01"))
+    # The office moves its own menu to a later day; until the client confirms that, the past event does not come back.
+    later = request(goods, key="offer-draft-004", title="Uus päev", revision=1, ident=more["draft_id"], guests=50, event_date="2026-04-20")
+    r = goods["m"].post(P + "/drafts", later)
     assert r.status_code in (200, 201), r.text
     assert cook.get(url).json() == []
