@@ -1707,6 +1707,84 @@
           "minimum_cases": 4
         }
       ]
+    },
+    {
+      "id": "I12",
+      "rule": "A paid extra belongs to its dish's bill line and moves, splits, merges, voids and reaches the kitchen with it; when priced or sold it is a line of its own right after the dish with the dish's quantity and discount and the price it had when added. Only an extra the office offers with that product is sold, never alone, and a till without the centre records the same.",
+      "failure_catalog_ids": [
+        "F28",
+        "F49",
+        "F62",
+        "F66"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_extras.py::test_a_counter_sale_has_its_extras_as_lines_and_the_kitchen_under_the_dish",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_extras.py::test_what_is_not_offered_is_refused_and_an_extra_is_not_sold_alone",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_extras.py::test_a_bill_keeps_a_plain_one_and_one_with_extras_apart",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_extras.py::test_extras_go_with_the_dish_to_another_table_and_back",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_extras.py::test_a_till_without_the_centre_sells_extras_and_the_centre_records_the_same",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_extras.py::test_a_till_s_entry_can_not_tie_an_extra_to_anything",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_extras_ui.py::test_a_counter_sale_with_extras_from_the_tap_to_the_cook_and_back",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests_e2e/test_extras_ui.py::test_a_table_bill_with_extras_split_sent_and_sold_out",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I13",
+      "rule": "A catering offer names exact saved event versions; a later change of the event never changes a saved offer, an accepted offer changes only as a new version with a reason, and the client's sheet holds no cost, margin or stock.",
+      "failure_catalog_ids": [
+        "F116",
+        "F119"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_catering_offers.py::test_the_sums_of_the_reference_event",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_offers.py::test_what_was_accepted_stays_and_a_change_needs_a_reason_and_a_new_yes",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_offers.py::test_the_same_press_makes_one_offer_and_two_people_do_not_overwrite",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_catering_offer_ui.py::test_an_offer_of_two_options_is_accepted_changed_and_cooked",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catering_offer_ui.py::test_a_changed_event_says_so_on_its_offer",
+          "minimum_cases": 1
+        }
+      ]
     }
   ]
 }

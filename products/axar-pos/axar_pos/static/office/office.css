@@ -133,6 +133,13 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .group-list li[data-depth="3"] { padding-left: 60px; } .group-list li[data-depth="4"] { padding-left: 80px; }
 #gedit-form { padding: 4px 0 12px; }
 .cat-prices, .cat-variants { margin-top: 22px; }
+:where(.link-btn) { padding: 0; border: 0; background: none; color: var(--brand); font: inherit; font-weight: 700; text-align: left; text-decoration: underline; min-height: 32px; cursor: pointer; }
+.trace-list { list-style: none; margin: 8px 0; padding: 0; }
+.extra-admin-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+.extra-admin-list .extra-remove { margin-left: 10px; font-weight: 400; color: var(--muted); }
+#cat-menu-usage-result table { border-collapse: collapse; }
+#cat-menu-usage-result th { text-align: left; font-size: 13px; color: var(--muted); }
+#cat-menu-usage-result :is(td, th) { padding: 4px 16px 4px 0; vertical-align: top; }
 .cat-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; }
 .cat-head .inv-field { flex: 1 1 260px; max-width: 420px; margin: 0; }
 .office-app .cat-head .secondary-btn { width: auto; margin: 0; padding: 0 20px; }

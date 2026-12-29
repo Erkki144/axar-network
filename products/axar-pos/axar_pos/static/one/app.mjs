@@ -181,20 +181,35 @@ const findLine = (id) => basketLines().find((ln) => ln.line_id === id) || null;
 /** Units of the line the kitchen already has. */
 const sentOf = (ln) => ln?.sent_quantity || 0;
 /** A line's name where two lines of one product must be told apart. */
-const lineName = (p, ln) => (ln?.note ? `${p.name} (${ln.note})` : p.name);
+const lineName = (p, ln) => [p.name, ...extraRows(ln).map(extraText)].join(' + ') + (ln?.note ? ` (${ln.note})` : '');
 
-/** The line a tap on the menu adds to: the plain one. A line with a note grows only by its own "+". */
+/** Paid extras of one unit of a line: ids on the counter, { product_id, name, held_price_cents } on a server bill. The same one twice = two. */
+const extraIds = (ln) => (ln?.extras || []).map((x) => x.product_id ?? x).sort((a, b) => a - b);
+/** The same, one row per extra: { id, n, name, price }. */
+function extraRows(ln) {
+  const rows = new Map();
+  for (const x of ln?.extras || []) {
+    const id = x.product_id ?? x;
+    const row = rows.get(id) || { id, n: 0, name: x.name || product(id)?.name || `#${id}`, price: x.held_price_cents ?? product(id)?.price_cents };
+    row.n += 1; rows.set(id, row);
+  }
+  return [...rows.values()].sort((a, b) => a.id - b.id);
+}
+const extraText = (x) => (x.n > 1 ? `${x.n} × ${x.name}` : x.name);
+
+/** The line a tap on the menu adds to: the plain one. A line with a note or extras grows only by its own "+". */
 function plainLine(lines, pid) {
-  const plain = lines.filter((ln) => ln.product_id === pid && !ln.note);
+  const plain = lines.filter((ln) => ln.product_id === pid && !ln.note && !ln.extras?.length);
   return plain.find((ln) => !ln.course) || plain[0] || null;
 }
 /** Another line that says exactly the same, so the two are one line (the server refuses such pairs). */
-const twinOf = (lines, ln, { note = ln.note, course = ln.course } = {}) => lines.find((x) => x.line_id !== ln.line_id
+const twinOf = (lines, ln, { note = ln.note, course = ln.course, extras = ln.extras } = {}) => lines.find((x) => x.line_id !== ln.line_id
   && x.product_id === ln.product_id && (x.note || null) === (note || null) && (x.course || null) === (course || null)
+  && String(extraIds(x)) === String(extraIds({ extras }))
   && (x.unit_price_cents ?? null) === (ln.unit_price_cents ?? null)) || null;
 
 /**
- * Give ``units`` of a line another note or course. Units the kitchen has stay as they are. The rest of the
+ * Give ``units`` of a line another note, course or extras. Units the kitchen has stay as they are. The rest of the
  * line keeps what it had, and units that now match another line join it. A discount is counted per line, so
  * units never move to or from a discounted line: that would change the sum without anybody deciding it.
  */
@@ -208,7 +223,7 @@ function changeUnits(lines, id, units, want) {
   if (ln.discount_pct || twin?.discount_pct) return { error: 'Soodustusega rida ei jagata ega liideta. Eemalda enne soodustus.' };
   if (twin && twin.quantity + n > 999) return { error: 'Ühel real saab olla kuni 999 tükki.' };
   if (twin) twin.quantity += n;
-  else lines.push({ product_id: ln.product_id, quantity: n, unit_price_cents: ln.unit_price_cents, note: ln.note, course: ln.course, ...want });
+  else lines.push({ product_id: ln.product_id, quantity: n, unit_price_cents: ln.unit_price_cents, note: ln.note, course: ln.course, extras: ln.extras, ...want });
   ln.quantity -= n;
   if (!ln.quantity) lines.splice(lines.indexOf(ln), 1);
   return {};
@@ -223,12 +238,14 @@ function nextHeldCourse(lines) {
   const n = held.filter((x) => x.line.course === course).reduce((m, x) => m + x.quantity - sentOf(x.line), 0);
   return { course, n, last: Math.max(...held.map((x) => x.line.course)) };
 }
+const MAX_EXTRAS = 10;   // on one item, as on the server
 const COURSE_CYCLE = { null: 2, 2: 3, 3: null, 4: null };
 /** One line as every request names it. */
 const lineBody = (ln) => ({
   product_id: ln.product_id, quantity: ln.quantity,
   ...(ln.unit_price_cents != null ? { unit_price_cents: ln.unit_price_cents } : {}),
   ...(ln.note ? { note: ln.note } : {}),
+  ...(ln.extras?.length ? { extras: extraIds(ln) } : {}),
 });
 // Quote lines carry the bill line's discount (owner 07.12) so the till shows the server's discounted price.
 const requestLines = (lines) => lines.map(({ line: ln }) => (ln.discount_pct
@@ -271,9 +288,10 @@ function validRecord(rec) {
       // 'table:r:i' = device-local demo bill of PR #12; accepted so an old
       // pending record can still be resolved after an upgrade.
       return onlyKeys(b, ['register_id', 'lines', 'tendered_cents']) && okLines()
-        && b.lines.every((l) => onlyKeys(l, ['product_id', 'quantity', 'unit_price_cents', 'note']) && isInt(l.product_id, 1, Number.MAX_SAFE_INTEGER) && isInt(l.quantity, 1, 999)
+        && b.lines.every((l) => onlyKeys(l, ['product_id', 'quantity', 'unit_price_cents', 'note', 'extras']) && isInt(l.product_id, 1, Number.MAX_SAFE_INTEGER) && isInt(l.quantity, 1, 999)
           && (l.unit_price_cents === undefined || isInt(l.unit_price_cents, 1, 10_000_000))
-          && (l.note === undefined || isText(l.note, 1, 140)))
+          && (l.note === undefined || isText(l.note, 1, 140))
+          && (l.extras === undefined || (Array.isArray(l.extras) && l.extras.length <= MAX_EXTRAS && l.extras.every((x) => isInt(x, 1, Number.MAX_SAFE_INTEGER)))))
         && typeof rec.cartKey === 'string' && /^(walkin:\d+|table:\d+:\d+)$/.test(rec.cartKey);
     }
     const m = /^\/api\/v1\/orders\/([0-9a-f-]{36})\/pay-cash$/.exec(rec.path);
@@ -380,7 +398,7 @@ const saleOnItsWay = () => paymentLocked() || S.bill?.state === 'sending'
  * taken off a second time („Jääb 2“ for 4). The number that stood stays until the payment is over. */
 function askLeft({ again = false } = {}) {
   if (!['express', 'tables'].includes(S.mode) || !S.registerId) return;
-  const basket = S.mode === 'express' ? basketLines().map((ln) => `${ln.product_id}:${ln.quantity}`).join(',') : '';
+  const basket = S.mode === 'express' ? basketLines().flatMap((ln) => [ln.product_id, ...extraIds(ln)].map((id) => `${id}:${ln.quantity}`)).join(',') : '';
   const sig = JSON.stringify([S.registerId, S.mode, S.order?.id, S.order?.version, basket]);
   if (sig === LEFT.sig && !again) return;
   LEFT.sig = sig;
@@ -403,6 +421,7 @@ function addProduct(id) {
   if (S.markSoldOut) { if (p.variants) openVariantDialog(p); else toggleSoldOut(p); return; }
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
   if (p.sold_out) { soldOutNotice(`${p.name} on otsas. Märgi see uuesti müüki nupust „Märgi otsas“.`); return; }
+  if (p.extra) { soldOutNotice(`${p.name} on lisand. Lisa enne toode, siis vajuta selle real „+ Lisand“.`); return; }
   if (p.open_price) { openFreeAmountDialog(p); return; }
   if (p.variants) { openVariantDialog(p); return; }
   editLines((lines) => {
@@ -522,6 +541,67 @@ async function openNoteDialog(p, lineId) {
     c.append(input, chips, save, one, clear);
     input.focus();
   });
+}
+
+// ---------------------------------------------------------------- paid extras
+// Owner 29.12: bacon on the burger. The office says what is offered with a product. A tap on the menu adds the
+// dish at once; the extra is added from its line, to all units or to one of them ("üks peekoniga, teine tavaline").
+async function openExtrasDialog(p, lineId) {
+  if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
+  if (S.mode === 'tables') { await S.orderQueue; if (!$('modal').hidden || paymentLocked()) return; }
+  const line = findLine(lineId);
+  const sent = sentOf(line), free = line ? line.quantity - sent : 0;
+  if (free < 1) return;
+  const was = extraRows(line);
+  const n = new Map(was.map((x) => [x.id, x.n]));
+  // What the line has stays choosable although the office offers it no more.
+  const rows = [...new Set([...(p.extras || []), ...n.keys()])].map((id) => {
+    const x = product(id), has = was.find((w) => w.id === id);
+    return x || has ? { id, name: x?.name || has.name, price: has?.price ?? x.price_cents, out: !x || x.sold_out, had: has?.n || 0 } : null;
+  }).filter(Boolean);
+  openModal((c) => {
+    const title = el('h2', null, 'Lisandid'); title.id = 'dialog-title';
+    const list = el('div', 'variant-list'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', `${p.name}: lisandid`);
+    const full = el('p', 'muted'); full.id = 'extras-full'; full.setAttribute('role', 'status');
+    const drawn = rows.map((x) => {
+      const row = el('div', 'extra-row'); row.dataset.extra = x.name;
+      const add = el('button', 'variant-option'); add.type = 'button';
+      const minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.setAttribute('aria-label', `Vähem: ${x.name}`);
+      const count = el('span', 'qty-count');
+      add.append(el('span', 'variant-name', x.name), el('span', 'variant-price', `${x.out ? 'OTSAS · ' : '+'}${formatEuro(x.price)}`));
+      add.addEventListener('click', () => { n.set(x.id, (n.get(x.id) || 0) + 1); draw(); });
+      minus.addEventListener('click', () => { n.set(x.id, n.get(x.id) - 1); draw(); if (minus.disabled) add.focus(); });
+      row.append(add, minus, count); list.append(row);
+      return () => {
+        const has = n.get(x.id) || 0, all = [...n.values()].reduce((a, b) => a + b, 0);
+        row.classList.toggle('chosen', has > 0);
+        add.setAttribute('aria-label', `Lisa: ${x.name}, ${formatEuro(x.price)}${has ? `, valitud ${has}` : ''}`);
+        add.disabled = all >= MAX_EXTRAS || (x.out && has >= x.had);
+        minus.disabled = has < 1; count.textContent = String(has);
+        full.textContent = all >= MAX_EXTRAS ? `Ühel tootel saab olla kuni ${MAX_EXTRAS} lisandit.` : '';
+      };
+    });
+    const draw = () => drawn.forEach((d) => d());
+    const apply = (units) => {
+      const extras = [...n].flatMap(([id, k]) => Array(k).fill(id));
+      closeModal();
+      if (String(extraIds({ extras })) === String(extraIds(line))) return;            // says the same already
+      editLines((lines) => {
+        const { error } = changeUnits(lines, lineId, units, { extras });
+        if (error) soldOutNotice(error);
+        return !error;
+      }, `${p.name}: lisandid muudetud`);
+    };
+    const save = el('button', 'primary-btn', free > 1 ? `Kõigile (${free} tk)` : 'Valmis'); save.type = 'button'; save.id = 'extras-save';
+    const one = el('button', 'secondary-btn', 'Ainult ühele (1 tk)'); one.type = 'button'; one.id = 'extras-one'; one.hidden = free < 2;
+    const cancel = el('button', 'secondary-btn', 'Loobu'); cancel.type = 'button'; cancel.addEventListener('click', closeModal);
+    save.addEventListener('click', () => apply(free));
+    one.addEventListener('click', () => apply(1));
+    draw();
+    c.append(title, el('p', 'muted', sent ? `${p.name} – köögis on juba ${sent} tk, need jäävad nii. Valik läheb järgmisele ${free} tükile.`
+      : `${p.name} – hind on ühe tüki kohta.`), list, full, save, one, cancel);
+  });
+  document.querySelector('.extra-row .variant-option:not([disabled])')?.focus();
 }
 
 // ------------------------------------------------------------- line discounts
@@ -1001,15 +1081,16 @@ function saveBasket() {
     const lines = S.walkin[S.registerId] || [];
     if (!lines.length) { sessionStorage.removeItem(SS_BASKET); return; }
     // A product's first line is saved under its id, the next ones under "id:2", "id:3".
-    const qty = {}, price = {}, note = {}, seen = {};
+    const qty = {}, price = {}, note = {}, extras = {}, seen = {};
     for (const ln of lines) {
       const n = seen[ln.product_id] = (seen[ln.product_id] || 0) + 1;
       const k = n > 1 ? `${ln.product_id}:${n}` : String(ln.product_id);
       qty[k] = ln.quantity;
       if (ln.unit_price_cents != null) price[k] = ln.unit_price_cents;
       if (ln.note) note[k] = ln.note;
+      if (ln.extras?.length) extras[k] = extraIds(ln);
     }
-    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty, price, note }));
+    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty, price, note, extras }));
   } catch { /* private mode / full: the basket stays in memory as before */ }
 }
 
@@ -1055,6 +1136,8 @@ function restoreBasket() {
     }
     const t = rec.note?.[k];
     if (typeof t === 'string' && t.trim() && t.length <= 200) ln.note = t;
+    const xs = rec.extras?.[k];
+    if (Array.isArray(xs)) ln.extras = xs.filter((x) => p.extras?.includes(x) && product(x)).slice(0, MAX_EXTRAS);
     if (twinOf(lines, ln)) continue;
     ln.line_id = --lineIds;
     lines.push(ln);
@@ -1090,6 +1173,9 @@ function renderBasket() {
     empty.firstChild.setAttribute('aria-hidden', 'true');
     box.append(empty);
   }
+  // The quote answers line by line; an extra is a line of its own right after its dish and stands in the dish's sum here.
+  const sums = S.quote && S.quoteSig === cartSig(lines) ? [] : null;
+  for (const ql of sums ? S.quote.lines : []) if (ql.extra_of) sums[sums.length - 1] += ql.gross_cents; else sums.push(ql.gross_cents);
   for (const [i, { product: p, quantity, line }] of lines.entries()) {
     const name = lineName(p, line);
     const row = el('div', 'cart-row');
@@ -1114,6 +1200,15 @@ function renderBasket() {
       if (nb.disabled) nb.title = 'Köök on selle juba saanud – märkust ei saa muuta';
       nb.addEventListener('click', () => openNoteDialog(p, line.line_id));
       acts.append(nb);
+    }
+    if (p.extras?.length || line.extras?.length) {
+      const xb = el('button', 'extra-btn', '+ Lisand'); xb.type = 'button';
+      xb.dataset.extras = String(p.id);
+      xb.setAttribute('aria-label', `Lisandid: ${name}`);
+      xb.disabled = quantity <= sent;
+      if (xb.disabled) xb.title = 'Köök on selle juba saanud – lisandeid ei saa muuta';
+      xb.addEventListener('click', () => openExtrasDialog(p, line.line_id));
+      acts.append(xb);
     }
     if (tableMode && S.order && p.prep_station) {   // owner 08.12: courses – hold the main, call it later
       const course = line.course ?? null;
@@ -1150,15 +1245,15 @@ function renderBasket() {
     }
     const detail = p.open_price ? `vaba summa ${formatEuro(line.unit_price_cents)}` : `${formatEuro(line.held_price_cents ?? p.price_cents)} / tk`;
     body.append(el('div', 'cart-name', p.name));
+    for (const x of extraRows(line)) body.append(el('div', 'cart-extra', `+ ${extraText(x)} · ${formatEuro(x.price)}${x.n > 1 ? ' / tk' : ''}${product(x.id)?.sold_out ? ' · OTSAS' : ''}`));
     if (note) body.append(el('div', 'cart-note', `↳ ${note}`));
     if (disc) body.append(el('div', 'cart-discount', `Soodustus −${disc.discount_pct} % · ${discountLabel(disc)}`));
     const waits = tableMode && line.held && quantity > sent ? ` · ootab käiku ${line.course}` : '';
     body.append(el('div', 'cart-detail', `${detail}${tableMode && sent ? ` · köögis ${sent}` : ''}${waits}${p.sold_out ? ' · OTSAS' : ''}`), ctr);
     if (acts.childElementCount) body.append(acts);
-    body.classList.toggle('one-action', acts.childElementCount === 1);   // UX-1c: one action shares the quantity row
+    body.classList.toggle('one-action', acts.childElementCount === 1 && !line.extras?.length);   // UX-1c: one action shares the quantity row
     // Line gross from the server quote when available (price × qty is display only).
-    const ql = S.quote && S.quoteSig === cartSig(lines) ? S.quote.lines[i] : null;   // the quote answers line by line
-    row.append(el('span', 'cart-icon', icon), body, el('strong', 'cart-price', ql ? formatEuro(ql.gross_cents) : '…'));
+    row.append(el('span', 'cart-icon', icon), body, el('strong', 'cart-price', sums ? formatEuro(sums[i]) : '…'));
     box.append(row);
   }
   $('send-button').hidden = !tableMode;
@@ -1436,11 +1531,14 @@ function renderProductGrid(root) {
     return path;
   };
   const place = new Map();
-  for (const p of S.products) place.set(p.category, Math.min(place.get(p.category) ?? Infinity, p.category_place ?? Infinity));
+  // An extra has no button of its own: it is added from the line of its dish. Only „Märgi otsas“ shows them.
+  const goods = S.products.filter((p) => !p.extra), extras = S.markSoldOut ? S.products.filter((p) => p.extra) : [];
+  for (const p of goods) place.set(p.category, Math.min(place.get(p.category) ?? Infinity, p.category_place ?? Infinity));
   const groups = layout
     ? [...layout.values()].map(g => ({key: 'menu:' + g.key, label: ancestry(g.key).map(x => x.label).join(' › ')}))
     : [...place.keys()].sort((a, b) => (place.get(a) === place.get(b) ? 0 : place.get(a) - place.get(b))
       || (a === 'Muud') - (b === 'Muud') || a.localeCompare(b, 'et')).map(c => ({key: c, label: c}));
+  if (extras.length) groups.push({key: 'lisandid', label: 'Lisandid'});
   const categories = [{key: 'Kõik', label: 'Kõik'}, ...groups];
   if (!categories.some(c => c.key === S.category)) S.category = 'Kõik';      // its last product is gone: no empty menu
   for (const c of categories) {
@@ -1456,15 +1554,16 @@ function renderProductGrid(root) {
   const entries = layout
     ? S.menu.layout.placements.map(placement => ({p: byId.get(placement.product_id), placement, group: 'menu:' + placement.group_key}))
       .filter(x => x.p).sort((a, b) => at.get(a.group) - at.get(b.group))
-    : S.products.filter(p => !p.variant_of_id || !byId.has(p.variant_of_id))      // a variant is chosen in the base product's dialog
+    : goods.filter(p => !p.variant_of_id || !byId.has(p.variant_of_id))      // a variant is chosen in the base product's dialog
       .map(p => ({p, placement: null, group: p.category}))
       .sort((a, b) => at.get(a.group) - at.get(b.group) || a.p.name.localeCompare(b.p.name, 'et') || a.p.id - b.p.id);
+  entries.push(...extras.map(p => ({p, placement: null, group: 'lisandid'})));
   let shown = null;
   for (const {p, placement, group} of entries) {
     if (group !== shown) { shown = group; const h = el('h3', 'menu-group', groups[at.get(group)].label); h.dataset.group = group; grid.append(h); }
     const label = placement ? placement.label : p.name;
     const b = el('button', 'product'); b.dataset.tone = tone.get(group); b.dataset.group = group; b.type = 'button';
-    b.dataset.product = String(p.id); b.dataset.category = p.category; b.dataset.name = p.name.toLocaleLowerCase('et');
+    b.dataset.product = String(p.id); b.dataset.category = placement ? p.category : group; b.dataset.name = p.name.toLocaleLowerCase('et');
     b.dataset.label = label.toLocaleLowerCase('et');
     if (placement) {
       b.dataset.placement = placement.key;
@@ -1540,7 +1639,7 @@ function filterProducts() {
   const q = input.value.toLocaleLowerCase('et').trim();
   let visible = 0;
   document.querySelectorAll('#product-grid .product').forEach((b) => {
-    const inGroup = S.category === 'Kõik' || (S.menu ? b.dataset.groupPath?.split(' ').includes(S.category) : S.category === b.dataset.category);
+    const inGroup = S.category === 'Kõik' || (S.menu ? (b.dataset.groupPath || b.dataset.group).split(' ').includes(S.category) : S.category === b.dataset.category);
     const ok = inGroup && (b.dataset.name.includes(q) || b.dataset.label.includes(q) || b.dataset.sku.includes(q)
       || (q.length >= 4 && b.dataset.codes.split(' ').some((c) => c.startsWith(q))));
     b.hidden = !ok; if (ok) visible++;
@@ -1776,7 +1875,7 @@ function mutateOrder(apply, okMsg = '') {
     const changed = basketLines();
     if (!apply(changed)) { refreshTableView(); return; }
     // ``line_id`` keeps a line; a row without it is a new one.
-    const lines = changed.sort((a, b) => a.product_id - b.product_id).map((ln) => ({ ...lineBody(ln),
+    const lines = changed.sort((a, b) => a.product_id - b.product_id).map((ln) => ({ ...lineBody(ln), extras: extraIds(ln),
       ...(ln.course ? { course: ln.course } : {}), ...(ln.line_id ? { line_id: ln.line_id } : {}) }));
     const order = S.order;
     S.orderBusy = true; drawBasket();
@@ -1976,6 +2075,7 @@ function renderTicketGrid() {
       if (it.course) li.append(el('span', 'station-tag course-tag', `K${it.course}`));
       if (it.to_table) li.append(el('span', 'station-tag to-table', `→ ${it.to_table}`));   // F66: these units moved
       if (it.ready && !done) li.classList.add('line-done');
+      if (it.extras) li.append(el('div', 'ticket-extra', it.extras));
       if (it.note) li.append(el('div', 'ticket-note', `↳ ${it.note}`));
       list.append(li);
     }
@@ -2762,7 +2862,7 @@ async function openExpressBill(method = 'card', split = false) {
       const left = [...order.lines];
       const named = lines.map((ln) => {
         const at = left.findIndex((x) => x.product_id === ln.product_id);
-        return at < 0 ? ln : { ...ln, line_id: left.splice(at, 1)[0].line_id };
+        return at < 0 ? ln : { extras: [], ...ln, line_id: left.splice(at, 1)[0].line_id };
       });
       ({ data: order } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines: named } }));
     }
@@ -3359,14 +3459,22 @@ function renderRefund(c) {
   for (const ln of r.sale.lines) {
     const remaining = ln.quantity - (ln.refunded_quantity || 0);
     const row = el('div', 'refund-line');
-    const info = el('div'); info.append(el('strong', null, ln.name), el('br'), el('small', null, `Müüdud ${ln.quantity} · tagastatav ${remaining}`));
+    const info = el('div'); info.append(el('strong', null, ln.extra_of ? `+ ${ln.name}` : ln.name), el('br'), el('small', null, `Müüdud ${ln.quantity} · tagastatav ${remaining}`));
     const ctr = el('div', 'cart-controls');
     const n = r.qty[ln.line_no] || 0;
     const minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.disabled = locked || n <= 0; minus.setAttribute('aria-label', `Vähenda tagastust: ${ln.name}`);
     const plus = el('button', 'qty-btn', '+'); plus.type = 'button'; plus.disabled = locked || n >= remaining; plus.setAttribute('aria-label', `Tagasta veel: ${ln.name}`);
     plus.dataset.line = String(ln.line_no);
-    minus.addEventListener('click', () => { r.qty[ln.line_no] = n - 1; r.approvalId = null; renderRefund(c); });
-    plus.addEventListener('click', () => { r.qty[ln.line_no] = n + 1; r.approvalId = null; renderRefund(c); });
+    // A dish comes back with its extras; each of them can still be taken off or added by itself.
+    const set = (k) => {
+      r.qty[ln.line_no] = k;
+      for (const x of r.sale.lines) if (x.extra_of === ln.line_no) {
+        r.qty[x.line_no] = Math.min(x.quantity - (x.refunded_quantity || 0), k * x.quantity / ln.quantity);
+      }
+      r.approvalId = null; renderRefund(c);
+    };
+    minus.addEventListener('click', () => set(n - 1));
+    plus.addEventListener('click', () => set(n + 1));
     ctr.append(minus, el('span', 'qty-count', String(n)), plus);
     row.append(info, ctr);
     c.append(row);

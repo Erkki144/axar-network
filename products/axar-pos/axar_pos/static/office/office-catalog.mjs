@@ -28,6 +28,11 @@ const SAID = [
   [/must be digits only/, () => 'Triipkoodis võivad olla ainult numbrid.'],
   [/someone else changed this product/, () => 'Keegi muutis seda toodet vahepeal. Ava toode nimekirjast uuesti.'],
   [/already has a variant with this name/, () => 'Sellel tootel on sama nimega variant juba olemas.'],
+  [/already has an extra with this name/, () => 'Sellel tootel on sama nimega lisand juba olemas.'],
+  [/an extra has no extras of its own/, () => 'Lisandil endal lisandeid ei ole.'],
+  [/extra name is required/, () => 'Sisesta lisandi nimi, kuni 60 märki.'],
+  [/this product cannot be an extra/, () => 'Seda toodet ei saa lisandiks panna: sellel on variandid, hind küsitakse kassas või see on sama toode.'],
+  [/extra link .+ not found/, () => 'See lisand on juba eemaldatud. Ava toode uuesti.'],
   [/already a group (.+) here/, (m) => `Rühm „${m[1]}“ on siin juba olemas.`],
   [/still has (\d+) active products/, (m) => `Rühmas on veel ${m[1]} toodet. Vii need enne teise rühma.`],
   [/^price list (.+) already exists/, (m) => `Hinnakiri „${m[1]}“ on juba olemas.`],
@@ -248,7 +253,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
             const pick = el('input', 'item-pick'); pick.type = 'checkbox'; pick.value = String(p.id); pick.setAttribute('aria-label', `Vali ${p.name}`);
             const l = el('label', 'grp-pick'); l.append(pick); name.append(l);
           }
-          name.append(button(`${p.sku} · ${p.name}${p.active ? '' : ' (mitteaktiivne)'}`, 'link-btn cat-open', null, async () => {
+          name.append(button(`${p.sku} · ${p.name}${p.kind === 'extra' ? ' · lisand' : ''}${p.active ? '' : ' (mitteaktiivne)'}`, 'link-btn cat-open', null, async () => {
             await openProduct(body, p.id); card.scrollIntoView({ block: 'start' });      // the list may be long
           }));
           tr.append(name, el('td', 'num', p.price_cents == null ? '–' : formatEuro(p.price_cents)), el('td', null, TAX_ET[p.tax_category] || p.tax_category),
@@ -397,7 +402,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
         announce('Tootekaart salvestati'); await openProduct(body, p.id);
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
-    const head = el('div', 'section-label', `Tootekaart: ${p.sku} · ${p.name}${p.kind === 'open_price' ? ' · vaba summa' : ''}`);
+    const head = el('div', 'section-label', `Tootekaart: ${p.sku} · ${p.name}${p.kind === 'open_price' ? ' · vaba summa' : p.kind === 'extra' ? ' · lisand' : ''}`);
     const flags = el('div', 'cat-flags');
     const lab = (input, text) => { const l = el('label', 'cat-check'); l.append(input, el('span', null, text)); return l; };
     flags.append(lab(active, 'Aktiivne'), lab(hidden, 'Peida kassast'));
@@ -419,7 +424,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       return;
     }
     const where = menuUsageBox(p);
-    card.replaceChildren(head, ...said, form, hint, flags, saveBar(save), msg, pricesBox(body, p), stockBox(p), where.box, variantsBox(body, p));
+    card.replaceChildren(head, ...said, form, hint, flags, saveBar(save), msg, pricesBox(body, p), stockBox(p), where.box, variantsBox(body, p), extrasBox(body, p));
     where.load();
   }
 
@@ -517,6 +522,83 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     enterPresses([label, price], add);
     const form = el('div', 'cat-form'); form.append(field('Variandi nimi', label), field('Hind (€)', price));
     box.append(ul, form, saveBar(add), msg);
+    return box;
+  }
+
+  // Owner 29.12: paid extras. The till shows „+ Lisand“ on the line of the dish. One place to type: the name of an extra
+  // that exists already offers that one, any other name makes a new one with its own price (four eyes).
+  function extrasBox(body, p) {
+    const box = el('div', 'cat-variants'); box.id = 'cat-extras';
+    if (!['standard', 'extra'].includes(p.kind)) return box;
+    const list = (rows, name, none) => {
+      const ul = el('ul', 'trace-list extra-admin-list');
+      for (const x of rows) {
+        const li = el('li'); li.dataset.extra = name(x);
+        const off = button('Eemalda', 'link-btn extra-remove', null, async () => {
+          if (x.group_id && !window.confirm(`„${x.name}“ kaob kõigilt rühma „${x.where}“ toodetelt. Eemaldada?`)) return;
+          try {
+            await call(`/api/v1/catalog/extras/${x.link_id}/remove`, { method: 'POST' });
+            announce('Lisand eemaldatud'); await openProduct(body, p.id, { keep: true });
+          } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+        });
+        off.setAttribute('aria-label', `Eemalda: ${name(x)}`);
+        li.append(...(p.kind === 'extra' ? [el('span', null, name(x))] : [button(x.name, 'link-btn extra-open', null, () => openProduct(body, x.id)),
+          el('span', 'muted', ` · ${x.price_cents == null ? 'hind ootab kinnitust' : priceText(x.price_cents)}${x.active ? '' : ' (mitteaktiivne)'}${x.product_id === p.id ? '' : ` · ${x.group_id ? 'rühm' : 'põhitoode'} „${x.where}“`} `)]), off);
+        ul.append(li);
+      }
+      if (!rows.length) ul.append(el('li', 'muted', none));
+      return ul;
+    };
+    const msg = el('div'); msg.id = 'extra-msg'; msg.setAttribute('role', 'status');
+    if (p.kind === 'extra') {
+      box.append(el('div', 'section-label', 'Millega seda lisandit pakutakse'),
+        el('p', 'muted', 'Lisandil ei ole kassas oma nuppu: see lisatakse toote reale.'),
+        list(p.extras.offered_with, (x) => (x.group_id ? `Rühm „${x.where}“` : x.where), 'Mitte ühegagi. Lisa see toote kaardil kastis „Lisandid“.'), msg);
+      return box;
+    }
+    box.append(el('div', 'section-label', 'Lisandid (vabatahtlik valik kassas)'),
+      el('p', 'muted', 'Nt peekon, lisajuust või topeltespresso. Kassas on toote real nupp „+ Lisand“. Uue lisandi hinna kinnitab teine inimene, käibemaks tuleb tootelt.'),
+      list(p.extras.with_it, (x) => x.name, 'Lisandeid pole.'));
+    const name = el('input'); name.id = 'extra-name'; name.maxLength = 60; name.placeholder = 'nt lisajuust'; name.autocomplete = 'off';
+    const known = el('datalist'); known.id = 'extra-known'; name.setAttribute('list', known.id);
+    const price = el('input'); price.id = 'extra-price'; price.placeholder = '0,00'; price.inputMode = 'decimal';
+    const up = []; for (let g = byId(p.group_id); g && !up.includes(g); g = byId(g.parent_id)) up.push(g);
+    const where = select('extra-where', [['', 'Ainult see toode'], ...up.map((g) => [String(g.id), `Kogu rühm „${pathOf(g.id)}“`])], '');
+    const priceField = field('Hind (€)', price), hint = el('p', 'muted'); hint.id = 'extra-hint'; hint.setAttribute('role', 'status');
+    let goods = null;
+    const same = () => (goods || []).find((x) => x.name.toLocaleLowerCase('et') === name.value.trim().toLocaleLowerCase('et')) || null;
+    const look = () => {
+      const x = same(); priceField.hidden = Boolean(x);
+      hint.textContent = x ? `Selline toode on juba olemas (${x.sku}). Lisandina müüakse seda tema enda hinnaga.` : '';
+    };
+    const load = async () => {
+      if (goods) return;
+      const { data } = await call('/api/v1/catalog/products');
+      goods = data.filter((x) => x.id !== p.id && ['standard', 'extra'].includes(x.kind));
+      known.replaceChildren(...goods.filter((x) => x.kind === 'extra').map((x) => Object.assign(el('option'), { value: x.name })));
+      look();
+    };
+    name.addEventListener('focus', () => { load().catch(() => {}); });     // without the list the server still says what is wrong
+    name.addEventListener('input', look);
+    const add = button('Lisa lisand', 'primary-btn', 'extra-add', async () => {
+      const said = name.value.trim();
+      if (!said) { msg.replaceChildren(stateBox('error', 'Sisesta lisandi nimi.')); wrongField(name); return; }
+      try { await load(); } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); return; }
+      const x = same(), cents = parseEuroInput(price.value);
+      if (!x && cents === null) { msg.replaceChildren(stateBox('error', price.value.trim() ? `Vigane hind: ${price.value}` : 'Sisesta lisandi hind.')); wrongField(price); return; }
+      try {
+        await call(`/api/v1/catalog/products/${p.id}/extras`, { method: 'POST', body: {
+          ...(x ? { extra_id: x.id } : { name: said, price_cents: cents }), ...(where.value ? { group_id: Number(where.value) } : {}) } });
+        announce('Lisand lisatud');
+        await openProduct(body, p.id, { keep: true });
+        document.querySelector('#extra-name')?.focus();
+        document.querySelector('#cat-extras')?.append(stateBox('ok', x ? `Lisand „${x.name}“ lisatud.`
+          : `Lisand „${said}“ lisatud. Hind ${priceText(cents)} hakkab kehtima pärast teise inimese kinnitust.`));
+      } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
+    });
+    enterPresses([name, price], add);
+    const form = el('div', 'cat-form'); form.append(field('Lisandi nimi', name), priceField, field('Millega pakutakse', where));
+    box.append(form, known, hint, saveBar(add), msg);
     return box;
   }
 

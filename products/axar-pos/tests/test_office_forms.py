@@ -16,7 +16,7 @@ def test_every_refusal_the_product_form_translates_is_one_the_server_says():
     assert len(said) >= 8
     source = (ROOT / "catalog.py").read_text(encoding="utf-8")
     words = [re.sub(r"\{[^}]*\}", "7", "".join(re.findall(r'"([^"]*)"', m)))
-             for m in re.findall(r"raise (?:Conflict|Forbidden|InvalidCatalog)\((.+?)\)\n", source, re.S)]
+             for m in re.findall(r"raise (?:Conflict|Forbidden|InvalidCatalog|NotFound)\((.+?)\)\n", source, re.S)]
     lost = [r for r in said if not any(re.search(r, w) for w in words)]
     assert not lost, f"catalog.py no longer says: {lost}"
 
@@ -26,7 +26,7 @@ def test_a_redraw_never_starts_the_forms_over():
     assert "newForm ??= newProductBox();" in FORM and FORM.count("newProductBox()") == 2
     calls = re.findall(r"openProduct\(body, [\w.]+(.*?)\);", FORM)
     redraws = [c for c in calls if "keep: true" in c]
-    assert len(redraws) == 4, "render() (for the whole company and for one place), another group and a new variant only redraw the card"
+    assert len(redraws) == 6, "render() (for the whole company and for one place), another group, a new variant and an extra added or removed only redraw the card"
 
 
 def _refusals(name):

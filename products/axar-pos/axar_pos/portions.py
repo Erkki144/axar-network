@@ -16,7 +16,7 @@ from datetime import date
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import inventory
+from . import extras, inventory
 from .models import QTY_SCALE, DiningTable, EventConsumer, Order, OrderLine, OutboxEvent, Product, SaleConsumptionPlan, StockBalance, Warehouse
 
 
@@ -43,6 +43,12 @@ def left(s: Session, tenant_id: str, location_id: int | None, basket: Iterable[t
         .where(Order.tenant_id == tenant_id, OrderLine.tenant_id == tenant_id, Order.location_id == location_id,
                Order.status.in_(("open", "partially_paid")),
                (DiningTable.register_id.is_(None)) | (DiningTable.register_id != register_id)).group_by(OrderLine.product_id))]
+    for raw, count in s.execute(select(OrderLine.extras, OrderLine.quantity).join(Order, Order.id == OrderLine.order_id)
+                                .join(DiningTable, DiningTable.id == Order.table_id)
+                                .where(Order.tenant_id == tenant_id, Order.location_id == location_id, OrderLine.extras.is_not(None),
+                                       Order.status.in_(("open", "partially_paid")),
+                                       (DiningTable.register_id.is_(None)) | (DiningTable.register_id != register_id))):
+        promised += [(x, count) for x in extras.ids(raw)]
     for product, count in promised:
         for item, qty in takes.get(product, {}).items():
             if item in have:

@@ -181,6 +181,22 @@ class Product(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
 
 
+class ProductExtra(Base):
+    """An extra offered with a product, or with every product of a group and its subgroups (``extras.py``)."""
+
+    __tablename__ = "product_extras"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    extra_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("product_groups.id"), nullable=True)
+
+    __table_args__ = (UniqueConstraint("tenant_id", "extra_id", "product_id", name="uq_product_extra_product"),
+                      UniqueConstraint("tenant_id", "extra_id", "group_id", name="uq_product_extra_group"),
+                      CheckConstraint("(product_id IS NULL) <> (group_id IS NULL)", name="ck_product_extra_one_place"))
+
+
 class ProductAvailability(Base):
     """A product marked sold out ("otsas") at one place. The row exists while
     it is sold out; marking it available again deletes the row. No money."""
@@ -506,6 +522,7 @@ class SaleLine(Base):
 
     reporting_group_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     reporting_group_source: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    extra_of: Mapped[int | None] = mapped_column(Integer, nullable=True)      # the line_no of the dish it was sold with
 
     sale: Mapped[Sale] = relationship(back_populates="lines")
 
@@ -864,6 +881,7 @@ class OrderLine(Base):
     discount_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     discount_approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     course: Mapped[int | None] = mapped_column(Integer, nullable=True)   # 1–4; NULL = at once
+    extras: Mapped[str | None] = mapped_column(Text, nullable=True)      # what it is ordered with, on each unit (extras.dump)
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
@@ -910,6 +928,7 @@ class KitchenTicketLine(Base):
     quantity: Mapped[int] = mapped_column(Integer)
     station: Mapped[str | None] = mapped_column(String(16), nullable=True)   # kitchen | bar
     note: Mapped[str | None] = mapped_column(String(140), nullable=True)     # "ilma sibulata"
+    extras: Mapped[str | None] = mapped_column(Text, nullable=True)          # "+ Peekon, + 2 × Juust" on each unit
     # Owner 08.12: the office decides which kitchen (and its printer) makes each line;
     # NULL = not routed (every screen of the place shows it, as before).
     kitchen_id: Mapped[int | None] = mapped_column(ForeignKey("kitchens.id"), nullable=True)

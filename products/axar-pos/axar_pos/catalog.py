@@ -48,7 +48,7 @@ from .models import (
 )
 from .services import Conflict, DomainError, Forbidden, NotFound, set_stock_mode, tax_rate_for
 
-PRODUCT_KINDS = ("standard", "system", "gift_card", "open_price")   # open_price: the cashier types the amount
+PRODUCT_KINDS = ("standard", "system", "gift_card", "open_price", "extra")   # open_price: the cashier types the amount
 STOCK_MODES = ("none", "item", "recipe")
 TAX_CATEGORIES = ("standard", "reduced", "zero")
 MAX_PRICE_CENTS = 10_000_000  # 100 000 € per unit: a typo guard, not a business rule
@@ -164,7 +164,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
     """What a till may sell: active, not hidden, with an approved price here
     (an open-price product needs none: the cashier types the amount).
     ``sold_out``: marked "otsas" at this place."""
-    from . import availability
+    from . import availability, extras
 
     gone = availability.sold_out_ids(s, tenant_id, location_id)
     limit = availability.open_price_limit(s, tenant_id)
@@ -199,6 +199,15 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
     for pid, code in s.execute(barcode_rows.order_by(ProductBarcode.id)):
         codes.setdefault(pid, []).append(code)
 
+    # An extra without an approved price here, hidden, or itself a choice of variants is not offered.
+    rows_x = extras.links(s, tenant_id)
+    offered = extras.offered(rows, rows_x, extras.group_parents(s, tenant_id)) if rows_x else {}
+    here = {p.id for p in rows if not p.hidden_at_till and prices.get(p.id) is not None and p.id not in has_variants}
+    if product_ids is not None and offered:
+        more = {x for xs in offered.values() for x in xs} - set(by_id)
+        here |= {p.id for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.id.in_(more), Product.active.is_(True)))
+                 if not p.hidden_at_till and p.kind != availability.OPEN_PRICE and resolve(s, tenant_id, p, location_id, at)[0] is not None}
+
     def stock_mode_of(p: Product) -> str:
         """A variant without stock settings of its own follows its base (services.stock_source)."""
         if p.stock_mode == "none" and p.variant_of_id in by_id:
@@ -213,6 +222,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
         if price is None and not open_price:
             continue
         out.append({"id": p.id, "sku": p.sku, "name": p.name, "short_name": p.short_name,
+                    "extra": p.kind == extras.EXTRA, "extras": [x for x in offered.get(p.id, []) if x in here],
                     "variants": chooser, "variant_of_id": p.variant_of_id, "variant_label": p.variant_label,
                     "open_price": open_price, "sold_out": p.id in gone,
                     "open_price_max_cents": limit if open_price else None,
@@ -512,6 +522,7 @@ def product_card(s: Session, tenant_id: str, product_id: int, now: datetime) -> 
     variants = [_product_out(v) for v in s.scalars(select(Product).where(
         Product.tenant_id == tenant_id, Product.variant_of_id == p.id).order_by(Product.id))]
     return {**_product_out(p), "barcodes": _barcodes(s, tenant_id, p.id), "prices": prices, "variants": variants,
+            "extras": card_extras(s, tenant_id, p, now),
             "places": place_prices(s, tenant_id, p, now),
             "pending": [version_out(v) for v in s.scalars(
                 select(PriceVersion).where(PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == p.id,
@@ -706,6 +717,94 @@ def create_variant(s: Session, tenant_id: str, base_id: int, *, actor: str, now:
     p.variant_of_id, p.variant_label = base.id, label
     s.flush()
     return p, v
+
+
+def card_extras(s: Session, tenant_id: str, p: Product, now: datetime) -> dict:
+    """The card's part about extras. A dish: what is offered with it and why (``product_id`` / ``group_id`` = where it
+    was said). An extra: with what it is offered."""
+    from . import extras
+
+    rows, parents = extras.links(s, tenant_id), extras.group_parents(s, tenant_id)
+    goods = {x.id: x for x in s.scalars(select(Product).where(
+        Product.tenant_id == tenant_id, Product.id.in_({i for r in rows for i in (r.extra_id, r.product_id) if i})))}
+    paths = group_paths(s, tenant_id)
+    base = goods.get(p.variant_of_id) or (_product(s, tenant_id, p.variant_of_id) if p.variant_of_id else None)
+
+    def row(r) -> dict:
+        x = goods[r.extra_id]
+        v = _latest_approved(s, tenant_id, x.id, None, now)
+        return {"link_id": r.id, "id": x.id, "name": x.name, "active": x.active, "kind": x.kind, "price_cents": v.price_cents if v else
+                x.price_cents if _legacy_applies(s, tenant_id, x) else None,
+                "product_id": r.product_id, "group_id": r.group_id,
+                "where": goods[r.product_id].name if r.product_id else paths.get(r.group_id, "")}
+    if p.kind == extras.EXTRA:
+        return {"with_it": [], "offered_with": [row(r) for r in rows if r.extra_id == p.id]}
+    places = [("product", p.id), *([("product", base.id)] if base else [])]
+    node, seen = p.group_id, set()
+    while node is not None and node not in seen:
+        seen.add(node)
+        places.append(("group", node))
+        node = parents.get(node)
+    mine = {place: [] for place in places}
+    for r in rows:
+        place = ("product", r.product_id) if r.product_id else ("group", r.group_id)
+        if place in mine and r.extra_id != p.id:
+            mine[place].append(row(r))
+    return {"with_it": [r for place in places for r in mine[place]],
+            "offered_with": [row(r) for r in rows if r.extra_id == p.id]}
+
+
+def add_extra(s: Session, tenant_id: str, product_id: int, *, actor: str, now: datetime, extra_id: int | None = None,
+              name: str | None = None, price_cents: int | None = None, group_id: int | None = None) -> tuple[Product, PriceVersion | None]:
+    """Offer an extra with this product, or (``group_id``) with every product of that group. A new one takes the
+    dish's VAT and group; its price is a draft (four eyes). Saying the same again changes nothing."""
+    from . import extras
+    from .models import ProductExtra
+
+    dish = _product(s, tenant_id, product_id)
+    if dish.kind == extras.EXTRA:
+        raise InvalidCatalog("an extra has no extras of its own")
+    if group_id is not None:
+        _group(s, tenant_id, group_id)
+    _turn(s, tenant_id, "extras")
+    rows, version = extras.links(s, tenant_id), None
+    if extra_id is None:
+        name = " ".join((name or "").split())
+        if not name or len(name) > 60:
+            raise InvalidCatalog("extra name is required, max 60 characters")
+        here = {x["id"] for x in card_extras(s, tenant_id, dish, now)["with_it"]}
+        if any(x.lower() == name.lower() for x in s.scalars(select(Product.name).where(Product.tenant_id == tenant_id, Product.id.in_(here)))):
+            raise Conflict("this product already has an extra with this name")
+        x, version = create_product(s, tenant_id, actor=actor, now=now, name=name, base_price_cents=price_cents or 0, kind=extras.EXTRA,
+                                    group_id=dish.group_id, tax_category=dish.tax_category, prep_station="none", reason="lisand")
+    else:
+        x = _product(s, tenant_id, extra_id)
+        if x.kind not in ("standard", extras.EXTRA) or x.id == dish.id or variant_children(s, tenant_id, x.id):
+            raise InvalidCatalog("this product cannot be an extra")
+    place = {"product_id": None, "group_id": group_id} if group_id is not None else {"product_id": dish.id, "group_id": None}
+    if not any((r.extra_id, r.product_id, r.group_id) == (x.id, place["product_id"], place["group_id"]) for r in rows):
+        s.add(ProductExtra(tenant_id=tenant_id, extra_id=x.id, **place))
+        s.flush()
+        _emit_product(s, dish, now, "updated")               # the tills read their menu again
+    return x, version
+
+
+def variant_children(s: Session, tenant_id: str, product_id: int) -> bool:
+    return s.scalar(select(Product.id).where(Product.tenant_id == tenant_id, Product.variant_of_id == product_id).limit(1)) is not None
+
+
+def remove_extra(s: Session, tenant_id: str, link_id: int, *, now: datetime) -> dict:
+    """No longer offered there. Open bills keep what they have; the extra itself and its sales stay."""
+    from .models import ProductExtra
+
+    r = s.scalar(select(ProductExtra).where(ProductExtra.tenant_id == tenant_id, ProductExtra.id == link_id))
+    if r is None:
+        raise NotFound(f"extra link {link_id} not found")
+    was = {"extra": r.extra_id, "product": r.product_id, "group": r.group_id}
+    s.delete(r)
+    s.flush()
+    _emit_product(s, _product(s, tenant_id, was["extra"]), now, "updated")
+    return was
 
 
 def preview_product_change(s: Session, tenant_id: str, product_id: int) -> dict:

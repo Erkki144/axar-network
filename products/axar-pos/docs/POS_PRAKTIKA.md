@@ -87,7 +87,7 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 
 | # | Võimekus | Miks oluline | Kuidas tehakse (tavapraktika) |
 |---|---|---|---|
-| 1 | **Modifikaatorid ja märkused** (variandid tehtud, vt 4.10; märkus 07.12) („ilma sibulata“, „kaerapiim +0,50“, küpsusaste) | ilma nendeta helistab ettekandja kööki või kirjutab paberile | toote juures on modifikaatorite grupid. Kohustuslikud (*forced*: vali 1) avanevad kohe toote lisamisel, valikulised (*optional*) on nupu taga. Hind võib muutuda. Rida läheb piletile koos modifikaatoritega |
+| 1 | **Modifikaatorid ja märkused** (variandid tehtud, vt 4.10; märkus 07.12; lisandid 4.14) („ilma sibulata“, „kaerapiim +0,50“, küpsusaste) | ilma nendeta helistab ettekandja kööki või kirjutab paberile | toote juures on modifikaatorite grupid. Kohustuslikud (*forced*: vali 1) avanevad kohe toote lisamisel, valikulised (*optional*) on nupu taga. Hind võib muutuda. Rida läheb piletile koos modifikaatoritega |
 | 2 | **Käigud: hoia / saada** (*course, hold & fire*) (tehtud 08.12, vt 4.11) | eelroog ja pearoog ei tohi tulla korraga | real on käigu number. „Saada“ saadab 1. käigu, teised jäävad ootele („HOIA“). Ettekandja vajutab „Fire käik 2“ |
 | 3 | **Istekohad ja arve jagamine toodete järgi** (jagamine teise lauda tehtud, vt 4.6) | seltskond maksab „igaüks oma“ | rida saab istekoha numbri. „Jaga arve“ teeb istekohtade kaupa eraldi arved või lohistab tooteid arvete vahel |
 | 4 | **Tühistus vs kompensatsioon põhjusega** (tühistus tehtud, vt 4.1) (*void* enne kööki, *comp* pärast) | kao- ja pettusekontroll | void saadetud real nõuab juhataja PIN-i ja põhjust, köök saab „TÜHISTATUD“ pileti. Comp jätab rea alles 0-hinnaga ja läheb aruandesse eraldi |
@@ -373,6 +373,22 @@ Teekonnal leitud ja parandatud lüngad:
 Kontrollitakse käsitsi arvutatud summadega: käive, käibemaks, sularaha, laojääk, omahind.
 **Lahtine:** raamatupidamisse saatmine koos vastuvõtja kinnitusega (ACK) puudub main'is
 (AXAR CONNECT #8); R8 näitab kirjeid ootel ja test kontrollib, et ootel on täpselt 3.
+
+### 4.14 Lisandid – vabatahtlik ja tasuline (29.12)
+
+Teine pool omaniku otsusest „variandid + lisandid“. Lisand on **oma toode** (hind nelja silmaga, käibemaks, laoseos, aruanne), liik
+`extra`: kassas oma nuppu ei ole, müüakse ainult koos tootega. Ka tavaline toode (kaste, mida müüakse eraldi) võib olla lisand.
+Kontoris öeldakse tootekaardil, millega seda pakutakse: ainult see toode või kogu rühm koos alamrühmadega. Variant saab ka põhitoote lisandid.
+
+- **Kassas** lisab puudutus toote kohe, akent ette ei tule. Real on „+ Lisand“: puudutus lisab ühe, „−“ võtab ära, „Kõigile“ või
+  „Ainult ühele“. Kuni 10 lisandit ühel tootel. Köögis oleval real lisandeid muuta ei saa.
+- **Arvel** on lisand toote rea osa (`order_lines.extras`), mitte eraldi rida. Seepärast liigub see kaasa jagamisel, liitmisel, laua
+  tõstmisel, tühistamisel ja kööki. Hind jääb arvele selliseks, nagu see lisamisel oli.
+- **Müügil** saab iga lisand oma rea kohe toote järel (`sale_lines.extra_of`), sama soodustusega. Käibemaks, ladu, tagastus,
+  aruanded ja võrguta kassa töötavad sellega nagu iga teise reaga. Tagastusel pakutakse toote lisandid kaasa; neid saab muuta.
+- **Vanem kassa**, mis lisanditest ei tea, muudab kogust ja lisandid jäävad reale alles.
+
+Ei ole veel: kohustuslik valik mitme hulgast lisandite rühmana („vali 2 lisandit“), tasuta lisandid kuni N tükini.
 
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 

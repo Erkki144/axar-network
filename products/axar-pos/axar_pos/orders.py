@@ -15,6 +15,7 @@ Invariants:
 from __future__ import annotations
 
 import dataclasses
+from collections import Counter
 import hashlib
 import json
 import uuid
@@ -24,7 +25,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import events, services
+from . import events, extras, services
 from .config import Settings
 from .models import (DiningTable, Kitchen, KitchenLineDelivery, KitchenLineMove, KitchenRoute, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderLineMove, OrderVoid, Payment, Product,
                      Refund, Register, Sale, SaleLine)
@@ -202,7 +203,8 @@ def _made_for(ln: OrderLine) -> tuple:
     """The kitchen's ticket lines of this bill line: same product, note and course (both are locked
     once sent, and no two lines of a bill share all three unless their typed price differs)."""
     return (KitchenTicketLine.product_id == ln.product_id, KitchenTicketLine.note.is_not_distinct_from(ln.note),
-            KitchenTicketLine.course.is_not_distinct_from(ln.course), KitchenTicket.kind != "void")
+            KitchenTicketLine.course.is_not_distinct_from(ln.course),
+            KitchenTicketLine.extras.is_not_distinct_from(extras.on_line(ln.extras)), KitchenTicket.kind != "void")
 
 
 def _move_units(s: Session, tenant_id: str, from_id: str, to_id: str, now: datetime,
@@ -332,12 +334,13 @@ class _Want:
     note: str | None = None
     course: int | None = None
     line_id: int | None = None
+    extras: tuple[int, ...] | None = None      # None = the till says nothing about them: the line keeps its own
     line: OrderLine | None = None
 
 
 def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
               lines: list[tuple], now: datetime) -> Order:
-    """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents[, note[, course[, line_id]]]])]``.
+    """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents[, note[, course[, line_id[, extras]]]]])]``.
 
     The third element is the typed amount of an open-price product ("vaba
     summa"), the fourth a kitchen note ("ilma sibulata"). A product marked sold
@@ -364,9 +367,10 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
             w.line = _line(s, order, expected_version, w.product_id, w.line_id)
             if w.line is None and w.line_id is not None:
                 raise InvalidOrder("this line is not on the bill")
+        w.extras = tuple(sorted(w.extras)) if w.extras is not None else extras.ids(w.line.extras) if w.line else ()
     kept = {w.line.id: w for w in want if w.line is not None}
     if (len(kept) != sum(w.line is not None for w in want)
-            or len({(w.product_id, w.note, w.course, w.unit_price_cents) for w in want}) != len(want)):
+            or len({(w.product_id, w.note, w.course, w.unit_price_cents, w.extras) for w in want}) != len(want)):
         raise InvalidOrder("the same item is listed twice: raise its quantity, or give the lines different notes")
     goods: dict[int, Product] = {}
     for w in want:
@@ -375,10 +379,16 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
         if p is None:
             raise NotFound(f"product {w.product_id} not found")
         availability.check_open_price(s, tenant_id, p, w.unit_price_cents)
-    now_on: dict[int, int] = {}
-    for ln in order.lines:
-        now_on[ln.product_id] = now_on.get(ln.product_id, 0) + ln.quantity
-    more = [pid for pid in goods if sum(w.quantity for w in want if w.product_id == pid) > now_on.get(pid, 0)]
+    now_on: Counter[int] = Counter()
+    wanted: Counter[int] = Counter()
+    for count, rows in ((now_on, [(ln.product_id, ln.quantity, extras.ids(ln.extras)) for ln in order.lines]),
+                        (wanted, [(w.product_id, w.quantity, w.extras) for w in want])):
+        for pid, quantity, with_it in rows:
+            for x in (pid, *with_it):
+                count[x] += quantity
+    more = [pid for pid in wanted if wanted[pid] > now_on[pid]]
+    extras.require_offered(s, tenant_id, [(w.product_id, w.quantity, w.extras) for w in want
+                                          if w.line is None or w.extras != extras.ids(w.line.extras)])
     availability.require_available(s, tenant_id, order.location_id, more, now)
     # The price each product already has on this bill, from a line that stays.
     prices = {} if order.table.kind == "express" else {
@@ -387,6 +397,13 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
         if pid not in prices:
             prices[pid] = (catalog.resolve(s, tenant_id, goods[pid], order.location_id, now)[0]
                            if any(w.unit_price_cents is None for w in want if w.product_id == pid) else None, now)
+    held_extras = {} if order.table.kind == "express" else {
+        x.product_id: x for ln in order.lines if ln.id in kept for x in extras.load(ln.extras)}
+    for pid in {x for w in want for x in w.extras} - set(held_extras):
+        p = s.scalar(select(Product).where(Product.id == pid, Product.tenant_id == tenant_id, Product.active.is_(True)))
+        if p is None:
+            raise NotFound(f"product {pid} not found")
+        held_extras[pid] = extras.Extra(pid, p.name, catalog.price_for(s, tenant_id, p, order.location_id, now), now)
     _bump(s, tenant_id, order_id, expected_version, now)
     for ln in order.lines:
         w = kept.get(ln.id)
@@ -396,6 +413,9 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
         if w and ln.sent_quantity and w.note != ln.note:
             s.rollback()
             raise NoteLocked("the kitchen already has this item; its note can no longer change")
+        if w and ln.sent_quantity and w.extras != extras.ids(ln.extras):
+            s.rollback()
+            raise NoteLocked("the kitchen already has this item; its extras can no longer change")
         if w and ln.sent_quantity and w.course != ln.course:
             s.rollback()
             raise CourseLocked("the kitchen already has this item; its course can no longer change")
@@ -409,6 +429,7 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
             s.add(ln)
         ln.quantity, ln.unit_price_cents, ln.note, ln.course = w.quantity, w.unit_price_cents, w.note, w.course
         ln.held_price_cents, ln.priced_at = prices[w.product_id]
+        ln.extras = extras.dump([held_extras[x] for x in w.extras])
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     s.commit()
     return get_order(s, tenant_id, order_id)
@@ -494,7 +515,8 @@ def send_to_kitchen(s: Session, tenant_id: str, order_id: str, expected_version:
         name = s.scalar(select(Product.name).where(Product.id == ln.product_id))
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=name,
                                 quantity=ln.quantity - ln.sent_quantity, station=stations[ln.product_id],
-                                note=ln.note, kitchen_id=route(stations[ln.product_id]), course=ln.course))
+                                note=ln.note, extras=extras.on_line(ln.extras),
+                                kitchen_id=route(stations[ln.product_id]), course=ln.course))
         ln.sent_quantity = ln.quantity
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
@@ -565,7 +587,8 @@ def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime
     key = f"sale:{sale_id}"
     if plan is not None and sale is not None and (plan.register is not None or not any(plan.stations.values())):
         stations, route, reg = plan.stations, plan.route, plan.register
-        made = [ln for ln in sale.lines if stations.get(ln.product_id)]
+        lines = sale.lines
+        made = [ln for ln in lines if stations.get(ln.product_id) and not ln.extra_of]
         if not made:
             return None
     else:
@@ -577,7 +600,7 @@ def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime
         lines = list(s.scalars(select(SaleLine).where(SaleLine.sale_id == sale_id).order_by(SaleLine.line_no)))
         stations = dict(s.execute(select(Product.id, Product.prep_station).where(
             Product.tenant_id == tenant_id, Product.id.in_([ln.product_id for ln in lines]))).all())
-        made = [ln for ln in lines if stations.get(ln.product_id)]
+        made = [ln for ln in lines if stations.get(ln.product_id) and not ln.extra_of]
         if not made:
             return None
         reg = s.scalar(select(Register).where(Register.id == sale.register_id))
@@ -591,6 +614,8 @@ def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime
     for ln in made:
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=ln.name,
                                 quantity=ln.quantity, station=stations[ln.product_id], note=ln.note,
+                                extras=extras.words([x.name for x in lines if x.extra_of == ln.line_no
+                                                     for _ in range(x.quantity // ln.quantity)]),
                                 kitchen_id=route(stations[ln.product_id])))
     _ticket_event(s, ticket, "kitchen.ticket.created", now, version=1)
     return ticket
@@ -969,9 +994,11 @@ def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, 
                        .order_by(KitchenTicket.ticket_no.desc()).limit(1))
     s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=product_id, name=product.name,
                             quantity=quantity, station=product.prep_station, note=stop[:140],
+                            extras=extras.on_line(line.extras),
                             kitchen_id=made_at))
     v = OrderVoid(id=str(uuid.uuid4()), tenant_id=tenant_id, order_id=order_id, ticket_id=ticket.id,
-                  product_id=product_id, name=product.name, quantity=quantity, reason_code=reason_code,
+                  product_id=product_id, quantity=quantity, reason_code=reason_code,
+                  name=" ".join(filter(None, (product.name, extras.on_line(line.extras))))[:200],
                   reason_text=text, voided_by=actor, approved_by=approved_by, approval_id=approval_id,
                   created_at=now)
     s.add(v)
@@ -1152,7 +1179,10 @@ def _partner(ln: OrderLine, there: list[OrderLine], doing: str) -> OrderLine | N
         raise LinesConflict("both bills have the same item with a typed amount: pay the bills separately")
     if any(x.held_price_cents != ln.held_price_cents for x in same):
         raise LinesConflict(f"{doing} would change the amount owed (an item has different prices): pay the bills separately")
-    other = next((x for x in same if (x.note, x.course) == (ln.note, ln.course)), None)
+    paid = {e.product_id: e.held_price_cents for x in there for e in extras.load(x.extras)}
+    if any(paid.get(e.product_id, e.held_price_cents) != e.held_price_cents for e in extras.load(ln.extras)):
+        raise LinesConflict(f"{doing} would change the amount owed (an extra has different prices): pay the bills separately")
+    other = next((x for x in same if (x.note, x.course, extras.ids(x.extras)) == (ln.note, ln.course, extras.ids(ln.extras))), None)
     if other is not None and (other.discount_pct, other.discount_reason) != (ln.discount_pct, ln.discount_reason):
         raise LinesConflict("the same item has a different discount on the two bills: align them first")
     return other
@@ -1307,7 +1337,7 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
                             discount_pct=ln.discount_pct, discount_reason=ln.discount_reason,
                             discount_text=ln.discount_text, discount_by=ln.discount_by,
                             discount_approved_by=ln.discount_approved_by,
-                            held_price_cents=ln.held_price_cents, priced_at=ln.priced_at))
+                            held_price_cents=ln.held_price_cents, priced_at=ln.priced_at, extras=ln.extras))
         if ln.quantity <= 0:
             s.delete(ln)
         s.add(OrderLineMove(tenant_id=tenant_id, from_order_id=order_id, to_order_id=dst.id, product_id=ln.product_id,

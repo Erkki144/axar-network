@@ -97,7 +97,7 @@ class BillState:
 
 
 def _lines(order: Order) -> list[services.LineRequest]:
-    return [services.line_request(ln) for ln in order.lines]
+    return services.with_extras([services.line_request(ln) for ln in order.lines])
 
 
 def bill_state(s: Session, tenant_id: str, order: Order, now: datetime, settings: Settings) -> BillState:
@@ -551,6 +551,11 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
             if rq.held_price_cents is not None and rq.unit_price_cents is None and rq.priced_at is not None
             and catalog.resolve(s, tenant_id, s.get(Product, ln.product_id), order.location_id, made_at,
                                 before=prices_before)[0] != rq.held_price_cents]
+    # The bill's own line each receipt line comes from: a dish and its extras come from one.
+    on_bill: list[OrderLine] = []
+    dishes = iter(order.lines)
+    for ln in lines:
+        on_bill.append(on_bill[-1] if ln.extra_of else next(dishes))
     total = sum(x.gross_cents for x in lines)
     if total != st.total:
         raise BillChanged("prices changed while settling; reload the bill")
@@ -597,14 +602,14 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                             "cashier_id": actor, "order_id": order.id, "local_time": now.isoformat(),
                             "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                               else []) for ln, rq in zip(lines, _lines(order))],
-                            **stock_modes, **({"held": held} if held else {}),
+                            **stock_modes, **({"held": held} if held else {}), **services.extra_lines(lines),
                             "reporting_group_paths": reporting_groups.wire(lines),
                             "tenders": [[p.method, p.amount_cents] for p in st.payments
                                         if p.status in ("captured", "pending")],
                             "table": {"kind": order.table.kind, "code": order.table.code, "name": order.table.name},
                             "payments": [_till_payment(s, settings, p) for p in st.payments
                                          if p.status in ("captured", "pending")],
-                            **({"discounts": [_till_discount(ln, ol) for ln, ol in zip(lines, order.lines) if ln.discount_pct]}
+                            **({"discounts": [_till_discount(ln, ol) for ln, ol in zip(lines, on_bill, strict=True) if ln.discount_pct]}
                                if any(ln.discount_pct for ln in lines) else {}),
                             "expect": {"total_cents": total, "cash_due_cents": sale.cash_due_cents,
                                        "register_receipt_no": register_receipt_no,
@@ -720,12 +725,20 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
         return {} if d is None else {"discount_pct": d.pct, "discount_reason": d.reason, "discount_text": d.text,
                                      "discount_by": d.by, "discount_approved_by": d.approved_by}
 
+    def with_it(line_no: int) -> str | None:
+        return extras.dump([extras.Extra(x.product_id, names[x.product_id], x.held_price_cents, x.priced_at)
+                            for x in lines if x.extra_of == line_no for _ in range(x.quantity // lines[line_no - 1].quantity)])
+
+    from . import extras
+    names = dict(s.execute(select(Product.id, Product.name).where(
+        Product.tenant_id == tenant_id, Product.id.in_({x.product_id for x in lines if x.extra_of}))).all())
     order = Order(id=order_id, tenant_id=tenant_id, location_id=register.location_id,
                   table_id=_till_table(s, tenant_id, register, table_code), status="paid", version=1,
                   opened_by=cashier_id, created_at=made_at, updated_at=made_at,
                   lines=[OrderLine(tenant_id=tenant_id, product_id=ln.product_id, quantity=ln.quantity,
                                    unit_price_cents=ln.unit_price_cents, held_price_cents=ln.held_price_cents,
-                                   priced_at=ln.priced_at, **given(no)) for no, ln in enumerate(lines, start=1)])
+                                   priced_at=ln.priced_at, extras=with_it(no), **given(no))
+                         for no, ln in enumerate(lines, start=1) if not ln.extra_of])
     s.add(order)
     s.flush()
     for d_id in sorted({drawer.id, *(t.drawer_id for t in tenders if t.method == "cash")}):

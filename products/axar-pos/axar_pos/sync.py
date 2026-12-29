@@ -215,6 +215,27 @@ def _held_prices(s: Session, tenant_id: str, location_id: int, payload: dict, ma
     return out
 
 
+def _extra_lines(payload: dict, lines: list) -> dict[int, int]:
+    """{line_no: the dish's line_no} of a till's sale: right after the dish, a whole number on each unit, and with
+    the dish's discount. Nothing else is asked: the goods, their prices and the total are proved as for every line."""
+    rows, out = payload.get("extra_of"), {}
+    if rows is None:
+        return out
+    if not isinstance(rows, list):
+        raise _Quarantine("invalid payload: extras")
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 2:
+            raise _Quarantine("invalid payload: extras")
+        no = _integer(row[0], "extra line", minimum=2, maximum=len(lines))
+        dish = _integer(row[1], "extra of line", minimum=1, maximum=no - 1)
+        a, b = lines[dish - 1], lines[no - 1]
+        if (no in out or dish in out or any(out.get(k) != dish for k in range(dish + 1, no)) or b.quantity % a.quantity
+                or b.unit_price_cents is not None or (a.discount_pct, a.discount_reason) != (b.discount_pct, b.discount_reason)):
+            raise _Quarantine("invalid payload: extras")
+        out[no] = dish
+    return out
+
+
 def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
                prices_before: datetime | None = None, discounts: dict[int, payments.TillDiscount] | None = None,
                accepted_by: tuple[str, frozenset[int]] | None = None) -> tuple[Register, list, datetime, datetime | None, list[int]]:
@@ -239,6 +260,8 @@ def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dic
         lines.append(services.LineRequest(pid, qty, typed, discount_pct=off and off.pct, discount_reason=off and off.reason))
     if not lines:
         raise _Quarantine("sale without lines")
+    for no, dish in _extra_lines(payload, lines).items():
+        lines[no - 1] = dataclasses.replace(lines[no - 1], extra_of=dish)
     held = _held_prices(s, tenant_id, reg.location_id, payload, made_at)
     lines = [dataclasses.replace(ln, held_price_cents=held[i][0], priced_at=held[i][1]) if i in held else ln
              for i, ln in enumerate(lines, start=1)]
