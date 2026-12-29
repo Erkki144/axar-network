@@ -523,55 +523,55 @@ td > .cnt-at { margin-left: 8px; }
 .people-form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); gap:.65rem; max-width:1100px; align-items:end; }
 .people-form-grid > div { min-width:0; }
 .people-week-cell { display:flex; flex-direction:column; gap:.25rem; min-width:105px; }
-.people-week-cell .secondary-btn { white-space:normal; text-align:left; font-size:.85rem; }
+.people-week-cell .secondary-btn { white-space:normal; text-align:left; font-size:14px; }
 /* PEOPLE: compact mobile summary cards, not a cropped financial table. */
 .people-quick { margin: .25rem 0 1rem; }
 .people-editor-title { grid-column:1/-1; font-weight:600; margin:0; }
-.people-saved { color:#176653; font-weight:600; }
+.people-saved { color:var(--ok); font-weight:600; }
 @media(max-width:650px) {
   #people-result, #people-labour, #people-live-staff { display:block; min-width:0; }
   :is(#people-result,#people-labour,#people-live-staff) thead { position:absolute; width:1px;height:1px; overflow:hidden; clip-path:inset(50%); }
   :is(#people-result,#people-labour,#people-live-staff) tbody { display:grid; gap:.65rem; }
-  :is(#people-result,#people-labour,#people-live-staff) tbody tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45rem; border:1px solid #c9dcd5; border-radius:12px; background:#fff; padding:.7rem; }
+  :is(#people-result,#people-labour,#people-live-staff) tbody tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45rem; border:1px solid var(--edge); border-radius:12px; background:var(--white); padding:.7rem; }
   :is(#people-result,#people-labour,#people-live-staff) tbody td { display:block; border:0; padding:0; text-align:left; overflow-wrap:anywhere; }
-  :is(#people-result,#people-labour,#people-live-staff) tbody td:first-child { grid-column:1/-1; font-weight:700; font-size:1.04rem; }
-  :is(#people-result,#people-labour,#people-live-staff) tbody td:not(:first-child)::before { content:attr(data-label); display:block; color:#4d625d; font-size:.73rem; font-weight:400; white-space:normal; }
+  :is(#people-result,#people-labour,#people-live-staff) tbody td:first-child { grid-column:1/-1; font-weight:700; font-size:16px; }
+  :is(#people-result,#people-labour,#people-live-staff) tbody td:not(:first-child)::before { content:attr(data-label); display:block; color:var(--muted); font-size:12px; font-weight:400; white-space:normal; }
   #people-result tbody td:nth-last-child(2) { font-weight:700; }
 }
 .people-roster-filter { display:flex; gap:.7rem; flex-wrap:wrap; align-items:end; margin:.6rem 0; }
 .people-roster-filter .inv-field { min-width:min(100%,210px); }
 .people-roster-filter p { flex:1 1 200px; margin:0; }
 .people-week-cell .people-shift-tile { display:grid; gap:.1rem; padding:.45rem .5rem; min-width:0; max-width:100%; overflow:hidden; }
-.people-shift-hours { font-size:.83rem; white-space:nowrap; }
-.people-shift-job { font-size:.73rem; font-weight:500; line-height:1.2; overflow-wrap:anywhere; }
-.people-shift-badge { font-size:.64rem; font-weight:600; color:#52655e; }
-.people-week-cell .people-shift-other { border-style:dashed; background:#f7f8f2; }
-.people-shift-published{border:1px solid #dcbf83;border-radius:8px;padding:.4rem;font-size:.73rem;color:#765314;background:#fff7e6;overflow-wrap:anywhere}
+.people-shift-hours { font-size:13px; white-space:nowrap; }
+.people-shift-job { font-size:12px; font-weight:500; line-height:1.2; overflow-wrap:anywhere; }
+.people-shift-badge { font-size:12px; font-weight:600; color:var(--quiet); }
+.people-week-cell .people-shift-other { border-style:dashed; background:var(--paper); }
+.people-shift-published{border:1px solid var(--warn-line);border-radius:8px;padding:.4rem;font-size:12px;color:var(--warn);background:var(--warn-soft);overflow-wrap:anywhere}
 .people-shared-weights{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:.5rem}
 #people-shared-costs td:nth-child(4){white-space:normal;overflow-wrap:anywhere;text-align:left}
-@media(max-width:650px){#people-shared-day{display:block;min-width:0}#people-shared-day thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#people-shared-day tbody{display:grid;gap:.55rem}#people-shared-day tbody tr{display:grid;grid-template-columns:1fr 1fr;border:1px solid #c9dcd5;border-radius:12px;background:white;padding:.7rem;gap:.4rem}#people-shared-day td{display:block;border:0;text-align:left;padding:0;white-space:normal}#people-shared-day td:first-child{grid-column:1/-1;font-weight:700}#people-shared-day td:not(:first-child)::before{content:attr(data-label);display:block;font-size:.73rem;color:#4d625d;font-weight:400}}
+@media(max-width:650px){#people-shared-day{display:block;min-width:0}#people-shared-day thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#people-shared-day tbody{display:grid;gap:.55rem}#people-shared-day tbody tr{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--edge);border-radius:12px;background:white;padding:.7rem;gap:.4rem}#people-shared-day td{display:block;border:0;text-align:left;padding:0;white-space:normal}#people-shared-day td:first-child{grid-column:1/-1;font-weight:700}#people-shared-day td:not(:first-child)::before{content:attr(data-label);display:block;font-size:12px;color:var(--muted);font-weight:400}}
 /* PEOPLE interaction requirements: reliable touch targets and visible focus. */
 .people-quick button,.people-form-grid button,.people-week-cell button{min-height:48px;min-width:44px}
 .people-form-grid input:not([type=checkbox]),.people-form-grid select{min-height:48px}
 .people-form-grid[hidden],.people-form-grid button[hidden]{display:none!important}
 .people-form-grid label:has(input[type=checkbox]){min-height:48px;cursor:pointer}
-.people-quick button:focus-visible,.people-form-grid :is(button,input,select):focus-visible,.people-week-cell button:focus-visible{outline:3px solid #19766b;outline-offset:3px}
+.people-quick button:focus-visible,.people-form-grid :is(button,input,select):focus-visible,.people-week-cell button:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
 .office-app .people-form-grid button,.office-app .people-quick button,.office-app .people-week-cell button{min-height:48px;min-width:44px}
-.people-settings-form{max-width:780px;padding:.8rem;border:1px solid #c9dcd5;border-radius:12px;background:#fff;margin:.65rem 0 1rem;align-items:end}
+.people-settings-form{max-width:780px;padding:.8rem;border:1px solid var(--edge);border-radius:12px;background:var(--white);margin:.65rem 0 1rem;align-items:end}
 .people-settings-form>div:empty{display:none}
 .people-settings-form .primary-btn,.people-settings-form .secondary-btn{align-self:end}
 /* All PEOPLE data must remain readable on phone and narrow tablet. The
    seven-column roster is the one deliberate horizontally scrollable view. */
 .office-app .people-table button{min-height:48px;min-width:44px}
-.office-app .people-table button:focus-visible{outline:3px solid #19766b;outline-offset:3px}
+.office-app .people-table button:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
 @media(max-width:900px){
  .people-table:not(#people-week){display:block;width:100%;min-width:0!important}
  .people-table:not(#people-week) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
  .people-table:not(#people-week) tbody{display:grid;gap:.65rem;min-width:0}
- .people-table:not(#people-week) tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem;border:1px solid #c9dcd5;border-radius:12px;background:#fff;padding:.75rem;min-width:0}
+ .people-table:not(#people-week) tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem;border:1px solid var(--edge);border-radius:12px;background:var(--white);padding:.75rem;min-width:0}
  .people-table:not(#people-week) tbody td{display:block;min-width:0;border:0;padding:0;text-align:left;overflow-wrap:anywhere;white-space:normal}
- .people-table:not(#people-week) tbody td:first-child{grid-column:1/-1;font-weight:700;font-size:1.04rem}
- .people-table:not(#people-week) tbody td:not(:first-child)::before{content:attr(data-label);display:block;color:#4d625d;font-size:.73rem;font-weight:400;white-space:normal}
+ .people-table:not(#people-week) tbody td:first-child{grid-column:1/-1;font-weight:700;font-size:16px}
+ .people-table:not(#people-week) tbody td:not(:first-child)::before{content:attr(data-label);display:block;color:var(--muted);font-size:12px;font-weight:400;white-space:normal}
  .people-table:not(#people-week) tbody td[data-label=""]{grid-column:1/-1}
  .people-table:not(#people-week) tbody td[data-label=""]::before{display:none}
  .people-table:not(#people-week) tbody td[data-label=""] button{width:100%}
