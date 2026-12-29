@@ -89,3 +89,37 @@ def test_every_view_of_the_till_is_tidy(browser, srv, w, h):
         if view == "kitchen":
             start, ready = p.locator(".ticket-start").first.bounding_box(), p.locator(".ticket-ready").first.bounding_box()
             assert ready["y"] - start["y"] - start["height"] >= 8
+
+
+def test_a_published_menu_stands_in_its_own_groups_and_names(browser, srv):
+    """The published menu (its groups, its order, its names) and the headings, colours and „Jääb“ of the grid are one view."""
+    ids = {x["name"]: x["id"] for x in call(srv, "GET", "/api/v1/catalog/products")}
+    reg = call(srv, "GET", "/api/v1/registers")[0]
+    loc = reg["location"]["id"]
+    put = [("k1", "hot", "Kohv", "Kohv majale"), ("s1", "food", "Päevasupp", "Tänane supp"), ("k2", "hot", "Latte", "Latte"),
+           ("k3", "extra", "Kohv", "Kohv kaasa")]                     # one product twice; the groups take turns in the list
+    layout = {"groups": [{"key": "food", "label": "Toit"}, {"key": "hot", "label": "Joogid"},
+                         {"key": "extra", "label": "Kaasa", "parent_key": "hot"}],
+              "placements": [{"key": k, "group_key": g, "product_id": ids[n], "label": label} for k, g, n, label in put]}
+    draft = call(srv, "PUT", f"/api/v1/catalog/menu/{loc}", {"expected_version": 0, "layout": layout})
+    call(srv, "POST", f"/api/v1/catalog/menu/{loc}/publish", {"version": draft["version"]})
+    p = browser.new_context(viewport={"width": 1280, "height": 800}).new_page()
+    p.goto(f"{srv.base}/one/")
+    p.wait_for_selector("#product-grid .product")
+    if p.locator("#open-drawer").is_visible():
+        open_drawer(p)
+    whole = ["[Toit]", "Tänane supp", "[Joogid]", "Kohv majale", "Latte", "[Joogid › Kaasa]", "Kohv kaasa"]
+    assert p.evaluate(SEEN) == whole
+    assert p.locator(".category-btn").all_inner_texts() == ["Kõik", "Toit", "Joogid", "Joogid › Kaasa"]
+    p.fill("#product-search", "kaasa")
+    assert p.evaluate(SEEN) == ["[Joogid › Kaasa]", "Kohv kaasa"]
+    p.fill("#product-search", "")
+    p.locator(".category-btn", has_text="Joogid").first.click()       # with what stands under it
+    assert [x for x in p.evaluate(SEEN) if x[0] != "["] == ["Kohv majale", "Latte", "Kohv kaasa"]
+    p.locator('[data-placement="k3"]').click()
+    expect(p.locator("#basket-count")).to_have_text("1")
+    # both tiles of the product say that it is sold out, each under its own name
+    call(srv, "PUT", f"/api/v1/registers/{reg['id']}/sold-out", {"product_id": ids["Kohv"], "sold_out": True})
+    for key, label in (("k1", "Kohv majale"), ("k3", "Kohv kaasa")):
+        expect(p.locator(f'[data-placement="{key}"] .product-price')).to_contain_text("OTSAS")
+        assert label in p.locator(f'[data-placement="{key}"]').get_attribute("aria-label")
