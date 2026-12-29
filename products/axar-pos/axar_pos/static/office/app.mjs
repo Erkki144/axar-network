@@ -31,6 +31,11 @@ const bringInSight = (box) => requestAnimationFrame(() => {
   if (!box.isConnected || performance.now() - pressed > 10_000) return;
   const r = box.getBoundingClientRect(); if (r.height && (r.top < 0 || r.bottom > innerHeight - 72)) box.scrollIntoView({ block: 'center' });
 });
+// A form that is opened at the lower edge comes up as a whole, with its button, as far as it fits.
+document.addEventListener('toggle', (e) => {
+  const box = e.target; if (!(box instanceof HTMLDetailsElement) || !box.open || performance.now() - pressed > 1000) return;
+  const r = box.getBoundingClientRect(); if (r.bottom > innerHeight && r.height < innerHeight - 90) box.scrollIntoView({ block: 'end' });
+}, true);
 const stateBox = (cls, text) => { const d = el('div', `pay-state ${cls}`, text); d.setAttribute('role', cls === 'error' ? 'alert' : 'status'); if (cls === 'error') bringInSight(d); return d; };
 
 class ApiError extends Error {

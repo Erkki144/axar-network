@@ -349,7 +349,7 @@ function setOnline(on) {
   // Keep the realtime marker: any successful API call also lands here, and must
   // not hide that the live stream is connected (state lives on the pill itself).
   const live = on && pill.dataset.live === '1';
-  pill.textContent = on ? (live ? '● Server ühendatud · reaalajas' : '● Server ühendatud') : '● Ühendus puudub';
+  pill.textContent = on ? (live ? '● Ühendatud · reaalajas' : '● Ühendatud') : '● Ühendus puudub';
   pill.classList.toggle('offline', !on);
   pill.classList.toggle('online', on);
   if (!on) showLeft({});      // a number nobody keeps true any more is not shown
@@ -1345,7 +1345,7 @@ function renderRegisterSelect() {
 // drawer rights, so the kitchen screen is the start). UI hint only; the server enforces.
 const MODE_PERMS = { express: ['sale'], tables: ['orders'], kitchen: ['kitchen.read'], pickup: ['kitchen.read'],
   manager: ['drawer', 'sales.read'] };
-// The view "Vahetus" also holds everybody's own clock: whoever is signed in by name comes there to start and end work.
+// The view "Tšekid ja vahetus" also holds everybody's own clock: whoever is signed in by name comes there to start and end work.
 const hasOwnClock = () => AUTH.mode === 'server' && !!AUTH.me?.staff_id;
 const clockScope = () => (AUTH.me && AUTH.session ? AUTH.me.tenant_id + ':' + AUTH.me.staff_id + ':' + AUTH.deviceInfo?.id : null);
 const hasPermFor = (m) => (MODE_PERMS[m] || []).some(can);
@@ -2009,7 +2009,7 @@ function setLive(on) {
   LIVE.connected = on;
   const pill = $('net-status');
   pill.dataset.live = on ? '1' : '0';
-  if (S.online) pill.textContent = on ? '● Server ühendatud · reaalajas' : '● Server ühendatud';
+  if (S.online) pill.textContent = on ? '● Ühendatud · reaalajas' : '● Ühendatud';
 }
 
 function stopLive() {
@@ -3220,7 +3220,7 @@ async function showReceipt(sale, warning = '', opts = {}) {
     const { data } = await api(`/api/v1/sales/${sale.id}/receipt.txt`);
     receipt.textContent = data;
   } catch (e) {
-    receipt.textContent = `Makse on salvestatud, aga tšeki laadimine ebaõnnestus (${e.message}). Tšeki saab hiljem uuesti avada vaatest „Vahetus“ (nupp „Tšekk“).`;
+    receipt.textContent = `Makse on salvestatud, aga tšeki laadimine ebaõnnestus (${e.message}). Tšeki saab hiljem uuesti avada vaatest „Tšekid ja vahetus“ (nupp „Tšekk“).`;
   }
   done.focus();
 }

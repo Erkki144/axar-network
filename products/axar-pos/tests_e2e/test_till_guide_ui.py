@@ -186,7 +186,7 @@ def test_guide_button_can_be_hidden_on_this_device_and_brought_back(tablet, serv
     tablet.click("#guide-hide")                                       # the panel closes at once
     expect(tablet.locator("#guide-button")).to_be_hidden()
     expect(tablet.locator("#guide-panel")).to_have_count(0)
-    expect(tablet.locator("#announcer")).to_contain_text("Vahetus")
+    expect(tablet.locator("#announcer")).to_contain_text("Tšekid ja vahetus")
 
     tablet.reload(); tablet.wait_for_selector("#product-grid .product")
     expect(tablet.locator("#guide-button")).to_be_hidden()

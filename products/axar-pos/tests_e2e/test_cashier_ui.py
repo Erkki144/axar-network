@@ -240,7 +240,7 @@ def test_offline_is_visible_and_nothing_is_faked(phone, server):
     phone.context.set_offline(False)
     add(phone, "Kohv")
     wait_quote(phone)
-    expect(phone.locator("#net-status")).to_contain_text("Server ühendatud")
+    expect(phone.locator("#net-status")).to_contain_text("Ühendatud")
     assert sales(server) == []
 
 

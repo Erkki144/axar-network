@@ -221,7 +221,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 /* Owner 07.12: tender buttons like a real till – cash and card side by side,
    split below, kitchen send separate. */
 .tender-buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.tender-buttons .tender-btn{min-height:64px;font-size:16px;flex-direction:column;gap:2px}
+.tender-buttons .tender-btn{min-height:64px;font-size:16px;gap:8px;white-space:nowrap}
 .tender-buttons .tender-btn span{font-size:18px;opacity:.85}
 .tender-buttons .tender-btn.card{background:var(--navy);box-shadow:0 10px 22px rgba(25,62,73,.18)}
 .tender-buttons .tender-btn.card:hover:not(:disabled){background:var(--night)}
@@ -323,7 +323,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .pickup-col.ready .pickup-numbers li { color: var(--ok); }
 .pickup-numbers .pickup-empty { color: var(--edge); }
 .ticket-served { margin-top: 8px; min-height: var(--ctl, 48px); }
-@media (max-width: 700px) { .pickup-board { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .pickup-board { grid-template-columns: 1fr; gap: 12px; } .pickup-col { min-height: 0; padding: 16px; } .pickup-col h2 { margin-bottom: 8px; font-size: 22px; } }
 /* Owner 08.12: "töös" – the kitchen has started this ticket */
 .ticket.started { border-left: 6px solid var(--info-strong); }
 .ticket-kind.started { background: var(--info-strong); color: var(--white); }
@@ -526,3 +526,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .stats-grid{gap:8px}.stat{padding:12px 16px;border-radius:12px}.stat strong{font-size:22px;margin-top:4px}.stat p{margin:4px 0 0}
 @media(min-width:981px){.stats-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .product.sold-out{background:var(--page)}
+/* Between a phone and a laptop the order panel takes a third of the width: the connection status must stay whole. */
+@media (min-width: 641px) and (max-width: 1200px) {
+  .topbar { gap: 10px; }
+  .top-right { gap: 8px; }
+  .top-right .guide-label, .location-dot { display: none; }
+  .status-pill { letter-spacing: 0; }
+}

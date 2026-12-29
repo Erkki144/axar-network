@@ -540,7 +540,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const who = [r.staff_name && `kes: ${r.staff_name}`, r.device_name && `seade: ${r.device_name}`, r.detail_text]
         .filter(Boolean).join(' · ');
       li.append(top, el('p', 'muted log-info', who || '—'));
-      if (r.detail && (!r.detail_text || r.detail.startsWith('{'))) {      // nothing is hidden: the stored record itself is one press away
+      // Nothing is hidden: the stored record itself is one press away. A bare approval number says no more than the row does.
+      if (r.detail && (!r.detail_text || r.detail.startsWith('{')) && !/^approval=\S+$/.test(r.detail)) {
         const raw = el('details', 'log-raw'); raw.append(el('summary', null, 'Kirje andmed'), el('code', null, r.detail)); li.append(raw);
       }
       list.append(li);

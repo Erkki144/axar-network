@@ -46,7 +46,7 @@ export const TASKS = [
     nextCustomer,
   ] },
   { id: 'refund', title: 'Tagastus', available: () => shown('[data-mode="manager"]:not([data-clock-only])'), steps: [
-    { text: 'Ava „Vahetus“ vasakult menüüst.', target: ['[data-mode="manager"]'], done: () => shown('#sales-list .sales-table') },
+    { text: 'Ava menüüst „Tšekid ja vahetus“.', target: ['[data-mode="manager"]'], done: () => shown('#sales-list .sales-table') },
     { text: 'Leia tšekk ja vajuta selle real „Tagasta…“. Kaardimüük läheb tagasi samale kaardile.',
       target: ['#sales-list .sale-actions button:not(.sale-receipt)'], done: () => shown('#confirm-refund') || shown('#refund-paid') },
     { text: 'Vali „+“ abil tagastatav kogus, kirjuta põhjus ja vajuta „Kinnita tagastus“. Vajadusel kinnitab juhataja PIN-iga.',
@@ -139,7 +139,7 @@ export function setGuideHidden(hidden) {
   const b = $('#guide-button');
   if (b) b.hidden = hidden;
   const say = $('#announcer');
-  if (say) say.textContent = hidden ? 'Juhendi nupp on peidetud. Tagasi saab vaatest Vahetus.' : 'Juhendi nupp on päises.';
+  if (say) say.textContent = hidden ? 'Juhendi nupp on peidetud. Tagasi saab vaatest „Tšekid ja vahetus“.' : 'Juhendi nupp on päises.';
 }
 
 function checkRow(id, text, checked, onChange, cls = 'guide-check') {
