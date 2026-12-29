@@ -13,6 +13,9 @@
   "offline": "Offline: piirang, krahh, korduskatse, karantiin, sünkroon"
  },
  "files": {
+  "test_catering_offer_ui.py": ["kontor","ladu","retseptuur","finantsid"],
+  "test_print_ui.py": ["kontor","ladu"],
+  "test_print_views_ui.py": ["kontor","ladu"],
   "test_office_laptop_ui.py": ["kontor", "ladu"],
   "test_office_live_ui.py": ["kontor", "finantsid"],
   "test_office_ways_ui.py": ["kontor", "ladu", "retseptuur"],

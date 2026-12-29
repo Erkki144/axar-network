@@ -966,4 +966,4 @@ td > .cnt-at { margin-left: 8px; }
 .offer-mark-form { display: grid; gap: 10px; }
 .kitchen-tick::before { content: "☐"; font-size: 18px; }
 @media (max-width: 640px) { .offer-parties, .offer-top { grid-template-columns: 1fr; } .offer-top > div:last-child { text-align: left; } .offer-fee { grid-template-columns: 1fr 100px; } }
-@media print { .offer-parties { grid-template-columns: 1fr 1fr; } .offer-top { grid-template-columns: 1fr auto; } .offer-top > div:last-child { text-align: right; } .offer-option, .offer-sums, .offer-pay { break-inside: avoid-page; } .offer-option { break-inside: auto; } }
+@media print { .offer-parties { grid-template-columns: 1fr 1fr; } .offer-top { grid-template-columns: 1fr auto; } .offer-top > div:last-child { text-align: right; } .offer-option, .offer-sums, .offer-pay { break-inside: avoid-page; } .offer-option + .offer-option { break-before: page; } }

@@ -49,9 +49,25 @@ the whole company. A template is copied into an event; changing it later changes
 
 **Client's page** `GET /catering/drafts/{id}/offer`: a projection of one exact saved version — dishes, quantities, prices, VAT,
 total and price per guest. It holds no cost, margin, stock, recipe or staff; refused while a price is missing. It is a draft to
-print: no link is sent, nothing is accepted, booked, reserved or invoiced.
+print: no link is sent, nothing is accepted, booked, reserved or invoiced. Since CAT-3 the office shows the offer below instead.
 
 Unsaved work is asked about on the page's own "← Sündmused"; it is still lost when another view of the menu is opened, until
 the separate recovery slice arrives. Past events show the saved figures and are not worked out again.
 
-Not here yet: acceptance and amendments, calendar and capacity, kitchen and packing sheets, invoice and actual result.
+## CAT-3: the offer, its answer and the kitchen's sheet
+
+`catering_offer_revisions` and `catering_offer_marks` (migration 0103), both append-only. An offer has a number (`P<year>-0001`
+per company), one to three exact saved event versions side by side, client, seller, times, place, service, extra fees with their
+VAT, validity, advance, due days and the person's own terms. The server works out every sum; the client's sheet holds no cost,
+margin or stock. A later change of the event changes no saved offer: the office says that there is a newer version.
+
+What became of it is a mark on one version: sent (by a person; the program sends nothing), accepted (which option, who, when) or
+declined. One version has one answer; an accepted offer is changed only as a new version with a reason. Accepting books no stock,
+people or money. `/kitchen` gives the dishes, portions, allergens and goods of one option without prices or customer sums; unchecked
+allergens are printed as unchecked, and a sheet of an offer nobody has accepted says so.
+
+**Paper.** "Prindi" in the office bar prints any view with company, view, time and whether a list is filtered or cut short;
+forms, buttons and searches stay out. Offers, kitchen sheets, supplier orders, transfer notes, invoices and Z reports print alone.
+
+Not here yet: calendar and capacity, booking stock and people, invoice and actual result, sending from the program. The terms are
+the user's own text; legal and tax review comes before production.

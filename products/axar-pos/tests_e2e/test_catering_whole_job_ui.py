@@ -52,6 +52,13 @@ def test_from_the_call_to_the_clients_page(page):
     page.click("#catering-draft-save")
     expect(page.locator("#catering-result")).to_contain_text("v2 salvestatud")
     page.click("#catering-offer-open")
+    page.click("#offer-save")                                  # nobody is it for yet
+    expect(page.locator("#offer-msg")).to_contain_text("Kirjuta kliendi nimi")
+    page.fill("#offer-client-name", "Näidis OÜ")
+    page.click("#catering-offer-back")                         # one press does not lose what was typed
+    expect(page.locator("#offer-msg")).to_contain_text("salvestamata")
+    expect(page.locator("#offer-client-name")).to_have_value("Näidis OÜ")
+    page.click("#offer-save")
     sheet = page.locator("#offer-sheet")
     expect(sheet).to_contain_text("96 külalist")
     expect(sheet).to_contain_text("806,40 €")                  # 96 × (5,90 + 2,50)
@@ -75,6 +82,7 @@ def test_from_the_call_to_the_clients_page(page):
     expect(row).to_contain_text("96 külalist")
     expect(row).to_contain_text("8,40 € inimene")
     expect(row).to_contain_text("Puudub:")
+    expect(row).to_contain_text("-0001 · Saatmata")
     with httpx.Client(base_url=page.srv.base, headers=MGR) as c:
         assert [m["name"] for m in c.get(P + "/catering/menus").json()] == ["Kohv ja supp"]
 

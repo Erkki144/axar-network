@@ -32,9 +32,10 @@ export function printSheet({ name, facts = [], heads, rows, signs = [] }) {
 }
 
 const entry = 'input:not([type="checkbox"]):not([type="radio"]):not([type="search"]):not([type="file"]), select, textarea';
-const ENTRY_FORMS = '.inv-form, .cat-box, .alg-form, .grp-new-item, .grp-tools, .recon-trace, .set-put';
+const ENTRY_FORMS = '.inv-form, .cat-box, .grp-new-item, .grp-tools, .recon-trace, .set-put';
 /** What waits to be typed in is not part of the document: an empty form, an empty field, a heading left with nothing. */
 function leaveOutForms(root) {
+  for (const form of root.querySelectorAll('[id$="-file"]:has(input[type="file"]), .alg-form')) skip(form);
   for (const form of root.querySelectorAll(ENTRY_FORMS)) {
     if (form.querySelector('table, li, .inv-offer')) continue;
     if ([...form.querySelectorAll(entry)].some((x) => x.type !== 'date' && !x.closest('[hidden]') && !x.value.trim())) skip(form);
@@ -65,6 +66,7 @@ function before(root) {
   if (!node) {
     // Paper must not pass a part for the whole: a search, a closed group and a "show more" are said on it.
     const rows = [...root.querySelectorAll('table.listed > tbody > tr:not(.list-group)')]; const out = rows.filter((tr) => tr.classList.contains('list-out')).length;
+    for (const q of root.querySelectorAll('input[type="search"]')) if (q.value.trim() && !q.closest('[hidden]')) head.append(make('b', null, `Otsing: ${q.value.trim()}`));
     if (out) head.append(make('b', null, `Valik: ${rows.length - out} rida ${rows.length}-st`));
     if ([...root.querySelectorAll('button')].some((b) => /^Näita (rohkem|veel)/.test(b.textContent))) head.append(make('b', null, 'Nimekiri ei ole täielik: kõik read ei olnud ekraanil'));
     document.title = `${view} ${now}`.replace(/[:.]/g, '-');             // the name offered for the PDF
