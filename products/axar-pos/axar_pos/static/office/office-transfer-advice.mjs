@@ -1,6 +1,7 @@
 // Local structured text, deterministic preview, explicit human confirmation.
 // Actual handoff only; no external AI or proposed stock change.
 import {formatEuro} from '../one/format.mjs';
+import { when } from '../one/dates.mjs';
 const BASE='/api/v1/admin/ai/transfers';
 const qty=(n,u)=>new Intl.NumberFormat('et-EE',{maximumFractionDigits:6}).format(n/1000000)+' '+(u==='pcs'?'tk':u);
 const issues={source_unresolved:'Täpsusta lähteladu',destination_unresolved:'Täpsusta sihtladu',item_unresolved:'Täpsusta kaup',same_warehouse:'Vali erinevad laod',unit_or_quantity_unresolved:'Kontrolli kogust ja ühikut',fractional_piece_requires_explicit_item_policy:'Tükikauba kogus peab olema täisarv',insufficient_stock:'Lähtelaos ei ole piisavalt kaupa',reserve_unconfigured:'Lähtelao varutase pole seadistatud',reserve_violation:'Siire jätaks lähtelattu vähem kui kaitstud varu',target_unconfigured:'Sihtlao varutase pole seadistatud',target_violation:'Siire ületaks sihtlao sihttaseme või seis vajab kontrolli'};
@@ -42,7 +43,7 @@ export function transferAdvice({call,el,stateBox,button,field,errText}){
       history.replaceChildren(el('h4',null,'Viimased 20 siirdeplaani'));
       for(const b of r.data.batches){
         const d=el('details','ai-detail');
-        d.append(el('summary',null,new Date(b.created_at).toLocaleString('et-EE')+' · '+b.legs.length+' siiret'));
+        d.append(el('summary',null,when(b.created_at)+' · '+b.legs.length+' siiret'));
         for(const x of b.legs)d.append(el('p',null,x.source.name+' → '+x.destination.name+' · '+x.item.name+' · '+qty(x.quantity.qty_micro,x.quantity.uom)));
         d.append(el('p','muted','Tunnus: '+b.batch_id));history.append(d);
       }

@@ -229,12 +229,12 @@ def test_till_and_office_are_separate_applications():
     assert all("'./" in l or any(s in l for s in shared) for l in imports), imports
     people_js = "\n".join(p.read_text(encoding="utf-8") for p in (STATIC_ONE.parent / "people").glob("*.mjs"))
     people_imports = [l for l in people_js.splitlines() if l.startswith("import ")]
-    assert all("'./" in l or "'../ui-shared/safe-draft.mjs'" in l for l in people_imports), people_imports
-    # The neutral helper is a DOM-only, memory-only presentation guard. It may
-    # not import an application, invoke API/network code or persist credentials.
+    assert all("'./" in l or "'../ui-shared/safe-draft.mjs'" in l or "'../ui-shared/dates.mjs'" in l for l in people_imports), people_imports
+    # The neutral helpers are a DOM-only, memory-only presentation guard and the one way to write a day and a time.
+    # They may not import an application, invoke API/network code or persist credentials.
     neutral = STATIC_ONE.parent / "shared"
-    assert {p.name for p in neutral.iterdir() if p.is_file()} == {"safe-draft.mjs"}
-    helper = (neutral / "safe-draft.mjs").read_text(encoding="utf-8")
+    assert {p.name for p in neutral.iterdir() if p.is_file()} == {"safe-draft.mjs", "dates.mjs"}
+    helper = "\n".join((neutral / name).read_text(encoding="utf-8") for name in ("safe-draft.mjs", "dates.mjs"))
     assert not re.search(r"\b(import|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|localStorage|sessionStorage|indexedDB|document\s*\.\s*cookie|eval)\b", helper)
     assert "/api/" not in helper and "Authorization" not in helper
     assert "ui-shared/safe-draft.mjs" not in till_js

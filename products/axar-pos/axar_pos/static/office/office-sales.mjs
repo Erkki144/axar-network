@@ -3,7 +3,7 @@
 // Read only. Every amount comes from the server and matches the day closing (Z)
 // and the invoice log; this screen adds nothing up. The comparison is the same
 // weekdays earlier (a Monday against a Monday).
-import { day, today as localDay } from '../one/dates.mjs';
+import { day, today as localDay, when } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
 const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht']];
@@ -107,7 +107,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       if (key === 'group' && r.path?.length && rows.filter(x=>x.name===r.name).length>1)
         th.append(el('small',null,`Rühma ID-ahel: ${r.path.map(part=>part[0]).join(' › ')}`));
       if (key === "group" && r.late_evidence)
-        th.append(el("small", null, "Hilisem rühmatõend: müük " + formatEuro(r.late_sales_cents) + ", tagastused " + formatEuro(r.late_refunds_cents) + (r.last_evidence_at ? " · " + new Date(r.last_evidence_at).toLocaleString("et-EE", {timeZone:"Europe/Tallinn"}) : "")));
+        th.append(el("small", null, "Hilisem rühmatõend: müük " + formatEuro(r.late_sales_cents) + ", tagastused " + formatEuro(r.late_refunds_cents) + (r.last_evidence_at ? " · " + when(r.last_evidence_at) : "")));
       if (r.refunds_cents) {
         th.append(el('small', null, quantity
           ? `tagastatud ${r.refunded_qty} tk, ${formatEuro(r.refunds_cents)}` : `tagastusi ${r.refund_count}, ${formatEuro(r.refunds_cents)}`));

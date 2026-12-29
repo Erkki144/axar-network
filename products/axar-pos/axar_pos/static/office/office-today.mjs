@@ -2,11 +2,10 @@
 //
 // Read only: every number comes from the server and every row that waits opens the view where it is
 // decided. Today is compared with the same weekday a week earlier up to the same time of day.
-import { clock, day } from '../one/dates.mjs';
+import { clock, day, longDay } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
 export function createTodayOffice({ call, el, stateBox, button, errText, open, openStock, canSeePeople = () => false }) {
-  const longDay = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
   const signed = (cents) => `${cents > 0 ? '+' : ''}${formatEuro(cents)}`;
   const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
   let asked = 0;                                   // only the answer to the last question is shown

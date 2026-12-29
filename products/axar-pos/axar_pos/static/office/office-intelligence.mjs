@@ -1,6 +1,7 @@
 // AXAR Intelligence R2: a company owner can read actual AXAR data even when
 // the optional hosted planner is disabled. Browser code has no provider key.
 import { formatEuro } from '../one/format.mjs';
+import { when } from '../one/dates.mjs';
 import {transferAdvice} from './office-transfer-advice.mjs';
 import { sourceReview } from './office-receiving-source.mjs';
 
@@ -114,7 +115,7 @@ export function createIntelligenceOffice({call,el,stateBox,button,field,errText}
     function show(result){
       const data=result.data||{},rows=data.rows||[];
       output.replaceChildren(el('h3',null,LABELS[result.tool]||'AXARi andmed'));
-      output.append(el('p','muted','Allikas: '+(SOURCES[result.tool]||'AXAR')+' · '+new Date(result.as_of).toLocaleString('et-EE')+' · ainult lugemine'));
+      output.append(el('p','muted','Allikas: '+(SOURCES[result.tool]||'AXAR')+' · '+when(result.as_of)+' · ainult lugemine'));
       if(data.settlement)output.append(el('p','muted','Juhtimisarvestus, mitte lõplik palgaarvestus ega kinnitatud raamatupidamine.'));
       if(data.truncated)output.append(stateBox('warning','Näidatakse esimesi '+rows.length+' / '+data.total_rows+' rida. Täpsusta filtrit.'));
       if(result.tool==='staffing'&&!data.live_available)output.append(stateBox('warning','Reaalaja kohalolek on nähtav ainult tänase päeva kohta.'));

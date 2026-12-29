@@ -1,6 +1,7 @@
 // Employee realm only. No Office/POS imports, no financial credentials.
 import {showSafe} from './people-safe.mjs';
 import {safeReadFailed,safeWrite} from '../ui-shared/safe-draft.mjs';
+import { clock as hour, day as brief, longDay, today as localDate } from '../ui-shared/dates.mjs';
 const root=document.querySelector('#root'), logout=document.querySelector('#logout');
 const prefix='/api/v1/people';
 let token=null, day=null, mode='schedule', generation=0, busy=false;
@@ -53,10 +54,8 @@ function authView(activate=!!invite,provided=''){
     finally{busy=false;submit.disabled=false;}
   });
 }
-function localDate(iso,tz){return new Intl.DateTimeFormat('sv-SE',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(iso));}
-function dateLabel(iso,tz){return new Intl.DateTimeFormat('et-EE',{timeZone:tz,weekday:'long',day:'numeric',month:'long'}).format(new Date(iso));}
-function clock(iso,tz){return iso?new Intl.DateTimeFormat('et-EE',{timeZone:tz,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(iso)):'töötab';}
-const brief=d=>new Intl.DateTimeFormat('et-EE',{day:'numeric',month:'numeric',year:'numeric',timeZone:'UTC'}).format(new Date(d+'T12:00Z'));
+const dateLabel=iso=>longDay(localDate(iso));
+const clock=iso=>iso?hour(iso):'töötab';
 const add=(d,n)=>{const x=new Date(d+'T12:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10);};
 function monday(d){return add(d,-((new Date(d+'T12:00Z').getUTCDay()+6)%7));}
 const hours=n=>new Intl.NumberFormat('et-EE',{maximumFractionDigits:2}).format(n/3600)+' h';
@@ -66,7 +65,7 @@ async function show(){
     if(!day){const current=await call('/schedule?days=1');if(mine!==generation||!token)return;day=monday(current.date_from);}
     const data=await call('/schedule?date_from='+day+'&days=7');
     if(mine!==generation||!token)return;
-    const tz=data.timezone;root.replaceChildren(E('h1','Tere, '+data.name+'!'),E('p',data.company,'muted'));
+    root.replaceChildren(E('h1','Tere, '+data.name+'!'),E('p',data.company,'muted'));
     const nav=E('nav','','nav');for(const [id,label] of [['schedule','Minu graafik'],['attendance','Minu tööaeg'],['contracts','Minu lepingud'],['safe','Minu enesekontroll']]){
       const b=button(label,()=>{mode=id;show();},'quiet','view-'+id);b.setAttribute('aria-pressed',String(mode===id));nav.append(b);}
     root.append(nav);
@@ -117,22 +116,22 @@ async function show(){
       if(data.clock_observations?.length){
         root.append(E('h2','Kellast registreeritud tõendid'));
         const labels={open:'Avatud',held:'Vajab selgitust',explained:'Selgitatud',unreviewed:'Ülevaatamata',draft:'Mustand',approved:'Kinnitatud',inconsistent:'Kontrollimisel'};
-        for(const r of data.clock_observations){const c=E('section','','card');c.append(E('strong',r.location+(r.position?' · '+r.position:'')),E('p',dateLabel(r.starts_at,tz)+' · '+clock(r.starts_at,tz)+' – '+clock(r.ends_at,tz)),E('p',labels[r.status]||r.status,'muted'));root.append(c);}
+        for(const r of data.clock_observations){const c=E('section','','card');c.append(E('strong',r.location+(r.position?' · '+r.position:'')),E('p',dateLabel(r.starts_at)+' · '+clock(r.starts_at)+' – '+clock(r.ends_at)),E('p',labels[r.status]||r.status,'muted'));root.append(c);}
       }
       if(!data.attendance.length)root.append(E('p','Sel nädalal pole tööaega registreeritud.','muted'));
-      for(const r of data.attendance){const c=E('section','','card');c.append(E('strong',r.location+' · '+r.position),E('p',dateLabel(r.starts_at,tz)+' · '+clock(r.starts_at,tz)+' – '+clock(r.ends_at,tz)),E('p',hours(r.paid_seconds)+' · '+(r.status==='approved'?'Kinnitatud':'Ülevaatamisel'),'muted'));root.append(c);}return;
+      for(const r of data.attendance){const c=E('section','','card');c.append(E('strong',r.location+' · '+r.position),E('p',dateLabel(r.starts_at)+' · '+clock(r.starts_at)+' – '+clock(r.ends_at)),E('p',hours(r.paid_seconds)+' · '+(r.status==='approved'?'Kinnitatud':'Ülevaatamisel'),'muted'));root.append(c);}return;
     }
     const todo=data.shifts.filter(r=>!r.acknowledged_at);
     if(todo.length)root.append(E('p',todo.length+' vahetust vajab sinu kinnitust.','notice'));
     const upcoming=data.shifts.filter(r=>r.status==='published'&&new Date(r.ends_at)>new Date(data.as_of)).sort((a,b)=>a.starts_at.localeCompare(b.starts_at))[0];
-    if(upcoming){const card=E('section','','card next');card.append(E('p','Järgmine vahetus','muted'),E('h2',upcoming.location+' · '+upcoming.position),E('p',dateLabel(upcoming.starts_at,tz)+' · '+clock(upcoming.starts_at,tz)+'–'+clock(upcoming.ends_at,tz)));root.append(card);}
+    if(upcoming){const card=E('section','','card next');card.append(E('p','Järgmine vahetus','muted'),E('h2',upcoming.location+' · '+upcoming.position),E('p',dateLabel(upcoming.starts_at)+' · '+clock(upcoming.starts_at)+'–'+clock(upcoming.ends_at)));root.append(card);}
     if(!data.shifts.length){root.append(E('p','Sel nädalal pole sulle avaldatud vahetusi.','muted'));return;}
     root.append(E('h2','Sinu avaldatud vahetused'));
     for(const r of data.shifts){
       const changed=!!r.previous&&!r.acknowledged_at,c=E('article','','card shift'+(changed?' changed':''));
-      const l=E('div','','left');l.append(E('p',dateLabel(r.starts_at,tz),'muted'),E('strong',r.location),E('p',r.position));c.append(l,E('span',r.status==='cancelled'?'Tühistatud':r.acknowledged_at?'Kinnitatud':changed?'Muudetud':'Uus',r.acknowledged_at?'pill':'pill warn'));
-      const details=E('div','','details');details.append(E('strong',clock(r.starts_at,tz)+'–'+clock(r.ends_at,tz)+(localDate(r.starts_at,tz)!==localDate(r.ends_at,tz)?' (+1 päev)':'')));
-      if(r.previous)details.append(E('p','Enne: '+r.previous.location+' · '+r.previous.position+' · '+dateLabel(r.previous.starts_at,tz)+' '+clock(r.previous.starts_at,tz)+'–'+clock(r.previous.ends_at,tz),'muted'));
+      const l=E('div','','left');l.append(E('p',dateLabel(r.starts_at),'muted'),E('strong',r.location),E('p',r.position));c.append(l,E('span',r.status==='cancelled'?'Tühistatud':r.acknowledged_at?'Kinnitatud':changed?'Muudetud':'Uus',r.acknowledged_at?'pill':'pill warn'));
+      const details=E('div','','details');details.append(E('strong',clock(r.starts_at)+'–'+clock(r.ends_at)+(localDate(r.starts_at)!==localDate(r.ends_at)?' (+1 päev)':'')));
+      if(r.previous)details.append(E('p','Enne: '+r.previous.location+' · '+r.previous.position+' · '+dateLabel(r.previous.starts_at)+' '+clock(r.previous.starts_at)+'–'+clock(r.previous.ends_at),'muted'));
       c.append(details);if(!r.acknowledged_at){const msg=E('div');const b=button(r.status==='cancelled'?'Sain tühistamisest aru':'Sain vahetusest aru',async()=>{b.disabled=true;try{await call('/acknowledge',{series_id:r.series_id,revision:r.revision});if(mine===generation)await show();}catch(e){error(msg,friendly(e));if(e.status===409)msg.append(button('Värskenda',show));b.disabled=false;}},'wide','ack-'+r.series_id);c.append(b,msg);}
       root.append(c);
     }

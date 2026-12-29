@@ -1,4 +1,5 @@
 // G2 #40 first slice. Layout only: prices, stock and product identity remain authoritative in the catalog.
+import { when } from '../one/dates.mjs';
 export function createMenuStudio({ call, el, stateBox, button, field, errText }) {
   const box = el('section', 'cat-box'); box.id = 'menu-studio';
   const header = el('div', 'section-label', 'Kassamenüü eraldi kuvamisrühmad');
@@ -32,7 +33,7 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText })
       const state=d.revoked?'Seade tühistatud':d.revision==null?'Kinnitus puudub':
         d.revision===current?'Avaldatud versioon kinnitatud':'Vanem versioon kinnitatud';
       const row=el('li',null,`${d.name} · ${state}`);
-      if(d.revision!=null) row.append(el('span','muted',` · v${d.revision} · esmakinnitus ${new Date(d.received_at).toLocaleString('et-EE')}`));
+      if(d.revision!=null) row.append(el('span','muted',` · v${d.revision} · esmakinnitus ${when(d.received_at)}`));
       return row;
     });
     host.replaceChildren(el('li','muted',current==null?'Avaldatud versioon puudub':`Võrdluseks viimati loetud keskuse avaldatud v${current}`),...(rows.length?rows:[el('li','muted','Seotud kassaseadmeid pole.')]));

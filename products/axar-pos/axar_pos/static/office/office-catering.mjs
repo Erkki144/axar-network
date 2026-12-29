@@ -1,5 +1,6 @@
 // C1 — internal menu estimate and immutable draft revisions; never a booking or financial/stock write.
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
+import { when } from '../one/dates.mjs';
 
 const COSTS = [['labour', 'Tööjõukulu'], ['transport', 'Transport'], ['rental', 'Rent ja inventar'],
   ['packaging', 'Pakendid'], ['other', 'Muud kulud'], ['overhead', 'Üldkulud']];
@@ -224,7 +225,6 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
       if(!/^\d+$/.test(historyNumber.value)||!Number.isSafeInteger(n)||n<1||n>2147483647){historyMsg.textContent='Sisesta kehtiv versiooninumber.';return;}
       viewHistory(n);
     });
-    const dateTime=(x)=>new Date(x).toLocaleString('et-EE',{timeZone:meta.timezone});
     const stillHistory=(id,generation)=>body.isConnected&&!historyPanel.hidden&&draftId===id&&historyGeneration===generation;
     async function viewHistory(n){
       if(historyPanel.hidden||!draftId)return;
@@ -240,7 +240,7 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
         for(const [k,label] of COSTS){const n=d.request.costs[k];expenses.append(el('span',null,label+': '+formatEuro(n)));}
         historyResult.prepend(el('h3',null,d.title+' · v'+d.revision),stateBox('empty','Ainult vaatamiseks · salvestatud hinnang'),
           el('p','muted','Sündmuse kuupäev: '+d.event_date+' · külalisi: '+d.guests),
-          el('p','muted','Salvestas kasutaja '+d.created_by+' · '+dateTime(d.created_at)+' ('+meta.timezone+')'));
+          el('p','muted','Salvestas kasutaja '+d.created_by+' · '+when(d.created_at)+' ('+meta.timezone+')'));
         historyResult.append(el('h3',null,'Salvestatud muude kulude sisendid (KM-ta)'),expenses);
         for(const b of historyList.querySelectorAll('button[data-revision]'))b.setAttribute('aria-pressed',String(b.dataset.revision===String(n)));
         historyMsg.textContent='Kuvatud v'+n+' · ainult vaatamiseks.';
@@ -256,7 +256,7 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
         if(!stillHistory(id,generation))return;
         if(!versions.length||versions.some(v=>v.draft_id!==id))throw Error('Ajaloo andmed puuduvad.');
         for(const v of versions){
-          const b=button('v'+v.revision+(v===versions[0]?' · viimane salvestatud':'')+' · '+v.title+' · '+v.guests+' külalist · '+dateTime(v.created_at),
+          const b=button('v'+v.revision+(v===versions[0]?' · viimane salvestatud':'')+' · '+v.title+' · '+v.guests+' külalist · '+when(v.created_at),
             'secondary-btn',null,()=>viewHistory(v.revision));b.dataset.revision=String(v.revision);b.setAttribute('aria-pressed','false');historyList.append(b);
         }
         historyMsg.textContent=versions.length===100?'Kuvatud 100 viimast versiooni; vanema avamiseks sisesta versiooninumber.':'Vali versioon või sisesta selle number.';
@@ -296,8 +296,8 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
       const named = { ...Object.fromEntries(COSTS), stock_source:'toote retsept/laoseos',ingredient_cost:'tooraine omahind',inactive_ingredient:'kasutuseta tooraine'};
       if(d.missing_costs.length||d.net_cents===null)target.append(stateBox('error',
         'Täielikku kasumit ei saa arvestada. Puudub: '+[...d.missing_costs.map(k=>named[k]||k),...(d.net_cents===null?['müügihind']:[])].join(', ')+'.'));
-      target.append(el('p','muted','Laoseisu ja omahinna arvutamise hetk: '+new Date(d.priced_at).toLocaleString('et-EE',{timeZone:meta.timezone})+' ('+meta.timezone+').'));
-      target.append(el('p','muted','Hinnakirja hetk: '+new Date(d.price_at).toLocaleString('et-EE',{timeZone:meta.timezone})+' ('+meta.timezone+'); tulevase päeva korral esialgu keskpäev.'));
+      target.append(el('p','muted','Laoseisu ja omahinna arvutamise hetk: '+when(d.priced_at)+' ('+meta.timezone+').'));
+      target.append(el('p','muted','Hinnakirja hetk: '+when(d.price_at)+' ('+meta.timezone+'); tulevase päeva korral esialgu keskpäev.'));
       target.append(el('h3',null,'Menüüread'),table,el('h3',null,'Kaup ja kogused'),goods,
         el('p','muted','Hinnang arvutamise hetkel fikseeritud laoseisu ja laoväärtuste ning valitud päeva retsepti alusel. Valmistooteid käsitletakse laokaubana. Ei kontrolli veel köögivõimsust, kõiki allergeeniseoseid ega teisi broneeringuid; ei reserveeri kaupa.'));
     }
