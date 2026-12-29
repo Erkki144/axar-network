@@ -11,7 +11,7 @@ def test_the_names_and_the_status_are_whole_and_receipts_are_named_in_the_menu(b
     p = browser.new_context(viewport={"width": width, "height": height}).new_page()
     p.goto(f"{server.base}/one/")
     p.wait_for_selector("#product-grid .product")
-    receipts = p.get_by_role("button", name="Tšekid ja vahetus")
+    receipts = p.get_by_role("button", name="Tehingud ja vahetus")
     expect(receipts).to_be_visible()
     menu = p.locator(".nav-items .nav-item:visible")
     boxes = [b.bounding_box() for b in menu.all()]

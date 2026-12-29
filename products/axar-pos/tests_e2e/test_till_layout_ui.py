@@ -26,7 +26,7 @@ def srv(tmp_path_factory):
     s.stop()
 
 
-@pytest.mark.parametrize("w,h", [(1024, 768), (1280, 800), (1366, 768), (1920, 1080)])
+@pytest.mark.parametrize("w,h", [(1024, 768), (1280, 800), (1366, 768), (1920, 1080), (768, 1024), (800, 1280)])
 def test_payment_block_and_status_stay_on_screen(browser, srv, w, h):
     ctx = browser.new_context(viewport={"width": w, "height": h})
     p = ctx.new_page()
@@ -159,4 +159,30 @@ def test_a_narrow_line_wraps_the_action_under(browser, srv):
     assert g["body"]["right"] - g["body"]["left"] < 214, g   # really narrower than the side-by-side need
     assert g["one"] and g["acts"]["top"] >= g["ctr"]["bottom"], g
     assert g["acts"]["right"] <= g["body"]["right"] + 1, g
+    ctx.close()
+
+
+@pytest.mark.parametrize("w,h", [(1024, 768), (768, 1024)])
+def test_a_table_order_shows_its_lines_beside_the_pay_buttons(browser, srv, w, h):
+    """30.12: one and a half lines of a table's order were in sight on a 1024 x 768 till, each three rows high; on an upright
+    tablet the order stood under the whole menu."""
+    ctx = browser.new_context(viewport={"width": w, "height": h}, has_touch=True)
+    p = ctx.new_page()
+    p.goto(f"{srv.base}/one/")
+    p.wait_for_selector("#product-grid .product")
+    if p.locator("#open-drawer").is_visible():
+        open_drawer(p)
+    p.click('[data-mode="tables"]')
+    p.locator("#table-grid .table-card.state-free, #table-grid .table-card", has_text="Vaba").first.click()
+    for name in ("Kohv", "Latte", "Päevasupp"):
+        add(p, name)
+    wait_quote(p)
+    p.evaluate("document.getElementById('basket-items').scrollTo(0, 0)")
+    pays, whole = p.evaluate("""() => { const foot = document.querySelector('.basket-footer').getBoundingClientRect().top;
+        return [foot, [...document.querySelectorAll('#basket-items .cart-row')].filter((r) => r.getBoundingClientRect().bottom <= foot + 1).length]; }""")
+    assert whole >= 2, (pays, whole)
+    for one in p.locator("#basket-items .cart-actions").all():             # note, course and discount on one line
+        assert len({round(b.bounding_box()["y"]) for b in one.locator("button").all()}) == 1
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert p.evaluate("document.querySelector('.topbar').scrollWidth <= document.querySelector('.topbar').clientWidth")
     ctx.close()

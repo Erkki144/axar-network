@@ -8,7 +8,7 @@ def test_cash_in_out_buttons_update_only_physical_cash(phone, server):
     phone.click("#confirm-open-drawer")
     expect(phone.locator("#cash-in")).to_have_count(0)        # the order panel is only for the order
     phone.click("#drawer-menu")                                  # top row: Kassa ja vahetus
-    expect(phone.locator("#dialog-title")).to_have_text("Kassa ja vahetus")
+    expect(phone.locator("#dialog-title")).to_have_text("Kassavahetus")
     expect(phone.locator("#cash-out")).to_be_visible()
     expect(phone.locator("#menu-close-drawer")).to_be_visible()
     phone.click("#cash-in")

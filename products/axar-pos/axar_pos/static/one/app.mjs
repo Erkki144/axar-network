@@ -371,13 +371,16 @@ function clearPending(key) {
   } catch { /* nothing stored */ }
 }
 
+/** On a narrow till the dot says it; trouble is always said in words. */
+const sayOnline = (pill, live) => pill.replaceChildren('● ', el('span', 'net-words', live ? 'Ühendatud · reaalajas' : 'Ühendatud'));
+
 function setOnline(on) {
   S.online = on;
   const pill = $('net-status');
   // Keep the realtime marker: any successful API call also lands here, and must
   // not hide that the live stream is connected (state lives on the pill itself).
   const live = on && pill.dataset.live === '1';
-  pill.textContent = on ? (live ? '● Ühendatud · reaalajas' : '● Ühendatud') : '● Ühendus puudub';
+  if (on) sayOnline(pill, live); else pill.textContent = '● Ühendus puudub';
   pill.classList.toggle('offline', !on);
   pill.classList.toggle('online', on);
   if (!on) showLeft({});      // a number nobody keeps true any more is not shown
@@ -430,7 +433,7 @@ function addProduct(id) {
   if (!p) return;
   if (S.markSoldOut) { if (p.variants) openVariantDialog(p); else toggleSoldOut(p); return; }
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
-  if (p.sold_out) { soldOutNotice(`${p.name} on otsas. Märgi see uuesti müüki nupust „Märgi otsas“.`); return; }
+  if (p.sold_out) { soldOutNotice(`${p.name} on otsas. Võta see uuesti müüki nupust „Toodete saadavus“.`); return; }
   if (p.extra) { soldOutNotice(`${p.name} on lisand. Lisa enne toode, siis vajuta selle real „+ Lisand“.`); return; }
   if (p.open_price) { openFreeAmountDialog(p); return; }
   if (p.variants) { openVariantDialog(p); return; }
@@ -458,7 +461,7 @@ function editLines(apply, okMsg = '') {
 function addScanned(code) {
   const p = S.products.find((x) => x.barcodes.includes(code));
   const no = (why) => soldOutNotice(why);
-  if (S.markSoldOut) { no('Vajuta enne „Valmis“, siis skaneeri. Otsas toote märgi puudutusega.'); return; }
+  if (S.markSoldOut) { no('Vajuta enne „Lõpeta saadavuse muutmine“, siis skaneeri. Otsas toote märgi puudutusega.'); return; }
   if (paymentLocked()) { no('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
   if (S.mode === 'tables' && !S.tableId) { no('Vali enne laud, siis skaneeri.'); return; }
   if (!p) { no(`Triipkoodi ${code.slice(0, 40)} ei ole selle kassa menüüs. Midagi ei lisatud.`); return; }
@@ -1262,7 +1265,7 @@ function renderBasket() {
   if (panel.hidden) return;
   const tableMode = S.mode === 'tables';
   const lines = cartLines();
-  $('basket-title').textContent = !tableMode ? 'Kassamüük'
+  $('basket-title').textContent = !tableMode ? 'Kiirmüük'
     : S.order ? `${S.order.table_name} · arve` : S.tableId ? 'Avan arvet…' : 'Vali laud';
   $('basket-count').textContent = String(lines.reduce((n, x) => n + x.quantity, 0));
   drawDining();
@@ -1330,7 +1333,7 @@ function renderBasket() {
     }
     const disc = line.discount_pct ? line : null;
     if (tableMode && S.order) {   // owner 07.12: % off this line with a reason
-      const db = el('button', `discount-btn${disc ? ' has-discount' : ''}`, disc ? `−${disc.discount_pct} %` : '% Soodustus'); db.type = 'button';
+      const db = el('button', `discount-btn${disc ? ' has-discount' : ''}`, disc ? `−${disc.discount_pct} %` : 'Soodustus'); db.type = 'button';
       db.dataset.discount = String(p.id);
       db.setAttribute('aria-label', `Soodustus: ${name}`);
       db.disabled = S.orderBusy;
@@ -1431,6 +1434,7 @@ function renderTotals() {
   $('total-label').textContent = amounts.cashLabel;
   $('total').textContent = amounts.cashDue;
   const state = $('quote-state');
+  state.classList.toggle('settled', ready && !S.quoteError && Boolean(S.drawer) && S.storageOk && S.locksOk && !S.recovery);
   state.classList.toggle('bad', Boolean(S.quoteError) || !S.drawer || !S.storageOk || !S.locksOk || Boolean(S.recovery));
   if (!S.storageOk) state.textContent = 'Seadme salvestus ei tööta – makseid ei saa turvaliselt teha (topelttehingu oht).';
   else if (!S.locksOk) state.textContent = 'Brauser ei toeta akende lukustust – makseid ei saa turvaliselt teha.';
@@ -1481,7 +1485,7 @@ function renderTotals() {
   give.hidden = !tills || !lines.length || partly || resuming || !can('orders');
   give.disabled = S.orderBusy || paymentLocked();
   give.classList.toggle('has-discount', Boolean(off));
-  give.textContent = off ? `−${off.discount_pct} % · ${discountLabel(off)}` : S.offLost && S.mode === 'express' ? 'Küsi soodustusele uus kinnitus' : S.mode === 'tables' ? '% Kogu arvele' : '% Soodustus';
+  give.textContent = off ? `−${off.discount_pct} % · ${discountLabel(off)}` : S.offLost && S.mode === 'express' ? 'Küsi soodustusele uus kinnitus' : 'Arve soodustus';
 }
 
 let drawerDrawn = '';
@@ -1500,15 +1504,15 @@ function renderDrawerStatus() {
   // Owner 07.12: drawer actions live in the top row and open as a dialog; the
   // order panel on the right is only for the order.
   if (!S.drawer) {
-    box.append(el('span', 'sr-only', 'Kassa on suletud.'));
-    const b = el('button', 'drawer-chip closed', 'Ava kassa'); b.type = 'button'; b.id = 'open-drawer';
+    box.append(el('span', 'sr-only', 'Kassavahetus on suletud.'));
+    const b = el('button', 'drawer-chip closed', 'Ava kassavahetus'); b.type = 'button'; b.id = 'open-drawer';
     b.addEventListener('click', openDrawerDialog);
     box.append(b);
   } else {
     const b = el('button', 'drawer-chip'); b.type = 'button'; b.id = 'drawer-menu';
     b.setAttribute('aria-haspopup', 'dialog');
-    b.setAttribute('aria-label', `Kassa avatud, sularaha kassas ${formatEuro(S.drawer.expected_cents)}. Ava kassa tegevused`);
-    b.append(el('span', 'chip-label', 'Kassa avatud · '), el('strong', null, formatEuro(S.drawer.expected_cents)), el('span', 'chip-caret', ' ▾'));
+    b.setAttribute('aria-label', `Kassavahetus avatud, sularaha kassas ${formatEuro(S.drawer.expected_cents)}. Ava kassavahetuse tegevused`);
+    b.append(el('span', 'chip-label', 'Vahetus avatud · '), el('strong', null, formatEuro(S.drawer.expected_cents)), el('span', 'chip-caret', ' ▾'));
     b.addEventListener('click', openDrawerMenu);
     box.append(b);
   }
@@ -1520,16 +1524,16 @@ function openDrawerMenu() {
   if (!S.drawer) return;
   openModal((c) => {
     const d = S.drawer;
-    const title = el('h2', null, 'Kassa ja vahetus'); title.id = 'dialog-title';
+    const title = el('h2', null, 'Kassavahetus'); title.id = 'dialog-title';
     const reg = register();
     c.append(title, el('p', 'muted', `${reg ? `${reg.location.name} · ${reg.name} · ` : ''}vahetus #${d.id} avatud · ${d.sale_count} müüki`));
     const fig = el('div', 'drawer-figure'); fig.append(el('span', null, 'Sularaha kassas (oodatav)'), el('strong', null, formatEuro(d.expected_cents)));
     const acts = el('div', 'drawer-actions');
     const btn = (id, text, cls, fn) => { const b = el('button', cls, text); b.type = 'button'; b.id = id; b.addEventListener('click', fn); acts.append(b); };
-    btn('cash-in', 'Sularaha sisse', 'secondary-btn', () => openCashMovementDialog('in'));
-    btn('cash-out', 'Sularaha välja / seifi', 'secondary-btn', () => openCashMovementDialog('out'));
+    btn('cash-in', 'Sularaha sissemakse', 'secondary-btn', () => openCashMovementDialog('in'));
+    btn('cash-out', 'Sularaha väljamakse', 'secondary-btn', () => openCashMovementDialog('out'));
     btn('x-report', 'Vahearuanne (X)', 'secondary-btn', openXReport);
-    btn('menu-close-drawer', 'Sulge vahetus ja loe raha', 'primary-btn', closeDrawerDialog);
+    btn('menu-close-drawer', 'Sulge kassavahetus', 'primary-btn', closeDrawerDialog);
     c.append(fig, acts);
   });
 }
@@ -1570,7 +1574,7 @@ function renderRegisterSelect() {
 // drawer rights, so the kitchen screen is the start). UI hint only; the server enforces.
 const MODE_PERMS = { express: ['sale'], tables: ['orders'], kitchen: ['kitchen.read'], pickup: ['kitchen.read'],
   manager: ['drawer', 'sales.read'] };
-// The view "Tšekid ja vahetus" also holds everybody's own clock: whoever is signed in by name comes there to start and end work.
+// The view "Tehingud ja vahetus" also holds everybody's own clock: whoever is signed in by name comes there to start and end work.
 const hasOwnClock = () => AUTH.mode === 'server' && !!AUTH.me?.staff_id;
 const clockScope = () => (AUTH.me && AUTH.session ? AUTH.me.tenant_id + ':' + AUTH.me.staff_id + ':' + AUTH.deviceInfo?.id : null);
 const hasPermFor = (m) => (MODE_PERMS[m] || []).some(can);
@@ -1618,7 +1622,7 @@ function renderProductGrid(root) {
   const input = el('input'); input.id = 'product-search'; input.type = 'search'; input.placeholder = 'Nimi, SKU või triipkood (/)'; input.enterKeyHint = 'go';
   input.setAttribute('aria-label', 'Otsi toodet'); input.autocomplete = 'off';
   search.append(el('span', null, '⌕'), input);
-  const mark = el('button', `outline-button sold-out-toggle${S.markSoldOut ? ' active' : ''}`, S.markSoldOut ? 'Valmis' : 'Märgi otsas');
+  const mark = el('button', `outline-button sold-out-toggle${S.markSoldOut ? ' active' : ''}`, S.markSoldOut ? 'Lõpeta saadavuse muutmine' : 'Toodete saadavus');
   mark.type = 'button'; mark.id = 'sold-out-mode'; mark.setAttribute('aria-pressed', String(S.markSoldOut));
   mark.addEventListener('click', () => { S.markSoldOut = !S.markSoldOut; const r = $('product-module'); const parent = r.parentNode; r.remove(); renderProductGrid(parent); });
   toolbar.append(head, search, mark);
@@ -2318,7 +2322,7 @@ function setLive(on) {
   LIVE.connected = on;
   const pill = $('net-status');
   pill.dataset.live = on ? '1' : '0';
-  if (S.online) pill.textContent = on ? '● Ühendatud · reaalajas' : '● Ühendatud';
+  if (S.online) sayOnline(pill, on);
 }
 
 function stopLive() {
@@ -2450,7 +2454,7 @@ async function renderManager() {
   if (AUTH.mode === 'demo') root.append(el('div', 'demo-banner', 'Tagastus kasutab DEMO juhataja rolli (päis), mitte päris autentimist.'));
   const stats = el('div', 'stats-grid'); stats.id = 'report';
   const actions = el('div', 'manager-actions');
-  const close = el('button', 'secondary-btn', 'Sulge vahetus ja loe raha'); close.type = 'button'; close.id = 'close-drawer';
+  const close = el('button', 'secondary-btn', 'Sulge kassavahetus'); close.type = 'button'; close.id = 'close-drawer';
   close.disabled = !S.drawer;
   close.addEventListener('click', closeDrawerDialog);
   actions.append(close, guideSetting());
@@ -2470,7 +2474,7 @@ async function renderManager() {
         ['Sularaha kassas (oodatud)', formatEuro(d.expected_cents), `vahetusraha ${formatEuro(d.opening_float_cents)}`],
         ['Sularahamüük', formatEuro(d.cash_sales_cents), 'selles vahetuses'],
         ['Tagastused', formatEuro(d.cash_refunds_cents), 'selles vahetuses'],
-      ] : [['Vahetus', 'suletud', 'ava kassa kiirmüügi vaates']]) {
+      ] : [['Vahetus', 'suletud', 'ava kassavahetus kiirmüügi vaates']]) {
         const box = el('div', 'stat'); box.append(el('small', null, label), el('strong', null, value), el('p', null, note)); stats.append(box);
       }
     } else {
@@ -2627,13 +2631,13 @@ const stateBox = (cls, text) => { const d = el('div', `pay-state ${cls}`, text);
 
 function openDrawerDialog() {
   openModal((c) => {
-    c.append(el('h2', null, 'Ava kassa')); c.firstChild.id = 'dialog-title';
+    c.append(el('h2', null, 'Ava kassavahetus')); c.firstChild.id = 'dialog-title';
     const row = el('div', 'form-row');
     const label = el('label', 'section-label', 'Vahetusraha kassas (€)'); label.htmlFor = 'float-input';
     const input = el('input'); input.id = 'float-input'; input.inputMode = 'decimal'; input.value = '50,00';
     row.append(label, input);
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
-    const ok = el('button', 'primary-btn', 'Ava kassa'); ok.type = 'button'; ok.id = 'confirm-open-drawer';
+    const ok = el('button', 'primary-btn', 'Ava kassavahetus'); ok.type = 'button'; ok.id = 'confirm-open-drawer';
     ok.addEventListener('click', async () => {
       const cents = parseEuroInput(input.value);
       if (cents === null) { msg.textContent = 'Sisesta summa, nt 50,00'; return; }
@@ -2642,7 +2646,7 @@ function openDrawerDialog() {
         await api('/api/v1/drawer/open', { method: 'POST', body: { register_id: S.registerId, opening_float_cents: cents } });
         await refreshDrawer();
         closeModal();
-        announce('Kassa avatud');
+        announce('Kassavahetus avatud');
       } catch (e) {
         msg.textContent = e instanceof ApiError && e.code === 'day_closed'
           ? 'Selle koha tänane päev on juba suletud (Z). Uut vahetust täna avada ei saa.' : OFFLINE_MSG[e.code] || e.message;
@@ -2659,7 +2663,7 @@ async function closeDrawerDialog() {
   if (!S.drawer) return;
   const d = S.drawer;
   openModal((c) => {
-    const title = el('h2', null, 'Sulge vahetus'); title.id = 'dialog-title';
+    const title = el('h2', null, 'Sulge kassavahetus'); title.id = 'dialog-title';
     const row = el('div', 'form-row');
     const label = el('label', 'section-label', 'Loetud sularaha (€)'); label.htmlFor = 'counted-input';
     const input = el('input'); input.id = 'counted-input'; input.inputMode = 'decimal';
@@ -2748,7 +2752,7 @@ function openCashMovementDialog(direction) {
 function renderCashMovement(c) {
   const m = S.cashMove; if (!m) return;
   c.replaceChildren();
-  const title = el('h2', null, m.direction === 'in' ? 'Sularaha sisse' : 'Sularaha välja / seifi');
+  const title = el('h2', null, m.direction === 'in' ? 'Sularaha sissemakse' : 'Sularaha väljamakse');
   title.id = 'dialog-title';
   c.append(title, el('p', 'muted', 'See ei ole müük. Iga üleandmine lisatakse eraldi kassapäevikusse.'));
   const locked = m.state === 'sending' || m.state === 'unconfirmed';
@@ -3722,7 +3726,7 @@ async function showReceipt(sale, warning = '', opts = {}) {
     receipt.textContent = data;
   } catch (e) {
     await pressOver();
-    receipt.textContent = `Makse on salvestatud, aga tšeki laadimine ebaõnnestus (${e.message}). Tšeki saab hiljem uuesti avada vaatest „Tšekid ja vahetus“ (nupp „Tšekk“).`;
+    receipt.textContent = `Makse on salvestatud, aga tšeki laadimine ebaõnnestus (${e.message}). Tšeki saab hiljem uuesti avada vaatest „Tehingud ja vahetus“ (nupp „Tšekk“).`;
   }
   done.focus();
 }
@@ -4019,7 +4023,7 @@ function renderRecovery(c, note = '', cls = 'unconfirmed') {
       : rec.op === 'billpay'
       ? `Lauaarve osamakse: ${METHOD_ET[rec.body.method]} ${formatEuro(rec.body.amount_cents)}.`
       : rec.op === 'sale'
-      ? `${rec.body.lines ? `Kassamüük, ${rec.body.lines.length} rida` : 'Lauaarve tasumine'}. Kliendilt vastu võetud ${formatEuro(rec.body.tendered_cents)}.`
+      ? `${rec.body.lines ? `Kiirmüük, ${rec.body.lines.length} rida` : 'Lauaarve tasumine'}. Kliendilt vastu võetud ${formatEuro(rec.body.tendered_cents)}.`
       : `Tagastus tšekist, ${rec.body.lines.length} rida. Põhjus: ${rec.body.reason}`;
     box.append(el('p', 'muted', `${what} Alustatud ${when(rec.createdAt)}.`));
     box.append(stateBox(cls, note || 'Server võis selle tehingu juba salvestada. Ära võta raha uuesti vastu ega maksa välja. Vajuta „Proovi uuesti“ – sama tehingut ei registreerita kaks korda.'));

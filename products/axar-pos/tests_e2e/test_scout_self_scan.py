@@ -22,7 +22,7 @@ from axar_scout.explore import explore, run_flows  # noqa: E402
 from axar_scout.target import load  # noqa: E402
 from conftest import Server  # noqa: E402
 
-TILL_MENU = ["Kiirmüük", "Lauad", "Köök", "Väljastus", "Tšekid ja vahetus"]
+TILL_MENU = ["Kiirmüük", "Lauad", "Köök", "Väljastus", "Tehingud ja vahetus"]
 OFFICE_TABS = ["Ülevaade", "AI-assistent", "Müügiaruanded", "Müügiarved", "Ülekandearved ja laekumised", "Kassavahetused", "Müügikaod",
                "Sündmused ja kalkulatsioonid", "Tooted ja hinnad", "Toorainekulu ja müügikate", "Kassamenüü", "Töötajad",
                "Meeskond ja graafikud", "Tööaeg ja töötasu", "Müügikohad ja kassad", "Saaliplaan ja lauad", "Köögid", "Seadmed",

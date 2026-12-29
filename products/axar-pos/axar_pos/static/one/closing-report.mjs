@@ -60,7 +60,7 @@ export function reportView(r, meta) {
 
   if (r.kind === 'X') {
     const c = r.cash;
-    const rows = [['Algsumma', c.opening_float_cents], ['Sularaha sisse', c.cash_in_cents], ['Sularaha välja', -c.cash_out_cents],
+    const rows = [['Algsumma', c.opening_float_cents], ['Sularaha sissemaksed', c.cash_in_cents], ['Sularaha väljamaksed', -c.cash_out_cents],
       ['Oodatud kassas', c.expected_cents]];
     if (c.counted_cents != null) rows.push(['Loetud', c.counted_cents], ['Vahe', c.variance_cents]);
     box.append(table('Sularaha kassas', ['', 'Summa'], rows.map(([k, v], i) => ({ key: `cash-${i}`, cells: [k, formatEuro(v)] }))));

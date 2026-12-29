@@ -58,7 +58,7 @@ def test_cash_sale_guide_points_and_never_presses(tablet, server):
     tablet.click("#guide-task-cash-sale")
     step(tablet, "cash-sale", 0)
     ring_on(tablet, "#open-drawer")
-    expect(tablet.locator("#guide-text")).to_contain_text("Ava kassa")
+    expect(tablet.locator("#guide-text")).to_contain_text("Ava kassavahetus")
 
     tablet.wait_for_timeout(1500)                 # dry-run: the guide only looks
     assert writes == []
@@ -186,7 +186,7 @@ def test_guide_button_can_be_hidden_on_this_device_and_brought_back(tablet, serv
     tablet.click("#guide-hide")                                       # the panel closes at once
     expect(tablet.locator("#guide-button")).to_be_hidden()
     expect(tablet.locator("#guide-panel")).to_have_count(0)
-    expect(tablet.locator("#announcer")).to_contain_text("Tšekid ja vahetus")
+    expect(tablet.locator("#announcer")).to_contain_text("Tehingud ja vahetus")
 
     tablet.reload(); tablet.wait_for_selector("#product-grid .product")
     expect(tablet.locator("#guide-button")).to_be_hidden()

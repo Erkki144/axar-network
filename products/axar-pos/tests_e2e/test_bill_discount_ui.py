@@ -61,7 +61,7 @@ def test_a_counter_sale_in_cash(browser, server, size):
     add(page, "Võileib")
     wait_quote(page)
     expect(page.locator("#subtotal")).to_have_text("4,99 €")
-    expect(page.locator("#bill-discount")).to_have_text("% Soodustus")
+    expect(page.locator("#bill-discount")).to_have_text("Arve soodustus")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.close()
 

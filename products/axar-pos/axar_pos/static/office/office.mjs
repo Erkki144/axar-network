@@ -366,7 +366,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const box = el('div', 'inv-form shift-stranded');
     box.append(el('p', 'muted', 'Selle vahetuse kassa on tühistatud ja ei saa seda enam ise sulgeda.'));
     if (st.shiftClose !== d.id) {
-      box.append(button('Sulge vahetus siin', 'secondary-btn', `shift-close-${d.id}`, () => { st.shiftClose = d.id; renderShifts(body); }));
+      box.append(button('Sulge kassavahetus siin', 'secondary-btn', `shift-close-${d.id}`, () => { st.shiftClose = d.id; renderShifts(body); }));
       return box;
     }
     const counted = el('input'); counted.id = 'shift-close-counted'; counted.inputMode = 'decimal'; counted.autocomplete = 'off';
@@ -614,7 +614,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const cash = claim.claimed_cash_cents;
       const shown = (v) => Number.isSafeInteger(v) && v >= 0 ? formatEuro(v) : 'teadmata';
       li.append(el('div', 'recon-top'));
-      const kind = r.entry_type === 'cash_move' ? ({ in: 'Sularaha sisse', out: 'Sularaha välja' }[p.direction] || ENTRY_ET.cash_move)
+      const kind = r.entry_type === 'cash_move' ? ({ in: 'Sularaha sissemakse', out: 'Sularaha väljamakse' }[p.direction] || ENTRY_ET.cash_move)
         : ENTRY_ET[r.entry_type] || r.entry_type;
       const amount = DRAWER_CASH_ET[r.entry_type] ? `${DRAWER_CASH_ET[r.entry_type]} ${shown(cash)}` : shown(total);
       li.firstChild.append(el('strong', null, `${kind} · väidetud kassa ${typeof p.register_code === 'string' ? p.register_code : '?'} · ${amount} (kassa väide)`),

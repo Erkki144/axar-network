@@ -17,6 +17,9 @@ test('upward rounding is shown as a cash-only adjustment', () => {
   assert.equal(x.cashDue,'5,00 €');
   assert.equal(x.rounding,'+0,01 €');
 });
+test('no rounding, no row for it', () => {
+  assert.equal(checkoutAmounts({total_cents:500,vat_cents:97,cash_rounding_cents:0,cash_due_cents:500}, true).hideRounding,true);
+});
 test('part-paid order quote is not presented as a balance', () => {
   const x = checkoutAmounts({total_cents:840,vat_cents:163,cash_rounding_cents:0,cash_due_cents:840},true,true);
   assert.equal(x.whole,'8,40 €');

@@ -167,7 +167,7 @@ def test_no_table_chosen_and_sold_out_are_refused_with_a_reason(till, coded):
     expect(till.locator("#sold-out-note")).to_contain_text("Päevasupp on otsas")
     till.click("#sold-out-mode")
     scan(till, SOUP)                                                # marking is by touch: a scan changes no mark
-    expect(till.locator("#sold-out-note")).to_contain_text("Valmis")
+    expect(till.locator("#sold-out-note")).to_contain_text("Lõpeta saadavuse muutmine")
     till.wait_for_timeout(300)
     here = coded.api("/api/v1/products", params={"register_id": coded.api("/api/v1/registers")[0]["id"]})
     assert next(p for p in here if p["name"] == "Päevasupp")["sold_out"] is True
