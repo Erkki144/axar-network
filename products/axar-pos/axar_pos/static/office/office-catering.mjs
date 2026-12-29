@@ -306,7 +306,7 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
     box.append(el('div','section-label','Catering · menüümeister'),
       stateBox('empty','SISEMINE KALKULATSIOON · ei ole kliendipakkumine, arve ega laokanne.'),
       library,draftMsg,draftStatus,historyPanel,work,save,msg,result);
-    if(!warehouses.length) box.append(stateBox('empty','Oma asukohas pole ladu seadistatud.'));
+    if(!warehouses.length) box.append(stateBox('empty','Oma kohas pole ladu seadistatud.'));
     setIdentity(null,0,'');invalidate();dirty=false;body.replaceChildren(box);
   }
   return {render};
