@@ -85,7 +85,7 @@ def test_somebody_else_decided_first_and_the_office_says_so(office):
     p.click("#bank-line-review")
     expect(p.locator("#bank-line-review")).to_have_text("Näita kõiki pangaridu")
     row(p, "TX-1").get_by_role("button", name="Lahenda").click()
-    expect(row(p, "TX-1").get_by_role("button", name="Kanna 4,00 €")).to_be_visible()
+    expect(row(p, "TX-1").get_by_role("button", name="Kanna 4,00 €")).to_be_visible()   # offered before the other person decides
     line = next(x for x in call(srv, "GET", BANK) if x["bank_tx_id"] == "TX-1")
     call(srv, "POST", f"{BANK}/{line['id']}/decisions", {"version": 0, "note": "Ei ole arve makse"})
     row(p, "TX-1").get_by_role("button", name="Kanna 4,00 €").click()

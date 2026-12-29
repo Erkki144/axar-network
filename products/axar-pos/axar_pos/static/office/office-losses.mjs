@@ -6,15 +6,14 @@
 // one place. Here the manager picks a period and sees both, per product and
 // line by line. Read only; the server decides scope (a location manager sees
 // only their own places) and business days.
+import { clock, day, today as localDay } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
 const VOID_ET = { CUSTOMER_CHANGED: 'Klient loobus', KITCHEN_ERROR: 'Köök tegi vea', WRONG_ITEM: 'Vale toode', OTHER: 'Muu põhjus' };
 
 export function createLossesOffice({ call, el, stateBox, button, field, errText }) {
-  const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const st = { from: null, to: null };
-  const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
 
   async function render(body) {
     st.to = st.to || localDay(); st.from = st.from || st.to;
@@ -32,7 +31,7 @@ export function createLossesOffice({ call, el, stateBox, button, field, errText 
       button('See kuu', 'secondary-btn', 'losses-month', () => set(`${today.slice(0, 8)}01`, today)));
     body.replaceChildren(el('div', 'section-label', 'Kaod'),
       el('p', 'muted', 'Maha kantud tagastused (kaup ei läinud lattu tagasi) ja köögile saadetud, hiljem tühistatud road – ' +
-        'põhjuse, kassapidaja ja kinnitanud juhiga. Tühistusel hinda ei salvestata, seepärast on see kogusena.'),
+        'põhjuse, kassapidaja ja kinnitanud juhatajaga. Tühistusel hinda ei salvestata, seepärast on see kogusena.'),
       quick, el('p', 'muted-p', 'Laadin…'));
     let rep;
     try {
@@ -96,10 +95,9 @@ export function createLossesOffice({ call, el, stateBox, button, field, errText 
     const list = el('ul', 'recon-list'); list.id = 'losses-voids';
     for (const v of rep.voids) {
       const li = el('li', 'recon-row warning'); li.dataset.void = v.name;
-      const time = new Date(v.at).toLocaleTimeString('et-EE', { hour: '2-digit', minute: '2-digit' });
       const top = el('div', 'recon-top');
       top.append(el('strong', null, `${v.name} × ${v.quantity}`),
-        el('small', null, `${day(v.business_date)} ${time} · ${v.location}${v.table ? ` · ${v.table}` : ''} · ` +
+        el('small', null, `${day(v.business_date)} ${clock(v.at)} · ${v.location}${v.table ? ` · ${v.table}` : ''} · ` +
           `${VOID_ET[v.reason_code] || v.reason_code}${v.reason_text ? `: ${v.reason_text}` : ''} · ` +
           `tühistas ${v.voided_by || '—'}${v.approved_by ? `, kinnitas ${v.approved_by}` : ''}`));
       li.append(top); list.append(li);

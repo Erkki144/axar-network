@@ -409,7 +409,7 @@ def test_manager_cannot_grant_owner_or_manage_other_location(shop, world):
     r = mgr.post("/api/v1/admin/staff", {"display_name": "Uus", "pin": "5829",
                                          "roles": [{"role": "cashier", "location_id": loc2}]})
     assert r.status_code == 403
-    r = mgr.post("/api/v1/admin/staff", {"display_name": "Uus", "pin": "5829",   # #60 office "Kõik asukohad"
+    r = mgr.post("/api/v1/admin/staff", {"display_name": "Uus", "pin": "5829",   # #60 office "Kõik kohad"
                                          "roles": [{"role": "manager", "location_id": None}]})
     assert r.status_code == 403                                     # a one-place manager cannot make an all-places one
     r = mgr.post("/api/v1/admin/staff", {"display_name": "Uus", "pin": "5829",
@@ -764,6 +764,9 @@ def test_loading_products_from_a_file_needs_the_whole_company(shop, world):
         assert who.post("/api/v1/catalog/import/preview", body).status_code == 403
         assert who.post("/api/v1/catalog/import", {**body, "hash": seen}).status_code == 403
         assert who.post("/api/v1/pricing/prices/approve", {"version_ids": ["x"]}).status_code == 403
+        for path, sent in (("products/regroup", {"product_ids": [1], "group_id": None}), ("groups/order", {"ids": [1]}),
+                           ("old-headings/adopt", {})):
+            assert who.post(f"/api/v1/catalog/{path}", sent).status_code == 403, path
     assert shop["till"].get("/api/v1/catalog/export").status_code == 403
     assert shop["adm"].post("/api/v1/catalog/import", {**body, "hash": seen}).status_code == 200
     shop["adm"].post("/api/v1/pricing/lists", {"name": "Sadam"})

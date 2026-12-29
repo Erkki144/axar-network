@@ -304,7 +304,7 @@ def test_waiter_sees_no_drawer_button_and_is_told_who_opens_the_till(browser, au
     pin_login(page, "2864")
     expect(page.locator("#product-grid .product").first).to_be_visible()     # a seller starts on the sale view
     expect(page.locator("#open-drawer")).to_have_count(0)
-    expect(page.locator("#quote-state")).to_have_text("Kassa on suletud – kassa avab kassapidaja või juht.")
+    expect(page.locator("#quote-state")).to_have_text("Kassa on suletud – kassa avab kassapidaja või juhataja.")
     for mode in ("express", "tables", "kitchen", "pickup", "manager"):       # manager view: sales list (sales.read)
         expect(page.locator(f'.nav-item[data-mode="{mode}"]')).to_be_visible()
     assert errors == [], errors

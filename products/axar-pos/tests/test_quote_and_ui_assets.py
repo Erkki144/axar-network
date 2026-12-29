@@ -115,7 +115,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/inventory/documents/${d.id}/cancel`", "`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`",
         # PRODUCT CORE G1: stock item groups and moving items between them (master data, audited, no stock)
         "'/api/v1/inventory/item-groups'", "`/api/v1/inventory/item-groups/${g.id}`", "`/api/v1/inventory/item-groups/${g.id}`",
-        "'/api/v1/inventory/items'", "'/api/v1/inventory/items/regroup'", "'/api/v1/inventory/items/regroup'",
+        "'/api/v1/inventory/items'", "'/api/v1/inventory/items/regroup'",
         # G8 Tootmine: a new finished good, its batch recipe and the batch recipe's live cost
         "'/api/v1/inventory/items'", "'/api/v1/inventory/recipes'", "'/api/v1/inventory/recipes/preview'",
         # G8 Laod: add a warehouse; rename it / make it the one the place's sales take stock from (audited)
@@ -131,7 +131,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/catalog/products/${product.id}`",
         "'/api/v1/inventory/transfers'",  # #14 goods between warehouses (keyed, no money moves)
         # #60 S1: write-off (keyed; own place's warehouse; audited) and stocktake draft/lines/post/cancel
-        "'/api/v1/inventory/write-offs'", "'/api/v1/inventory/counts'", "`/api/v1/inventory/counts/${c.id}/lines`",
+        "'/api/v1/inventory/write-offs'", "'/api/v1/inventory/counts'", "`/api/v1/inventory/counts/${c.id}/lines${blind ? '?blind=true' : ''}`",
         "`/api/v1/inventory/counts/${c.id}/post`", "`/api/v1/inventory/counts/${c.id}/cancel`",
         # G3 sandbox bank statement: each line is applied once by its bank transaction id (server-side)
         "'/api/v1/receivables/bank-import'",
@@ -157,6 +157,8 @@ def test_ui_has_no_client_side_money_authority():
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`",
         "'/api/v1/catalog/groups'", "'/api/v1/catalog/groups'", "`/api/v1/catalog/groups/${g.id}`",   # its own form, and beside a new product
+        # products between groups (a look, then the same), the groups' order, headings made into groups: no price changes
+        "'/api/v1/catalog/products/regroup'", "'/api/v1/catalog/groups/order'", "'/api/v1/catalog/old-headings/adopt'",
         # products from a file: a look (writes nothing), then exactly what was seen; prices stay proposals
         "'/api/v1/catalog/import/preview'", "'/api/v1/catalog/import'",
         "'/api/v1/pricing/lists/import/preview'", "'/api/v1/pricing/lists/import'",
@@ -164,7 +166,9 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/inventory/recipes/import/preview'", "'/api/v1/inventory/recipes/import'",
         "'/api/v1/inventory/batch-recipes/import/preview'", "'/api/v1/inventory/batch-recipes/import'",
         "'/api/v1/pricing/prices/approve'",  # several proposals of somebody else at once (four eyes)
-        "'/api/v1/pricing/prices'", "`/api/v1/pricing/prices/${v.id}/approve`",
+        # the prices of one product at its places (proposals, all or none); a place leaves a shared list, no price changes
+        "`/api/v1/pricing/products/${p.id}/prices`", "`/api/v1/pricing/outlets/${x.id}/own-list`",
+        "`/api/v1/pricing/prices/${v.id}/approve`",
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",
         # margins: a price PROPOSAL (four eyes) and how much of a price the ingredients may cost (advice; audited)
         "'/api/v1/pricing/prices'", "'/api/v1/pricing/cost-limits'",
@@ -220,7 +224,7 @@ def test_till_and_office_are_separate_applications():
         assert forbidden not in office_js, forbidden
     imports = [l for l in office_js.splitlines() if l.startswith("import ")]
     # Only individually approved, realm-neutral presentation helpers may cross app paths.
-    shared = ("'../one/format.mjs'", "'../one/closing-report.mjs'", "'../one/press.mjs'",
+    shared = ("'../one/format.mjs'", "'../one/dates.mjs'", "'../one/closing-report.mjs'", "'../one/press.mjs'",
               "'../ui-shared/safe-draft.mjs'")
     assert all("'./" in l or any(s in l for s in shared) for l in imports), imports
     people_js = "\n".join(p.read_text(encoding="utf-8") for p in (STATIC_ONE.parent / "people").glob("*.mjs"))

@@ -75,7 +75,7 @@ def test_cashier_refunds_alone_up_to_the_limit_per_sale_then_a_manager(shop, wor
     again = refund(shop, sale["id"], refund_body(shop, sale), key="free-refund-0001")   # replay: same refund
     assert again.status_code == 200 and again.json()["id"] == out["id"]
     receipt = shop["till"].get(f"/api/v1/refunds/{out['id']}/receipt.txt").text
-    assert "Kinnitus: kassapiir, ilma juhita" in receipt
+    assert "Kinnitus: kassapiir, ilma juhatajata" in receipt
     assert left(shop, sale["id"]) == 250
 
     assert refund(shop, sale["id"], refund_body(shop, sale)).status_code == 201     # 5,00 in total: still ok

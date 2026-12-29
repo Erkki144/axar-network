@@ -34,7 +34,7 @@ def sold(srv) -> dict:
         sales.append(post(srv, "/api/v1/sales/cash", {"register_id": reg["id"], "tendered_cents": 50000, "lines": [
             {"product_id": p["id"], "quantity": q} for p, q in lines]}, who))
     post(srv, f"/api/v1/sales/{sales[0]['id']}/refunds", {"register_id": regs[0]["id"], "reason": "klient tagastas",
-                                                          "lines": [{"line_no": 1, "quantity": 1}]}, "juht", "manager")
+                                                          "lines": [{"line_no": 1, "quantity": 1}]}, "juhataja", "manager")
     rep = httpx.get(f"{srv.base}/api/v1/admin/sales-report", headers=MGR, timeout=10).json()
     assert rep["totals"]["net_cents"] == 2 * first["price_cents"] + 3 * second["price_cents"]
     return {"rep": rep, "first": first, "second": second}

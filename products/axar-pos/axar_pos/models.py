@@ -344,6 +344,8 @@ class PriceVersion(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     price_list_id: Mapped[int | None] = mapped_column(ForeignKey("price_lists.id"), nullable=True)
     price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # VAT-inclusive
+    # On a list only, with no price: the base price again. Without it a list price could never be taken away.
+    follows_base: Mapped[bool] = mapped_column(default=False)
     valid_from: Mapped[datetime]
     status: Mapped[str] = mapped_column(String(12), default="draft")
     reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -1886,7 +1888,8 @@ class StockWriteOff(Base):
 
 
 class StockCount(Base):
-    """Stocktake (inventuur) of one warehouse at the moment ``as_of``: draft -> posted | cancelled."""
+    """Stocktake (inventuur) of one warehouse: draft -> posted | cancelled. ``as_you_go``: every item is compared
+    with the book at the moment it was counted (``StockCountLine.counted_at``); otherwise all at ``as_of``."""
 
     __tablename__ = "stock_counts"
 
@@ -1895,6 +1898,7 @@ class StockCount(Base):
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
     status: Mapped[str] = mapped_column(String(10))
     as_of: Mapped[datetime]
+    as_you_go: Mapped[bool] = mapped_column(default=False, server_default=false())
     note: Mapped[str | None] = mapped_column(String(300), nullable=True)
     gain_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     loss_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
@@ -1908,7 +1912,7 @@ class StockCount(Base):
 
 class StockCountLine(Base):
     """One item of a count. ``counted_qty_micro`` None = not counted (changes nothing). The book
-    quantity at ``as_of``, the adjustment and its value are kept when the count is posted."""
+    quantity at the moment it was counted, the adjustment and its value are kept when the count is posted."""
 
     __tablename__ = "stock_count_lines"
 
@@ -1917,6 +1921,7 @@ class StockCountLine(Base):
     count_id: Mapped[str] = mapped_column(ForeignKey("stock_counts.id"), index=True)
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
     counted_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    counted_at: Mapped[datetime | None] = mapped_column(nullable=True)
     confirm_zero: Mapped[bool] = mapped_column(default=False, server_default=false())
     book_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     adjustment_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -2025,6 +2030,8 @@ class Device(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
     failed_pin_attempts: Mapped[int] = mapped_column(Integer, default=0)
     pin_locked_until: Mapped[datetime | None] = mapped_column(nullable=True)
+    # A till with its own database: when it last said that its products and prices are the centre's.
+    goods_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
     __table_args__ = (

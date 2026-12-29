@@ -84,6 +84,11 @@ def _out(row, fields) -> dict:
     return {f: v.isoformat() if isinstance(v, date) else v for f, v in values}
 
 
+def _price(v: PriceVersion) -> dict:
+    """``follows_base`` is there only when it is so: an older till reads every other price as before."""
+    return {**_out(v, _PRICE), **({"follows_base": True} if v.follows_base else {})}
+
+
 def _last_claimed_number(s: Session, tenant_id: str, register_id: int) -> int:
     """The highest receipt number the tills of this register printed, by their own journals. An entry that
     waits for review or was dismissed has no sale row here, and a recorded one may have another number here."""
@@ -139,7 +144,8 @@ def goods(s: Session, device: Device) -> dict:
         "groups": rows(ProductGroup, _GROUP),
         "products": rows(Product, _PRODUCT),
         "barcodes": rows(ProductBarcode, ("id", "product_id", "code")),
-        "prices": rows(PriceVersion, _PRICE, PriceVersion.status == "approved", here),
+        "prices": [_price(v) for v in s.scalars(select(PriceVersion).where(
+            PriceVersion.tenant_id == tid, PriceVersion.status == "approved", here).order_by(PriceVersion.id))],
         "limits": _out(limits, _LIMITS) if limits else None,
     }
 
@@ -266,17 +272,17 @@ def _ask(settings, code: str) -> dict:
         return data
     error = data.get("error") if isinstance(data, dict) else None
     if status == 401 and error == "invalid_credentials":
-        raise auth.InvalidCredentials("Kood on vale, aegunud või juba kasutatud. Küsi juhilt uus kood.")
+        raise auth.InvalidCredentials("Kood on vale, aegunud või juba kasutatud. Küsi juhatajalt uus kood.")
     if status == 429 and error == "locked":
         raise auth.Locked("Liiga palju katseid. Oota mõni minut ja proovi uuesti.")
     if error == "node_needs_register":
-        raise SetupRefused("See kood ei ole seotud ühegi kassaga. Palu juhil teha OFFICE-is kood, kus kassa on valitud.")
+        raise SetupRefused("See kood ei ole seotud ühegi kassaga. Palu juhatajal teha kontoris kood, kus kassa on valitud.")
     if error == "node_other_register":
-        raise SetupRefused("See kood on teise kassa jaoks. See seade on OFFICE-is juba teise kassaga seotud. Küsi "
-                           "juhilt kood sellele kassale, millega seade on seotud. Kui seade peab minema teise kassasse, "
-                           "tuleb see OFFICE-is tühistada ja uuesti paigaldada.")
+        raise SetupRefused("See kood on teise kassa jaoks. See seade on kontoris juba teise kassaga seotud. Küsi "
+                           "juhatajalt kood sellele kassale, millega seade on seotud. Kui seade peab minema teise kassasse, "
+                           "tuleb see kontoris tühistada ja uuesti paigaldada.")
     if error == "device_revoked":
-        raise SetupRefused("See kassa on OFFICE-is tühistatud. Kassa tuleb uuesti paigaldada.")
+        raise SetupRefused("See kassa on kontoris tühistatud. Kassa tuleb uuesti paigaldada.")
     if status == 422:
         raise SetupRefused("Keskserver ei saanud kassast aru: kassa ja keskserveri versioon on erinevad.")
     raise CentreUnreachable("Keskserver ei vasta. Kontrolli internetiühendust ja proovi sama koodiga uuesti.")

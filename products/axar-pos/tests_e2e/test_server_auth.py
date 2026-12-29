@@ -176,10 +176,10 @@ def test_refund_needs_another_managers_pin_in_the_ui(till, auth_server):
     expect(till.locator("#approver-select")).to_have_count(0)        # #81: no manager name list
     till.fill("#approver-pin", "4829")                                 # her own PIN is not an approval
     till.click("#confirm-refund")
-    expect(till.locator("#modal-content")).to_contain_text("juhi kinnitus ebaõnnestus")
+    expect(till.locator("#modal-content")).to_contain_text("juhataja kinnitus ebaõnnestus")
     till.fill("#approver-pin", "1111")
     till.click("#confirm-refund")
-    expect(till.locator("#modal-content")).to_contain_text("juhi kinnitus ebaõnnestus")
+    expect(till.locator("#modal-content")).to_contain_text("juhataja kinnitus ebaõnnestus")
     till.fill("#approver-pin", "7351")
     till.click("#confirm-refund")
     expect(till.locator("#refund-paid")).to_have_text("Välja 3,80 €")
@@ -612,7 +612,7 @@ def test_a_person_is_renamed_and_given_another_role_and_stays_signed_in(till, au
     office.click("#staff-change-save")
     expect(office.locator("#staff-change")).to_have_count(0)
     expect(kati.locator(".staff-name")).to_have_text("Kati Kask")
-    expect(kati).to_contain_text("juht · kõik asukohad")
+    expect(kati).to_contain_text("juhataja · kõik kohad")
     expect(kati.locator(".staff-info")).to_contain_text("PIN korras · Kassad: Kassa 1, Kassa 2")
 
     # Given up: nothing is saved. A name that is taken: said beside the button, the field is marked.
@@ -645,7 +645,7 @@ def test_a_person_is_renamed_and_given_another_role_and_stays_signed_in(till, au
     expect(till.locator("#cashier-name")).to_have_text("Kati Kask")
     office.click("#office-tab-log")
     expect(office.locator('#log-list [data-event="staff.renamed"]')).to_contain_text("endine nimi: Kati")
-    expect(office.locator('#log-list [data-event="staff.roles_set"]')).to_contain_text("rollid: juht (kõik asukohad)")
+    expect(office.locator('#log-list [data-event="staff.roles_set"]')).to_contain_text("rollid: juhataja (kõik kohad)")
     office.close()
 
 

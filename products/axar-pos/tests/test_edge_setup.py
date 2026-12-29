@@ -489,7 +489,7 @@ def test_a_revoked_till_cannot_come_back_with_a_new_code(shop, till):
     device = till.enroll(code_for(shop)).json()["device"]["id"]
     assert shop["w"].admin().post(f"/api/v1/admin/devices/{device}/revoke").status_code == 200
     for reg in ("R1", "R2"):
-        assert "OFFICE-is tühistatud" in refused(till.enroll(code_for(shop, reg=reg)), 409, "edge_setup_refused")
+        assert "kontoris tühistatud" in refused(till.enroll(code_for(shop, reg=reg)), 409, "edge_setup_refused")
 
 
 def test_a_node_token_must_be_a_real_token(shop):

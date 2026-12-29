@@ -51,7 +51,7 @@ def test_a_promotion_and_a_corrected_name_keep_the_pin_and_the_open_session(shop
     assert pin_only(w, shop["dev"], liis["pin"]).status_code == 200
     log = {e["event"]: e["detail_text"] for e in adm.get("/api/v1/admin/auth-events").json()}
     assert log["staff.renamed"] == "kellele: Liis Tamm · endine nimi: Lis"
-    assert log["staff.roles_set"] == "kellele: Liis Tamm · enne: kassapidaja (t-a L1) · rollid: juht (t-a L1)"
+    assert log["staff.roles_set"] == "kellele: Liis Tamm · enne: kassapidaja (t-a L1) · rollid: juhataja (t-a L1)"
 
 
 def test_a_move_to_another_place_ends_the_work_at_the_old_one_at_once(shop, liis):

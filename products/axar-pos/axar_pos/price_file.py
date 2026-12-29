@@ -49,6 +49,10 @@ def _show(cents: int | None) -> str:
     return NOT_SOLD if cents is None else f"{_euro(cents)} €"
 
 
+def _said(v: PriceVersion) -> str:
+    return "põhihind" if v.follows_base else _show(v.price_cents)
+
+
 def _columns(lists: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
     """({key: name to show}, {column title: key}). A list is found by "Hinnakiri: Sadam" or by "Sadam" alone."""
     columns = dict(_BASE)
@@ -130,19 +134,19 @@ def _work_out(s: Session, tenant_id: str, text: str, *, actor: str, now: datetim
             same = p.id in current and current[p.id] == cents
             drafts = waiting.get((p.id, pl["id"]), [])
             others = [v for v in drafts if v.created_by != actor]
-            if len(drafts) == 1 and drafts[0].price_cents == cents:
+            if len(drafts) == 1 and drafts[0].price_cents == cents and not drafts[0].follows_base:
                 notes.append(f"{pl['name']}: see hind juba ootab kinnitust")
                 continue
             if not same and cents is not None and p.kind == "open_price":
                 errors.append(f"{pl['name']}: see on vaba summaga toode; jäta hind tühjaks")
                 continue
             if others and not same:
-                errors.append(f"{pl['name']}: teise inimese hinnaettepanek ({_show(others[0].price_cents)}) ootab otsust; "
+                errors.append(f"{pl['name']}: teise inimese hinnaettepanek ({_said(others[0])}) ootab otsust; "
                               "kinnita või lükka see enne tagasi")
                 continue
             if mine := [v for v in drafts if v.created_by == actor]:
                 withdraw += mine
-                notes.append(f"{pl['name']}: sinu varasem ettepanek ({', '.join(_show(v.price_cents) for v in mine)}) võetakse tagasi")
+                notes.append(f"{pl['name']}: sinu varasem ettepanek ({', '.join(_said(v) for v in mine)}) võetakse tagasi")
             if not same:
                 propose.append((pl["id"], cents))
                 at = ", ".join(o["name"] for o in pl["outlets"]) or "ükski müügikoht seda ei kasuta"

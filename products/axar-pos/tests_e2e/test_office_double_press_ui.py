@@ -18,7 +18,7 @@ SLOW = """(() => { const real = window.fetch; window.sent = [];
 
 
 def group(p):
-    p.click("#office-tab-catalog"); p.fill("#group-name", "Hooaeg"); return "#group-submit"
+    p.click("#office-tab-catalog"); p.click("#group-new summary"); p.fill("#group-name", "Hooaeg"); return "#group-submit"
 
 
 def table(p):

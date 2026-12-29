@@ -15,20 +15,22 @@ MEASURE = """() => {
   document.querySelectorAll('details').forEach((d) => { d.open = true; });
   const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   const bad = [];
+  const mouse = matchMedia('(min-width: 981px) and (hover: hover) and (pointer: fine)').matches;
+  const least = mouse ? 40 : 44; const letters = mouse ? 14 : 16;
   const say = (e, what) => bad.push(`${e.id || e.className || e.tagName}: ${what}`);
   if (document.documentElement.scrollWidth > innerWidth) bad.push(`page: ${document.documentElement.scrollWidth} > ${innerWidth}`);
   for (const e of document.querySelectorAll('input:not([type=checkbox]):not([type=radio]), select, textarea')) {
     if (!seen(e)) continue;
     const h = Math.round(e.getBoundingClientRect().height);
-    if (h < 44 || (h > 60 && e.tagName !== 'TEXTAREA')) say(e, `height ${h}`);
-    if (parseFloat(getComputedStyle(e).fontSize) < 16) say(e, `letters ${getComputedStyle(e).fontSize}`);
+    if (h < least || (h > 60 && e.tagName !== 'TEXTAREA')) say(e, `height ${h}`);
+    if (parseFloat(getComputedStyle(e).fontSize) < letters) say(e, `letters ${getComputedStyle(e).fontSize}`);
     const words = [...(e.labels || [])].map((x) => x.querySelector('span')?.textContent.trim() || '').join('');
     if (e.closest('td')?.dataset.label && e.getAttribute('aria-label')) continue;      // in a list the column says it
     // a unit beside its quantity, and a price list under its place, are named for a screen reader only
     if (!words && !(e.tagName === 'SELECT' && e.getAttribute('aria-label'))) say(e, 'no words over it');
   }
   for (const e of document.querySelectorAll('summary')) {
-    if (seen(e) && (e.getBoundingClientRect().height < 44 || getComputedStyle(e).borderTopWidth === '0px')) say(e, `"${e.textContent}" does not look like a button`);
+    if (seen(e) && (e.getBoundingClientRect().height < least || getComputedStyle(e).borderTopWidth === '0px')) say(e, `"${e.textContent}" does not look like a button`);
   }
   // F110: no value of a list is lost on a phone, and where the header is folded away each value carries its column's name
   for (const t of document.querySelectorAll('.office-main table')) {

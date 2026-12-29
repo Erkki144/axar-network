@@ -14,7 +14,7 @@ const WORDS = {
   'people:week': 'töögraafik graafik', 'people:portal': 'iseteenindus töötaja konto', 'people:close': 'päevakinnitus',
   places: 'müügikoht register', devices: 'tahvel seade sidumine', tables: 'saaliplaan', kitchens: 'köök baar printer', recon: 'kontroll vead',
   quarantine: 'offline karantiin', log: 'ajalugu kes tegi', settings: 'allahindlus piirmäär offline',
-  'inventory:invoices': 'ostuarve saateleht tarnija', 'inventory:stock': 'laojääk tellimine miinimum', 'inventory:items': 'kaup tooraine rühm pakend',
+  'inventory:invoices': 'ostuarve saateleht tarnija', 'inventory:stock': 'laojääk jääk tellimine miinimum', 'inventory:items': 'kaup tooraine rühm pakend',
   'inventory:transfers': 'ladude vahel', 'inventory:writeoffs': 'praak', 'inventory:counts': 'loendus', 'inventory:recipes': 'omahind koostis',
   'inventory:production': 'partii', 'inventory:allergens': 'gluteen laktoos piim pähkel koostis', 'inventory:warehouses': 'ladu' };
 const WAIT_MS = 220; const LEAST = 2;

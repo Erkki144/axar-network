@@ -115,9 +115,9 @@ def _post_count(office):
     """Confirm the count as a person does. The refund seconds ago may not be in stock yet (the
     worker runs every second); the office then refuses and asks to try again in a moment.
     Only that answer is retried: any other error fails here."""
+    office.click("#cnt-check")
     post = office.locator("#cnt-post")
     for _ in range(20):
-        office.once("dialog", lambda dialog: dialog.accept())
         post.click()
         office.wait_for_function("() => { const b = document.querySelector('#cnt-post'); return !b || !b.disabled; }")
         if post.count() == 0:
@@ -302,8 +302,8 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         expect(lines.locator("thead")).not_to_contain_text("Arvel")
         portion = lines.locator("tbody tr", has_text="Valmis supiportsjon")
         portion.locator(".cnt-qty").fill("6")
-        office.click("#cnt-save")
-        expect(office.locator("#inv-body")).to_contain_text("Laoseisu see veel ei muuda")
+        portion.locator(".cnt-qty").press("Tab")
+        expect(office.locator("#cnt-saved")).to_have_text("Kõik loetu on salvestatud.")
         office.uncheck("#cnt-blind")
         expect(portion.locator(".cnt-diff")).to_contain_text("−1 tk")
         # The draft preview already displays the same €1 shortage. Do not let

@@ -98,6 +98,10 @@ export const SAID = [
   [/reason must be one of/, () => 'Vali põhjus.'],
   [/say what happened: a note is required/, () => 'Kirjuta, mis juhtus.'],
   [/as_of needs a time zone|a count cannot be at a moment in the future/, () => 'Loendushetk ei saa olla tulevikus. Kontrolli arvuti kella.'],
+  [/counted later in a count that is already posted: (.+)/, (m) => `Need on hiljem üle loetud ja juba kinnitatud teises inventuuris: ${m[1]}. Loe need uuesti või jäta lahter tühjaks.`],
+  [/goods cannot move at a moment in the future|happened_at needs a time zone/, () => 'See aeg on tulevikus. Kirjuta, millal see tegelikult toimus.'],
+  [/happened_at is more than (\d+) days ago/, (m) => `Tagasi saab kirjutada kuni ${m[1]} päeva.`],
+  [/^counted since: (.+)/, (m) => `Need kaubad on vahepeal üle loetud: ${m[1]}. Ütle, kas need olid siis juba kohal.`],
   [/confirm that nothing is left/, () => 'Kogus 0: märgi „jah, 0“, et laos tõesti midagi pole.'],
   [/a count of this warehouse at/, () => 'Selle lao hilisem inventuur on juba kinnitatud.'],
   [/this count is |a posted count cannot be cancelled/, () => 'Seda inventuuri enam muuta ei saa. Ava inventuuride nimekiri uuesti.'],
@@ -121,6 +125,9 @@ export const SAID = [
   [/choose 1 to (\d+) items/, (m) => `Vali 1 kuni ${m[1]} kaupa.`],
   [/^Viga 422$/, () => 'Mõni lahter on tühi, vigane või liiga pikk. Kontrolli andmeid.'],
 ];
+
+/** Which goods a refused move was short of (their numbers), so the form can show the lines. */
+export const shortOf = (e) => (/not enough stock to move for item\(s\) ([\d, ]+)/.exec(e.message)?.[1] || '').split(', ').filter(Boolean).map(Number);
 
 /** The refusal in Estonian; what is not known here is shown as it came. */
 export function said(e) {

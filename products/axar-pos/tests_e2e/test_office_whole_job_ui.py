@@ -665,7 +665,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 111
+SAVES = 114
 PARTS = 4
 
 
@@ -745,9 +745,51 @@ def test_a_place_manager_reads_the_product_and_gets_no_field_that_cannot_be_fill
     card = w.p.locator("#cat-card")
     expect(card).to_contain_text("Tavamäär (24 %)")
     expect(card).to_contain_text("2,50 €")
-    expect(card.locator("input, select")).to_have_count(0)
+    own = card.locator("#cat-prices")                                                       # owner 28.12: the price of the own place
+    expect(own.locator("tr[data-list]:not(.price-seen) .cat-new-price")).to_have_count(1)
+    expect(own.locator('tr[data-list="base"] input')).to_have_count(0)
+    expect(card.locator("input:not(#cat-prices *), select:not(#cat-prices *)")).to_have_count(0)
     expect(card.locator('[data-way="recipe"]').first).to_be_visible()                       # this one is the manager's own work
     expect(w.p.locator("#cat-to-new")).to_have_count(0)                                    # it led to a form that is not there
+    w.ctx.close()
+
+
+def test_a_place_manager_proposes_the_price_of_the_own_place(browser, auth_server):  # noqa: F811
+    """Owner 28.12: proposed at the place, decided by the whole company. Seen on a phone, from the card to the price."""
+    w = Work(browser, auth_server, "manager")
+    here, there = w.here["name"], w.there["name"]
+    w.visit()
+
+    def card():
+        office(w, "catalog")
+        w.go("button.cat-open >> text=KOHV · Kohv")
+        w.settle()
+        return w.p.locator("#cat-card")
+    c = card()
+    own, other = (c.locator("#cat-prices tr[data-list]", has_text=n) for n in (here, there))
+    expect(c.locator("#cat-prices tr[data-list]").nth(1)).to_contain_text(here)               # the own place first, after the base price
+    expect(other).to_contain_text("2,50 €")
+    expect(other.locator("input, select, button")).to_have_count(0)
+    own.locator(".cat-new-price").fill("2,90")
+    expect(own.locator(".price-mode")).to_have_value("own")
+    assert w.p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    if os.environ.get("AXAR_SHOTS"):
+        c.screenshot(path=f"{os.environ['AXAR_SHOTS']}/koha-hind.png")
+    w.p.locator("#price-submit").dblclick()
+    expect(w.p.locator("#price-msg")).to_contain_text("Esitatud 1 hind.")
+    waiting = w.api("GET", "/api/v1/pricing/prices/pending")
+    assert [(v["product_name"], v["price_cents"], v["places"]) for v in waiting] == [("Kohv", 290, [here])]
+    mine = w.p.locator("#cat-pending li[data-version]")
+    expect(mine).to_have_count(1)
+    expect(mine.locator(".cat-withdraw")).to_be_visible()
+    expect(w.p.locator(".cat-approve, .cat-reject, #cat-approve-many")).to_have_count(0)      # never a press that is refused
+    w.api("POST", f"/api/v1/pricing/prices/{waiting[0]['id']}/approve", {})
+    w.visit()
+    c = card()
+    expect(c.locator("#cat-prices tr[data-list]", has_text=here)).to_contain_text("2,90 €")
+    expect(c.locator("#cat-prices tr[data-list]", has_text=there)).to_contain_text("2,50 €")
+    expect(w.p.locator("#cat-pending")).to_have_count(0)
+    assert w.errors == []
     w.ctx.close()
 
 
@@ -902,7 +944,9 @@ def test_a_new_save_is_looked_at_here():
     place, till and kitchen; the receiving check; minimum levels; counted lines and closing a count; the link of a sold
     item and the batch recipe; grants, office access and leaving of staff; files; the bank statement; price approval;
     the approval of a discount given without the centre (walked in test_edge_setup_ui.py); closing a
-    shift or a day; receipt series; kitchen routes.
+    shift or a day; receipt series; kitchen routes; many goods moved to a group and headings made into groups
+    (test_groups_ui.py; a second press sets the same group again); a place leaves a
+    shared price list (test_place_prices_ui.py; a second press finds it done).
     """
     from pathlib import Path
 

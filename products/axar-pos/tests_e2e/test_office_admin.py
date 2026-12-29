@@ -133,7 +133,7 @@ def test_owner_sets_the_discount_limit_in_the_settings_screen(office):
     expect(p.locator("#settings-msg")).to_contain_text("0–100")
     p.fill("#discount-free-pct", "0")
     p.click("#settings-save")
-    expect(p.locator("#settings-msg")).to_contain_text("soodustus ilma juhita kuni 0 %")
+    expect(p.locator("#settings-msg")).to_contain_text("soodustus ilma juhatajata kuni 0 %")
     got = httpx.get(f"{srv.base}/api/v1/admin/pos-settings", headers=MANAGER, timeout=5).json()
     assert got["discount_free_pct"] == 0
 
@@ -147,7 +147,7 @@ def test_owner_sets_both_refund_limits_in_the_settings_screen(office):
     expect(p.locator("#refund-free-staff")).to_have_value("0,00")
     p.fill("#refund-free", "5,00")
     p.click("#settings-save")
-    expect(p.locator("#settings-msg")).to_contain_text("iga tagastus juhi kinnitusega")   # staff budget still 0
+    expect(p.locator("#settings-msg")).to_contain_text("iga tagastus juhataja kinnitusega")   # staff budget still 0
     p.fill("#refund-free-staff", "20000")
     p.click("#settings-save")
     expect(p.locator("#settings-msg")).to_contain_text("0,00–10000,00")

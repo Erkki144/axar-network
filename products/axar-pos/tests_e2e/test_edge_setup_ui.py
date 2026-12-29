@@ -54,7 +54,7 @@ def enter(page, code):
 def test_code_pin_sale_and_the_centre_has_it(new_till, auth_server):
     p = new_till
     enter(p, "AAAA-BBBB-CCCC-DDDD")
-    expect(p.locator("#auth-content .dialog-error")).to_contain_text("Küsi juhilt uus kood")
+    expect(p.locator("#auth-content .dialog-error")).to_contain_text("Küsi juhatajalt uus kood")
     code = auth_server.enroll_code()
     auth_server.stop()
     p.fill("#enroll-code", code)
@@ -498,7 +498,7 @@ def test_a_till_revoked_in_office_stops_selling_with_the_cashier_signed_in(new_t
     until(lambda: rows(p.srv, EdgeSyncState)[0].offline_limit_hours < 0)
     p.reload()
     banner = p.locator("#offline-banner")
-    expect(banner).to_contain_text("Juht on selle kassa kontoris tühistanud")
+    expect(banner).to_contain_text("Juhataja on selle kassa kontoris tühistanud")
     expect(banner).to_contain_text("saatmata 1 kirjet")
     p.set_viewport_size({"width": 360, "height": 740})
     assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

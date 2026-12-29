@@ -16,7 +16,7 @@ def test_every_refusal_the_product_form_translates_is_one_the_server_says():
     assert len(said) >= 8
     source = (ROOT / "catalog.py").read_text(encoding="utf-8")
     words = [re.sub(r"\{[^}]*\}", "7", "".join(re.findall(r'"([^"]*)"', m)))
-             for m in re.findall(r"raise (?:Conflict|InvalidCatalog)\((.+?)\)\n", source, re.S)]
+             for m in re.findall(r"raise (?:Conflict|Forbidden|InvalidCatalog)\((.+?)\)\n", source, re.S)]
     lost = [r for r in said if not any(re.search(r, w) for w in words)]
     assert not lost, f"catalog.py no longer says: {lost}"
 
@@ -26,7 +26,7 @@ def test_a_redraw_never_starts_the_forms_over():
     assert "newForm ??= newProductBox();" in FORM and FORM.count("newProductBox()") == 2
     calls = re.findall(r"openProduct\(body, [\w.]+(.*?)\);", FORM)
     redraws = [c for c in calls if "keep: true" in c]
-    assert len(redraws) == 3, "render() (for the whole company and for one place) and a new variant only redraw the card"
+    assert len(redraws) == 4, "render() (for the whole company and for one place), another group and a new variant only redraw the card"
 
 
 def _refusals(name):
@@ -67,7 +67,10 @@ def test_a_stock_form_never_shows_the_raw_refusal_and_never_loses_its_key():
     assert not raw, raw
     # F94: a refused form set its key to null and every later press sent the word "null" ("Viga 422").
     assert not re.search(r"refused\(e\)\) \w+Key = null", form)
-    assert len(re.findall(r"if \(refused\(e\)\) \w+Key = newKey\(\)", form)) == 3
+    assert len(re.findall(r"if \(refused\(e\)\) \w+Key = newKey\(\)", form)) == 2
+    # Both ways to book made batches share one function: only a refusal, or the answer itself, ends the key.
+    book = form[form.index('function bookBatches('):form.index('function produceForm(')]
+    assert book.count('key.drop()') == 2 and 'if (refused(e)) key.drop()' in book and 'newKey' not in book
 
 
 def _said_in(name, functions):
@@ -120,7 +123,7 @@ def test_every_refusal_of_the_set_up_and_of_the_sign_in_is_said_in_estonian():
 def test_nothing_of_one_person_is_left_in_the_office_for_the_next():
     """F97: a PIN, an authenticator key and an enrolment code live in the office module. It starts anew for another person."""
     app = (ROOT / "static/office/app.mjs").read_text(encoding="utf-8")
-    assert "function forgetPerson() { inventoryUi.forget(); officeUi = newOffice(); }" in app
+    assert "function forgetPerson() { forgetLists(); inventoryUi.forget(); officeUi = newOffice(); }" in app
     assert app.count("forgetPerson();") == 2
 
 
