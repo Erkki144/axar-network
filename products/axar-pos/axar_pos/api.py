@@ -3281,7 +3281,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     _PIN_REASON = {"no_match": "PIN ei sobinud", "not_granted": "tal pole selles kassas õigust",
                    "staff_locked": "töötaja on ajutiselt lukus"}
-    _ROLE = {"cashier": "kassapidaja", "waiter": "teenindaja", "kitchen": "köök", "manager": "juht", "owner": "omanik"}
+    _ROLE = {"cashier": "kassapidaja", "waiter": "teenindaja", "kitchen": "köök", "manager": "juhataja", "owner": "omanik"}
 
     def _readable(detail: str | None, names: dict[str, str], regs: dict[int, str], locs: dict[int, str]) -> str | None:
         """The audit detail in plain Estonian for OFFICE: names instead of ids;
@@ -3306,7 +3306,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             elif k in ("roles", "before"):
                 def role(x: str) -> str:
                     name, _, at = x.partition("@")
-                    where = "" if not at else f" ({locs.get(int(at), at) if at.isdigit() else 'kõik asukohad'})"
+                    where = "" if not at else f" ({locs.get(int(at), at) if at.isdigit() else 'kõik kohad'})"
                     return _ROLE.get(name, name) + where
                 out.append(("rollid: " if k == "roles" else "enne: ") + ", ".join(role(r) for r in ids))
             elif k == "registers":
@@ -3315,7 +3315,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             elif k == "register":
                 out.append(f"kassa: {regs.get(int(v), v) if v.isdigit() else 'määramata'}")
             elif k == "location":
-                out.append(f"asukoht: {locs.get(int(v), v) if v.isdigit() else v}")
+                out.append(f"koht: {locs.get(int(v), v) if v.isdigit() else v}")
             else:
                 out.append(f"{k}={v}")
         return " · ".join(out)

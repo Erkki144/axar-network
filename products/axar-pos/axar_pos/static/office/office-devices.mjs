@@ -32,7 +32,7 @@ export function createDevicesOffice({ call, el, stateBox, announce, button, fiel
         'kadunud või välja vahetatud seade tühistatakse ja selle avatud sessioonid lõpevad kohe.'));
     if (st.code) body.append(codeOnce());
     body.append(createForm(body));
-    if (!st.devices.length) { body.append(stateBox('ok', 'Ühtegi seadet pole veel seotud.')); return; }
+    if (!st.devices.length) { body.append(stateBox('none', 'Ühtegi seadet pole veel seotud.')); return; }
     const list = el('ul', 'recon-list'); list.id = 'device-list';
     for (const d of st.devices) list.append(row(d, body));
     body.append(list);

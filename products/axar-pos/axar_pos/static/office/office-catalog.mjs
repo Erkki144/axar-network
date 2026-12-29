@@ -107,7 +107,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       st.groups = groups.data; st.lists = lists.data;
       const at = document.activeElement;
       if (!wholeCompany()) {                                               // F117: no form that is refused in the end
-        body.replaceChildren(el('p', 'muted', 'Tooted, hinnad ja tooterühmad kehtivad kõigis kohtades. Neid muudab omanik või kõigi kohtade juht; siin saad neid vaadata ja sättida, mida müük laost võtab.'),
+        body.replaceChildren(el('p', 'muted', 'Tooted, hinnad ja tooterühmad kehtivad kõigis kohtades. Neid muudab omanik või kõigi kohtade juhataja; siin saad neid vaadata ja sättida, mida müük laost võtab.'),
           productsBox(body));
         if (st.product) await openProduct(body, st.product, { keep: true });
         return;

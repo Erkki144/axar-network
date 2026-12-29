@@ -1853,7 +1853,7 @@ def render_refund_receipt_text(refund: Refund, tenant_name: str, settings: Setti
         f"Algne tšekk nr {refund.original_sale.receipt_label or refund.original_sale.receipt_no}",
         f"{refund.register.location.name} · {refund.register.name}"[:width],
         f"Aeg {local:%d.%m.%Y %H:%M}",
-        ("Kinnitus: kassapiir, ilma juhita" if refund.approver_role == FREE_REFUND_ROLE
+        ("Kinnitus: kassapiir, ilma juhatajata" if refund.approver_role == FREE_REFUND_ROLE
          else f"Kinnitas {refund.approved_by} ({refund.approver_role})")[:width],
         f"Põhjus: {refund.reason}"[:width],
         "-" * width,

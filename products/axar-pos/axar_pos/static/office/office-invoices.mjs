@@ -101,7 +101,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     );
     if (st.receipt) body.append(el('p', 'muted', `Otsin kõigist päevadest numbri „${st.receipt}“ järgi.`));
     if (!d.sales.length) {
-      body.append(stateBox('ok', st.receipt ? `Arvet „${st.receipt}“ ei leitud.`
+      body.append(stateBox('none', st.receipt ? `Arvet „${st.receipt}“ ei leitud.`
         : (st.from === st.to ? `${day(st.from)}: arveid pole.` : `${day(st.from)}–${day(st.to)}: arveid pole.`)));
     } else {
       body.append(invoiceList());
@@ -453,7 +453,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
         'tšekile (nt K1-000123); ilma prefiksita kehtib üldnumber. Muudatus logitakse ja jõustub järgmisel müügil; ' +
         'numbreid ei kasutata uuesti.'));
     const regs = flatRegisters();
-    if (!regs.length) { wrap.append(stateBox('ok', 'Kassasid pole veel lisatud.')); return wrap; }
+    if (!regs.length) { wrap.append(stateBox('none', 'Kassasid pole veel lisatud.')); return wrap; }
     const list = el('ul', 'recon-list'); list.id = 'series-list';
     for (const r of regs) list.append(seriesRow(r, body));
     wrap.append(list);
@@ -499,7 +499,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
           } else if (e instanceof Error && e.status === 422) {
             msg.replaceChildren(stateBox('error', 'Kontrolli välju: prefiks A–Z/0–9 (kuni 8) ja number alates 1.'));
           } else if (e instanceof Error && e.status === 403) {
-            msg.replaceChildren(stateBox('error', 'Seda seeriat saab muuta ainult selle koha juht või omanik.'));
+            msg.replaceChildren(stateBox('error', 'Seda seeriat saab muuta ainult selle koha juhataja või omanik.'));
           } else { msg.replaceChildren(stateBox('error', errText(e))); }
         }
       });

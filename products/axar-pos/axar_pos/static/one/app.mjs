@@ -539,7 +539,7 @@ function renderDiscount(c) {
   const busy = d.state === 'sending';
   const title = el('h2', null, `Soodustus: ${d.name}`); title.id = 'dialog-title';
   const limit = S.order?.discount_free_pct ?? 10;
-  c.append(title, el('p', 'muted', AUTH.mode === 'server' ? `Kuni ${limit} % annad ise, suurema soodustuse kinnitab teine juht.` : 'Soodustus kehtib selle rea kogu kogusele.'));
+  c.append(title, el('p', 'muted', AUTH.mode === 'server' ? `Kuni ${limit} % annad ise, suurema soodustuse kinnitab teine juhataja.` : 'Soodustus kehtib selle rea kogu kogusele.'));
   const pcts = el('div', 'note-chips discount-pcts'); pcts.setAttribute('role', 'group'); pcts.setAttribute('aria-label', 'Protsent');
   for (const v of DISCOUNT_PCTS) {
     const b = el('button', d.pct === v ? 'selected' : null, v === 100 ? 'Tasuta (100 %)' : `${v} %`); b.type = 'button';
@@ -596,7 +596,7 @@ function submitDiscount(pct) {
             action: 'discount', ...approverBody(d), request: { order_id: o.id, product_id: d.product.id, line_id: d.lineId, ...want } } });
           d.approvalId = data.approval_id;
         } catch (e) {
-          d.state = 'error'; d.error = `juhi kinnitus ebaõnnestus: ${e.message}`;
+          d.state = 'error'; d.error = `juhataja kinnitus ebaõnnestus: ${e.message}`;
           renderDiscount($('modal-content')); return;
         } finally { d.approverPin = ''; }
       }
@@ -835,7 +835,7 @@ function submitVoid() {
             action: 'order_void', ...approverBody(v), request: { order_id: o.id, ...want } } });
           v.approvalId = data.approval_id;
         } catch (e) {
-          v.state = retry ? 'unconfirmed' : 'error'; v.error = `juhi kinnitus ebaõnnestus: ${e.message}`;
+          v.state = retry ? 'unconfirmed' : 'error'; v.error = `juhataja kinnitus ebaõnnestus: ${e.message}`;
           renderVoid($('modal-content')); return;
         } finally { v.approverPin = ''; }
       }
@@ -1177,7 +1177,7 @@ function renderBasket() {
   const hint = $('kitchen-hint');
   const counterStation = !tableMode && lines.filter((x) => x.product.prep_station);
   hint.hidden = !(counterStation && counterStation.length);
-  if (!hint.hidden) hint.textContent = `Pärast makset läheb tellimus automaatselt ${stationWord(counterStation, 'le')} – kliendile tšekil tellimuse number.`;
+  if (!hint.hidden) hint.textContent = `Pärast makset läheb tellimus ${stationWord(counterStation, 'le')}. Number on tšekil.`;
   renderTotals();
 }
 
@@ -1218,7 +1218,7 @@ function renderTotals() {
   if (!S.storageOk) state.textContent = 'Seadme salvestus ei tööta – makseid ei saa turvaliselt teha (topelttehingu oht).';
   else if (!S.locksOk) state.textContent = 'Brauser ei toeta akende lukustust – makseid ei saa turvaliselt teha.';
   else if (S.recovery) state.textContent = 'Pooleli tehing ootab lõpetamist.';
-  else if (!S.drawer) state.textContent = can('drawer') ? 'Kassa on suletud – ava kassa, et müüa.' : 'Kassa on suletud – kassa avab kassapidaja või juht.';
+  else if (!S.drawer) state.textContent = can('drawer') ? 'Kassa on suletud – ava kassa, et müüa.' : 'Kassa on suletud – kassa avab kassapidaja või juhataja.';
   else if (S.quoteError) state.textContent = `Hinda ei saanud serverist: ${S.quoteError}`;
   else if (lines.length && !ready) state.textContent = 'Arvutan serveris…';
   else if (ready) state.textContent = 'Summad arvutas server.';
@@ -2069,7 +2069,7 @@ function renderPickupBoard() {
 
 async function renderManager() {
   const root = $('view-root'); root.replaceChildren();
-  if (AUTH.mode === 'demo') root.append(el('div', 'demo-banner', 'Tagastus kasutab DEMO juhi rolli (päis), mitte päris autentimist.'));
+  if (AUTH.mode === 'demo') root.append(el('div', 'demo-banner', 'Tagastus kasutab DEMO juhataja rolli (päis), mitte päris autentimist.'));
   const stats = el('div', 'stats-grid'); stats.id = 'report';
   const actions = el('div', 'manager-actions');
   const close = el('button', 'secondary-btn', 'Sulge vahetus ja loe raha'); close.type = 'button'; close.id = 'close-drawer';
@@ -2110,7 +2110,7 @@ async function renderManager() {
   } catch (e) {
     if (S.mode !== 'manager') return;
     stats.replaceChildren(el('div', 'pay-state error', e instanceof ApiError && e.status === 403
-      ? 'Päevaaruannet näeb ainult juht või omanik.' : `Aruannet ei saanud laadida: ${e.message}`));
+      ? 'Päevaaruannet näeb ainult juhataja või omanik.' : `Aruannet ei saanud laadida: ${e.message}`));
   }
   try {
     const { data: sales } = await api(`/api/v1/sales?business_date=${encodeURIComponent(bdate)}`);
@@ -2326,7 +2326,7 @@ async function closeDrawerDialog() {
             // Counted cash differs: a manager approves exactly this count (step-up).
             ap.needed = true;
             c.insertBefore(approvalFields(ap, () => {}), err);
-            err.textContent = 'Kassas on vahe – sulgemise peab kinnitama juht oma PIN-iga.';
+            err.textContent = 'Kassas on vahe – sulgemise peab kinnitama juhataja oma PIN-iga.';
           } else {
             if (e instanceof ApiError && e.code === 'approval_invalid') ap.approvalId = null;
             err.textContent = e.message;
@@ -2336,7 +2336,7 @@ async function closeDrawerDialog() {
       });
       if (ap.needed) {
         c.append(approvalFields(ap, () => {}));
-        err.textContent = 'Kassas on vahe – sulgemise kinnitab juht oma PIN-iga.';
+        err.textContent = 'Kassas on vahe – sulgemise kinnitab juhataja oma PIN-iga.';
       }
       c.append(err, confirm);
     });
@@ -2438,7 +2438,7 @@ async function submitCashMovement() {
         action:'drawer_cash_out', ...approverBody(m),
         request:{drawer_id:m.drawerId, ...body}}});
       m.approvalId = data.approval_id;
-    } catch (e) { m.error = 'Juhi kinnitust ei saanud: ' + e.message; m.state = retry ? 'unconfirmed' : 'error';
+    } catch (e) { m.error = 'Juhataja kinnitust ei saanud: ' + e.message; m.state = retry ? 'unconfirmed' : 'error';
       renderCashMovement($('modal-content')); return; }
     finally { m.approverPin = ''; }
   }
@@ -3215,16 +3215,16 @@ function renderRefund(c) {
         : 'Simuleeritud sularaha tagastus.';
   if (r.sale.refund_at) {
     // That till refunds without asking the centre: refunding here as well would pay the customer twice.
-    const box = stateBox('error', `See ost tehti kassas „${r.sale.refund_at}“ ja tagastatakse samas kassas. Kui seda kassat enam ei ole, tühistab juht selle seadme kontoris; siis saab tagastada siin.`);
+    const box = stateBox('error', `See ost tehti kassas „${r.sale.refund_at}“ ja tagastatakse samas kassas. Kui seda kassat enam ei ole, tühistab juhataja selle seadme kontoris; siis saab tagastada siin.`);
     box.id = 'refund-elsewhere';
     c.append(title, box);
     return;
   }
   const free = r.sale.refund_free_left_cents || 0;
   const how = el('p', 'muted', `${kind} ${AUTH.mode !== 'server'
-    ? 'Juhi roll on DEMO (päis), mitte päris autentimine.'
-    : free > 0 ? `Selle tšeki pealt saad ise tagastada kuni ${formatEuro(free)}; suurema summa kinnitab juht oma PIN-iga.`
-      : 'Tagastuse kinnitab teine juht oma PIN-iga.'}`);
+    ? 'Juhataja roll on DEMO (päis), mitte päris autentimine.'
+    : free > 0 ? `Selle tšeki pealt saad ise tagastada kuni ${formatEuro(free)}; suurema summa kinnitab juhataja oma PIN-iga.`
+      : 'Tagastuse kinnitab teine juhataja oma PIN-iga.'}`);
   how.id = 'refund-how';
   c.append(title, how);
   const locked = r.state === 'sending' || r.state === 'unconfirmed';
@@ -3303,7 +3303,7 @@ async function submitRefund() {
           request: { sale_id: r.saleId, ...body } } });
         r.approvalId = data.approval_id;
       } catch (e) {
-        r.state = retry ? 'unconfirmed' : 'error'; r.error = `juhi kinnitus ebaõnnestus: ${e.message}`;
+        r.state = retry ? 'unconfirmed' : 'error'; r.error = `juhataja kinnitus ebaõnnestus: ${e.message}`;
         if (!retry) { r.key = null; r.bodySig = null; }
         renderRefund($('modal-content')); return;
       } finally { r.approverPin = ''; }
@@ -3329,7 +3329,7 @@ async function submitRefund() {
     if (code === 'approval_required') r.forceManager = true;
     r.error = code === 'invoice_already_paid'
       ? 'Arve on juba (osaliselt) tasutud – makstud osa krediteerida ei saa. Raha tagasimakse kliendi pangakontole on hilisem samm.'
-      : code === 'approval_required' ? 'summa ületab kassapidaja piiri – juht kinnitab tagastuse oma PIN-iga (väljad allpool).'
+      : code === 'approval_required' ? 'summa ületab kassapidaja piiri – juhataja kinnitab tagastuse oma PIN-iga (väljad allpool).'
         : out.err.message;
   }
   renderRefund($('modal-content'));
@@ -3386,10 +3386,10 @@ function renderRecovery(c, note = '', cls = 'unconfirmed') {
   title.id = 'dialog-title';
   box.append(title);
   if (bad) {
-    box.append(stateBox('error', 'Seadmes on pooleli rahatehingu kirje, mida ei saa lugeda. Kontrolli juhi vaates tänaseid müüke ja tagastusi, enne kui kirjest loobud. Uut müüki enne seda ei tehta.'));
+    box.append(stateBox('error', 'Seadmes on pooleli rahatehingu kirje, mida ei saa lugeda. Kontrolli kontoris tänaseid müüke ja tagastusi, enne kui kirjest loobud. Uut müüki enne seda ei tehta.'));
     if (note) box.append(stateBox(cls, note));
     // DEMO: this is NOT a verified manager authorization (that needs #2).
-    const discard = el('button', 'secondary-btn', 'Loobu kirjest (DEMO – pole päris juhi kinnitus)'); discard.type = 'button'; discard.id = 'recover-discard';
+    const discard = el('button', 'secondary-btn', 'Loobu kirjest (DEMO – pole päris juhataja kinnitus)'); discard.type = 'button'; discard.id = 'recover-discard';
     discard.addEventListener('click', () => {
       discard.remove();
       const sure = el('button', 'primary-btn', 'Kinnitan: loobu loetamatust kirjest'); sure.type = 'button'; sure.id = 'recover-discard-confirm';
@@ -3421,7 +3421,7 @@ function renderRecovery(c, note = '', cls = 'unconfirmed') {
     if (AUTH.mode === 'server' && rec.registerId !== S.registerId) {
       box.append(stateBox('error',
         'See pooleli tehing kuulub teisele kassale. Turvalisuse huvides ei saa seda siin uuesti saata. ' +
-        'Ära võta raha teist korda vastu; palu juhil kontrollida algset kassat ja tehingu olekut.'));
+        'Ära võta raha teist korda vastu; palu juhatajal kontrollida algset kassat ja tehingu olekut.'));
     } else {
       box.append(retry);
     }
@@ -3490,17 +3490,17 @@ const approverBody = (st) => ({ ...(approverPinOnly() ? {} : { approver_id: st.a
 /** Manager step-up fields: a DIFFERENT manager of this location + their PIN. */
 function approvalFields(state, onChange) {
   const box = el('div', 'approval-box'); box.id = 'approval-box';
-  box.append(el('strong', null, 'Juhi kinnitus'));
+  box.append(el('strong', null, 'Juhataja kinnitus'));
   if (approverPinOnly()) {
-    box.append(el('p', 'muted', 'Teine juht sisestab siia oma PIN-i.'));
+    box.append(el('p', 'muted', 'Teine juhataja sisestab siia oma PIN-i.'));
     const pin = el('input'); pin.id = 'approver-pin'; pin.type = 'password'; pin.inputMode = 'numeric';
-    pin.autocomplete = 'off'; pin.maxLength = 8; pin.setAttribute('aria-label', 'Juhi PIN');
+    pin.autocomplete = 'off'; pin.maxLength = 8; pin.setAttribute('aria-label', 'Juhataja PIN');
     pin.addEventListener('input', () => { state.approverPin = pin.value; state.approvalId = null; onChange(); });
     box.append(pin);
     return box;
   }
-  const sel = el('select'); sel.id = 'approver-select'; sel.setAttribute('aria-label', 'Kinnitav juht');
-  sel.append(el('option', null, '– vali juht –'));
+  const sel = el('select'); sel.id = 'approver-select'; sel.setAttribute('aria-label', 'Kinnitav juhataja');
+  sel.append(el('option', null, '– vali juhataja –'));
   sel.firstChild.value = '';
   for (const st of AUTH.deviceInfo?.staff || []) {
     if (!st.can_approve || st.id === AUTH.me?.staff_id) continue;
@@ -3508,7 +3508,7 @@ function approvalFields(state, onChange) {
   }
   sel.value = state.approverId;
   const pin = el('input'); pin.id = 'approver-pin'; pin.type = 'password'; pin.inputMode = 'numeric';
-  pin.autocomplete = 'off'; pin.maxLength = 8; pin.setAttribute('aria-label', 'Juhi PIN');
+  pin.autocomplete = 'off'; pin.maxLength = 8; pin.setAttribute('aria-label', 'Juhataja PIN');
   sel.addEventListener('change', () => { state.approverId = sel.value; state.approvalId = null; onChange(); });
   pin.addEventListener('input', () => { state.approverPin = pin.value; state.approvalId = null; onChange(); });
   box.append(sel, pin);
@@ -3526,7 +3526,7 @@ function hideAuth() { $('auth-screen').hidden = true; }
 function showEnroll(note = '') {
   showAuth((c) => {
     const h = el('h2', null, 'Seadme registreerimine'); h.id = 'auth-title';
-    c.append(h, el('p', 'muted', 'Sisesta juhi loodud ühekordne registreerimiskood. Seade seotakse ettevõtte, asukoha ja kassaga.'));
+    c.append(h, el('p', 'muted', 'Sisesta juhataja loodud ühekordne registreerimiskood. Seade seotakse ettevõtte, koha ja kassaga.'));
     const input = el('input'); input.id = 'enroll-code'; input.autocomplete = 'off'; input.setAttribute('aria-label', 'Registreerimiskood');
     const msg = el('div', 'dialog-error', note); msg.setAttribute('role', 'alert');
     const ok = el('button', 'primary-btn', 'Registreeri seade'); ok.type = 'button'; ok.id = 'enroll-submit';
@@ -3600,7 +3600,7 @@ async function showPinLogin(note = '') {
     if (note) c.append(stateBox('unconfirmed', note));
     if (info.register_ready === false) {      // #81: no bound, active register = no selling, no PIN entry
       const box = stateBox('error', 'Kassa ei ole sellele seadmele õigesti määratud. Teenindaja ei saa kassat valida. ' +
-        'Palu juhil kontrollida seadme sidumist AXAR OFFICE-is.');
+        'Palu juhatajal kontrollida seadme sidumist kontoris.');
       box.id = 'device-not-ready';
       c.append(box);
       return;
@@ -3612,7 +3612,7 @@ async function showPinLogin(note = '') {
       b.addEventListener('click', () => { chosen = st.id; grid.querySelectorAll('.staff-btn').forEach((x) => x.classList.toggle('selected', x === b)); pin.focus(); });
       grid.append(b);
     }
-    if (!pinOnly && !info.staff.length) grid.append(el('p', 'muted', 'Selles asukohas pole PIN-iga töötajaid. Lisa need juhi vaates.'));
+    if (!pinOnly && !info.staff.length) grid.append(el('p', 'muted', 'Selles kohas pole PIN-iga töötajaid. Lisa need kontoris: Kohad ja inimesed → Töötajad.'));
     const pin = el('input'); pin.id = 'pin-input'; pin.type = 'password'; pin.inputMode = 'numeric'; pin.autocomplete = 'off';
     pin.maxLength = 8; pin.setAttribute('aria-label', 'PIN');
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
@@ -3672,7 +3672,7 @@ async function lockTill() {
   await showPinLogin();
 }
 
-const ROLE_ET = { cashier: 'kassapidaja', waiter: 'teenindaja', kitchen: 'köök', manager: 'juht', owner: 'omanik' };
+const ROLE_ET = { cashier: 'kassapidaja', waiter: 'teenindaja', kitchen: 'köök', manager: 'juhataja', owner: 'omanik' };
 /** UI hint only; the server enforces every permission. */
 const can = (perm) => AUTH.mode === 'demo' || Boolean(AUTH.me?.permissions?.includes(perm));
 
@@ -3714,7 +3714,7 @@ async function loadProducts() {
 // made are never affected; they sync when the connection returns.
 
 const OFFLINE_MSG = {
-  till_revoked: 'Juht on selle kassa kontoris tühistanud. Siin ei saa enam müüa ega raha tagasi anda. Sahtli saab kokku lugeda ja sulgeda.',
+  till_revoked: 'Juhataja on selle kassa kontoris tühistanud. Siin ei saa enam müüa ega raha tagasi anda. Sahtli saab kokku lugeda ja sulgeda.',
   offline_limit_exceeded: 'Kassa on lukus: keskserveriga pole ühendust olnud lubatud aja jooksul. Senised müügid on alles ja sünkroonitakse, kui ühendus taastub.',
   clock_moved_back: 'Kassa kell on tagasi keeratud – müük on peatatud. Paranda kassa kell.',
   authority_denied: 'Sul pole selles kassas selleks õigust. Midagi ei salvestatud. Küsi juhatajalt õigust või lase teha see kolleegil, kellel õigus on.',
@@ -3722,8 +3722,8 @@ const OFFLINE_MSG = {
 };
 // The same refusals before anyone is signed in (#81 O2b: a till that asks its centre about the PIN).
 const PIN_LOGIN_MSG = {
-  till_revoked: 'Juht on selle kassa kontoris tühistanud. Siin ei saa enam sisse logida.',
-  unauthorized: 'Keskserver ei luba seda kassat enam kasutada. Palu juhil seade AXAR OFFICE-is üle vaadata.',
+  till_revoked: 'Juhataja on selle kassa kontoris tühistanud. Siin ei saa enam sisse logida.',
+  unauthorized: 'Keskserver ei luba seda kassat enam kasutada. Palu juhatajal seade kontoris üle vaadata.',
   offline_limit_exceeded: 'Keskserveriga pole ühendust olnud lubatud aja jooksul. Sisse saab logida, kui ühendus taastub.',
   clock_moved_back: 'Kassa kell on tagasi keeratud. Paranda kassa kell, siis saab sisse logida.',
   authority_denied: 'Sul pole selles kassas töötamise õigust. Küsi seda juhatajalt.',
@@ -3858,7 +3858,7 @@ async function loadWorkspace() {
     if (!Number.isInteger(bound) || !S.registers.some((r) => r.id === bound)) {
       root.replaceChildren(stateBox('error',
         'Kassa ei ole sellele seadmele õigesti määratud. Teenindaja ei saa kassat valida. ' +
-        'Palu juhil kontrollida seadme sidumist AXAR OFFICE-is.'));
+        'Palu juhatajal kontrollida seadme sidumist kontoris.'));
       return;
     }
     S.registerId = bound; // ONLY the server-authenticated device controls the till.

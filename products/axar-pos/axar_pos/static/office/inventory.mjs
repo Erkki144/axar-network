@@ -127,7 +127,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     return own.length > 0;
   }
   const whName = (id) => st.warehouses.find((w) => w.id === id)?.name || `ladu ${id}`;
-  const errText = (e) => (e instanceof ApiError && e.status === 403 ? 'Selleks on vaja omanikku või kõigi asukohtade juhti.' : said(e));
+  const errText = (e) => (e instanceof ApiError && e.status === 403 ? 'Selleks on vaja omanikku või kõigi kohtade juhatajat.' : said(e));
   /** The problem beside the form, and the person in the field that needs them. */
   function refuse(msg, text, input) {
     msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input);
@@ -373,7 +373,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     });
     tools.append(field(g ? 'Alamrühma nimi' : 'Uue rühma nimi', gName), gAdd);
     if (g && wholeCompany()) {
-      const ren = el('button', 'secondary-btn', 'Nimeta ümber'); ren.type = 'button'; ren.id = 'grp-rename';
+      const ren = el('button', 'secondary-btn', 'Muuda nime'); ren.type = 'button'; ren.id = 'grp-rename';
       press(ren, 'click', async () => {
         if (!gName.value.trim()) { refuse(msg, 'Kirjuta uus nimi lahtrisse.', gName); return; }
         try { await api(`/api/v1/inventory/item-groups/${g.id}`, { method: 'PUT', body: { name: gName.value.trim(), parent_id: g.parent_id, sort: g.sort, active: g.active } }); work.settle(tools); renderItems(body, { sel: g.id }); }
@@ -1906,7 +1906,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const lines = [];
     body.replaceChildren(head, el('div', 'section-label', 'Miinimumid'),
       el('p', 'muted', 'Kirjuta, millisest kogusest allapoole on aeg juurde tellida ja kui palju peaks laos siis olema. Tühi lahter: seda kaupa ei jälgita. „Telli kuni“ võib jääda tühjaks, siis tellitakse miinimumini.'));
-    if (!wh) { body.append(el('p', 'muted-p', 'Sinu asukohal pole veel ladu.')); return; }
+    if (!wh) { body.append(el('p', 'muted-p', 'Sinu kohal pole veel ladu.')); return; }
     if (!rows.length) { body.append(el('p', 'muted-p', 'Laokaupu pole veel. Lisa need vahelehel „Kaubad“.')); return; }
     const top = el('div', 'ord-bar');
     if (mine.length > 1) {
@@ -1950,7 +1950,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         if (target !== null && low === null) { show(ln, 'kirjuta ka, millisest kogusest alates tellida.', ln.low); return; }
         if (target !== null && target < low) { show(ln, '„Telli kuni“ ei saa olla väiksem kui „Telli, kui alla“.', ln.top); return; }
       }
-      if (!send.length) { msg.append(stateBox('ok', 'Midagi pole muudetud.')); return; }
+      if (!send.length) { msg.append(stateBox('none', 'Midagi pole muudetud.')); return; }
       try {
         await api('/api/v1/inventory/levels', { method: 'PUT', body: { warehouse_id: wh.id, lines: send.map((ln) => {
           const [low, target] = ln.read();
@@ -2018,12 +2018,16 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     return panel;
   }
 
+  /** A batch made from goods without a price has no known cost: a sum would leave them out without saying so. */
+  const batchCost = (b) => (b.no_price.length ? `omahind teadmata, ostuhind puudub: ${b.no_price.join(', ')}`
+    : `omahind ${formatEuro(b.cost_cents)} (${formatEuro(b.unit_cost_cents)}/${UOM_ET[b.uom] || b.uom})`);
+
   function productionSource(batch) {
     const panel = el('div', 'movement-production');
     panel.dataset.batch = batch.id;
     panel.append(el('strong', null, `Tootmispartii: ${batch.name}`),
       el('p', null, `${when(batch.created_at)} · ${whName(batch.warehouse_id)} · Retsepti versioon ${batch.recipe_version}`),
-      el('p', null, `Toodetud ${formatQty(batch.output_qty_micro, batch.uom)} · partii omahind ${formatEuro(batch.cost_cents)}`));
+      el('p', null, `Toodetud ${formatQty(batch.output_qty_micro, batch.uom)} · partii ${batchCost(batch)}`));
     if (batch.stock_entries.length) panel.append(stockEntriesList(batch.stock_entries, false));
     else panel.append(el('p', 'muted', 'Selle partii laokandeid ei leitud.'));
     return panel;
@@ -2317,7 +2321,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       el('p', 'muted', 'Kaup liigub keskmise omahinnaga: laovaru väärtus kokku ei muutu ja kulusse ei lähe midagi. ' +
         'Rohkem kui laos on, liigutada ei saa.'));
     if (flash) body.append(stateBox('ok', flash));
-    if (st.warehouses.length < 2) { body.append(stateBox('ok', 'Liikumiseks on vaja vähemalt kahte ladu (iga uus koht saab oma lao).')); return; }
+    if (st.warehouses.length < 2) { body.append(stateBox('none', 'Liikumiseks on vaja vähemalt kahte ladu (iga uus koht saab oma lao).')); return; }
     transferKey = transferKey || newKey();
     const from = el('select'); from.id = 'tr-from'; const to = el('select'); to.id = 'tr-to';
     const mayAct = fillOwn(from);
@@ -2668,7 +2672,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   }
 
   async function renderRecipes(body) {
-    body.replaceChildren();
+    body.replaceChildren(el('div', 'section-label', 'Retseptid'));
     const wrap = el('div', 'inv-recipes');
     const list = el('div', 'inv-offer-list'); list.setAttribute('role', 'list');
     for (const o of st.offers) {
@@ -2823,7 +2827,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     try { ({ data } = await api('/api/v1/inventory/allergens')); } catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
     if (!body.isConnected) return;
     const parts = [el('div', 'section-label', 'Allergeenid')];
-    parts.push(wholeCompany() ? allergenForm(data.goods, body, next, ok) : el('p', 'muted', 'Mida kaup sisaldab, märgib omanik või kõigi kohtade juht.'));
+    parts.push(wholeCompany() ? allergenForm(data.goods, body, next, ok) : el('p', 'muted', 'Mida kaup sisaldab, märgib omanik või kõigi kohtade juhataja.'));
     const q = el('input'); q.id = 'alg-q'; q.type = 'search'; q.placeholder = 'toote nimi';
     const free = el('select'); free.id = 'alg-free'; free.dataset.noDraft = '';
     free.append(option('', '– kõik tooted –'), ...ALLERGENS.map(([c, name]) => option(c, name)));
@@ -2959,8 +2963,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     await show(offer.stock_mode);
   }
 
-  const everywhere = () => el('p', 'muted', 'Retsept kehtib kõigis müügikohtades: seda muudab omanik või kõigi kohtade juht.');
-  const elsewhere = () => el('p', 'muted', 'See seos kehtib kõigis müügikohtades: seda muudab omanik või kõigi kohtade juht.');
+  const everywhere = () => el('p', 'muted', 'Retsept kehtib kõigis müügikohtades: seda muudab omanik või kõigi kohtade juhataja.');
+  const elsewhere = () => el('p', 'muted', 'See seos kehtib kõigis müügikohtades: seda muudab omanik või kõigi kohtade juhataja.');
 
   function noStock(offer, product, label, redraw) {
     const box = el('div', 'inv-form');
@@ -3006,7 +3010,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
           as_resale: itemId !== null && item(itemId)?.kind === 'ingredient' } });
         announce(itemId === null ? 'Seos laokaubaga eemaldatud' : 'Toode seotud laokaubaga');
         await redraw(data.version);
-      } catch (e) { button.disabled = false; msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seos kehtib kõigis müügikohtades: seda saab muuta omanik või kogu ettevõtte juht.' : errText(e))); }
+      } catch (e) { button.disabled = false; msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seos kehtib kõigis müügikohtades: seda saab muuta omanik või kogu ettevõtte juhataja.' : errText(e))); }
     };
     press(go, 'click', async () => {
       if (!sel.value) { refuse(msg, 'Vali laokaup.', sel); return; }
@@ -3045,7 +3049,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         announce('Laokaup lisatud ja seotud'); await redraw(data.version);
       } catch (e) {
         go.disabled = false;
-        msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seos kehtib kõigis müügikohtades: seda saab muuta omanik või kogu ettevõtte juht.'
+        msg.replaceChildren(stateBox('error', e instanceof ApiError && e.status === 403 ? 'Seos kehtib kõigis müügikohtades: seda saab muuta omanik või kogu ettevõtte juhataja.'
           : /an item with this SKU exists/.test(e.message) ? `Laokaup koodiga ${offer.sku} on juba olemas. Ava vaade uuesti ja vali see nimekirjast.` : groupErr(e)));
       }
     });
@@ -3280,7 +3284,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
         announce('Partii toodetud');
         const flash = el('div');
         flash.append(stateBox('ok', `Toodetud ${formatQty(data.output_qty_micro, data.uom)} ${data.name} (${whName(data.warehouse_id)}), ` +
-          `omahind ${formatEuro(data.cost_cents)} (${formatEuro(data.unit_cost_cents)}/${UOM_ET[data.uom] || data.uom}).`));
+          `${batchCost(data)}.`));
         if (data.short_ingredients) flash.append(stateBox('unconfirmed', 'Osa koostisosi oli laos vähem kui vaja: nende laoseis on nüüd miinuses. Kontrolli laoseisu ja ostuarveid.'));
         await then(flash);
       } catch (e) {
@@ -3389,7 +3393,9 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
       }));
       tr.append(el('td', null, b.created_at.slice(0, 16).replace('T', ' ')), name,
         el('td', null, whName(b.warehouse_id)), el('td', 'num', formatQty(b.output_qty_micro, b.uom)),
-        costCell(b.cost_cents), costCell(b.unit_cost_cents, (x) => `${formatEuro(x)}/${UOM_ET[b.uom] || b.uom}`));
+        ...(b.no_price.length && b.cost_cents != null
+          ? ['hind puudub', 'hind puudub'].map((t) => { const c = el('td', 'num', t); c.title = b.no_price.join(', '); return c; })
+          : [costCell(b.cost_cents), costCell(b.unit_cost_cents, (x) => `${formatEuro(x)}/${UOM_ET[b.uom] || b.uom}`)]));
       tb.append(tr);
     }
     rowsOf(table, th, tb); body.append(el('div', 'section-label', 'Toodetud partiid'), ...hiddenNote(done, 'cost_cents'), table);

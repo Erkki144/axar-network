@@ -52,7 +52,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       nav.append(field('Müügikoht', place));
     }
     const t = rep.totals;
-    if (!t.sale_count && !t.refund_count) { out.replaceChildren(stateBox('ok', `${span(rep)}: müüki pole.`), compared(rep)); return; }
+    if (!t.sale_count && !t.refund_count) { out.replaceChildren(stateBox('none', `${span(rep)}: müüki pole.`), compared(rep)); return; }
     const dl = el('dl', 'shift-figures'); dl.id = 'sales-totals';
     const fig = (key, label, text) => { const w = el('div', 'fig'); w.dataset.fig = key; w.append(el('dt', null, label), el('dd', null, text)); dl.append(w); };
     fig('net', 'Müük kokku', formatEuro(t.net_cents));
