@@ -13,7 +13,7 @@ import pytest
 from playwright.sync_api import expect
 
 from conftest import HEADERS
-from test_cashier_ui import add, open_drawer, wait_quote
+from test_cashier_ui import add, open_drawer, pay, wait_quote
 from test_cross_device_orders import device, open_table  # noqa: F401  (fixture)
 from test_live_redraw_press_ui import HOLD
 
@@ -240,3 +240,21 @@ def test_the_basket_is_kept_even_while_its_drawing_waits(device):  # noqa: F811
     assert till.evaluate("Object.values(sessionStorage).some((v) => /\"qty\":\\{\"\\d+\":1\\}/.test(v))")
     till.locator("#basket-title").dispatch_event("pointerup", {"button": 0, "pointerId": 77})
     expect(till.locator("#basket-count")).to_have_text("1")
+
+
+@HANDS
+@pytest.mark.parametrize("late", ["receipt.txt", "kitchen"])
+def test_the_next_customer_is_served_while_the_receipt_arrives(phone, server, hand, late):
+    """The receipt (and the number of the kitchen's order) came between the press and the release, pushed the button
+    140 px down, and the dialog stayed: the press was lost without a word."""
+    open_drawer(phone)
+    add(phone, "Kohv")
+    hold(phone, rf"/api/v1/sales/[^/]+/{late}$")
+    pay(phone, "10,00")
+    phone.wait_for_function("window.held > 0")
+    h = hand(phone)
+    h.down(phone.locator("#next-customer"))
+    let_go(phone)
+    h.up()
+    expect(phone.locator("#modal")).to_be_hidden()
+    expect(phone.locator("#basket-count")).to_have_text("0")
