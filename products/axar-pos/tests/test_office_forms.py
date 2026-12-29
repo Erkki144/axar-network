@@ -123,7 +123,7 @@ def test_every_refusal_of_the_set_up_and_of_the_sign_in_is_said_in_estonian():
 def test_nothing_of_one_person_is_left_in_the_office_for_the_next():
     """F97: a PIN, an authenticator key and an enrolment code live in the office module. It starts anew for another person."""
     app = (ROOT / "static/office/app.mjs").read_text(encoding="utf-8")
-    assert "function forgetPerson() { inventoryUi.forget(); officeUi = newOffice(); }" in app
+    assert "function forgetPerson() { forgetLists(); inventoryUi.forget(); officeUi = newOffice(); }" in app
     assert app.count("forgetPerson();") == 2
 
 
