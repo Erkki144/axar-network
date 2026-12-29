@@ -72,6 +72,12 @@ def test_partially_paid_bill_is_marked_and_continued(phone, server):
     phone.click("#close-modal")
     expect(phone.locator("#table-grid .table-card", has_text="Laud 02")).to_contain_text("Osaliselt tasutud")
     expect(phone.locator("#pay-button")).to_contain_text("Maksa ülejäänu")
+    # The entire-order quote is NOT the balance after the first payment.
+    expect(phone.locator("#subtotal")).to_have_text("10,00 €")
+    expect(phone.locator("#total-label")).to_have_text("Jääk maksevaates")
+    expect(phone.locator("#total")).to_have_text("—")
+    expect(phone.locator("#rounding-row")).to_be_hidden()
+    expect(phone.locator("#mini-total")).to_have_text("Jääk maksevaates")
     add(phone, "Kohv")                                            # lines are frozen after money was taken
     expect(phone.locator("#order-message")).to_contain_text("osaliselt tasutud")
     phone.click("#pay-button")                                    # continues in the split dialog
@@ -141,3 +147,20 @@ def test_express_sale_paid_by_card_after_a_decline(phone, server):
 
     s = sales(server)
     assert len(s) == 1 and s[0]["total_cents"] == 500 and s[0]["payment_method"] == "card"
+
+def test_cash_and_card_amounts_are_labelled_and_card_is_not_rounded(phone, server):
+    open_drawer(phone)
+    add(phone, "Õunamahl")
+    wait_quote(phone)
+    expect(phone.locator("#subtotal")).to_have_text("2,71 €")
+    expect(phone.locator("#total-label")).to_have_text("Sularahas tasuda")
+    expect(phone.locator("#total")).to_have_text("2,70 €")
+    expect(phone.locator("#mini-total")).to_have_text("2,71 €")
+    expect(phone.locator("#split-button")).to_have_text("Osamaksed ja makseviisid")
+    phone.click("#split-button")
+    expect(phone.locator("#dialog-title")).to_have_text("Osamaksed ja makseviisid")
+    expect(phone.locator("#bill-remaining")).to_have_text("2,71 €")
+    tender(phone, "card", "2,71")
+    expect(phone.locator("#receipt")).to_contain_text("2,71")
+    s = sales(server)
+    assert len(s) == 1 and s[0]["total_cents"] == 271 and s[0]["payment_method"] == "card"
