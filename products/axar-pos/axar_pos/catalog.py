@@ -294,6 +294,98 @@ def group_places(s: Session, tenant_id: str) -> dict[int, int]:
     return out
 
 
+PLAIN = "Muud"                                 # what the till calls a product that is in no group
+
+
+def shown_group(groups: dict[int, str], p: Product) -> str | None:
+    """The group a list puts the product under: its group, else the old till heading; None = in no group."""
+    return groups.get(p.group_id) or (p.category if p.category != PLAIN else None)
+
+
+def _below(known: dict[int, ProductGroup], group_id: int) -> set[int]:
+    """The group and every group under it."""
+    out, todo = set(), [group_id]
+    while todo:
+        at = todo.pop()
+        if at not in out:
+            out.add(at)
+            todo += [g.id for g in known.values() if g.parent_id == at]
+    return out
+
+
+def order_groups(s: Session, tenant_id: str, parent_id: int | None, ids: list[int], *, now: datetime) -> list[int]:
+    """The groups beside each other, in the order the office and the tills show them. ``ids`` names all of them:
+    a group that somebody added meanwhile is a conflict, not a group that jumps somewhere."""
+    _turn(s, tenant_id, "groups")
+    known = groups_by_id(s, tenant_id)
+    beside = {g.id for g in known.values() if g.parent_id == parent_id}
+    if len(ids) != len(set(ids)) or set(ids) != beside:
+        raise Conflict("the groups changed meanwhile; reload them")
+    was = [g.id for g in sorted((known[i] for i in ids), key=lambda g: (g.sort, g.name.lower(), g.id))]
+    if was != ids:
+        for n, gid in enumerate(ids, 1):
+            if known[gid].sort != n:
+                known[gid].sort = n
+                _emit_group(s, known[gid], now, "ordered")
+        s.flush()
+    return was
+
+
+def regroup_products(s: Session, tenant_id: str, product_ids: list[int], group_id: int | None, *, now: datetime,
+                     preview: bool) -> list[dict]:
+    """Put products into ``group_id`` (None = no group). Only the group changes: not the price, the VAT class or
+    where it is made. ``preview`` returns the same list and writes nothing."""
+    ids = list(dict.fromkeys(product_ids))
+    _turn(s, tenant_id, "groups")
+    if group_id is not None:
+        _active_group_path(groups_by_id(s, tenant_id), group_id)
+    rows = list(s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.id.in_(ids))
+                          .order_by(Product.id).with_for_update().execution_options(populate_existing=True)))
+    if len(rows) != len(ids):
+        raise NotFound("product not found")
+    moved = [p for p in rows if p.group_id != group_id]
+    changes = [{"item": p.id, "sku": p.sku, "name": p.name, "from": p.group_id, "to": group_id} for p in moved]
+    if not preview:
+        for p in moved:
+            p.group_id = group_id
+            p.version += 1
+            _emit_product(s, p, now, "updated")
+        s.flush()
+    return changes
+
+
+def old_headings(s: Session, tenant_id: str) -> list[dict]:
+    """Till headings that are only words on products, not groups: they cannot be ordered, renamed or filled."""
+    rows = s.execute(select(Product.category, func.count(Product.id))
+                     .where(Product.tenant_id == tenant_id, Product.active.is_(True), Product.group_id.is_(None),
+                            Product.category != PLAIN).group_by(Product.category).order_by(Product.category)).all()
+    return [{"name": name, "product_count": n} for name, n in rows]
+
+
+def adopt_headings(s: Session, tenant_id: str, *, now: datetime) -> list[dict]:
+    """Make groups of the old headings and put their products in: the till shows the same as before."""
+    _turn(s, tenant_id, "groups")
+    out = []
+    for h in old_headings(s, tenant_id):
+        g = next((g for g in groups_by_id(s, tenant_id).values()
+                  if g.parent_id is None and g.name.lower() == h["name"].lower()), None)
+        if g is None:
+            g = save_group(s, tenant_id, now=now, name=h["name"])
+        elif not g.active:
+            raise InvalidCatalog("the product group is archived")
+        ids = list(s.scalars(select(Product.id).where(Product.tenant_id == tenant_id, Product.active.is_(True),
+                                                      Product.group_id.is_(None), Product.category == h["name"])))
+        regroup_products(s, tenant_id, ids, g.id, now=now, preview=False)
+        out.append({"group": g.id, "name": g.name, "products": ids})
+    return out
+
+
+def _last_place(known: dict[int, ProductGroup], parent_id: int | None) -> int:
+    """A group that comes to groups put in order stands after them; where nobody ordered, names decide (0)."""
+    top = max((g.sort for g in known.values() if g.parent_id == parent_id), default=0)
+    return top + 1 if top else 0
+
+
 def list_groups(s: Session, tenant_id: str) -> list[dict]:
     known = groups_by_id(s, tenant_id)
     counts = dict(s.execute(select(Product.group_id, func.count(Product.id))
@@ -340,6 +432,7 @@ def save_group(s: Session, tenant_id: str, *, now: datetime, name: str, parent_i
                 raise NotFound("product group not found")
             gid = node.parent_id
     if group_id is None:
+        sort = sort or _last_place(known, parent_id)
         g = ProductGroup(tenant_id=tenant_id, name=name[:100], parent_id=parent_id, sort=sort, active=active, **defaults)
         s.add(g)
         s.flush()
@@ -419,18 +512,20 @@ def _product_out(p: Product) -> dict:
             "variant_label": p.variant_label}
 
 
-def list_products(s: Session, tenant_id: str, *, group_id: int | None = None, include_inactive: bool = False,
-                  query: str | None = None) -> list[dict]:
+def list_products(s: Session, tenant_id: str, *, group_id: int | None = None, ungrouped: bool = False,
+                  include_inactive: bool = False, query: str | None = None) -> list[dict]:
     q = select(Product).where(Product.tenant_id == tenant_id)
     if not include_inactive:
         q = q.where(Product.active.is_(True))
     if group_id is not None:
-        q = q.where(Product.group_id == group_id)
+        q = q.where(Product.group_id.in_(_below(groups_by_id(s, tenant_id), group_id)))
+    elif ungrouped:
+        q = q.where(Product.group_id.is_(None))
     if query:
         like = f"%{query.strip().lower()}%"
         q = q.where(func.lower(Product.name).like(like) | func.lower(Product.sku).like(like))
     groups = group_paths(s, tenant_id)
-    return [{**_product_out(p), "group": groups.get(p.group_id) or p.category} for p in s.scalars(q.order_by(Product.name).limit(500))]
+    return [{**_product_out(p), "group": shown_group(groups, p)} for p in s.scalars(q.order_by(Product.name).limit(500))]
 
 
 def _validate(fields: dict) -> None:

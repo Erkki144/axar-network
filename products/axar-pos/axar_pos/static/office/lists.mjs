@@ -38,21 +38,24 @@ document.addEventListener('focusin', (ev) => { last = ev.target.dataset?.list ||
 export function makeList(table, { find = null } = {}) {
   const name = [...table.classList].filter((c) => c !== 'sales-table' && c !== 'stock-rows').join('.');
   const head = table.tHead?.rows[0]; const tb = table.tBodies[0];
-  if (!name || !head || !tb || table.dataset.whole === 'no') return;
+  if (!name || !head || !tb || table.dataset.whole === 'no') return null;
   // a row with fewer cells, or one that spans, belongs to the one above it
   const sets = [];
   for (const tr of [...tb.rows]) {
     if (tr.cells.length === head.cells.length || !sets.length) sets.push({ at: sets.length, main: tr, rows: [tr] }); else sets.at(-1).rows.push(tr);
   }
-  if (sets.length < 2 || sets[0].main.cells.length !== head.cells.length) return;
+  if (sets.length < 2 || sets[0].main.cells.length !== head.cells.length) return null;
   if (!kept.has(name)) kept.set(name, { by: null, dir: 1, q: '', group: '', together: true, closed: new Set() });
   const is = kept.get(name);
   const names = [...new Set(sets.map((x) => x.main.dataset.group).filter((g) => g !== undefined))].sort(groupOrder);
+  // groups that have an order of their own (data-group-at: as at the till) stand in it
+  const at = new Map(sets.map((x) => [x.main.dataset.group, Number(x.main.dataset.groupAt ?? Infinity)]));
+  names.sort((a, b) => { const x = at.get(a); const y = at.get(b); return x === y ? groupOrder(a, b) : x - y; });
   const grouped = names.length > 1;
   if (is.group && !names.includes(is.group)) is.group = '';
 
   const cols = [...head.cells].map((th, i) => ({ th, i, label: th.textContent.trim() }))
-    .filter(({ label, i }) => label && !sets.some((x) => x.main.cells[i].querySelector('input, select, textarea')));
+    .filter(({ label, i }) => label && !sets.some((x) => x.main.cells[i].querySelector('input:not(.item-pick), select, textarea')));
   const value = (x, i) => valueOf(x.main.cells[i].innerText ?? x.main.cells[i].textContent);
   const numeric = (i) => sets.some((x) => typeof value(x, i) === 'number') && sets.every((x) => typeof value(x, i) !== 'string');
   const pick = el('select');
@@ -112,7 +115,7 @@ export function makeList(table, { find = null } = {}) {
     const g = el('select', 'list-in'); g.append(new Option('Kõik rühmad', ''), ...names.map((x) => new Option(x, x))); g.value = is.group;
     g.addEventListener('change', () => { is.group = g.value; draw(); });
     const t = el('input', 'list-together'); t.type = 'checkbox'; t.checked = is.together; t.addEventListener('change', () => { is.together = t.checked; draw(); });
-    tools.append(labelled('Rühm', g, 'list-check'), labelled('Rühmade kaupa', t, 'list-check'));
+    tools.append(...(table.dataset.tree ? [] : [labelled('Rühm', g, 'list-check')]), labelled('Rühmade kaupa', t, 'list-check'));      // a tree beside the list chooses the group
   }
   pick.className = 'list-order'; pick.append(new Option('tavaline', ''));
   for (const c of cols) {
@@ -123,4 +126,5 @@ export function makeList(table, { find = null } = {}) {
   if (cols.length) tools.append(labelled('Järjesta', pick, 'list-sort'));
   table.prepend(bar); table.classList.add('listed');
   draw();
+  return { find: (words) => { is.q = words; draw(); } };
 }

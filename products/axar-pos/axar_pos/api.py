@@ -672,6 +672,17 @@ class ItemMoveIn(Strict):
     preview: bool = False
 
 
+class ProductMoveIn(Strict):
+    product_ids: Annotated[list[Id], Field(min_length=1, max_length=1000)]
+    group_id: Id | None = None
+    preview: bool = False
+
+
+class GroupOrderIn(Strict):
+    parent_id: Id | None = None
+    ids: Annotated[list[Id], Field(min_length=1, max_length=500)]
+
+
 class WarehouseIn(Strict):
     location_id: Id
     code: Annotated[str, Field(min_length=1, max_length=32)]
@@ -4254,7 +4265,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         groups = catalog.group_paths(s, who.tenant_id)
         uses = inventory.recipe_goods(s, who.tenant_id, on)
         return [{"id": p.id, "sku": p.sku, "name": p.name, "price_cents": inventory.offer_gross_price(s, who.tenant_id, p, on),
-                 "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id, "group": groups.get(p.group_id) or p.category,
+                 "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id, "group": catalog.shown_group(groups, p),
                  "uses": sorted(uses.get(p.id, ()))}
                 for p in services.list_products(s, who.tenant_id)]
 
@@ -4286,6 +4297,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return catalog.group_out(g)
 
+    @app.get("/api/v1/catalog/old-headings")
+    def cat_old_headings(who: Catalog, s: Db):
+        return catalog.old_headings(s, who.tenant_id)
+
+    @app.post("/api/v1/catalog/old-headings/adopt")
+    def cat_headings_adopt(who: CatalogWriter, s: Db):
+        """The till headings that are only words on products become groups; the till shows the same as before."""
+        tenant_wide(who)
+        made = catalog.adopt_headings(s, who.tenant_id, now=settings.clock())
+        if made:
+            changed_by(s, who, "catalog.headings_adopted", {"groups": made})
+        s.commit()
+        return made
+
+    @app.post("/api/v1/catalog/groups/order")
+    def cat_group_order(body: GroupOrderIn, who: CatalogWriter, s: Db):
+        tenant_wide(who)
+        was = catalog.order_groups(s, who.tenant_id, body.parent_id, body.ids, now=settings.clock())
+        if was != body.ids:
+            changed_by(s, who, "catalog.groups_ordered", {"parent": body.parent_id, "was": was, "now": body.ids})
+        s.commit()
+        return catalog.list_groups(s, who.tenant_id)
+
+    @app.post("/api/v1/catalog/products/regroup")
+    def cat_products_regroup(body: ProductMoveIn, who: CatalogWriter, s: Db):
+        """Move products to a group (or out of every group). ``preview`` shows the same list, writes nothing."""
+        tenant_wide(who)
+        changes = catalog.regroup_products(s, who.tenant_id, body.product_ids, body.group_id, now=settings.clock(),
+                                           preview=body.preview)
+        if body.preview:
+            s.rollback()
+        else:
+            if changes:
+                changed_by(s, who, "catalog.products_regrouped", {"to": body.group_id, "products": [
+                    {"product": c["item"], "was": c["from"]} for c in changes]})
+            s.commit()
+        return {"preview": body.preview, "changes": changes}
+
     @app.put("/api/v1/catalog/groups/{group_id}")
     def cat_group_save(group_id: int, body: GroupIn, who: CatalogWriter, s: Db):
         tenant_wide(who)
@@ -4298,11 +4347,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/catalog/products")
     def cat_products(who: CatalogWriter, s: Db, group_id: Annotated[int | None, Query()] = None,
+                     ungrouped: Annotated[bool, Query()] = False,
                      q: Annotated[str | None, Query(max_length=100)] = None,
                      include_inactive: Annotated[bool, Query()] = False):
         prices = catalog.current_prices(s, who.tenant_id, settings.clock())
         return [{**p, "price_cents": prices.get(p["id"])}
-                for p in catalog.list_products(s, who.tenant_id, group_id=group_id, query=q, include_inactive=include_inactive)]
+                for p in catalog.list_products(s, who.tenant_id, group_id=group_id, ungrouped=ungrouped, query=q,
+                                               include_inactive=include_inactive)]
 
     @app.post("/api/v1/catalog/products", status_code=201)
     def cat_product_new(body: ProductCreateIn, who: CatalogWriter, s: Db):

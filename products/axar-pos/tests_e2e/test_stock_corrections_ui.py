@@ -57,7 +57,8 @@ def test_goods_are_corrected_where_they_are_listed(page):  # noqa: F811
     p.click("#item-edit-save")
     expect(p.locator("#grp-msg")).to_contain_text("Salvestatud: Jahu, kood J-1, Kuivained")
     expect(p.locator("#item-edit")).to_have_count(0)
-    expect(p.locator("tr[data-item='J-1']")).to_contain_text("Kuivained")
+    expect(p.locator("tr[data-item='J-1'][data-group='Kuivained']")).to_be_visible()      # the group is the heading above its goods
+    expect(p.locator(".list-group", has_text="Kuivained")).to_be_visible()
     expect(p.locator("tr[data-item='1002']")).to_contain_text("Sool")
     shot(p, "kaubad")
     # given up: nothing is written and the next one opens at once

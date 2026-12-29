@@ -26,7 +26,7 @@ def test_a_redraw_never_starts_the_forms_over():
     assert "newForm ??= newProductBox();" in FORM and FORM.count("newProductBox()") == 2
     calls = re.findall(r"openProduct\(body, [\w.]+(.*?)\);", FORM)
     redraws = [c for c in calls if "keep: true" in c]
-    assert len(redraws) == 3, "render() (for the whole company and for one place) and a new variant only redraw the card"
+    assert len(redraws) == 4, "render() (for the whole company and for one place), another group and a new variant only redraw the card"
 
 
 def _refusals(name):
