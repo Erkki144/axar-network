@@ -76,9 +76,9 @@ def test_office_every_area_and_tab_opens_without_errors(scanned):
             "Ladu > Tootmine", "Ladu > Laod"} <= reached
     assert not m["truncated"] and not m["stopped_by_time"], m["seconds"]
     assert m["root_navigation_revisits_pruned"] > 0
-    people = next(s for s in m["states"] if s["clicks"] == ["Töö ja kulud"])
-    disabled = {n["name"] for n in people["nav"] if n.get("disabled")}
-    assert {"Nädalagraafik", "Tegelik tööaeg", "Palgatingimused", "Töötaja ligipääs"} <= disabled
+    # PEOPLE: one question per view, and each view is reached with one press
+    assert {f"Töö ja kulud > {v}" for v in ("Tööaeg", "Palk ja lepingud", "Päevatulemus", "Kulud", "Seadistused")} <= reached, \
+        sorted(r for r in reached if r.startswith("Töö ja kulud"))
     assert m["page_errors"] == [], m["page_errors"]
     assert m["blocked_requests"] == []
 

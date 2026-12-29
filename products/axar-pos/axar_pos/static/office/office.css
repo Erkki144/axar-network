@@ -347,6 +347,8 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .people-view-btn[aria-current] { color: #176653; border-bottom-color: #19766b; }
 .people-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 8px 0; }
 .people-bar .inv-field { margin: 0; flex: 0 1 150px; }
+.people-bar .inv-field:has(> #people-week-place) { flex-basis: 184px; }
+.people-bar .inv-field:has(> #people-week-search) { flex-basis: 124px; }
 .office-app .people-bar :is(.primary-btn, .secondary-btn), .office-app .people-bulk button { width: auto; padding: 0 16px; }
 .people-bar-act { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .people-week-label { font-size: 16px; line-height: 48px; white-space: nowrap; }

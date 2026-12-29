@@ -94,10 +94,12 @@ export function createTimeView({ call, el, stateBox, button, field, errText, edi
       const told = p.status === 'draft' ? 'Mustand' : s?.acknowledged_at ? 'Töötaja kinnitas' : 'Avaldatud';
       return p.starts_at > now ? `Tulekul · ${told}` : `Tööaeg registreerimata · ${told}`;
     }
+    // The clock counts seconds; a person reads minutes. The exact time is there when it is asked for.
+    const brief = (r) => { const exact = span(r.starts_at, r.ends_at); const t = el('span', 'people-span', exact.replace(/(\d\d:\d\d):\d\d/g, '$1')); t.title = exact; return t; };
     const rows = lines.map((x) => {
       const c = x.clock; const real = x.work || (c && c.status !== 'held' && c.status !== 'explained' ? c : null); const main = real || c || x.plan; const p = x.plan;
       const person = el('div', 'people-who'); person.append(el('strong', null, name(main.staff_id)), el('span', 'muted', `${place(main.location_id)} · ${main.position || main.position_name || 'amet valimata'}`));
-      const did = el('div'); did.append(real ? el('span', 'people-span', span(real.starts_at, real.ends_at)) : c ? readable(c.starts_at) : '—');
+      const did = el('div'); did.append(real ? brief(real) : c ? readable(c.starts_at) : '—');
       if (c?.reason) { const odd = el('span', 'muted', ' kella vajutus ei sobinud järjekorda'); odd.title = c.reason; did.append(odd); }
       let gap = '—';
       if (p && real) {
@@ -105,9 +107,12 @@ export function createTimeView({ call, el, stateBox, button, field, errText, edi
         if (!a && !b) gap = 'Klapib';
         else { gap = el('div', 'people-gap'); gap.append(el('span', null, `algus ${signed(a)}`)); if (real.ends_at) gap.append(el('span', null, `lõpp ${signed(b)}`)); }
       }
-      return [person, p ? el('span', 'people-span', span(p.starts_at, p.ends_at)) : 'Plaanita', did, gap, state(x), act(x)];
+      return [person, p ? brief(p) : 'Plaanita', did, gap, state(x), act(x)];
     });
-    const waits = lines.filter((x) => need(x) < 2).length; const ok = actual.filter((r) => r.status === 'approved' && r.ends_at);
+    const waits = lines.filter((x) => need(x) < 2).length;
+    // a published shift that is over and has no time at all: nobody is paid for it until somebody says what happened
+    const missing = lines.filter((x) => !x.work && !x.clock && x.plan && x.plan.status === 'approved' && x.plan.ends_at < now).length;
+    const ok = actual.filter((r) => r.status === 'approved' && r.ends_at);
     const paid = ok.reduce((n, r) => n + (Date.parse(r.ends_at) - Date.parse(r.starts_at)) / 1000 - r.breaks.filter((b) => !b.paid).reduce((m, b) => m + (Date.parse(b.end) - Date.parse(b.start)) / 1000, 0), 0);
     const head = ui.heading('Tegelik tööaeg', 'work'); const bar = el('div', 'people-bar'); bar.id = 'people-section-clock';
     if (fits.length) bar.append(button(`Kinnita kõik plaaniga klappivad (${fits.length})`, 'primary-btn', 'people-time-approve-all', () => hold(async () => {
@@ -115,7 +120,7 @@ export function createTimeView({ call, el, stateBox, button, field, errText, edi
     })));
     bar.append(button('Lisa tööaeg käsitsi', 'secondary-btn', 'people-time-add', () => open({ kind: 'attendance' })));
     const said = el('div'); said.id = 'people-time-note'; if (note) { said.append(note); note = null; }
-    box.append(head, el('p', 'muted', `Ootab sind ${waits} · kinnitatud ${ok.length} vahetust, ${hours(paid)}.${fits.length ? ` Klapib: algus ja lõpp kuni ${FITS} minutit plaanist, pausideta. Kinnitatakse kella aeg, mitte plaan.` : ''}`), bar, said,
+    box.append(head, el('p', 'muted', `Ootab sind ${waits}${missing ? ` · tööaeg registreerimata ${missing}` : ''} · kinnitatud ${ok.length} vahetust, ${hours(paid)}.${fits.length ? ` Klapib: algus ja lõpp kuni ${FITS} minutit plaanist, pausideta. Kinnitatakse kella aeg, mitte plaan.` : ''}`), bar, said,
       rows.length ? ui.table(['Töötaja', 'Plaan', 'Tegelik', 'Vahe plaaniga', 'Seis', ''], rows, 'people-work')
         : el('p', 'muted', 'Sellel päeval ei ole vahetusi ega registreeritud tööaega.'));
     if (!watched) box.append(el('p', 'muted', 'Kella vajutused on näha päris sisselogimisega kontoris.'));

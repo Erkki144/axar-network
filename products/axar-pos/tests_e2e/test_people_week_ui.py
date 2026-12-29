@@ -147,7 +147,7 @@ def test_the_same_shift_on_several_days_double_press_and_a_lost_answer(shop):
         return route.abort()
     page.route("**/people/work-batch", lose)
     page.dblclick("#people-work-save")
-    expect(page.locator("#people-panel .state-box")).to_be_visible()
+    expect(page.locator("#people-panel [role=alert]")).to_be_visible()
     assert len(lost) == 1 and len(shop.plans()) == 3
     expect(page.locator("#people-work-start")).to_have_value("08:00")             # what was typed is still there
     page.dblclick("#people-work-save")
@@ -280,6 +280,9 @@ def test_yesterday_is_approved_in_two_presses(browser, auth_server, till):  # no
     on_day(office, office.locator("#people-date").input_value())
     everybody = office.locator("#people-time-approve-all")
     expect(everybody).to_have_text("Kinnita kõik plaaniga klappivad (1)")
+    office.set_viewport_size({"width": 390, "height": 844})
+    assert office.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0
+    office.set_viewport_size({"width": 1280, "height": 900})
     everybody.dblclick()
     expect(office.locator("#people-time-note")).to_contain_text("Kinnitatud 1.")
     expect(everybody).to_have_count(0)
@@ -291,3 +294,15 @@ def test_yesterday_is_approved_in_two_presses(browser, auth_server, till):  # no
     work = httpx.get(base + P + "/work", params={"business_date": day}, headers=h).json()
     assert sorted((r["kind"], r["status"], r["revision"]) for r in work) == [("attendance", "approved", 2)] * 2 + [("plan", "approved", 1)] * 2
     ctx.close()
+
+
+def test_a_shift_that_is_over_without_any_time_is_counted(shop):
+    """Nobody is paid for it until somebody says what happened: it is named beside what waits for an approval."""
+    page, day = shop.page, shop.monday - timedelta(days=14)
+    shop.post(P + "/work", shop.shift(shop.ids["Anu Kask"], shop.x, day, "10:00", "14:00", "approved"))
+    shop.post(P + "/work", shop.shift(shop.ids["Mati Tamm"], shop.x, day, "10:00", "14:00"))          # a draft: never told to anybody
+    page.goto(page.srv.base + "/office/")
+    page.click("#office-tab-people-costs")
+    page.click("#people-nav-work")
+    on_day(page, str(day))
+    expect(page.locator("#people-section-work + p")).to_contain_text("Ootab sind 0 · tööaeg registreerimata 1 · kinnitatud 0")

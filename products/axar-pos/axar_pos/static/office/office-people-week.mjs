@@ -68,7 +68,7 @@ export function createWeekView({ call, el, stateBox, button, field, errText, edi
       const id = crypto.randomUUID(); items = items.map((x, n) => ({ ...x, request_key: `${id}-${n}` }));
       const box2 = el('div', 'people-ask'); const progress = el('p', 'muted'); progress.id = 'people-bulk-progress';
       const go2 = button(what === 'copy' ? `Kopeeri ${items.length} vahetust` : `Avalda ${items.length} vahetust`, 'primary-btn', 'people-bulk-go', () => hold(async () => {
-        box2.querySelector('.state-box')?.remove(); progress.textContent = '';
+        box2.querySelector('.pay-state')?.remove(); progress.textContent = '';
         try {
           const data = await inParts(async (part) => (await call(`${API}/work-batch`, { method: 'POST', body: { items: part } })).data, items, (text) => { progress.textContent = text; });
           const verb = what === 'copy' ? 'Kopeeritud' : 'Avaldatud'; const all = [...skipped, ...data.refused.map((r) => `${name(items[r.index].staff_id)} ${readable(items[r.index].starts_at)}: ${refusal(r.reason) || r.reason}`)];

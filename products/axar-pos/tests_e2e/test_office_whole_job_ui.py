@@ -665,7 +665,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 111
+SAVES = 118
 PARTS = 4
 
 
@@ -903,6 +903,8 @@ def test_a_new_save_is_looked_at_here():
     item and the batch recipe; grants, office access and leaving of staff; files; the bank statement; price approval;
     the approval of a discount given without the centre (walked in test_edge_setup_ui.py); closing a
     shift or a day; receipt series; kitchen routes.
+    PEOPLE (shifts, copy and publish of a week, clock time) has its whole jobs, with a lost answer and a double press,
+    in test_people_week_ui.py and test_people_clock_ui.py.
     """
     from pathlib import Path
 
