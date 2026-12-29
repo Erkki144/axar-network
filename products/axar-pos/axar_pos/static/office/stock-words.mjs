@@ -123,6 +123,18 @@ export const SAID = [
   [/the group still has (\d+) active items/, (m) => `Rühmas on veel ${m[1]} aktiivset kaupa – tõsta need enne ära.`],
   [/the group still has active subgroups/, () => 'Rühmas on veel aktiivseid alamrühmi.'],
   [/choose 1 to (\d+) items/, (m) => `Vali 1 kuni ${m[1]} kaupa.`],
+  [/this warehouse already has an opening balance/, () => 'Sellel laol on algseis juba kinnitatud.'],
+  [/opening stock requires a warehouse with no existing movements|opening stock requires empty balances/, () => 'Selles laos on juba liikumisi. Algseis on ainult uuele laole; kasuta tavalist inventuuri.'],
+  [/stock events are pending/, () => 'Mõni müük on alles laoseisu jõudmas. Proovi mõne hetke pärast uuesti.'],
+  [/enter positive base quantity and explicit value/, () => 'Kirjuta kogus (üle 0) ja väärtus. Kui kaup on tõesti väärtuseta, märgi see.'],
+  [/piece quantities must be whole/, () => 'Tükikauba kogus on täisarv.'],
+  [/item must be active and cost must fit/, () => 'Kaup ei ole kasutusel või väärtus on koguse kohta liiga suur.'],
+  [/opening stock value exceeds/, () => 'Algseisu koguväärtus on liiga suur. Kontrolli summasid.'],
+  [/enter source and a cutover time no later than now/, () => 'Kirjuta väärtuse allikas ja algseisu aeg, mis ei ole tulevikus.'],
+  [/this opening request was used for another document|opening request conflict/, () => 'See algseis salvestati juba teise sisuga. Ava alginventuuride nimekiri uuesti.'],
+  [/opening stock was already decided/, () => 'See algseis on juba kinnitatud või tühistatud. Ava alginventuuride nimekiri uuesti.'],
+  [/opening stock item identity changed|opening stock document total differs/, () => 'Kaup on vahepeal muutunud. Tühista mustand ja koosta uus.'],
+  [/these goods were counted after the opening moment: (.+)/, (m) => `Kaup „${m[1]}“ on pärast algseisu aega juba inventuuris üle loetud. Kasuta tavalist inventuuri või vali hilisem aeg.`],
   [/^Viga 422$/, () => 'Mõni lahter on tühi, vigane või liiga pikk. Kontrolli andmeid.'],
 ];
 
