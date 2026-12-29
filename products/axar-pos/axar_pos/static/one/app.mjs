@@ -14,7 +14,7 @@ import { clock, day, today, when } from './dates.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
-import { whenReleased } from './press.mjs';
+import { pressOver, whenReleased } from './press.mjs';
 import { listenForScans } from './scan.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
@@ -3109,12 +3109,14 @@ async function sendSaleToKitchen(sale, box) {
   box.replaceChildren(el('span', null, 'Saadan tellimust kööki…'));
   try {
     const { data } = await api(`/api/v1/sales/${sale.id}/kitchen`, { method: 'POST' });
+    await pressOver();                               // the words push „Järgmine klient“ down, away from under the finger
     const t = data.ticket;
     const where = stationWord(t.lines.map((l) => ({ product: { prep_station: l.station } })));
     const no = el('strong', null, `#${t.ticket_no}`); no.id = 'order-number';
     box.replaceChildren(el('span', null, 'Tellimus '), no, el('span', null, ` saadeti ${where}. Ütle kliendile number.`));
     announce(`Tellimus ${t.ticket_no} saadeti ${where}`);
   } catch (e) {
+    await pressOver();
     if (e instanceof ApiError && ['nothing_to_send', 'table_sale'].includes(e.code)) { box.remove(); return; }
     box.replaceChildren(el('span', null, `Kööki saatmine ebaõnnestus (${e.message}). `));
     const again = el('button', 'secondary-btn', 'Saada uuesti kööki'); again.type = 'button'; again.id = 'kitchen-retry';
@@ -3140,8 +3142,10 @@ async function showReceipt(sale, warning = '', opts = {}) {
   announce(`Makse kinnitatud. Tagasi ${formatEuro(sale.change_cents)}`);
   try {
     const { data } = await api(`/api/v1/sales/${sale.id}/receipt.txt`);
+    await pressOver();
     receipt.textContent = data;
   } catch (e) {
+    await pressOver();
     receipt.textContent = `Makse on salvestatud, aga tšeki laadimine ebaõnnestus (${e.message}). Tšeki saab hiljem uuesti avada vaatest „Vahetus“ (nupp „Tšekk“).`;
   }
   done.focus();
