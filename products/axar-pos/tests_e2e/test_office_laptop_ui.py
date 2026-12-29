@@ -29,9 +29,13 @@ def test_the_menu_stays_when_the_page_is_scrolled(browser, auth_server):  # noqa
     w.go("#office-tab-catalog")
     w.p.evaluate("scrollTo(0, 700)")
     w.p.wait_for_function("() => scrollY > 300")
-    for one in (w.p.locator(".office-tabs .category-btn").first, w.p.locator(".office-tabs .category-btn").last, w.p.locator(".grp-tree .grp-node").first):
+    for one in (w.p.locator(".office-tabs .category-btn").first, w.p.locator(".office-tabs .category-btn").last):
         at = one.evaluate(INSIDE)
         assert at["top"] >= 0 and at["bottom"] <= WINDOW["height"] and at["free"], at
+    w.p.evaluate("scrollTo(0, scrollY + document.querySelector('.grp-wrap').getBoundingClientRect().top + 80)")     # a little into the list
+    w.p.wait_for_function("() => document.querySelector('.grp-wrap').getBoundingClientRect().top < -60")
+    at = w.p.locator(".grp-tree .grp-node").first.evaluate(INSIDE)
+    assert at["top"] >= 0 and at["bottom"] <= WINDOW["height"] and at["free"], at
     assert w.p.evaluate("document.documentElement.scrollWidth") <= WINDOW["width"]
 
 

@@ -437,7 +437,7 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 /* An owner has 23 views in eight groups. One under another they need 1080 px of height at 32 px or more a row; on a lower
    screen two stand side by side under the name of their group, so the whole menu is still in sight. */
 @media (min-width: 1100px) and (hover: hover) and (pointer: fine) {
-  .office-tabs { max-height: calc(100vh - 84px); }
+  .office-tabs { max-height: calc(100vh - 24px); }
   .office-tabs .category-btn { flex: 0 1 34px; min-height: 32px; }
 }
 @media (min-width: 1100px) and (max-height: 1079px) and (hover: hover) and (pointer: fine) {
@@ -532,6 +532,11 @@ td > .cnt-at { margin-left: 8px; }
 }
 
 .save-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* 24 views of an owner in a laptop window: closer still, so the last one is in sight before anything is scrolled. */
+@media (min-width: 1100px) and (max-height: 719px) and (hover: hover) and (pointer: fine) {
+  .office-tabs:has(#office-tab-today) > .category-btn { height: 28px; min-height: 28px; }
+  .office-tabs:has(#office-tab-today) > .office-group { padding: 3px 8px 0; font-size: 12px; }
+}
 /* The button that saves a long form waits at the lower edge of the window until the person gets to its place. */
 @media (min-width: 981px) {
   .office-app .office-main :is(.inv-form > .q-actions:has(> .primary-btn), .save-bar, #cat-new > .q-actions, .ord-group > .ord-bar:has(> .primary-btn), #prod-editor > .produce-form) {
@@ -634,6 +639,7 @@ td > .cnt-at { margin-left: 8px; }
   .people-name span::before { content: ' '; white-space: pre; }
   .people-week-cell { position: relative; }
   .office-app .office-main .people-week-cell button { min-height: 0; margin: 0; padding: 3px 7px; }
+  .office-app .office-main .people-week-cell .people-add { min-height: 28px; }
   .people-shift { grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px; line-height: 1.3; }
   .people-shift .people-where { padding-right: 12px; }
   .people-shift :is(.people-what, .people-where) { grid-column: 1 / -1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -646,7 +652,7 @@ td > .cnt-at { margin-left: 8px; }
   .people-shift-seen::after, .people-key-seen::before { content: '✓'; }
 
   .office-app .office-main .people-week-cell .people-shift ~ .people-add { position: absolute; right: 1px; bottom: 1px; width: 24px; min-width: 24px; height: 24px; min-height: 24px; padding: 0; overflow: hidden; color: transparent; }
-  .people-week-cell .people-shift ~ .people-add::before { content: '+'; display: block; text-align: center; font-size: 16px; line-height: 22px; color: var(--brand); }
+  .people-week-cell .people-shift ~ .people-add::before { content: '+' / ''; display: block; text-align: center; font-size: 16px; line-height: 22px; color: var(--brand); }
   .people-key { display: flex; gap: 16px; margin: 0 0 6px; font-size: 13px; }
   .people-key span::before { margin-right: 5px; color: var(--brand); }
 }

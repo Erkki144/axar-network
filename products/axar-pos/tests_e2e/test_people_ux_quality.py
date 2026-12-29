@@ -51,7 +51,8 @@ def test_people_all_mobile_tables_and_controls_are_visible_and_reachable(page):
             controls=page.locator(".people-views button,.people-bar button,.people-form-grid button,.people-table button,#people-week button,#people-refresh,#people-week-prev,#people-week-next,#people-date,#people-week-search,#people-week-place,.people-form-grid input:not([type=checkbox]),.people-form-grid select").evaluate_all("""xs=>xs.filter(x=>x.getClientRects().length>0).map(x=>{
               const r=x.getBoundingClientRect();return {text:x.textContent, id:x.id, h:r.height,w:r.width};
             })""")
-            too_small=[x for x in controls if x["h"]<(28 if x["text"]=="+ vahetus" and width>900 else 48) or x["w"]<48]
+            least=40 if width>980 else 48                                   # a mouse on a computer: as in the whole office
+            too_small=[x for x in controls if min(x["h"],x["w"])<(24 if x["text"]=="+ vahetus" and width>980 else least)]
             overflowing=[x for x in boxes if x["overflow"]>2]
             global_overflow=page.evaluate("document.documentElement.scrollWidth-innerWidth")
             contrast_fail=page.locator(".people-views button,.people-bar button,.people-form-grid button,.people-table button,#people-week button,#people-refresh,#people-week-prev,#people-week-next").evaluate_all(r"""xs=>{

@@ -1,12 +1,10 @@
 // PEOPLE in the office: time, money and words shared by the views (docs/discovery/people-office.md).
+import { inBox } from '../one/dates.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
 
 export const API = '/api/v1/admin/people';
-const ZONE = 'Europe/Tallinn';
-const exact = new Intl.DateTimeFormat('sv-SE', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 /** Estonian wall time of an instant: 2026-12-27T13:00:00. Empty stays empty. */
-export const wall = (iso) => (iso ? exact.format(new Date(iso)).replace(' ', 'T') : '');
+export const wall = (iso) => inBox(iso, true);
 export const dayOf = (iso) => wall(iso).slice(0, 10);
 export const clock = (iso) => wall(iso).slice(11).replace(/:00$/, '');
 
