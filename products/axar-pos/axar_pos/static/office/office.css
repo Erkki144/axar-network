@@ -429,12 +429,19 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
   .set-rule:first-child { border-top-width: 1px; border-radius: 12px 12px 0 0; }
   .set-rule:nth-last-child(1 of .set-rule) { border-radius: 0 0 12px 12px; }
 }
-/* Twenty-three views in eight groups: on a lower screen the rows draw closer (34 to 26 px) until the whole menu is in sight. */
+/* An owner has 23 views in eight groups. One under another they need 1080 px of height at 32 px or more a row; on a lower
+   screen two stand side by side under the name of their group, so the whole menu is still in sight. */
 @media (min-width: 1100px) and (hover: hover) and (pointer: fine) {
   .office-tabs { max-height: calc(100vh - 84px); }
-  .office-tabs .category-btn { flex: 0 1 34px; min-height: 26px; }
+  .office-tabs .category-btn { flex: 0 1 34px; min-height: 32px; }
 }
-@media (min-width: 1100px) and (max-height: 980px) and (hover: hover) and (pointer: fine) { .office-group { padding: 5px 14px 1px; } }
+@media (min-width: 1100px) and (max-height: 1079px) and (hover: hover) and (pointer: fine) {
+  .office-page:has(#office-tab-today) { grid-template-columns: 252px minmax(0, 1fr); gap: 20px; }
+  .office-tabs:has(#office-tab-today) { display: grid; grid-template-columns: 1fr 1fr; gap: 0; align-content: start; }
+  .office-tabs:has(#office-tab-today) > .category-btn { height: 32px; padding: 0 7px; font-size: 13px; white-space: nowrap; }
+  .office-tabs:has(#office-tab-today) > :is(.office-group, #office-tab-quarantine) { grid-column: 1 / -1; }
+  .office-tabs:has(#office-tab-today) > .office-group { padding: 6px 8px 0; }
+}
 .set-rule { margin-bottom: 16px; }
 @media (min-width: 981px) and (hover: hover) and (pointer: fine) { .set-rule { margin-bottom: 0; } }
 @media (min-width: 641px) {
