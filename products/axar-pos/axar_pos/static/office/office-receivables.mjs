@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: bank-transfer invoices and the bank statement (button audit G3).
 //
 // A bill paid "Ülekandega" at the till becomes an invoice with a reference
@@ -74,7 +75,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
       if (body.contains(loading)) body.replaceChildren(stateBox('error', errText(e)));
       return;
     }
-    body.replaceChildren(el('div', 'section-label', 'Ülekandega arved'),
+    body.replaceChildren(el('div', 'section-label', officeLabel('receivables')),
       el('p', 'muted', 'Kassas „Ülekandega“ tasutud arve on laekumata, kuni pangaväljavõttes tuleb sama viitenumbriga makse. ' +
         'Osamakse jätab ülejäänu võlgu; ülemakset ega viiteta makset ei arvestata vaikselt – need jäävad üle vaatamiseks.'));
     body.append(summary(), button('Värskenda', 'secondary-btn', 'receivables-refresh', () => render(body)), invoiceList(body), importBox(body));

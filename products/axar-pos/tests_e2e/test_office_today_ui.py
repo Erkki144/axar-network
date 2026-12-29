@@ -102,11 +102,19 @@ def test_nothing_runs_over_the_edge(page, width):
 
 def test_the_menu_stands_in_groups_at_the_side_and_slides_on_a_phone(page):
     open_first(page)
-    expect(page.locator(".office-group")).to_have_text(["Müük ja raha", "Catering", "Tooted", "Kohad ja seadmed", "Personal", "Kontroll ja seaded"])
+    expect(page.locator(".office-group")).to_have_text(["Müük ja finantsid", "Catering", "Tooted ja menüüd", "Personal", "Müügikohad ja seadmed", "Kontroll ja seaded"])
     menu, body = page.locator(".office-tabs"), page.locator("#office-body")
     page.set_viewport_size({"width": 1280, "height": 900})
     m, b = menu.bounding_box(), body.bounding_box()
     assert m["x"] + m["width"] <= b["x"]
+    # Every old route is still one press away, but the rail must never wrap into two columns.
+    buttons = menu.locator("button[role=tab]").all()
+    assert len(buttons) >= 20
+    xs = [n.bounding_box()["x"] for n in buttons]
+    assert max(xs) - min(xs) < 1
+    assert menu.evaluate("(e) => e.scrollWidth <= e.clientWidth + 1")
+    expect(page.locator("#office-tab-catering")).to_have_text("Sündmused ja kalkulatsioonid")
+    expect(page.locator("#office-tab-people-costs")).to_have_text("Tööaeg ja töötasu")
     page.click("#office-tab-settings")                                   # the last one is one press away too
     expect(page.locator("#office-tab-settings")).to_have_attribute("aria-selected", "true")
     page.set_viewport_size({"width": 390, "height": 844})

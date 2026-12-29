@@ -36,10 +36,10 @@ def test_a_view_is_found_by_its_name_and_by_what_is_done_there(page):
     hit(page, "Vaated", "Köögid").click()
     expect(page.locator("#office-tab-kitchens")).to_have_attribute("aria-selected", "true")
     # Generic cost lookup stays on recipe costing, while event work is discoverable.
-    for term in ("sündmus", "kalkulatsioon", "menüümeister"):
+    for term in ("sündmus", "kalkulatsioon", "menüümeister", "Sündmused ja kalkulatsioonid"):
         page.fill("#office-search", term)
-        expect(hit(page, "Vaated", "Menüümeister")).to_be_visible()
-        hit(page, "Vaated", "Menüümeister").click()
+        expect(hit(page, "Vaated", "Sündmused ja kalkulatsioonid")).to_be_visible()
+        hit(page, "Vaated", "Sündmused ja kalkulatsioonid").click()
         expect(page.locator("#office-tab-catering")).to_have_attribute("aria-selected", "true")
 
 
@@ -59,7 +59,7 @@ def test_a_product_goods_a_till_and_an_invoice_open_where_they_are(page):
     expect(page.locator("tr[data-item]")).to_have_count(1)
     expect(page.locator("tr[data-item]")).to_contain_text("Kartul")
     page.fill("#office-search", till["code"])
-    hit(page, "Kohad ja kassad", till["name"]).first.click()
+    hit(page, "Müügikohad ja kassad", till["name"]).first.click()
     expect(page.locator(f'[data-register="{till["code"]}"]')).to_be_focused()
     page.fill("#office-search", "1")
     expect(page.locator("#office-search-hits")).to_be_hidden()               # one sign is not a question yet
@@ -107,11 +107,11 @@ def test_the_answers_fit_the_screen(page, width):
 def test_personnel_is_a_distinct_domain_and_workflows_are_searchable(page):
     start(page)
     expect(page.locator(".office-group")).to_have_text(
-        ["Müük ja raha", "Catering", "Tooted", "Kohad ja seadmed", "Personal", "Kontroll ja seaded"]
+        ["Müük ja finantsid", "Catering", "Tooted ja menüüd", "Personal", "Müügikohad ja seadmed", "Kontroll ja seaded"]
     )
     for term, label, tab in [
-        ("graafik", "Meeskond", "team-board"),
-        ("päevatulemus", "Töö ja kulud", "people-costs"),
+        ("graafik", "Meeskond ja graafikud", "team-board"),
+        ("päevatulemus", "Tööaeg ja töötasu", "people-costs"),
         ("müügiarve", "Müügiarved", "invoices"),
         ("kassavahetus", "Kassavahetused", "shifts"),
     ]:

@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // PEOPLE owner view. No payroll payment, rates are explicit management inputs.
 import { clockReviewPanel } from './office-people-clock-review.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
@@ -100,7 +101,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
   }
   async function render(body) {
     const mine=++generation;
-    body.replaceChildren(el('div','section-label','Töö ja kulud'),el('p','muted','Laadin…'));
+    body.replaceChildren(el('div','section-label',officeLabel('people-costs')),el('p','muted','Laadin…'));
     try {
       if(!day){const {data}=await call('/api/v1/admin/today');day=data.business_date;}
       const q='?business_date='+encodeURIComponent(day), monday=weekStart(weekDay||day);
@@ -111,9 +112,9 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
       if(mine!==generation||!body.isConnected)return;
       const locations=places.locations, people=staff.filter(x=>x.active);
       const date=input('people-date','date',day);date.addEventListener('change',()=>{day=date.value||day;weekDay=day;render(body);});
-      const head=el('div','inv-head'); head.append(el('div','section-label','Töö ja kulud'),field('Äripäev',date),
+      const head=el('div','inv-head'); head.append(el('div','section-label',officeLabel('people-costs')),field('Äripäev',date),
         button('Värskenda','secondary-btn','people-refresh',()=>render(body)));
-      const quick=el('nav','people-quick');quick.setAttribute('aria-label','Töö ja kulude vaated');
+      const quick=el('nav','people-quick');quick.setAttribute('aria-label',officeLabel('people-costs')+' – vaated');
       for(const [label,anchor] of [['Ülevaade','result'],['Nädalagraafik','week'],['Tegelik tööaeg','work'],['Palgatingimused','pay'],['Töötaja ligipääs','portal'],['Kulud','cost'],['Jagatud kulud','shared'],['Päevakinnitus','close'],['Seadistused','settings']]){
         quick.append(button(label,'secondary-btn','people-nav-'+anchor,()=>body.querySelector('#people-section-'+anchor)?.scrollIntoView({block:'start'})));
       }

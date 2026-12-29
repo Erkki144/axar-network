@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // C1 — internal menu estimate and immutable draft revisions; never a booking or financial/stock write.
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 
@@ -15,7 +16,7 @@ const qty = (micro, unit) => `${displayScaledInteger(micro,6)} ${UNITS[unit] || 
 
 export function createCateringOffice({ call, el, stateBox, button, field, errText }) {
   async function render(body) {
-    body.replaceChildren(el('div', 'section-label', 'Catering · menüümeister'), el('p', 'muted', 'Laadin tooteid ja ladusid…'));
+    body.replaceChildren(el('div', 'section-label', officeLabel('catering')), el('p', 'muted', 'Laadin tooteid ja ladusid…'));
     let offers, warehouses, meta, drafts;
     try {
       const [o,w,m,d] = await Promise.all([call('/api/v1/inventory/offers'), call('/api/v1/inventory/warehouses'), call('/api/v1/inventory/catering/meta'),call('/api/v1/inventory/catering/drafts')]);
@@ -303,7 +304,7 @@ export function createCateringOffice({ call, el, stateBox, button, field, errTex
     }
     work.append(settings,el('h2','today-title','Lisa menüüsse'),field('Tooteotsing',search),matches,
       menu,el('h2','today-title','Töö ja muud kulud'),costs,zero,calculate);
-    box.append(el('div','section-label','Catering · menüümeister'),
+    box.append(el('div','section-label',officeLabel('catering')),
       stateBox('empty','SISEMINE KALKULATSIOON · ei ole kliendipakkumine, arve ega laokanne.'),
       library,draftMsg,draftStatus,historyPanel,work,save,msg,result);
     if(!warehouses.length) box.append(stateBox('empty','Oma asukohas pole ladu seadistatud.'));
