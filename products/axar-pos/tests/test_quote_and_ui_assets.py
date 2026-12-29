@@ -88,6 +88,8 @@ def test_ui_has_no_client_side_money_authority():
     paths = sorted(p for p, _ in writes)
     assert paths == sorted([
         "rec.path",
+        # catering offers: a version, or what became of it (the sender takes its path; no money moves)
+        "path",
         "'/api/v1/sales/quote'", "'/api/v1/drawer/open'", "`/api/v1/drawer/${d.id}/close`",
         "`/api/v1/tables/${id}/order`", "`/api/v1/orders/${order.id}/lines`",
         "`/api/v1/orders/${o.id}/kitchen`",

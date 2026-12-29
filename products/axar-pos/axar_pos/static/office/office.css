@@ -818,7 +818,7 @@ td > .cnt-at { margin-left: 8px; }
 .catering-grid .inv-field, .catering-line .inv-field, .catering-card > .inv-field { margin: 0; min-width: 0; }
 .catering-grid input, .catering-grid select, .catering-line input, .catering-line select { width: 100%; min-width: 0; }
 .catering-events { display: grid; }
-.catering-event { display: grid; grid-template-columns: 92px minmax(140px, 1.6fr) 100px minmax(120px, .9fr) minmax(140px, 1.6fr) 34px; gap: 4px 12px; align-items: center; min-height: 48px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.catering-event { display: grid; grid-template-columns: 92px minmax(140px, 1.6fr) 100px minmax(120px, .9fr) minmax(140px, 1.4fr) minmax(120px, 1.1fr); gap: 4px 12px; align-items: center; min-height: 48px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .catering-event .row-link { font-weight: 700; }
 .catering-day { color: var(--muted); }
 .catering-lack { color: var(--warn); font-size: 13px; }
@@ -857,8 +857,8 @@ td > .cnt-at { margin-left: 8px; }
 .catering-enough { color: var(--ok); font-weight: 400; }
 .catering-versions { display: grid; gap: 6px; justify-items: start; }
 .catering-mini { display: none; }
-.offer-sheet { background: var(--white); border: 1px solid var(--line); border-radius: 4px; padding: 34px 38px; max-width: 760px; }
-.offer-sheet h2 { font-size: 28px; margin: 2px 0 6px; }
+.offer-sheet { background: var(--white); border: 1px solid var(--line); border-radius: 6px; padding: 34px 38px; max-width: 820px; }
+.offer-sheet h2 { font-size: 26px; margin: 2px 0 6px; }
 .offer-sheet p { margin: 4px 0; }
 .offer-company { font-weight: 700; color: var(--brand); }
 .offer-menu { width: 100%; border-collapse: collapse; margin: 20px 0 14px; }
@@ -867,7 +867,13 @@ td > .cnt-at { margin-left: 8px; }
 .offer-menu .num { text-align: right; font-variant-numeric: tabular-nums; }
 .offer-menu thead th { font-size: 13px; color: var(--quiet); }
 .offer-section th { padding-top: 16px; font-size: 16px; }
-.offer-sums { margin: 0 0 18px auto; max-width: 340px; }
+.offer-sums { margin: 0 0 18px auto; max-width: 440px; }
+.offer-sums dd { white-space: nowrap; }
+.offer-section { break-after: avoid; }
+.kitchen-ready { width: 72px; }
+#kitchen-sheet .offer-menu { table-layout: fixed; margin: 4px 0 14px; }
+#kitchen-sheet .offer-menu .num { width: 96px; padding-right: 18px; }
+#kitchen-sheet h3 { margin-top: 16px; }
 .offer-total { font-size: 18px; }
 .no-line-prices .line-price { display: none; }
 .check-row { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
@@ -884,11 +890,6 @@ td > .cnt-at { margin-left: 8px; }
   .catering-mini:not([hidden]) { display: flex; justify-content: space-between; align-items: center; gap: 10px; position: sticky; bottom: 0; background: var(--white); border-top: 1px solid var(--edge); padding: 8px 0; }
   .offer-sheet { padding: 20px 16px; }
 }
-@media print {
-  body:has(#offer-sheet) * { visibility: hidden; }
-  body #offer-sheet, body #offer-sheet * { visibility: visible; }
-  #offer-sheet { position: absolute; inset: 0 auto auto 0; width: 100%; max-width: none; border: 0; padding: 0; }
-}
 
 /* A name or a number that opens what it speaks of: it looks the same in every list. */
 .office-app .office-main .row-link { display: inline-flex; align-items: center; min-height: 32px; min-width: 40px; margin: 0; padding: 0; border: 0; background: none; color: var(--brand); font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; cursor: pointer; }
@@ -900,3 +901,63 @@ td > .cnt-at { margin-left: 8px; }
 .log-raw summary { min-height: 32px; font-size: 14px; color: var(--muted); cursor: pointer; }
 .log-raw code { overflow-wrap: anywhere; font-size: 14px; }
 @media (pointer: coarse), (max-width: 980px) { .office-app .office-main .row-link, .log-raw summary { min-height: 44px; min-width: 44px; } }
+
+/* Paper. What is pressed, searched or waits to be typed in is not printed; an empty field in a list is a line to write on. */
+.print-head, .paper-sheet { display: none; }
+@media print {
+  @page { size: A4; margin: 13mm 12mm; }
+  .print-skip { display: none !important; }
+  .office-app, .office-app .office-main { display: block; background: none; color: var(--ink); padding: 0; margin: 0; max-width: none; min-height: 0; font-size: 11pt; }
+  .office-app .office-bar, .office-app .office-tabs, .office-app .inv-tabs, .office-said, .office-app .list-tools,
+  .office-app .office-main button:not(.row-link, .list-by, .list-group-name, .cat-open, .variant-open, .inv-offer, .people-shift, .floor-chip, .floor-cell.table),
+  .office-app .office-main input:is([type="search"], [type="checkbox"], [type="file"]), .office-app .office-main label:has(input:is([type="search"], [type="checkbox"], [type="file"])),
+  .office-app .office-main .inv-recipes:has(.inv-offer.selected) > .inv-side, .office-app .office-main .grp-tree,
+  .office-app .office-main details:not([open]) { display: none !important; }
+  .print-head { display: flex; flex-wrap: wrap; gap: 2mm 6mm; align-items: baseline; border-bottom: 1px solid var(--ink); padding-bottom: 2mm; margin-bottom: 5mm; font-size: 10pt; }
+  .print-head strong { font-size: 12pt; }
+  .office-app .office-main .office-page, .office-app .office-main .grp-wrap, .office-app .office-main .inv-recipes { display: block; }
+  .office-app .office-main * { box-shadow: none !important; position: static !important; max-height: none !important; overflow: visible !important; }
+  .office-app .office-main table { width: 100%; min-width: 0; font-size: 10pt; border-collapse: collapse; }
+  .office-app .office-main thead { display: table-header-group; }
+  .office-app .office-main tr { display: table-row; break-inside: avoid; }
+  .office-app .office-main tr.list-out { display: none; }
+  .office-app .office-main th, .office-app .office-main td { display: table-cell; color: var(--ink); padding: 1.4mm 2mm 1.4mm 0; border-bottom: 1px solid var(--edge); background: none; }
+  .office-app .office-main td::before { content: none !important; }
+  .office-app .office-main button { display: inline-flex; border-color: transparent !important; padding: 0 !important; background: none !important; color: var(--ink) !important; text-decoration: none; text-align: left; font-size: inherit; min-height: 0 !important; min-width: 0 !important; }
+  .office-app .office-main .inv-offer { display: flex; justify-content: space-between; border-bottom: 1px solid var(--edge) !important; padding: 1mm 0 !important; }
+  .office-app .office-main .people-shift { display: grid; border: 1px solid var(--edge) !important; padding: 1mm !important; font-size: 8.5pt; }
+  .office-app .office-main .list-by::after, .office-app .office-main .list-group-name::before { content: none !important; }
+  .office-app .office-main :is(input, select, textarea) { appearance: none; border: 0 !important; border-bottom: 1px solid var(--ink) !important; border-radius: 0 !important; background: none !important; color: var(--ink); padding: 0 !important; min-height: 6mm !important; }
+  .office-app .office-main input::placeholder { color: transparent; }
+  .office-app .office-main :is(h1, h2, h3, .section-label) { break-after: avoid; color: var(--ink); }
+  .office-app .office-main .recon-row, .office-app .office-main .ord-group { break-inside: avoid; }
+  .office-app .office-main .paper-sheet, .office-app .office-main .paper { display: block; border: 0; padding: 0; margin: 0; max-width: none; width: 100%; }
+}
+.paper-facts { display: grid; grid-template-columns: max-content 1fr; gap: 1mm 6mm; margin: 4mm 0; }
+.paper-facts dd { margin: 0; }
+.paper-signs { display: grid; grid-template-columns: 1fr 1fr; gap: 10mm; margin-top: 18mm; break-inside: avoid; }
+.paper-signs p { border-top: 1px solid currentColor; padding-top: 1.5mm; margin: 0; }
+
+/* The offer: its form, the client's sheet with the options side by side, the sheet of the kitchen. */
+.offer-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; align-items: start; }
+.offer-form textarea { min-height: 92px; width: 100%; box-sizing: border-box; font: inherit; }
+.offer-form .offer-wide { grid-column: 1 / -1; background: var(--white); border: 1px solid var(--line); border-radius: 12px; padding: 6px 14px; }
+.offer-fee { display: grid; grid-template-columns: minmax(0, 1fr) 110px minmax(120px, auto) 44px; gap: 8px; align-items: end; }
+.offer-state { align-self: center; border-radius: 999px; padding: 5px 12px; font-weight: 700; font-size: 14px; background: var(--page); color: var(--muted); }
+.offer-state[data-state="accepted"] { background: var(--ok-soft); color: var(--ok); }
+.offer-state[data-state="sent"], .offer-state[data-state="expired"] { background: var(--warn-soft); color: var(--warn); }
+.offer-state[data-state="declined"] { background: var(--bad-soft); color: var(--bad); }
+.offer-event-state { font-size: 13px; }
+.offer-top { display: grid; grid-template-columns: 1fr auto; gap: 4px 20px; align-items: start; }
+.offer-top > div:last-child { text-align: right; }
+.offer-parties { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 28px; margin: 18px 0; }
+.offer-parties h3, .offer-sheet h3 { margin: 0 0 4px; font-size: 16px; }
+.offer-sheet .offer-words { white-space: pre-line; margin: 12px 0; }
+.offer-option { margin-top: 22px; }
+.offer-option h3 { font-size: 22px; border-bottom: 2px solid var(--brand); padding-bottom: 4px; }
+.offer-compare td:first-child, .offer-compare th:first-child { width: 34%; }
+.offer-marks { font-size: 12px; color: var(--quiet); }
+.offer-mark-form { display: grid; gap: 10px; }
+.kitchen-tick::before { content: "☐"; font-size: 18px; }
+@media (max-width: 640px) { .offer-parties, .offer-top { grid-template-columns: 1fr; } .offer-top > div:last-child { text-align: left; } .offer-fee { grid-template-columns: 1fr 100px; } }
+@media print { .offer-parties { grid-template-columns: 1fr 1fr; } .offer-top { grid-template-columns: 1fr auto; } .offer-top > div:last-child { text-align: right; } .offer-option, .offer-sums, .offer-pay { break-inside: avoid-page; } .offer-option { break-inside: auto; } }

@@ -43,7 +43,7 @@ class NoCacheStatic(StaticFiles):
 
 from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
-from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer
+from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
@@ -4953,7 +4953,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             limit: Annotated[int, Query(ge=1,le=200)] = 100,
                             when: Literal["all", "upcoming", "past"] = "all"):
         today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
-        return catering_drafts.listing(s, who, q, limit, when=when, today=today)
+        rows = catering_drafts.listing(s, who, q, limit, when=when, today=today)
+        offers = catering_offers.of_events(s, who, [r["draft_id"] for r in rows], today)
+        return [{**r, "offer": offers.get(r["draft_id"])} for r in rows]
 
     @app.get("/api/v1/inventory/catering/drafts/{draft_id}")
     def catering_draft_detail(draft_id: str, who: Stockkeeper, s: Db,
@@ -4970,6 +4972,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                               revision: Annotated[int | None, Query(ge=1, le=DB_INT_MAX)] = None):
         """One exact saved version as the client may see it: no costs, margin, stock or staff."""
         return catering_offer.offer(s, who, draft_id, revision)
+
+    @app.get("/api/v1/inventory/catering/drafts/{draft_id}/offer-start")
+    def catering_offer_start(draft_id: str, who: Stockkeeper, s: Db):
+        today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
+        return catering_offers.start(s, who, draft_id, today)
+
+    @app.post("/api/v1/inventory/catering/offers", status_code=201)
+    def catering_offer_save(body: catering_offers.OfferIn, who: Stockkeeper, s: Db, response: Response):
+        out, created = catering_offers.save(s, who, body, settings.clock(), settings.business_timezone)
+        if created:                                    # the log names the document, not the client
+            changed_by(s, who, "catering.offer_saved", {"offer": out["number"], "revision": out["revision"]})
+            s.commit()
+        else:
+            response.status_code = 200
+        return out
+
+    @app.get("/api/v1/inventory/catering/offers/{offer_id}")
+    def catering_offer_detail(offer_id: str, who: Stockkeeper, s: Db,
+                              revision: Annotated[int | None, Query(ge=1, le=DB_INT_MAX)] = None):
+        return catering_offers.detail(s, who, offer_id, revision)
+
+    @app.get("/api/v1/inventory/catering/offers/{offer_id}/kitchen")
+    def catering_offer_kitchen(offer_id: str, draft_id: str, who: Stockkeeper, s: Db):
+        return catering_offers.kitchen(s, who, offer_id, draft_id)
+
+    @app.post("/api/v1/inventory/catering/offers/{offer_id}/marks", status_code=201)
+    def catering_offer_mark(offer_id: str, body: catering_offers.MarkIn, who: Stockkeeper, s: Db, response: Response):
+        out, created = catering_offers.mark(s, who, offer_id, body, settings.clock(), settings.business_timezone)
+        if created:
+            changed_by(s, who, "catering.offer_marked", {"offer": out["number"], "revision": out["revision"], "status": body.kind})
+            s.commit()
+        else:
+            response.status_code = 200
+        return out
 
     @app.get("/api/v1/inventory/catering/menus")
     def catering_menu_list(who: Stockkeeper, s: Db):

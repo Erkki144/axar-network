@@ -52,3 +52,28 @@ def test_a_place_manager_keeps_menus_of_the_own_place(world, shop):
     taken = ask("menu-own-5", "Võtan endale", l1, menu_id=whole["menu_id"]) | {"expected_revision": 1}
     assert manager.post(P + "/menus", taken).status_code == 409
     assert {m["name"] for m in owner.get(P + "/menus").json()} == {"Kõigi kohvipaus", "Oma koht", "Teise koha oma"}
+
+
+def test_an_offer_is_seen_only_at_its_place_and_company(world, shop):
+    from test_catering_offers import ask, said
+    w, owner = world, shop["adm"]
+    pid = next(p["id"] for p in owner.get(P.replace("/catering", "/offers")).json() if p["sku"] == "KOHV")
+    made = []
+    for i, loc in enumerate(("L1", "L2"), start=1):
+        wh = owner.post("/api/v1/inventory/warehouses", {"location_id": w.ids[("t-a", loc)], "code": f"CO{i}", "name": f"Ladu {loc}"}).json()["id"]
+        values = {"warehouse_id": wh, "event_date": "2026-03-20", "guests": 10, "lines": [{"product_id": pid, "count": 1}], "costs": {}}
+        e = owner.post(P + "/preview", values).json()["estimate_hash"]
+        d = owner.post(P + "/drafts", {"request_key": f"place-draft-{i}", "expected_revision": 0, "title": loc, "preview": values, "estimate_hash": e}).json()
+        r = owner.post(P + "/offers", ask(d, key=f"place-offer-{i}"))
+        assert r.status_code == 201, r.text
+        made.append((d, r.json()))
+    manager = manager_office(shop, w, w.staff(owner, "Synthetic offer manager", [("manager", w.ids[("t-a", "L1")])], "8892"), login="offer-manager")
+    (own, mine), (other, theirs) = made
+    assert manager.get(P + f"/offers/{mine['offer_id']}").status_code == 200
+    url = P + f"/offers/{theirs['offer_id']}"
+    assert manager.get(url).status_code == 404 and manager.get(url + f"/kitchen?draft_id={other['draft_id']}").status_code == 404
+    assert manager.post(url + "/marks", said("sent")).status_code == 404
+    assert manager.post(P + "/offers", ask(other, key="place-offer-9")).status_code == 404
+    assert manager.post(P + "/offers", ask(own, other, key="place-offer-8")).status_code == 404
+    assert manager.get(P + f"/drafts/{other['draft_id']}/offer-start").status_code == 404
+    assert owner.post(P + "/offers", ask(own, other, key="place-offer-7")).status_code == 409

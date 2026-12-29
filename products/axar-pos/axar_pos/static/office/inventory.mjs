@@ -12,6 +12,8 @@ import { day as dayOf, lately, today, typedMoment, when } from '../one/dates.mjs
 import { groupOrder, makeList } from './lists.mjs';
 import { countBelow, groupMover, groupTree } from './group-tools.mjs';
 import { pressOver } from '../one/press.mjs';
+import { ALLERGENS, allergen } from './allergen-words.mjs';
+import { printSheet } from './print.mjs';
 
 const SCALE = 1_000_000n;
 const UOM_ET = { kg: 'kg', l: 'l', pcs: 'tk' };
@@ -1715,6 +1717,8 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       button('primary-btn', 'Saabus arvega', 'invoice', came('invoice'));
       button('secondary-btn', 'Saabus saatelehega', 'note', came('delivery_note'));
       button('secondary-btn', o.lines.some((x) => x.arrived_qty_micro) ? 'Rohkem ei tule' : 'Tühista tellimus', 'close', close(true));
+      button('secondary-btn', 'Prindi', 'print', () => printSheet({ name: 'Tellimus', facts: [['Tarnija', supplierName(o.supplier_id)], ['Kuhu', whName(o.warehouse_id)], ['Tellitud', dayOf(o.ordered_at)]],
+        heads: ['Kaup', 'Tarnija kood', 'Kogus'], rows: o.lines.map((x) => [x.name, x.supplier_code || '', `${orderQty(x)}${x.pack_count ? ` = ${formatQty(x.qty_micro, x.uom)}` : ''}`]) }));
       const more = orderText(supplierName(o.supplier_id), o.warehouse_id, open); more.write(o.lines); box.append(act, msg, more);
     } else {
       act.append(el('span', 'muted', o.state === 'arrived' ? 'Kõik on saabunud.' : 'Lõpetatud: rohkem ei oodata.'));
@@ -2439,12 +2443,16 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     body.append(form);
     if (!done.length) { body.append(el('p', 'muted-p', 'Liikumisi pole veel tehtud.')); return; }
     const table = el('table', 'sales-table inv-transfers'); table.dataset.find = 'otsi liikumist'; const th = el('thead'); const hr = el('tr');
-    for (const h of ['Kuupäev', 'Kust', 'Kuhu', 'Kaup', 'Väärtus']) hr.append(el('th', null, h));
+    for (const h of ['Kuupäev', 'Kust', 'Kuhu', 'Kaup', 'Väärtus', '']) hr.append(el('th', null, h));
     th.append(hr); const tb = el('tbody');
     for (const t of done) {
       const tr = el('tr'); tr.dataset.transfer = t.id;
       tr.append(el('td', null, dayOf(t.business_date)), el('td', null, whName(t.from_warehouse_id)), el('td', null, whName(t.to_warehouse_id)),
         el('td', null, t.lines.map((l) => `${l.name} ${formatQty(l.qty_micro, l.uom)}`).join(', ')), costCell(t.value_cents));
+      const paper = el('button', 'secondary-btn tr-print', 'Saateleht'); paper.type = 'button'; paper.title = 'Prindi saateleht';
+      paper.addEventListener('click', () => printSheet({ name: 'Saateleht', facts: [['Kuupäev', dayOf(t.business_date)], ['Kust', whName(t.from_warehouse_id)], ['Kuhu', whName(t.to_warehouse_id)]],
+        heads: ['Kaup', 'Kogus'], rows: t.lines.map((l) => [l.name, formatQty(l.qty_micro, l.uom)]), signs: ['Andis välja', 'Võttis vastu'] }));
+      const last = el('td'); last.append(paper); tr.append(last);
       tb.append(tr);
     }
     rowsOf(table, th, tb); body.append(...hiddenNote(done), table);
@@ -3077,10 +3085,6 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   // ---------------------------------------------------------------- allergens
   // A person marks the goods; what an offer contains is counted by the server from its recipe. Goods nobody has
   // checked are always named beside the offer: „ei sisalda“ is said only when everything in it has been checked.
-  const ALLERGENS = [['gluten', 'gluteen', 'nisu, rukis, oder, kaer'], ['crustaceans', 'koorikloomad', 'krevett, krabi, vähk'], ['eggs', 'munad'], ['fish', 'kala'],
-    ['peanuts', 'maapähklid'], ['soy', 'soja'], ['milk', 'piim', 'ka laktoos'], ['nuts', 'pähklid', 'mandel, sarapuupähkel, india pähkel'], ['celery', 'seller'],
-    ['mustard', 'sinep'], ['sesame', 'seesamiseemned'], ['sulphites', 'sulfitid', 'vein, kuivatatud puuvili'], ['lupin', 'lupiin'], ['molluscs', 'molluskid', 'rannakarp, kalmaar']];
-  const allergen = (code) => ALLERGENS.find(([c]) => c === code)[1];
 
   async function renderAllergens(body, { next = null, ok = '' } = {}) {
     let data;

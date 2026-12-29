@@ -58,9 +58,9 @@ def test_join_existing_cost_or_people_lineage_preserves_data(previous, database_
                 query = "SELECT layout FROM menu_drafts WHERE tenant_id='integration-fixture'"
             before = conn.scalar(text(query))
         head, tables = _migrate(owner, 'head')
-        assert head == '0102'
+        assert head == '0103'
         assert {'cost_limits', 'people_planning_settings', 'receiving_sources', 'stock_transfer_batches',
-                'stock_transfer_intents', 'supplier_invoice_notes', 'supplier_credits', 'menu_drafts', 'menu_publications', 'catering_drafts', 'catering_draft_revisions', 'catering_menu_revisions'} <= tables
+                'stock_transfer_intents', 'supplier_invoice_notes', 'supplier_credits', 'menu_drafts', 'menu_publications', 'catering_drafts', 'catering_draft_revisions', 'catering_menu_revisions', 'catering_offer_revisions', 'catering_offer_marks'} <= tables
         with engine.connect() as conn:
             assert conn.scalar(text(query)) == before
             columns = conn.execute(text("SELECT table_name, column_name FROM information_schema.columns "
@@ -70,6 +70,6 @@ def test_join_existing_cost_or_people_lineage_preserves_data(previous, database_
             if previous == '0100':                           # a price from before the join is a price, not "the base again"
                 assert conn.scalar(text("SELECT follows_base FROM price_versions")) is False
             assert conn.scalar(text("SELECT name FROM tenants WHERE id='integration-fixture'")) == 'Synthetic bistro'
-            assert set(conn.scalars(text('SELECT version_num FROM alembic_version'))) == {'0102'}
+            assert set(conn.scalars(text('SELECT version_num FROM alembic_version'))) == {'0103'}
     finally:
         engine.dispose()

@@ -15,7 +15,7 @@ export const EVENT_ET = {
   'catalog.group_saved': 'Tooterühm salvestatud', 'catalog.groups_ordered': 'Tooterühmade järjekord muudetud', 'catalog.headings_adopted': 'Kassa pealkirjadest tehti rühmad',
   'catalog.products_regrouped': 'Tooted tõsteti teise rühma', 'pricing.cost_limit': 'Toorainekulu piir muudetud', 'pricing.lists_imported': 'Müügikohtade hinnad loetud sisse failist',
   'pricing.own_list': 'Koht sai oma hinnakirja', 'pricing.prices_proposed': 'Hind esitatud kinnitamiseks', 'product.sold_out': 'Toode märgitud otsas olevaks', 'product.available': 'Toode jälle müügil',
-  'menu.draft_saved': 'Kassamenüü mustand salvestatud', 'menu.published': 'Kassamenüü avaldatud', 'menu.reused': 'Kassamenüü võetud teisest kohast', 'catering.menu_saved': 'Cateringi menüü salvestatud', 'catering.draft_revision': 'Cateringu mustand salvestatud',
+  'menu.draft_saved': 'Kassamenüü mustand salvestatud', 'menu.published': 'Kassamenüü avaldatud', 'menu.reused': 'Kassamenüü võetud teisest kohast', 'catering.offer_saved': 'Cateringi pakkumine salvestatud', 'catering.offer_marked': 'Cateringi pakkumise vastus märgitud', 'catering.menu_saved': 'Cateringi menüü salvestatud', 'catering.draft_revision': 'Cateringu mustand salvestatud',
   // places, days, money
   'location.created': 'Koht lisatud', 'location.changed': 'Koht muudetud', 'register.created': 'Kassa lisatud', 'register.changed': 'Kassa muudetud',
   'day.closed': 'Päev suletud (Z)', 'bank.line_decided': 'Pangarea otsus',

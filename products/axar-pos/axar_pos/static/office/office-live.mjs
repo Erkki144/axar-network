@@ -19,6 +19,7 @@ const TOUCHES = {
 const EVERY_MS = 5000;                               // a busy till sells every few seconds; the reports are not free
 
 /** ``ui()`` = the office now on screen: ``tab()``, ``reread()`` (true when the view could do it quietly), ``redraw()``. */
+import { press } from './once.mjs';
 export function createLive({ button, root, ui, onScreen }) {
   let typed = false; let sure = false; let timer = null; let last = 0; let due = false;
   const label = () => { button.textContent = sure ? 'Sisestus kaob. Värskenda ikka' : 'Uued andmed · Värskenda'; };
@@ -33,7 +34,7 @@ export function createLive({ button, root, ui, onScreen }) {
   };
   document.addEventListener('visibilitychange', () => { if (due && !document.hidden) quiet(); });
   root.addEventListener('input', (e) => { if (e.target.type !== 'search') typed = true; });
-  button.addEventListener('click', async () => {
+  press(button, 'click', async () => {
     if (typed && !sure) { sure = true; label(); return; }
     const y = window.scrollY; clear();
     await ui().redraw();

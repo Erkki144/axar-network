@@ -137,6 +137,8 @@ TABLE_COVERAGE: dict[str, str] = {
 }
 NOT_A_LEDGER: dict[str, str] = {
     "catering_menu_revisions": "Named menus: products and quantities, no money or stock",
+    "catering_offer_revisions": "An offer as printed; not a sale, invoice, reservation or stock move",
+    "catering_offer_marks": "What a person says became of an offer; no money or stock",
     "catering_drafts": "Internal event identity, not confirmed work or money",
     "catering_draft_revisions": "Immutable internal menu estimate; no financial or stock posting",
     "safe_deviation_events": "Append-only corrective and independent review evidence, no automatic release or ledger posting",

@@ -9,7 +9,8 @@
 import { clock as time, today as localDay, when } from '../one/dates.mjs';
 import { saveBar } from './save-bar.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
-import { previewMeta, printReport, reportView, zMeta } from '../one/closing-report.mjs';
+import { printPart } from './print.mjs';
+import { previewMeta, reportView, zMeta } from '../one/closing-report.mjs';
 import { createCatalogOffice } from './office-catalog.mjs';
 import { createMenuStudio } from './menu-studio.mjs';
 import { createStaffOffice } from './office-staff.mjs';
@@ -446,7 +447,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         top.append(el('small', null, `Z${p.closure.z_no} tehtud · ${p.closure.created_by_name} · ${when(p.closure.created_at)}`));
         acts.append(button(show ? 'Peida Z' : 'Näita Z-aruannet', 'secondary-btn', `z-show-${loc.id}`,
           () => { st.zShow = show ? null : loc.id; renderShifts(body); }));
-        if (show) acts.append(button('Prindi', 'secondary-btn', `z-print-${loc.id}`, printReport));
+        if (show) acts.append(button('Prindi', 'secondary-btn', `z-print-${loc.id}`, () => printPart(item.querySelector('.print-area'))));
         item.append(top, acts);
         if (show) item.append(reportView(p.closure.report, zMeta(p.closure)));
       } else if (p.blockers.length) {

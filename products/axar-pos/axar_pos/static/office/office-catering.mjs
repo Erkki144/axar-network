@@ -3,7 +3,7 @@
 import { formatEuro } from '../one/format.mjs';
 import { shortDay, day as dayText } from '../one/dates.mjs';
 import { createEditor } from './catering-editor.mjs';
-import { renderOffer } from './catering-offer.mjs';
+import { offerWords, renderOffer } from './catering-offer.mjs';
 import { missingWords } from './catering-result.mjs';
 
 export { displayScaledInteger } from './catering-result.mjs';
@@ -29,7 +29,7 @@ export function createCateringOffice(ui) {
   }
 
   const edit = (body, base, start) => createEditor(ui, base, {
-    back: () => render(body), offer: (id) => renderOffer(ui, body, id, () => render(body, id)),
+    back: () => render(body), offer: (id) => renderOffer(ui, body, { draftId: id, today: base.meta.today, back: () => render(body, id) }),
   }).show(body, start);
 
   async function list(body, base) {
@@ -72,7 +72,7 @@ export function createCateringOffice(ui) {
     row.append(on, name, el('span', null, `${d.guests} külalist`),
       el('span', 'num', priced ? `${formatEuro(d.gross_per_guest_cents)} inimene` : 'Hind puudub'),
       full ? el('span', 'num', `Tulemus ${formatEuro(d.estimated_result_cents)}`) : el('span', 'catering-lack', `Puudub: ${missingWords(d.missing_costs, priced)}`),
-      el('small', 'muted', `v${d.revision}`));
+      d.offer ? el('strong', 'offer-event-state', `${d.offer.number} · ${offerWords(d.offer)}`) : el('small', 'muted', 'Pakkumist ei ole'));
     return row;
   }
 

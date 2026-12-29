@@ -5,6 +5,7 @@
 //
 // Session token: memory only. A reload or closing the tab ends the office
 // session; nothing is shared with a till running in another tab.
+import { setUpPrint } from './print.mjs';
 import { said } from './office-words.mjs';
 import { INVENTORY_TABS, createInventory, newKey } from './inventory.mjs';
 import { createAddress } from './address.mjs';
@@ -133,9 +134,11 @@ const searchUi = createSearch({ box: $('office-search-box'), input: $('office-se
     receipt: (q) => toOffice('invoices', { receipt: q }),
   } });
 
+setUpPrint({ button: $('office-print'), root: $('office-root'), me: () => S.me });
+
 function renderLogin(message) {
   $('office-search-box').hidden = true; searchUi.clear();
-  $('office-nav').hidden = true; $('office-logout').hidden = true; $('office-who').hidden = true;
+  $('office-nav').hidden = true; $('office-print').hidden = true; $('office-logout').hidden = true; $('office-who').hidden = true;
   const root = $('office-root');
   const form = el('form', 'office-login'); form.id = 'office-login-form';
   form.append(el('h1', null, 'Kontori sisselogimine'),
@@ -172,7 +175,7 @@ async function signedIn() {
   const person = `${data.tenant_id}/${data.staff_id}`;
   if (S.person !== person) { if (S.person) address.clear(); forgetPerson(); S.cursor = null; }        // another company counts its changes from another number
   S.person = person;
-  $('office-search-box').hidden = false; $('office-nav').hidden = false; $('office-logout').hidden = false;
+  $('office-search-box').hidden = false; $('office-nav').hidden = false; $('office-print').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
   $('announcer').textContent = 'Kontori sisselogimine õnnestus';                 // read aloud; who can see sees the office
   if (!address.go()) showArea(S.area);
