@@ -1,17 +1,13 @@
 // PEOPLE owner view. No payroll payment, rates are explicit management inputs.
 import { clockReviewPanel } from './office-people-clock-review.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
+import { inBox, shortDay } from '../one/dates.mjs';
 import { contractPanel } from './office-people-contracts.mjs';
 
 const API = '/api/v1/admin/people';
-const ZONE = 'Europe/Tallinn';
-const format = new Intl.DateTimeFormat('sv-SE', { timeZone: ZONE, year:'numeric', month:'2-digit',
-  day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23' });
-const wall = iso => iso ? format.format(new Date(iso)).replace(' ', 'T') : '';
-const exactFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:ZONE,year:'numeric',month:'2-digit',
-  day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+const wall = iso => inBox(iso);
 const localNorm=v=>v?.length===16?v+':00':v;
-const wallExact=iso=>iso?exactFormat.format(new Date(iso)).replace(' ','T'):'';
+const wallExact=iso=>inBox(iso,true);
 const displayWall=iso=>wallExact(iso).replace(/:00$/,'');
 // Match actual instants to the entered local wall time, never silently assume
 // a missing/ambiguous DST hour. User can enter a different or split time.
@@ -328,7 +324,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
         job.dispatchEvent(new Event('input'));wf.scrollIntoView({block:'start'});job.focus();
       }
       const grid=el('div');body.append(grid);
-      function drawWeek(){grid.replaceChildren(table(['Töötaja',...days.map(d=>new Date(d+'T12:00Z').toLocaleDateString('et-EE',{weekday:'short',day:'numeric',month:'numeric',timeZone:'UTC'}))],
+      function drawWeek(){grid.replaceChildren(table(['Töötaja',...days.map(d=>shortDay(d))],
         people.filter(person=>person.display_name.toLocaleLowerCase('et-EE').includes(rosterSearch.trim().toLocaleLowerCase('et-EE'))).map(person=>[person.display_name,...days.map(d=>{
           const cell=el('div','people-week-cell');
           for(const r of week.filter(r=>r.staff_id===person.id&&r.kind==='plan'&&r.status!=='cancelled'&&wall(r.starts_at)<plusDays(d,1)+'T00:00'&&wall(r.ends_at)>d+'T00:00')){
