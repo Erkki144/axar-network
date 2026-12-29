@@ -501,7 +501,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const only = el('input'); only.type = 'checkbox'; only.id = 'log-problems'; only.checked = !!st.logProblems;
     only.addEventListener('change', () => { st.logProblems = only.checked; renderLog(body); });
     const lab = el('label', 'staff-grant'); lab.append(only, el('span', null, 'Ainult probleemid (ebaõnnestunud, keelatud, lukustatud)'));
-    body.replaceChildren(el('div', 'section-label', 'Tegevuste logi'),
+    body.replaceChildren(el('div', 'section-label', 'Tegevuslogi'),
       el('p', 'muted', 'Sisselogimised, juhataja kinnitused, PIN-i ja kassaõiguste muutused, seadmed ja seadete muudatused. ' +
         'Logi täieneb ainult juurde; seda ei saa muuta ega kustutada. Viimased 200 kirjet.'), lab);
     let rows;

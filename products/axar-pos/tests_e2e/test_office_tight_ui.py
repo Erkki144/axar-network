@@ -81,7 +81,6 @@ def test_a_finger_on_a_wide_screen_keeps_big_buttons(browser, page):  # noqa: F8
     ctx = browser.new_context(viewport={"width": 1280, "height": 800}, has_touch=True, is_mobile=True)
     t = ctx.new_page()
     t.goto(page.srv.base + "/office/")
-    t.locator('[data-group="Ladu"]').tap()
     t.locator('[data-tab="writeoffs"]').tap()
     expect(t.locator("#wo-save")).to_be_visible()
     for x in ("#wo-wh", "#wo-qty", "#wo-save", '[data-tab="stock"]'):

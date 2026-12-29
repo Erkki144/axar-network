@@ -720,14 +720,13 @@ def test_no_tab_of_the_office_opens_only_to_refuse(browser, auth_server, role): 
     w, wrong, seen = Work(browser, auth_server, role), [], 0
     w.visit()
     for area, tabs in (("office", "[id^=office-tab-]"), ("inventory", "[data-tab]")):
-        w.go(f"#area-{area}")
         for i in range(w.p.locator(tabs).count()):
             tab = w.p.locator(tabs).nth(i)
             tab.click()
             w.settle()
             seen += 1
             text = w.p.locator("main").inner_text()
-            for name, tab_id in (("Töötajad", "staff"), ("Seadmed", "devices"), ("Kassa seaded", "settings"), ("Ülekanded", "receivables")):
+            for name, tab_id in (("Töötajad", "staff"), ("Seadmed", "devices"), ("Kassaseaded", "settings"), ("Ülekandearved ja laekumised", "receivables")):
                 if area == "office" and f"({name})" in text and not w.p.locator(f"#office-tab-{tab_id}").count():
                     wrong.append(f"{tab.inner_text()}: sends the person to {name}, which they do not have")
             if said := w.p.evaluate(COMPLAINTS):

@@ -93,7 +93,7 @@ def test_a_closed_shift_and_its_cash_movements_are_viewable_in_office_after_relo
 
     office = phone.context.new_page()
     office.goto(f"{server.base}/office/")
-    office.wait_for_selector("#office-tab-shifts")
+    office.wait_for_selector("#office-tab-shifts", state="attached")
     office.reload()                                            # viewable after a reload, not only in memory
     office.click("#office-tab-shifts")
     row = office.locator("#shift-list .recon-row").first

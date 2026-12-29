@@ -27,7 +27,7 @@ def test_manager_team_by_location_role_and_employee(browser,auth_server):
     page.goto(base+"/office/")
     page.fill("#login-tenant","demo");page.fill("#login-user","teammanager");page.fill("#login-password",pw)
     page.fill("#login-totp",auth.totp_at(secret,int(time.time())//30));page.click("#login-submit")
-    expect(page.locator("#office-tab-team-board")).to_be_visible()
+    expect(page.locator("#office-tab-team-board")).to_have_count(1)
     page.click("#office-tab-team-board")
     expect(page.locator("#team-results")).to_contain_text("Kokk")
     expect(page.locator("#team-results")).to_contain_text("Kati")

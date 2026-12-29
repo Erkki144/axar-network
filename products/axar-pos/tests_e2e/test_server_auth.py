@@ -523,7 +523,7 @@ def test_unsaved_stock_work_waits_for_its_own_person_only(browser, auth_server):
         for x in ("tenant", "user", "password", "totp"):
             page.fill(f"#login-{x}", "x")
         page.click("#login-submit")
-        expect(page.locator('[data-tab="warehouses"]')).to_be_visible()
+        expect(page.locator('[data-group="Ladu"]')).to_be_visible()
 
     write("Külmladu")
     runs_out_and_back()

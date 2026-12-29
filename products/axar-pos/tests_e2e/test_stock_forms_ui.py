@@ -91,7 +91,7 @@ def test_a_half_written_invoice_waits_and_learns_the_goods_added_meanwhile(page)
     expect(line).to_have_count(2)
     focused(p, ".inv-line:nth-child(2) .inv-sup-name")
     add_goods(p, "Sool")                                                          # it was missing: added in between
-    expect(p.locator('[data-tab="invoices"]')).to_have_text("Ostuarved · pooleli")
+    expect(p.locator('[data-tab="invoices"]')).to_contain_text("pooleli")
     p.click("#office-tab-today")
     p.click('[data-tab="invoices"]')
     tab(p, "invoices")

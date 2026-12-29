@@ -65,7 +65,7 @@ def registers(srv):
 def open_office(p):
     """#76: the office is its own application at /office/ (demo identity here)."""
     p.goto(f"{p.srv.base}/office/")
-    p.wait_for_selector("#office-tab-recon")
+    p.wait_for_selector("#office-tab-recon", state="attached")
 
 
 def test_reconciliation_screen_names_a_tampered_register_and_traces_a_sale(office):

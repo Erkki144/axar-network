@@ -80,7 +80,7 @@ Page.wait_for_function = _wait_for_function
 # A view stands inside its group, and on a phone the menu itself is opened first. A test presses the view it wants;
 # the way there is walked with real presses, as a person does.
 
-_IN_MENU = re.compile(r"^#office-tab-|^\[data-tab=")
+_IN_MENU = re.compile(r"^#office-tab-|^\[id\^=.?office-tab-|^\[data-tab[\]=]")
 
 
 def _way_in_the_menu(target) -> None:
@@ -92,10 +92,10 @@ def _way_in_the_menu(target) -> None:
     if opener.is_visible() and opener.get_attribute("aria-expanded") == "false":
         _press(opener)
     if not target.is_visible():
-        _press(page.locator(".menu-part", has=target).locator(".menu-group"))
+        _press(target.locator("xpath=ancestor::div[contains(@class, 'menu-part')]").locator(".menu-group"))
 
 
-_press, _page_click = Locator.click, Page.click
+_press, _tap, _page_click = Locator.click, Locator.tap, Page.click
 
 
 def _locator_click(self, **kw):
@@ -104,13 +104,19 @@ def _locator_click(self, **kw):
     return _press(self, **kw)
 
 
+def _locator_tap(self, **kw):
+    if any(_IN_MENU.search(x) for x in str(self).split("selector='")[-1].split(" >> ")):
+        _way_in_the_menu(self)
+    return _tap(self, **kw)
+
+
 def _click(self, selector, **kw):
     if _IN_MENU.search(selector):
         _way_in_the_menu(self.locator(selector))
     return _page_click(self, selector, **kw)
 
 
-Locator.click, Page.click = _locator_click, _click
+Locator.click, Locator.tap, Page.click = _locator_click, _locator_tap, _click
 
 
 def office_views(page) -> list[str]:
