@@ -123,3 +123,42 @@ def test_a_published_menu_stands_in_its_own_groups_and_names(browser, srv):
     for key, label in (("k1", "Kohv majale"), ("k3", "Kohv kaasa")):
         expect(p.locator(f'[data-placement="{key}"] .product-price')).to_contain_text("OTSAS")
         assert label in p.locator(f'[data-placement="{key}"]').get_attribute("aria-label")
+
+
+@pytest.mark.parametrize("w,h", [(1024, 600), (390, 844)], ids=["small till", "phone"])
+def test_a_new_menu_reaches_an_open_till_without_taking_what_was_typed(browser, srv, w, h):
+    """PRIME 29.12: long names stay readable, an empty group has no heading, a draft changes nothing at the till, and a
+    menu published in the middle of the work leaves the search and the basket alone."""
+    ids = {x["name"]: x["id"] for x in call(srv, "GET", "/api/v1/catalog/products")}
+    loc = call(srv, "GET", "/api/v1/registers")[0]["location"]["id"]
+    long_group, long_name = "Hommikusöök ja soojad joogid kaasa ostmiseks", "Kohv kaasa suures korduskasutatavas topsis kaanega"
+
+    def menu(version, supp, publish=True):
+        layout = {"groups": [{"key": "hot", "label": long_group}, {"key": "none", "label": "Tühi rühm"}, {"key": "food", "label": "Toit"}],
+                  "placements": [{"key": "k1", "group_key": "hot", "product_id": ids["Kohv"], "label": long_name},
+                                 {"key": "s1", "group_key": "food", "product_id": ids["Päevasupp"], "label": supp}]}
+        out = call(srv, "PUT", f"/api/v1/catalog/menu/{loc}", {"expected_version": version, "layout": layout})
+        if publish:
+            call(srv, "POST", f"/api/v1/catalog/menu/{loc}/publish", {"version": out["version"]})
+        return out["version"]
+    first = menu(0, "Tänane supp")
+    p = browser.new_context(viewport={"width": w, "height": h}).new_page()
+    p.goto(f"{srv.base}/one/")
+    p.wait_for_selector("#product-grid .product")
+    if p.locator("#open-drawer").is_visible():
+        open_drawer(p)
+    assert p.evaluate(SEEN) == [f"[{long_group}]", long_name, "[Toit]", "Tänane supp"]
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    cut = p.evaluate("""() => [...document.querySelectorAll('#product-grid .menu-group, #product-grid .product')]
+        .filter((x) => x.scrollWidth > x.clientWidth + 1 || x.getBoundingClientRect().right > innerWidth).map((x) => x.textContent)""")
+    assert cut == []
+    p.locator('[data-placement="k1"]').click()
+    expect(p.locator("#basket-count")).to_have_text("1")
+    p.fill("#product-search", "supp")
+    now = menu(first, "Homne supp", publish=False)
+    p.wait_for_timeout(2500)
+    assert p.evaluate(SEEN) == ["[Toit]", "Tänane supp"]                                  # only a draft
+    call(srv, "POST", f"/api/v1/catalog/menu/{loc}/publish", {"version": now})
+    expect(p.locator('[data-placement="s1"] .product-name')).to_have_text("Homne supp", timeout=15_000)
+    expect(p.locator("#product-search")).to_have_value("supp")
+    expect(p.locator("#basket-count")).to_have_text("1")
