@@ -3065,13 +3065,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/admin/people/work-batch", status_code=201)
     def people_work_save_many(body: people_week.WorkBatchIn, who: Who, s: Db):
         people_owner(who)
-        return people_week.save_many(s, who, body, settings.clock())
+        return people_week.save_many(s, who, body, settings.clock)
 
     @app.post("/api/v1/admin/people/clock-approve", status_code=201)
     def people_clock_approve(body: people_week.ClockBatchIn, who: Who, s: Db):
         portal_enabled()
         people_owner(who)
-        return people_week.approve_clock(s, who, body, settings.clock())
+        return people_week.approve_clock(s, who, body, settings.clock)
 
     @app.get("/api/v1/admin/people/week")
     def people_week_summary(monday: date, who: Who, s: Db):

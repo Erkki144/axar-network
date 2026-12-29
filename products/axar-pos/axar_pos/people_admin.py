@@ -111,6 +111,8 @@ def storable(body: BaseModel) -> None:
                     _bad("text holds a sign that cannot be stored")
                 if isinstance(x, date) and not 2000 <= x.year < 2100:
                     _bad("date is outside the calendar in use")
+                if isinstance(x, int) and abs(x) >= 2 ** 31:
+                    _bad("number is too large to be stored")
 
 
 def _uuid() -> str:

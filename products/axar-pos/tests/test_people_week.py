@@ -141,6 +141,24 @@ def test_two_shifts_trade_places_draft_and_published(people):  # noqa: F811
         ok(m.post(B, {"items": [move(r, r["starts_at"][11:16], r["ends_at"][11:16], f"{n}c{i}", status="cancelled", **more) for i, r in enumerate((c1, c2))]}))
 
 
+def test_only_shifts_that_need_each_other_go_together(people):  # noqa: F811
+    """A trade is not spoilt by a third shift that cannot move, and the room it makes is there for a new one."""
+    m, x, y, _ = people
+    a1, a2, _d, c = ok(m.post(B, {"items": [row(1, x, "08:00", "12:00"), row(2, y, "12:00", "16:00"), row(3, x, "18:00", "20:00"), row(4, x, "21:00", "22:00")]}))["saved"]
+    out = ok(m.post(B, {"items": [move(a1, "12:00", "16:00", 5), move(a2, "08:00", "11:00", 6), move(c, "19:00", "21:00", 7), row(8, x, "11:00", "12:00")]}))
+    assert [r["index"] for r in out["saved"]] == [0, 1, 3]
+    assert [(r["index"], "overlapping" in r["reason"]) for r in out["refused"]] == [(2, True)]
+    assert sorted(r["starts_at"][11:13] for r in plans(m)) == ["08", "11", "12", "18", "21"]
+
+
+def test_three_shifts_go_round_and_a_fourth_waits_for_them(people):  # noqa: F811
+    m, x, *_ = people
+    made = ok(m.post(B, {"items": [row(h, x, f"{h:02d}:00", f"{h + 2:02d}:00") for h in (8, 10, 12, 14)]}))["saved"]
+    out = ok(m.post(B, {"items": [move(r, a, b, f"r{n}") for n, (r, (a, b)) in enumerate(zip(made, (
+        ("10:00", "12:00"), ("12:00", "13:00"), ("08:00", "10:00"), ("13:00", "15:00"))))]}))
+    assert out["refused"] == [] and {r["revision"] for r in out["saved"]} == {2}
+
+
 def test_actual_hours_that_trade_places_are_refused_with_what_to_do(people):  # noqa: F811
     m, x, y, _ = people
     done = {"day": "2026-03-09", "kind": "attendance", "status": "approved"}
@@ -153,6 +171,7 @@ def test_actual_hours_that_trade_places_are_refused_with_what_to_do(people):  # 
     ({"starts_at": "0001-01-01T00:00:00+14:00", "ends_at": "0001-01-01T01:00:00+14:00"}, "date is outside the calendar in use"),
     ({"starts_at": "9999-12-31T22:00:00Z", "ends_at": "9999-12-31T23:59:00-12:00"}, "date is outside the calendar in use"),
     ({"correction_note": "a\x00b"}, "text holds a sign that cannot be stored"),
+    ({"location_id": 10 ** 12}, "number is too large to be stored"),
     ({"position": "ko\x00kk"}, "text holds a sign that cannot be stored"),
     ({"breaks": [{"start": "0001-01-01T00:00:00+14:00", "end": "2026-03-16T10:30:00Z", "paid": False}]}, "date is outside the calendar in use")])
 def test_what_cannot_be_stored_is_refused_by_name_and_the_others_are_kept(people, more, why):  # noqa: F811
@@ -186,6 +205,6 @@ def test_a_till_that_moved_takes_no_old_sales_along(a, app, inv, people):  # noq
 def test_the_right_that_ends_meanwhile_stops_the_rest(app, people, monkeypatch):  # noqa: F811
     m, x, *_ = people
     asked = []
-    monkeypatch.setattr(people_week, "may_go_on", lambda s, who: asked.append(1) or len(asked) < 2)
+    monkeypatch.setattr(people_week, "may_go_on", lambda s, who, now: asked.append(1) or len(asked) < 2)
     out = ok(m.post(B, {"items": [row(1, x, "08:00", "09:00"), row(2, x, "10:00", "11:00")]}))
     assert len(out["saved"]) == 1 and out["refused"] == [{"index": 1, "reason": "your right to do this ended meanwhile"}]

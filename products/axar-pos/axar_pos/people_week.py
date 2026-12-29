@@ -44,26 +44,27 @@ OVERLAP = "one person cannot work overlapping locations/jobs"
 SWAP = "shifts trade places; cancel one of them, save the other and add the cancelled one again"
 
 
-def may_go_on(s: Session, who: auth.Principal) -> bool:
+def may_go_on(s: Session, who: auth.Principal, now: datetime) -> bool:
     """The right at this moment: a batch takes a while, and the owner's right or session may end meanwhile."""
     if who.demo:
         return True
-    ended = s.scalar(select(AuthSession.revoked_at).where(AuthSession.id == who.session_id))
+    alive = s.scalar(select(AuthSession.id).where(AuthSession.id == who.session_id, AuthSession.revoked_at.is_(None),
+                                                  AuthSession.expires_at > now))
     staff = s.get(Staff, who.staff_id)
-    return ended is None and staff is not None and staff.active and any(r.role == "owner" for r in staff.roles)
+    return alive is not None and staff is not None and staff.active and any(r.role == "owner" for r in staff.roles)
 
 
 def _deadlock(exc: DBAPIError) -> bool:
     return getattr(exc.orig, "sqlstate", None) == "40P01"
 
 
-def _alone(s: Session, who: auth.Principal, work: Callable):
+def _alone(s: Session, who: auth.Principal, clock: Callable[[], datetime], work: Callable):
     """One short transaction: its locks are gone before the next row asks for any. The tenant is set again by the
     ``after_begin`` hook (db.request_factory). Returns (result, None) or (None, reason); a refused one leaves nothing."""
     for attempt in range(3):
         s.expunge_all()                          # the next transaction reads what others have done meanwhile
         try:
-            if not may_go_on(s, who):
+            if not may_go_on(s, who, clock()):
                 s.rollback()
                 return None, "your right to do this ended meanwhile"
             done = work()
@@ -85,7 +86,8 @@ def _alone(s: Session, who: auth.Principal, work: Callable):
     return None, reason
 
 
-def _each(s: Session, who: auth.Principal, items: list, order: Callable, save: Callable, together: Callable | None = None) -> dict:
+def _each(s: Session, who: auth.Principal, clock: Callable[[], datetime], items: list, order: Callable, save: Callable,
+          together: Callable | None = None) -> dict:
     """Every row in a transaction of its own, so nobody waits for the whole batch: a till sells and a clock is pressed
     between two rows, and two batches never hold what the other one needs. A lost answer is safe: every row has its own
     request key, and a row that is already there answers as before.
@@ -107,58 +109,90 @@ def _each(s: Session, who: auth.Principal, items: list, order: Callable, save: C
     while left:
         again = []
         for i in left:
-            done, reason = _alone(s, who, lambda: save(items[i]))
+            done, reason = _alone(s, who, clock, lambda: save(items[i]))
             if reason is None:
                 saved[i] = done
                 refused.pop(i, None)
             else:
                 refused[i] = reason
                 again.append(i)
-        if len(again) == len(left):
+        # What no single row can do several may do together; that in turn may have made room for a single one.
+        if len(again) == len(left) and (together is None or not together(items, saved, refused)):
             break
-        left = again
-    if together is not None:
-        together(items, saved, refused)
+        left = [i for i in again if i in refused]
     return {"saved": [{"index": i, **saved[i]} for i in sorted(saved)],
             "refused": [{"index": i, "reason": refused[i]} for i in sorted(refused)]}
 
 
-def save_many(s: Session, who: auth.Principal, body: WorkBatchIn, now: datetime) -> dict:
-    tenant = who.tenant_id
+def save_many(s: Session, who: auth.Principal, body: WorkBatchIn, clock: Callable[[], datetime]) -> dict:
+    tenant, now = who.tenant_id, clock()
 
     def save(w, **more):
         return pa.work_out(pa.save_work(s, tenant, w, who.staff_id, now, **more))
 
     def trade(items, saved, refused):
         """Planned shifts of one person that take each other's hours: no order of single rows can do it. They go in one
-        transaction (it holds only the employee) and everything is checked when all of them stand in their new place."""
+        transaction (it holds only the employee) and everything is checked when all of them stand in their new place.
+        Only those that need each other go together, so a shift that cannot move does not spoil a trade beside it."""
         stuck: dict[str, list[int]] = {}
         for i, reason in refused.items():
             if reason == OVERLAP and items[i].series_id:
                 stuck.setdefault(items[i].staff_id, []).append(i)
+        went = False
         for staff, rows in stuck.items():
             if len(rows) < 2:
                 continue
             if any(items[i].kind != "plan" for i in rows):         # actual time also locks places: never several at once
                 refused.update(dict.fromkeys(rows, SWAP))
                 continue
-            moving = frozenset(items[i].series_id for i in rows)
+            for group in _in_each_others_way(s, tenant, staff, {i: items[i] for i in rows}):
+                moving = frozenset(items[i].series_id for i in group)
 
-            def all_of_them():
-                done = [save(items[i], moving=moving) for i in rows]
-                pa.check_plans(s, tenant, staff)
-                return done
-            done, reason = _alone(s, who, all_of_them)
-            if reason is None:
-                for i, row in zip(rows, done):
-                    saved[i] = row
-                    del refused[i]
-    return _each(s, who, body.items, lambda w: (w.staff_id, w.starts_at), save, trade)
+                def all_of_them():
+                    done = [save(items[i], moving=moving) for i in group]
+                    pa.check_plans(s, tenant, staff)
+                    return done
+                done, reason = _alone(s, who, clock, all_of_them)
+                if reason is None:
+                    went = True
+                    for i, row in zip(group, done):
+                        saved[i] = row
+                        del refused[i]
+        return went
+    return _each(s, who, clock, body.items, lambda w: (w.staff_id, w.starts_at), save, trade)
 
 
-def approve_clock(s: Session, who: auth.Principal, body: ClockBatchIn, now: datetime) -> dict:
+def _in_each_others_way(s: Session, tenant: str, staff: str, rows: dict) -> list[list[int]]:
+    """Groups of rows to be saved together: a row and every other one that still stands (as it is planned or as it is
+    published) where this one or one of those goes. Smaller groups first; a row is in one group only."""
+    from .people_portal import published
+    stands: dict[str, list] = {}
+    for r in pa.latest_work(s, tenant, staff_id=staff, kind="plan"):
+        stands.setdefault(r.series_id, []).append(r)
+    for r, _ in published(s, tenant, staff).values():
+        stands.setdefault(r.series_id, []).append(r)
+    blocks = {i: {j for j, y in rows.items() if j != i and any(
+        (r.ends_at is None or x.starts_at < r.ends_at) and (x.ends_at is None or r.starts_at < x.ends_at) for r in stands.get(y.series_id, []) if r.status != "cancelled")}
+        for i, x in rows.items()}
+    whole = {}
+    for i in rows:
+        need, todo = {i}, [i]
+        while todo:
+            more = blocks[todo.pop()] - need
+            need |= more
+            todo += more
+        whole[i] = need
+    groups, taken = [], set()
+    for need in sorted(whole.values(), key=lambda g: (len(g), min(g))):
+        if len(need) > 1 and not need & taken:
+            groups.append(sorted(need))
+            taken |= need
+    return groups
+
+
+def approve_clock(s: Session, who: auth.Principal, body: ClockBatchIn, clock: Callable[[], datetime]) -> dict:
     """The reviewed draft and its approval in one transaction: the person has seen plan and clock side by side."""
-    tenant = who.tenant_id
+    tenant, now = who.tenant_id, clock()
 
     def one(item: ClockApproval) -> dict:
         if item.action != "attendance_draft":
@@ -172,7 +206,7 @@ def approve_clock(s: Session, who: auth.Principal, body: ClockBatchIn, now: date
             breaks=[pa.BreakIn.model_validate(b) for b in json.loads(draft.unpaid_breaks_json)],
             correction_note=item.note.strip() or "Observed clock time approved"), who.staff_id, now)
         return {"source_id": item.source_id, "series_id": row.series_id, "revision": row.revision, "status": row.status}
-    return _each(s, who, body.items, lambda x: (x.source_id,), one)
+    return _each(s, who, clock, body.items, lambda x: (x.source_id,), one)
 
 
 def _short_rest(shifts: list, first: datetime, last: datetime) -> list:
