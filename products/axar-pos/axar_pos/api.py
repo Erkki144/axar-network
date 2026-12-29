@@ -43,7 +43,7 @@ class NoCacheStatic(StaticFiles):
 
 from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, margin_guard, menu_studio, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
-from . import people_admin
+from . import people_admin, people_week
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
@@ -2931,6 +2931,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         people_owner(who)
         row = people_save(s, lambda: people_admin.save_work(s, who.tenant_id, body, who.staff_id, settings.clock()))
         return people_admin.work_out(row)
+
+    @app.post("/api/v1/admin/people/work-batch", status_code=201)
+    def people_work_save_many(body: people_week.WorkBatchIn, who: Who, s: Db):
+        people_owner(who)
+        return people_save(s, lambda: people_week.save_many(s, who.tenant_id, body, who.staff_id, settings.clock()))
+
+    @app.post("/api/v1/admin/people/clock-approve", status_code=201)
+    def people_clock_approve(body: people_week.ClockBatchIn, who: Who, s: Db):
+        portal_enabled()
+        people_owner(who)
+        return people_save(s, lambda: people_week.approve_clock(s, who.tenant_id, body, who.staff_id, settings.clock()))
+
+    @app.get("/api/v1/admin/people/week")
+    def people_week_summary(monday: date, who: Who, s: Db):
+        people_owner(who)
+        if monday.weekday():
+            raise HTTPException(422, "a week starts on a Monday")
+        return people_week.summary(s, who.tenant_id, monday, settings)
 
     @app.get("/api/v1/admin/people/day-costs")
     def people_costs(who: Who, s: Db, business_date: date | None = None):

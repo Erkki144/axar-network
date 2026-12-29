@@ -13,3 +13,10 @@ def test_owner_only_payroll_permissions(world):
     assert owner.get(P+"/terms").status_code==200
     assert mgr.get(P+"/terms").status_code==403
     assert mgr.get(P+"/day-result").status_code==403
+    assert owner.get(P+"/week?monday=2026-03-16").status_code==200
+    assert mgr.get(P+"/week?monday=2026-03-16").status_code==403
+    row={"request_key":"rights-row-1","staff_id":manager,"location_id":loc,"position":"kokk","create_position":True,"kind":"plan",
+         "starts_at":"2026-03-16T08:00:00Z","ends_at":"2026-03-16T12:00:00Z"}
+    assert mgr.post(P+"/work-batch",{"items":[row]}).status_code==403
+    proof={"request_key":"rights-row-2","source_id":"x","source_hash":"0"*64,"action":"attendance_draft"}
+    assert mgr.post(P+"/clock-approve",{"items":[proof]}).status_code==403
