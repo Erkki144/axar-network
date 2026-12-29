@@ -68,6 +68,35 @@ def test_several_goods_go_in_one_move(page, width, height):  # noqa: F811
     assert len(posts) == 1
 
 
+def test_a_slow_answer_and_an_impatient_hand_make_one_move(page):  # noqa: F811
+    """The answer takes its time; the person presses again, with the mouse and with Enter. One request, one transfer."""
+    p = page
+    ready(p)
+    posts = []
+
+    def slow(route):
+        if route.request.method == "POST":
+            posts.append(route)
+        else:
+            route.continue_()
+    p.route("**/api/v1/inventory/transfers", slow)
+    fill(p, "Jahu", "1")
+    p.click("#tr-more")
+    fill(p, "Suhkur", "2")
+    p.locator("#tr-save").dblclick()
+    p.wait_for_function("document.querySelector('#tr-save').disabled")
+    for _ in range(3):
+        p.locator("#tr-save").dispatch_event("click")
+        p.press("#tr-qty", "Enter")
+        p.wait_for_timeout(150)
+    assert len(posts) == 1
+    posts[0].continue_()
+    expect(p.locator("#inv-body")).to_contain_text("Liigutatud 1 kg Jahu, 2 kg Suhkur")
+    expect(p.locator(".inv-transfers tbody tr")).to_have_count(1)
+    p.wait_for_timeout(300)
+    assert len(posts) == 1
+
+
 def test_a_lost_answer_moves_nothing_twice(page):  # noqa: F811
     p = page
     ready(p)

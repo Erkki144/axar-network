@@ -7,7 +7,7 @@ import pytest
 from playwright.sync_api import expect
 
 from test_inventory_ui import open_inventory, page  # noqa: F401  (fixture)
-from test_stock_forms_ui import tab
+from test_stock_forms_ui import add_goods, tab
 
 
 @pytest.mark.parametrize("area", ["Kontor", "Ladu"])
@@ -43,6 +43,35 @@ def test_a_short_form_is_filled_from_left_to_right(page):  # noqa: F811
     ends = [round(b["y"] + b["height"]) for b in boxes]
     assert max(ends) - min(ends) <= 2, ends                              # one line, the button at its end
     assert [b["x"] for b in boxes] == sorted(b["x"] for b in boxes)
+
+
+@pytest.mark.parametrize("view,at", [("writeoffs", "wo"), ("transfers", "tr")])
+def test_the_typed_quantity_is_in_sight(page, view, at):  # noqa: F811
+    """„= 1000 g“ beside the quantity left its field 26 px wide: the number was not seen (and with the letters of CI the
+    words broke on two lines and pushed the field 2 px out of its line)."""
+    p = page
+    p.set_viewport_size({"width": 1280, "height": 800})
+    open_inventory(p)
+    add_goods(p, "Jahu")
+    tab(p, "warehouses")
+    p.fill("#wh-name", "Baar")
+    p.press("#wh-name", "Enter")
+    expect(p.locator("#inv-body")).to_contain_text("Ladu Baar lisatud.")
+    tab(p, view)
+    goods = p.locator(f"#{at}-item")
+    goods.select_option(goods.locator("option", has_text="Jahu").get_attribute("value"))
+    p.fill(f"#{at}-qty", "1234,5")
+    expect(p.locator(".unit-echo")).to_contain_text("= ")
+    qty, echo, unit = (p.locator(x).bounding_box() for x in (f"#{at}-qty", ".unit-echo", f"#{at}-unit"))
+    assert p.locator(f"#{at}-qty").evaluate("x => x.clientWidth") >= 60      # the browser counts a field without its padding
+    assert abs(qty["y"] - p.locator(f"#{at}-item").bounding_box()["y"]) < 1 and abs(qty["y"] - unit["y"]) < 1
+    assert echo["y"] >= qty["y"] + qty["height"]
+    below = [b.bounding_box() for b in p.locator(".transfer-form > *").all() if b.is_visible()]
+    form = p.locator(".transfer-form").bounding_box()
+    assert echo["y"] + echo["height"] <= form["y"] + form["height"]
+    for b in below:                                                      # and it lies over nothing
+        apart = b["y"] >= echo["y"] + echo["height"] - 1 or b["y"] + b["height"] <= echo["y"] + 1
+        assert apart or b["x"] >= echo["x"] + echo["width"] or b["x"] + b["width"] <= echo["x"], (b, echo)
 
 
 def test_a_finger_on_a_wide_screen_keeps_big_buttons(browser, page):  # noqa: F811
