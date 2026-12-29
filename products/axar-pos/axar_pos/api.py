@@ -599,9 +599,10 @@ class SplitLineIn(Strict):
 
 
 class OrderSplitIn(Strict):
-    """Owner 08.12: some items of this open bill go to ``table_id`` (a new bill there or its open bill)."""
+    """Owner 08.12: some items of this open bill go to ``table_id`` (a new bill there or its open bill).
+    Without ``table_id`` (owner 29.12) they get a bill of their own at this same table."""
     version: Version
-    table_id: Id
+    table_id: Id | None = None
     lines: Annotated[list[SplitLineIn], Field(min_length=1, max_length=200)]
 
 
@@ -1812,6 +1813,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # ------------------------------------------------- tables / orders / kitchen
 
+    def bills_out(o) -> list[dict]:
+        """The unpaid bills of this bill's table with what each still owes; [] while the table has only one."""
+        s = object_session(o)
+        there = orders.bills_at(s, o.tenant_id, [o.table_id]).get(o.table_id, [])
+        now = settings.clock()
+        return [{"id": x.id, "status": x.status, "item_count": sum(ln.quantity for ln in x.lines),
+                 "remaining_cents": payments.bill_state(s, o.tenant_id, x, now, settings).remaining}
+                for x in there] if len(there) > 1 else []
+
     def order_out(o) -> dict:
         # Product names/prices are resolved client-side from the catalog;
         # amounts come from the server quote and the sale.
@@ -1819,7 +1829,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "id": o.id, "table_id": o.table_id, "table_name": o.table.name, "status": o.status,
             "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id, "merged_into": o.merged_into,
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
-            "fired_course": o.fired_course, "away": o.away,
+            "fired_course": o.fired_course, "away": o.away, "part_of": o.part_of, "bills": bills_out(o),
             "lines": [{"line_id": ln.id, "product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
                        "unit_price_cents": ln.unit_price_cents, "held_price_cents": ln.held_price_cents, "note": ln.note,
                        "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
@@ -1864,18 +1874,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/tables")
     def tables(who: Waiter, s: Db):
-        rows = []
-        for t in orders.list_tables(s, who.tenant_id):
-            if who.location_id is not None and t.location_id != who.location_id:
-                continue
-            rows.append((t, orders.open_order_for_table(s, who.tenant_id, t.id)))
-        states = orders.floor_states(s, who.tenant_id, [o for _, o in rows if o is not None])
+        mine = [t for t in orders.list_tables(s, who.tenant_id) if who.location_id is None or t.location_id == who.location_id]
+        bills = orders.bills_at(s, who.tenant_id, [t.id for t in mine])
+        states = orders.floor_states(s, who.tenant_id, [o for there in bills.values() for o in there])
+        rows = [(t, bills.get(t.id, [])) for t in mine]
+
+        def at_a_glance(there: list) -> dict:
+            all_ = [states[o.id] for o in there]          # a guest's own bill never hides what the table waits for
+            return {"state": next(w for w in ("ready", "kitchen", "open") if any(x["state"] == w for x in all_)),
+                    "cooking": any(x["cooking"] for x in all_), "partly_paid": any(x["partly_paid"] for x in all_)}
         return [{"id": t.id, "code": t.code, "name": t.name, "location_id": t.location_id,
                  "seats": t.seats, "map_row": t.map_row, "map_col": t.map_col,
-                 "open_order": None if o is None else {
-                     "id": o.id, "version": o.version, "status": o.status,
-                     "item_count": sum(ln.quantity for ln in o.lines),
-                     **states[o.id], "opened_at": o.created_at.isoformat()}} for t, o in rows]
+                 "open_order": None if not there else {
+                     "id": there[0].id, "version": there[0].version, "status": there[0].status,
+                     "item_count": sum(ln.quantity for o in there for ln in o.lines), "bills": len(there),
+                     **at_a_glance(there), "opened_at": min(o.created_at for o in there).isoformat()}} for t, there in rows]
 
     @app.post("/api/v1/tables/{table_id}/order")
     def table_order(table_id: int, who: Waiter, s: Db):
@@ -2003,19 +2016,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/orders/{order_id}/delivered")
     def order_delivered(order_id: str, who: Waiter, s: Db):
-        """F67: the waiter took everything ready to this table. Safe to repeat."""
-        visible_order(s, who, order_id)
+        """F67: the waiter took everything ready to this table, also a guest's on a bill of their own. Safe to repeat."""
+        o = visible_order(s, who, order_id)
+        here = [order_id] + [x.id for x in orders.bills_at(s, who.tenant_id, [o.table_id]).get(o.table_id, []) if x.id != order_id]
         return {"order_id": order_id,
-                "delivered": orders.deliver_order(s, who.tenant_id, order_id, who.cashier_id, settings.clock())}
+                "delivered": sum(orders.deliver_order(s, who.tenant_id, oid, who.cashier_id, settings.clock()) for oid in here)}
 
     @app.post("/api/v1/orders/{order_id}/split")
     def order_split(order_id: str, body: OrderSplitIn, who: Waiter, s: Db):
-        """A guest's items go to another table (no money moves); returns this bill."""
+        """A guest's items go to another table or onto their own bill at this one (no money moves); returns
+        this bill and the id of the one that got the items."""
         visible_order(s, who, order_id)
-        orders.get_table(s, who.tenant_id, body.table_id)
-        return order_out(orders.split_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
-                                            lines=[(x.product_id, x.quantity, x.line_id) for x in body.lines],
-                                            actor=who.cashier_id, now=settings.clock()))
+        if body.table_id is not None:
+            orders.get_table(s, who.tenant_id, body.table_id)
+        o, to = orders.split_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
+                                   lines=[(x.product_id, x.quantity, x.line_id) for x in body.lines],
+                                   actor=who.cashier_id, now=settings.clock())
+        return {**order_out(o), "split_to": to}
+
+    @app.post("/api/v1/orders/{order_id}/split/preview")
+    def order_split_preview(order_id: str, body: OrderSplitIn, who: Waiter, s: Db):
+        """What the chosen items and the rest would owe. Changes nothing."""
+        visible_order(s, who, order_id)
+        return orders.split_order(s, who.tenant_id, order_id, body.version, table_id=None,
+                                  lines=[(x.product_id, x.quantity, x.line_id) for x in body.lines],
+                                  actor=who.cashier_id, now=settings.clock(), dry=True)
+
+    @app.get("/api/v1/orders/{order_id}/bill.txt", response_class=PlainTextResponse)
+    def order_bill_text(order_id: str, who: Waiter, s: Db):
+        """The bill to show or print before paying (owner 29.12). Not a receipt: nothing is sold yet."""
+        o = visible_order(s, who, order_id)
+        return payments.render_bill_text(s, settings, o, who.tenant_name, settings.clock())
 
     @app.post("/api/v1/orders/{order_id}/merge")
     def order_merge(order_id: str, body: OrderMergeIn, who: Waiter, s: Db):

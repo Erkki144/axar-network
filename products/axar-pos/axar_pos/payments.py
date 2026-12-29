@@ -33,6 +33,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import case, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -46,6 +47,7 @@ from .models import (
     CustomerInvoice,
     DiningTable,
     DrawerSession,
+    Location,
     Order,
     OrderLine,
     Payment,
@@ -53,7 +55,7 @@ from .models import (
     Register,
     Sale,
 )
-from .money import round_cash
+from .money import format_eur, round_cash
 from .services import Conflict, DomainError, IdempotencyConflict, NotFound
 
 
@@ -129,15 +131,46 @@ def bill_out(order: Order, st: BillState) -> dict:
                          for p in st.payments]}
 
 
+def render_bill_text(s: Session, settings: Settings, order: Order, tenant_name: str, now: datetime) -> str:
+    """The bill the guest sees before paying: the same goods and sums the sale would have now, never a receipt."""
+    if order.sale_id is not None or order.status not in OPEN_STATES:
+        raise BillClosed(f"bill is {order.status}")
+    if not order.lines:
+        raise InvalidPayment("the bill is empty")
+    width = 40
+    lines = services._price_lines(s, order.tenant_id, _lines(order), services.business_date_for(now, settings), None,
+                                  location_id=order.location_id, at=now)
+    st = bill_state(s, order.tenant_id, order, now, settings)
+    place = s.get(Location, order.location_id)
+
+    def row(label: str, cents: int) -> str:
+        return f"{label}{format_eur(cents):>{width - len(label)}}"
+    out = [tenant_name.center(width), "ARVE ENNE MAKSMIST – EI OLE TŠEKK".center(width), "-" * width,
+           f"{place.name} · {order.table.name}"[:width], f"Aeg {now.astimezone(ZoneInfo(settings.business_timezone)):%d.%m.%Y %H:%M}",
+           "-" * width, *services.goods_rows(lines, width), "-" * width, row("KOKKU", st.total), *services._vat_rows(lines, row)]
+    if st.captured or st.pending_transfer:
+        out.append(row("Tasutud", st.captured + st.pending_transfer))
+    if st.reserved:
+        out.append(row("Kaardimakse ootab vastust", st.reserved))
+    if st.remaining != st.total:
+        out.append(row("Jääk", st.remaining))
+    due = round_cash(st.remaining, settings.cash_rounding_step_cents)
+    if due != st.remaining and not st.reserved:
+        out.append(row("Sularahas", due))
+    return "\n".join(out)
+
+
 # ------------------------------------------------------------------ helpers
 
 
 def _lock_bill(s: Session, tenant_id: str, order_id: str) -> Order:
-    """Bill row FIRST (lock order: bill -> drawer -> counters)."""
-    o = s.scalar(select(Order).where(Order.id == order_id, Order.tenant_id == tenant_id).with_for_update()
+    """Bill row FIRST (lock order: bill -> its parts at the table -> drawer -> counters)."""
+    o = s.scalar(select(Order).where(Order.id == order_id, Order.tenant_id == tenant_id).with_for_update(key_share=True)
                  .execution_options(populate_existing=True))
     if o is None:
         raise NotFound("bill not found")
+    from . import orders
+    orders.lock_parts(s, tenant_id, o.id)
     return o
 
 
@@ -528,6 +561,10 @@ def _after_change(s: Session, tenant_id: str, order: Order, now: datetime, setti
                              "version": order.version, **({"sale_id": order.sale_id} if order.sale_id else {})},
                     aggregate_type="order", aggregate_id=order.id, aggregate_version=order.version, now=now,
                     location_id=order.location_id)
+        if issued:
+            from . import orders
+            s.flush()
+            orders.hand_over(s, tenant_id, order.id, now)
 
 
 def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, register_id: int, actor: str,

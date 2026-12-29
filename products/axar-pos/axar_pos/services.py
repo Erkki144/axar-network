@@ -1803,6 +1803,20 @@ def daily_summary(s: Session, tenant_id: str, business_date: date) -> dict:
 # ------------------------------------------------------------------------- receipt
 
 
+def goods_rows(lines, width: int) -> list[str]:
+    """The goods of a receipt or of a bill shown before paying, each with its discount under it."""
+    out = []
+    for ln in lines:
+        out.append((f"+ {ln.name}" if ln.extra_of else ln.name)[:width])
+        qty = f"  {ln.quantity} x {format_eur(ln.unit_price_cents)}"
+        off = ln.discount_cents or 0
+        out.append(f"{qty}{format_eur(ln.gross_cents + off):>{width - len(qty)}}")
+        if off:   # owner 07.12: the discount is shown, with its reason, under the line
+            why = f"  Soodustus {ln.discount_pct}% {DISCOUNT_LABELS.get(ln.discount_reason, '')}".rstrip()[:width - 12]
+            out.append(f"{why}{format_eur(-off):>{width - len(why)}}")
+    return out
+
+
 def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashier_name: str | None = None) -> str:
     """``cashier_name``: the staff member's display name. The customer sees a
     name, never the internal staff ID (the ID stays on the sale for audit)."""
@@ -1819,28 +1833,13 @@ def render_receipt_text(sale: Sale, tenant_name: str, settings: Settings, cashie
         *(["KAASA"] if sale.away else []),
         "-" * width,
     ]
-    for ln in sale.lines:
-        out.append((f"+ {ln.name}" if ln.extra_of else ln.name)[:width])
-        qty = f"  {ln.quantity} x {format_eur(ln.unit_price_cents)}"
-        off = ln.discount_cents or 0
-        out.append(f"{qty}{format_eur(ln.gross_cents + off):>{width - len(qty)}}")
-        if off:   # owner 07.12: the discount is shown, with its reason, under the line
-            why = f"  Soodustus {ln.discount_pct}% {DISCOUNT_LABELS.get(ln.discount_reason, '')}".rstrip()[:width - 12]
-            out.append(f"{why}{format_eur(-off):>{width - len(why)}}")
-    out.append("-" * width)
+    out += goods_rows(sale.lines, width) + ["-" * width]
 
     def row(label: str, cents: int) -> str:
         return f"{label}{format_eur(cents):>{width - len(label)}}"
 
     out.append(row("KOKKU", sale.total_cents))
-    rates: dict[int, list[int]] = {}
-    for ln in sale.lines:
-        r = rates.setdefault(ln.vat_rate_bp, [0, 0])
-        r[0] += ln.net_cents
-        r[1] += ln.vat_cents
-    for bp, (net, vat) in sorted(rates.items()):
-        pct = f"{bp // 100}%" if bp % 100 == 0 else f"{bp / 100:.2f}%"
-        out.append(row(f"KM {pct} (neto {format_eur(net)})", vat))
+    out += _vat_rows(sale.lines, row)
     if sale.cash_rounding_cents:
         out.append(row("Ümardus", sale.cash_rounding_cents))
         out.append(row("Tasuda" if sale.payment_method == "cash" else "Tasuda sularahas", sale.cash_due_cents))

@@ -44,6 +44,10 @@ def test_the_oldest_supported_database_becomes_exactly_a_new_one(tmp_path):
     assert {t: got.get(t) for t in want if got.get(t) != want[t]} == {}
     db.migrate(old)                                 # every start runs it again
     assert shape(old) == want
+    for e in (new, old):                            # what the rule is about, not only its name
+        with e.connect() as c:
+            assert "part_of IS NULL" in c.exec_driver_sql(
+                "SELECT sql FROM sqlite_master WHERE name = 'uq_one_open_order_per_table'").scalar_one()
     with old.connect() as c:
         assert c.exec_driver_sql("SELECT name FROM tenants").scalar_one() == "Vana kohvik"
 
@@ -135,3 +139,19 @@ def test_the_log_is_kept_row_by_row_when_its_table_is_made_again(tmp_path):
         assert c.exec_driver_sql(q).all() == before and len(before) == 2
         c.exec_driver_sql("INSERT INTO auth_events (at, event, outcome, detail) VALUES ('2026-03-11 10:00:00.000000', 'x', 'ok', ?)", ("x" * 5000,))
         assert c.exec_driver_sql("SELECT id, length(detail) FROM auth_events ORDER BY id DESC LIMIT 1").one() == (9, 5000)
+
+
+def test_a_till_of_last_week_gets_the_new_columns_too(tmp_path):
+    """The oldest database has some tables made again whole; one that already passed that needs each step itself."""
+    new = db.make_engine(f"sqlite:///{tmp_path / 'week.db'}")
+    db.migrate(new)
+    want = shape(new)
+    with new.begin() as c:
+        c.exec_driver_sql("DROP INDEX uq_one_open_order_per_table")
+        c.exec_driver_sql("CREATE UNIQUE INDEX uq_one_open_order_per_table ON orders (table_id) WHERE status IN ('open', 'partially_paid')")
+        for table, col in (("order_lines", "extras"), ("kitchen_ticket_lines", "extras"), ("sale_lines", "extra_of"),
+                           ("orders", "away"), ("sales", "away"), ("kitchen_tickets", "away")):
+            c.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {col}")
+    assert shape(new) != want
+    db.migrate(new)
+    assert {t: v for t, v in shape(new).items() if v != want[t]} == {}

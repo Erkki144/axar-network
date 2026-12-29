@@ -137,4 +137,4 @@ def test_a_place_manager_saves_no_product_and_reads_back_the_own_proposal(team, 
 def test_every_product_card_leaves_through_one_door():
     """A new route that answers with a bare card would miss what depends on the person."""
     src = (Path(__file__).resolve().parents[1] / "axar_pos/api.py").read_text(encoding="utf-8")
-    assert src.count("catalog.product_card(") == 1 and src.count("card_for(who, s, ") == 4
+    assert src.count("catalog.product_card(") == 1 and src.count("card_for(who, s, ") == 5

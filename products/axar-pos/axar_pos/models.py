@@ -844,6 +844,9 @@ class Order(Base):
     # Owner 08.12 (käigud): the highest course already called to the kitchen.
     fired_course: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     away: Mapped[bool] = mapped_column(default=False, server_default=text("false"))     # see Sale.away
+    # Owner 29.12 (arve jagamine): a guest's own bill at a table points at the table's bill. NULL = the table's
+    # bill itself. While any bill of a table is unpaid, exactly one of them is the table's (``orders.hand_over``).
+    part_of: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
 
     lines: Mapped[list["OrderLine"]] = relationship(
         back_populates="order", order_by="OrderLine.id", lazy="selectin"
@@ -851,10 +854,10 @@ class Order(Base):
     table: Mapped[DiningTable] = relationship(lazy="selectin")
 
     __table_args__ = (
-        # One open (or partially paid) bill per table, enforced by the database.
+        # One open (or partially paid) bill per table beside its parts, enforced by the database.
         Index("uq_one_open_order_per_table", "table_id", unique=True,
-              sqlite_where=text("status IN ('open', 'partially_paid')"),
-              postgresql_where=text("status IN ('open', 'partially_paid')")),
+              sqlite_where=text("status IN ('open', 'partially_paid') AND part_of IS NULL"),
+              postgresql_where=text("status IN ('open', 'partially_paid') AND part_of IS NULL")),
     )
 
 

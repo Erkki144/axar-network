@@ -68,6 +68,8 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/orders/{order_id}/delivered": POS,
     "/api/v1/orders/{order_id}/merge": POS,
     "/api/v1/orders/{order_id}/split": POS,
+    "/api/v1/orders/{order_id}/split/preview": POS,
+    "/api/v1/orders/{order_id}/bill.txt": POS,
     "/api/v1/orders/{order_id}/discount": POS,
     "/api/v1/orders/{order_id}/lines/{product_id}/discount": POS,
     "/api/v1/sales/{sale_id}/kitchen": POS,      # counter sale: paid first, then made (owner 07.12)

@@ -90,9 +90,56 @@ def get_table(s: Session, tenant_id: str, table_id: int, lock: bool = False) -> 
     return t
 
 
+LIVE = ("open", "partially_paid")
+
+
 def open_order_for_table(s: Session, tenant_id: str, table_id: int) -> Order | None:
     return s.scalar(select(Order).where(Order.tenant_id == tenant_id, Order.table_id == table_id,
-                                        Order.status.in_(("open", "partially_paid"))))
+                                        Order.status.in_(LIVE), Order.part_of.is_(None)))
+
+
+def bills_at(s: Session, tenant_id: str, table_ids: list[int]) -> dict[int, list[Order]]:
+    """{table: its unpaid bills}, the table's own bill first, then its guests' in the order they were made."""
+    out: dict[int, list[Order]] = {}
+    for o in s.scalars(select(Order).where(Order.tenant_id == tenant_id, Order.table_id.in_(table_ids), Order.status.in_(LIVE))
+                       .order_by(Order.part_of.is_not(None), Order.created_at, Order.id)):
+        out.setdefault(o.table_id, []).append(o)
+    return out
+
+
+def lock_parts(s: Session, tenant_id: str, order_id: str) -> None:
+    """The unpaid parts of a bill whose row this transaction already holds. A payment takes them BEFORE the drawer and
+    the receipt counter: a part paid at the same moment holds its own row and waits for that counter.
+    ``key_share`` on every bill lock: bills exclude each other all the same, but a part that closes can still check
+    that the bill it points at exists (its foreign key); a full lock there made two tills wait for each other."""
+    s.execute(select(Order.id).where(Order.tenant_id == tenant_id, Order.part_of == order_id, Order.status.in_(LIVE))
+              .order_by(Order.created_at, Order.id).with_for_update(key_share=True)).all()
+
+
+def hand_over(s: Session, tenant_id: str, closed_id: str, now: datetime, to_id: str | None = None) -> None:
+    """The bill ``closed_id`` just stopped being a table's unpaid bill (paid, merged away, released): its unpaid
+    parts never lose their table. The oldest becomes the table's bill and the others its parts; with ``to_id``
+    (their table's goods joined that bill) they all go with it. Same transaction as the close; that bill's row
+    is already locked, so no new part can appear meanwhile (a part is made under the same version check)."""
+    parts = list(s.scalars(select(Order).where(Order.tenant_id == tenant_id, Order.part_of == closed_id, Order.status.in_(LIVE))
+                           .order_by(Order.created_at, Order.id).with_for_update(key_share=True).execution_options(populate_existing=True)))
+    if not parts:
+        return
+    heir = next((p for p in parts if p.id == to_id), None) or (parts[0] if to_id is None else get_order(s, tenant_id, to_id))
+    if heir.part_of == closed_id:
+        heir.part_of = None
+        s.flush()
+    root, moved = heir.part_of or heir.id, set()
+    for p in parts:
+        if p.id == heir.id:
+            continue
+        p.part_of = root
+        if p.table_id != heir.table_id:
+            p.table_id, p.version, p.updated_at = heir.table_id, p.version + 1, now
+            _order_event(s, p, "order.changed", now, version=p.version)
+            moved |= {t.id for _ln, t, _at in _lines_at(s, tenant_id, [p.id])}
+    s.flush()
+    _tickets_moved(s, tenant_id, moved, now)
 
 
 def floor_states(s: Session, tenant_id: str, orders_: list[Order]) -> dict[str, dict]:
@@ -238,7 +285,7 @@ def deliver_order(s: Session, tenant_id: str, order_id: str, actor: str, now: da
     still being made stays. Returns the units; tapping again finds nothing and changes nothing.
     A ticket whose food has all been taken is ``served``."""
     # The bill first (a second waiter, a move or a merge waits here), then its tickets.
-    status = s.scalar(select(Order.status).where(Order.id == order_id, Order.tenant_id == tenant_id).with_for_update())
+    status = s.scalar(select(Order.status).where(Order.id == order_id, Order.tenant_id == tenant_id).with_for_update(key_share=True))
     if status not in ("open", "partially_paid"):
         s.rollback()
         raise OrderNotOpen(f"order is {status}")
@@ -893,7 +940,8 @@ def pay_order_cash(s: Session, *, tenant_id: str, order_id: str, expected_versio
         raise InvalidOrder("order is empty")
     # Lock order (C3): bill row first, then the drawer inside the sale — the
     # same order as split payments, so the two paths cannot deadlock.
-    s.execute(select(Order.id).where(Order.id == order_id, Order.tenant_id == tenant_id).with_for_update())
+    s.execute(select(Order.id).where(Order.id == order_id, Order.tenant_id == tenant_id).with_for_update(key_share=True))
+    lock_parts(s, tenant_id, order_id)
     lines = [services.line_request(ln) for ln in order.lines]
 
     def close_order(sess: Session, sale: Sale) -> None:
@@ -908,6 +956,7 @@ def pay_order_cash(s: Session, *, tenant_id: str, order_id: str, expected_versio
             "order_id": order_id, "table_id": order.table_id, "status": "paid", "version": expected_version + 1,
             "sale_id": sale.id}, aggregate_type="order", aggregate_id=order_id,
             aggregate_version=expected_version + 1, now=now, location_id=order.location_id)
+        hand_over(sess, tenant_id, order_id, now)
         if ticket_plan is not None:                 # #68: a counter sale's ticket is written with it
             ticket_plan.write(sess, sale, now)
 
@@ -1151,7 +1200,8 @@ class LinesConflict(Conflict):
 
 def move_order(s: Session, tenant_id: str, order_id: str, expected_version: int, *, table_id: int,
                now: datetime) -> Order:
-    """The whole bill (also a partly paid one) goes to a FREE table of the same place."""
+    """The whole bill (also a partly paid one) goes to a FREE table of the same place. The table's own bill takes
+    its guests' bills along; one guest's bill goes alone and becomes the new table's."""
     order = get_order(s, tenant_id, order_id)
     target = get_table(s, tenant_id, table_id, lock=True)
     if target.location_id != order.location_id:
@@ -1162,7 +1212,7 @@ def move_order(s: Session, tenant_id: str, order_id: str, expected_version: int,
     if occ is not None:
         # A bill opened by just tapping the table (no lines, no money) does not make it busy:
         # it is closed as merged into the bill that arrives, so the table keeps one bill.
-        if occ.status != "open" or occ.lines:
+        if occ.status != "open" or occ.lines or len(bills_at(s, tenant_id, [target.id])[target.id]) > 1:
             raise TableOccupied(f"{target.name} already has a bill: merge them instead")
         res = s.execute(update(Order).where(
             Order.id == occ.id, Order.tenant_id == tenant_id, Order.status == "open", Order.version == occ.version,
@@ -1179,7 +1229,7 @@ def move_order(s: Session, tenant_id: str, order_id: str, expected_version: int,
     res = s.execute(update(Order).where(
         Order.id == order_id, Order.tenant_id == tenant_id, Order.status.in_(("open", "partially_paid")),
         Order.version == expected_version,
-    ).values(table_id=target.id, version=Order.version + 1, updated_at=now).execution_options(synchronize_session=False))
+    ).values(table_id=target.id, part_of=None, version=Order.version + 1, updated_at=now).execution_options(synchronize_session=False))
     if res.rowcount != 1:
         s.rollback()
         current = get_order(s, tenant_id, order_id)
@@ -1191,6 +1241,8 @@ def move_order(s: Session, tenant_id: str, order_id: str, expected_version: int,
         "version": expected_version + 1}, aggregate_type="order", aggregate_id=order_id,
         aggregate_version=expected_version + 1, now=now, location_id=order.location_id)
     _tickets_moved(s, tenant_id, {t.id for _ln, t, _at in _lines_at(s, tenant_id, [order_id])}, now)
+    s.expire_all()
+    hand_over(s, tenant_id, order_id, now, to_id=order_id)      # its parts go to its new table, still its parts
     try:
         s.commit()
     except IntegrityError:   # another device opened a bill at that table at the same moment
@@ -1218,6 +1270,7 @@ def release_order(s: Session, tenant_id: str, order_id: str, expected_version: i
         "order_id": order_id, "table_id": order.table_id, "status": "voided", "version": expected_version + 1},
         aggregate_type="order", aggregate_id=order_id, aggregate_version=expected_version + 1, now=now,
         location_id=order.location_id)
+    hand_over(s, tenant_id, order_id, now)
     s.commit()
     return get_order(s, tenant_id, order_id)
 
@@ -1241,6 +1294,12 @@ def _partner(ln: OrderLine, there: list[OrderLine], doing: str) -> OrderLine | N
     if other is not None and (other.discount_pct, other.discount_reason) != (ln.discount_pct, ln.discount_reason):
         raise LinesConflict("the same item has a different discount on the two bills: align them first")
     return other
+
+
+def _lock_order(*bills: tuple[Order, int]) -> list[tuple[str, int]]:
+    """(id, version) of two bills in the one order everybody locks them: a table's own bill before a guest's (a
+    closing bill locks its parts after itself), then by id, so two opposite merges cannot deadlock."""
+    return [(o.id, ver) for o, ver in sorted(bills, key=lambda x: (x[0].part_of is not None, x[0].id))]
 
 
 def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int, *, target_id: str,
@@ -1277,8 +1336,7 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
     if owed(list(joined.values())) != before:
         raise LinesConflict("merging would change the amount owed (discount rounding): pay the bills separately")
     fired = max(src.fired_course, dst.fired_course)   # a course already called stays called
-    # Lock both headers in a fixed order (id) so two opposite merges cannot deadlock.
-    for oid, ver in sorted(((source_id, source_version), (target_id, target_version))):
+    for oid, ver in _lock_order((src, source_version), (dst, target_version)):
         _bump(s, tenant_id, oid, ver, now)
     moved = 0
     for ln in list(src.lines):
@@ -1295,6 +1353,9 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
               .values(status="merged", merged_into=target_id).execution_options(synchronize_session=False))
     s.execute(update(Order).where(Order.id == target_id, Order.tenant_id == tenant_id)
               .values(fired_course=fired).execution_options(synchronize_session=False))
+    s.flush()
+    s.expire_all()
+    hand_over(s, tenant_id, source_id, now, to_id=target_id)
     for o, ver in ((src, source_version + 1), (dst, target_version + 1)):
         events.emit(s, tenant_id=tenant_id, type="order.changed", payload={
             "order_id": o.id, "table_id": o.table_id, "status": "merged" if o is src else "open",
@@ -1304,9 +1365,11 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
     return get_order(s, tenant_id, target_id)
 
 
-def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int, *, table_id: int,
-                lines: list[tuple], actor: str, now: datetime) -> Order:
-    """Owner 08.12 ("jaga arve toodete järgi"): some items of an open bill go to another table.
+def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int, *, table_id: int | None,
+                lines: list[tuple], actor: str, now: datetime, dry: bool = False) -> tuple[Order, str] | dict:
+    """Owner 08.12 ("jaga arve toodete järgi"): some items of an open bill go to another table, or (``table_id``
+    None, owner 29.12) onto a bill of their own at the SAME table: a guest pays for what they had.
+    Returns (this bill, the id of the bill that got the items); ``dry`` only says what each would owe.
 
     A free table gets a new bill with them; a table with an open bill gets them added (the
     same rules as merging). Units the kitchen already has move first, so the moved items
@@ -1322,10 +1385,12 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
     src = get_order(s, tenant_id, order_id)
     if src.status != "open":
         raise OrderNotOpen("a partly paid or closed bill is not split: move the whole bill instead")
-    target = get_table(s, tenant_id, table_id, lock=True)
+    if table_id is None and src.table.kind != "table":
+        raise InvalidOrder("a counter sale has no table: ring it up in parts")
+    target = src.table if table_id is None else get_table(s, tenant_id, table_id, lock=True)
     if target.location_id != src.location_id:
         raise InvalidOrder("the table is in another place")
-    if target.id == src.table_id:
+    if table_id is not None and target.id == src.table_id:
         raise InvalidOrder("the items are already at this table")
     have = {ln.id: ln for ln in src.lines}
     want: dict[int, int] = {}                    # line id -> units that go
@@ -1337,8 +1402,9 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
         if want[ln.id] > ln.quantity:
             raise InvalidOrder(f"at most {ln.quantity} of this item is on the bill")
     if all(want.get(ln.id, 0) == ln.quantity for ln in src.lines):
-        raise InvalidOrder("all items chosen: move the whole bill instead")
-    dst = open_order_for_table(s, tenant_id, target.id)
+        raise InvalidOrder("all items chosen: move the whole bill instead" if table_id is not None
+                           else "all items chosen: pay the whole bill instead")
+    dst = open_order_for_table(s, tenant_id, target.id) if table_id is not None else None
     if dst is not None and dst.status != "open":
         raise OrderNotOpen(f"{target.name}: a partly paid bill takes no items")
     there = list(dst.lines) if dst is not None else []
@@ -1360,17 +1426,23 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
     dst_after = [dataclasses.replace(services.line_request(ln), quantity=ln.quantity + came.get(ln.id, 0)) for ln in there]
     dst_after += [dataclasses.replace(services.line_request(have[lid]), quantity=q)
                   for lid, q in want.items() if partner[lid] is None]
-    if owed(src_after) + owed(dst_after) != owed(src_before) + owed(dst_before):
+    stays, goes = owed(src_after), owed(dst_after)
+    if stays + goes != owed(src_before) + owed(dst_before):
         raise LinesConflict("splitting would change the amount owed (discount rounding): move the whole line or pay together")
+    if dry:
+        if src.version != expected_version:
+            raise OrderChanged(f"order changed on another device (version {src.version})")
+        return {"part_cents": goes, "left_cents": stays}
 
     if dst is not None:
         dst_version = dst.version
-        for oid, ver in sorted(((order_id, expected_version), (dst.id, dst_version))):
+        for oid, ver in _lock_order((src, expected_version), (dst, dst_version)):
             _bump(s, tenant_id, oid, ver, now)
     else:
         _bump(s, tenant_id, order_id, expected_version, now)
         dst = Order(id=str(uuid.uuid4()), tenant_id=tenant_id, location_id=target.location_id, table_id=target.id,
-                    status="open", version=1, opened_by=actor, created_at=now, updated_at=now)
+                    status="open", version=1, opened_by=actor, created_at=now, updated_at=now, fired_course=src.fired_course,
+                    part_of=(src.part_of or src.id) if table_id is None else None)
         s.add(dst)
         s.flush()
         dst_version = 0
@@ -1398,6 +1470,7 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
         s.add(OrderLineMove(tenant_id=tenant_id, from_order_id=order_id, to_order_id=dst.id, product_id=ln.product_id,
                             quantity=q, sent_quantity=moved_sent, moved_by=actor, created_at=now))
     _tickets_moved(s, tenant_id, touched, now)
+    new_id = dst.id
     for o, ver, extra in ((src, expected_version + 1, {"split_to": dst.id}),
                           (dst, dst_version + 1, {"split_from": order_id})):
         events.emit(s, tenant_id=tenant_id, type="order.changed", payload={
@@ -1408,4 +1481,4 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
     except IntegrityError:   # another device opened a bill at that table at the same moment
         s.rollback()
         raise TableOccupied(f"{target.name} got a bill meanwhile: choose it again to add the items there")
-    return get_order(s, tenant_id, order_id)
+    return get_order(s, tenant_id, order_id), new_id
