@@ -2356,7 +2356,7 @@ async function closeDrawerDialog() {
 }
 
 async function refreshDrawer() {
-  if (!S.registerId) { S.drawer = null; return; }
+  if (!S.registerId || !can('sales.read')) { S.drawer = null; return; }      // the kitchen is not told what is in the drawer
   try {
     const { data } = await api(`/api/v1/registers/${S.registerId}/drawer`);
     S.drawer = data.drawer;

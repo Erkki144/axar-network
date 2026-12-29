@@ -322,6 +322,7 @@ def test_a_cook_starts_and_ends_work_on_the_kitchen_screen(browser, auth_server,
     page.on("request", lambda r: asked.append(f"{r.method} {httpx.URL(r.url).path}"))
     pin_login(page, LIIS)
     expect(page.locator('[data-mode="kitchen"]')).to_have_attribute("aria-current", "page")
+    expect(page.locator("#announcer")).not_to_contain_text("role")        # nothing was asked that a cook is refused
     page.click("#guide-button")
     expect(page.locator("#guide-panel").get_by_text("Lukusta kassa")).to_be_visible()
     expect(page.locator("#guide-panel").get_by_text("Tagastus")).to_have_count(0)     # nothing to refund for a cook
@@ -338,7 +339,7 @@ def test_a_cook_starts_and_ends_work_on_the_kitchen_screen(browser, auth_server,
     expect(page.locator("#clock-end")).to_be_visible()
     expect(page.locator("#people-clock")).to_contain_text("Tööl")
     assert asked.count("POST /api/v1/people/punches") == 1, asked
-    assert not [a for a in asked if "/reports/" in a or a.endswith("/sales")], asked
+    assert not [a for a in asked if "/reports/" in a or a.endswith(("/sales", "/drawer"))], asked
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     pause, end = (page.locator(f"#clock-{k}").bounding_box() for k in ("break_start", "end"))
     assert end["x"] - pause["x"] - pause["width"] >= 8 or end["y"] - pause["y"] - pause["height"] >= 8, (pause, end)

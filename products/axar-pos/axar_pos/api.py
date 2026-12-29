@@ -1413,12 +1413,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             out.append({
                 "id": r.id, "code": r.code, "name": r.name,
                 "location": {"id": r.location.id, "code": r.location.code, "name": r.location.name},
-                "open_drawer": _drawer_out(d) if d else None,
+                # the cash of a till is for those who sell or see sales (owner 29.12); without the key: not told, not "closed"
+                **({"open_drawer": _drawer_out(d) if d else None} if who.can("sales.read") else {}),
             })
         return out
 
     @app.get("/api/v1/registers/{register_id}/drawer")
-    def drawer_current(register_id: int, who: Catalog, s: Db):
+    def drawer_current(register_id: int, who: SalesReader, s: Db):      # not for the kitchen (owner 29.12)
         services.get_register(s, who.tenant_id, register_id)
         d = services.get_open_drawer(s, who.tenant_id, register_id)
         return {"drawer": _drawer_out(d) if d else None}
