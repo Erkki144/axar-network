@@ -16,7 +16,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import people_costing as calc, services
+from . import events, people_costing as calc, services
 from .models import Location, Staff, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose
 from .config import Settings
 
@@ -360,6 +360,7 @@ def save_work(s: Session, tenant: str, body: WorkIn, actor: str, now: datetime, 
         created_by=actor, created_at=now)
     s.add(row); s.flush()
     jobs.link(s,tenant,body.staff_id,job.id,work_revision_id=row.id)
+    told(s,tenant,row.location_id,row.kind,row.series_id,row.revision,now)
     return row
 
 
@@ -390,6 +391,12 @@ def cost_out(r):
     return {"id":r.id,"location_id":r.location_id,"business_date":r.business_date.isoformat(),
             "category":r.category,"revision":r.revision,"amount_cents":r.amount_cents,
             "status":r.status,"note":r.note}
+
+
+def told(s, tenant, location_id, kind, ref, version, now):
+    """Open views of the week and of the working time read themselves again. Never who, when or for how much."""
+    events.emit(s, tenant_id=tenant, type="people.work.changed", payload={"kind": kind}, aggregate_type="people.work",
+                aggregate_id=ref, aggregate_version=version, location_id=location_id, now=now)
 
 
 def save_day_cost(s, tenant, body: DayCostIn, actor, now):

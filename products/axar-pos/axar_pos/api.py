@@ -2238,7 +2238,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 rows = events.events_after(s2, who.tenant_id, cur, 200)
                 head = rows[-1].recorded_seq if rows else cur  # also past events hidden by location
                 scope = who.visible_locations()  # current principal (refreshed on every re-check)
-                return head, [events.invalidation(e) for e in rows
+                return head, [events.invalidation(e, who.session_id) for e in rows
                               if scope is None or e.location_id is None or e.location_id in scope]
 
         def still_valid() -> bool:

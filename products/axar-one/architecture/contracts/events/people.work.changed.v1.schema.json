@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "axar://events/people.work.changed/1",
+  "title": "people.work.changed v1 payload",
+  "description": "A shift, a working time or a clock press was saved; open views read themselves again. Never carries the person, the hours or the pay (people_admin.told).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind"],
+  "properties": {
+    "kind": { "enum": ["plan", "attendance", "clock"] }
+  }
+}

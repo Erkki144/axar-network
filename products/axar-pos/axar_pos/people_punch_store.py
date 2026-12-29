@@ -120,6 +120,7 @@ def record(s: Session, who, body: PunchIn, settings):
     except PunchConflict as exc:
         row.state="held"; row.reason=str(exc)
     s.add(row);s.flush()
+    pa.told(s,who.tenant_id,row.location_id,"clock",row.id,1,now)
     return row
 
 

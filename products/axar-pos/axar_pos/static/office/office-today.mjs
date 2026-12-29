@@ -23,6 +23,21 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     }
   }
 
+  /** Something changed elsewhere: the new numbers take the place of the old, without a blank moment. When the server does
+   *  not answer the old ones stay, with the time they are from. */
+  async function reread(body) {
+    const mine = ++asked;
+    try {
+      const { data } = await call('/api/v1/admin/today');
+      if (mine !== asked || !body.isConnected) return;
+      const at = body.contains(document.activeElement) ? document.activeElement : null;
+      const same = at && (at.id ? `#${at.id}` : at.dataset.waits ? `[data-waits="${at.dataset.waits}"]` : null);
+      body.setAttribute('aria-live', 'off');                    // not read aloud after every sale
+      draw(body, data);
+      if (same) body.querySelector(same)?.focus({ preventScroll: true });
+    } catch { /* the next change or the button asks again */ }
+  }
+
   function draw(body, d) {
     const head = el('div', 'inv-head');
     head.append(el('div', 'section-label', `Täna, ${longDay(d.business_date)}`),
@@ -94,5 +109,5 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     return box;
   }
 
-  return { render };
+  return { render, reread };
 }
