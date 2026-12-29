@@ -1,6 +1,6 @@
 // Operational team board only. No private HR, payroll or grant changes.
-import { teamClock } from "./office-team-clock.mjs";
-import { teamPlanner } from "./office-team-plan.mjs";
+import { teamClock } from './office-team-clock.mjs';
+import { teamPlanner } from './office-team-plan.mjs';
 export function createPeopleTeamOffice({call,el,stateBox,button,field,errText,openCosts,canPlan}) {
   let day=null,place='',search='',group='places',generation=0,clockOpen=false;
   const text={published:'Avaldatud',draft:'Mustand',approved:'Kinnitatud',observed_working:'Tööl · registreeritud',
