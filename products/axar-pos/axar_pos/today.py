@@ -25,7 +25,7 @@ CLOSING_DAYS = 14           # how far back a day without its Z is looked for
 
 def _by_place(s: Session, tenant_id: str, day: date, places: set[int] | None, until: datetime | None = None) -> dict:
     out: dict[int, dict] = {}
-    for sale, at, _who, place, total, vat in _documents(s, tenant_id, day, day, places):
+    for sale, at, _who, place, total, vat, _away in _documents(s, tenant_id, day, day, places):
         if until is None or at <= until:
             _add(out.setdefault(place, dict(_ZERO)), sale, total, vat)
     return {k: _finish(v) for k, v in out.items()}

@@ -40,7 +40,7 @@ def test_every_approval_a_till_can_ask_for_has_a_name():
     actions = set(re.findall(r'"([a-z_]+)"', re.search(r'action: Literal\[("refund".*?)\]', api)[1]))
     words = (ROOT / "static/office/log-words.mjs").read_text(encoding="utf-8")
     named = set(re.findall(r"([a-z_]+): '", re.search(r"APPROVAL_ET = \{(.*?)\};", words, re.S)[1]))
-    assert len(actions) == 5 and actions - named == set()
+    assert len(actions) == 6 and actions - named == set()
 
 
 def test_a_record_is_told_with_names_money_and_days():

@@ -36,7 +36,7 @@ export const EVENT_ET = {
   'safe.form_draft': 'Enesekontrolli vormi mustand salvestatud', 'safe.observation': 'Enesekontrolli mõõtmine kirja pandud', 'safe.original_read': 'Enesekontrolli originaal avatud', 'safe.plan_published': 'Enesekontrolli plaan avaldatud',
 };
 const APPROVAL_ET = { refund: 'tagastus', drawer_close: 'kassa sulgemine vahega', drawer_cash_out: 'sularaha väljamakse',
-  order_void: 'köögile saadetud rea tühistamine', discount: 'soodustus' };
+  order_void: 'köögile saadetud rea tühistamine', bill_discount: 'kogu arve soodustus', discount: 'soodustus' };
 const DEVIATION_ET = { action: 'parandus kirja pandud', recheck: 'uuesti mõõdetud', verify: 'üle vaadatud' };
 const CONTRACT_ET = { draft: 'mustand', review: 'antud tutvumiseks', withdrawn: 'tagasi võetud' };
 export const OUTCOME_ET = { ok: 'korras', fail: 'ebaõnnestus', locked: 'lukustatud', denied: 'keelatud', refused: 'tagasi lükatud',
