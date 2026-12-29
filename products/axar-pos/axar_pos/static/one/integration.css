@@ -524,3 +524,5 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .stats-grid{gap:8px}.stat{padding:12px 16px;border-radius:12px}.stat strong{font-size:22px;margin-top:4px}.stat p{margin:4px 0 0}
 @media(min-width:981px){.stats-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .product.sold-out{background:var(--page)}
+/* The paid sale: what arrives later (kitchen number, receipt) grows downwards, „Järgmine klient“ stays where it is. */
+.overlay:has(#next-customer){align-items:start}
