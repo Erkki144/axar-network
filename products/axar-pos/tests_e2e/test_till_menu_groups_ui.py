@@ -87,5 +87,7 @@ def test_every_view_of_the_till_is_tidy(browser, srv, w, h):
         if view == "tables":
             assert p.locator("#product-module").bounding_box()["y"] - (lambda b: b["y"] + b["height"])(p.locator("#table-grid").bounding_box()) >= 12
         if view == "kitchen":
-            start, ready = p.locator(".ticket-start").first.bounding_box(), p.locator(".ticket-ready").first.bounding_box()
-            assert ready["y"] - start["y"] - start["height"] >= 8
+            # Both in one step: the remembered tickets stand first, and the server's answer draws them anew in between.
+            gap = p.evaluate("""() => document.querySelector('.ticket-ready').getBoundingClientRect().top
+                - document.querySelector('.ticket-start').getBoundingClientRect().bottom""")
+            assert gap >= 8
