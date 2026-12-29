@@ -1306,11 +1306,17 @@ function renderRegisterSelect() {
 // drawer rights, so the kitchen screen is the start). UI hint only; the server enforces.
 const MODE_PERMS = { express: ['sale'], tables: ['orders'], kitchen: ['kitchen.read'], pickup: ['kitchen.read'],
   manager: ['drawer', 'sales.read'] };
-const modeAllowed = (m) => (MODE_PERMS[m] || []).some(can);
+// The view "Vahetus" also holds everybody's own clock: whoever is signed in by name comes there to start and end work.
+const hasOwnClock = () => AUTH.mode === 'server' && !!AUTH.me?.staff_id;
+const hasPermFor = (m) => (MODE_PERMS[m] || []).some(can);
+const modeAllowed = (m) => hasPermFor(m) || (m === 'manager' && hasOwnClock());
 const firstAllowedMode = () => (!can('sale') && can('kitchen.update') ? 'kitchen' : VIEW_MODES.find(modeAllowed) || 'express');
 
 function renderNavPermissions() {
-  document.querySelectorAll('.nav-item[data-mode]').forEach((b) => { b.hidden = !modeAllowed(b.dataset.mode); });
+  document.querySelectorAll('.nav-item[data-mode]').forEach((b) => {
+    b.hidden = !modeAllowed(b.dataset.mode);
+    b.toggleAttribute('data-clock-only', !b.hidden && !hasPermFor(b.dataset.mode));   // nothing to refund there
+  });
 }
 
 function activateMode(next) {
@@ -2080,8 +2086,9 @@ async function renderManager() {
   close.addEventListener('click', closeDrawerDialog);
   actions.append(close, guideSetting());
   const salesBox = el('section'); salesBox.id = 'sales-list';
-  if(AUTH.mode==='server'&&AUTH.me?.staff_id)root.append(clockPanel({api,el,stateBox,
+  if(hasOwnClock())root.append(clockPanel({api,el,stateBox,
     staffScope:()=>AUTH.me&&AUTH.session?AUTH.me.tenant_id+':'+AUTH.me.staff_id+':'+AUTH.deviceInfo?.id:null}));
+  if (!hasPermFor('manager')) { root.append(guideSetting()); return; }   // a cook: the own clock, no drawer and no sales
   root.append(stats, actions, receiptLookup(), salesBox);
   stats.append(el('p', 'muted-p', 'Laadin aruannet…'));
   // The tenant-wide report needs a manager/owner; the sales list (for
@@ -3980,7 +3987,8 @@ async function loadWorkspace() {
   S.storageOk = storageWorks();
   S.locksOk = Boolean(globalThis.navigator?.locks && typeof navigator.locks.request === 'function');
   await refreshDrawer();
-  const view = savedView();
+  let view = savedView();
+  if (view && !hasPermFor(view.mode)) view = null;      // a cook who used the clock comes back to the kitchen screen
   BOOT.ready = true;
   const want = BOOT.wantMode; BOOT.wantMode = null;      // a view tapped while loading wins over the saved one
   renderNavPermissions();

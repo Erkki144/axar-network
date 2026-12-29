@@ -45,7 +45,7 @@ export const TASKS = [
       done: () => shown('#next-customer') },
     nextCustomer,
   ] },
-  { id: 'refund', title: 'Tagastus', available: () => shown('[data-mode="manager"]'), steps: [
+  { id: 'refund', title: 'Tagastus', available: () => shown('[data-mode="manager"]:not([data-clock-only])'), steps: [
     { text: 'Ava „Vahetus“ vasakult menüüst.', target: ['[data-mode="manager"]'], done: () => shown('#sales-list .sales-table') },
     { text: 'Leia tšekk ja vajuta selle real „Tagasta…“. Kaardimüük läheb tagasi samale kaardile.',
       target: ['#sales-list .sale-actions button:not(.sale-receipt)'], done: () => shown('#confirm-refund') || shown('#refund-paid') },

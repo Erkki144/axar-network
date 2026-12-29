@@ -24,6 +24,8 @@
 .demo-banner{background:#fff4dc;color:#7a4b06;border:1px dashed #f1cf8a;border-radius:12px;padding:10px 14px;font-size:12px;margin-bottom:14px}
 .manager-actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
 .manager-actions .secondary-btn{width:auto;margin-top:0}
+/* Pause and end of work are never next to each other without a gap: one slip of a finger would end the day. */
+#people-clock>div{display:flex;flex-wrap:wrap;gap:12px}#people-clock>div>:is(strong,p,select,.pay-state){flex:1 0 100%;margin:0}
 /* Server receipts are fixed-width text: keep their column alignment. */
 .dialog pre.receipt{white-space:pre;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.45}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #f0a92e;outline-offset:2px}

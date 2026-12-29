@@ -34,15 +34,15 @@ PIN-i iga number on vajutus. Rippvalik ja tekstiväli on kumbki üks väli. `AXA
 | Teenindaja | Letimüük: üks toode, täpne sularaha, järgmine klient | 4 | 0 |
 | Teenindaja | Laua tellimus: laud, neli toodet, kööki | 7 | 0 |
 | Teenindaja | Töö algus koos PIN-iga | 7 | 0 |
-| Kokk | Töö algus | nuppu ei ole (viga 1) | – |
+| Kokk | Töö algus koos PIN-iga | 7 | 0 |
 | Kokk | Külmiku mõõtmine, kui on juba sisse logitud | 2 | 1 |
 | Kokk | Sisselogimine telefonis enne mõõtmist (parool ja 6-kohaline kood) | 1 | 2 |
 | Kohajuht | Ühe vahetuse avaldamine | 2 | 5 |
 | Kohajuht | Kahe inimese tundide kinnitamine | 6 | 2 |
 
 ## Kolm kõige kohmakamat sammu
-1. **Koka tööpäeva algus.** Kella nuppu kokal ei ole ja mõõtmiseks on vaja eraldi telefoni sisselogimist parooli ja
-   koodiga. *Ettepanek:* köögiekraanil kohe pärast PIN-i nupp „Alusta tööd 09:00–17:00“ ja samas „Täna mõõta: 2“,
+1. **Koka tööpäeva algus.** Tööaeg on kassas vaates „Vahetus“, mõõtmiseks on aga vaja eraldi telefoni sisselogimist
+   parooli ja koodiga. *Ettepanek:* köögiekraanil kohe pärast PIN-i nupp „Alusta tööd 09:00–17:00“ ja samas „Täna mõõta: 2“,
    mõlemad sama PIN-i sessiooniga.
 2. **Vahetuse avaldamine.** Iga inimese iga päeva kohta 5 välja ja 2 vajutust; avaldamine ise on üks rippvalik teiste
    väljade seas. 8 inimest × 5 päeva = 200 välja ja 80 vajutust. *Ettepanek:* „Kopeeri eelmine nädal“, amet inimese
@@ -51,12 +51,11 @@ PIN-i iga number on vajutus. Rippvalik ja tekstiväli on kumbki üks väli. `AXA
    „Kinnita täpselt see tööaeg“. *Ettepanek:* pausi reegel tuleb töötingimustest, plaaniga klappivad päevad ühe nupuga
    „Kinnita kõik plaanipärased“; üksikult jäävad ainult erinevused.
 
-## Leitud vead
-1. **Kokk ei saa kassas ega köögiekraanil tööle tulekut märkida.** Kella paneel on ainult vaates „Vahetus“
-   (`axar_pos/static/one/app.mjs`, `renderManager`), aga `MODE_PERMS.manager = ['drawer', 'sales.read']` (sama fail,
-   rida 1307–1308) ja rollil `kitchen` neid õigusi ei ole (`axar_pos/auth.py`, `PERMISSIONS`). Server koka päringu
-   `/api/v1/people/punches` võtab vastu, seega puudub ainult nupp. Test saadab koka eest sama päringu tema enda
-   sessiooniga ja trükib selle välja (`clock_without_a_button`). Kui nupp tekib, kasutab test seda ise.
+## Leitud ja parandatud viga
+1. **F184: kokk ei saanud kassas ega köögiekraanil tööle tulekut märkida.** Kella paneel on vaates „Vahetus“, aga seda
+   pakuti ainult neile, kellel on sahtli või müügi õigus; server oleks koka päringu vastu võtnud. Nüüd näeb seda vaadet
+   igaüks, kes on oma nimega sisse loginud; ilma sahtli ja müügi õiguseta on seal ainult oma tööaeg. Järgmisel
+   sisselogimisel avaneb kokal jälle köögivaade. Test: `test_kitchen_workflow_ui.py::test_a_cook_starts_and_ends_work_on_the_kitchen_screen`.
 
 ## Mida see test ei tõesta
 - päris kaarditerminal (makse on simuleeritud), printer, sahtli avanemine, päris tahvlid, telefonid ja võrk;

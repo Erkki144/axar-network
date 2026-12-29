@@ -27,6 +27,7 @@ import sys
 import time
 
 import httpx
+import pytest
 from playwright.sync_api import expect
 
 from axar_pos import auth
@@ -309,3 +310,46 @@ def test_waiter_sees_no_drawer_button_and_is_told_who_opens_the_till(browser, au
         expect(page.locator(f'.nav-item[data-mode="{mode}"]')).to_be_visible()
     assert errors == [], errors
     page.context.close()
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (390, 844)], ids=["screen", "phone"])
+def test_a_cook_starts_and_ends_work_on_the_kitchen_screen(browser, auth_server, size):  # noqa: F811
+    """F184: the clock is in "Vahetus", which was offered only to those who sell. A cook gets it with nothing else in it."""
+    add_cook(auth_server)
+    errors: list[str] = []
+    page = device(browser, auth_server, "KASSA2", "Köögiekraan", {"width": size[0], "height": size[1]}, errors)
+    asked: list[str] = []
+    page.on("request", lambda r: asked.append(f"{r.method} {httpx.URL(r.url).path}"))
+    pin_login(page, LIIS)
+    expect(page.locator('[data-mode="kitchen"]')).to_have_attribute("aria-current", "page")
+    page.click("#guide-button")
+    expect(page.locator("#guide-panel").get_by_text("Lukusta kassa")).to_be_visible()
+    expect(page.locator("#guide-panel").get_by_text("Tagastus")).to_have_count(0)     # nothing to refund for a cook
+    page.reload()                                                         # the guide is gone, the cook is still signed in
+    expect(page.locator("#kds-grid")).to_be_visible()
+
+    page.click('[data-mode="manager"]')
+    start = page.locator("#clock-start")
+    expect(start).to_be_visible()
+    for other in ("#report", "#close-drawer", "#sales-list", "#receipt-lookup"):
+        expect(page.locator(other)).to_have_count(0)
+    asked.clear()
+    start.dblclick()
+    expect(page.locator("#clock-end")).to_be_visible()
+    expect(page.locator("#people-clock")).to_contain_text("Tööl")
+    assert asked.count("POST /api/v1/people/punches") == 1, asked
+    assert not [a for a in asked if "/reports/" in a or a.endswith("/sales")], asked
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    pause, end = (page.locator(f"#clock-{k}").bounding_box() for k in ("break_start", "end"))
+    assert end["x"] - pause["x"] - pause["width"] >= 8 or end["y"] - pause["y"] - pause["height"] >= 8, (pause, end)
+    shot(page, f"cook-clock-{size[0]}")
+
+    # the clock does not become the cook's first screen: the tickets are there after the next sign-in
+    page.locator("#lock-button:visible, #lock-top:visible").first.click()
+    pin_login(page, LIIS)
+    expect(page.locator('[data-mode="kitchen"]')).to_have_attribute("aria-current", "page")
+    page.click('[data-mode="manager"]')
+    page.wait_for_timeout(1200)                          # the clock counts whole seconds; a shift is longer than one
+    page.click("#clock-end")
+    expect(page.locator("#clock-start")).to_be_visible()
+    assert errors == []

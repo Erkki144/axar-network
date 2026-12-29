@@ -137,7 +137,7 @@ class Day:
 
     def __init__(self, browser, srv, clock):
         self.browser, self.srv, self.clock = browser, srv, clock
-        self.errors, self.effort, self.gaps = [], {}, []
+        self.errors, self.effort = [], {}
         self.pin, self.secret, self.used, self.staff, self.place, self.device = {}, {}, {}, {}, {}, {}
         self.tenant = None
 
@@ -488,8 +488,6 @@ def clock(day, page, who, hhmm, kind, lose=False):
         day.sign_in(page, who)
         if who == "Liis":                               # the menu is hers once the sales view is gone from it
             expect(page.locator('[data-mode="express"]')).to_be_hidden()
-        if who == "Liis" and not page.locator('[data-mode="manager"]').is_visible():
-            return clock_without_a_button(day, page, who, kind)
         hand = Hand(page)
         hand.press('[data-mode="manager"]')
         button = page.locator(f"#clock-{kind}")
@@ -506,18 +504,6 @@ def clock(day, page, who, hhmm, kind, lose=False):
     if kind == "start":
         hand.presses += len(day.pin[who]) + 1           # the PIN and "Logi sisse"
         day.effort["clock_in"] = hand
-
-
-def clock_without_a_button(day, page, who, kind):
-    """KNOWN GAP (docs/discovery/shared-day.md, fault 1): the clock is in the view "Vahetus", which a cook is not
-    offered. The day goes on with the request the button would send, sent twice; with a button this is not used."""
-    day.gaps.append(f"{who}: {kind}")
-    state = ask_till(page, "GET", "/api/v1/people/punches")["body"]
-    body = {"request_key": str(uuid.uuid4()), "kind": kind}
-    if kind == "start":
-        body["plan_revision_id"] = state["plans"][0]["id"]
-    first, again = (ask_till(page, "POST", "/api/v1/people/punches", body) for _ in range(2))
-    assert first["status"] == again["status"] == 201 and first["body"]["id"] == again["body"]["id"], (first, again)
 
 
 def liis_measures_the_fridges(day, invite):
@@ -939,7 +925,7 @@ def test_a_shared_day_from_an_empty_install_to_the_owners_result(browser, tmp_pa
             assert any(d.startswith(f"A.{where}:") for d in oracle.differences(oracle.expected(wrong), seen)), mistake
         assert day.errors == [], day.errors
         report = {k: {"presses": h.presses, "fields": h.fields} for k, h in day.effort.items()}
-        print(json.dumps({"effort": report, "clock_without_a_button": day.gaps}, ensure_ascii=False, indent=1))
+        print(json.dumps({"effort": report}, ensure_ascii=False, indent=1))
         if os.environ.get("AXAR_UX_REPORT"):
             Path(os.environ["AXAR_UX_REPORT"]).write_text(json.dumps(report, indent=1), encoding="utf-8")
     finally:
