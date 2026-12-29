@@ -36,6 +36,7 @@
     <aside class="checkout" id="checkout-panel" aria-label="Ostukorv">
       <div class="checkout-heading"><div><p class="eyebrow">AKTIIVNE TELLIMUS</p><h2 id="basket-title">Kassamüük</h2></div><span class="basket-count" id="basket-count">0</span></div>
       <div class="dining" id="dining" role="group" aria-label="Kas klient sööb kohapeal või võtab kaasa" hidden><button type="button" id="dine-here" aria-pressed="true">Kohapeal</button><button type="button" id="dine-away" aria-pressed="false">Kaasa</button></div>
+      <div class="bill-chips" id="bill-chips" role="group" aria-label="Selle laua arved" hidden></div>
       <div class="basket-items" id="basket-items"></div>
       <div class="basket-footer">
         <div class="summary-line"><span>Kaubad kokku</span><strong id="subtotal">0,00 €</strong></div>
@@ -53,7 +54,7 @@
         <button id="send-button" class="secondary-btn send-btn" hidden>Saada kööki <span aria-hidden="true">↗</span></button>
         <button id="fire-course-button" class="secondary-btn send-btn fire-btn" type="button" hidden>Saada käik 2 <span aria-hidden="true">↗</span></button>
         <button id="table-delivered-button" class="secondary-btn delivered-btn" type="button" hidden>Märgi toit lauda viiduks</button>
-        <button id="table-move-button" class="secondary-btn" type="button" hidden>⇄ Tõsta teise lauda / ühenda arved</button>
+        <div class="pay-more"><button id="show-bill" class="secondary-btn" type="button" hidden>Arve kliendile</button><button id="table-move-button" class="secondary-btn" type="button" hidden>⇄ Tõsta / ühenda</button></div>
         <button id="table-release-button" class="secondary-btn" type="button" hidden>Vabasta laud</button>
         <p class="payment-warning">Simuleeritud maksed (sularaha, DEMO-kaardi terminal, pank) – pärismakseid ei töödelda.</p>
       </div>

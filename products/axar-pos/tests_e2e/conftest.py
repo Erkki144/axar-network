@@ -196,6 +196,14 @@ def phone(browser, server):
 
 
 @pytest.fixture
+def laptop(browser, server):
+    page = _page(browser, server, 1366, 768)
+    yield page
+    assert page.errors == [], page.errors
+    page.context.close()
+
+
+@pytest.fixture
 def tablet(browser, server):
     page = _page(browser, server, 1024, 768)
     yield page

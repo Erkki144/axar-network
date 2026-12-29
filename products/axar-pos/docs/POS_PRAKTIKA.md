@@ -69,7 +69,7 @@ Levinud nupud ja käitumine:
 - Ostukorvi all on kaks suurt nuppu, **Sularaha** ja **Kaart**. Nende all on **„Jaga arve · osa
   sularahas, osa kaardiga“**.
 - Makseekraani ülaosas on suurelt „JÄÄK TASUDA“. Makseviisid on ikoonidega nupud.
-- Saab valida „Kogu jääk“, „Jaga 2/3/4“ või sisestada summa käsitsi.
+- Saab valida „Kogu jääk“, jagada võrdselt või toodete kaupa (vt 4.6) või sisestada summa käsitsi.
 - Sularaha all on kiirnupud (Täpne, 10, 20, 50 €) ja suur „Tagasi anda“.
 - Kinnitusnupp ütleb, mis juhtub: „Võta sularaha 5,00 € · jääk jääb“, „Saada terminali 8,60 €“.
 - Pärast osamakset valib ekraan ülejäänule teise makseviisi ise (sularaha järel kaart ja vastupidi).
@@ -188,7 +188,28 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 - **Ei ole veel kaetud:** füüsiline printimine. Printeri nimi on köögi juures kirjas ja näha
   piletiridadel ning köögiekraanil; printeri riistvara ja ühendusviis on omaniku otsus.
 
-### 4.6 Arve jagamine toodete järgi (08.12, PR pos-split-bill)
+### 4.6 Arve jagamine
+
+**Samas lauas, igaüks maksab oma (29.12).** Laua nupp „Jaga arve“ avab kolm viisi:
+
+- **Summa:** osa sularahas, osa kaardiga, nagu varem.
+- **Võrdselt:** vali inimeste arv (2–20). Kassa pakub iga maksja summa ja viimane maksab täpselt jäägi.
+- **Toodete kaupa:** puuduta, mida inimene sõi ja jõi. Server näitab kohe tema summat ja lauale jäävat summat.
+  „Võta tasu“ teeb nendest toodetest samas lauas eraldi arve ja avab makse. Pärast tšekki viib „Järgmine maksja
+  samas lauas“ kohe järgmise valikuni.
+
+Ühel laual võib olla mitu arvet korraga. Need on korvi kohal nuppudena, igaühel oma jääk; laua kaardil on kirjas
+„2 arvet“. Maksta võib suvalises järjekorras: laud vabaneb alles siis, kui kõik arved on makstud. Laud liigub teise
+kohta koos kõigi arvetega. Maksmata eraldi arve saab nupuga „Ühenda“ laua arvele tagasi panna. Köök toidu kohta midagi
+uut ei saa ja „viidud“ märgib kogu laua toidu.
+
+**„Arve kliendile“** näitab või prindib arve enne maksmist. Sellel on kirjas „EI OLE TŠEKK“; müüki see ei tee.
+
+Reeglid: üks laua oma arve ja selle osad (`orders.part_of`, migratsioon 0107). Kui laua arve makstakse enne osi, saab
+vanimast osast laua arve (`orders.hand_over`). Testid: `tests/test_bills_of_a_table.py`,
+`tests_e2e/test_bills_of_a_table_ui.py`.
+
+**Tooted teise lauda (08.12, PR pos-split-bill)**
 
 - Laua nupp **„Tõsta / ühenda“** avab dialoogi, kus on kaks valikut: **„Kogu arve“** (nagu
   varem) ja **„Valitud tooted“**. Teise valikuga valib ettekandja + / − nuppudega, mitu tükki

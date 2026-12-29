@@ -1178,7 +1178,7 @@ function saveBasket() {
 function saveView() {
   try {
     sessionStorage.setItem(SS_VIEW, JSON.stringify({ v: 1, registerId: S.registerId, staff: AUTH.me?.staff_id ?? null,
-      at: Date.now(), mode: S.mode, tableId: S.mode === 'tables' ? S.tableId : null }));
+      at: Date.now(), mode: S.mode, tableId: S.mode === 'tables' ? S.tableId : null, billId: S.mode === 'tables' ? S.order?.id ?? null : null }));
   } catch { /* private mode: the till still works, it just starts on the counter screen */ }
 }
 
@@ -1187,15 +1187,17 @@ function savedView() {
   try { rec = JSON.parse(sessionStorage.getItem(SS_VIEW) || 'null'); } catch { rec = null; }
   if (!rec || rec.v !== 1 || rec.registerId !== S.registerId || rec.staff !== (AUTH.me?.staff_id ?? null)
       || typeof rec.at !== 'number' || Date.now() - rec.at > BASKET_MAX_AGE_MS || !VIEW_MODES.includes(rec.mode)) return null;
-  return { mode: rec.mode, tableId: rec.mode === 'tables' && Number.isInteger(rec.tableId) && rec.tableId > 0 ? rec.tableId : null };
+  const at = rec.mode === 'tables' && Number.isInteger(rec.tableId) && rec.tableId > 0;
+  return { mode: rec.mode, tableId: at ? rec.tableId : null, billId: at && typeof rec.billId === 'string' ? rec.billId : null };
 }
 
 /** Re-open the table that was open before the reload - only while it still has an open bill (never creates one). */
-async function restoreTable(id) {
+async function restoreTable(id, billId) {
   await loadTables();
   const tb = S.tables.find((x) => x.id === id);
   if (S.mode !== 'tables' || S.tableId || !tb?.open_order) { saveView(); return; }
-  selectTable(id);
+  if (billId && tb.open_order.versions?.[billId]) openAtTable(id, () => api(`/api/v1/orders/${billId}`));   // the guest's bill that was open
+  else selectTable(id);
 }
 
 /** Put back a saved basket of THIS register; anything unknown or out of range is dropped. */
@@ -1358,6 +1360,8 @@ function renderBasket() {
   $('send-button').hidden = !tableMode;
   renderDeliveredButton();
   $('table-move-button').hidden = !tableMode || !S.order || !lines.length;
+  $('show-bill').hidden = $('table-move-button').hidden;
+  drawBillChips();
   $('table-move-button').disabled = S.orderBusy;
   $('table-release-button').hidden = !tableMode || S.order?.status !== 'open' || lines.length > 0;
   $('table-release-button').disabled = S.orderBusy;
@@ -1464,7 +1468,7 @@ function renderTotals() {
   const split = $('split-button');
   // Express (S1): card / transfer go through the register's hidden express bill.
   split.hidden = !tills;
-  split.textContent = partly ? 'Jääk: sularaha, kaart või ülekanne' : 'Jaga makse';
+  split.textContent = partly ? 'Jääk: sularaha, kaart või ülekanne' : S.mode === 'tables' ? 'Jaga arve' : 'Jaga makse';
   split.disabled = pay.disabled && !resuming;
   const all = S.mode === 'tables' ? S.order?.lines || [] : [];
   const off = S.mode === 'express' ? S.off && { discount_pct: S.off.pct, discount_reason: S.off.reason, discount_text: S.off.text }
@@ -1597,8 +1601,8 @@ function activateMode(next) {
   scheduleQuote();
 }
 
-/** What the tiles are built from. The price and „otsas“ are left out: paintProduct writes them on the tiles that stand. */
-const menuShape = () => JSON.stringify(S.products.map((p) => ({ ...p, price_cents: 0, sold_out: false })));
+/** What the tiles are built from: also the published menu's own order and names, and its warning. The price and „otsas“ are left out: paintProduct writes them on the tiles that stand. */
+const menuShape = () => JSON.stringify([S.menuKnown, S.menu, S.menuProblem, S.products.map((p) => ({ ...p, price_cents: 0, sold_out: false }))]);
 let menuDrawn = '';
 
 function renderProductGrid(root) {
@@ -1833,7 +1837,7 @@ function renderTableGrid() {
     const word = [{ paying: 'Osaliselt tasutud', ready: 'Valmis – vii lauda', kitchen: 'Köögis', open: 'Arve avatud' }[state],
       state === 'ready' && o.cooking ? 'köögis veel' : '', paid && state !== 'paying' ? 'Osaliselt tasutud' : ''].filter(Boolean).join(' · ');
     const head = el('strong', null, tb.name);
-    b.append(head, el('small', null, o ? `${word} · ${count} tk${mins != null ? ` · ${mins} min` : ''}` : `Vaba${tb.seats ? ` · ${tb.seats} kohta` : ''}`));
+    b.append(head, el('small', null, o ? `${word} · ${o.bills > 1 ? `${o.bills} arvet · ` : ''}${count} tk${mins != null ? ` · ${mins} min` : ''}` : `Vaba${tb.seats ? ` · ${tb.seats} kohta` : ''}`));
     b.setAttribute('aria-label', `${tb.name}: ${o ? `${word}, ${count} toodet` : 'vaba'}${tb.seats ? `, ${tb.seats} kohta` : ''}`);
     b.addEventListener('click', () => selectTable(tb.id));
     grid.append(b);
@@ -1848,11 +1852,19 @@ function setOrderMessage(text, cls = '') {
   drawTables();
 }
 
+/** {bill: version} of every unpaid bill at this bill's table, as this till last read them. */
+const billVersions = (o) => Object.fromEntries([...(o.bills?.length ? o.bills : [o])].map((x) => [x.id, x.id === o.id ? o.version : x.version]));
+
 /** Keep the table card's item count in step with our own edits until the next poll. */
 function syncTableSummary() {
   if (!S.order) return;
   const tb = S.tables.find((x) => x.id === S.order.table_id);
-  if (tb) tb.open_order = { ...(tb.open_order || { state: 'open', opened_at: new Date().toISOString() }), id: S.order.id, version: S.order.version, status: S.order.status, item_count: S.order.lines.reduce((n, l) => n + l.quantity, 0) };
+  if (!tb) return;
+  const others = (S.order.bills || []).filter((x) => x.id !== S.order.id);    // guests' own bills at the same table
+  const count = S.order.lines.reduce((n, l) => n + l.quantity, 0);
+  tb.open_order = { ...(tb.open_order || { state: 'open', opened_at: new Date().toISOString() }), versions: billVersions(S.order), bills: others.length + 1,
+    ...(others.length ? {} : { id: S.order.id, version: S.order.version, status: S.order.status }),
+    item_count: others.reduce((n, x) => n + x.item_count, count) };
 }
 
 function refreshTableView() {
@@ -1891,7 +1903,7 @@ async function refreshTables() {
   let changed = false;
   if (S.order && !S.orderBusy && !paymentLocked()) {
     const summary = S.tables.find((x) => x.id === S.order.table_id)?.open_order;
-    if (!summary || summary.id !== S.order.id || summary.version !== S.order.version) {
+    if (!summary || JSON.stringify(summary.versions) !== JSON.stringify(billVersions(S.order))) {
       const before = S.order?.version;
       await reloadOrder();
       changed = S.order?.version !== before || !S.order;
@@ -1903,9 +1915,66 @@ async function refreshTables() {
   if (changed) { drawBasket(); scheduleQuote(); }
 }
 
+/** Several bills at one table (owner 29.12): one tap between them, each with what it still owes. */
+function drawBillChips() {
+  const box = $('bill-chips'), bills = S.mode === 'tables' ? S.order?.bills || [] : [];
+  box.hidden = !bills.length;
+  box.replaceChildren(...bills.map((x, i) => {
+    const b = el('button'); b.type = 'button'; b.dataset.bill = x.id;
+    b.append(`Arve ${i + 1}${x.status === 'partially_paid' ? ' · osaliselt tasutud' : ''}`, el('strong', null, formatEuro(x.remaining_cents)));
+    b.setAttribute('aria-pressed', String(x.id === S.order.id)); b.disabled = S.orderBusy;
+    b.addEventListener('click', () => { if (x.id !== S.order?.id) selectBill(x.id); });
+    return b;
+  }));
+  if (!bills.length || !S.order.part_of || S.order.status !== 'open') return;
+  const back = el('button', null, '↩ Ühenda'); back.type = 'button'; back.setAttribute('aria-label', 'Ühenda laua arvega'); back.id = 'bill-back'; back.disabled = S.orderBusy;
+  back.addEventListener('click', putBillBack);
+  box.append(back);
+}
+
+const selectBill = (id) => openAtTable(S.tableId, () => api(`/api/v1/orders/${id}`));
+
+/** A guest's bill that nobody has paid goes back onto the table's bill. */
+function putBillBack() {
+  if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne arvete ühendamist.'); return; }
+  S.orderQueue = S.orderQueue.then(async () => {
+    const o = S.order;
+    if (!o?.part_of || S.orderBusy) return;
+    S.orderBusy = true; drawBasket();
+    try {
+      const { data: whole } = await api(`/api/v1/orders/${o.part_of}`);
+      const { data } = await api(`/api/v1/orders/${o.id}/merge`, { method: 'POST', body: { version: o.version, target_order_id: whole.id, target_version: whole.version } });
+      S.orderGen++; S.order = data; S.kitchenPending = null;
+      setOrderMessage('Tooted on tagasi laua arvel.', 'ok');
+    } catch (e) {
+      setOrderMessage(`Ei saanud ühendada: ${(e instanceof ApiError && MOVE_ERRORS[e.code]) || e.message}`, 'error');
+      await reloadOrder();
+    } finally { S.orderBusy = false; }
+    refreshTableView();
+  }).catch(() => { S.orderBusy = false; });
+}
+
+/** The bill as the guest may see it before paying, on the screen or on paper. Not a receipt. */
+async function showBill() {
+  const o = S.order;
+  if (S.mode !== 'tables' || !o) return;
+  await S.orderQueue;                                   // what was just tapped is on the bill
+  openModal(async (c) => {
+    const title = el('h2', null, `Arve kliendile: ${o.table_name}`); title.id = 'dialog-title';
+    const text = el('pre', 'receipt print-area', 'Laadin arvet…'); text.id = 'bill-text';
+    const print = el('button', 'primary-btn', 'Prindi'); print.type = 'button'; print.id = 'bill-print'; print.disabled = true;
+    print.addEventListener('click', printReport);
+    c.append(title, text, print);
+    try { text.textContent = (await api(`/api/v1/orders/${o.id}/bill.txt`)).data; print.disabled = false; }
+    catch (e) { text.textContent = `Arvet ei saanud laadida: ${e.message}`; }
+  });
+}
+
 /** Opening the bill goes through the same queue as edits, so taps made right
  * after choosing a table are applied to that table's bill, not dropped. */
-function selectTable(id) {
+const selectTable = (id) => openAtTable(id, () => api(`/api/v1/tables/${id}/order`, { method: 'POST' }));   // get-or-create
+
+function openAtTable(id, read) {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne laua vahetamist.'); return; }
   const gen = ++S.orderGen; // drop edits queued for the previous bill
   S.tableId = id; S.order = null; S.kitchenPending = null; S.orderMsg = { text: '', cls: '' };
@@ -1914,9 +1983,9 @@ function selectTable(id) {
   S.orderQueue = S.orderQueue.then(async () => {
     if (gen !== S.orderGen) return;
     try {
-      const { data } = await api(`/api/v1/tables/${id}/order`, { method: 'POST' }); // get-or-create
+      const { data } = await read();
       if (gen !== S.orderGen) return;
-      S.order = data;
+      S.order = data; saveView();
       announce(`Valitud ${data.table_name}`);
     } catch (e) {
       if (gen !== S.orderGen) return;
@@ -1932,7 +2001,7 @@ function selectTable(id) {
 function renderDeliveredButton() {
   const b = $('table-delivered-button');
   const mine = S.mode === 'tables' && S.order && S.tables.find((x) => x.id === S.order.table_id)?.open_order;
-  b.hidden = !(mine && mine.id === S.order.id && mine.state === 'ready');
+  b.hidden = !(mine && (mine.id === S.order.id || mine.versions?.[S.order.id]) && mine.state === 'ready');
   b.disabled = Boolean(S.deliverBusy);
 }
 
@@ -2939,14 +3008,115 @@ async function freshQuote() {
 
 function newBill(orderId, cartKeyValue, method, split, state) {
   return { orderId, cartKey: cartKeyValue, data: null, method, split: Boolean(split), amount: null, tendered: null,
-    simulate: 'approved', customer: '', key: null, bodySig: null, body: null, state, error: '', note: '', loadSeq: 0 };
+    simulate: 'approved', customer: '', key: null, bodySig: null, body: null, state, error: '', note: '', loadSeq: 0,
+    how: 'sum', people: 2, done: 0, pick: {}, pickSeq: 0, owes: null, pickError: '', whole: false, after: '' };
 }
 
-async function openBillPayment(method = 'cash', split = false) {
+/** One guest's share when the rest is shared evenly: whole cents, cash in 5 cents, the last one pays what is left. */
+function evenShare(b) {
+  const left = b.people - b.done, rest = b.data.remaining_cents;
+  if (left <= 1) return rest;
+  const share = Math.ceil(rest / left);
+  return Math.min(rest, b.method === 'cash' ? Math.ceil(share / 5) * 5 : share);
+}
+
+/** The lines of the bill in the payment dialog, when a guest's items can be put on a bill of their own. */
+const pickLines = (b) => (S.mode === 'tables' && S.order?.id === b.orderId && b.data?.status === 'open'
+  && S.order.lines.reduce((n, ln) => n + ln.quantity, 0) > 1 ? S.order.lines : []);
+
+const pickedBody = (b) => ({ version: S.order.version, lines: S.order.lines.filter((ln) => b.pick[ln.line_id] > 0)
+  .map((ln) => ({ product_id: ln.product_id, line_id: ln.line_id, quantity: b.pick[ln.line_id] })) });
+
+const splitError = (e) => (e instanceof ApiError && e.code === 'order_changed' ? 'arvet muudeti teises seadmes – vaata valik üle'
+  : e instanceof ApiError && /amount owed/.test(e.message) ? 'jagamine muudaks makstavat summat (soodustuse ümardus) – vali kogu rida või makske koos' : e.message);
+
+/** What the chosen items and the rest would owe: the server counts, a later tap makes an earlier answer void. */
+async function previewPick(b) {
+  const seq = ++b.pickSeq;
+  b.owes = null; b.pickError = '';
+  const { lines, version } = pickedBody(b);
+  const units = lines.reduce((n, x) => n + x.quantity, 0);
+  b.whole = units > 0 && units === S.order.lines.reduce((n, ln) => n + ln.quantity, 0);
+  if (units && !b.whole) {
+    try {
+      const { data } = await api(`/api/v1/orders/${b.orderId}/split/preview`, { method: 'POST', body: { version, lines } });
+      if (S.bill !== b || seq !== b.pickSeq) return;
+      b.owes = data;
+    } catch (e) {
+      if (S.bill !== b || seq !== b.pickSeq) return;
+      b.pickError = splitError(e);
+      if (e instanceof ApiError && e.code === 'order_changed') { await reloadOrder(); b.pick = {}; }
+    }
+  }
+  if (S.bill === b && seq === b.pickSeq && b.how === 'items' && b.state === 'input') renderBill($('modal-content'));
+}
+
+/** Item by item: a tap gives one to the guest who is paying now. */
+function renderPick(c, b) {
+  const list = el('ul', 'split-pick'); list.id = 'split-pick';
+  for (const ln of pickLines(b)) {
+    const p = product(ln.product_id), n = b.pick[ln.line_id] || 0, name = p ? lineName(p, ln) : `#${ln.product_id}`;
+    const set = (q) => { b.pick[ln.line_id] = q; previewPick(b); renderBill(c); };
+    const li = el('li', n ? 'on' : '');
+    const add = el('button', 'pick', name); add.type = 'button'; add.dataset.pick = String(ln.line_id);
+    add.append(el('small', null, ln.quantity > 1 ? `${ln.quantity} tk arvel` : '1 tk arvel'));
+    add.setAttribute('aria-label', `${name}: ${n} / ${ln.quantity}, puuduta, et lisada`);
+    add.disabled = b.state !== 'input';
+    add.addEventListener('click', () => set(n < ln.quantity ? n + 1 : ln.quantity > 1 ? n : 0));
+    const less = el('button', 'less', '−'); less.type = 'button'; less.setAttribute('aria-label', `Vähem: ${name}`); less.dataset.less = String(ln.line_id);
+    less.disabled = !n || b.state !== 'input'; less.addEventListener('click', () => set(n - 1));
+    li.append(add, el('span', 'n', `${n} / ${ln.quantity}`), less);
+    list.append(li);
+  }
+  const picked = Object.values(b.pick).some((q) => q > 0);
+  const sums = el('div', 'bill-sums');
+  for (const [id, label, cents] of [['pick-part', 'Tema arve', b.owes?.part_cents], ['pick-left', 'Lauale jääb', b.owes?.left_cents]]) {
+    const row = el('div', 'summary-line'), v = el('strong', null, cents == null ? '—' : formatEuro(cents)); v.id = id;
+    row.append(el('span', null, label), v); sums.append(row);
+  }
+  c.append(el('p', 'muted', 'Puuduta, mida see inimene sõi ja jõi.'), list, sums);
+  if (b.whole) c.append(el('p', 'muted', 'Kõik on valitud: võta terve arve tasu vaates „Summa“.'));
+  if (b.pickError) c.append(stateBox('error', `Ei õnnestunud: ${b.pickError}`));
+  if (b.state === 'splitting') c.append(stateBox('busy', 'Teen eraldi arvet…'));
+  const go = el('button', 'primary-btn', b.owes ? `Võta tasu ${formatEuro(b.owes.part_cents)}` : picked && !b.whole && !b.pickError ? 'Arvutan…' : 'Vali tooted');
+  go.type = 'button'; go.id = 'split-pay'; go.disabled = !b.owes || b.state !== 'input';
+  go.addEventListener('click', () => takePicked(b));
+  c.append(go);
+}
+
+/** The chosen items become a bill of their own at this table, and its payment opens at once. */
+function takePicked(b) {
+  if (!b.owes || b.state !== 'input' || S.orderBusy) return;
+  const body = pickedBody(b);
+  b.state = 'splitting'; S.orderBusy = true; renderBill($('modal-content'));
+  S.orderQueue = S.orderQueue.then(async () => {
+    try {
+      const { data } = await api(`/api/v1/orders/${b.orderId}/split`, { method: 'POST', body });
+      if (S.order?.id === data.id) S.order = data;           // the chips know the new bill even if the next read fails
+      const { data: mine } = await api(`/api/v1/orders/${data.split_to}`);
+      S.orderGen++; S.order = mine; S.kitchenPending = null; saveView();
+      S.orderBusy = false;
+      if (S.bill !== b) return;
+      S.bill = newBill(mine.id, `order:${mine.id}`, b.method, false, 'loading');
+      S.bill.after = 'items';                                // the next guest is asked the same way
+      renderBill($('modal-content'));
+      await loadBill();
+    } catch (e) {
+      S.orderBusy = false;
+      b.pick = {}; b.owes = null; b.state = 'input';
+      b.pickError = e instanceof NetworkError ? 'vastus jäi saamata – vaata laua arveid, enne kui uuesti jagad' : splitError(e);
+      await reloadOrder();
+      if (S.bill === b && !$('modal').hidden) renderBill($('modal-content'));
+    } finally { S.orderBusy = false; refreshTableView(); }
+  }).catch(() => { S.orderBusy = false; });
+}
+
+async function openBillPayment(method = 'cash', split = false, how = 'sum') {
   const order = S.order;
   if (S.mode !== 'tables' || !order || S.orderBusy) return;
   if (!(S.bill && S.bill.orderId === order.id && S.bill.state === 'unconfirmed')) {
     S.bill = newBill(order.id, cartKey(), method, split || order.status === 'partially_paid', 'loading');
+    S.bill.how = how;
   }
   openModal(renderBill);
   await loadBill();
@@ -3093,7 +3263,9 @@ function renderBill(c) {
   c.replaceChildren();
   const d = b.data;
   const partly = d && d.status === 'partially_paid';
-  const heading = b.split || partly ? (partly ? 'Arve jääk' : 'Jaga arve') : b.method === 'card' ? 'Kaardimakse' : 'Arve tasumine';
+  const at = S.mode === 'tables' && S.order?.id === b.orderId ? S.order : null, nr = (at?.bills || []).findIndex((x) => x.id === b.orderId) + 1;
+  const heading = (b.split || partly ? (partly ? 'Arve jääk' : 'Jaga arve') : b.method === 'card' ? 'Kaardimakse' : 'Arve tasumine')
+    + (nr ? ` · arve ${nr}` : '');
   const title = el('h2', null, heading); title.id = 'dialog-title';
   c.append(title, el('p', 'muted', 'Summad arvutab server. Kaart ja pank on SIMULEERITUD – päris raha ei liigu.'));
   if (!d) { c.append(b.state === 'error' ? stateBox('error', `Arvet ei saanud laadida: ${b.error}`) : stateBox('busy', 'Laadin arvet…')); return; }
@@ -3140,7 +3312,27 @@ function renderBill(c) {
   }
   if (d.in_flight_cents) c.append(stateBox('unconfirmed', 'Kaardimakse vastus jäi saamata. Ära küsi kliendilt sama summat uuesti – vajuta „Küsi terminalist“.'));
   if (b.note) c.append(stateBox('ok', b.note));
-  if (b.split && !d.payments.length) {
+  // Three ways to share (owner 29.12): any sum, evenly, or each what they had.
+  const ways = b.split && !b.after ? [['sum', 'Summa'], ['even', 'Võrdselt'], ...(pickLines(b).length ? [['items', 'Toodete kaupa']] : [])] : [];
+  if (b.how === 'items' && !pickLines(b).length && b.state !== 'splitting') b.how = 'sum';
+  if (ways.length) {
+    const tabs = el('div', 'split-how'); tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'Kuidas jagada');
+    tabs.style.gridTemplateColumns = `repeat(${ways.length}, 1fr)`;
+    for (const [v, txt] of ways) {
+      const t = el('button', null, txt); t.type = 'button'; t.dataset.how = v; t.setAttribute('aria-pressed', String(b.how === v));
+      t.disabled = !['input', 'error'].includes(b.state);
+      t.addEventListener('click', () => {
+        if (b.how === v) return;
+        b.how = v; b.done = 0; b.tendered = null; b.state = 'input'; b.error = ''; b.note = '';
+        b.amount = v === 'even' ? evenShare(b) : d.remaining_cents;
+        renderBill(c);
+      });
+      tabs.append(t);
+    }
+    c.append(tabs);
+  }
+  if (b.how === 'items') { renderPick(c, b); return; }
+  if (b.how === 'sum' && b.split && !d.payments.length) {
     const steps = el('ol', 'bill-steps');
     steps.append(el('li', null, 'Vali makseviis ja summa, mida klient sellega maksab (nt 20 € sularahas).'),
       el('li', null, 'Kinnita – jääk arvutatakse kohe ümber.'),
@@ -3156,11 +3348,23 @@ function renderBill(c) {
     const ic = el('span', null, METHOD_ICON[m]); ic.setAttribute('aria-hidden', 'true');
     mb.append(ic, METHOD_ET[m]);
     mb.setAttribute('aria-pressed', String(m === b.method)); mb.disabled = locked;
-    mb.addEventListener('click', () => { b.method = m; b.tendered = null; renderBill(c); });
+    mb.addEventListener('click', () => { b.method = m; b.tendered = null; if (b.how === 'even') b.amount = evenShare(b); renderBill(c); });
     methods.append(mb);
   }
   c.append(methods);
 
+  if (b.how === 'even') {
+    const row = el('div', 'people');
+    const set = (n) => { b.people = n; b.amount = evenShare(b); b.tendered = null; renderBill(c); };
+    const less = el('button', null, '−'); less.type = 'button'; less.id = 'people-less'; less.setAttribute('aria-label', 'Vähem inimesi');
+    const more = el('button', null, '+'); more.type = 'button'; more.id = 'people-more'; more.setAttribute('aria-label', 'Rohkem inimesi');
+    less.disabled = locked || b.people <= Math.max(2, b.done + 1); more.disabled = locked || b.people >= 20;
+    less.addEventListener('click', () => set(b.people - 1)); more.addEventListener('click', () => set(b.people + 1));
+    const who = el('span', 'muted', `Praegu maksab ${b.done + 1}. inimene`); who.id = 'people-now';
+    const many = el('strong', null, `${b.people} inimest`); many.id = 'people';
+    row.append(less, many, more, who);
+    c.append(row);
+  }
   const row = el('div', 'form-row');
   const lab = el('label', 'section-label', `Summa, mida klient maksab ${b.method === 'cash' ? 'sularahas' : b.method === 'card' ? 'kaardiga' : 'ülekandega'} (€)`);
   lab.htmlFor = 'bill-amount';
@@ -3171,20 +3375,7 @@ function renderBill(c) {
   const allBtn = el('button', null, `Kogu jääk ${formatEuro(d.remaining_cents)}`); allBtn.type = 'button'; allBtn.disabled = locked;
   allBtn.addEventListener('click', () => setAmount(d.remaining_cents));
   quick.append(allBtn);
-  // Even split ("Jaga 2/3/4"): one guest's share; cash shares in whole 5 cents.
-  const even = el('div', 'split-even');
-  for (const n of [2, 3, 4]) {
-    let share = Math.ceil(d.remaining_cents / n);
-    if (b.method === 'cash') share = Math.ceil(share / 5) * 5;
-    share = Math.min(share, d.remaining_cents);
-    if (share <= 0 || share === d.remaining_cents) continue;
-    const eb = el('button', null, `Jaga ${n} · ${formatEuro(share)}`); eb.type = 'button'; eb.disabled = locked;
-    eb.dataset.split = String(n);
-    eb.addEventListener('click', () => setAmount(share));
-    even.append(eb);
-  }
-  c.append(row, quick);
-  if (even.childElementCount) c.append(even);
+  c.append(row, ...(b.how === 'even' ? [] : [quick]));
 
   let tender = null, change = null, cust = null, sim = null, cashQuick = null;
   if (b.method === 'cash') {
@@ -3356,11 +3547,15 @@ async function billPaid(orderId, data, note = '') {
     S.bill = newBill(orderId, `order:${orderId}`, 'cash', true, 'input');
   }
   const b = S.bill;
-  b.data = bill; b.state = 'input'; b.amount = bill.remaining_cents; b.tendered = null; b.split = true;
+  b.data = bill; b.state = 'input'; b.tendered = null; b.split = true;
+  const taken = payment.status !== 'declined', chip = S.order?.id === orderId && S.order.bills?.find((x) => x.id === orderId);
+  if (chip) chip.remaining_cents = bill.remaining_cents;
+  if (b.how === 'even' && taken) { b.done++; if (b.people <= b.done) b.people = b.done + 1; }
+  b.amount = b.how === 'even' ? evenShare(b) : bill.remaining_cents;
   // Typical split: part cash, the rest by card (and vice versa) – preselect the other method.
-  if (payment.status !== 'declined' && payment.method !== 'transfer') b.method = payment.method === 'cash' ? 'card' : 'cash';
+  if (taken && b.how !== 'even' && payment.method !== 'transfer') b.method = payment.method === 'cash' ? 'card' : 'cash';
   b.note = note || (payment.status === 'declined' ? ''
-    : `${METHOD_ET[payment.method]} ${formatEuro(payment.amount_cents)} registreeritud. Jääk ${formatEuro(bill.remaining_cents)} – vali, kuidas klient maksab ülejäänu.`);
+    : `${METHOD_ET[payment.method]} ${formatEuro(payment.amount_cents)} registreeritud. Jääk ${formatEuro(bill.remaining_cents)}${b.how === 'even' ? '' : ' – vali, kuidas klient maksab ülejäänu'}.`);
   if (payment.status === 'declined') { b.state = 'error'; b.error = 'kaart keeldus – küsi teist makseviisi'; }
   if ($('modal').hidden) openModal(renderBill); else renderBill($('modal-content'));
   announce(b.note || 'Kaart keeldus');
@@ -3434,6 +3629,7 @@ function clearPaidCart(key) {
     const id = key.slice('order:'.length);
     // The counter's hidden bill was its basket, also when the answer came after this page was opened again.
     if (id === S.expressOrderId) { S.expressOrderId = null; S.walkin[S.registerId] = []; }
+    if (S.order?.id === id) S.paidAt = { tableId: S.order.table_id, items: S.bill?.after === 'items' };
     if (S.order?.id === id) { S.order = null; S.tableId = null; S.orderGen++; saveView(); }
     S.tables.forEach((tb) => { if (tb.open_order?.id === id) tb.open_order = null; });
     loadTables().then(drawTables);
@@ -3472,14 +3668,32 @@ async function sendSaleToKitchen(sale, box) {
   }
 }
 
+/** A bill of a table was just paid: is somebody there still to pay? Then the table stays chosen. */
+async function nextPayer() {
+  const at = S.paidAt; S.paidAt = null;
+  if (!at || S.mode !== 'tables') return null;
+  await loadTables();
+  if (!S.tables.find((x) => x.id === at.tableId)?.open_order?.item_count) return null;
+  selectTable(at.tableId);
+  return at;
+}
+
 async function showReceipt(sale, warning = '', opts = {}) {
+  const next = await nextPayer();
   const c = $('modal-content');
   c.replaceChildren();
   const title = el('h2', null, 'Makse kinnitatud'); title.id = 'dialog-title';
   const change = el('div', 'amount', `Tagasi ${formatEuro(sale.change_cents)}`); change.id = 'change-due';
   const receipt = el('pre', 'receipt', 'Laadin tšekki…'); receipt.id = 'receipt';
-  const done = el('button', 'primary-btn', 'Järgmine klient'); done.type = 'button'; done.id = 'next-customer';
-  done.addEventListener('click', () => { S.payment = null; closeModal(); });
+  const done = el('button', 'primary-btn', next ? 'Järgmine maksja samas lauas' : 'Järgmine klient'); done.type = 'button'; done.id = 'next-customer';
+  done.addEventListener('click', async () => {
+    S.payment = null; closeModal();
+    if (!next) return;
+    await S.orderQueue;                                        // the table's next bill is being read
+    if (S.order?.table_id !== next.tableId) return;
+    const units = S.order.lines.reduce((n, ln) => n + ln.quantity, 0);
+    openBillPayment('cash', units > 1, next.items && units > 1 ? 'items' : 'sum');
+  });
   c.append(title, el('p', 'muted', `Tšekk nr ${sale.receipt_label || sale.receipt_no} · server kinnitas makse.`), change);
   if (warning) c.append(stateBox('unconfirmed', warning));
   // Above everything that arrives later (and the dialog hangs from the top): the button stands still from the first
@@ -4337,7 +4551,7 @@ async function loadWorkspace() {
   // An unsure clock press comes first: with one more press the person is on the clock, or sees that they already are.
   const unsure = hasOwnClock() && clockUnsure(clockScope()) ? 'manager' : null;
   activateMode(want || unsure || view?.mode || firstAllowedMode());
-  if (view?.tableId && S.mode === view.mode) await restoreTable(view.tableId);
+  if (view?.tableId && S.mode === view.mode) await restoreTable(view.tableId, view.billId);
   if (restored) { scheduleQuote(); announce(`Ostukorv taastati (${restored} toodet).`); }
   checkPendingJournal(); // crash/reload recovery before any new sale
   startLive();
@@ -4379,6 +4593,7 @@ $('mini-view').addEventListener('click', () => $('checkout-panel').scrollIntoVie
 $('send-button').addEventListener('click', sendToKitchen);
 $('fire-course-button').addEventListener('click', (e) => sendToKitchen(Number(e.currentTarget.dataset.course)));
 $('table-move-button').addEventListener('click', openTableMoveDialog);
+$('show-bill').addEventListener('click', showBill);
 $('table-delivered-button').addEventListener('click', tableDelivered);
 $('table-release-button').addEventListener('click', releaseTable);
 $('close-modal').addEventListener('click', closeModal);

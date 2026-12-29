@@ -29,6 +29,9 @@ rea soodustus, tühistus põhjuse ja PIN-iga, osa- ja segamaksed, tagastused, X/
 | K14 | Broneeringud ja tarnekanalid (Wolt, Bolt) | välised lepingud | hiljem |
 | K15 | Harjutusrežiim | uus inimene õpib ilma päris müügita | hiljem |
 | K16 | Mitu keelt | personal ja klient | hiljem |
+| K17 | Mitu arvet ühel laual | igaüks maksab oma toodete eest, võrdselt või summaga | tehtud harus, vt `POS_PRAKTIKA.md` 4.6 |
+| K18 | Arve kliendile enne maksmist | ekraanil või paberil, „ei ole tšekk“ | tehtud harus |
+| K19 | Kokk näeb retsepti pildi ja sammudega | telefonis ja köögiekraanil | töös |
 
 ## Kontor
 

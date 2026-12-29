@@ -240,12 +240,30 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .pay-hero .pay-hero-side{text-align:right;font-size:12px;color:var(--quiet);line-height:1.6}
 .method-tabs button{min-height:60px;font-size:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
 .method-tabs button span{font-size:18px}
-.split-even{display:flex;gap:8px;flex-wrap:wrap;margin:-6px 0 14px}
-.split-even button{flex:1;min-height:var(--ctl,44px);background:var(--white);border:1px dashed var(--brand-soft);border-radius:12px;font-weight:800;color:var(--brand);font-size:12px}
 .change-big{display:flex;justify-content:space-between;align-items:center;background:var(--sand);border-radius:12px;padding:12px 14px;margin:0 0 6px;font-weight:800;color:var(--warn)}
 .change-big strong{font-size:26px}
 .demo-terminal{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--quiet);margin:4px 0 6px}
 .demo-terminal select{min-height:40px;border:1px solid var(--line);border-radius:12px;padding:0 8px;background:var(--white)}
+.summary-line[hidden]{display:none}
+.bill-chips:not([hidden]){display:flex;flex:0 0 auto;gap:8px;overflow-x:auto;margin:10px 20px 0;padding-bottom:4px}
+.bill-chips button{flex:0 0 auto;min-height:var(--ctl,48px);padding:4px 14px;border:1px solid var(--line);border-radius:12px;background:var(--white);color:var(--quiet);font-size:13px;font-weight:700;text-align:left}
+.bill-chips button strong{display:block;font-size:16px;color:var(--deep)}
+.bill-chips button[aria-pressed=true]{background:var(--deep);border-color:var(--deep);color:var(--soft)}
+.bill-chips button[aria-pressed=true] strong{color:var(--white)}
+.bill-chips #bill-back{border-style:dashed;color:var(--brand)}
+.split-how{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:0 0 14px;padding:4px;background:var(--page);border-radius:12px}
+.split-how button{min-height:var(--ctl,48px);border:0;border-radius:8px;background:transparent;color:var(--quiet);font-size:14px;font-weight:700}
+.split-how button[aria-pressed=true]{background:var(--deep);color:var(--white)}
+.split-pick{list-style:none;margin:0 0 12px;padding:0}
+.split-pick li{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--page)}
+.split-pick .pick{flex:1;min-width:0;min-height:56px;padding:8px 4px;border:0;background:transparent;text-align:left;color:var(--ink);font-size:16px;font-weight:700}
+.split-pick .pick small{display:block;font-size:13px;font-weight:500;color:var(--quiet)}
+.split-pick .on .pick{color:var(--brand)}
+.split-pick .n{min-width:52px;text-align:center;font-size:16px;font-weight:800}
+.split-pick .less{width:48px;height:48px;border:0;border-radius:8px;background:var(--page);color:var(--brand);font-size:22px;font-weight:800}
+.people{display:flex;align-items:center;gap:12px;margin:0 0 14px}
+.people button{width:48px;height:48px;border:0;border-radius:8px;background:var(--page);color:var(--brand);font-size:22px;font-weight:800}
+.people strong{min-width:96px;text-align:center;font-size:18px}
 .bill-steps{margin:0 0 10px;padding-left:18px;font-size:12px;color:var(--quiet);line-height:1.7}
 .kitchen-sent{background:var(--sand);border:1px solid var(--warn-line);border-radius:12px;padding:10px 14px;margin:10px 0;color:var(--warn);font-weight:800}
 .kitchen-sent strong{font-size:22px}

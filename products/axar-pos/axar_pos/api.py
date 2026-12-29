@@ -1818,7 +1818,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s = object_session(o)
         there = orders.bills_at(s, o.tenant_id, [o.table_id]).get(o.table_id, [])
         now = settings.clock()
-        return [{"id": x.id, "status": x.status, "item_count": sum(ln.quantity for ln in x.lines),
+        return [{"id": x.id, "version": x.version, "status": x.status, "item_count": sum(ln.quantity for ln in x.lines),
                  "remaining_cents": payments.bill_state(s, o.tenant_id, x, now, settings).remaining}
                 for x in there] if len(there) > 1 else []
 
@@ -1888,6 +1888,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                  "open_order": None if not there else {
                      "id": there[0].id, "version": there[0].version, "status": there[0].status,
                      "item_count": sum(ln.quantity for o in there for ln in o.lines), "bills": len(there),
+                     "versions": {o.id: o.version for o in there},      # a till sees that ANY bill of the table changed
                      **at_a_glance(there), "opened_at": min(o.created_at for o in there).isoformat()}} for t, there in rows]
 
     @app.post("/api/v1/tables/{table_id}/order")

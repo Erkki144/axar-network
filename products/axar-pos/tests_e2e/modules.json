@@ -326,6 +326,10 @@
    "ladu"
   ],
   "test_release_table_ui.py": ["kassa"],
+  "test_bills_of_a_table_ui.py": [
+   "kassa",
+   "kook"
+  ],
   "test_table_transfer_ui.py": [
    "kassa",
    "kook"

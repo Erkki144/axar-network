@@ -159,6 +159,8 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/orders/${o.id}/release`",  # F63: an EMPTY bill is closed; the server refuses goods or money
         "`/api/v1/orders/${o.id}/delivered`",  # F67: ready food is at the table; repeatable, no money moves
         "`/api/v1/orders/${o.id}/split`",  # 08.12: some items to another table; no money moves
+        # 29.12: onto a bill of their own at the same table (first only what each would owe), and back; no money moves
+        "`/api/v1/orders/${b.orderId}/split`", "`/api/v1/orders/${b.orderId}/split/preview`", "`/api/v1/orders/${o.id}/merge`",
         "`/api/v1/sync/quarantine/${r.id}/retry`", "`/api/v1/sync/quarantine/${r.id}/dismiss`",
         "`/api/v1/sync/quarantine/${r.id}/accept-older-price`",      # the server proves the amount; only the change is named
         "`/api/v1/sync/quarantine/${r.id}/accept-discounts`",        # approves only what the till already gave
