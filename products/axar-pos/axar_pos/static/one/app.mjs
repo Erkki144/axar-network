@@ -14,6 +14,7 @@ import { clockPanel, clockUnsure } from './people-clock.mjs';
 import { clock, day, setZone, today, when } from './dates.mjs';
 import { createDishView } from './dish-view.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
+import { checkoutAmounts } from './checkout-display.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
 import { pressOver, whenReleased } from './press.mjs';
@@ -1405,27 +1406,30 @@ function stationWord(lines, suffix = '') {
 
 /** Phone: the basket sits below the menu, so a sticky bar keeps count, total
  * and the pay action in view while adding products. */
-function renderMiniCart(lines, q) {
+function renderMiniCart(lines, amounts) {
   const bar = $('mini-cart');
   if (!bar) return;
   const n = lines.reduce((s, x) => s + x.quantity, 0);
   bar.hidden = !n || !['express', 'tables'].includes(S.mode);
   $('mini-count').textContent = `${n} ${n === 1 ? 'toode' : 'toodet'}`;
-  $('mini-total').textContent = q ? formatEuro(q.total_cents) : '…';
+  $('mini-total').textContent = amounts.miniTotal;
 }
 
 function renderTotals() {
   const lines = cartLines();
   const ready = S.quote && S.quoteSig === cartSig(lines);
   const q = ready ? S.quote : null;
-  $('subtotal').textContent = q ? formatEuro(q.total_cents) : lines.length ? '…' : formatEuro(0);
+  const partly = S.mode === 'tables' && S.order?.status === 'partially_paid';
+  const amounts = checkoutAmounts(q, lines.length > 0, partly);
+  $('subtotal').textContent = amounts.whole;
   const offCents = q ? q.lines.reduce((n, x) => n + (x.discount_cents || 0), 0) : 0;
   $('discount-line').hidden = !offCents;
   $('discount-sum').textContent = formatEuro(-offCents);
-  $('vat').textContent = q ? formatEuro(q.vat_cents) : lines.length ? '…' : formatEuro(0);
-  const r = q ? q.cash_rounding_cents : 0;
-  $('rounding').textContent = `${r > 0 ? '+' : ''}${formatEuro(r)}`;
-  $('total').textContent = q ? formatEuro(q.cash_due_cents) : lines.length ? '…' : formatEuro(0);
+  $('vat').textContent = amounts.vat;
+  $('rounding').textContent = amounts.rounding;
+  $('rounding-row').hidden = amounts.hideRounding;
+  $('total-label').textContent = amounts.cashLabel;
+  $('total').textContent = amounts.cashDue;
   const state = $('quote-state');
   state.classList.toggle('bad', Boolean(S.quoteError) || !S.drawer || !S.storageOk || !S.locksOk || Boolean(S.recovery));
   if (!S.storageOk) state.textContent = 'Seadme salvestus ei tööta – makseid ei saa turvaliselt teha (topelttehingu oht).';
@@ -1436,7 +1440,7 @@ function renderTotals() {
   else if (lines.length && !ready) state.textContent = 'Arvutan serveris…';
   else if (ready) state.textContent = 'Summad arvutas server.';
   else state.textContent = '';
-  renderMiniCart(lines, q);
+  renderMiniCart(lines, amounts);
   const pay = $('pay-button');
   const resuming = (S.payment?.state === 'unconfirmed' && S.payment.sig === cartSig(lines))
     || (S.mode === 'tables' && S.bill?.state === 'unconfirmed' && S.bill.orderId === S.order?.id);
@@ -1449,7 +1453,6 @@ function renderTotals() {
   pay.disabled = !S.storageOk || !S.locksOk || Boolean(S.recovery)
     || (!(S.drawer && ready && lines.length && orderReady) && !settling && !resuming);
   pay.setAttribute('aria-busy', String(settling && !resuming));
-  const partly = S.mode === 'tables' && S.order?.status === 'partially_paid';
   pay.firstChild.textContent = resuming ? 'Lõpeta pooleli makse ' : partly ? 'Maksa ülejäänu ' : 'Sularaha ';
   const tills = S.mode === 'tables' || S.mode === 'express';
   // Card: the whole (remaining) amount straight to the terminal. Hidden while a
@@ -1469,7 +1472,7 @@ function renderTotals() {
   const split = $('split-button');
   // Express (S1): card / transfer go through the register's hidden express bill.
   split.hidden = !tills;
-  split.textContent = partly ? 'Jääk: sularaha, kaart või ülekanne' : S.mode === 'tables' ? 'Jaga arve' : 'Jaga makse';
+  split.textContent = partly ? 'Jäägi tasumine' : S.mode === 'tables' ? 'Jaga arve' : 'Osamaksed ja makseviisid';
   split.disabled = pay.disabled && !resuming;
   const all = S.mode === 'tables' ? S.order?.lines || [] : [];
   const off = S.mode === 'express' ? S.off && { discount_pct: S.off.pct, discount_reason: S.off.reason, discount_text: S.off.text }
@@ -3273,7 +3276,7 @@ function renderBill(c) {
   const d = b.data;
   const partly = d && d.status === 'partially_paid';
   const at = S.mode === 'tables' && S.order?.id === b.orderId ? S.order : null, nr = (at?.bills || []).findIndex((x) => x.id === b.orderId) + 1;
-  const heading = (b.split || partly ? (partly ? 'Arve jääk' : 'Jaga arve') : b.method === 'card' ? 'Kaardimakse' : 'Arve tasumine')
+  const heading = (b.split || partly ? (partly ? 'Tasumata jääk' : S.mode === 'tables' ? 'Jaga arve' : 'Osamaksed ja makseviisid') : b.method === 'card' ? 'Kaardimakse' : 'Arve tasumine')
     + (nr ? ` · arve ${nr}` : '');
   const title = el('h2', null, heading); title.id = 'dialog-title';
   c.append(title, el('p', 'muted', 'Summad arvutab server. Kaart ja pank on SIMULEERITUD – päris raha ei liigu.'));

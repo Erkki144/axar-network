@@ -39,18 +39,18 @@
       <div class="bill-chips" id="bill-chips" role="group" aria-label="Selle laua arved" hidden></div>
       <div class="basket-items" id="basket-items"></div>
       <div class="basket-footer">
-        <div class="summary-line"><span>Kaubad kokku</span><strong id="subtotal">0,00 €</strong></div>
+        <div class="summary-line"><span>Arve kokku (ümardamata)</span><strong id="subtotal">0,00 €</strong></div>
         <div class="summary-line" id="discount-line" hidden><span>Soodustus maha arvatud</span><span id="discount-sum"></span></div>
-        <div class="summary-line"><span>Sisaldab KM</span><span id="vat">0,00 €</span></div>
-        <div class="summary-line rounding"><span>Sularaha ümardus</span><span id="rounding">0,00 €</span></div>
-        <div class="total-line"><span>Maksta</span><strong id="total">0,00 €</strong></div>
+        <div class="summary-line"><span>Sisaldab käibemaksu</span><span id="vat">0,00 €</span></div>
+        <div class="summary-line rounding" id="rounding-row"><span>Sularaha ümardus</span><span id="rounding">0,00 €</span></div>
+        <div class="total-line"><span id="total-label">Sularahas tasuda</span><strong id="total">0,00 €</strong></div>
         <p class="quote-state" id="quote-state" role="status"></p>
         <p class="kitchen-hint" id="kitchen-hint" hidden></p>
         <div class="tender-buttons" role="group" aria-label="Makseviis">
           <button id="pay-button" class="primary-btn tender-btn" disabled>Sularaha <span aria-hidden="true">€</span></button>
           <button id="card-button" class="primary-btn tender-btn card" type="button" disabled hidden>Kaart <span aria-hidden="true">▭</span></button>
         </div>
-        <div class="pay-more"><button id="split-button" class="secondary-btn" type="button" hidden>Jaga makse</button><button id="bill-discount" class="secondary-btn" type="button" hidden>% Soodustus</button></div>
+        <div class="pay-more"><button id="split-button" class="secondary-btn" type="button" hidden>Osamaksed ja makseviisid</button><button id="bill-discount" class="secondary-btn" type="button" hidden>% Soodustus</button></div>
         <button id="send-button" class="secondary-btn send-btn" hidden>Saada kööki <span aria-hidden="true">↗</span></button>
         <button id="fire-course-button" class="secondary-btn send-btn fire-btn" type="button" hidden>Saada käik 2 <span aria-hidden="true">↗</span></button>
         <button id="table-delivered-button" class="secondary-btn delivered-btn" type="button" hidden>Märgi toit lauda viiduks</button>
