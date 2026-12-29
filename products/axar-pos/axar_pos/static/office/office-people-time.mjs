@@ -1,6 +1,6 @@
 // The day's working time: plan and actual side by side, one line per shift, what needs a person first.
 import { wrongField } from './fill.mjs';
-import { API, hours, readable, refusal, sameKey, span, STATUS, tools } from './office-people-kit.mjs';
+import { API, cutOff, hours, inParts, meet, readable, refusal, sameKey, span, STATUS, tools } from './office-people-kit.mjs';
 
 const FITS = 10;          // minutes: a start and an end this near to the plan go together in one press
 const minutes = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 60000);
@@ -19,7 +19,7 @@ export function createTimeView({ call, el, stateBox, button, field, errText, edi
     const name = (id) => staff.find((p) => p.id === id)?.display_name || id;
     const place = (id) => locations.find((l) => l.id === id)?.name || id;
     const plans = work.filter((r) => r.kind === 'plan'); const actual = work.filter((r) => r.kind === 'attendance'); const now = new Date().toISOString();
-    const overlap = (p, r) => p.staff_id === r.staff_id && p.status !== 'cancelled' && p.starts_at < (r.ends_at || now) && (p.ends_at || now) > r.starts_at;
+    const overlap = (p, r) => p.staff_id === r.staff_id && p.status !== 'cancelled' && meet(p.starts_at, p.ends_at || now, r.starts_at, r.ends_at || now);
     const used = new Set();
     const planOf = (r) => { const p = plans.find((x) => !used.has(x.series_id) && (x.id === r.plan_revision_id || overlap(x, r))); if (p) used.add(p.series_id); return p || null; };
     const lines = [];
@@ -36,9 +36,10 @@ export function createTimeView({ call, el, stateBox, button, field, errText, edi
     const reopen = async (text, kind = 'ok') => { note = stateBox(kind, text); await refresh(); };
     const open = (o) => editor.open({ host: box, data: base, day, saved: () => reopen('Salvestatud.'), ...o });
     async function approveClock(items) {
-      const { data } = await call(`${API}/clock-approve`, { method: 'POST', body: { items } });
+      const said = box.querySelector('#people-time-note'); said.replaceChildren();
+      const data = await inParts(async (part) => (await call(`${API}/clock-approve`, { method: 'POST', body: { items: part } })).data, items, (text) => said.replaceChildren(el('p', 'muted', text)));
       const why = data.refused.map((r) => { const c = punches.find((x) => x.source_id === items[r.index].source_id); return `${name(c.staff_id)}: ${refusal(r.reason) || r.reason}`; });
-      await reopen(`Kinnitatud ${data.saved.length}.${why.length ? ` Kinnitamata ${why.length}: ${why.join(' ')}` : ''}`, why.length ? 'warning' : 'ok');
+      await reopen(`Kinnitatud ${data.saved}.${why.length ? ` Kinnitamata ${why.length}: ${why.join(' ')}` : ''}`, why.length ? 'warning' : 'ok');
     }
     const clockItem = (c, more = {}) => { const data = { source_id: c.source_id, source_hash: c.source_hash, action: 'attendance_draft', breaks_paid: [], ...more }; return { ...data, request_key: keyOf(c.source_id, data) }; };
     const fits = lines.filter(({ clock: c, plan: p }) => c?.status === 'unreviewed' && p && c.position_id && c.location_id === p.location_id && !(c.breaks || []).length
@@ -96,16 +97,21 @@ export function createTimeView({ call, el, stateBox, button, field, errText, edi
     const rows = lines.map((x) => {
       const c = x.clock; const real = x.work || (c && c.status !== 'held' && c.status !== 'explained' ? c : null); const main = real || c || x.plan; const p = x.plan;
       const person = el('div', 'people-who'); person.append(el('strong', null, name(main.staff_id)), el('span', 'muted', `${place(main.location_id)} · ${main.position || main.position_name || 'amet valimata'}`));
-      const did = el('div'); did.append(real ? span(real.starts_at, real.ends_at) : c ? readable(c.starts_at) : '—');
+      const did = el('div'); did.append(real ? el('span', 'people-span', span(real.starts_at, real.ends_at)) : c ? readable(c.starts_at) : '—');
       if (c?.reason) { const odd = el('span', 'muted', ' kella vajutus ei sobinud järjekorda'); odd.title = c.reason; did.append(odd); }
-      const gap = !p || !real ? '—' : `algus ${signed(minutes(real.starts_at, p.starts_at))}${real.ends_at ? ` · lõpp ${signed(minutes(real.ends_at, p.ends_at))}` : ''}`;
-      return [person, p ? span(p.starts_at, p.ends_at) : 'Plaanita', did, gap, state(x), act(x)];
+      let gap = '—';
+      if (p && real) {
+        const a = minutes(real.starts_at, p.starts_at); const b = real.ends_at ? minutes(real.ends_at, p.ends_at) : 0;
+        if (!a && !b) gap = 'Klapib';
+        else { gap = el('div', 'people-gap'); gap.append(el('span', null, `algus ${signed(a)}`)); if (real.ends_at) gap.append(el('span', null, `lõpp ${signed(b)}`)); }
+      }
+      return [person, p ? el('span', 'people-span', span(p.starts_at, p.ends_at)) : 'Plaanita', did, gap, state(x), act(x)];
     });
     const waits = lines.filter((x) => need(x) < 2).length; const ok = actual.filter((r) => r.status === 'approved' && r.ends_at);
     const paid = ok.reduce((n, r) => n + (Date.parse(r.ends_at) - Date.parse(r.starts_at)) / 1000 - r.breaks.filter((b) => !b.paid).reduce((m, b) => m + (Date.parse(b.end) - Date.parse(b.start)) / 1000, 0), 0);
     const head = ui.heading('Tegelik tööaeg', 'work'); const bar = el('div', 'people-bar'); bar.id = 'people-section-clock';
     if (fits.length) bar.append(button(`Kinnita kõik plaaniga klappivad (${fits.length})`, 'primary-btn', 'people-time-approve-all', () => hold(async () => {
-      try { await approveClock(fits.map((x) => clockItem(x.clock))); } catch (e) { box.querySelector('#people-time-note').replaceChildren(stateBox('error', errText(e))); }
+      try { await approveClock(fits.map((x) => clockItem(x.clock))); } catch (e) { box.querySelector('#people-time-note').replaceChildren(stateBox('error', cutOff(e, fits.length, errText(e)))); }
     })));
     bar.append(button('Lisa tööaeg käsitsi', 'secondary-btn', 'people-time-add', () => open({ kind: 'attendance' })));
     const said = el('div'); said.id = 'people-time-note'; if (note) { said.append(note); note = null; }

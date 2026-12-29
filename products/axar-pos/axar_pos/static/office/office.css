@@ -324,74 +324,172 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 
 
 
-/* PEOPLE: dense amounts remain legible; forms share the existing office design. */
-.people-report-scroll { overflow-x:auto; }
-.people-table { width:100%; table-layout:auto; }
-.people-table th { vertical-align:bottom; }
-.people-table .people-number { white-space:nowrap; font-variant-numeric:tabular-nums; text-align:right; }
-.people-summary { margin: 0.7rem 0 1rem; }
-.people-quick { display:flex; flex-wrap:wrap; gap:.5rem; margin:.75rem 0; }
-.people-form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); gap:.65rem; max-width:1100px; align-items:end; }
-.people-form-grid > div { min-width:0; }
-.people-week-cell { display:flex; flex-direction:column; gap:.25rem; min-width:105px; }
-.people-week-cell .secondary-btn { white-space:normal; text-align:left; font-size:.85rem; }
-/* PEOPLE: compact mobile summary cards, not a cropped financial table. */
-.people-quick { margin: .25rem 0 1rem; }
-.people-editor-title { grid-column:1/-1; font-weight:600; margin:0; }
-.people-saved { color:#176653; font-weight:600; }
-@media(max-width:650px) {
-  #people-result, #people-labour, #people-live-staff { display:block; min-width:0; }
-  :is(#people-result,#people-labour,#people-live-staff) thead { position:absolute; width:1px;height:1px; overflow:hidden; clip-path:inset(50%); }
-  :is(#people-result,#people-labour,#people-live-staff) tbody { display:grid; gap:.65rem; }
-  :is(#people-result,#people-labour,#people-live-staff) tbody tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45rem; border:1px solid #c9dcd5; border-radius:12px; background:#fff; padding:.7rem; }
-  :is(#people-result,#people-labour,#people-live-staff) tbody td { display:block; border:0; padding:0; text-align:left; overflow-wrap:anywhere; }
-  :is(#people-result,#people-labour,#people-live-staff) tbody td:first-child { grid-column:1/-1; font-weight:700; font-size:1.04rem; }
-  :is(#people-result,#people-labour,#people-live-staff) tbody td:not(:first-child)::before { content:attr(data-label); display:block; color:#4d625d; font-size:.73rem; font-weight:400; white-space:normal; }
-  #people-result tbody td:nth-last-child(2) { font-weight:700; }
+/* PEOPLE (docs/discovery/people-office.md): one question per view, a shift is edited beside the week. Shared by the team board and rights. */
+.people-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); gap: 12px; max-width: 1100px; align-items: end; }
+.people-form-grid > div { min-width: 0; }
+.people-form-grid > div:empty { display: none; }
+.people-form-grid .inv-field { margin: 0; min-width: 0; }
+.office-app .people-form-grid .inv-field > :is(input:not([type=checkbox]), select) { max-width: none; }
+.people-form-grid[hidden], .people-form-grid button[hidden], .people-job-field button[hidden] { display: none !important; }
+.people-form-grid label:has(input[type=checkbox]) { min-height: 48px; cursor: pointer; }
+.people-saved { color: #176653; font-weight: 600; margin: 8px 0; }
+.people-warn { color: #765314; }
+/* 48 px targets and a visible focus everywhere in PEOPLE */
+.office-app :is(.people-form-grid, .people-table, .people-bar, .people-bulk, .people-view, .people-views) button { min-height: 48px; min-width: 48px; margin-top: 0; }
+.people-form-grid input:not([type=checkbox]), .people-form-grid select { min-height: 48px; }
+:is(.people-form-grid, .people-table, .people-bar, .people-bulk, .people-view, .people-views) :is(button, input, select, summary):focus-visible { outline: 3px solid #19766b; outline-offset: 2px; }
+
+/* the views and the day they show */
+.people-head { margin-bottom: 12px; }
+.people-views { display: flex; gap: 4px; border-bottom: 1px solid #c9dcd5; margin-bottom: 12px; overflow-x: auto; scrollbar-width: none; }
+.people-view-btn { flex: none; border: 0; border-bottom: 3px solid transparent; background: none; padding: 0 14px; font: inherit; font-size: 14px; font-weight: 600; color: #4a5a60; cursor: pointer; }
+.people-view-btn:hover { color: #1b303c; }
+.people-view-btn[aria-current] { color: #176653; border-bottom-color: #19766b; }
+.people-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 8px 0; }
+.people-bar .inv-field { margin: 0; flex: 0 1 150px; }
+.office-app .people-bar :is(.primary-btn, .secondary-btn), .office-app .people-bulk button { width: auto; padding: 0 16px; }
+.people-bar-act { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.people-week-label { font-size: 16px; line-height: 48px; white-space: nowrap; }
+.people-week-label .muted { font-weight: 400; font-size: 14px; }
+.people-view .today-title { scroll-margin-top: 12px; }
+.people-view .today-title:focus { outline: none; }
+.people-day-tabs { display: none; }
+
+/* what one press will do, before it is done */
+.people-ask, .people-result-note { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.people-ask { padding: 12px 16px; border: 1px solid #19766b; border-radius: 12px; background: #eef7f2; }
+.people-ask p { flex: 1 1 100%; margin: 0; }
+.people-left-out { flex: 1 1 100%; margin: 0; padding-left: 20px; font-size: 14px; }
+
+/* the week */
+.people-week-scroll { overflow: auto; max-height: max(420px, calc(100vh - 150px)); border: 1px solid #c9dcd5; border-radius: 12px; background: #fff; }
+.people-week { width: 100%; min-width: 984px; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+.people-week :is(th, td) { padding: 4px; border-bottom: 1px solid #dfe9e5; border-right: 1px solid #edf3f0; text-align: left; vertical-align: top; }
+.people-week tr > :first-child { width: 148px; position: sticky; left: 0; z-index: 1; background: #fff; padding: 8px 12px; overflow-wrap: anywhere; }
+.people-week thead { position: sticky; top: 0; z-index: 3; }
+.people-week thead th { background: #f3f8f6; padding: 10px 8px; font-size: 13px; color: #4a5a60; }
+.people-week thead tr > :first-child { background: #f3f8f6; }
+.people-week thead .today { color: #176653; box-shadow: inset 0 -3px #19766b; }
+.people-week tbody .today { background: #f7fbf9; }
+.people-name span { display: block; font-size: 13px; font-weight: 400; }
+.people-week tfoot :is(th, td) { background: #f3f8f6; font-size: 13px; padding: 6px 8px; font-variant-numeric: tabular-nums; }
+.people-week tfoot tr > :first-child { background: #f3f8f6; font-weight: 400; color: #4a5a60; }
+.people-week tfoot strong { display: block; color: #1b303c; font-size: 14px; }
+.people-week tfoot td { text-align: right; vertical-align: bottom; }
+.people-week tfoot tr:first-child > * { border-top: 1px solid #c9dcd5; }
+.people-week-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.office-app .people-week-cell button { width: 100%; padding: 4px 8px; border-radius: 8px; text-align: left; white-space: normal; font-size: 12px; font-weight: 400; }
+.people-shift { display: grid; gap: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.people-shift strong { font-size: 13px; white-space: nowrap; }
+.people-shift small { font-size: 12px; color: #4a5a60; }
+.office-app .people-shift-draft { border: 1px dashed #a07a2c; background: #fff7e6; }
+.people-shift-draft small { color: #765314; }
+.office-app .people-shift-out { border: 1px solid #9cc3b6; background: #eef7f2; }
+.office-app .people-shift-seen { border: 1px solid #19766b; background: #dff0e8; }
+.office-app .people-shift-other { border-color: #c5ced0; background: #f4f6f6; color: #4a5a60; }
+.office-app .people-week-cell .people-add { border-color: transparent; background: none; color: #176653; font-weight: 600; }
+.office-app .people-week-cell .people-add:hover { border-color: #9cc3b6; background: #fff; }
+.people-still { font-size: 12px; color: #765314; }
+@media (hover: hover) and (pointer: fine) and (min-width: 901px) {
+  /* a mouse needs no 48 px under every shift; the row stays short enough to see the team at once */
+  .office-app .people-week-cell .people-shift ~ .people-add { min-height: 28px; padding: 0 8px; }
 }
-.people-roster-filter { display:flex; gap:.7rem; flex-wrap:wrap; align-items:end; margin:.6rem 0; }
-.people-roster-filter .inv-field { min-width:min(100%,210px); }
-.people-roster-filter p { flex:1 1 200px; margin:0; }
-.people-week-cell .people-shift-tile { display:grid; gap:.1rem; padding:.45rem .5rem; min-width:0; max-width:100%; overflow:hidden; }
-.people-shift-hours { font-size:.83rem; white-space:nowrap; }
-.people-shift-job { font-size:.73rem; font-weight:500; line-height:1.2; overflow-wrap:anywhere; }
-.people-shift-badge { font-size:.64rem; font-weight:600; color:#52655e; }
-.people-week-cell .people-shift-other { border-style:dashed; background:#f7f8f2; }
-.people-shift-published{border:1px solid #dcbf83;border-radius:8px;padding:.4rem;font-size:.73rem;color:#765314;background:#fff7e6;overflow-wrap:anywhere}
-.people-shared-weights{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:.5rem}
-#people-shared-costs td:nth-child(4){white-space:normal;overflow-wrap:anywhere;text-align:left}
-@media(max-width:650px){#people-shared-day{display:block;min-width:0}#people-shared-day thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#people-shared-day tbody{display:grid;gap:.55rem}#people-shared-day tbody tr{display:grid;grid-template-columns:1fr 1fr;border:1px solid #c9dcd5;border-radius:12px;background:white;padding:.7rem;gap:.4rem}#people-shared-day td{display:block;border:0;text-align:left;padding:0;white-space:normal}#people-shared-day td:first-child{grid-column:1/-1;font-weight:700}#people-shared-day td:not(:first-child)::before{content:attr(data-label);display:block;font-size:.73rem;color:#4d625d;font-weight:400}}
-/* PEOPLE interaction requirements: reliable touch targets and visible focus. */
-.people-quick button,.people-form-grid button,.people-week-cell button{min-height:48px;min-width:44px}
-.people-form-grid input:not([type=checkbox]),.people-form-grid select{min-height:48px}
-.people-form-grid[hidden],.people-form-grid button[hidden]{display:none!important}
-.people-form-grid label:has(input[type=checkbox]){min-height:48px;cursor:pointer}
-.people-quick button:focus-visible,.people-form-grid :is(button,input,select):focus-visible,.people-week-cell button:focus-visible{outline:3px solid #19766b;outline-offset:3px}
-.office-app .people-form-grid button,.office-app .people-quick button,.office-app .people-week-cell button{min-height:48px;min-width:44px}
-.people-settings-form{max-width:780px;padding:.8rem;border:1px solid #c9dcd5;border-radius:12px;background:#fff;margin:.65rem 0 1rem;align-items:end}
-.people-settings-form>div:empty{display:none}
-.people-settings-form .primary-btn,.people-settings-form .secondary-btn{align-self:end}
-/* All PEOPLE data must remain readable on phone and narrow tablet. The
-   seven-column roster is the one deliberate horizontally scrollable view. */
-.office-app .people-table button{min-height:48px;min-width:44px}
-.office-app .people-table button:focus-visible{outline:3px solid #19766b;outline-offset:3px}
-@media(max-width:900px){
- .people-table:not(#people-week){display:block;width:100%;min-width:0!important}
- .people-table:not(#people-week) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
- .people-table:not(#people-week) tbody{display:grid;gap:.65rem;min-width:0}
- .people-table:not(#people-week) tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem;border:1px solid #c9dcd5;border-radius:12px;background:#fff;padding:.75rem;min-width:0}
- .people-table:not(#people-week) tbody td{display:block;min-width:0;border:0;padding:0;text-align:left;overflow-wrap:anywhere;white-space:normal}
- .people-table:not(#people-week) tbody td:first-child{grid-column:1/-1;font-weight:700;font-size:1.04rem}
- .people-table:not(#people-week) tbody td:not(:first-child)::before{content:attr(data-label);display:block;color:#4d625d;font-size:.73rem;font-weight:400;white-space:normal}
- .people-table:not(#people-week) tbody td[data-label=""]{grid-column:1/-1}
- .people-table:not(#people-week) tbody td[data-label=""]::before{display:none}
- .people-table:not(#people-week) tbody td[data-label=""] button{width:100%}
- #people-shared-costs tbody td:nth-child(4),#people-work tbody td:nth-child(3){grid-column:1/-1}
+@media (min-height: 940px) and (min-width: 651px) { .people-week tfoot { position: sticky; bottom: 0; z-index: 2; } }
+
+/* tables, forms that open on demand, what is missing */
+.people-report-scroll { overflow-x: auto; }
+.people-table { width: 100%; max-width: none; font-size: 14px; }
+.people-table .people-number { white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+.people-table .people-who span { display: block; }
+.people-span, .people-gap span { white-space: nowrap; }
+.people-gap span { display: block; }
+.people-act { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+@media (min-width: 901px) { .people-act { min-width: 250px; } }
+.people-act > div:empty { display: none; }
+.people-act .inv-field { margin: 0; flex: 1 1 150px; }
+.people-table tbody td { vertical-align: middle; }
+.people-more { margin: 12px 0; }
+.people-more[open] { border: 1px solid #c9dcd5; border-radius: 12px; background: #fff; padding: 12px 16px 16px; }
+.people-more[open] > summary { margin-bottom: 12px; }
+.people-lacks { border: 1px solid #dcbf83; border-radius: 12px; background: #fff7e6; color: #765314; padding: 12px 16px; margin: 12px 0; }
+.people-lack { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 8px; }
+.people-lack span { flex: 1 1 240px; color: #1b303c; }
+.office-app .people-lack button { width: auto; padding: 0 16px; }
+.people-summary { margin: 12px 0 16px; }
+.people-summary { grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); }
+.people-summary dd { font-size: 18px; }
+.people-shared-weights { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 8px; }
+.people-settings-form { max-width: 780px; padding: 16px; border: 1px solid #c9dcd5; border-radius: 12px; background: #fff; margin: 12px 0 16px; }
+.people-settings-form :is(.primary-btn, .secondary-btn) { align-self: end; }
+.people-job-field button { margin-top: 6px; width: 100%; }
+.people-job-field > div:empty { display: none; }
+
+/* one shift, beside the page it belongs to */
+.people-panel { position: fixed; z-index: 40; top: 0; right: 0; bottom: 0; width: min(420px, 100vw); box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain;
+  background: #fff; border-left: 1px solid #c9dcd5; box-shadow: -12px 0 32px rgba(27, 48, 60, .16); padding: 0 20px; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.people-panel p { margin: 0; }
+.people-panel-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #fff; padding: 12px 0 8px; }
+.people-editor-title { margin: 0; font-size: 18px; color: #1b303c; overflow-wrap: anywhere; }
+.office-app .people-panel button { width: auto; padding: 0 16px; justify-self: start; }
+.people-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.office-app .people-chips .people-chip { border-radius: 999px; font-size: 14px; overflow-wrap: anywhere; }
+.office-app .people-chip[aria-pressed="true"] { background: #1a5c54; color: #fff; }
+.people-times { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+.people-usual { font-size: 13px; color: #4a5a60; }
+.people-length { font-size: 14px; color: #4a5a60; }
+.people-breaks { display: grid; gap: 8px; }
+.people-break { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; align-items: center; padding: 12px; border: 1px solid #dfe9e5; border-radius: 12px; }
+.people-also { display: flex; flex-wrap: wrap; gap: 6px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.people-also legend { padding: 0 0 6px; font-size: 13px; font-weight: 700; color: #4f6460; }
+.people-day-pick { display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid #c5d8d1; border-radius: 999px; font-size: 14px; }
+.people-day-pick:has(:checked) { border-color: #1a5c54; background: #e6f2ed; font-weight: 600; }
+.people-day-pick input { width: 20px; height: 20px; margin: 0; }
+.people-panel-actions { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; background: #fff; padding: 12px 0; border-top: 1px solid #dfe9e5; }
+.people-panel-actions .primary-btn { flex: 1 1 auto; }
+.office-app .people-danger { color: #b42318; border-color: #e3b4af; }
+.people-panel-msg { display: grid; gap: 8px; padding-bottom: 12px; }
+.people-history { padding-bottom: 20px; }
+.people-history-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; font-size: 14px; }
+.people-history-list li { display: grid; gap: 2px; border-left: 3px solid #c9dcd5; padding-left: 12px; }
+
+/* narrow: every table is a list of cards, the week is one day at a time */
+@media (max-width: 900px) {
+  .people-table { display: block; min-width: 0; }
+  .people-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .people-table tbody { display: grid; gap: 8px; min-width: 0; }
+  .people-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; border: 1px solid #c9dcd5; border-radius: 12px; background: #fff; padding: 12px; min-width: 0; }
+  .people-table tbody td { display: block; min-width: 0; border: 0; padding: 0; text-align: left; overflow-wrap: anywhere; white-space: normal; }
+  .people-table tbody td:first-child { grid-column: 1 / -1; font-weight: 600; font-size: 16px; }
+  .people-table tbody td:first-child span { font-weight: 400; font-size: 14px; }
+  .people-table tbody td:not(:first-child)::before { content: attr(data-label); display: block; color: #4d625d; font-size: 12px; font-weight: 400; }
+  .people-table tbody td[data-label=""] { grid-column: 1 / -1; }
+  .people-table tbody td[data-label=""]::before { display: none; }
+  .people-table tbody td[data-label=""] button { flex: 1 1 140px; }
+  #people-shared-costs tbody td:nth-child(4) { grid-column: 1 / -1; }
+  #people-result tbody td:nth-last-child(2) { font-weight: 700; }
 }
-.office-app .people-form-grid button,.office-app .people-quick button,.office-app .people-table button,.office-app #people-refresh,.office-app #people-week-prev,.office-app #people-week-next,.office-app #people-date,.office-app #people-week-search,.office-app #people-week-place{min-height:48px;min-width:48px}
-.people-job-field button{margin-top:.35rem;width:100%}
-.people-job-field button[hidden]{display:none!important}
-.people-job-field>div:empty{display:none}
+@media (max-width: 650px) {
+  .people-panel { left: 0; width: auto; border: 0; padding: 0 16px; }
+  .people-views { margin-right: -16px; }
+  .people-view-btn { padding: 0 12px; }
+  .people-bar .inv-field { flex: 1 1 140px; }
+  .people-bar-act { margin-left: 0; }
+  .people-day-tabs span { display: block; }
+  .people-day-tabs { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; position: sticky; top: 0; z-index: 4; background: #f7faf8; padding: 4px 0; }
+  .office-app .people-day-tabs button { width: 100%; min-width: 0; padding: 0; font-size: 12px; text-align: center; white-space: normal; }
+  .office-app .people-day-tabs [aria-pressed="true"] { background: #1a5c54; color: #fff; }
+  .people-week-scroll { overflow: visible; max-height: none; border: 0; background: none; }
+  .people-week, .people-week :is(tbody, tfoot) { display: block; min-width: 0; }
+  .people-week thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .people-week tr { display: grid; grid-template-columns: minmax(0, 38%) minmax(0, 1fr); align-items: start; border: 1px solid #dfe9e5; border-radius: 12px; background: #fff; margin-bottom: 8px; overflow: hidden; }
+  .people-week :is(tbody, tfoot) :is(th, td) { border: 0; }
+  .people-week tr > :first-child { width: auto; position: static; }
+  .people-week td:not(.on) { display: none; }
+  .people-week tbody .today { background: none; }
+  .people-week tbody td { padding: 6px; }
+  .people-week tfoot tr { margin: 0; border-radius: 0; border-width: 0 0 1px; background: #f3f8f6; }
+  .people-week tfoot td::before { content: 'sel päeval '; color: #4a5a60; }
+}
 
 /* AXAR Intelligence: quick data cards, one search and narrow-screen-safe controls. */
 .ai-prompt{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end;margin:16px 0}

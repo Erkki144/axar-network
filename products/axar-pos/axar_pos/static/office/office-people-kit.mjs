@@ -33,10 +33,14 @@ export function clockText(raw) {
   if (!m || Number(m[1]) > 23 || Number(m[2] || 0) > 59 || Number(m[3] || 0) > 59) return null;
   return `${m[1].padStart(2, '0')}:${m[2] || '00'}${m[3] && m[3] !== '00' ? `:${m[3]}` : ''}`;
 }
+/** Two stretches of time share a moment; one that ends when the other starts does not. */
+export const meet = (a, b, c, d) => Date.parse(a) < Date.parse(d) && Date.parse(b) > Date.parse(c);
 export const plusDays = (day, n) => { const d = new Date(`${day}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 export const mondayOf = (day) => plusDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
 const DAYS = ['P', 'E', 'T', 'K', 'N', 'R', 'L'];
 export const weekday = (day) => DAYS[new Date(`${day}T00:00:00Z`).getUTCDay()];
+/** 2026-12-01 → 1.12.2026 */
+export const fullDay = (day) => `${Number(day.slice(8, 10))}.${Number(day.slice(5, 7))}.${day.slice(0, 4)}`;
 export const shortDay = (day) => `${Number(day.slice(8))}.${Number(day.slice(5, 7))}`;
 /** "P 27.12 13:00" */
 export const readable = (iso) => (iso ? `${weekday(dayOf(iso))} ${shortDay(dayOf(iso))} ${clock(iso)}` : '');
@@ -79,6 +83,10 @@ const REFUSALS = [
   ['active job not found', 'Amet on arhiveeritud. Vali aktiivne amet.'],
   ['job is archived', 'Amet on arhiveeritud. Vali aktiivne amet.'],
   ['staff member not found', 'Töötaja ei ole enam aktiivne.'],
+  ['shifts trade places', 'Need tööajad vahetavad omavahel kohad. Tühista üks, salvesta teine ja lisa tühistatud uuesti.'],
+  ['date is outside the calendar in use', 'Kuupäev ei ole võimalik. Kontrolli aastat.'],
+  ['text holds a sign that cannot be stored', 'Tekstis on märk, mida ei saa salvestada. Kirjuta tekst uuesti.'],
+  ['your right to do this ended meanwhile', 'Sinu õigus selleks lõppes vahepeal. Logi uuesti sisse.'],
 ];
 /** What the server refused, in Estonian; null when these views do not know the words. */
 export const refusal = (text) => REFUSALS.find(([from]) => text?.includes(from))?.[1] || null;
@@ -92,6 +100,31 @@ export function sameKey() {
   return { of(data) { const text = JSON.stringify(data); if (text !== last) { last = text; id = crypto.randomUUID(); } return id; },
     done() { last = ''; id = null; } };
 }
+
+const PART = 100;
+/** Many rows, sent in parts: a big week is under way in sight and nobody else waits for it. Every row keeps its own key, so
+    pressing again after a lost answer finishes what is left and makes nothing twice. A row that waited for another part
+    (the later shift had to move first) is asked again as long as anything goes through.
+    Answer: {saved: count, refused: [{index, reason}]}; a cut connection throws an error that knows how many are saved. */
+export async function inParts(send, items, progress = () => {}) {
+  const saved = new Set(); let left = items.map((_, n) => n); let refused = [];
+  try {
+    for (;;) {
+      const before = left.length; refused = [];
+      for (let n = 0; n < left.length; n += PART) {
+        if (items.length > PART) progress(`Salvestan… ${saved.size} / ${items.length}`);
+        const part = left.slice(n, n + PART); const data = await send(part.map((i) => items[i]));
+        for (const r of data.saved) saved.add(part[r.index]);
+        refused.push(...data.refused.map((r) => ({ index: part[r.index], reason: r.reason })));
+      }
+      left = refused.map((r) => r.index);
+      if (items.length <= PART || !left.length || left.length === before) break;
+    }
+  } catch (e) { e.saved = saved.size; throw e; }
+  return { saved: saved.size, refused };
+}
+/** What to say when the connection was cut in the middle. */
+export const cutOff = (e, total, words) => (total > PART && e.saved ? `Salvestatud ${e.saved} / ${total}, siis ühendus katkes. Vajuta uuesti: jätkan sealt, midagi ei tehta kaks korda.` : words);
 
 export function tools(el) {
   const input = (id, type = 'text', value = '') => { const x = el('input'); x.id = id; x.type = type; x.value = value; return x; };
@@ -110,17 +143,17 @@ export function tools(el) {
   };
   const table = (headers, rows, id) => {
     const box = el('div', 'report-scroll people-report-scroll'); const t = el('table', 'report-table people-table'); t.id = id;
-    const top = el('tr'); for (const v of headers) { const th = el('th', null, v); th.scope = 'col'; top.append(th); }
+    // A column of amounts stands to the right with its heading, also where an amount is missing.
+    const amount = (v) => typeof v === 'number' || (typeof v === 'string' && /^[−-]?\d[\d\s]*(?:[.,]\d+)?\s?(?:€|h$|%)/.test(v));
+    const numeric = headers.map((_, i) => rows.some((r) => amount(r[i])));
+    const top = el('tr'); for (const [i, v] of headers.entries()) { const th = el('th', numeric[i] ? 'people-number' : null, v); th.scope = 'col'; top.append(th); }
     const head = el('thead'); head.append(top); const body = el('tbody');
     for (const values of rows) {
       const tr = el('tr');
       for (const [i, v] of values.entries()) {
         const td = el('td'); td.dataset.label = headers[i] || '';
         if (v instanceof Node) td.append(v);
-        else {
-          td.textContent = String(v ?? '');
-          if (typeof v === 'string' && (v.includes('€') || v.endsWith(' h') || v.endsWith('%'))) td.classList.add('people-number');
-        }
+        else { td.textContent = String(v ?? ''); if (numeric[i]) td.classList.add('people-number'); }
         tr.append(td);
       }
       body.append(tr);

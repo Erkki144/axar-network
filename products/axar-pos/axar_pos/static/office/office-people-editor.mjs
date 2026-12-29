@@ -21,7 +21,7 @@ export function createShiftEditor({ call, el, stateBox, button, field, errText, 
   /** The page behind was drawn again: the panel moves to it with everything that is typed. */
   function move(host) { host.append(panel); }
 
-  /** o: {host, data:{people, locations, positions, terms, planning}, kind, row, staff, day, place, week, prefill, saved(result)} */
+  /** o: {host, data:{people, locations, positions, terms, planning}, kind, row, staff, day, place, week, usual, prefill, saved(result)} */
   function open(o) {
     if (!close()) return;
     back = document.activeElement;
@@ -47,7 +47,10 @@ export function createShiftEditor({ call, el, stateBox, button, field, errText, 
     const msg = el('div', 'people-panel-msg');
 
     if (start0) { place.value = String(start0.location_id); job.value = start0.position; }
-    else {
+    else if (o.usual) {
+      const u = o.usual; place.value = String(u.location_id); job.value = positions.find((p) => p.id === u.position_id)?.name || u.position;
+      from.value = clock(u.starts_at); to.value = clock(u.ends_at);
+    } else {
       // Only what is already agreed is proposed: the one place and job of this person's pay terms, or the only place there is.
       if (o.place) place.value = String(o.place);
       const fits = terms.filter((t) => t.staff_id === staff.value && t.location_id != null && t.position !== '*'
@@ -201,7 +204,8 @@ export function createShiftEditor({ call, el, stateBox, button, field, errText, 
     breaks.addEventListener('input', show); breaks.addEventListener('change', show);
     job.addEventListener('input', jobs); staff.addEventListener('change', jobs);
     onEnter(panel, () => save('draft'));            // Enter never publishes: that is a press of its own
-    for (const b of start0?.breaks || []) addBreak(b);
+    if (o.usual) length.before(el('p', 'people-usual', `Eeltäidetud tema vahetuse järgi ${weekday(dayOf(o.usual.starts_at))} ${shortDay(dayOf(o.usual.starts_at))}.`));
+    for (const b of start0?.breaks || o.usual?.breaks || []) addBreak(b);
     o.host.append(panel); jobs(); hideOwn(); show();
     look = () => JSON.stringify([...panel.querySelectorAll('input, select')].map((x) => (x.type === 'checkbox' ? x.checked : x.value)));
     clean = look();

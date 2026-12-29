@@ -1,7 +1,7 @@
 // PEOPLE for the owner: one question per view (docs/discovery/people-office.md). No payroll payment, rates are explicit management inputs.
 import { contractPanel } from './office-people-contracts.mjs';
 import { createShiftEditor } from './office-people-editor.mjs';
-import { API, dayOf, eur, hours, instant, jobNamed, mondayOf, money, plusDays, readable, refusal, shortDay, STATUS, tools, weekday } from './office-people-kit.mjs';
+import { API, eur, fullDay, hours, instant, jobNamed, mondayOf, money, plusDays, readable, refusal, shortDay, STATUS, tools, weekday } from './office-people-kit.mjs';
 import { createTimeView } from './office-people-time.mjs';
 import { createWeekView } from './office-people-week.mjs';
 
@@ -13,7 +13,7 @@ const LACKS={revenue:['müük ei ole tõendatud',null],cogs:['kaubakulu ei ole t
 export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,canClock,canContracts}) {
   const {input,select,table,heading,more}=tools(el);
   let root=null;const writing=new WeakSet();
-  /** One write at a time on this page (F170). A successful write draws the view again: until that is done nothing else can be
+  /** One write or one new page at a time (F170). Both draw the view again: until that is done nothing else can be
    * edited and then lost under it. What was disabled for its own reason stays disabled, a refusal gives the page back as it was. */
   async function hold(work) {
     const body=root;if(!body||writing.has(body))return;
@@ -22,7 +22,8 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
     for(const c of controls)c.disabled=true;
     try{await work();}
     finally{writing.delete(body);body.removeAttribute('aria-busy');for(const c of controls)if(c.isConnected)c.disabled=false;
-      if(at?.isConnected&&body.contains(at)&&document.activeElement===document.body)at.focus({preventScroll:true});}
+      const same=at?.isConnected?at:at?.id?body.querySelector('#'+CSS.escape(at.id)):null;     // the keyboard goes on from where it was
+      if(same&&body.contains(same)&&document.activeElement===document.body)same.focus({preventScroll:true});}
   }
   const editor=createShiftEditor({call,el,stateBox,button,field,errText,hold});
   const weekView=createWeekView({call,el,stateBox,button,field,errText,editor,hold});
@@ -65,6 +66,8 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
       const box=el('div','people-view');box.dataset.view=view;const at=window.scrollY;const wasView=body.querySelector('.people-view')?.dataset.view;
       const shown=await DRAW[view](box,base,alive,today);
       if(shown===false||!alive())return;
+      // A form that was open stays open: several costs or pay terms are entered one after another.
+      if(wasView===view)for(const s of body.querySelectorAll('.people-more[open] > summary')){const again=box.querySelector('#'+s.id);if(again)again.parentElement.open=true;}
       const kept=editor.isOpen();body.replaceChildren(header(body),box);if(kept)editor.move(box);
       if(!base.people.length)box.prepend(stateBox('warning','Töötajaid pole registris. Lisa nad vaates „Töötajad“. Kulusid ja nulltööaega saab siiski kirja panna.'));
       if(afterSave){const h=box.querySelector('#people-section-'+afterSave);if(h){const n=el('p','people-saved','Salvestatud.');n.setAttribute('role','status');h.after(n);}afterSave=null;}
@@ -79,19 +82,19 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
   /** Opens a section in its own view: 'week', 'work', 'clock', 'pay', 'portal', 'contracts', 'result', 'close', 'cost', 'shared', 'settings'. */
   function show(section) {
     if(!editor.close())return undefined;
-    view=HOME[section]||'week';target=section===view?null:section;return root?.isConnected?render(root):undefined;
+    view=HOME[section]||'week';target=section===view?null:section;return root?.isConnected?hold(()=>render(root)):undefined;
   }
   function header(body) {
     const head=el('div','people-head');const nav=el('nav','people-views');nav.setAttribute('aria-label','Töö ja kulude vaated');
     for(const [id,label] of VIEWS){const b=button(label,'people-view-btn','people-nav-'+id,()=>show(id));if(id===view)b.setAttribute('aria-current','page');nav.append(b);}
-    head.append(nav);
+    head.append(nav);requestAnimationFrame(()=>{const b=nav.querySelector('[aria-current]');if(b)nav.scrollLeft=b.offsetLeft-(nav.clientWidth-b.offsetWidth)/2;});
     if(view!=='week'&&view!=='settings') {
-      const date=input('people-date','date',day);const go=d=>{if(!editor.close()){date.value=day;return undefined;}day=d;weekDay=d;return render(body);};
+      const date=input('people-date','date',day);const go=d=>{if(!editor.close()){date.value=day;return undefined;}day=d;weekDay=d;return hold(()=>render(body));};
       date.addEventListener('change',()=>{if(date.value)go(date.value);});
       const back=button('‹','secondary-btn','people-day-prev',()=>go(plusDays(day,-1))),next=button('›','secondary-btn','people-day-next',()=>go(plusDays(day,1)));
       back.setAttribute('aria-label','Eelmine päev');next.setAttribute('aria-label','Järgmine päev');
       const bar=el('div','people-bar people-day-bar');bar.append(back,field('Äripäev',date),next,el('strong','people-week-label',weekday(day)+' '+shortDay(day)),
-        button('Värskenda','secondary-btn','people-refresh',()=>render(body)));
+        button('Värskenda','secondary-btn','people-refresh',()=>hold(()=>render(body))));
       if(view==='pay')for(const [id,label,on] of [['portal','Telefoniligipääs',true],['contracts','Lepingud',canContracts?.()]])
         if(on)bar.append(button(label,'secondary-btn','people-nav-'+id,()=>root.querySelector('#people-section-'+id)?.scrollIntoView({block:'start'})));
       if(view==='cost')bar.append(button('Jagatud kulud','secondary-btn','people-nav-shared',()=>root.querySelector('#people-section-shared')?.scrollIntoView({block:'start'})));
@@ -104,8 +107,8 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
 
   async function drawWeek(box,base,alive,today) {
     if(noPlaces(box,base.locations)){box.prepend(heading('Nädalagraafik','week'));return true;}
-    await weekView.render(box,{base,monday:mondayOf(weekDay),today,alive,refresh:()=>render(root),
-      go:d=>{if(!editor.close())return undefined;weekDay=d;return render(root);}});
+    await weekView.render(box,{base,monday:mondayOf(weekDay),today,alive,show,refresh:()=>render(root),
+      go:d=>{if(!editor.close())return undefined;weekDay=d;return hold(()=>render(root));}});
     return true;
   }
   async function drawTime(box,base,alive) {
@@ -169,7 +172,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
         eur(r.gross_cents)+(r.kind==='hourly'?'/h':'/kuu'),r.employer_cost_bp==null?'Puudub':String(r.employer_cost_bp/100)]),'people-terms');
       const form=more('people-open-term','Uus palgatingimus',tf);
       box.append(table(['Töötaja','Põhipalk','Koha ja ameti palk','Tööandja kulu',''],people.map(p=>{const [b]=latest(p.id,true).slice(-1),own=latest(p.id,false);
-        return [p.display_name,b?pay(b):'Puudub',own.map(t=>placeName(locations,t.location_id)+' · '+t.position+' '+pay(t)).join('; ')||'—',b?.employer_cost_bp?String(b.employer_cost_bp/100)+'%':'Puudub',
+        return [p.display_name,b?pay(b):'Puudub',own.map(t=>placeName(locations,t.location_id)+' · '+t.position+' '+pay(t)).join('; ')||'—',b?.employer_cost_bp?(b.employer_cost_bp/100).toLocaleString('et-EE')+'%':'Puudub',
           button('Muuda palka','secondary-btn',null,()=>{form.open=true;person.value=p.id;loc.value='';pos.value='*';kind.value=b?.kind||'hourly';amount.value='';burden.value=b?.employer_cost_bp?String(b.employer_cost_bp/100):'';
             minutes.value=b?.monthly_paid_minutes?String(b.monthly_paid_minutes/60):'';updateTerm();form.scrollIntoView({block:'start'});amount.focus({preventScroll:true});})];}),'people-pay'),
         form,more('people-open-terms','Kõik palgatingimused ('+terms.length+')',all));
@@ -295,7 +298,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
       saveForm(rf,'Salvesta püsikulu','people-rec-save',()=>({location_id:Number(rl.value),category:rc.value,
         effective_from:rd.value,monthly_cents:money(ra.value),active:active.checked,note:rn.value.trim()}),'/recurring-costs','cost');
       box.append(more('people-open-rec','Lisa või muuda püsikulu',rf),table(['Koht','Kulu','Kuus','Alates','Olek'],recurring.map(r=>[placeName(locations,r.location_id),r.category==='rent'?'Rent':'Muud',
-        eur(r.monthly_cents),r.effective_from,r.active?'Aktiivne':'Lõppenud']),'people-recurring'));
+        eur(r.monthly_cents),fullDay(r.effective_from),r.active?'Aktiivne':'Lõppenud']),'people-recurring'));
       box.append(heading('Jagatud kulud · '+day.slice(5,7)+'.'+day.slice(0,4),'shared'));
       const sf=el('div','inv-form people-form-grid'), existing=select('people-shared-existing',[['','Uus kulukogum'],...sharedCosts.map(r=>[r.pool_key,r.name])]),
         pool=input('people-shared-key'),sn=input('people-shared-name'),sc=select('people-shared-cat',[['rent','Rent'],['other','Muud kulud']]),
