@@ -1,11 +1,10 @@
 // X (interim shift) and Z (day closure) report view, shared by the till and
 // the office. Display only: every figure comes from the server.
+import { day, when as stamp } from './dates.mjs';
 import { formatEuro } from './format.mjs';
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const METHOD_ET = { cash: 'Sularaha', card: 'Kaart', transfer: 'Ülekanne' };
-const stamp = (iso) => (iso ? new Date(iso).toLocaleString('et-EE', { dateStyle: 'short', timeStyle: 'short' }) : '—');
-const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('et-EE');
 
 function table(caption, head, rows, foot) {
   const t = el('table', 'report-table');
@@ -40,7 +39,7 @@ export function reportView(r, meta) {
     { key: 'gross', cells: ['Müük kokku (KM-ga)', formatEuro(r.gross_cents)] },
     { key: 'refunds', cells: [`Tagastused (${r.refund_count})`, formatEuro(-r.refund_cents)] },
     // #48: refunds a cashier made alone within the POS limit — shown so the manager sees them
-    ...(r.refund_free_count ? [{ key: 'refunds-free', cells: [`sh ilma juhita, kassapiiris (${r.refund_free_count})`, formatEuro(-r.refund_free_cents)] }] : []),
+    ...(r.refund_free_count ? [{ key: 'refunds-free', cells: [`sh ilma juhatajata, kassapiiris (${r.refund_free_count})`, formatEuro(-r.refund_free_cents)] }] : []),
     { key: 'net', cells: ['Neto käive', formatEuro(r.net_cents)] },
     { key: 'vat', cells: ['sh käibemaks', formatEuro(r.vat_cents)] },
   ];
@@ -67,7 +66,10 @@ export function reportView(r, meta) {
     box.append(table('Sularaha kassas', ['', 'Summa'], rows.map(([k, v], i) => ({ key: `cash-${i}`, cells: [k, formatEuro(v)] }))));
   } else {
     box.append(table('Vahetused', ['Kassa', 'Müüke', 'Oodatud', 'Loetud', 'Vahe'], r.shifts.map((x) => ({
-      key: `shift-${x.drawer_id}`, cells: [`${x.register} #${x.drawer_id}`, String(x.sale_count), formatEuro(x.expected_cents),
+      // a shift of another day: its cash is counted in the Z of that day, so no sums here
+      key: `shift-${x.drawer_id}`, cells: x.cash_day
+        ? [`${x.register} #${x.drawer_id} (raha ${x.cash_day.split('-').reverse().join('.')} aruandes)`, String(x.sale_count), '—', '—', '—']
+        : [`${x.register} #${x.drawer_id}`, String(x.sale_count), formatEuro(x.expected_cents),
         x.counted_cents == null ? '—' : formatEuro(x.counted_cents), x.variance_cents == null ? '—' : formatEuro(x.variance_cents)] })),
     ['Kokku', '', formatEuro(r.expected_cash_cents), formatEuro(r.counted_cents), formatEuro(r.variance_cents)]));
   }

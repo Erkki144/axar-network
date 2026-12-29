@@ -23,7 +23,7 @@ import hashlib
 import json
 from collections import Counter, defaultdict
 from collections.abc import Container
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
@@ -33,6 +33,8 @@ from .stock_refs import decode_component, plan_modes, StockReferenceError
 from .consumers import BOOKS_EVENTS
 from .models import (
     QTY_SCALE,
+    BankLineDecision,
+    BankTransaction,
     CustomerInvoice,
     DeadLetter,
     DeviceInbox,
@@ -50,6 +52,7 @@ from .models import (
     LateCostShare,
     MockTerminalRefund,
     Order,
+    OrderLine,
     OutboxEvent,
     Payment,
     Product,
@@ -58,7 +61,9 @@ from .models import (
     RefundLine,
     Register,
     Sale,
+    ProductStockSetting,
     SaleConsumptionPlan,
+    SalesWarehouseSetting,
     SaleLine,
     SaleRefundState,
     StockMovement,
@@ -280,7 +285,14 @@ def _numbering(s: Session, tenant_id: str) -> _Finding:
             f.fail(series="register", register_id=reg, repeated=[n for n, c in Counter(nos).items() if c > 1])
         elif nos[-1] - nos[0] + 1 != len(nos):
             f.wait(series="register", register_id=reg, first=nos[0], last=nos[-1], count=len(nos),
-                   note="gap in the register series: check the series floor changes")
+                   note="gap in the register series: a till's sale that waits for review or was dismissed, "
+                        "or a change of the series floor")
+    for key, col, why in (
+            ("receipt_label", Sale.receipt_label, "a till lost its database before it sent the first one"),
+            ("refund_label", Refund.refund_label, "one sale was refunded in two places before they met")):
+        for label, n in s.execute(select(col, func.count()).where(col.class_.tenant_id == tenant_id, col.is_not(None))
+                                  .group_by(col).having(func.count() > 1).order_by(col)):
+            f.wait(series="label", **{key: label}, count=int(n), note=f"two customers hold the same number: {why}")
     return f
 
 
@@ -433,6 +445,14 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
         p = source.get(sku)
         return p is not None and p.stock_mode != "none" and (p.stock_since is None or at >= p.stock_since)
 
+    products = {p.sku: p for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
+    goods = _Kept(s, tenant_id, ProductStockSetting, "product_id",
+                  lambda x: (x.mode, x.item_id if x.mode == "item" else None))
+    places = _Kept(s, tenant_id, SalesWarehouseSetting, "location_id", lambda x: x.warehouse_id)
+    moments = {x.id: x for x in s.execute(select(Sale.id, Sale.created_at, Register.location_id)
+                                          .join(Register, Register.id == Sale.register_id)
+                                          .where(Sale.tenant_id == tenant_id, Sale.consumption_planned.is_(True)))}
+    sale_days = dict(s.execute(select(Sale.id, Sale.business_date).where(Sale.tenant_id == tenant_id)).all())
     given = {}  # proven direct original quantity for physical refunds
     for sale_id, ev in events_by_sale.items():
         f.checked += 1
@@ -456,6 +476,9 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
                        missing=sorted(plans.get(sale_id, set()) - exact.get(sale_id, set())),
                        unexpected=sorted(exact.get(sale_id, set()) - plans.get(sale_id, set())))
             elif valid_plan:
+                if doubt := _source_doubt(ev, plan_rows.get(sale_id, []), moments[sale_id], applied[ev.id],
+                                          products, goods, places):
+                    f.wait(sale_id=sale_id, **doubt)
                 for p in plan_rows.get(sale_id, []):
                     if p.recipe_id is None:
                         given[sale_id, decode_component(p.ref_line)[0]] = p.qty_micro
@@ -466,19 +489,83 @@ def _stock_consumption(s: Session, tenant_id: str) -> _Finding:
         if not missing:
             continue
         if moved.get(sale_id):
-            # one transaction consumes the whole sale: a partial set is always wrong
-            f.fail(sale_id=sale_id, missing_lines=missing)
+            # One transaction consumes the whole sale: a partial set is wrong, unless a line had nothing to
+            # take yet (F104: sold offline before its first recipe, together with goods already stocked).
+            early = [n for n in missing if inventory.source_on(
+                s, tenant_id, source[lines[n - 1]["sku"]], sale_days[sale_id]) == (None, None)]
+            if early:
+                f.wait(sale_id=sale_id, missing_lines=early, reason="sold before the product had a recipe")
+            if wrong := sorted(set(missing) - set(early)):
+                f.fail(sale_id=sale_id, missing_lines=wrong)
         else:
             # nothing moved: either the products became stocked after this sale was
             # applied (legitimate; the stock settings are not versioned yet) or the
             # consumer skipped it. Not provable from the registers alone: shown for review.
             f.wait(sale_id=sale_id, missing_lines=missing,
                    reason="no stock movement although the products are stocked now")
-    sales = set(s.scalars(select(Sale.id).where(Sale.tenant_id == tenant_id)))
-    for sale_id in set(moved) - sales:
+    for sale_id in set(moved) - set(sale_days):
         f.fail(sale_id=sale_id, reason="stock movement for a sale that does not exist")
     _refund_restocks(s, tenant_id, f, applied, given)
     return f
+
+
+class _Kept:
+    """F107: the kept history of one stock setting, asked for one sale.
+
+    A change within a minute of the sale counts either way (the sale may have been under way)."""
+
+    NEAR = timedelta(minutes=1)
+
+    def __init__(self, s: Session, tenant_id: str, model, owner: str, value) -> None:
+        self.value, self.rows = value, defaultdict(list)
+        for x in s.scalars(select(model).where(model.tenant_id == tenant_id).order_by(model.id)):
+            self.rows[getattr(x, owner)].append(x)
+
+    def silent(self, owner: int, planned: datetime) -> bool:
+        """Never changed, or the sale's plan was made before the history began: nothing to compare."""
+        return not self.rows.get(owner) or planned < self.rows[owner][0].since
+
+    def proven(self, owner: int, at: datetime) -> bool:
+        return self.rows[owner][0].since <= at
+
+    def around(self, owner: int, at: datetime) -> set:
+        kept = self.rows[owner]
+        return {self.value(x) for x, nxt in zip(kept, [*kept[1:], None])
+                if x.since <= at + self.NEAR and (nxt is None or nxt.since >= at - self.NEAR)}
+
+
+def _source_doubt(ev: OutboxEvent, rows: list, sale, applied: datetime, products: dict, goods: _Kept,
+                  places: _Kept) -> dict | None:
+    """What a planned sale took against what was set up when it was made: the arithmetic of a wrong item balances too."""
+    at, planned = sale.created_at, min((x.created_at for x in rows), default=applied)
+    took = defaultdict(set)
+    for x in rows:
+        took[decode_component(x.ref_line)[0]].add(("item", x.item_id) if x.recipe_id is None else ("recipe", None))
+    wrong, unknown = [], []
+    for n, ln in enumerate(json.loads(ev.payload)["lines"], start=1):
+        p = products.get(ln["sku"])
+        if p is None or goods.silent(p.id, planned):
+            continue
+        could, known = goods.around(p.id, at), goods.proven(p.id, at)
+        if ("none", None) in could and p.variant_of_id is not None:
+            if goods.silent(p.variant_of_id, planned):
+                continue
+            could |= goods.around(p.variant_of_id, at)
+            known = known and goods.proven(p.variant_of_id, at)
+        if not known:
+            unknown += [n] if took[n] else []
+        elif any(mode == "item" for mode, _ in could | took[n]) and not (took[n] and took[n] <= could):
+            wrong += [] if not took[n] and ("none", None) in could else [n]
+    if rows and not places.silent(sale.location_id, planned):
+        if not places.proven(sale.location_id, at):
+            unknown = unknown or sorted(took)
+        elif not {x.warehouse_id for x in rows} <= places.around(sale.location_id, at):
+            return {"lines": sorted(took), "reason": "took from another warehouse than was set when it was made"}
+    if wrong:
+        return {"lines": wrong, "reason": "took other goods than were linked when it was made"}
+    if unknown:
+        return {"lines": unknown, "reason": "made before the stock settings were kept; what was linked then is not proven"}
+    return None
 
 
 def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: Container[str], given: dict) -> None:
@@ -574,6 +661,27 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
                                         .where(OrderLineMove.tenant_id == tenant_id)):
         ticket_qty[(holder(frm), int(pid))] -= int(sent)
         ticket_qty[(holder(to), int(pid))] += int(sent)
+    # F66: a bill passes on only units it holds, else the kitchen screen names a wrong table.
+    from .models import KitchenLineDelivery, KitchenLineMove
+    units: dict[tuple, int] = defaultdict(int)
+    for lid, order_id, q in s.execute(select(KitchenTicketLine.id, KitchenTicket.order_id, KitchenTicketLine.quantity)
+                                      .join(KitchenTicket, KitchenTicket.id == KitchenTicketLine.ticket_id)
+                                      .where(KitchenTicket.tenant_id == tenant_id, KitchenTicketLine.id.in_(
+                                          select(KitchenLineMove.ticket_line_id).where(KitchenLineMove.tenant_id == tenant_id)
+                                          .union(select(KitchenLineDelivery.ticket_line_id).where(
+                                              KitchenLineDelivery.tenant_id == tenant_id))))):
+        units[(lid, order_id)] += int(q)
+    for m in s.scalars(select(KitchenLineMove).where(KitchenLineMove.tenant_id == tenant_id).order_by(KitchenLineMove.id)):
+        f.checked += 1
+        units[(m.ticket_line_id, m.from_order_id)] -= m.quantity
+        units[(m.ticket_line_id, m.to_order_id)] += m.quantity
+        if units[(m.ticket_line_id, m.from_order_id)] < 0:
+            f.fail(kitchen_line_move_id=m.id, reason="more units left a bill than the kitchen made for it")
+    for d in s.scalars(select(KitchenLineDelivery).where(KitchenLineDelivery.tenant_id == tenant_id)):
+        f.checked += 1
+        units[(d.ticket_line_id, d.order_id)] -= d.quantity
+        if units[(d.ticket_line_id, d.order_id)] < 0:
+            f.fail(kitchen_line_delivery_id=d.id, reason="more units taken to a table than the kitchen made for it")
     for v in s.scalars(select(OrderVoid).where(OrderVoid.tenant_id == tenant_id)):
         f.checked += 1
         if void_qty.pop(v.ticket_id, None) != (v.order_id, v.product_id, v.quantity):
@@ -590,11 +698,20 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
         if o.status == "merged" and (o.lines or o.merged_into is None):
             f.fail(order_id=o.id, merged_into=o.merged_into, lines=len(o.lines),
                    reason="a merged bill keeps no lines and names the bill that holds them")
+        # A product may be on several lines (0054). Tickets, voids and moves name the product, so
+        # the kitchen's units are compared with all its lines together.
+        per_product: dict[int, list[int]] = defaultdict(lambda: [0, 0])
         for ln in o.lines:
-            on_lines.add((o.id, ln.product_id))
-            if ticket_qty.get((o.id, ln.product_id), 0) != ln.sent_quantity or ln.sent_quantity > ln.quantity:
-                f.fail(order_id=o.id, product_id=ln.product_id, ordered=ln.quantity, sent=ln.sent_quantity,
-                       on_tickets=ticket_qty.get((o.id, ln.product_id), 0))
+            per_product[ln.product_id][0] += ln.quantity
+            per_product[ln.product_id][1] += ln.sent_quantity
+            if not 0 <= ln.sent_quantity <= ln.quantity:
+                f.fail(order_id=o.id, line_id=ln.id, product_id=ln.product_id, ordered=ln.quantity,
+                       sent=ln.sent_quantity, reason="more of a line was sent than is on it")
+        for pid, (ordered, sent) in per_product.items():
+            on_lines.add((o.id, pid))
+            if ticket_qty.get((o.id, pid), 0) != sent:
+                f.fail(order_id=o.id, product_id=pid, ordered=ordered, sent=sent,
+                       on_tickets=ticket_qty.get((o.id, pid), 0))
         if o.status in ("paid", "invoiced", "closed") and o.sale_id is None:
             f.fail(order_id=o.id, status=o.status, reason="settled order without a sale")
         bill_total = s.get(Sale, o.sale_id).total_cents if o.sale_id else _order_total(s, tenant_id, o)
@@ -618,7 +735,9 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
 
 def _sale_prices(s: Session, tenant_id: str) -> _Finding:
     """R14 (P1-1a): every sale line's unit price is the approved price that was
-    valid for that outlet at the moment of the sale; every approved price was
+    valid for that outlet at the moment of the sale (or, for a till's own sale,
+    the earlier approved price the till still had: proved again here from its
+    entry); every approved price was
     approved by someone other than its proposer (four eyes)."""
     from . import catalog
     from .models import PriceVersion
@@ -641,7 +760,8 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
             if key not in cache:
                 p = products.get(ln.product_id)
                 cache[key] = catalog.resolve(s, tenant_id, p, loc, sale.created_at)[0] if p else None
-            if cache[key] != ln.unit_price_cents:
+            if (cache[key] != ln.unit_price_cents and not _held_unit(s, sale, ln, p)
+                    and ln.unit_price_cents != _older_unit(s, sale, ln)):
                 f.fail(sale_id=sale.id, line_no=ln.line_no, product_id=ln.product_id, location_id=loc,
                        charged_cents=ln.unit_price_cents, valid_price_cents=cache[key],
                        at=sale.created_at.isoformat())
@@ -654,6 +774,30 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
             f.fail(price_version_id=v.id, product_id=v.product_id, reason="four eyes broken",
                    proposed_by=v.created_by, approved_by=v.decided_by)
     return f
+
+
+def _held_unit(s: Session, sale: Sale, ln, product) -> bool:
+    """F62: the price the goods were put on the bill at, proved from the approved prices of that moment."""
+    from . import catalog, offline
+
+    if product is None:
+        return False
+    held_since = s.scalars(select(OrderLine.priced_at).join(Order, Order.id == OrderLine.order_id).where(
+        Order.tenant_id == sale.tenant_id, Order.sale_id == sale.id, OrderLine.product_id == ln.product_id,
+        OrderLine.held_price_cents == ln.unit_price_cents, OrderLine.priced_at.is_not(None))
+        .distinct().order_by(OrderLine.priced_at)).all()
+    return any(catalog.was_price(s, sale.tenant_id, product, sale.register.location_id, ln.unit_price_cents, at,
+                                 offline.offline_limit_hours(s, sale.tenant_id)) for at in held_since)
+
+
+def _older_unit(s: Session, sale: Sale, ln) -> int | None:
+    from . import sync
+
+    row = s.scalar(select(DeviceInbox).where(DeviceInbox.tenant_id == sale.tenant_id, DeviceInbox.sale_id == sale.id,
+                                             DeviceInbox.entry_type == "sale", DeviceInbox.status.in_(("accepted", "resolved"))))
+    proof = sync.older_price(s, row) if row is not None else None
+    rows = proof["lines"] if proof else []
+    return rows[ln.line_no - 1]["charged_unit_cents"] if 0 < ln.line_no <= len(rows) else None
 
 
 def _order_total(s: Session, tenant_id: str, o: Order) -> int:
@@ -695,6 +839,27 @@ def _receivables(s: Session, tenant_id: str) -> _Finding:
                    reason="credited amount differs from the transfer refunds of its sale")
     for sale_id, cents in credited.items():
         f.fail(sale_id=sale_id, transfer_refunds_cents=int(cents), reason="transfer refund without an invoice")
+    # F106: money a person put on invoices from a bank line is never more than the line has left.
+    lines = {t.id: t for t in s.scalars(select(BankTransaction).where(BankTransaction.tenant_id == tenant_id))}
+    received: dict[str, int] = defaultdict(int)
+    for t in lines.values():
+        if t.invoice_id and t.allocated_cents:
+            received[t.invoice_id] += t.allocated_cents
+    placed: dict[int, int] = defaultdict(int)
+    for d in s.scalars(select(BankLineDecision).where(BankLineDecision.tenant_id == tenant_id)):
+        placed[d.bank_transaction_id] += d.amount_cents
+        if d.invoice_id:
+            received[d.invoice_id] += d.amount_cents
+    for line_id, cents in placed.items():
+        t = lines.get(line_id)
+        if t is None or cents > max(t.amount_cents - t.allocated_cents, 0):
+            f.fail(bank_line=line_id, decided_cents=cents, reason="more money decided than the bank line has")
+    # ... and what an invoice has received is exactly the bank money that names it.
+    for inv in s.scalars(select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id)):
+        if inv.paid_cents != received.pop(inv.id, 0):
+            f.fail(invoice_no=inv.invoice_no, paid_cents=inv.paid_cents, reason="paid differs from its bank money")
+    for invoice_id in received:
+        f.fail(invoice_id=invoice_id, reason="bank money on an unknown invoice")
     return f
 
 
@@ -705,21 +870,24 @@ def _sync_inbox(s: Session, tenant_id: str) -> _Finding:
     f = _Finding("R13.offline_sync", "Kassade võrguühenduseta kirjed = keskserveri dokumendid")
     sales = set(s.scalars(select(Sale.id).where(Sale.tenant_id == tenant_id)))
     refunds = set(s.scalars(select(Refund.id).where(Refund.tenant_id == tenant_id)))
+    drawers = {str(x) for x in s.scalars(select(DrawerSession.id).where(DrawerSession.tenant_id == tenant_id))}
+    moves = set(s.scalars(select(DrawerCashMovement.id).where(DrawerCashMovement.tenant_id == tenant_id)))
+    pools = {"refund": refunds, "drawer_open": drawers, "drawer_close": drawers, "cash_move": moves}
     seen = Counter()
     for row in s.scalars(select(DeviceInbox).where(DeviceInbox.tenant_id == tenant_id)):
         f.checked += 1
         if row.status in ("accepted", "resolved"):
-            pool = refunds if row.entry_type == "refund" else sales
+            pool = pools.get(row.entry_type, sales)
             if row.sale_id is None or row.sale_id not in pool:
                 f.fail(device_id=row.device_id, seq=row.seq, entry_id=row.entry_id, document=row.sale_id,
                        reason="accepted entry without its document")
             else:
-                seen[row.sale_id] += 1
+                seen[row.entry_type, row.sale_id] += 1
         elif row.status == "quarantined" or sync.dismissed_money(row):
             f.wait(device_id=row.device_id, seq=row.seq, entry_id=row.entry_id,
                    status=row.status, entry_type=row.entry_type, **sync.money_claim(row),
                    reason=("dismissed money claim remains unverified" if sync.dismissed_money(row) else row.reason))
-    for doc, n in seen.items():
+    for (_, doc), n in seen.items():
         if n > 1:
             f.fail(document=doc, entries=n, reason="one document created by several till entries")
     return f
@@ -794,7 +962,8 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
         evidence = {"document_id": doc.id, "type": typ, "status": "held", "cogs_cents": None}
         if len(candidates) == 1:
             ev = candidates[0]
-            if not any(a["consumer"] == "stock.consume" for a in applied.get(ev.id, [])):
+            # Two workers: the proof needs both the movements and the accounting export row.
+            if not {"stock.consume", "books.export"} <= {a["consumer"] for a in applied.get(ev.id, [])}:
                 evidence["status"] = "pending"
             else:
                 try:
@@ -842,7 +1011,8 @@ def trace_sale(s: Session, tenant_id: str, sale_id: str) -> dict:
                       "idempotency_key": p.idempotency_key} for p in pays],
         "receivables": [{"invoice_no": i.invoice_no, "reference_no": i.reference_no, "amount_cents": i.amount_cents,
                          "paid_cents": i.paid_cents, "status": i.status} for i in invoices],
-        "refunds": [{"id": r.id, "refund_no": r.refund_no, "total_cents": r.total_cents,
+        "refunds": [{"id": r.id, "refund_no": r.refund_no, "refund_label": r.refund_label,
+                     "total_cents": r.total_cents,
                      "cash_paid_cents": r.cash_paid_cents, "approved_by": r.approved_by,
                      "idempotency_key": r.idempotency_key,
                      "lines": [{"sale_line_id": ln.sale_line_id, "quantity": ln.quantity} for ln in r.lines]}

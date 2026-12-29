@@ -19,8 +19,9 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import func, select
 
-from axar_pos import worker
-from axar_pos.models import AuthEvent, Product, StockMovement
+from axar_pos import inventory, worker
+from axar_pos.db import bind_tenant
+from axar_pos.models import AuthEvent, Product, Register, StockMovement
 from test_inventory import KG, deliver, recipe
 
 POT_NET, BOTTLE_NET = 5_000, 100
@@ -209,7 +210,7 @@ def test_count_values_gain_and_loss_at_average_cost(st):
                for x in view.json()["lines"]}
     assert preview == {st["potato"]: (10 * KG, KG, 500), st["bottle"]: (24 * KG, -4 * KG, -400)}
     assert view.json()["summary"] == {"lines": 2, "counted": 2, "uncounted": 0, "gain_cents": 500,
-                                      "loss_cents": 400, "net_cents": 100}
+                                      "loss_cents": 400, "net_cents": 100, "late_cents": 0}
     p = post(st, c["id"])
     assert p.status_code == 200, p.text
     assert p.json()["status"] == "posted" and p.json()["summary"]["gain_cents"] == 500
@@ -230,7 +231,8 @@ def test_blind_view_hides_book_quantities_and_differences(st):
     enter(st, c["id"], [(st["potato"], 9 * KG, False)])
     blind = st["m"].get(f"/api/v1/inventory/counts/{c['id']}?blind=true").json()
     assert blind["blind"] is True and "gain_cents" not in blind["summary"]
-    assert all(set(x) == {"item_id", "sku", "name", "uom", "counted_qty_micro", "confirm_zero"}
+    assert all(set(x) == {"item_id", "sku", "name", "uom", "counted_qty_micro", "confirm_zero", "counted_at",
+                          "group", "packs", "barcodes"}
                for x in blind["lines"])
     seen = st["m"].get(f"/api/v1/inventory/counts/{c['id']}").json()
     assert next(x for x in seen["lines"] if x["item_id"] == st["potato"])["book_qty_micro"] == 10 * KG
@@ -261,8 +263,8 @@ def test_a_counted_zero_needs_confirmation(st):
 
 def test_a_sale_after_the_count_moment_is_not_lost(st):
     """Counted 9.5 kg at 10:00. At 10:05 two soups (0.4 kg) are sold and consumed before posting.
-    Book at 10:00 was 10 kg -> loss 0.5 kg; the shelf now has 9.5 - 0.4 = 9.1 kg."""
-    c = new_count(st).json()
+    Book at 10:00 was 10 kg -> loss 0.5 kg; the shelf now has 9.5 - 0.4 = 9.1 kg. (Typed in from paper later.)"""
+    c = new_count(st, as_of=st["clock"].at).json()
     st["clock"].at += timedelta(minutes=5)
     sell(st, [("SUPP", 2)])
     run(st)
@@ -274,6 +276,95 @@ def test_a_sale_after_the_count_moment_is_not_lost(st):
     assert (line["book_qty_micro"], line["adjustment_qty_micro"], line["adjustment_value_cents"]) == (
         10 * KG, -500_000, -250)
     assert stock(st, st["potato"]) == (9_100_000, 4_550)
+    recon_ok(st)
+
+
+def test_goods_sold_before_their_shelf_is_counted_are_not_missing(st):
+    """The count starts at 10:00 with 24 bottles. At 10:05 two are sold. At 10:10 the shelf is counted: 22.
+    Nothing is missing, so nothing may be booked and 22 stay in stock."""
+    c = new_count(st).json()
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("COLA", 2)])
+    run(st)
+    st["clock"].at += timedelta(minutes=5)
+    assert enter(st, c["id"], [(st["bottle"], 22 * KG, False)]).status_code == 200
+    p = post(st, c["id"])
+    assert p.status_code == 200, p.text
+    assert (p.json()["summary"]["loss_cents"], stock(st, st["bottle"])[0] // KG) == (0, 22)
+    recon_ok(st)
+
+
+def test_goods_sold_after_their_shelf_was_counted_leave_the_counted_number(st):
+    """The other order: the shelf is counted first (24 - 1 broken = 23), then two are sold: 21 are left."""
+    c = new_count(st).json()
+    st["clock"].at += timedelta(minutes=5)
+    enter(st, c["id"], [(st["bottle"], 23 * KG, False)])
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("COLA", 2)])
+    run(st)
+    enter(st, c["id"], [(st["bottle"], 23 * KG, False)])     # sent once more unchanged: counted then, not now
+    p = post(st, c["id"]).json()
+    assert (p["summary"]["loss_cents"], stock(st, st["bottle"])[0] // KG) == (BOTTLE_NET, 21)
+    recon_ok(st)
+
+
+def test_a_recount_is_compared_with_the_book_of_its_own_moment(st):
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["bottle"], 20 * KG, False)])     # a mistake
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("COLA", 2)])
+    run(st)
+    st["clock"].at += timedelta(minutes=5)
+    enter(st, c["id"], [(st["bottle"], 22 * KG, False)])
+    p = post(st, c["id"]).json()
+    assert (p["summary"]["loss_cents"], p["summary"]["gain_cents"], stock(st, st["bottle"])[0] // KG) == (0, 0, 22)
+
+
+def test_the_draft_shows_the_same_difference_that_is_booked(st):
+    c = new_count(st).json()
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("COLA", 2)])
+    run(st)
+    st["clock"].at += timedelta(minutes=5)
+    enter(st, c["id"], [(st["bottle"], 21 * KG, False)])
+    keys = ("book_qty_micro", "adjustment_qty_micro", "adjustment_value_cents")
+    shown, booked = ({x["item_id"]: [x[k] for k in keys] for x in d["lines"]}[st["bottle"]] for d in (
+        st["m"].get(f"/api/v1/inventory/counts/{c['id']}").json(), post(st, c["id"]).json()))
+    assert shown == booked == [22 * KG, -1 * KG, -BOTTLE_NET]
+
+
+def test_a_sale_before_the_shelf_was_counted_must_be_in_stock_first(st):
+    c = new_count(st).json()
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("COLA", 2)])                                  # the worker has not run
+    st["clock"].at += timedelta(minutes=5)
+    enter(st, c["id"], [(st["bottle"], 22 * KG, False)])
+    assert st["m"].get(f"/api/v1/inventory/counts/{c['id']}").json()["pending_stock_events"] == 1
+    r = post(st, c["id"])
+    assert (r.status_code, r.json()["error"]) == (409, "pending_stock_events")
+    run(st)
+    assert post(st, c["id"]).status_code == 200
+    assert stock(st, st["bottle"])[0] == 22 * KG
+
+
+@pytest.mark.parametrize("newer_first", [False, True])
+def test_two_counts_of_one_warehouse_book_one_difference_once(st, newer_first):
+    """Two people count the same shelf (22 of 24) at 10:05 and 10:10: two are missing, not four, whichever count is
+    confirmed first. Goods only one of them counted are never in the way."""
+    first, second = new_count(st).json(), new_count(st).json()
+    st["clock"].at += timedelta(minutes=5)
+    enter(st, first["id"], [(st["bottle"], 22 * KG, False)])
+    st["clock"].at += timedelta(minutes=5)
+    enter(st, second["id"], [(st["bottle"], 22 * KG, False), (st["potato"], 9 * KG, False)])
+    st["clock"].at += timedelta(minutes=5)
+    if newer_first:
+        assert post(st, second["id"]).status_code == 200
+        r = post(st, first["id"])
+        assert (r.status_code, r.json()["error"]) == (409, "count_order")
+    else:
+        assert post(st, first["id"]).status_code == 200
+        assert post(st, second["id"]).status_code == 200
+    assert (stock(st, st["bottle"])[0], stock(st, st["potato"])[0]) == (22 * KG, 9 * KG)
     recon_ok(st)
 
 
@@ -294,8 +385,30 @@ def test_an_unbooked_sale_before_the_count_moment_blocks_posting_until_the_worke
     recon_ok(st)
 
 
+def test_a_draft_says_that_sales_are_still_on_their_way_so_its_differences_are_not_final(st):
+    sell(st, [("SUPP", 2)])                                          # 0.4 kg, not consumed yet
+    st["clock"].at += timedelta(minutes=5)
+    cid = new_count(st, as_of=st["clock"].at).json()["id"]
+    sell(st, [("SUPP", 1)])                                          # same instant as the count: belongs to it
+    st["clock"].at += timedelta(minutes=5)
+    sell(st, [("SUPP", 1)])                                          # after the count: not its business
+    enter(st, cid, [(st["potato"], 9_400_000, False)])
+
+    def draft(blind=False):
+        d = st["m"].get(f"/api/v1/inventory/counts/{cid}{'?blind=true' if blind else ''}").json()
+        line = next(x for x in d["lines"] if x["item_id"] == st["potato"])
+        return d["pending_stock_events"], line.get("adjustment_qty_micro")
+
+    assert draft() == (2, -600_000)                                  # looks like a loss, and says why it is not
+    assert draft(blind=True) == (2, None)                            # a blind count still hides the book
+    run(st)
+    assert draft() == (0, 0)
+    assert post(st, cid).json()["pending_stock_events"] == 0
+    recon_ok(st)
+
+
 def test_a_sale_after_the_count_moment_does_not_block_posting(st):
-    c = new_count(st).json()
+    c = new_count(st, as_of=st["clock"].at).json()
     st["clock"].at += timedelta(minutes=5)
     sell(st, [("SUPP", 1)])                                          # after as_of, not consumed yet
     enter(st, c["id"], [(st["potato"], 10 * KG, False)])
@@ -484,5 +597,170 @@ def test_the_service_layer_refuses_what_the_api_schema_also_refuses(st):
     c = new_count(st).json()["id"]
     with st["app"].state.session_factory() as s:
         with pytest.raises(inventory.InvalidInventory, match="cannot be negative"):
-            inventory.set_count_lines(s, "t-a", c, [(st["potato"], -KG, False)])
+            inventory.set_count_lines(s, "t-a", c, [(st["potato"], -KG, False)], now=st["clock"].at)
     assert stock(st, st["potato"]) == (10 * KG, POT_NET) and moves(st, "write_off") == 0
+
+
+# ---------------------------------------------------- what happened before a count and reached the books after it (F156)
+
+
+def arrives_late(st, happened, qty=2):
+    """The stock effect of a till that sold without a connection: known to the centre only now."""
+    with st["app"].state.session_factory() as s:
+        bind_tenant(s, "t-a")
+        reg = s.scalar(select(Register.id).where(Register.code == "R1", Register.tenant_id == "t-a"))
+        cost = inventory.consume_for_sale(s, "t-a", sale_id=str(uuid.uuid4()), register_id=reg,
+                                          business_date=happened.date(), lines=[("COLA", qty)], now=happened)
+        s.commit()
+        return cost
+
+
+def counted_bottles(st, number):
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["bottle"], number * KG, number == 0)])
+    assert post(st, c["id"]).status_code == 200
+    return c["id"]
+
+
+@pytest.mark.parametrize("left", [22, 24, 0])
+def test_a_sale_from_before_the_count_that_arrives_after_it_leaves_the_counted_number(st, left):
+    """Two bottles are sold at 10:00 on a till without a connection. At 10:10 the shelf is counted and confirmed.
+    The sale arrives at 10:20: the bottles were already gone from the shelf, so what was counted stands."""
+    sold = st["clock"].at
+    st["clock"].at += timedelta(minutes=10)
+    cid = counted_bottles(st, left)
+    st["clock"].at += timedelta(minutes=10)
+    before = stock(st, st["bottle"])
+    assert arrives_late(st, sold) == 2 * BOTTLE_NET                      # it is cost of goods sold all the same
+    assert stock(st, st["bottle"]) == before == (left * KG, left * BOTTLE_NET)
+    inv = st["m"].get("/api/v1/inventory/reconciliation").json()
+    assert (inv["ok"], inv["negative_stock"]) == (True, []), inv
+    line = next(x for x in st["m"].get(f"/api/v1/inventory/counts/{cid}").json()["lines"] if x["item_id"] == st["bottle"])
+    assert (line["late_qty_micro"], line["late_value_cents"]) == (2 * KG, 2 * BOTTLE_NET)
+    assert line["adjustment_qty_micro"] == (left - 24) * KG              # what was confirmed is not rewritten
+    with st["app"].state.session_factory() as s:
+        assert not s.scalar(select(func.count()).select_from(StockMovement).where(StockMovement.negative_stock))
+
+
+def test_a_sale_after_the_count_that_arrives_late_still_leaves_the_stock(st):
+    counted_bottles(st, 22)
+    st["clock"].at += timedelta(minutes=5)
+    sold = st["clock"].at
+    st["clock"].at += timedelta(minutes=5)
+    arrives_late(st, sold)
+    assert stock(st, st["bottle"])[0] == 20 * KG and moves(st, "count_gain") == 0
+
+
+def test_a_late_sale_settles_with_the_first_count_after_it_and_a_later_count_is_untouched(st):
+    sold = st["clock"].at
+    for number in (22, 21):
+        st["clock"].at += timedelta(minutes=10)
+        last = counted_bottles(st, number)
+    st["clock"].at += timedelta(minutes=10)
+    arrives_late(st, sold)
+    assert (stock(st, st["bottle"])[0], moves(st, "count_gain")) == (21 * KG, 1)
+    lines = st["m"].get(f"/api/v1/inventory/counts/{last}").json()["lines"]
+    assert next(x for x in lines if x["item_id"] == st["bottle"])["late_qty_micro"] == 0
+    st["clock"].at += timedelta(minutes=10)
+    c = new_count(st).json()                                             # and the next count finds nothing wrong
+    enter(st, c["id"], [(st["bottle"], 21 * KG, False)])
+    assert post(st, c["id"]).json()["summary"]["net_cents"] == 0
+
+
+@pytest.mark.parametrize("why", ["only another item was counted", "a draft", "cancelled", "not counted"])
+def test_only_a_confirmed_number_of_the_same_goods_settles_a_late_sale(st, why):
+    sold = st["clock"].at
+    st["clock"].at += timedelta(minutes=10)
+    c = new_count(st).json()
+    item = st["potato"] if why == "only another item was counted" else st["bottle"]
+    enter(st, c["id"], [(item, None if why == "not counted" else 10 * KG, False)])
+    if why == "cancelled":
+        st["m"].post(f"/api/v1/inventory/counts/{c['id']}/cancel")
+    elif why != "a draft":
+        assert post(st, c["id"]).status_code == 200
+    arrives_late(st, sold)
+    assert stock(st, st["bottle"])[0] == 22 * KG
+
+
+def later_doc(st, qty=6, doc_date="2026-03-10"):
+    r = st["m"].post("/api/v1/inventory/documents", {
+        "supplier_id": st["sup"], "doc_type": "invoice", "doc_no": f"A-{uuid.uuid4().hex[:6]}", "doc_date": doc_date,
+        "warehouse_id": st["wh"], "freight_cents": 0, "matches_document_id": None,
+        "lines": [{"item_id": st["bottle"], "qty_micro": qty * KG, "net_cents": qty * BOTTLE_NET, "vat_rate_bp": 2400}]})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+@pytest.mark.parametrize(("came", "left"), [("before", 30), ("after", 36)])
+def test_an_invoice_typed_in_after_the_count_asks_when_the_goods_came(st, came, left):
+    """Six bottles arrive. The shelf is counted: 30. Then the invoice is typed in: without the question 36 would be
+    in the books although 30 stand on the shelf. If they came after the count, 36 is right."""
+    counted_bottles(st, 30)
+    st["clock"].at += timedelta(minutes=30)
+    doc = later_doc(st)
+    [asked] = st["m"].get(f"/api/v1/inventory/documents/{doc}/counted-since").json()
+    assert (asked["item_id"], asked["name"]) == (st["bottle"], "Cola pudel")
+    r = st["m"].post(f"/api/v1/inventory/documents/{doc}/post")
+    assert (r.status_code, r.json()["error"]) == (409, "counted_since")
+    assert stock(st, st["bottle"])[0] == 30 * KG
+    at = asked["counted_at"] if came == "before" else st["clock"].at.isoformat()
+    r = st["m"].post(f"/api/v1/inventory/documents/{doc}/post", {"happened_at": at})
+    assert r.status_code == 200, r.text
+    assert stock(st, st["bottle"]) == (left * KG, left * BOTTLE_NET)
+    recon_ok(st)
+
+
+def test_an_invoice_dated_after_the_count_or_of_other_goods_asks_nothing(st):
+    counted_bottles(st, 24)
+    st["clock"].at += timedelta(days=1)
+    doc = later_doc(st, doc_date="2026-03-11")
+    assert st["m"].get(f"/api/v1/inventory/documents/{doc}/counted-since").json() == []
+    assert st["m"].post(f"/api/v1/inventory/documents/{doc}/post").status_code == 200
+    assert stock(st, st["bottle"])[0] == 30 * KG
+    deliver(st, doc_no="SL-9")                                            # potatoes were not counted
+
+
+@pytest.mark.parametrize("told", [True, False])
+@pytest.mark.parametrize("kind", ["write_off", "transfer", "production"])
+def test_a_movement_booked_after_the_count_says_when_it_happened(st, kind, told):
+    """Two bottles (or kilos) left before the shelf was counted at 22, and are booked only later."""
+    left = st["clock"].at
+    st["clock"].at += timedelta(minutes=10)
+    c = new_count(st).json()
+    enter(st, c["id"], [(st["bottle"], 0, True), (st["potato"], 0, True)])      # nothing is left on the shelf
+    assert post(st, c["id"]).status_code == 200
+    st["clock"].at += timedelta(minutes=10)
+    extra, key = {"happened_at": left.isoformat()} if told else {}, {"Idempotency-Key": str(uuid.uuid4())}
+    if kind == "write_off":
+        path, body = "write-offs", {"warehouse_id": st["wh"], "reason": "damaged",
+                                    "lines": [{"item_id": st["bottle"], "qty_micro": 2 * KG}]}
+    elif kind == "transfer":
+        loc = next(r for r in st["a"].get("/api/v1/registers").json() if r["code"] == "R1")["location"]["id"]
+        cold = st["m"].post("/api/v1/inventory/warehouses", {"location_id": loc, "code": "W2", "name": "Külm"}).json()["id"]
+        path, body = "transfers", {"from_warehouse_id": st["wh"], "to_warehouse_id": cold,
+                                   "lines": [{"item_id": st["bottle"], "qty_micro": 2 * KG}]}
+    else:
+        soup = st["m"].post("/api/v1/inventory/items", {"sku": "SOUP", "name": "Supp", "kind": "finished", "uom": "l"}).json()["id"]
+        assert st["m"].post("/api/v1/inventory/recipes", {"output_item_id": soup, "valid_from": "2026-01-01", "yield_micro": KG,
+                                                          "lines": [{"item_id": st["potato"], "qty_micro": 2 * KG}]}).status_code == 201
+        path, body = "production", {"output_item_id": soup, "warehouse_id": st["wh"], "batches": 1}
+    r = st["m"].post(f"/api/v1/inventory/{path}", {**body, **extra}, key)
+    item = st["potato"] if kind == "production" else st["bottle"]
+    if kind == "transfer" and not told:
+        assert r.status_code == 422                                       # there is nothing to move now
+        return
+    assert r.status_code == 201, r.text
+    assert stock(st, item)[0] == (0 if told else -2 * KG)
+    again = st["m"].post(f"/api/v1/inventory/{path}", {**body, **extra}, key)
+    assert (again.status_code, stock(st, item)[0]) == (200, 0 if told else -2 * KG)
+    recon_ok(st, "ok" if told else "warning") if kind != "production" or told else None
+
+
+def test_the_moment_of_a_movement_is_not_in_the_future_nor_long_ago_and_has_a_zone(st):
+    line = {"warehouse_id": st["wh"], "reason": "damaged", "lines": [{"item_id": st["bottle"], "qty_micro": KG}]}
+    now = st["clock"].at
+    for at in ((now + timedelta(minutes=1)).isoformat(), (now - timedelta(days=93)).isoformat(),
+               now.replace(tzinfo=None).isoformat()):
+        r = st["m"].post("/api/v1/inventory/write-offs", {**line, "happened_at": at}, {"Idempotency-Key": str(uuid.uuid4())})
+        assert r.status_code == 422, (at, r.text)
+    assert stock(st, st["bottle"])[0] == 24 * KG

@@ -27,6 +27,28 @@ asukoha ladu)
 
 ## Inventuur
 
+**Iga kaup võrreldakse selle hetke laoseisuga, mil ta loeti (F155, 28.12).** Loendamise ajal võib müüa. Enne võrreldi
+kõike inventuuri alguse seisuga: 24 pudelist müüdi 2, riiulist loeti õiged 22 ja programm kandis veel 2 maha.
+
+- Ilma `as_of` väärtuseta alustatud inventuuris (`as_you_go`) saab rida oma loendushetke `counted_at`. Sama arvu
+  korduv saatmine hetke ei muuda. `counted_ago_s` ütleb, kui kaua rida ühendust ootas.
+- Antud `as_of` tähendab, et kõik loeti sel hetkel ja kantakse paberilt sisse. Nii käituvad ka enne 0087 alustatud mustandid.
+- Kui sama kauba on teine, juba kinnitatud inventuur hiljem üle lugenud, tuleb 409 `count_order` koos kauba nimega.
+- Allpool tähendab „loendushetk“ või `as_of` esimesel juhul rea enda hetke.
+
+**Loetud kogus jääb kehtima, ka siis, kui varasem sündmus jõuab kohale hiljem (F156, 28.12).** Kinnitatud inventuur ütleb:
+„hetkel T oli riiulis X“. Mis toimus enne T, on X-i sees juba arvesse võetud. Enne seda reeglit läks 22 loetud pudelist 20,
+kui kassa saatis kaks varem müüdud pudelit alles pärast kinnitamist.
+
+- Hiljem saabunud varasem liikumine kantakse oma õige ajaga ja kõige varasem hilisem inventuur võtab selle vastupidise
+  kandega vastu (`ref_type = stock_count_late`, hetk = loendushetk). Loetud kogus ei muutu, müügi omahind jääb müügile.
+- `GET /inventory/counts/{id}` näitab seda real (`late_qty_micro`, `late_value_cents`) ja kokkuvõttes (`late_cents`).
+- Liikumine, mahakandmine ja tootmine võtavad `happened_at` ehk millal see tegelikult toimus: ajavööndiga, mitte tulevikus,
+  kõige rohkem 92 päeva tagasi. Tühi tähendab „praegu“. Kontoris on väli peidus nupu „Juhtus varem?“ taga.
+- Arve või saateleht, mille kaup loeti selle kuupäeval või hiljem, küsib kinnitamisel (409 `counted_since`): kas kaup oli
+  loendamise ajal juba riiulis? Vastus läheb kaasa `happened_at` väljal. Kaubad annab `GET …/documents/{id}/counted-since`.
+- Kontoris kirjutatud kellaaeg on alati Eesti aeg, mis tahes vööndis arvuti ka on.
+
 | Samm | Päring | Reegel |
 |---|---|---|
 | Alusta | `POST /inventory/counts {warehouse_id, as_of?, note?}` | `as_of` (vaikimisi praegu) ei tohi olla tulevikus ega varasem kui selle lao viimane kinnitatud inventuur (409 `count_order`) |
@@ -60,7 +82,16 @@ Kinnitamisel tehakse järgmist:
 
 „Ladu“ alla tulevad vahekaardid **Mahakandmine** ja **Inventuur**. Inventuur avaneb vaikimisi pimedana.
 Linnukese eemaldamisel näeb arvestuslikku kogust ja vahet. Kogus 0 küsib eraldi kinnitust („jah, 0“).
-Kinnitamine ja tühistamine küsivad kinnitust dialoogis.
+Iga loetud rea juures on loendamise kellaaeg. Enne kinnitamist näitab leht suurimad vahed ja lugemata kaubad.
+„Loetud varem paberile?“ avab kuupäeva ja kellaaja välja ning kogu inventuur kehtib selle hetke kohta.
+
+**Müügid, mis on alles laoseisu jõudmas.** `GET /inventory/counts/{id}` annab mustandil välja
+`pending_stock_events`: mitu müüki või tagastust enne `as_of` hetke ei ole veel laos kirjas. Kuni see ei
+ole 0, ei ole vahed lõplikud. Kontor ütleb seda ja uuendab ise ainult arvestusliku koguse, vahe ja
+väärtuse; sisestatud kogused jäävad alles. „Kinnita inventuur“ ootab samal põhjusel (409
+`pending_stock_events`) ise kuni 20 sekundit ja kinnitab siis, ilma uue vajutuseta. Oodates on väljad
+lukus. Kui inimene inventuurist lahkub, siis enam ei kinnitata. Kui müügid 20 sekundiga kohale ei jõua,
+tuleb senine teade ja nupp töötab uuesti.
 
 ## Teadlikult tegemata (järgmised lõigud)
 
@@ -78,3 +109,4 @@ Kinnitamine ja tühistamine küsivad kinnitust dialoogis.
 - `tests/test_stocktake.py`: SQLite ja PostgreSQL, sh samaaegsed kinnitused.
 - `tests/test_stocktake_auth.py`: päris seansid. Kassapidaja ei tohi, teise asukoha juht ei tohi.
 - `tests_e2e/test_stocktake_ui.py`: moodul „ladu“.
+- `tests_e2e/test_stocktake_pending_ui.py`: laotöötleja käivitub ainult testi käsul, nii et ootamine on korratav.

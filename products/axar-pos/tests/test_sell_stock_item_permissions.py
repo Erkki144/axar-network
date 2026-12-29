@@ -20,6 +20,10 @@ def test_only_a_company_wide_manager_links_an_offer(shop, world):  # noqa: F811
     place_manager = manager_office(shop, world, shop["manager"])
     assert place_manager.get("/api/v1/inventory/items").status_code == 200      # sees the stock ...
     assert place_manager.post(path, body).status_code == 403                    # ... but the link affects every outlet
+    made = {**body, "item_id": None, "new_item": {"name": "Kohvipakk"}}         # nor may they make and link one
+    assert place_manager.post(path, made).status_code == 403
+    assert shop["till"].post(path, made).status_code in (401, 403)
+    assert [x["name"] for x in adm.get("/api/v1/inventory/items").json()] == ["Pudel"]
     assert audits(world, "stock.offer_linked") == []
     r = adm.post(path, body)
     assert r.status_code == 200 and r.json()["stock_mode"] == "item", r.text

@@ -7,12 +7,16 @@
 // loads a statement and sees what each line did. Matching, partial payments
 // and surpluses are decided by the server; this module only shows its answers.
 // SANDBOX: there is no bank connection, the statement is imported by hand.
+import { day } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
+import { said } from './office-words.mjs';
 
 const INVOICE_ET = { issued: 'Tasumata', partially_paid: 'Osaliselt tasutud', paid: 'Tasutud', credited: 'Krediteeritud' };
 const LINE_ET = { matched: 'Tasus arve', partial: 'Osamakse', overpaid: 'Ülemakse – vaata üle',
   unmatched: 'Ei leidnud arvet – vaata üle', duplicate: 'Juba imporditud' };
 const MAX_LINES = 1000;
+const PAGE_SIZE = 200;
+const REASONS = ['Raha tagastatud maksjale', 'Ei ole arve makse', 'Meie enda väljaminek'];
 
 /** "12,30" / "-12.30" / "1 234,50" -> cents; anything else -> null. */
 function cents(text) {
@@ -53,46 +57,53 @@ export function parseStatement(text) {
 }
 
 export function createReceivablesOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const st = { invoices: [], lines: [], result: null, showPaid: false, draft: '' };
-  const day = (iso) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('et-EE') : '—');
-  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-
-  async function load() {
-    const [{ data: invoices }, { data: lines }] = await Promise.all([
-      call('/api/v1/receivables/invoices'), call('/api/v1/receivables/bank-transactions')]);
-    st.invoices = invoices; st.lines = lines;
-  }
+  const st = { invoices: [], lines: [], totals: null, result: null, showPaid: false, draft: '', moreLines: false, onlyReview: false };
+  const keys = new Map();   // the same choice sent again after a lost answer is the same request
+  const invoicePath = () => `/api/v1/receivables/invoices?view=${st.showPaid ? 'all' : 'open'}&limit=${PAGE_SIZE}`;
+  const linePath = (onlyReview = st.onlyReview) => `/api/v1/receivables/bank-transactions?view=${onlyReview ? 'review' : 'all'}&limit=${PAGE_SIZE}`;
 
   async function render(body) {
-    body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
-    try { await load(); } catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
+    const loading = el('p', 'muted-p', 'Laadin…');
+    body.replaceChildren(loading);
+    try {
+      const [{ data: invoices }, { data: lines }, { data: totals }] = await Promise.all([
+        call(invoicePath()), call(linePath()), call('/api/v1/receivables/summary')]);
+      if (!body.contains(loading)) return; // a newer render or another Office tab owns the body
+      st.invoices = invoices; st.lines = lines; st.totals = totals; st.moreLines = lines.length === PAGE_SIZE;
+    } catch (e) {
+      if (body.contains(loading)) body.replaceChildren(stateBox('error', errText(e)));
+      return;
+    }
     body.replaceChildren(el('div', 'section-label', 'Ülekandega arved'),
       el('p', 'muted', 'Kassas „Ülekandega“ tasutud arve on laekumata, kuni pangaväljavõttes tuleb sama viitenumbriga makse. ' +
         'Osamakse jätab ülejäänu võlgu; ülemakset ega viiteta makset ei arvestata vaikselt – need jäävad üle vaatamiseks.'));
-    body.append(summary(), invoiceList(body), importBox(body));
+    body.append(summary(), button('Värskenda', 'secondary-btn', 'receivables-refresh', () => render(body)), invoiceList(body), importBox(body));
     if (st.result) body.append(resultBox());
-    body.append(lineList());
+    body.append(lineList(body));
   }
 
   function summary() {
-    const open = st.invoices.filter((i) => i.outstanding_cents > 0);
-    const late = open.filter((i) => i.due_date < today());
+    const t = st.totals;
     const dl = el('dl', 'shift-figures'); dl.id = 'receivables-summary';
     const add = (key, label, text) => { const w = el('div', 'fig'); w.dataset.fig = key; w.append(el('dt', null, label), el('dd', null, text)); dl.append(w); };
-    add('open', 'Laekumata', `${formatEuro(open.reduce((n, i) => n + i.outstanding_cents, 0))} (${open.length})`);
-    add('late', 'Tähtaeg möödas', `${formatEuro(late.reduce((n, i) => n + i.outstanding_cents, 0))} (${late.length})`);
-    add('review', 'Pangaread üle vaadata', String(st.lines.filter((l) => l.status === 'overpaid' || l.status === 'unmatched').length));
+    add('open', 'Laekumata', `${formatEuro(t.open_cents)} (${t.open_count})`);
+    add('late', 'Tähtaeg möödas', `${formatEuro(t.overdue_cents)} (${t.overdue_count})`);
+    add('review', 'Pangaread üle vaadata', String(t.bank_review_count));
     return dl;
   }
 
   function invoiceList(body) {
     const wrap = el('div');
-    const shown = st.invoices.filter((i) => st.showPaid || i.outstanding_cents > 0);
-    if (!st.invoices.length) { wrap.append(stateBox('ok', 'Ülekandega arveid pole veel.')); return wrap; }
-    if (!shown.length) wrap.append(stateBox('ok', 'Kõik ülekandega arved on tasutud.'));
+    const shown = st.invoices;
+    const total = st.totals.open_count + (st.showPaid ? st.totals.closed_count : 0);
+    if (!st.totals.open_count && !st.totals.closed_count && !shown.length) {
+      wrap.append(stateBox('none', 'Ülekandega arveid pole veel.')); return wrap;
+    }
+    if (!shown.length) wrap.append(stateBox(total ? 'unconfirmed' : 'ok',
+      total ? 'Arvete nimekiri muutus. Värskenda vaadet.' : 'Kõik ülekandega arved on tasutud.'));
     const list = el('ul', 'recon-list'); list.id = 'invoice-list';
     for (const i of shown) {
-      const late = i.outstanding_cents > 0 && i.due_date < today();
+      const late = i.outstanding_cents > 0 && i.due_date < st.totals.today;
       const li = el('li', `recon-row ${i.status === 'paid' || i.status === 'credited' ? 'ok' : late ? 'fail' : 'warning'}`); li.dataset.invoice = i.invoice_no;
       const top = el('div', 'recon-top');
       top.append(el('strong', null, `${i.invoice_no} · ${i.customer_name}`),
@@ -106,8 +117,23 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
       list.append(li);
     }
     if (shown.length) wrap.append(list);
-    const paid = st.invoices.length - st.invoices.filter((i) => i.outstanding_cents > 0).length;
-    if (paid) wrap.append(button(st.showPaid ? 'Peida tasutud arved' : `Näita ka tasutud arveid (${paid})`, 'secondary-btn', 'invoice-show-paid',
+    if (shown.length && shown.length < total) {
+      wrap.append(el('p', 'muted', `Kuvatud ${shown.length} / ${total} arvet`));
+      const failed = el('div');
+      const more = button('Näita vanemaid arveid', 'secondary-btn', 'invoice-more', async () => {
+        more.disabled = true; failed.replaceChildren();
+        try {
+          const { data } = await call(`${invoicePath()}&before=${shown.at(-1).invoice_no}`);
+          if (!body.contains(wrap)) return;
+          if (!data.length) { await render(body); return; }
+          st.invoices = [...shown, ...data];
+          wrap.replaceWith(invoiceList(body));
+        } catch (e) { if (body.contains(wrap)) { failed.replaceChildren(stateBox('error', errText(e))); more.disabled = false; } }
+      });
+      wrap.append(more, failed);
+    }
+    const paid = st.totals.closed_count;
+    if (paid || st.showPaid) wrap.append(button(st.showPaid ? 'Peida tasutud arved' : `Näita ka tasutud arveid (${paid})`, 'secondary-btn', 'invoice-show-paid',
       () => { st.showPaid = !st.showPaid; render(body); }));
     return wrap;
   }
@@ -153,23 +179,126 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
     return box;
   }
 
-  function lineList() {
+  // A bank line nobody's invoice took: put its money on an invoice, or say why there is none (F106).
+  function decide(body, line, li, opener) {
+    const box = el('div', 'staff-create'); box.dataset.decide = line.bank_tx_id;
+    const msg = el('div'); msg.setAttribute('role', 'status');
+    const left = line.unallocated_cents;
+    let busy = false;
+    const send = async (choice, done) => {
+      if (busy) return;
+      busy = true; msg.replaceChildren();
+      const what = { version: line.version, ...choice };
+      const id = JSON.stringify([line.id, what]);
+      if (!keys.has(id)) keys.set(id, crypto.randomUUID());
+      try {
+        await call(`/api/v1/receivables/bank-transactions/${line.id}/decisions`, { method: 'POST',
+          headers: { 'Idempotency-Key': keys.get(id) }, body: what });
+        announce(done);
+        if (body.contains(box)) await render(body);
+      } catch (e) {
+        busy = false;
+        if (body.contains(box)) msg.replaceChildren(stateBox('error', said(e) || errText(e)));
+      }
+    };
+    if (left > 0) {
+      const list = el('ul', 'recon-list');
+      const find = el('input'); find.type = 'search'; find.maxLength = 100; find.placeholder = 'arve number, viitenumber või klient';
+      let asked = 0; let timer = 0;
+      const load = async () => {
+        const mine = ++asked;                          // only the newest question may fill the list
+        try {
+          const { data } = await call(`/api/v1/receivables/bank-transactions/${line.id}/invoices?q=${encodeURIComponent(find.value.trim())}`);
+          if (mine !== asked) return;
+          list.replaceChildren(...data.map((i) => {
+            const fits = Math.min(left, i.outstanding_cents);
+            const row = el('li', 'recon-row'); row.dataset.candidate = i.invoice_no;
+            const top = el('div', 'recon-top');
+            top.append(el('strong', null, `${i.invoice_no} · ${i.customer_name}`),
+              el('small', null, `võlgu ${formatEuro(i.outstanding_cents)} · tähtaeg ${day(i.due_date)}` +
+                (left > fits ? ` · pangareale jääb üle ${formatEuro(left - fits)}` : '') +
+                (i.outstanding_cents > fits ? ` · arvel jääb võlgu ${formatEuro(i.outstanding_cents - fits)}` : '')));
+            row.append(top, button(`Kanna ${formatEuro(fits)} arvele ${i.invoice_no}`, 'secondary-btn', null,
+              () => send({ invoice_id: i.id, amount_cents: fits }, `${formatEuro(fits)} kantud arvele ${i.invoice_no}.`)));
+            return row;
+          }));
+          if (!data.length) list.append(el('li', 'muted', find.value.trim() ? 'Sellist tasumata arvet ei leitud.' : 'Tasumata arveid ei ole.'));
+        } catch (e) { if (mine === asked) list.replaceChildren(el('li', null, said(e) || errText(e))); }
+      };
+      find.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 250); });
+      box.append(el('p', 'muted', `Arvele kandmata ${formatEuro(left)}. Kõige tõenäolisem arve on esimene.`), field('Otsi tasumata arvet', find), list);
+      load();
+    }
+    const why = el('input'); why.maxLength = 200; why.placeholder = 'miks seda arvele ei kanta';
+    const close = () => {
+      if (why.value.trim().length < 3) { msg.replaceChildren(stateBox('error', 'Kirjuta põhjus.')); why.focus(); return; }
+      send({ note: why.value.trim() }, 'Pangarida on üle vaadatud.');
+    };
+    const quick = el('div', 'recon-top');
+    for (const r of REASONS) quick.append(button(r, 'secondary-btn', null, () => { why.value = r; why.focus(); }));
+    why.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); close(); } });
+    box.append(el('p', 'muted', 'Kui raha ei ole ühegi arve eest, märgi rida üle vaadatuks. See ei liiguta raha.'),
+      quick, field('Põhjus', why), button('Märgi üle vaadatuks', 'secondary-btn', null, close), msg);
+    opener.hidden = true;
+    li.append(box);
+    box.querySelector('input').focus();
+  }
+
+  function lineList(body) {
     const wrap = el('div');
     wrap.append(el('div', 'section-label', 'Pangaread'));
-    if (!st.lines.length) { wrap.append(stateBox('ok', 'Ühtegi pangarida pole veel imporditud.')); return wrap; }
+    if (!st.lines.length && !st.onlyReview) { wrap.append(stateBox('none', 'Ühtegi pangarida pole veel imporditud.')); return wrap; }
+    if (st.totals.bank_review_count || st.onlyReview) {
+      // The count covers every line ever imported, so the lines behind it are one press away, however old.
+      const said = el('div');
+      const only = button(st.onlyReview ? 'Näita kõiki pangaridu' : `Näita ainult üle vaadatavaid (${st.totals.bank_review_count})`,
+        'secondary-btn', 'bank-line-review', async () => {
+          only.disabled = true; said.replaceChildren();
+          const next = !st.onlyReview;                 // takes effect with its own list, never before it
+          try {
+            const { data } = await call(linePath(next));
+            if (!body.contains(wrap)) return;
+            st.onlyReview = next; st.lines = data; st.moreLines = data.length === PAGE_SIZE;
+            wrap.replaceWith(lineList(body));
+          } catch (e) {
+            if (!body.contains(wrap)) return;
+            said.replaceChildren(stateBox('error', errText(e))); only.disabled = false;
+          }
+        });
+      wrap.append(only, said);
+    }
     const list = el('ul', 'recon-list'); list.id = 'bank-line-list';
     for (const l of st.lines) {
-      const review = l.status === 'overpaid' || l.status === 'unmatched';
+      const review = l.needs_review;
       const li = el('li', `recon-row ${review ? 'fail' : 'ok'}`); li.dataset.bankTx = l.bank_tx_id; li.dataset.status = l.status;
       const top = el('div', 'recon-top');
       top.append(el('strong', null, `${formatEuro(l.amount_cents)} · ${l.payer || 'maksja teadmata'}`),
-        el('small', null, `${day(l.booked_date)} · ${l.bank_tx_id} · viide ${l.reference || '—'} · ${LINE_ET[l.status] || l.status}` +
+        el('small', null, `${day(l.booked_date)} · ${l.bank_tx_id} · viide ${l.reference || '—'} · ${review ? LINE_ET[l.status] : (LINE_ET[l.status] || l.status).split(' – ')[0]}` +
           (l.invoice_no ? ` · arve ${l.invoice_no}` : '') +
           (l.unallocated_cents && l.amount_cents > 0 ? ` · arvele mitte kantud ${formatEuro(l.unallocated_cents)}` : '')));
       li.append(top);
+      for (const d of l.decisions) {
+        li.append(el('p', 'muted', d.kind === 'invoice' ? `${formatEuro(d.amount_cents)} kantud arvele ${d.invoice_no} · ${day(d.created_at)}`
+          : `Üle vaadatud: ${d.note} · ${day(d.created_at)}`));
+      }
+      if (review) { const open = button('Lahenda', 'secondary-btn', null, () => decide(body, l, li, open)); li.append(open); }
       list.append(li);
     }
+    if (st.onlyReview && !st.lines.length) wrap.append(stateBox('ok', 'Kõik pangaread on üle vaadatud.'));
     wrap.append(list);
+    if (st.moreLines) {
+      const failed = el('div');
+      const more = button('Näita vanemaid pangaridu', 'secondary-btn', 'bank-line-more', async () => {
+        more.disabled = true; failed.replaceChildren();
+        try {
+          const { data } = await call(`${linePath()}&before=${st.lines.at(-1).id}`);
+          if (!body.contains(wrap)) return;
+          st.lines = [...st.lines, ...data]; st.moreLines = data.length === PAGE_SIZE;
+          wrap.replaceWith(lineList(body));
+        } catch (e) { if (body.contains(wrap)) { failed.replaceChildren(stateBox('error', errText(e))); more.disabled = false; } }
+      });
+      wrap.append(more, failed);
+    }
     return wrap;
   }
 

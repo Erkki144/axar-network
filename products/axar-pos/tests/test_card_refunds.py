@@ -21,6 +21,7 @@ from axar_pos.terminals import RefundRequest, flow
 from axar_pos.terminals.base import Capabilities, Status, TerminalResult, TerminalTimeout, TerminalUnavailable
 from axar_pos.terminals.recorded import RecordedSandboxTerminal
 from test_payments import open_bill, pay
+from roworder import as_written
 
 
 def card_sale(a, lines=(("KOHV", 2),), total=500):
@@ -42,7 +43,8 @@ def refund(a, sale_id, lines, key=None, simulate=None, reason="klient tagastas")
 def provider_refunds(app, payment_id):
     with app.state.session_factory() as s:
         return [(r.result, r.amount_cents) for r in s.scalars(
-            select(MockTerminalRefund).where(MockTerminalRefund.payment_id == payment_id))]
+            select(MockTerminalRefund).where(MockTerminalRefund.payment_id == payment_id)
+            .order_by(*as_written(MockTerminalRefund)))]
 
 
 def refunds_of(app, sale_id):

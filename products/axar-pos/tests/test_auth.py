@@ -409,7 +409,7 @@ def test_manager_cannot_grant_owner_or_manage_other_location(shop, world):
     r = mgr.post("/api/v1/admin/staff", {"display_name": "Uus", "pin": "5829",
                                          "roles": [{"role": "cashier", "location_id": loc2}]})
     assert r.status_code == 403
-    r = mgr.post("/api/v1/admin/staff", {"display_name": "Uus", "pin": "5829",   # #60 office "Kõik asukohad"
+    r = mgr.post("/api/v1/admin/staff", {"display_name": "Uus", "pin": "5829",   # #60 office "Kõik kohad"
                                          "roles": [{"role": "manager", "location_id": None}]})
     assert r.status_code == 403                                     # a one-place manager cannot make an all-places one
     r = mgr.post("/api/v1/admin/staff", {"display_name": "Uus", "pin": "5829",
@@ -727,15 +727,126 @@ def test_sync_push_only_for_the_devices_own_journal_and_quarantine_needs_a_manag
 
 def test_bank_lines_and_invoices_are_back_office_only(shop):
     """Button audit G3: the statement lines say who paid what - not for a till session."""
-    for path in ("/api/v1/receivables/bank-transactions", "/api/v1/receivables/invoices"):
+    for path in ("/api/v1/receivables/bank-transactions", "/api/v1/receivables/invoices",
+                 "/api/v1/receivables/summary", "/api/v1/receivables/invoices?view=open"):
         assert shop["till"].get(path).status_code == 403                  # cashier till
         assert shop["adm"].get(path).status_code == 200                   # owner back office
+
+
+def test_only_the_back_office_decides_what_a_bank_line_was_for(shop):
+    """F106: a cashier's till neither sees the unpaid invoices offered for a line nor closes it."""
+    path = "/api/v1/receivables/bank-transactions"
+    assert shop["adm"].post("/api/v1/receivables/bank-import", {"lines": [
+        {"bank_tx_id": "B-1", "booked_date": "2026-03-10", "amount_cents": 500, "reference": "", "payer": "X"}]}).status_code == 200
+    line = shop["adm"].get(path).json()[0]
+    ask = lambda who: who.post(f"{path}/{line['id']}/decisions", {"version": 0, "note": "Ei ole arve makse"},      # noqa: E731
+                               headers={"Idempotency-Key": "bank-line-decision-1"})
+    assert shop["till"].get(f"{path}/{line['id']}/invoices").status_code == 403
+    assert ask(shop["till"]).status_code == 403 and shop["adm"].get(path).json()[0]["needs_review"] is True
+    assert shop["adm"].get(f"{path}/{line['id']}/invoices").json() == []
+    assert ask(shop["adm"]).status_code == 201 and shop["adm"].get(path).json()[0]["needs_review"] is False
 
 
 def test_losses_report_is_back_office_only(shop):
     """Button audit G9: written-off returns and voids name people and reasons - not for a till session."""
     assert shop["till"].get("/api/v1/admin/losses").status_code == 403                   # cashier till
     assert shop["adm"].get("/api/v1/admin/losses").status_code == 200                    # owner back office
+
+
+def test_loading_products_from_a_file_needs_the_whole_company(shop, world):
+    """Prices and products reach every place: no till session and no manager of one place."""
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                             {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)                      # manager of L1 only
+    body = {"text": "Tootenumber;Nimi;Hind;Käibemaks\nTEE;Tee;1,00;Tavamäär\n"}
+    seen = shop["adm"].post("/api/v1/catalog/import/preview", body).json()["hash"]
+    for who in (shop["till"], mgr):
+        assert who.post("/api/v1/catalog/import/preview", body).status_code == 403
+        assert who.post("/api/v1/catalog/import", {**body, "hash": seen}).status_code == 403
+        assert who.post("/api/v1/pricing/prices/approve", {"version_ids": ["x"]}).status_code == 403
+        for path, sent in (("products/regroup", {"product_ids": [1], "group_id": None}), ("groups/order", {"ids": [1]}),
+                           ("old-headings/adopt", {})):
+            assert who.post(f"/api/v1/catalog/{path}", sent).status_code == 403, path
+    assert shop["till"].get("/api/v1/catalog/export").status_code == 403
+    assert shop["adm"].post("/api/v1/catalog/import", {**body, "hash": seen}).status_code == 200
+    shop["adm"].post("/api/v1/pricing/lists", {"name": "Sadam"})
+    prices = {"text": "Tootenumber;Sadam\nTEE;1,20\n"}
+    for who in (shop["till"], mgr):
+        assert who.post("/api/v1/pricing/lists/import/preview", prices).status_code == 403
+        assert who.post("/api/v1/pricing/lists/import", {**prices, "hash": seen}).status_code == 403
+    assert shop["till"].get("/api/v1/pricing/lists/export").status_code == 403
+    assert shop["adm"].post("/api/v1/pricing/lists/import/preview", prices).json()["counts"]["change"] == 1
+    # the same for goods and recipes: a file reaches every outlet
+    for what, text in (("items", "Nimi;Ühik\nSool;kg\n"), ("recipes", "Toode;Koostisosa;Kogus;Ühik\nSai;Sool;1;g\n")):
+        for who in (shop["till"], mgr):
+            assert who.post(f"/api/v1/inventory/{what}/import/preview", {"text": text}).status_code == 403
+            assert who.post(f"/api/v1/inventory/{what}/import", {"text": text, "hash": seen}).status_code == 403
+            assert who.get(f"/api/v1/inventory/{what}/export").status_code == 403
+        assert shop["adm"].post(f"/api/v1/inventory/{what}/import/preview", {"text": text}).status_code == 200
+
+
+def test_sales_report_is_back_office_only_and_a_place_manager_sees_only_their_place(shop, world):
+    path, l2 = "/api/v1/admin/sales-report", world.ids[("t-a", "L2")]
+    assert shop["till"].get(path).status_code == 403                                     # cashier till
+    cash2 = world.staff(shop["adm"], "Liis", [("cashier", l2)], "6183")
+    till2 = world.till(world.device(shop["adm"], loc="L2"), cash2, "6183")
+    for till, reg, qty in ((shop["till"], shop["reg"], 1), (till2, world.ids[("t-a", "L2", "R1")], 2)):
+        open_drawer(till, reg)
+        assert till.sell(reg, qty=qty).status_code == 201
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                             {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)                      # manager of L1 only
+    everything, own = shop["adm"].get(path).json(), mgr.get(path).json()
+    assert {p["location_id"] for p in everything["by_place"]} == {shop["loc"], l2}
+    assert {p["location_id"] for p in own["by_place"]} == {shop["loc"]}
+    assert own["totals"]["sale_count"] == 1 and everything["totals"]["sale_count"] == 2
+    assert mgr.get(f"{path}?location_id={l2}").status_code == 403
+    assert "Liis" in [p["name"] for p in everything["by_person"]]                        # a name, not an id
+
+
+def test_the_first_page_is_back_office_only_and_a_place_manager_sees_only_their_place(shop, world):
+    url = "/api/v1/admin/today"
+
+    def today(api):
+        r = api.get(url)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    l2 = world.ids[("t-a", "L2")]
+    assert shop["till"].get(url).status_code == 403                                      # cashier till
+    cash2 = world.staff(shop["adm"], "Liis", [("cashier", l2)], "6183")
+    till2 = world.till(world.device(shop["adm"], loc="L2"), cash2, "6183")
+    for till, reg in ((shop["till"], shop["reg"]), (till2, world.ids[("t-a", "L2", "R1")])):
+        open_drawer(till, reg)
+        assert till.sell(reg).status_code == 201
+    product = shop["adm"].get("/api/v1/catalog/products").json()
+    pid = (product["products"] if isinstance(product, dict) else product)[0]["id"]
+    assert till2.put(f"/api/v1/registers/{world.ids[('t-a', 'L2', 'R1')]}/sold-out",
+                     {"product_id": pid, "sold_out": True}).status_code == 200
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                             {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)                      # manager of L1 only
+    everything, own = today(shop["adm"]), today(mgr)
+    assert {p["location_id"] for p in everything["places"]} >= {shop["loc"], l2}
+    assert everything["totals"]["sale_count"] == 2 and len(everything["sold_out"]) == 1
+    assert {p["location_id"] for p in own["places"]} == {shop["loc"]}
+    assert own["totals"]["sale_count"] == 1 and own["sold_out"] == []
+    # A price waits for the other person, never for the one who set it.
+    r = shop["adm"].post("/api/v1/pricing/prices", {"product_id": pid, "price_cents": 990})
+    assert r.status_code == 201, r.text
+    assert [today(shop["adm"])["waiting"][k] for k in ("prices", "own_prices")] == [0, 1]
+    assert [today(mgr)["waiting"][k] for k in ("prices", "own_prices")] == [1, 0]
+
+
+def test_the_office_search_is_back_office_only_and_names_people_only_to_the_whole_company(shop, world):
+    url = "/api/v1/admin/search?q=mart"
+    assert shop["till"].get(url).status_code == 403                                      # cashier till
+    secret = shop["adm"].put(f"/api/v1/admin/staff/{shop['manager']}/credentials",
+                             {"login": "mart", "password": MGR_PW}).json()["totp_secret"]
+    mgr = world.admin(login="mart", password=MGR_PW, secret=secret)                      # manager of L1 only
+    assert [x["id"] for x in shop["adm"].get(url).json()["people"]] == [shop["manager"]]
+    assert mgr.get(url).json()["people"] == []
+    assert mgr.get("/api/v1/admin/staff").status_code == 403                             # as the list itself
 
 
 def test_offline_limit_setting_needs_an_owner_or_tenant_wide_manager(shop, world):
@@ -870,3 +981,12 @@ def test_office_activity_log_names_people_and_devices_and_filters_problems(shop,
     # The office offers the tab only to whom the server will show it (no red 403 screen).
     assert mgr.get("/api/v1/auth/me").json()["audit_log"] is False
     assert adm.get("/api/v1/auth/me").json()["audit_log"] is True
+
+
+def test_an_unknown_enrolment_code_is_refused_and_audited(world):
+    """On PostgreSQL this was a 500 without any trace: the audit row has no company."""
+    r = world.c.post("/api/v1/auth/devices/enroll", json={"code": "AAAA-BBBB-CCCC-DDDD"})
+    assert (r.status_code, r.json()["error"]) == (401, "invalid_credentials")
+    with world.app.state.session_factory() as s:
+        [event] = s.scalars(select(AuthEvent).where(AuthEvent.event == "device.enroll"))
+        assert (event.tenant_id, event.outcome, event.ip) == (None, "fail", "testclient")

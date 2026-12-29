@@ -10,6 +10,7 @@
 // manager sees only their own places), status and totals. The only writes are
 // the per-register series settings (prefix + next number, audited by the
 // server) and the journal check, which recomputes the hash-chained log.
+import { day, today as localDay, when as stamp } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
 const STATUS = {
@@ -32,11 +33,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     places: null, series: {}, data: null, expanded: null,
     seriesEdit: null, seriesMsg: null, journal: {}, busy: false,
   };
-  const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
-  const stamp = (iso) => new Date(iso).toLocaleString('et-EE',
-    { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' });
-  const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
   const pct = (bp) => `${(bp / 100).toLocaleString('et-EE')} %`;
 
   let renderGeneration = 0;
@@ -83,8 +80,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     } catch (e) {
       if (!current()) return;
       // Do not trap the operator on an error screen or present old totals as current.
-      body.replaceChildren(el('div', 'section-label', 'Arved'), dateRow(body), searchRow(body));
-      if (placesLoaded) body.append(filterRow(body, false));
+      body.replaceChildren(el('div', 'section-label', 'Arved'), tools(body, placesLoaded, false));
       body.append(stateBox('error', errText(e)),
         button('Proovi uuesti', 'primary-btn', 'invoices-retry', () => render(body)));
       return;
@@ -94,14 +90,12 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       el('div', 'section-label', 'Arved'),
       el('p', 'muted', 'Kõik kassaarved ühes logis: arve number, kassa, kassapidaja, makseviis, käibemaks, ' +
         'olek ja kreeditarved. Arvet ei muudeta – tagastus on uus kreeditarve, mis viitab algsele arvele.'),
-      dateRow(body),
-      searchRow(body),
-      filterRow(body),
+      tools(body),
       summary(d),
     );
     if (st.receipt) body.append(el('p', 'muted', `Otsin kõigist päevadest numbri „${st.receipt}“ järgi.`));
     if (!d.sales.length) {
-      body.append(stateBox('ok', st.receipt ? `Arvet „${st.receipt}“ ei leitud.`
+      body.append(stateBox('none', st.receipt ? `Arvet „${st.receipt}“ ei leitud.`
         : (st.from === st.to ? `${day(st.from)}: arveid pole.` : `${day(st.from)}–${day(st.to)}: arveid pole.`)));
     } else {
       body.append(invoiceList());
@@ -113,7 +107,16 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
         body.append(el('p', 'muted', 'Kuvatakse esimesed 500 arvet – kitsenda perioodi või laadi CSV.'));
       }
     }
+    const others = otherCreditNotes();
+    if (others) body.append(others);
     body.append(seriesSection(body));
+  }
+
+  /** Days, number and filters stand on as few rows as the screen allows. */
+  function tools(body, filters = true, canExport = true) {
+    const box = el('div', 'inv-tools'); box.append(dateRow(body), searchRow(body));
+    if (filters) box.append(filterRow(body, canExport));
+    return box;
   }
 
   function dateRow(body) {
@@ -229,6 +232,27 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     return list;
   }
 
+  /** Credit notes of the period whose invoice is not in the list (F76): they are in "Tagastatud" above. */
+  function otherCreditNotes() {
+    const listed = new Set(st.data.sales.map((x) => x.id));
+    const notes = st.data.credit_notes.filter((r) => !listed.has(r.original.sale_id));
+    if (!notes.length) return null;
+    const box = el('section'); box.id = 'invoice-other-credits';
+    box.append(el('div', 'section-label', 'Kreeditarved arvetele, mida selles loendis pole'));
+    const list = el('ul', 'recon-list');
+    for (const r of notes) {
+      const li = el('li', 'recon-row warning'); li.dataset.refund = String(r.refund_no);
+      const top = el('div', 'recon-top');
+      top.append(el('strong', null, `Kreeditarve nr ${r.refund_label || r.refund_no}`), el('small', null,
+        [stamp(r.created_at), formatEuro(r.total_cents), PAYMENT_ET[r.payment_method] || r.payment_method,
+          `kassa ${r.register.name}`, `arve ${r.original.receipt_label || `#${r.original.receipt_no}`} (${day(r.original.business_date)})`,
+          `põhjus: ${r.reason}`].join(' · ')));
+      li.append(top); list.append(li);
+    }
+    box.append(list);
+    return box;
+  }
+
   function invoiceRow(x) {
     const [statusText, statusCls] = STATUS[x.status] || [x.status, 'warning'];
     const li = el('li', `recon-row ${statusCls}`); li.dataset.sale = x.id; li.dataset.receipt = String(x.receipt_no);
@@ -280,11 +304,11 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       const rl = el('ul', 'recon-list'); rl.id = `invoice-refunds-${x.receipt_no}`;
       for (const r of x.refunds) {
         const li = el('li', 'recon-row warning'); li.dataset.refund = String(r.refund_no);
-        const parts = [`Kreeditarve nr ${r.refund_no}`, stamp(r.created_at), formatEuro(r.total_cents),
+        const parts = [`Kreeditarve nr ${r.refund_label || r.refund_no}`, stamp(r.created_at), formatEuro(r.total_cents),
           PAYMENT_ET[r.payment_method] || r.payment_method, `kassa ${r.register.name}`,
           `põhjus: ${r.reason}`, `kinnitas ${r.approved_by_name}`];
         const top = el('div', 'recon-top');
-        top.append(el('strong', null, `Kreeditarve nr ${r.refund_no}`), el('small', null, parts.slice(1).join(' · ')));
+        top.append(el('strong', null, `Kreeditarve nr ${r.refund_label || r.refund_no}`), el('small', null, parts.slice(1).join(' · ')));
         li.append(top); rl.append(li);
       }
       box.append(rl);
@@ -315,6 +339,8 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
   function stockDetail(sale) {
     const wrap = el('div', 'invoice-stock');
     const panel = el('div'); panel.id = `invoice-stock-${sale.receipt_no}`; panel.hidden = true;
+    const PENDING_MS = 1000, PENDING_TRIES = 30;
+    let seq = 0;
     const toggle = button('Näita laokandeid', 'secondary-btn', `invoice-stock-btn-${sale.receipt_no}`, async () => {
       if (!panel.hidden && panel.dataset.ready) {
         panel.hidden = true;
@@ -327,8 +353,15 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       toggle.disabled = true;
       toggle.setAttribute('aria-expanded', 'true');
       panel.replaceChildren(el('p', 'muted', 'Laadin laokandeid…'));
+      await load(PENDING_TRIES);
+    });
+    // The workers finish about a second after the sale: an open panel that says
+    // "ootel" asks again by itself (F60), for a limited time, then the button stays.
+    async function load(tries, quiet = false) {
+      const mine = ++seq;
       try {
         const { data } = await call(`/api/v1/admin/trace/sales/${encodeURIComponent(sale.id)}`);
+        if (mine !== seq) return;
         panel.replaceChildren();
         const moves = data.stock_movements;
         if (!moves.length) {
@@ -371,12 +404,19 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
           data.stock_cost_evidence.every(e => e.status === 'verified_movements');
         if (checked) panel.dataset.ready = '1';
         toggle.textContent = checked ? 'Peida laokanded' : 'Värskenda laokandeid';
+        if (data.stock_cost_evidence?.some(e => e.status === 'pending')) again(tries - 1);
       } catch (e) {
+        if (mine !== seq) return;
+        if (quiet) { again(tries - 1); return; }   // keep what is on the screen
         panel.replaceChildren(stateBox('error', e.status === 403
           ? 'Laokannete vaatamiseks on vaja ettevõtteülest kontoriõigust.' : errText(e)));
         toggle.textContent = 'Proovi uuesti';
-      } finally { toggle.disabled = false; }
-    });
+      } finally { if (mine === seq) toggle.disabled = false; }
+    }
+    function again(tries) {
+      const mine = seq;
+      if (tries > 0) setTimeout(() => { if (mine === seq && panel.isConnected && !panel.hidden) load(tries, true); }, PENDING_MS);
+    }
     toggle.setAttribute('aria-controls', panel.id);
     toggle.setAttribute('aria-expanded', 'false');
     wrap.append(toggle, panel);
@@ -414,7 +454,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
         'tšekile (nt K1-000123); ilma prefiksita kehtib üldnumber. Muudatus logitakse ja jõustub järgmisel müügil; ' +
         'numbreid ei kasutata uuesti.'));
     const regs = flatRegisters();
-    if (!regs.length) { wrap.append(stateBox('ok', 'Kassasid pole veel lisatud.')); return wrap; }
+    if (!regs.length) { wrap.append(stateBox('none', 'Kassasid pole veel lisatud.')); return wrap; }
     const list = el('ul', 'recon-list'); list.id = 'series-list';
     for (const r of regs) list.append(seriesRow(r, body));
     wrap.append(list);
@@ -460,7 +500,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
           } else if (e instanceof Error && e.status === 422) {
             msg.replaceChildren(stateBox('error', 'Kontrolli välju: prefiks A–Z/0–9 (kuni 8) ja number alates 1.'));
           } else if (e instanceof Error && e.status === 403) {
-            msg.replaceChildren(stateBox('error', 'Seda seeriat saab muuta ainult selle koha juht või omanik.'));
+            msg.replaceChildren(stateBox('error', 'Seda seeriat saab muuta ainult selle koha juhataja või omanik.'));
           } else { msg.replaceChildren(stateBox('error', errText(e))); }
         }
       });
@@ -491,5 +531,8 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     return li;
   }
 
-  return { render };
+  /** Look for one number from every day, as if it was typed into this view's own search. */
+  function find(body, number) { st.receipt = number.replace(/^#/, ''); st.expanded = null; st.limit = 200; return render(body, true); }
+
+  return { render, find };
 }

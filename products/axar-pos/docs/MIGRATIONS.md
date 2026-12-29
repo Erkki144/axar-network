@@ -41,5 +41,24 @@ number, so the history is one straight line.
 | 0026 | `products.variant_of_id/variant_label` (forced choice as variants) | PR #133 (owner 08.12) | released |
 | 0027 | `orders.fired_course`, `order_lines.course`, `kitchen_ticket_lines.course` (courses: hold / fire) | PR #135 (owner 08.12) | released |
 | 0028 | `dining_tables.seats/map_row/map_col` (floor map) | PR pos-floor-map (owner 09.12) | draft |
+| 0051 | `kitchen_line_moves` (which bill holds the units on a kitchen ticket now, F66) | `claude/kitchen-follows-bill` | merged into PRIME (24.12) |
+| 0052 | `kitchen_line_deliveries` (ready food a waiter took to the table, F67) | `claude/food-taken-to-table` | merged into PRIME (24.12) |
+| 0055 | `product_groups.default_tax/default_station` (what a new product takes from its group) | `claude/group-defaults` (owner 25.12) | merged into PRIME (#317) |
+| 0062 | `stock_levels` (when goods are ordered and up to how much, per warehouse) | `claude/stock-minimum-order` | merged into PRIME (#345); 0056-0060 = PRIME menus, 0061 = bank lines |
+| 0064 | `form_answers` (one press in the office, one piece of work, F116) | `claude/office-form-check` | merged into PRIME (#353) |
+| 0065 | `purchase_orders`, `purchase_order_lines`, `supplier_documents.order_id` (what was ordered and is on its way) | `claude/purchase-orders` | merged into PRIME (#355) |
+| 0063 | `product_stock_settings`, `sales_warehouse_settings` (what a sale took from stock and from which warehouse, since when, F107) | `claude/nice-cray-ogg95m` | merged into PRIME (#334); comes after 0065 |
+| 0061 | `bank_line_decisions` (what a person did with bank money no invoice took, F106) | `claude/nice-cray-4s2w74` | merged into PRIME (#347); comes after 0063 |
+| 0053 | legal receipt profile (#294) | reserved by AION | not published yet; its `down_revision` must be the head at that time |
+| 0054 | `order_lines` without "one line per product" (ROADMAP_ONE 1.4) | #330 (with #323, #315) | draft; comes after 0061 |
+| 0074 | `items.allergens` (which of the 14 allergens the goods contain; NULL = nobody has checked) | `claude/allergens` | draft; comes after 0054 (0066-0073 are held by other drafts); whichever merges later moves its `down_revision` |
+| 0075 | `recipe_lines.loss_bp` (the share of an ingredient that is thrown away; `qty_micro` stays what stock gives) | `claude/recipe-loss` | draft; comes after 0074 |
+| 0076 | `late_cost_shares.part` (one invoice may reach the same sale line more than once, F146) | `claude/late-cost-parts` | draft; comes after 0075 |
+| 0077 | `supplier_invoice_notes`, `supplier_document_lines.note_id` (one invoice for several delivery notes) | `claude/collective-invoice` | draft; comes after 0076 |
+| 0078 | `supplier_credits`, `supplier_credit_lines` (a supplier's credit note for goods sent back or never delivered) | `claude/supplier-credit` | draft; comes after 0077 |
+| 0079 | `auth_events.detail` becomes text: a log row is kept whole (F147); rows cut before stay as they are | `claude/audit-whole` | draft; comes after 0078 |
+| 0081 | `late_cost_shares.credit_id`, `price_variances.credit_id` (which later discount of a supplier a difference comes from; 0 = the invoice itself) | `claude/supplier-discount` | draft; comes after 0079 (0080 is held by another draft) |
+| 0082 | `cost_limits` (how much of the price the ingredients may cost: all, a group, a product) | `claude/margin-guard` | draft; comes after 0081 |
+| 0087 | `stock_counts.as_you_go`, `stock_count_lines.counted_at` (each item is compared with the book at the moment it was counted, F155) | `claude/easy-count` | draft; comes after 0082 (0083/0084 are held by #380); whichever merges later moves its `down_revision` |
 
 When a PR merges, update this table in the same PR.

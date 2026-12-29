@@ -55,10 +55,10 @@ def _business_day(a, app, settings):
     with app.state.request_factory() as s:
         bind_tenant(s, "t-a")
         loc = a.get("/api/v1/registers").json()[0]["location"]["id"]
-        wh = inventory.create_warehouse(s, "t-a", location_id=loc, code="W1", name="Ladu", is_default=True)
+        now = settings.clock()
+        wh = inventory.create_warehouse(s, "t-a", location_id=loc, code="W1", name="Ladu", is_default=True, now=now)
         it = inventory.create_item(s, "t-a", sku="PIIM", name="Piim", kind="ingredient", uom="l")
         sp = inventory.create_supplier(s, "t-a", code="S1", name="Tarnija")
-        now = settings.clock()
         doc = inventory.create_document(s, "t-a", supplier_id=sp.id, doc_type="invoice", doc_no="R-1",
                                         doc_date=now.date(), warehouse_id=wh.id,
                                         lines=[inventory.DocLine(it.id, 5_000_000, 600, 2400)],
@@ -149,6 +149,44 @@ def test_verify_detects_a_changed_restore(a, app, settings, tmp_path, empty_db):
     eng.dispose()
     diffs = backup.verify(empty_db, dump_path)
     assert len(diffs) == 1 and diffs[0].startswith("products:")
+
+
+def test_a_live_backup_is_consistent_while_the_till_keeps_selling(a, app, settings, tmp_path, empty_db,
+                                                                   monkeypatch):
+    """Self-hosted servers are backed up while open: a sale committed while
+    pg_dump runs must neither fail the backup nor leak into it. The manifest
+    and the dump read one exported snapshot, so the restore verifies identical."""
+    a.open_drawer()
+    assert a.sell([("KOHV", 1)], 250).status_code == 201
+    real_run = backup.subprocess.run
+    sold_during_dump = []
+
+    def run(cmd, *args, **kw):
+        if os.path.basename(cmd[0]) == "pg_dump" and "--file" in cmd:
+            sold_during_dump.append(a.sell([("KOHV", 1)], 250).status_code)    # committed meanwhile
+        return real_run(cmd, *args, **kw)
+
+    real_fingerprint = backup._fingerprint
+
+    def fingerprint(c):                                # and one while the manifest is being read
+        sold_during_dump.append(a.sell([("KOHV", 1)], 250).status_code)
+        return real_fingerprint(c)
+
+    monkeypatch.setattr(backup.subprocess, "run", run)
+    monkeypatch.setattr(backup, "_fingerprint", fingerprint)
+    dump_path = tmp_path / "live.dump"
+    manifest = backup.dump(settings.admin_database_url, dump_path)
+    monkeypatch.setattr(backup.subprocess, "run", real_run)
+    monkeypatch.setattr(backup, "_fingerprint", real_fingerprint)
+    assert sold_during_dump == [201, 201]
+    assert manifest["tables"]["sales"]["rows"] == 1                 # the snapshot, not the later sale
+
+    backup.restore(empty_db, dump_path)
+    assert backup.verify(empty_db, dump_path) == []                   # dump == manifest, table by table
+    live = create_engine(settings.admin_database_url)
+    with live.connect() as c:
+        assert c.scalar(text("SELECT count(*) FROM sales")) == 3       # the live server kept them all
+    live.dispose()
 
 
 def test_credentials_never_go_on_the_command_line():

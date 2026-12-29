@@ -5,8 +5,13 @@
 //
 // Session token: memory only. A reload or closing the tab ends the office
 // session; nothing is shared with a till running in another tab.
-import { createInventory } from './inventory.mjs';
+import { said } from './office-words.mjs';
+import { INVENTORY_TABS, createInventory, newKey } from './inventory.mjs';
+import { createSearch } from './office-search.mjs';
 import { createOffice } from './office.mjs';
+import { press } from './once.mjs';
+import { forgetLists } from './lists.mjs';
+import { sayDays } from '../one/dates.mjs';
 
 const TIMEOUT_MS = 15000;
 const LS_TENANT = 'axar.office.tenant';                       // not secret: which company to sign in to
@@ -21,6 +26,8 @@ class ApiError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
 
+sayDays(document.body);
+
 const S = { mode: null, token: null, me: null, area: 'office', live: null, cursor: null };
 
 function authHeaders() {
@@ -28,35 +35,77 @@ function authHeaders() {
   return S.token ? { Authorization: `Bearer ${S.token}` } : {};
 }
 
+const LOOKS = /\/(preview|match|last-prices)$|^\/api\/v1\/auth\//;      // asked with POST, saves nothing
+/** Saves whose answer never came. Pressed again with the same content each goes with its own first key, and the server
+ *  does it once (form_once.py, F116), also when something else was saved in between. After ten minutes the same
+ *  content is a new piece of work: by then the person has looked, and may well mean a second one. */
+const unsure = new Map(); const SAME_PRESS_MS = 10 * 60 * 1000;
+function firstKey(what) {
+  for (const [k, x] of unsure) if (Date.now() - x.at > SAME_PRESS_MS) unsure.delete(k);
+  return unsure.get(what)?.key || newKey();
+}
+
 async function api(path, { method = 'GET', body, headers = {} } = {}) {
+  const saves = method !== 'GET' && !LOOKS.test(path);
+  const what = saves && `${S.person} ${method} ${path} ${JSON.stringify(body)}`;
+  const key = saves && firstKey(what);
+  const lost = (text) => {
+    if (saves && !unsure.has(what)) unsure.set(what, { key, at: Date.now() });
+    return new ApiError(0, 'network', saves ? `${text} Vajuta uuesti: topelt midagi ei salvestata.` : text);
+  };
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   let res;
   try {
     res = await fetch(path, { method, cache: 'no-store', signal: ctl.signal,
-      headers: { ...authHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      headers: { ...authHeaders(), ...(saves ? { 'X-Form-Key': key } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined });
   } catch (e) {
-    throw new ApiError(0, 'network', e?.name === 'AbortError' ? 'Server ei vastanud õigeaegselt.' : 'Võrguühendus puudub.');
+    throw lost(e?.name === 'AbortError' ? 'Server ei vastanud õigeaegselt.' : 'Võrguühendus puudub.');
   } finally { clearTimeout(timer); }
   const isJson = (res.headers.get('content-type') || '').includes('json');
-  const data = isJson ? await res.json().catch(() => null) : await res.text();
+  let data;
+  try { data = isJson ? await res.json() : await res.text(); }
+  catch { if (res.ok) throw lost('Serveri vastus katkes.'); data = null; }
+  if (saves && res.status < 500) unsure.delete(what);
+  else if (saves && !unsure.has(what)) unsure.set(what, { key, at: Date.now() });      // 502, 504: nobody knows whether it was saved
   if (!res.ok) {
     const msg = (data && (data.message || (typeof data.detail === 'string' ? data.detail : null))) || `Viga ${res.status}`;
     if (res.status === 401 && S.mode === 'server' && !path.startsWith('/api/v1/auth/')) { signedOut('Sessioon lõppes. Logi uuesti sisse.'); }
-    throw new ApiError(res.status, data?.error, msg);
+    // may answer any save in any view (form_once.py), so it is said here
+    throw new ApiError(res.status, data?.error, /^this was already saved/.test(msg) ? 'See on juba salvestatud. Ava vaade uuesti, siis näed seda.' : msg);
   }
   return { data, status: res.status };
 }
 
 // --------------------------------------------------------------- screens
 
-const officeUi = createOffice({ api, el, stateBox, announce, ApiError,
+const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false });
+const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
+  openStock: () => { toInventory('stock'); },
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
-const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError });
+let officeUi = newOffice();
+/** Nothing of one person is left for the next: no unsaved work, no PIN, key or code that was shown once (F97). */
+function forgetPerson() { forgetLists(); inventoryUi.forget(); officeUi = newOffice(); }
+
+const toOffice = (tab, at) => { officeUi.choose(tab, at); showArea('office'); };
+const toInventory = (tab, look) => { inventoryUi.show(tab, look); showArea('inventory'); };
+const searchUi = createSearch({ box: $('office-search-box'), input: $('office-search'), panel: $('office-search-hits'), api, el,
+  errText: (e) => said(e) || e.message,
+  views: () => [...officeUi.views().map((v) => ({ ...v, go: () => toOffice(v.key) })),
+    ...INVENTORY_TABS.map(([k, label]) => ({ key: `inventory:${k}`, label, group: 'Ladu', go: () => toInventory(k) }))],
+  open: {
+    product: (p) => toOffice('catalog', { product: p.id }),
+    item: (i) => toInventory('items', { sel: i.active ? 'all' : 'off', q: i.sku }),
+    person: (x) => toOffice('staff', { row: ['staff', x.id] }),
+    place: (x) => toOffice('places', { row: ['location', x.code] }),
+    register: (x) => toOffice('places', { row: ['register', x.code] }),
+    receipt: (q) => toOffice('invoices', { receipt: q }),
+  } });
 
 function renderLogin(message) {
+  $('office-search-box').hidden = true; searchUi.clear();
   $('office-nav').hidden = true; $('office-logout').hidden = true; $('office-who').hidden = true;
   const root = $('office-root');
   const form = el('form', 'office-login'); form.id = 'office-login-form';
@@ -72,7 +121,7 @@ function renderLogin(message) {
   const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert'); if (message) msg.textContent = message;
   const go = el('button', 'primary-btn', 'Logi sisse'); go.type = 'submit'; go.id = 'login-submit';
   form.append(field('Ettevõte', tenant), field('Kasutajanimi', login), field('Parool', pw), field('Kood (TOTP)', totp), go, msg);
-  form.addEventListener('submit', async (ev) => {
+  press(form, 'submit', async (ev) => {
     ev.preventDefault(); msg.textContent = '';
     try {
       const { data } = await api('/api/v1/auth/login', { method: 'POST', body: {
@@ -80,7 +129,7 @@ function renderLogin(message) {
       try { localStorage.setItem(LS_TENANT, tenant.value.trim()); } catch { /* ignore */ }
       S.token = data.token; pw.value = ''; totp.value = '';
       await signedIn();
-    } catch (e) { msg.textContent = e.message; pw.value = ''; totp.value = ''; }
+    } catch (e) { msg.textContent = said(e) || e.message; pw.value = ''; totp.value = ''; }
   });
   root.replaceChildren(form);
   login.focus();
@@ -90,7 +139,11 @@ async function signedIn() {
   const { data } = await api('/api/v1/auth/me');
   if (S.mode === 'server' && data.kind !== 'admin') { await logout('See ei ole kontori sessioon.'); return; }
   S.me = data;
-  $('office-nav').hidden = false; $('office-logout').hidden = false;
+  // Signed out by time: the same person finds the unsaved work again. Anybody else finds nothing of it.
+  const person = `${data.tenant_id}/${data.staff_id}`;
+  if (S.person !== person) forgetPerson();
+  S.person = person;
+  $('office-search-box').hidden = false; $('office-nav').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
   announce('Kontori sisselogimine õnnestus');
   showArea(S.area);
@@ -112,6 +165,7 @@ function signedOut(message) {
 async function logout(message) {
   const token = S.token;
   if (token) await api('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
+  S.person = null; forgetPerson();
   signedOut(message || 'Oled välja logitud.');
 }
 
@@ -142,7 +196,9 @@ async function startLive() {
           else if (type === 'hello' && line.startsWith('data:')) { try { S.cursor ??= JSON.parse(line.slice(5)).seq; } catch { /* ignore */ } }
         }
         if (id) S.cursor = Number(id);
-        if (type.startsWith('stock.') && S.area === 'inventory') inventoryUi.refresh();
+        // hello = the channel is open now: re-read what is on screen, as the till does. What was booked after
+        // the screen was read but before this came to neither of them (F91).
+        if ((type === 'hello' || type.startsWith('stock.')) && S.area === 'inventory') inventoryUi.refresh();
       }
     }
   } catch { if (ctl.signal.aborted) return; }

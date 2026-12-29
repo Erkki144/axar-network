@@ -102,6 +102,23 @@ def test_queue_alone_does_not_prove_stock(k):
         proof(k["app"], sale, tenant="t-b")
 
 
+def test_stock_without_the_export_row_is_pending_not_an_alarm(k):
+    """F60: two workers handle one sale. Stock first, export a moment later: nothing is wrong yet."""
+    from axar_pos.events import run_consumer
+    doc(k, "SL-1", 10 * PCS, NOTE)
+    sale = k["a"].sell([("COLA", 1)], 250).json()["id"]
+    run_consumer(k["app"].state.request_factory, "stock.consume", "t-a", worker="proof", now=k["settings"].clock())
+
+    def status():
+        return k["m"].get(f"/api/v1/admin/trace/sales/{sale}").json()["stock_cost_evidence"][0]["status"]
+    assert status() == "pending"
+    worker.run_once(k["app"].state.request_factory, k["settings"], "proof")
+    assert status() == "verified_movements"
+    with k["app"].state.session_factory.begin() as s:       # processed, but its row is gone: that IS an alarm
+        s.execute(text("DELETE FROM export_queue"))
+    assert status() == "held"
+
+
 @pytest.mark.parametrize("sql", [
     "UPDATE stock_movements SET qty_micro=qty_micro-1 WHERE kind='sale_consumption'",
     "UPDATE stock_movements SET cogs_cents=cogs_cents+1 WHERE kind='sale_consumption'",

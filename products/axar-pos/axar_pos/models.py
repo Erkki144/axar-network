@@ -195,7 +195,8 @@ class ProductAvailability(Base):
 
 
 class ProductGroup(Base):
-    """Product group tree (P1-1a). Names a branch; carries defaults later."""
+    """Product group tree (P1-1a). ``default_*``: what a NEW product takes from its group (owner 25.12);
+    NULL = ask the group above. A change here never changes a product (catalog.group_defaults)."""
 
     __tablename__ = "product_groups"
 
@@ -205,6 +206,8 @@ class ProductGroup(Base):
     name: Mapped[str] = mapped_column(String(100))
     sort: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(default=True)
+    default_tax: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    default_station: Mapped[str | None] = mapped_column(String(16), nullable=True)     # kitchen | bar | none
 
 
 class ProductBarcode(Base):
@@ -265,6 +268,21 @@ class AiProposal(Base):
     )
 
 
+class CostLimit(Base):
+    """How much of the price (without VAT) the ingredients may cost (margin_guard.py). ``scope``: all, group:<id> or
+    product:<id>. NULL = taken back: the next one up counts. Advice only; no money, no price changes by itself."""
+
+    __tablename__ = "cost_limits"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(40), primary_key=True)
+    limit_bp: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (CheckConstraint("limit_bp IS NULL OR limit_bp > 0", name="ck_cost_limit_positive"),)
+
+
 class PriceVersion(Base):
     """One proposed or published price (ADR-0016). Never edited once decided:
     draft -> approved | rejected | withdrawn. A new price is a new row.
@@ -281,6 +299,8 @@ class PriceVersion(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     price_list_id: Mapped[int | None] = mapped_column(ForeignKey("price_lists.id"), nullable=True)
     price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # VAT-inclusive
+    # On a list only, with no price: the base price again. Without it a list price could never be taken away.
+    follows_base: Mapped[bool] = mapped_column(default=False)
     valid_from: Mapped[datetime]
     status: Mapped[str] = mapped_column(String(12), default="draft")
     reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -484,6 +504,9 @@ class Refund(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     refund_no: Mapped[int] = mapped_column(Integer)
+    # The number on the customer's paper: the sale's label and which refund of it this is
+    # (K1-000123/T1). NULL = the sale has no label; the paper then shows refund_no.
+    refund_label: Mapped[str | None] = mapped_column(String(40), nullable=True)
     original_sale_id: Mapped[str] = mapped_column(ForeignKey("sales.id"), index=True)
     register_id: Mapped[int] = mapped_column(ForeignKey("registers.id"), index=True)
     drawer_session_id: Mapped[int] = mapped_column(ForeignKey("drawer_sessions.id"), index=True)
@@ -756,6 +779,10 @@ class OrderLine(Base):
     # Open-price product only ("vaba summa"): the amount the cashier typed,
     # checked against the POS limit by the server. NULL for priced products.
     unit_price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # F62: the approved price when the product was put on the bill, and when that was. A later price
+    # change never alters an open bill. NULL (a bill from before 0050) = the price of the moment.
+    held_price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    priced_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # Owner 07.12: a note for the kitchen ("ilma sibulata"). Locked once the line was sent.
     note: Mapped[str | None] = mapped_column(String(140), nullable=True)
     # Owner 07.12 ("allahindlus"): percentage off this line with a reason; above the POS
@@ -769,7 +796,9 @@ class OrderLine(Base):
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
-    __table_args__ = (UniqueConstraint("order_id", "product_id"),)
+    # 0054: a bill may hold a product on several lines ("one burger without onion, one plain"), so
+    # ``id`` is what names a line. SQLite must never give a removed line's id to another line.
+    __table_args__ = ({"sqlite_autoincrement": True},)
 
 
 class KitchenTicket(Base):
@@ -877,6 +906,41 @@ class OrderLineMove(Base):
     created_at: Mapped[datetime]
 
 
+class KitchenLineMove(Base):
+    """F66: units on a kitchen ticket line that another bill holds now (a merge or a split).
+
+    Append-only. A ticket line starts at its ticket's bill; these rows say where its units went,
+    so the floor map and the kitchen screen show the table the food goes to."""
+
+    __tablename__ = "kitchen_line_moves"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    ticket_line_id: Mapped[int] = mapped_column(ForeignKey("kitchen_ticket_lines.id"), index=True)
+    from_order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"))
+    to_order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
+    quantity: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime]
+
+    __table_args__ = (CheckConstraint("quantity > 0", name="ck_kitchen_line_move_quantity"),)
+
+
+class KitchenLineDelivery(Base):
+    """F67: ready units of a kitchen ticket line that a waiter took to this bill's table. Append-only."""
+
+    __tablename__ = "kitchen_line_deliveries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    ticket_line_id: Mapped[int] = mapped_column(ForeignKey("kitchen_ticket_lines.id"), index=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"))
+    quantity: Mapped[int] = mapped_column(Integer)
+    delivered_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (CheckConstraint("quantity > 0", name="ck_kitchen_line_delivery_quantity"),)
+
+
 class OrderVoid(Base):
     """A sent item taken off an open bill (owner 07.12, "tühistus").
 
@@ -980,6 +1044,35 @@ class BankTransaction(Base):
     created_at: Mapped[datetime]
 
     __table_args__ = (UniqueConstraint("tenant_id", "bank_tx_id", name="uq_bank_tx"),)
+
+
+class BankLineDecision(Base):
+    """What a person did with bank money no invoice took by itself (append-only): put it on an
+    invoice, or closed the line with a reason. ``seq`` numbers the decisions of one line, so two
+    people deciding at the same moment cannot both spend the same money."""
+
+    __tablename__ = "bank_line_decisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    bank_transaction_id: Mapped[int] = mapped_column(ForeignKey("bank_transactions.id"))
+    seq: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(8))             # invoice | closed
+    invoice_id: Mapped[str | None] = mapped_column(ForeignKey("customer_invoices.id"), nullable=True, index=True)
+    amount_cents: Mapped[int] = mapped_column(BigInteger)    # put on the invoice; 0 when closed
+    note: Mapped[str] = mapped_column(String(200), default="")
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (
+        CheckConstraint("(kind = 'invoice' AND invoice_id IS NOT NULL AND amount_cents > 0) OR "
+                        "(kind = 'closed' AND invoice_id IS NULL AND amount_cents = 0)",
+                        name="ck_bank_line_decision_kind"),
+        UniqueConstraint("bank_transaction_id", "seq", name="uq_bank_line_decision_seq"),
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_bank_line_decision_key"),
+    )
 
 
 class MockTerminalTxn(Base):
@@ -1088,6 +1181,8 @@ class Item(Base):
     active: Mapped[bool] = mapped_column(default=True)
     # G1: where the item sits in the stock classification (NULL = not grouped); master data only
     group_id: Mapped[int | None] = mapped_column(ForeignKey("item_groups.id"), nullable=True, index=True)
+    # Codes of allergens.py with commas. NULL = nobody has checked; "" = checked, none.
+    allergens: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
 
@@ -1122,7 +1217,7 @@ class Supplier(Base):
 
 
 class SupplierDocument(Base):
-    """Delivery note (saateleht) or purchase invoice. draft -> posted.
+    """Delivery note (saateleht) or purchase invoice. draft -> posted, or draft -> cancelled.
     Unique per (tenant, supplier, type, number): a document cannot be posted twice."""
 
     __tablename__ = "supplier_documents"
@@ -1135,7 +1230,13 @@ class SupplierDocument(Base):
     doc_date: Mapped[date] = mapped_column(Date)
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
     matches_document_id: Mapped[str | None] = mapped_column(String(36), nullable=True)  # invoice -> delivery note
-    status: Mapped[str] = mapped_column(String(16), default="draft")  # draft|posted
+    status: Mapped[str] = mapped_column(String(16), default="draft")  # draft|posted|cancelled
+    # Cancelled draft only: what its paper said, kept whole. Its live ``doc_no`` then holds a reserved
+    # internal key and its link is NULL, so both unique rules cover living documents only.
+    cancelled_doc_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cancelled_matches_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    replaced_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)   # the corrected version
+    order_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)   # goods of this purchase order
     freight_cents: Mapped[int] = mapped_column(BigInteger, default=0)
     # PRODUCT CORE S2: received line by line; posting needs a check on every line
     review: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
@@ -1145,6 +1246,14 @@ class SupplierDocument(Base):
     posted_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     lines: Mapped[list["SupplierDocumentLine"]] = relationship(lazy="selectin", order_by="SupplierDocumentLine.line_no")
+    note_links: Mapped[list["SupplierInvoiceNote"]] = relationship(
+        lazy="selectin", foreign_keys="SupplierInvoiceNote.invoice_id", order_by="SupplierInvoiceNote.note_id", viewonly=True)
+
+    @property
+    def note_ids(self) -> list[str]:
+        """The delivery notes this invoice is for, also of a cancelled draft. Empty = not an invoice of received goods."""
+        one = self.matches_document_id or self.cancelled_matches_id
+        return [x.note_id for x in self.note_links] or ([one] if one else [])
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "supplier_id", "doc_type", "doc_no", name="uq_supplier_document"),
@@ -1152,6 +1261,20 @@ class SupplierDocument(Base):
         # multiple NULLs in a unique index. A non-NULL delivery note is claimable once.
         Index("uq_supplier_document_note_link", "tenant_id", "matches_document_id", unique=True),
     )
+
+
+class SupplierInvoiceNote(Base):
+    """One invoice for several delivery notes: all of them (``matches_document_id`` holds the first).
+    An invoice of one note has no rows here. ``active`` is false once the draft was cancelled."""
+    __tablename__ = "supplier_invoice_notes"
+
+    invoice_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), primary_key=True)
+    note_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+
+    __table_args__ = (Index("uq_supplier_invoice_note", "tenant_id", "note_id", unique=True,
+                            postgresql_where=text("active"), sqlite_where=text("active")),)
 
 
 class SupplierDocumentLine(Base):
@@ -1172,6 +1295,7 @@ class SupplierDocumentLine(Base):
     # PRODUCT CORE slice 1: the line as the supplier wrote it (shown beside our item in review)
     supplier_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     supplier_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    note_id: Mapped[str | None] = mapped_column(String(36), nullable=True)   # invoice of several notes: whose goods
     __table_args__ = (CheckConstraint("(pack_id IS NULL AND pack_count IS NULL) OR (pack_id IS NOT NULL AND pack_count IS NOT NULL AND pack_count > 0)",
                                       name="ck_doc_line_pack_pair"),)
 
@@ -1273,6 +1397,47 @@ class SupplierReturn(Base):
                                        name="uq_supplier_return"),)
 
 
+class SupplierCredit(Base):
+    """A supplier's credit note (supplier_credits.py). Never rewritten: a wrong one is taken back and stays readable."""
+    __tablename__ = "supplier_credits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"))
+    credit_no: Mapped[str] = mapped_column(String(64))
+    credit_date: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    cancelled_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    lines: Mapped[list["SupplierCreditLine"]] = relationship(lazy="selectin", order_by="SupplierCreditLine.line_no")
+
+    __table_args__ = (Index("uq_supplier_credit_no", "tenant_id", "supplier_id", "credit_no", unique=True,
+                            postgresql_where=text("cancelled_at IS NULL"), sqlite_where=text("cancelled_at IS NULL")),)
+
+
+class SupplierCreditLine(Base):
+    """One thing the credit note settles: ``source`` is return:<id>, claim:<document>:<line> or
+    discount:<document>:<item>:<n> (a price put down after the invoice)."""
+    __tablename__ = "supplier_credit_lines"
+
+    credit_id: Mapped[int] = mapped_column(ForeignKey("supplier_credits.id"), primary_key=True)
+    line_no: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    source: Mapped[str] = mapped_column(String(64))
+    document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"))
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    qty_micro: Mapped[int] = mapped_column(BigInteger)
+    owed_cents: Mapped[int] = mapped_column(BigInteger)                      # at the price it was bought for
+    stock_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)   # what a return took off the stock, a discount off the cost
+    net_cents: Mapped[int] = mapped_column(BigInteger)                       # what the supplier credited
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+
+    __table_args__ = (CheckConstraint("net_cents > 0", name="ck_supplier_credit_amount"),
+                      Index("uq_supplier_credit_source", "tenant_id", "source", unique=True,
+                            postgresql_where=text("active"), sqlite_where=text("active")))
+
+
 class StockBalance(Base):
     __tablename__ = "stock_balances"
 
@@ -1282,6 +1447,74 @@ class StockBalance(Base):
     qty_micro: Mapped[int] = mapped_column(BigInteger, default=0)
     value_cents: Mapped[int] = mapped_column(BigInteger, default=0)
     last_unit_cost_micro: Mapped[int] = mapped_column(BigInteger, default=0)  # cents per base unit * 1e6
+
+
+class StockLevel(Base):
+    """When goods are ordered (below ``min``) and up to how much (``target``, or the minimum), per warehouse.
+    Advice only (stock_order.py): no money, no stock."""
+
+    __tablename__ = "stock_levels"
+    __table_args__ = (
+        CheckConstraint("min_qty_micro IS NULL OR min_qty_micro > 0", name="ck_stock_level_min_positive"),
+        CheckConstraint("target_qty_micro IS NULL OR (min_qty_micro IS NOT NULL AND target_qty_micro >= min_qty_micro)",
+                        name="ck_stock_level_target"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), primary_key=True, autoincrement=False)
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), primary_key=True, autoincrement=False)
+    min_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    target_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    changed_by: Mapped[str] = mapped_column(String(64))
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PurchaseOrder(Base):
+    """What was ordered from a supplier for one warehouse (stock_order.py). No money, no stock: what arrived is
+    counted from the posted papers with this ``order_id``. ``closed``: a person said nothing more comes."""
+
+    __tablename__ = "purchase_orders"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"))
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    closed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    lines: Mapped[list["PurchaseOrderLine"]] = relationship(lazy="selectin", order_by="PurchaseOrderLine.line_no")
+
+
+class PurchaseOrderLine(Base):
+    __tablename__ = "purchase_order_lines"
+    __table_args__ = (
+        CheckConstraint("qty_micro > 0", name="ck_purchase_order_qty_positive"),
+        CheckConstraint("(pack_id IS NULL) = (pack_count IS NULL)", name="ck_purchase_order_pack_pair"),
+    )
+
+    order_id: Mapped[str] = mapped_column(ForeignKey("purchase_orders.id"), primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), primary_key=True, autoincrement=False)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    line_no: Mapped[int] = mapped_column(Integer)
+    qty_micro: Mapped[int] = mapped_column(BigInteger)
+    pack_id: Mapped[int | None] = mapped_column(ForeignKey("item_packs.id"), nullable=True)
+    pack_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class FormAnswer(Base):
+    """What the server answered to one press in the office (form_once.py). Written with the work; the person's own answers older than two days go when they next save."""
+
+    __tablename__ = "form_answers"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    staff_id: Mapped[str] = mapped_column(String(64))
+    asked: Mapped[str] = mapped_column(String(64))                   # sha256 of method, address and body
+    status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class StockMovement(Base):
@@ -1325,6 +1558,7 @@ class PriceVariance(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), index=True)   # the invoice
+    credit_id: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))    # 0 = the invoice itself, else a later discount
     seq: Mapped[int] = mapped_column(Integer)
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))           # invoiced item
     at_item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))        # where the trail stopped
@@ -1334,7 +1568,7 @@ class PriceVariance(Base):
     business_date: Mapped[date] = mapped_column(Date)
     created_at: Mapped[datetime]
 
-    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "seq", name="uq_price_variance_seq"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "credit_id", "seq", name="uq_price_variance_seq"),)
 
 
 class LateCostShare(Base):
@@ -1352,9 +1586,11 @@ class LateCostShare(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     document_id: Mapped[str] = mapped_column(ForeignKey("supplier_documents.id"), index=True)   # the invoice
+    credit_id: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))    # 0 = the invoice itself, else a later discount
     refund_id: Mapped[str] = mapped_column(String(36), default="")         # "" = written by the invoice
     sale_id: Mapped[str] = mapped_column(String(36), index=True)
     sale_ref_line: Mapped[int] = mapped_column(Integer)                    # the sale_consumption ref_line
+    part: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))    # which posting of the invoice (F146)
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
     qty_micro: Mapped[int] = mapped_column(BigInteger)                     # ours sold (+) / refunded (-)
@@ -1362,7 +1598,7 @@ class LateCostShare(Base):
     amount_cents: Mapped[int] = mapped_column(BigInteger)                  # COGS share (+/-) / back (opposite)
     created_at: Mapped[datetime]
 
-    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "refund_id", "sale_id", "sale_ref_line",
+    __table_args__ = (UniqueConstraint("tenant_id", "document_id", "credit_id", "refund_id", "sale_id", "sale_ref_line", "part",
                                        name="uq_late_cost_share"),)
 
 
@@ -1390,6 +1626,36 @@ class SaleConsumptionPlan(Base):
                       CheckConstraint("qty_micro > 0", name="ck_sale_consumption_plan_qty"))
 
 
+class ProductStockSetting(Base):
+    """F107: what a sale of the offer took from stock, and since when (one row per change, append-only).
+
+    A till's sale can arrive days after it was made; it takes what was linked THEN. Rows are in the order the
+    changes were made (``id``). An offer that was there when the history began has a first row of that moment:
+    how it was before is not known. A newer offer's first change also writes how it was until then
+    (``since`` = 1970). No rows = never changed."""
+
+    __tablename__ = "product_stock_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    mode: Mapped[str] = mapped_column(String(8))
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"), nullable=True)
+    since: Mapped[datetime]
+
+
+class SalesWarehouseSetting(Base):
+    """F107: the warehouse the sales of a place took stock from, and since when. As ``ProductStockSetting``."""
+
+    __tablename__ = "sales_warehouse_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"), index=True)
+    warehouse_id: Mapped[int | None] = mapped_column(ForeignKey("warehouses.id"), nullable=True)
+    since: Mapped[datetime]
+
+
 class Recipe(Base):
     """Versioned recipe of a menu offer; ingredients per ONE portion."""
 
@@ -1414,7 +1680,8 @@ class RecipeLine(Base):
     recipe_id: Mapped[int] = mapped_column(ForeignKey("recipes.id"), index=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
-    qty_micro: Mapped[int] = mapped_column(BigInteger)
+    qty_micro: Mapped[int] = mapped_column(BigInteger)      # what is taken from stock, the loss included
+    loss_bp: Mapped[int | None] = mapped_column(Integer, nullable=True)     # the share of it that is thrown away
 
 
 class ProductionBatch(Base):
@@ -1457,7 +1724,8 @@ class StockWriteOff(Base):
 
 
 class StockCount(Base):
-    """Stocktake (inventuur) of one warehouse at the moment ``as_of``: draft -> posted | cancelled."""
+    """Stocktake (inventuur) of one warehouse: draft -> posted | cancelled. ``as_you_go``: every item is compared
+    with the book at the moment it was counted (``StockCountLine.counted_at``); otherwise all at ``as_of``."""
 
     __tablename__ = "stock_counts"
 
@@ -1466,6 +1734,7 @@ class StockCount(Base):
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
     status: Mapped[str] = mapped_column(String(10))
     as_of: Mapped[datetime]
+    as_you_go: Mapped[bool] = mapped_column(default=False, server_default=false())
     note: Mapped[str | None] = mapped_column(String(300), nullable=True)
     gain_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     loss_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
@@ -1479,7 +1748,7 @@ class StockCount(Base):
 
 class StockCountLine(Base):
     """One item of a count. ``counted_qty_micro`` None = not counted (changes nothing). The book
-    quantity at ``as_of``, the adjustment and its value are kept when the count is posted."""
+    quantity at the moment it was counted, the adjustment and its value are kept when the count is posted."""
 
     __tablename__ = "stock_count_lines"
 
@@ -1488,6 +1757,7 @@ class StockCountLine(Base):
     count_id: Mapped[str] = mapped_column(ForeignKey("stock_counts.id"), index=True)
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
     counted_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    counted_at: Mapped[datetime | None] = mapped_column(nullable=True)
     confirm_zero: Mapped[bool] = mapped_column(default=False, server_default=false())
     book_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     adjustment_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -1526,7 +1796,10 @@ class Staff(Base):
     login_locked_until: Mapped[datetime | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime]
 
-    roles: Mapped[list["StaffRole"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+    # An ended role (F112) is nobody's right: it is left out here, in the one place every check reads from.
+    roles: Mapped[list["StaffRole"]] = relationship(
+        primaryjoin="and_(Staff.id == StaffRole.staff_id, StaffRole.role != 'ended')", order_by="StaffRole.id",
+        lazy="selectin", cascade="all, delete-orphan")
     register_grants: Mapped[list["StaffRegisterGrant"]] = relationship(lazy="selectin",
                                                                        cascade="all, delete-orphan")
 
@@ -1558,7 +1831,10 @@ class StaffRegisterGrant(Base):
 
 
 class StaffRole(Base):
-    """Role of a staff member, either tenant-wide (location NULL) or for one location."""
+    """Role of a staff member, either tenant-wide (location NULL) or for one location.
+
+    The application may not delete rows here (A1): a role taken away becomes ``ended`` without a place,
+    and the next role given reuses the row. Who had what and when is in the audit log."""
 
     __tablename__ = "staff_roles"
 
@@ -1588,6 +1864,8 @@ class Device(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
     failed_pin_attempts: Mapped[int] = mapped_column(Integer, default=0)
     pin_locked_until: Mapped[datetime | None] = mapped_column(nullable=True)
+    # A till with its own database: when it last said that its products and prices are the centre's.
+    goods_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
 class EnrollmentCode(Base):
@@ -1657,7 +1935,7 @@ class AuthEvent(Base):
     device_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     session_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    detail: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)     # whole, see auth.whole_detail
 
 
 class DeviceJournalEntry(Base):
@@ -1674,7 +1952,7 @@ class DeviceJournalEntry(Base):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     stream_id: Mapped[str] = mapped_column(String(64))
     seq: Mapped[int] = mapped_column(Integer)
-    entry_type: Mapped[str] = mapped_column(String(32))      # sale | refund
+    entry_type: Mapped[str] = mapped_column(String(32))      # sale | refund | drawer_open | cash_move | drawer_close
     entity_id: Mapped[str] = mapped_column(String(36))
     summary_hash: Mapped[str] = mapped_column(String(64))
     prev_hash: Mapped[str] = mapped_column(String(64))
@@ -1832,7 +2110,7 @@ class DayClosure(Base):
 
 APPEND_ONLY = (Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
-               BankTransaction, DeviceJournalEntry, DayClosure, OrderLineMove, SaleConsumptionPlan,
+               BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot)
 
 

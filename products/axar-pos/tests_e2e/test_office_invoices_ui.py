@@ -81,7 +81,7 @@ def test_office_invoice_log_lists_searches_refunds_and_exports(office):
     p.click(f"#invoice-open-{first['receipt_no']}")
     detail = p.locator(f'[data-detail="{first["id"]}"]')
     expect(detail).to_contain_text("2 × Kohv")
-    expect(detail).to_contain_text("Kreeditarve nr 1")
+    expect(detail).to_contain_text("Kreeditarve nr K1-000100/T1")
     expect(detail).to_contain_text("põhjus: klient tagastas")
     expect(detail).to_contain_text("2,50 €")
     p.click(f"#invoice-receipt-btn-{first['receipt_no']}")
@@ -107,7 +107,8 @@ def test_office_invoice_log_lists_searches_refunds_and_exports(office):
     text = open(dl.value.path(), encoding="utf-8-sig").read()
     lines = text.splitlines()
     assert lines[0].startswith("Arve number;Üldnumber;")
-    assert any("K1-000100" in ln and "Osaliselt tagastatud" in ln and "2,50" in ln for ln in lines[1:])
+    assert any("K1-000100" in ln and "Osaliselt tagastatud" in ln and "5,00" in ln for ln in lines[1:])
+    assert any("K1-000100/T1" in ln and "-2,50" in ln and "Kreeditarve" in ln for ln in lines[1:])   # a row of its own
     assert any("K1-000101" in ln and "Kehtiv" in ln for ln in lines[1:])
 
     # Numbering: refused below the last issued number, then a new prefix/number takes effect.
@@ -246,7 +247,8 @@ def test_invoice_shows_100th_recipe_component_and_direct_line_separately(office)
     # Wait for the real worker, then use the real invoice view rather than a mock API.
     for _ in range(50):
         trace=httpx.get(f"{srv.base}/api/v1/admin/trace/sales/{sold['id']}",headers=MANAGER,timeout=5).json()
-        if len(trace.get("stock_movements",[]))==101:
+        # both workers are done: the movements and the accounting export row (F60)
+        if len(trace.get("stock_movements",[]))==101 and trace["stock_cost_evidence"][0]["status"]!="pending":
             break
         p.wait_for_timeout(100)
     assert len(trace.get("stock_movements",[]))==101
@@ -259,3 +261,75 @@ def test_invoice_shows_100th_recipe_component_and_direct_line_separately(office)
     expect(row.locator(".invoice-stock")).to_contain_text("Müügirida 1 · koostisosa 100 ·")
     expect(row.locator(".invoice-stock")).to_contain_text("Müügirida 2 · otseladukaup ·")
     expect(row.locator(".invoice-stock-proof")).to_contain_text("Kontrollitud laokanded")
+
+
+def _pending_proof(office, answers):
+    """Open the stock panel of a sale whose trace first answers "pending" ``answers`` times (F60)."""
+    p, srv = office, office.srv
+    post(srv, "/api/v1/drawer/open", {"register_id": registers(srv)["KASSA1"], "opening_float_cents": 5000}, key=False)
+    sold = sale(srv, "KOHV", 1)
+    url = f"{srv.base}/api/v1/admin/trace/sales/{sold['id']}"
+    for _ in range(100):
+        done = httpx.get(url, headers=MANAGER, timeout=5).json()
+        if done["stock_cost_evidence"][0]["status"] == "verified_movements":
+            break
+        p.wait_for_timeout(100)
+    assert done["stock_cost_evidence"][0]["status"] == "verified_movements"
+    asked = []
+
+    def answer(route):
+        asked.append(1)
+        kind = answers[len(asked) - 1] if len(asked) <= len(answers) else "done"
+        if kind == "down":
+            route.abort()
+        elif kind == "done":
+            route.fulfill(json=done)
+        else:
+            ev = {**done["stock_cost_evidence"][0], "status": kind, "cogs_cents": None}
+            route.fulfill(json={**done, "stock_cost_evidence": [ev]})
+    p.route(url, answer)
+    open_tab(p)
+    p.click(f"#invoice-open-{sold['receipt_no']}")
+    row = p.locator(f'[data-detail="{sold["id"]}"]')
+    row.get_by_role("button", name="Näita laokandeid").click()
+    return p, row, asked
+
+
+def test_an_open_stock_panel_leaves_pending_by_itself(office):
+    p, row, asked = _pending_proof(office, ["pending", "down", "pending"])
+    proof = row.locator(".invoice-stock-proof")
+    expect(proof).to_contain_text("Laotöötlus ootel")
+    expect(proof).to_contain_text("Müük · Kontrollitud laokanded")     # nobody pressed anything
+    row.get_by_role("button", name="Peida laokanded").click()
+    expect(proof).to_be_hidden()
+    p.wait_for_timeout(1500)
+    assert len(asked) == 4, "a finished or hidden panel must not keep asking"
+
+
+def test_a_real_alarm_is_shown_and_not_asked_again(office):
+    p, row, asked = _pending_proof(office, ["held"])
+    expect(row.locator(".invoice-stock-proof")).to_contain_text("Kaubakulu vajab kontrolli")
+    p.wait_for_timeout(1500)
+    assert len(asked) == 1
+    row.get_by_role("button", name="Värskenda laokandeid").click()
+    expect(row.locator(".invoice-stock-proof")).to_contain_text("Kontrollitud laokanded")
+
+
+def test_a_credit_note_whose_invoice_is_not_listed_is_shown_by_itself(office):
+    """F76: sold on one till and refunded on another. The other till's log has the credit note, not the invoice."""
+    p, srv = office, office.srv
+    tills = registers(srv)
+    other = next(code for code in tills if code != "KASSA1")
+    for code in ("KASSA1", other):
+        post(srv, "/api/v1/drawer/open", {"register_id": tills[code], "opening_float_cents": 5000}, key=False)
+    sold = sale(srv, "KOHV", 2)
+    post(srv, f"/api/v1/sales/{sold['id']}/refunds", {"register_id": tills[other], "reason": "klient tagastas",
+                                                     "lines": [{"line_no": 1, "quantity": 1}]})
+    open_tab(p)
+    expect(p.locator("#invoice-log > li")).to_have_count(1)
+    expect(p.locator("#invoice-other-credits")).to_have_count(0)               # its invoice is in the list
+    p.select_option("#invoices-register", str(tills[other]))
+    expect(p.locator("#invoice-other-credits li")).to_have_count(1)
+    expect(p.locator("#invoice-other-credits")).to_contain_text(f"arve {sold['receipt_label'] or '#' + str(sold['receipt_no'])}")
+    expect(p.locator("#invoice-log")).to_have_count(0)
+    expect(p.locator("#invoices-summary [data-fig='refunded'] dd")).to_have_text("2,50 € (1)")

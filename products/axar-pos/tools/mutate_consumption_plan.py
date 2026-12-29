@@ -33,7 +33,7 @@ MUTANTS = [
      '    receipt_no = next_number(s, tenant_id, "receipt", Sale, Sale.receipt_no)\n',
      '    receipt_no = next_number(s, tenant_id, "receipt", Sale, Sale.receipt_no)\n'
      '    consumption = resolve_consumption_plan(s, tenant_id, warehouse_id=stock_wh, business_date=bdate,'
-     ' register_id=register_id, lines=[(ln.sku, ln.quantity) for ln in sale_lines])\n'),
+     ' register_id=register_id, lines=[(ln.sku, ln.quantity) for ln in sale_lines], sold_at=now)\n'),
 ]
 orig = {}
 

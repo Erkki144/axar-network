@@ -59,6 +59,7 @@ salvestamata väärtust, vajutasin „Katkesta“ ja kontrollisin, et midagi ei 
 **Vaadeldud:**
 - Iga toote juures on rida **iga hinnakirja kohta**. Hinnakiri vastab müügipunktile (nt eraldi hind igas söögikohas).
 - Tühi hind tähendab, et selles hinnakirjas toodet ei müüda.
+- AXAR ONE (28.12): tootekaardil on rida **iga müügikoha** kohta: põhihind, oma hind või ei müüda siin. Oma hinna esimene ettepanek teeb kohale hinnakirja ise. Ühist hinnakirja kasutavad kohad on üks rida, kuni nad eraldatakse; eraldamine ei muuda ühtegi hinda. Kassa, kuhu uus hind pole veel jõudnud, on real nimega näha.
 - Ühe välja muutmisel arvutatakse teised kohe ümber:
   - hind KM-ga;
   - KM %;
@@ -86,6 +87,10 @@ salvestamata väärtust, vajutasin „Katkesta“ ja kontrollisin, et midagi ei 
 4. kui hinda pole → toodet ei müüda. Juht võib hinna käsitsi sisestada õigusega „hinna sisestamine“; müügirida märgitakse „käsihind“.
 
 **Uus kooskõlareegel R14:** iga müügirea hind võrdub müügi hetkel kehtinud avaldatud versiooniga või on märgitud ja kinnitatud käsihinnaks.
+
+**Kes tohib (omaniku otsus 28.12).** Koha juhataja pakub ainult oma koha hinda. Põhihinda, teise koha hinda, mitme koha
+ühist hinnakirja ja kasutamata hinnakirja muudab ainult omanik või kõigi kohtade juhataja. Tema ka kinnitab, alati teine inimene.
+Kontrollib server (`catalog._only_theirs`), vorm näitab sama vastust (`places[].yours`).
 
 ## 4. Retsept
 

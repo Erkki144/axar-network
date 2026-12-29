@@ -39,6 +39,7 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/drawer/{drawer_id}/movements": POS,
     "/api/v1/drawer/{drawer_id}/x-report": POS,
     "/api/v1/registers/{register_id}/sold-out": POS,
+    "/api/v1/registers/{register_id}/left": POS,
     "/api/v1/sales/quote": POS,
     "/api/v1/sales/cash": POS,
     "/api/v1/tables": POS,
@@ -48,6 +49,8 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/orders/{order_id}/kitchen": POS,
     "/api/v1/orders/{order_id}/void": POS,
     "/api/v1/orders/{order_id}/move": POS,
+    "/api/v1/orders/{order_id}/release": POS,
+    "/api/v1/orders/{order_id}/delivered": POS,
     "/api/v1/orders/{order_id}/merge": POS,
     "/api/v1/orders/{order_id}/split": POS,
     "/api/v1/orders/{order_id}/lines/{product_id}/discount": POS,
@@ -67,6 +70,7 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/kitchen/pickup": POS,
     "/api/v1/operations/{idempotency_key}": POS,
     "/api/v1/sync/push": POS,
+    "/api/v1/sync/catalog": POS,
     "/api/v1/sync/status": POS,
     "/api/v1/auth/approvals": POS,               # manager PIN step-up ON the till
     # --- both may read (handlers still apply location / register scope)

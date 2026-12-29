@@ -12,14 +12,28 @@ Teine punkt Odoo ja Squarei õppetundide nimekirjast (07.12.2026).
   ostukorvi midagi ei lisata ja kassa annab teate.
 * **Server:** server ei luba otsas toodet uude kiirmüüki lisada ega arvel
   selle kogust suurendada (`409 sold_out`). Kui toode on arvel juba olemas,
-  saab arve siiski tasuda. Teised kassad näevad märget siis, kui vahetavad
-  vaadet või kui müük lükatakse tagasi.
+  saab arve siiski tasuda. Sama koha teised kassad näevad märget kohe
+  (sündmus `catalog.availability.changed`, F79); kui reaalajas ühendus on maas,
+  siis ühenduse taastumisel või vaate vahetamisel.
 * **Andmed:** tabelis `product_availability` on rida seni, kuni toode on
   otsas. Rahaga see ei ole seotud. Tegevuste logisse kirjutatakse
   `product.sold_out` ja `product.available`.
 * **API:** `PUT /api/v1/registers/{id}/sold-out {product_id, sold_out}`
   (kassa piirkond, ainult oma kassa). Kassa tootenimekiri näitab
   `sold_out`.
+
+## „Jääb 4“: mitu veel saab
+
+* **Kassas:** kui kaupa jätkub kuni 10 portsjoniks, on toote nupul arv, nt „Jääb 4“, või „Laos 0“.
+  Midagi vajutada ega seadistada ei ole vaja. Arv arvestab juba ka käesolevat ostukorvi.
+* **Arvutus (server, `axar_pos/portions.py`):** selle koha müügilao seis, millest on maha võetud kõigi laudade
+  avatud arved, makstud, aga laost veel võtmata müügid ja ostukorv. Määrab kaup, mida on kõige vähem.
+  Köögis tehtud poolvalmistis loeb nii palju, kui seda on valmis tehtud.
+* **See on nõuanne:** müüki ei keelata, sest kaup võib olla köögis enne, kui arve on sisestatud. Müügi peatab
+  „Märgi otsas“.
+* **Kui ei tea, siis ei ütle:** kaup, mida selles laos pole kunagi vastu võetud, ei anna arvu. Kui ühendus
+  katkeb, kaob arv nupult. Oma serveriga kassas (ilma laota) arvu ei ole.
+* **API:** `GET /api/v1/registers/{id}/left?basket=toode:kogus,…` ainult loeb.
 
 ## Vaba summa
 

@@ -50,12 +50,19 @@ Päringu parameetrid:
 | `payment_method` | `cash` / `card` / `mixed` / `transfer` |
 | `status` | `paid` (kehtiv) / `partially_refunded` / `refunded` |
 | `limit` (1–500, vaikimisi 200), `offset` | lehitsemine; `totals` ja `total` katavad alati kogu filtri |
-| `format=csv` | sama filtreeritud loend semikooloniga CSV-na (UTF-8 BOM, kuni 10 000 arvet, piiri ületamisel HTTP 413 ja faili ei väljastata) raamatupidajale |
+| `format=csv` | perioodi arved ja kreeditarved semikooloniga CSV-na, iga dokument omal real, kreeditarve miinusega (F76; UTF-8 BOM, kuni 10 000 arvet ja sama palju kreeditarveid, piiri ületamisel HTTP 413 ja faili ei väljastata) raamatupidajale |
 
 Vastus sisaldab iga arve kohta: mõlemad numbrid ja sildi, aja ja äripäeva, koha ja kassa,
 kassapidaja nime, makseviisi, neto/KM/kokku summad, oleku, kreeditarved (number, aeg, summa,
 põhjus, makseviis, kinnitaja) ja seotud ülekandearved (number, viitenumber, olek, võlg, tähtaeg)
 ning read KM-iga. Lõppsumma `totals` = sama filtri müük ja tagastused.
+
+**Tagastus kuulub oma perioodi (F76).** Märtsi arve tagastus aprillis on aprilli kreeditarve: see on aprilli CSV-s
+ja aprilli `totals.refunded_cents` sees ning märtsi summad ei muutu. Nii on perioodi CSV veeru „Kokku €“ summa sama
+mis selle perioodi Z-aruannete neto. Arve real on kreeditarvete numbrid, mitte summa, et sama raha ei loetaks kaks
+korda. Kreeditarve kuulub kassale, kus tagastus tehti. Numbri järgi otsides tulevad arve kõik dokumendid.
+`credit_notes` on filtri kreeditarved koos algse arvega (`original`); kontor näitab neid, mille arvet loendis pole.
+Veerud: „Tagastatud €“ asemel on „Algne arve“ ja lõppu lisandusid „Dokument“ ning „Äripäev“.
 
 Moodul: `axar_pos/invoice_log.py` (puhas lugemine, sama muster nagu `losses.py`). Ühtegi uut
 migratsiooni, raha-, KM- ega numbriloogika muudatust ei ole.
@@ -76,7 +83,7 @@ migratsiooni, raha-, KM- ega numbriloogika muudatust ei ole.
 - **Ühenduse viga:** säilivad valitud filtrid ja kuvatakse „Proovi uuesti“. Vana kokkuvõtet ei esitata
   eduka vastusena ning CSV on kuni eduka päringuni peidetud. Hilinenud, enam mitteaktiivse vaate vastus
   ei tohi uuema vaate andmeid asendada.
-- **Laadi CSV** samadest filtreeritud ridadest.
+- **Laadi CSV** sama filtri arvetest ja kreeditarvetest.
 - **Arve numbrid kassade kaupa:** iga kassa seeria (prefiks, järgmine number, viimane
   väljastatud) ja seeria muutmine (server keeldub numbri taaskasutamisest, logib muudatuse).
 - **Kontrolli päevikut:** käsib serveril kassa räsiahela uuesti arvutada ja näitab tulemust.

@@ -10,9 +10,12 @@
 //   of the tenant sees the same bill. Each edit is a compare-and-swap on the
 //   order version, so a stale device gets 409 and reloads instead of
 //   overwriting; paying a bill closes it in the same server transaction.
+import { clock, day, today, when } from './dates.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
+import { pressOver, whenReleased } from './press.mjs';
+import { listenForScans } from './scan.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
 // token (this enrolled till) and the staff session token from the PIN login.
@@ -47,6 +50,7 @@ const VIEW_MODES = ['express', 'tables', 'kitchen', 'pickup', 'manager'];
 const PENDING_PATHS = [/^\/api\/v1\/sales\/cash$/, /^\/api\/v1\/sales\/[0-9a-f-]{36}\/refunds$/,
   /^\/api\/v1\/orders\/[0-9a-f-]{36}\/pay-cash$/, /^\/api\/v1\/orders\/[0-9a-f-]{36}\/payments$/,
   /^\/api\/v1\/drawer\/\d+\/movements$/];
+const TONES = ['sand', 'rose', 'sky', 'mint', 'lilac'];
 const ICONS = { Kohv: ['☕', 'sand'], Toit: ['🥐', 'rose'], Joogid: ['💧', 'sky'], Muud: ['📦', 'lilac'] };
 
 // ------------------------------------------------------------------ HTTP layer
@@ -101,16 +105,21 @@ async function api(path, { method = 'GET', body, headers = {}, noLock = false } 
 // approval_invalid: the server checks the key (replay) BEFORE the approval, so
 // it proves "no record with this key". A plain 403 (role) does NOT: the role
 // is checked first and the original may have been sent by another session.
-// offline_limit_exceeded / clock_moved_back (423): the till's offline guard runs
+// offline_limit_exceeded / clock_moved_back / till_revoked (423): the till's offline guard runs
 // AFTER the key lookup, so a same-key retry of a recorded sale would replay it;
 // a 423 therefore proves "nothing recorded with this key".
 // authority_denied (403) / authority_missing (423), #81 O2b: same guard, same place.
 // invoice_already_paid (409, #48): the refund looks its key up first; the invoice check comes after.
 // approval_required (403, #48 refund limit): same — the key is looked up first and the limit is
 // checked inside the refund's transaction, which is rolled back.
+// refund_at_its_till (409): same, the key is looked up first.
+// bill_changed / bill_closed / card_terminal_missing (409, F82, F83): same, the key is looked up first, and once
+// a payment is written the answer is that payment. Without them the till stayed locked for good.
+// A new server code: tests/test_money_answers.py makes you decide here or there.
 const DEFINITIVE_CODES = new Set(['no_open_drawer', 'insufficient_tender', 'insufficient_drawer_cash',
   'over_refund', 'invalid_refund', 'not_found', 'order_changed', 'approval_invalid',
-  'offline_limit_exceeded', 'clock_moved_back', 'authority_denied', 'authority_missing', 'sold_out', 'invoice_already_paid', 'approval_required']);
+  'offline_limit_exceeded', 'clock_moved_back', 'authority_denied', 'authority_missing', 'sold_out', 'invoice_already_paid', 'approval_required', 'refund_at_its_till', 'till_revoked',
+  'bill_changed', 'bill_closed', 'card_terminal_missing']);
 const isDefinitive = (e) => e instanceof ApiError && (e.status === 422 || (DEFINITIVE_CODES.has(e.code) && [403, 404, 409, 422, 423].includes(e.status)));
 const isUncertain = (e) => !isDefinitive(e);
 
@@ -126,10 +135,10 @@ const S = {
   orderBusy: false, orderQueue: Promise.resolve(), orderGen: 0, orderMsg: { text: '', cls: '' },
   bill: null, // table bill payment dialog (C3)
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
-  tickets: [], kitchens: [], kdsKitchen: null, ticketsError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
-  walkin: {},                 // registerId -> {productId: qty}; this tab's copy in SS_BASKET
-  walkinPrice: {},            // registerId -> {productId: typed cents}, open-price products only
-  walkinNote: {},             // registerId -> {productId: kitchen note} ("ilma sibulata")
+  tickets: [], kitchens: [], kdsKitchen: null, ticketsError: '', kdsActionError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
+  walkin: {},                 // registerId -> basket lines (see ``basketLines``); this tab's copy in SS_BASKET
+  left: {},                   // {product id: how many more the goods here are enough for}, only where it is few
+  soldOutMarks: 0,            // marks made on this till since it was opened (loadProducts)
   markSoldOut: false,         // "Märgi otsas" mode: a tap marks / unmarks a product sold out
   quote: null, quoteSig: '', quoteError: '', quoteSeq: 0, quoteTimer: null,
   payment: null,              // pending/last payment attempt
@@ -148,81 +157,80 @@ const register = () => S.registers.find((r) => r.id === S.registerId);
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
 function cartKey() { return S.mode === 'tables' ? `order:${S.order?.id || 'none'}` : `walkin:${S.registerId}`; }
-/** Tables: a read-only view of the SERVER order; edits go through setOrderLines(). */
-function currentCart() {
-  if (S.mode === 'tables') {
-    const out = {};
-    for (const ln of S.order?.lines || []) out[ln.product_id] = ln.quantity;
-    return out;
-  }
-  return (S.walkin[S.registerId] ||= {});
+/**
+ * The basket or bill as lines: { line_id, product_id, quantity, unit_price_cents, note, course, … }.
+ * A product may be on several lines ("üks sibulata, teine tavaline"); ``line_id`` says which one is meant.
+ * Tables: a read-only copy of the SERVER order; edits go through editLines(). On the counter the ids are
+ * this device's own (negative) and are never sent.
+ */
+function basketLines() {
+  if (S.mode === 'tables') return (S.order?.lines || []).map((ln) => ({ ...ln }));
+  return (S.walkin[S.registerId] ||= []);
 }
-const sentQuantity = (pid) => (S.mode === 'tables' ? (S.order?.lines.find((l) => l.product_id === pid)?.sent_quantity || 0) : 0);
-function cartLines(cart = currentCart()) {
-  return Object.entries(cart)
-    .map(([pid, qty]) => ({ product: product(Number(pid)), quantity: qty }))
-    .filter((x) => x.product && x.quantity > 0);
+let lineIds = 0;
+/** What the cashier sees: the lines of one product stand together, in the order they were added. */
+function cartLines() {
+  return basketLines()
+    .map((line) => ({ product: product(line.product_id), quantity: line.quantity, line }))
+    .filter((x) => x.product && x.quantity > 0)
+    .sort((a, b) => a.product.id - b.product.id);
 }
-/** Typed amount of an open-price product ("vaba summa") on the current basket or bill. */
-function linePrice(pid) {
-  if (S.mode === 'tables') return S.order?.lines.find((l) => l.product_id === pid)?.unit_price_cents ?? null;
-  return S.walkinPrice[S.registerId]?.[pid] ?? null;
+const findLine = (id) => basketLines().find((ln) => ln.line_id === id) || null;
+/** Units of the line the kitchen already has. */
+const sentOf = (ln) => ln?.sent_quantity || 0;
+/** A line's name where two lines of one product must be told apart. */
+const lineName = (p, ln) => (ln?.note ? `${p.name} (${ln.note})` : p.name);
+
+/** The line a tap on the menu adds to: the plain one. A line with a note grows only by its own "+". */
+function plainLine(lines, pid) {
+  const plain = lines.filter((ln) => ln.product_id === pid && !ln.note);
+  return plain.find((ln) => !ln.course) || plain[0] || null;
 }
-function currentPrices() {
-  if (S.mode === 'tables') {
-    const out = {};
-    for (const ln of S.order?.lines || []) if (ln.unit_price_cents != null) out[ln.product_id] = ln.unit_price_cents;
-    return out;
-  }
-  return (S.walkinPrice[S.registerId] ||= {});
+/** Another line that says exactly the same, so the two are one line (the server refuses such pairs). */
+const twinOf = (lines, ln, { note = ln.note, course = ln.course } = {}) => lines.find((x) => x.line_id !== ln.line_id
+  && x.product_id === ln.product_id && (x.note || null) === (note || null) && (x.course || null) === (course || null)
+  && (x.unit_price_cents ?? null) === (ln.unit_price_cents ?? null)) || null;
+
+/**
+ * Give ``units`` of a line another note or course. Units the kitchen has stay as they are. The rest of the
+ * line keeps what it had, and units that now match another line join it. A discount is counted per line, so
+ * units never move to or from a discounted line: that would change the sum without anybody deciding it.
+ */
+function changeUnits(lines, id, units, want) {
+  const ln = lines.find((x) => x.line_id === id);
+  const free = ln ? ln.quantity - sentOf(ln) : 0;
+  if (free < 1) return { error: 'Rida on vahepeal muutunud. Vaata arve üle.' };
+  const n = Math.min(units, free);
+  const twin = twinOf(lines, ln, want);
+  if (n === ln.quantity && !twin) { Object.assign(ln, want); return {}; }
+  if (ln.discount_pct || twin?.discount_pct) return { error: 'Soodustusega rida ei jagata ega liideta. Eemalda enne soodustus.' };
+  if (twin && twin.quantity + n > 999) return { error: 'Ühel real saab olla kuni 999 tükki.' };
+  if (twin) twin.quantity += n;
+  else lines.push({ product_id: ln.product_id, quantity: n, unit_price_cents: ln.unit_price_cents, note: ln.note, course: ln.course, ...want });
+  ln.quantity -= n;
+  if (!ln.quantity) lines.splice(lines.indexOf(ln), 1);
+  return {};
 }
-/** Kitchen note of a line ("ilma sibulata"): on the server bill (tables) or this device's basket. */
-function lineNote(pid) {
-  if (S.mode === 'tables') return S.order?.lines.find((l) => l.product_id === pid)?.note ?? null;
-  return S.walkinNote[S.registerId]?.[pid] ?? null;
-}
-function currentNotes() {
-  if (S.mode === 'tables') {
-    const out = {};
-    for (const ln of S.order?.lines || []) if (ln.note) out[ln.product_id] = ln.note;
-    return out;
-  }
-  return (S.walkinNote[S.registerId] ||= {});
-}
-/** Course of a table bill line (owner 08.12): null = straight away, 2–4 = held until called. */
-function currentCourses() {
-  const out = {};
-  if (S.mode === 'tables') for (const ln of S.order?.lines || []) if (ln.course) out[ln.product_id] = ln.course;
-  return out;
-}
-const lineOf = (pid) => (S.mode === 'tables' ? S.order?.lines.find((l) => l.product_id === pid) : null);
-/** Held: a later course the waiter has not called yet ("Saada käik N"). */
-const isHeld = (pid) => Boolean(lineOf(pid)?.held);
+
 /** The next course waiting on this bill and how many items it holds. */
 function nextHeldCourse(lines) {
-  const held = lines.filter((x) => x.product.prep_station && isHeld(x.product.id) && x.quantity > sentQuantity(x.product.id));
+  // Held: a later course the waiter has not called yet ("Saada käik N").
+  const held = lines.filter((x) => x.product.prep_station && x.line.held && x.quantity > sentOf(x.line));
   if (!held.length) return null;
-  const course = Math.min(...held.map((x) => lineOf(x.product.id).course));
-  const n = held.filter((x) => lineOf(x.product.id).course === course).reduce((m, x) => m + x.quantity - sentQuantity(x.product.id), 0);
-  return { course, n, last: Math.max(...held.map((x) => lineOf(x.product.id).course)) };
+  const course = Math.min(...held.map((x) => x.line.course));
+  const n = held.filter((x) => x.line.course === course).reduce((m, x) => m + x.quantity - sentOf(x.line), 0);
+  return { course, n, last: Math.max(...held.map((x) => x.line.course)) };
 }
 const COURSE_CYCLE = { null: 2, 2: 3, 3: null, 4: null };
-const withPrice = (pid, qty, prices, notes = {}) => ({
-  product_id: pid, quantity: qty,
-  ...(prices[pid] != null ? { unit_price_cents: prices[pid] } : {}),
-  ...(notes[pid] ? { note: notes[pid] } : {}),
+/** One line as every request names it. */
+const lineBody = (ln) => ({
+  product_id: ln.product_id, quantity: ln.quantity,
+  ...(ln.unit_price_cents != null ? { unit_price_cents: ln.unit_price_cents } : {}),
+  ...(ln.note ? { note: ln.note } : {}),
 });
-/** Discount on a table bill line (owner 07.12); counter sales have none yet. */
-function lineDiscount(pid) {
-  const l = S.mode === 'tables' ? S.order?.lines.find((x) => x.product_id === pid) : null;
-  return l?.discount_pct ? l : null;
-}
-// Quote lines carry the bill line's discount so the till shows the server's discounted price.
-const requestLines = (lines) => lines.map((x) => {
-  const ln = withPrice(x.product.id, x.quantity, { [x.product.id]: linePrice(x.product.id) }, { [x.product.id]: lineNote(x.product.id) });
-  const d = lineDiscount(x.product.id);
-  return d ? { ...ln, discount_pct: d.discount_pct, discount_reason: d.discount_reason } : ln;
-});
+// Quote lines carry the bill line's discount (owner 07.12) so the till shows the server's discounted price.
+const requestLines = (lines) => lines.map(({ line: ln }) => (ln.discount_pct
+  ? { ...lineBody(ln), discount_pct: ln.discount_pct, discount_reason: ln.discount_reason } : lineBody(ln)));
 const cartSig = (lines) => JSON.stringify([S.registerId, S.mode === 'tables' ? [S.order?.id, S.order?.version] : null, requestLines(lines)]);
 const paymentLocked = () => Boolean(
   (S.payment && ['sending', 'unconfirmed'].includes(S.payment.state))
@@ -242,6 +250,8 @@ function storageWorks() {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isInt = (v, min, max) => Number.isSafeInteger(v) && v >= min && v <= max;
+const isText = (v, min, max) => typeof v === 'string' && v.trim().length >= min && [...v].length <= max;
+const WASTE_REASON_MAX = 200;   // the server's limit for one line; the refund's own reason may be longer
 const onlyKeys = (o, keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every((k) => keys.includes(k));
 
 /** Full schema + op/path consistency check of a journal record. */
@@ -259,8 +269,9 @@ function validRecord(rec) {
       // 'table:r:i' = device-local demo bill of PR #12; accepted so an old
       // pending record can still be resolved after an upgrade.
       return onlyKeys(b, ['register_id', 'lines', 'tendered_cents']) && okLines()
-        && b.lines.every((l) => onlyKeys(l, ['product_id', 'quantity', 'unit_price_cents']) && isInt(l.product_id, 1, Number.MAX_SAFE_INTEGER) && isInt(l.quantity, 1, 999)
-          && (l.unit_price_cents === undefined || isInt(l.unit_price_cents, 1, 10_000_000)))
+        && b.lines.every((l) => onlyKeys(l, ['product_id', 'quantity', 'unit_price_cents', 'note']) && isInt(l.product_id, 1, Number.MAX_SAFE_INTEGER) && isInt(l.quantity, 1, 999)
+          && (l.unit_price_cents === undefined || isInt(l.unit_price_cents, 1, 10_000_000))
+          && (l.note === undefined || isText(l.note, 1, 140)))
         && typeof rec.cartKey === 'string' && /^(walkin:\d+|table:\d+:\d+)$/.test(rec.cartKey);
     }
     const m = /^\/api\/v1\/orders\/([0-9a-f-]{36})\/pay-cash$/.exec(rec.path);
@@ -274,7 +285,7 @@ function validRecord(rec) {
       && onlyKeys(b, ['method', 'register_id', 'expected_total_cents', 'amount_cents', 'tendered_cents', 'simulate', 'customer_name'])
       && ['cash', 'card', 'transfer'].includes(b.method) && isInt(b.expected_total_cents, 0, 100_000_000)
       && isInt(b.amount_cents, 1, 100_000_000) && (b.tendered_cents === undefined || isInt(b.tendered_cents, 0, 100_000_000))
-      && (b.simulate === undefined || ['approved', 'declined', 'timeout'].includes(b.simulate))
+      && (b.simulate === undefined || ['approved', 'declined', 'timeout', 'offline'].includes(b.simulate))
       && (b.customer_name === undefined || (typeof b.customer_name === 'string' && b.customer_name.length <= 200));
   }
   if (rec.op === 'cashmove') {
@@ -293,7 +304,9 @@ function validRecord(rec) {
     return typeof rec.saleId === 'string' && UUID_RE.test(rec.saleId)
       && rec.path === `/api/v1/sales/${rec.saleId}/refunds` && onlyKeys(b, ['register_id', 'lines', 'reason'])
       && typeof b.reason === 'string' && b.reason.length >= 3 && b.reason.length <= 500
-      && b.lines.every((l) => onlyKeys(l, ['line_no', 'quantity']) && isInt(l.line_no, 1, 10_000) && isInt(l.quantity, 1, 999))
+      && b.lines.every((l) => onlyKeys(l, ['line_no', 'quantity', 'disposition', 'waste_reason']) && isInt(l.line_no, 1, 10_000) && isInt(l.quantity, 1, 999)
+        && (l.disposition === undefined || ['restock', 'waste'].includes(l.disposition))
+        && (l.waste_reason === undefined || (l.disposition === 'waste' && isText(l.waste_reason, 1, WASTE_REASON_MAX))))
       && onlyKeys(rec.headers || {}, ['X-Role', 'X-Approval-Id'])
       && (rec.headers?.['X-Role'] === undefined || rec.headers['X-Role'] === 'manager')
       && (rec.headers?.['X-Approval-Id'] === undefined || UUID_RE.test(rec.headers['X-Approval-Id']));
@@ -337,6 +350,47 @@ function setOnline(on) {
   pill.textContent = on ? (live ? '● Server ühendatud · reaalajas' : '● Server ühendatud') : '● Ühendus puudub';
   pill.classList.toggle('offline', !on);
   pill.classList.toggle('online', on);
+  if (!on) showLeft({});      // a number nobody keeps true any more is not shown
+}
+
+// --------------------------------------------------- how many more ("Jääb 4")
+// The server counts: what the place's stock holds, less every open bill and this basket. Shown only where it is
+// few. Advice: nothing is refused here ("Märgi otsas" does that), and without an answer nothing is claimed.
+const LEFT_WAIT_MS = 250;
+const LEFT = { timer: null, seq: 0, sig: '' };
+
+const leftText = (p) => {
+  const n = p.sold_out ? undefined : S.left[p.id];
+  return n === undefined ? '' : n > 0 ? `Jääb ${n}` : 'Laos 0';
+};
+
+function showLeft(left) {
+  if (JSON.stringify(left) === JSON.stringify(S.left)) return;
+  S.left = left;
+  S.products.forEach((p) => paintProduct(p));
+}
+
+const saleOnItsWay = () => paymentLocked() || S.bill?.state === 'sending'
+  || (S.bill?.state === 'unconfirmed' && S.bill.orderId === S.expressOrderId);
+
+/** Asked again when the basket, the bill or the till changes, and (``again``) when the stock or another bill does.
+ * Not while a payment is on its way: the server may have taken the sale already, and the basket still here would be
+ * taken off a second time („Jääb 2“ for 4). The number that stood stays until the payment is over. */
+function askLeft({ again = false } = {}) {
+  if (!['express', 'tables'].includes(S.mode) || !S.registerId) return;
+  const basket = S.mode === 'express' ? basketLines().map((ln) => `${ln.product_id}:${ln.quantity}`).join(',') : '';
+  const sig = JSON.stringify([S.registerId, S.mode, S.order?.id, S.order?.version, basket]);
+  if (sig === LEFT.sig && !again) return;
+  LEFT.sig = sig;
+  const seq = ++LEFT.seq;     // an answer about an older basket is not shown
+  clearTimeout(LEFT.timer);
+  LEFT.timer = setTimeout(async () => {
+    if (saleOnItsWay()) { askLeft({ again: true }); return; }
+    let left = {};
+    try { ({ data: { left } } = await api(`/api/v1/registers/${S.registerId}/left?basket=${encodeURIComponent(basket)}`)); } catch { LEFT.sig = ''; }
+    if (seq !== LEFT.seq) return;
+    if (saleOnItsWay()) askLeft({ again: true }); else showLeft(left);
+  }, LEFT_WAIT_MS);
 }
 
 // --------------------------------------------------------------- cart + quote
@@ -349,56 +403,89 @@ function addProduct(id) {
   if (p.sold_out) { soldOutNotice(`${p.name} on otsas. Märgi see uuesti müüki nupust „Märgi otsas“.`); return; }
   if (p.open_price) { openFreeAmountDialog(p); return; }
   if (p.variants) { openVariantDialog(p); return; }
-  if (S.mode === 'tables') {
-    mutateOrder((c) => { const n = (c[id] || 0) + 1; if (n > 999) return false; c[id] = n; return true; }, `${p.name} lisatud`);
-    return;
-  }
-  const c = currentCart();
-  const n = (c[id] || 0) + 1;
-  if (n > 999) return;
-  c[id] = n;
-  cartChanged();
-  announce(`${p.name} lisatud`);
-}
-
-function changeQuantity(id, delta) {
-  if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
-  const p = product(id);
-  if (p?.open_price) {            // a typed amount: + adds another amount, − removes the line
-    if (delta > 0) { openFreeAmountDialog(p); return; }
-    const drop = (c, pr) => { if (sentQuantity(id) > 0) { setOrderMessage('Kööki saadetud rida ei saa eemaldada.', 'error'); return false; } delete c[id]; delete pr[id]; return true; };
-    if (S.mode === 'tables') { mutateOrder(drop); return; }
-    if (drop(currentCart(), currentPrices())) cartChanged();
-    return;
-  }
-  if (delta > 0 && p?.sold_out) { soldOutNotice(`${p.name} on otsas.`); return; }
-  const apply = (c) => {
-    const n = (c[id] || 0) + delta;
-    if (n < sentQuantity(id)) { setOrderMessage('Kööki saadetud kogust ei saa vähendada.', 'error'); return false; }
-    if (n > 999) return false;
-    if (n <= 0) delete c[id]; else c[id] = n;
+  editLines((lines) => {
+    const ln = plainLine(lines, id);
+    if (ln?.quantity >= 999) return false;
+    if (ln) ln.quantity += 1; else lines.push({ product_id: id, quantity: 1 });
     return true;
-  };
-  if (S.mode === 'tables') { mutateOrder(apply); return; }
-  if (((currentCart()[id] || 0) + delta) <= 0) delete currentNotes()[id];   // a removed line forgets its note
-  if (apply(currentCart())) cartChanged();
+  }, `${p.name} lisatud`);
 }
 
-function cartChanged() { renderBasket(); scheduleQuote(); }
+/** One edit of the lines, on the counter at once and on a table bill through the server.
+ * ``apply`` changes the list it is given and returns false when there is nothing to change. */
+function editLines(apply, okMsg = '') {
+  if (S.mode === 'tables') { mutateOrder(apply, okMsg); return; }
+  const lines = basketLines();
+  if (!apply(lines)) return;
+  for (const ln of lines) ln.line_id ??= --lineIds;
+  cartChanged();
+  if (okMsg) announce(okMsg);
+}
+
+/** F80: the product a scanned code belongs to is added as if it had been tapped, whatever category is shown.
+ * A code that fits nothing here, or two products, sells nothing; the cashier is told on the screen. */
+function addScanned(code) {
+  const p = S.products.find((x) => x.barcodes.includes(code));
+  const no = (why) => soldOutNotice(why);
+  if (S.markSoldOut) { no('Vajuta enne „Valmis“, siis skaneeri. Otsas toote märgi puudutusega.'); return; }
+  if (paymentLocked()) { no('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
+  if (S.mode === 'tables' && !S.tableId) { no('Vali enne laud, siis skaneeri.'); return; }
+  if (!p) { no(`Triipkoodi ${code.slice(0, 40)} ei ole selle kassa menüüs. Midagi ei lisatud.`); return; }
+  if (S.products.some((x) => x !== p && x.sku === code)) { no(`Kood ${code} sobib mitmele tootele. Vali toode loendist.`); return; }
+  const note = $('sold-out-note'); if (note) note.hidden = true;     // what the last scan was told
+  addProduct(p.id);
+}
+
+listenForScans((code) => {
+  if (!$('auth-screen').hidden) return;
+  if (!$('modal').hidden) { announce('Sulge enne aken, siis skaneeri.'); return; }
+  if (S.mode === 'express' || S.mode === 'tables') addScanned(code);
+  else announce('Skaneeri kiirmüügi või laudade vaates.');
+}, (code, input) => {
+  // F84: the code went into a sum and was taken out again; say so next to that sum until it is typed in.
+  $('scan-note')?.remove();
+  const note = el('div', 'dialog-error', `Skaneeriti kood ${code.slice(0, 40)}. Summa jäi samaks ja midagi ei lisatud.`);
+  note.id = 'scan-note'; note.setAttribute('role', 'alert');
+  input.after(note);
+  input.addEventListener('input', () => note.remove(), { once: true });
+});
+
+function changeQuantity(p, lineId, delta) {
+  if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
+  if (delta > 0 && p.open_price) { openFreeAmountDialog(p); return; }   // a typed amount: + adds another amount, − removes the line
+  if (delta > 0 && p.sold_out) { soldOutNotice(`${p.name} on otsas.`); return; }
+  editLines((lines) => {
+    const ln = lines.find((x) => x.line_id === lineId);
+    if (!ln) return false;
+    const n = ln.quantity + delta;
+    if (n < sentOf(ln)) { setOrderMessage(p.open_price ? 'Kööki saadetud rida ei saa eemaldada.' : 'Kööki saadetud kogust ei saa vähendada.', 'error'); return false; }
+    if (n > 999) return false;
+    if (n <= 0) lines.splice(lines.indexOf(ln), 1); else ln.quantity = n;
+    return true;
+  });
+}
+
+function cartChanged() { saveBasket(); drawBasket(); scheduleQuote(); }   // saved at once, drawn when no button is held
 
 // ------------------------------------------------- kitchen note per line
 // Owner 07.12: "ilma sibulata". Quick chips for the usual requests plus free text;
 // on a table bill the note is saved on the server line (locked once the kitchen has it).
 const NOTE_CHIPS = ['ilma sibulata', 'gluteenivaba', 'laktoosivaba', 'vegan', 'kaasa', 'vähem vürtsikas', 'kaste eraldi', 'kiire'];
 
-function openNoteDialog(p) {
+async function openNoteDialog(p, lineId) {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne ostukorvi muutmist.'); return; }
+  // Taps still on their way to the bill count too: the dialog says how many units there are.
+  if (S.mode === 'tables') { await S.orderQueue; if (!$('modal').hidden || paymentLocked()) return; }
+  const line = findLine(lineId);
+  if (!line) return;
+  const sent = sentOf(line), free = line.quantity - sent;
   openModal((c) => {
     c.replaceChildren();
     const title = el('h2', null, `Märkus köögile`); title.id = 'dialog-title';
-    c.append(title, el('p', 'muted', `${p.name} – köök näeb seda piletil rea all.`));
+    c.append(title, el('p', 'muted', sent ? `${p.name} – köögis on juba ${sent} tk, need jäävad nii. Märkus läheb järgmisele ${free} tükile.`
+      : `${p.name} – köök näeb seda piletil rea all.`));
     const input = el('input', 'tender-input'); input.id = 'note-input'; input.maxLength = 140; input.autocomplete = 'off';
-    input.placeholder = 'nt ilma sibulata'; input.value = lineNote(p.id) || '';
+    input.placeholder = 'nt ilma sibulata'; input.value = line.note || '';
     const chips = el('div', 'note-chips');
     for (const t of NOTE_CHIPS) {
       const b = el('button', null, t); b.type = 'button';
@@ -409,21 +496,28 @@ function openNoteDialog(p) {
       });
       chips.append(b);
     }
-    const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
-    const save = el('button', 'primary-btn', 'Salvesta märkus'); save.type = 'button'; save.id = 'note-save';
+    const save = el('button', 'primary-btn', free > 1 ? `Märkus kõigile (${free} tk)` : 'Salvesta märkus'); save.type = 'button'; save.id = 'note-save';
+    // "Üks burger sibulata, teine tavaline": one unit gets the note and a line of its own.
+    const one = el('button', 'secondary-btn', 'Ainult ühele (1 tk)'); one.type = 'button'; one.id = 'note-one';
+    one.hidden = free < 2;
     const clear = el('button', 'secondary-btn', 'Eemalda märkus'); clear.type = 'button'; clear.id = 'note-clear';
-    clear.hidden = !lineNote(p.id);
-    const apply = (value) => {
-      const v = value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 140) || null;
-      const set = (cart, prices, notes) => { if (!cart[p.id]) return false; if (v) notes[p.id] = v; else delete notes[p.id]; return true; };
-      if (S.mode === 'tables') mutateOrder(set, v ? `Märkus lisatud: ${v}` : 'Märkus eemaldatud');
-      else if (set(currentCart(), currentPrices(), currentNotes())) cartChanged();
+    clear.hidden = !line.note;
+    const apply = (value, units) => {
+      const note = value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 140) || null;
+      editLines((lines) => {
+        if (note === (lines.find((x) => x.line_id === lineId)?.note || null)) return false;   // says the same already
+        const { error } = changeUnits(lines, lineId, units, { note });
+        if (error) soldOutNotice(error);
+        return !error;
+      }, note ? `Märkus lisatud: ${note}` : 'Märkus eemaldatud');
       closeModal();
     };
-    save.addEventListener('click', () => apply(input.value));
-    clear.addEventListener('click', () => apply(''));
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(input.value); });
-    c.append(input, chips, msg, save, clear);
+    save.addEventListener('click', () => apply(input.value, free));
+    one.addEventListener('click', () => apply(input.value, 1));
+    clear.addEventListener('click', () => apply('', free));
+    // The same key press must not reach the button that gets the focus back when the dialog closes (F131).
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(input.value, free); } });
+    c.append(input, chips, save, one, clear);
     input.focus();
   });
 }
@@ -438,12 +532,13 @@ const discountLabel = (d) => (d.discount_reason === 'OTHER' && d.discount_text) 
 const discountNeedsApproval = (pct) => AUTH.mode === 'server' && pct > (S.order?.discount_free_pct ?? 10)
   && !(AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
 
-function openDiscountDialog(p) {
+function openDiscountDialog(p, lineId) {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne arve muutmist.'); return; }
   if (S.mode !== 'tables' || !S.order) return;
-  const cur = lineDiscount(p.id);
-  S.discounting = { orderId: S.order.id, product: p, pct: cur?.discount_pct || null, reason: cur?.discount_reason || '',
-    text: cur?.discount_text || '', approverId: '', approverPin: '', approvalId: null, state: 'edit', error: '', had: Boolean(cur) };
+  const cur = findLine(lineId);
+  if (!cur) return;
+  S.discounting = { orderId: S.order.id, product: p, lineId, name: lineName(p, cur), pct: cur.discount_pct || null, reason: cur.discount_reason || '',
+    text: cur.discount_text || '', approverId: '', approverPin: '', approvalId: null, state: 'edit', error: '', had: Boolean(cur.discount_pct) };
   openModal((c) => renderDiscount(c));
 }
 
@@ -451,9 +546,9 @@ function renderDiscount(c) {
   const d = S.discounting; if (!d) return;
   c.replaceChildren();
   const busy = d.state === 'sending';
-  const title = el('h2', null, `Soodustus: ${d.product.name}`); title.id = 'dialog-title';
+  const title = el('h2', null, `Soodustus: ${d.name}`); title.id = 'dialog-title';
   const limit = S.order?.discount_free_pct ?? 10;
-  c.append(title, el('p', 'muted', AUTH.mode === 'server' ? `Kuni ${limit} % annad ise, suurema soodustuse kinnitab teine juht.` : 'Soodustus kehtib selle rea kogu kogusele.'));
+  c.append(title, el('p', 'muted', AUTH.mode === 'server' ? `Kuni ${limit} % annad ise, suurema soodustuse kinnitab teine juhataja.` : 'Soodustus kehtib selle rea kogu kogusele.'));
   const pcts = el('div', 'note-chips discount-pcts'); pcts.setAttribute('role', 'group'); pcts.setAttribute('aria-label', 'Protsent');
   for (const v of DISCOUNT_PCTS) {
     const b = el('button', d.pct === v ? 'selected' : null, v === 100 ? 'Tasuta (100 %)' : `${v} %`); b.type = 'button';
@@ -507,10 +602,10 @@ function submitDiscount(pct) {
       if (!d.approvalId) {
         try {
           const { data } = await api('/api/v1/auth/approvals', { method: 'POST', body: {
-            action: 'discount', ...approverBody(d), request: { order_id: o.id, product_id: d.product.id, ...want } } });
+            action: 'discount', ...approverBody(d), request: { order_id: o.id, product_id: d.product.id, line_id: d.lineId, ...want } } });
           d.approvalId = data.approval_id;
         } catch (e) {
-          d.state = 'error'; d.error = `juhi kinnitus ebaõnnestus: ${e.message}`;
+          d.state = 'error'; d.error = `juhataja kinnitus ebaõnnestus: ${e.message}`;
           renderDiscount($('modal-content')); return;
         } finally { d.approverPin = ''; }
       }
@@ -518,10 +613,10 @@ function submitDiscount(pct) {
     }
     S.orderBusy = true;
     try {
-      const { data } = await api(`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`, { method: 'PUT', body: { version: o.version, ...want }, headers });
+      const { data } = await api(`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`, { method: 'PUT', body: { version: o.version, line_id: d.lineId, ...want }, headers });
       if (S.order?.id === data.id) S.order = data;
       S.discounting = null; closeModal();
-      setOrderMessage(pct ? `Soodustus ${pct} % antud: ${d.product.name}.` : `Soodustus eemaldatud: ${d.product.name}.`, 'ok');
+      setOrderMessage(pct ? `Soodustus ${pct} % antud: ${d.name}.` : `Soodustus eemaldatud: ${d.name}.`, 'ok');
     } catch (e) {
       d.state = 'error'; d.error = e instanceof ApiError && e.code === 'order_changed' ? 'arvet muudeti teises seadmes – proovi uuesti' : e.message;
       d.approvalId = null;
@@ -567,16 +662,17 @@ function renderTableMove(c) {
     const list = el('ul', 'cart-items split-items');
     for (const ln of o.lines) {
       const p = S.products.find((x) => x.id === ln.product_id);
-      const q = m.qty[ln.product_id] || 0;
+      const q = m.qty[ln.line_id] || 0;
+      const name = p ? lineName(p, ln) : `#${ln.product_id}`;
       const li = el('li', 'cart-row'); li.dataset.product = p?.name || String(ln.product_id);
       const ctr = el('div', 'cart-controls');
-      const minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.setAttribute('aria-label', `Vähem: ${p?.name || ''}`);
-      const plus = el('button', 'qty-btn', '+'); plus.type = 'button'; plus.setAttribute('aria-label', `Rohkem: ${p?.name || ''}`);
+      const minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.setAttribute('aria-label', `Vähem: ${name}`);
+      const plus = el('button', 'qty-btn', '+'); plus.type = 'button'; plus.setAttribute('aria-label', `Rohkem: ${name}`);
       minus.disabled = busy || q <= 0; plus.disabled = busy || q >= ln.quantity;
-      minus.addEventListener('click', () => { m.qty[ln.product_id] = q - 1; m.state = 'pick'; renderTableMove(c); });
-      plus.addEventListener('click', () => { m.qty[ln.product_id] = q + 1; m.state = 'pick'; renderTableMove(c); });
+      minus.addEventListener('click', () => { m.qty[ln.line_id] = q - 1; m.state = 'pick'; renderTableMove(c); });
+      plus.addEventListener('click', () => { m.qty[ln.line_id] = q + 1; m.state = 'pick'; renderTableMove(c); });
       ctr.append(minus, el('span', 'qty-count', `${q} / ${ln.quantity}`), plus);
-      li.append(el('span', 'cart-name', p?.name || `#${ln.product_id}`), ctr);
+      li.append(el('span', 'cart-name', name), ctr);
       list.append(li);
     }
     c.append(list);
@@ -600,7 +696,7 @@ function renderTableMove(c) {
   }
   c.append(grid);
   const picked = Object.values(m.qty).reduce((n, q) => n + q, 0);
-  const everything = m.split && o.lines.every((ln) => (m.qty[ln.product_id] || 0) === ln.quantity);
+  const everything = m.split && o.lines.every((ln) => (m.qty[ln.line_id] || 0) === ln.quantity);
   if (busy) c.append(stateBox('busy', m.split ? 'Tõstan tooteid…' : m.kind === 'merge' ? 'Ühendan arveid…' : 'Tõstan arvet…'));
   if (m.state === 'error') c.append(stateBox('error', `Ei õnnestunud: ${m.error}`));
   if (everything) c.append(stateBox('error', 'Kõik tooted valitud – vali „Kogu arve“.'));
@@ -614,7 +710,7 @@ function renderTableMove(c) {
 }
 
 const MOVE_ERRORS = { table_occupied: 'sellel laual on vahepeal arve – vali see uuesti, et arved ühendada',
-  lines_conflict: 'samal tootel on arvetel erinev märkus, soodustus või hind – ühtlusta need enne',
+  lines_conflict: 'samal tootel on arvetel erinev soodustus – tee see enne samaks või tasuge need arved eraldi',
   order_not_open: 'osaliselt tasutud arvet ei ühendata', order_changed: 'arvet muudeti teises seadmes – proovi uuesti' };
 
 function submitTableMove() {
@@ -630,7 +726,8 @@ function submitTableMove() {
     try {
       let data;
       if (m.split) {
-        const lines = Object.entries(m.qty).filter(([, q]) => q > 0).map(([pid, q]) => ({ product_id: Number(pid), quantity: q }));
+        const lines = o.lines.filter((ln) => m.qty[ln.line_id] > 0)
+          .map((ln) => ({ product_id: ln.product_id, line_id: ln.line_id, quantity: m.qty[ln.line_id] }));
         ({ data } = await api(`/api/v1/orders/${o.id}/split`, { method: 'POST', body: { version: o.version, table_id: m.target.id, lines } }));
       } else if (m.kind === 'move') {
         ({ data } = await api(`/api/v1/orders/${o.id}/move`, { method: 'POST', body: { version: o.version, table_id: m.target.id } }));
@@ -646,7 +743,11 @@ function submitTableMove() {
         : m.kind === 'merge' ? `${from} arve liideti: ${data.table_name}.` : `${from} tõsteti: ${data.table_name}.`, 'ok');
     } catch (e) {
       m.state = 'error'; m.target = null;
-      m.error = e instanceof ApiError && e.code === 'lines_conflict' && /amount owed/.test(e.message)
+      m.error = e instanceof ApiError && e.code === 'lines_conflict' && /different prices/.test(e.message)
+        ? 'samal tootel on arvetel erinev hind (hind muutus vahepeal) – tasuge need arved eraldi'
+        : e instanceof ApiError && e.code === 'lines_conflict' && /typed amount/.test(e.message)
+        ? 'vaba summa on mõlemal arvel – tasuge need arved eraldi'
+        : e instanceof ApiError && e.code === 'lines_conflict' && /amount owed/.test(e.message)
         ? (m.split ? 'jagamine muudaks makstavat summat (soodustuse ümardus) – tõsta kogu rida või maksa koos'
           : 'ühendamine muudaks makstavat summat (soodustuse ümardus) – tasuge need arved eraldi')
         : (e instanceof ApiError && MOVE_ERRORS[e.code]) || e.message;
@@ -666,14 +767,15 @@ const VOID_REASONS = [['CUSTOMER_CHANGED', 'Klient loobus'], ['KITCHEN_ERROR', '
 const voidNeedsApproval = () => AUTH.mode === 'server'
   && !(AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
 
-function openVoidDialog(p) {
+function openVoidDialog(p, lineId) {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne arve muutmist.'); return; }
-  if (S.mode !== 'tables' || !S.order || !(sentQuantity(p.id) > 0)) return;
+  const line = findLine(lineId);
+  if (S.mode !== 'tables' || !S.order || !sentOf(line)) return;
   const prev = S.voiding;   // an unanswered void is retried with the SAME key, never started again
-  if (prev && prev.state === 'unconfirmed' && prev.orderId === S.order.id && prev.product.id === p.id) {
+  if (prev && prev.state === 'unconfirmed' && prev.orderId === S.order.id && prev.lineId === lineId) {
     openModal((c) => renderVoid(c)); return;
   }
-  S.voiding = { orderId: S.order.id, product: p, qty: 1, reason: '', text: '', key: null, sig: null, body: null,
+  S.voiding = { orderId: S.order.id, product: p, lineId, name: lineName(p, line), qty: 1, reason: '', text: '', key: null, sig: null, body: null,
     approverId: '', approverPin: '', approvalId: null, state: 'edit', error: '' };
   openModal((c) => renderVoid(c));
 }
@@ -681,9 +783,9 @@ function openVoidDialog(p) {
 function renderVoid(c) {
   const v = S.voiding; if (!v) return;
   c.replaceChildren();
-  const sent = Math.max(1, sentQuantity(v.product.id));
+  const sent = Math.max(1, sentOf(findLine(v.lineId)));
   const locked = v.state === 'sending' || v.state === 'unconfirmed';
-  const title = el('h2', null, `Tühista: ${v.product.name}`); title.id = 'dialog-title';
+  const title = el('h2', null, `Tühista: ${v.name}`); title.id = 'dialog-title';
   c.append(title, el('p', 'muted', `Köök on selle juba saanud (${sent} tk). Köögile läheb tühistuspilet ja tühistus jääb aruandesse koos põhjusega.`));
   const ctr = el('div', 'cart-controls void-qty');
   const minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.setAttribute('aria-label', 'Vähem');
@@ -702,7 +804,7 @@ function renderVoid(c) {
   }
   c.append(ctr, el('div', 'section-label', 'Põhjus (kohustuslik)'), chips);
   const ok = el('button', 'primary-btn danger', v.state === 'unconfirmed' ? 'Proovi uuesti (sama tühistus)'
-    : `Tühista ${v.qty} × ${v.product.name}`); ok.type = 'button'; ok.id = 'void-confirm';
+    : `Tühista ${v.qty} × ${v.name}`); ok.type = 'button'; ok.id = 'void-confirm';
   const valid = () => v.state === 'unconfirmed' || (Boolean(v.reason) && (v.reason !== 'OTHER' || v.text.trim().length >= 3)
     && (!voidNeedsApproval() || Boolean(v.approvalId) || approverReady(v)));
   if (v.reason === 'OTHER') {
@@ -726,7 +828,7 @@ function submitVoid() {
   S.orderQueue = S.orderQueue.then(async () => {
     const o = S.order;
     if (!o || o.id !== v.orderId) { v.state = 'error'; v.error = 'arve on vahetunud'; renderVoid($('modal-content')); return; }
-    const want = { product_id: v.product.id, quantity: v.qty, reason_code: v.reason,
+    const want = { product_id: v.product.id, line_id: v.lineId, quantity: v.qty, reason_code: v.reason,
       ...(v.reason === 'OTHER' ? { reason_text: v.text.trim() } : {}) };
     const sig = JSON.stringify(want);
     const retry = v.state === 'unconfirmed';
@@ -742,7 +844,7 @@ function submitVoid() {
             action: 'order_void', ...approverBody(v), request: { order_id: o.id, ...want } } });
           v.approvalId = data.approval_id;
         } catch (e) {
-          v.state = retry ? 'unconfirmed' : 'error'; v.error = `juhi kinnitus ebaõnnestus: ${e.message}`;
+          v.state = retry ? 'unconfirmed' : 'error'; v.error = `juhataja kinnitus ebaõnnestus: ${e.message}`;
           renderVoid($('modal-content')); return;
         } finally { v.approverPin = ''; }
       }
@@ -773,7 +875,7 @@ function submitVoid() {
 
 function openFreeAmountDialog(p) {
   const limit = p.open_price_max_cents;
-  const before = linePrice(p.id) || 0;
+  const before = basketLines().find((ln) => ln.product_id === p.id)?.unit_price_cents || 0;
   openModal((c) => {
     const title = el('h2', null, p.name); title.id = 'dialog-title';
     const hint = el('p', 'muted', `Sisesta summa (km sees). Ülempiir ${formatEuro(limit)}${before ? ` · ostukorvis juba ${formatEuro(before)}` : ''}.`);
@@ -795,15 +897,15 @@ function openFreeAmountDialog(p) {
       const cents = parseEuroInput(input.value);
       if (cents === null || cents < 1) { msg.textContent = 'Sisesta summa, nt 12,40'; return; }
       if (before + cents > limit) { msg.textContent = `Summa kokku ${formatEuro(before + cents)} ületab kassa seadetes lubatud ${formatEuro(limit)}.`; return; }
-      const put = (c, pr) => { c[p.id] = 1; pr[p.id] = before + cents; return true; };
       closeModal();
-      if (S.mode === 'tables') { mutateOrder(put, `${p.name} ${formatEuro(cents)} lisatud`); return; }
-      put(currentCart(), currentPrices());
-      cartChanged();
-      announce(`${p.name} ${formatEuro(cents)} lisatud`);
+      editLines((lines) => {
+        const ln = lines.find((x) => x.product_id === p.id);
+        if (ln) ln.unit_price_cents = before + cents; else lines.push({ product_id: p.id, quantity: 1, unit_price_cents: cents });
+        return true;
+      }, `${p.name} ${formatEuro(cents)} lisatud`);
     };
     ok.addEventListener('click', add);
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });    // as in the note (F131)
     c.append(title, hint, label, input, pad, msg, ok);
   });
   $('free-amount')?.focus();
@@ -818,6 +920,7 @@ function openVariantDialog(p) {
     for (const v of variantsOf(p)) {
       const b = el('button', 'variant-option', null); b.type = 'button'; b.dataset.variant = v.variant_label || v.name;
       b.append(el('span', 'variant-name', v.variant_label || v.name), el('span', 'variant-price', v.sold_out ? `OTSAS · ${formatEuro(v.price_cents)}` : formatEuro(v.price_cents)));
+      if (leftText(v)) b.append(el('span', 'variant-left', leftText(v)));
       b.disabled = Boolean(v.sold_out) && !S.markSoldOut;   // in "Märgi otsas" mode a tap toggles it
       b.addEventListener('click', () => { closeModal(); if (S.markSoldOut) toggleSoldOut(v); else addProduct(v.id); });
       list.append(b);
@@ -842,6 +945,10 @@ async function toggleSoldOut(p) {
   const want = !p.sold_out;
   try {
     const { data } = await api(`/api/v1/registers/${S.registerId}/sold-out`, { method: 'PUT', body: { product_id: p.id, sold_out: want } });
+    // The product list may have been read again meanwhile: mark the current entry, and let no
+    // answer that was read before this mark overwrite it (loadProducts).
+    S.soldOutMarks += 1;
+    p = product(p.id) || p;
     p.sold_out = data.sold_out;
     announce(`${p.name}: ${p.sold_out ? 'märgitud otsas' : 'jälle müügis'}`);
   } catch (e) {
@@ -850,27 +957,38 @@ async function toggleSoldOut(p) {
   paintProduct(p);
 }
 
-function scheduleQuote() {
+// UX gate 17.12 (L1): a quote lost to the network or a server error is asked again on its own,
+// so the cashier does not have to change the basket to get Pay back after the connection returns.
+const QUOTE_RETRY_MS = 3000;
+const transient = (e) => e instanceof NetworkError || (e instanceof ApiError && e.status >= 500);
+
+/** keep: a retry of a failed quote - the error stays on screen until the server answers. */
+function scheduleQuote({ keep = false } = {}) {
   clearTimeout(S.quoteTimer);
   const lines = cartLines();
   const sig = cartSig(lines);
   if (!lines.length) { S.quote = null; S.quoteSig = sig; S.quoteError = ''; renderTotals(); return; }
   if (S.quote && S.quoteSig === sig) { renderTotals(); return; }
-  S.quote = null; S.quoteError = '';
+  S.quote = null; if (!keep) S.quoteError = '';
   renderTotals();
   const seq = ++S.quoteSeq;
   S.quoteTimer = setTimeout(async () => {
     try {
-      const { data } = await api('/api/v1/sales/quote', { method: 'POST', body: { lines: requestLines(lines), register_id: S.registerId } });
+      const { data } = await api('/api/v1/sales/quote', { method: 'POST', body: { lines: requestLines(lines), register_id: S.registerId,
+        ...(S.mode === 'tables' && S.order ? { order_id: S.order.id } : {}) } });   // an open bill keeps its own prices
       if (seq !== S.quoteSeq) return;
-      S.quote = data; S.quoteSig = sig;
+      S.quote = data; S.quoteSig = sig; S.quoteError = '';
     } catch (e) {
       if (seq !== S.quoteSeq) return;
       S.quoteError = e.message;
+      // Any basket change clears this timer and asks at once (scheduleQuote above).
+      if (transient(e)) S.quoteTimer = setTimeout(retryQuote, QUOTE_RETRY_MS);
     }
-    renderBasket(); // line amounts + totals from the server quote
+    drawBasket(); // line amounts + totals from the server quote
   }, 120);
 }
+
+function retryQuote() { if (S.quoteError && cartLines().length) scheduleQuote({ keep: true }); }
 
 // ------------------------------------------------------------------- rendering
 
@@ -878,10 +996,18 @@ function scheduleQuote() {
 function saveBasket() {
   if (!S.registerId) return;
   try {
-    const qty = S.walkin[S.registerId] || {};
-    if (!Object.keys(qty).length) { sessionStorage.removeItem(SS_BASKET); return; }
-    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty,
-      price: S.walkinPrice[S.registerId] || {}, note: S.walkinNote[S.registerId] || {} }));
+    const lines = S.walkin[S.registerId] || [];
+    if (!lines.length) { sessionStorage.removeItem(SS_BASKET); return; }
+    // A product's first line is saved under its id, the next ones under "id:2", "id:3".
+    const qty = {}, price = {}, note = {}, seen = {};
+    for (const ln of lines) {
+      const n = seen[ln.product_id] = (seen[ln.product_id] || 0) + 1;
+      const k = n > 1 ? `${ln.product_id}:${n}` : String(ln.product_id);
+      qty[k] = ln.quantity;
+      if (ln.unit_price_cents != null) price[k] = ln.unit_price_cents;
+      if (ln.note) note[k] = ln.note;
+    }
+    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty, price, note }));
   } catch { /* private mode / full: the basket stays in memory as before */ }
 }
 
@@ -915,25 +1041,34 @@ function restoreBasket() {
   try { rec = JSON.parse(sessionStorage.getItem(SS_BASKET) || 'null'); } catch { rec = null; }
   if (!rec || rec.v !== 1 || rec.registerId !== S.registerId || typeof rec.at !== 'number'
       || Date.now() - rec.at > BASKET_MAX_AGE_MS || typeof rec.qty !== 'object' || !rec.qty) return 0;
-  const qty = {}, price = {}, note = {};
+  const lines = [];
   for (const [k, n] of Object.entries(rec.qty)) {
-    const p = product(Number(k));
+    const p = product(Number(k.split(':')[0]));
     if (!p || !Number.isInteger(n) || n < 1 || n > 999) continue;
+    const ln = { product_id: p.id, quantity: n };
     if (p.open_price) {
       const c = rec.price?.[k];
       if (!Number.isInteger(c) || c < 1 || c > 10_000_000) continue;     // the server checks the limit again
-      price[p.id] = c;
+      ln.unit_price_cents = c;
     }
-    qty[p.id] = n;
     const t = rec.note?.[k];
-    if (typeof t === 'string' && t.trim() && t.length <= 200) note[p.id] = t;
+    if (typeof t === 'string' && t.trim() && t.length <= 200) ln.note = t;
+    if (twinOf(lines, ln)) continue;
+    ln.line_id = --lineIds;
+    lines.push(ln);
   }
-  S.walkin[S.registerId] = qty; S.walkinPrice[S.registerId] = price; S.walkinNote[S.registerId] = note;
-  return Object.keys(qty).length;
+  S.walkin[S.registerId] = lines;
+  return lines.length;
 }
+
+// F75: while a finger or the mouse is on a button, the lists below are redrawn after it lifts (press.mjs).
+const drawBasket = () => whenReleased(renderBasket);
+const drawTables = () => whenReleased(renderTableGrid);
+const drawTickets = () => whenReleased(renderTicketGrid);
 
 function renderBasket() {
   saveBasket();
+  askLeft();
   const panel = $('checkout-panel');
   panel.hidden = S.mode === 'kitchen' || S.mode === 'manager' || S.mode === 'pickup';
   document.querySelector('.app-shell').classList.toggle('no-checkout', panel.hidden);
@@ -953,78 +1088,83 @@ function renderBasket() {
     empty.firstChild.setAttribute('aria-hidden', 'true');
     box.append(empty);
   }
-  for (const { product: p, quantity } of lines) {
+  for (const [i, { product: p, quantity, line }] of lines.entries()) {
+    const name = lineName(p, line);
     const row = el('div', 'cart-row');
-    row.dataset.product = String(p.id);
+    row.dataset.product = String(p.id); row.dataset.line = String(line.line_id);
     const [icon] = ICONS[p.category] || ICONS.Muud;
     const body = el('div', 'cart-body');
     const ctr = el('div', 'cart-controls');
-    const minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.setAttribute('aria-label', `Vähenda: ${p.name}`);
-    minus.disabled = tableMode && quantity <= sentQuantity(p.id);
-    minus.addEventListener('click', () => changeQuantity(p.id, -1));
-    const plus = el('button', 'qty-btn', '+'); plus.type = 'button'; plus.setAttribute('aria-label', `Lisa: ${p.name}`);
-    plus.addEventListener('click', () => changeQuantity(p.id, 1));
+    const minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.setAttribute('aria-label', `Vähenda: ${name}`);
+    minus.disabled = tableMode && quantity <= sentOf(line);
+    minus.addEventListener('click', () => changeQuantity(p, line.line_id, -1));
+    const plus = el('button', 'qty-btn', '+'); plus.type = 'button'; plus.setAttribute('aria-label', `Lisa: ${name}`);
+    plus.addEventListener('click', () => changeQuantity(p, line.line_id, 1));
     ctr.append(minus, el('span', 'qty-count', String(quantity)), plus);
     const acts = el('div', 'cart-actions');   // note / discount / void: own wrapping row (fits a phone)
-    const sent = sentQuantity(p.id);
-    const note = lineNote(p.id);
+    const sent = sentOf(line);
+    const { note } = line;
     if (p.prep_station) {     // only items someone makes take a kitchen note
       const nb = el('button', `note-btn${note ? ' has-note' : ''}`, note ? '✎ Muuda' : '✎ Märkus'); nb.type = 'button';
       nb.dataset.note = String(p.id);
-      nb.setAttribute('aria-label', `Märkus köögile: ${p.name}`);
-      nb.disabled = tableMode && sent > 0;
+      nb.setAttribute('aria-label', `Märkus köögile: ${name}`);
+      nb.disabled = quantity <= sent;   // units added after the send can still get a note
       if (nb.disabled) nb.title = 'Köök on selle juba saanud – märkust ei saa muuta';
-      nb.addEventListener('click', () => openNoteDialog(p));
+      nb.addEventListener('click', () => openNoteDialog(p, line.line_id));
       acts.append(nb);
     }
     if (tableMode && S.order && p.prep_station) {   // owner 08.12: courses – hold the main, call it later
-      const course = lineOf(p.id)?.course ?? null;
+      const course = line.course ?? null;
       const cb = el('button', `course-btn${course ? ' has-course' : ''}`, course ? `⏸ Käik ${course}` : '▶ Kohe'); cb.type = 'button';
       cb.dataset.course = String(p.id);
-      cb.setAttribute('aria-label', `Käik: ${p.name} – ${course ? `käik ${course}` : 'kohe'}; puuduta, et muuta`);
+      cb.setAttribute('aria-label', `Käik: ${name} – ${course ? `käik ${course}` : 'kohe'}; puuduta, et muuta`);
       cb.disabled = S.orderBusy || sent > 0;
       if (sent > 0) cb.title = 'Köök on selle juba saanud – käiku ei saa muuta';
-      cb.addEventListener('click', () => mutateOrder((c, pr, n, co) => {
-        const next = COURSE_CYCLE[co[p.id] ?? null];
-        if (next) co[p.id] = next; else delete co[p.id];
-        return true;
-      }, `${p.name}: ${COURSE_CYCLE[course] ? `käik ${COURSE_CYCLE[course]} (ootab)` : 'kohe kööki'}`));
+      cb.addEventListener('click', () => mutateOrder((all) => {
+        const ln = all.find((x) => x.line_id === line.line_id);
+        const { error } = changeUnits(all, line.line_id, ln?.quantity, { course: COURSE_CYCLE[ln?.course ?? null] });
+        if (error) setOrderMessage(error, 'error');
+        return !error;
+      }, `${name}: ${COURSE_CYCLE[course] ? `käik ${COURSE_CYCLE[course]} (ootab)` : 'kohe kööki'}`));
       acts.append(cb);
     }
-    const disc = lineDiscount(p.id);
+    const disc = line.discount_pct ? line : null;
     if (tableMode && S.order) {   // owner 07.12: % off this line with a reason
       const db = el('button', `discount-btn${disc ? ' has-discount' : ''}`, disc ? `−${disc.discount_pct} %` : '% Soodustus'); db.type = 'button';
       db.dataset.discount = String(p.id);
-      db.setAttribute('aria-label', `Soodustus: ${p.name}`);
+      db.setAttribute('aria-label', `Soodustus: ${name}`);
       db.disabled = S.orderBusy;
-      db.addEventListener('click', () => openDiscountDialog(p));
+      db.addEventListener('click', () => openDiscountDialog(p, line.line_id));
       acts.append(db);
     }
     if (tableMode && sent > 0) {  // the kitchen has it: it leaves the bill only as a void with a reason
       const vb = el('button', 'void-btn', '⊘ Tühista'); vb.type = 'button';
       vb.dataset.void = String(p.id);
-      vb.setAttribute('aria-label', `Tühista köögis olev toode: ${p.name}`);
+      vb.setAttribute('aria-label', `Tühista köögis olev toode: ${name}`);
       vb.disabled = S.orderBusy;
-      vb.addEventListener('click', () => openVoidDialog(p));
+      vb.addEventListener('click', () => openVoidDialog(p, line.line_id));
       acts.append(vb);
       if (minus.disabled) minus.title = 'Köök on selle juba saanud – kasuta „Tühista“';
     }
-    const detail = p.open_price ? `vaba summa ${formatEuro(linePrice(p.id))}` : `${formatEuro(p.price_cents)} / tk`;
+    const detail = p.open_price ? `vaba summa ${formatEuro(line.unit_price_cents)}` : `${formatEuro(line.held_price_cents ?? p.price_cents)} / tk`;
     body.append(el('div', 'cart-name', p.name));
     if (note) body.append(el('div', 'cart-note', `↳ ${note}`));
     if (disc) body.append(el('div', 'cart-discount', `Soodustus −${disc.discount_pct} % · ${discountLabel(disc)}`));
-    const waits = tableMode && isHeld(p.id) && quantity > sent ? ` · ootab käiku ${lineOf(p.id).course}` : '';
+    const waits = tableMode && line.held && quantity > sent ? ` · ootab käiku ${line.course}` : '';
     body.append(el('div', 'cart-detail', `${detail}${tableMode && sent ? ` · köögis ${sent}` : ''}${waits}${p.sold_out ? ' · OTSAS' : ''}`), ctr);
     if (acts.childElementCount) body.append(acts);
     body.classList.toggle('one-action', acts.childElementCount === 1);   // UX-1c: one action shares the quantity row
     // Line gross from the server quote when available (price × qty is display only).
-    const ql = S.quote && S.quoteSig === cartSig(lines) ? S.quote.lines.find((l) => l.product_id === p.id && l.quantity === quantity) : null;
+    const ql = S.quote && S.quoteSig === cartSig(lines) ? S.quote.lines[i] : null;   // the quote answers line by line
     row.append(el('span', 'cart-icon', icon), body, el('strong', 'cart-price', ql ? formatEuro(ql.gross_cents) : '…'));
     box.append(row);
   }
   $('send-button').hidden = !tableMode;
+  renderDeliveredButton();
   $('table-move-button').hidden = !tableMode || !S.order || !lines.length;
   $('table-move-button').disabled = S.orderBusy;
+  $('table-release-button').hidden = !tableMode || S.order?.status !== 'open' || lines.length > 0;
+  $('table-release-button').disabled = S.orderBusy;
   if (tableMode) {
     // Only items a station makes go to the kitchen / bar (bottled drinks, retail do not).
     const unsent = unsentStationLines(lines);
@@ -1033,7 +1173,7 @@ function renderBasket() {
     const next = nextHeldCourse(lines);
     $('send-button').disabled = !S.order || S.orderBusy || !unsent.length;
     $('send-button').textContent = !lines.length ? 'Saada kööki ↗'
-      : unsent.length ? `${retry && !S.kitchenPending.course ? 'Proovi uuesti: saada' : 'Saada'} ${stationWord(unsent)} (${unsent.reduce((n, x) => n + x.quantity - sentQuantity(x.product.id), 0)}) ↗`
+      : unsent.length ? `${retry && !S.kitchenPending.course ? 'Proovi uuesti: saada' : 'Saada'} ${stationWord(unsent)} (${unsent.reduce((n, x) => n + x.quantity - sentOf(x.line), 0)}) ↗`
         : next ? 'Kohe-tooted saadetud ✓' : any ? 'Kõik tooted kööki saadetud ✓' : 'Pole köögi ega baari tooteid';
     const fb = $('fire-course-button');
     fb.hidden = !next;
@@ -1046,13 +1186,13 @@ function renderBasket() {
   const hint = $('kitchen-hint');
   const counterStation = !tableMode && lines.filter((x) => x.product.prep_station);
   hint.hidden = !(counterStation && counterStation.length);
-  if (!hint.hidden) hint.textContent = `Pärast makset läheb tellimus automaatselt ${stationWord(counterStation, 'le')} – kliendile tšekil tellimuse number.`;
+  if (!hint.hidden) hint.textContent = `Pärast makset läheb tellimus ${stationWord(counterStation, 'le')}. Number on tšekil.`;
   renderTotals();
 }
 
 /** Lines with items a station still has to make (quantity beyond what was sent). */
 function unsentStationLines(lines) {
-  return lines.filter((x) => x.product.prep_station && x.quantity > sentQuantity(x.product.id) && !isHeld(x.product.id));
+  return lines.filter((x) => x.product.prep_station && x.quantity > sentOf(x.line) && !x.line.held);
 }
 
 /** "kööki", "baari" or "kööki ja baari" (suffix 'le' → "köögile", "baarile", "köögile ja baarile"). */
@@ -1087,7 +1227,7 @@ function renderTotals() {
   if (!S.storageOk) state.textContent = 'Seadme salvestus ei tööta – makseid ei saa turvaliselt teha (topelttehingu oht).';
   else if (!S.locksOk) state.textContent = 'Brauser ei toeta akende lukustust – makseid ei saa turvaliselt teha.';
   else if (S.recovery) state.textContent = 'Pooleli tehing ootab lõpetamist.';
-  else if (!S.drawer) state.textContent = 'Kassa on suletud – ava kassa, et müüa.';
+  else if (!S.drawer) state.textContent = can('drawer') ? 'Kassa on suletud – ava kassa, et müüa.' : 'Kassa on suletud – kassa avab kassapidaja või juhataja.';
   else if (S.quoteError) state.textContent = `Hinda ei saanud serverist: ${S.quoteError}`;
   else if (lines.length && !ready) state.textContent = 'Arvutan serveris…';
   else if (ready) state.textContent = 'Summad arvutas server.';
@@ -1125,17 +1265,23 @@ function renderTotals() {
   const split = $('split-button');
   // Express (S1): card / transfer go through the register's hidden express bill.
   split.hidden = !tills;
-  split.textContent = partly ? 'Jääk: sularaha, kaart või ülekanne' : 'Jaga arve · osa sularahas, osa kaardiga';
+  split.textContent = partly ? 'Jääk: sularaha, kaart või ülekanne' : 'Jaga: sularaha ja kaart';
   split.disabled = pay.disabled && !resuming;
 }
 
+let drawerDrawn = '';
 function renderDrawerStatus() {
   const box = $('drawer-status');
+  const at = register();                                     // read again and the same: the button stays under the hand
+  const looks = JSON.stringify([at?.name, at?.location.name, can('drawer'), S.drawer?.id, S.drawer?.expected_cents]);
+  if (looks === drawerDrawn) return;
+  drawerDrawn = looks;
+  const focused = box.contains(document.activeElement);      // the button drawn below takes the focus over (F131)
   box.replaceChildren();
   const reg = register();
   $('register-name').textContent = reg ? reg.name : 'Kassa puudub';
   $('location-name').textContent = reg ? reg.location.name : 'AXAR ONE';
-  if (!reg) return;
+  if (!reg || !can('drawer')) return;     // a cook does not open or close the till
   // Owner 07.12: drawer actions live in the top row and open as a dialog; the
   // order panel on the right is only for the order.
   if (!S.drawer) {
@@ -1151,6 +1297,7 @@ function renderDrawerStatus() {
     b.addEventListener('click', openDrawerMenu);
     box.append(b);
   }
+  if (focused) box.querySelector('button').focus();
 }
 
 /** Kassa ja vahetus: cash in, cash out and closing the shift, in one place. */
@@ -1204,8 +1351,20 @@ function renderRegisterSelect() {
   $('register-name').textContent = reg ? reg.name : 'Kassa määramata';
 }
 
+// #60 UX-4b: a person sees only the views they can work in (a cook has no sale, table or
+// drawer rights, so the kitchen screen is the start). UI hint only; the server enforces.
+const MODE_PERMS = { express: ['sale'], tables: ['orders'], kitchen: ['kitchen.read'], pickup: ['kitchen.read'],
+  manager: ['drawer', 'sales.read'] };
+const modeAllowed = (m) => (MODE_PERMS[m] || []).some(can);
+const firstAllowedMode = () => (!can('sale') && can('kitchen.update') ? 'kitchen' : VIEW_MODES.find(modeAllowed) || 'express');
+
+function renderNavPermissions() {
+  document.querySelectorAll('.nav-item[data-mode]').forEach((b) => { b.hidden = !modeAllowed(b.dataset.mode); });
+}
+
 function activateMode(next) {
   if (!VIEW_MODES.includes(next)) return;
+  if (!modeAllowed(next)) next = firstAllowedMode();
   S.mode = next; S.category = 'Kõik'; S.markSoldOut = false;
   saveView();
   document.querySelectorAll('.nav-item').forEach((b) => {
@@ -1224,12 +1383,17 @@ function activateMode(next) {
   scheduleQuote();
 }
 
+/** What the tiles are built from. The price and „otsas“ are left out: paintProduct writes them on the tiles that stand. */
+const menuShape = () => JSON.stringify(S.products.map((p) => ({ ...p, price_cents: 0, sold_out: false })));
+let menuDrawn = '';
+
 function renderProductGrid(root) {
+  menuDrawn = menuShape();
   const wrapper = el('section'); wrapper.id = 'product-module';
   const toolbar = el('div', 'toolbar');
   const head = el('div'); head.append(el('div', 'section-label', 'Menüü'), el('div', 'section-caption', 'Vali toode ühe puudutusega'));
   const search = el('label', 'search-wrap');
-  const input = el('input'); input.id = 'product-search'; input.type = 'search'; input.placeholder = 'Nimi või SKU (/)'; input.enterKeyHint = 'go';
+  const input = el('input'); input.id = 'product-search'; input.type = 'search'; input.placeholder = 'Nimi, SKU või triipkood (/)'; input.enterKeyHint = 'go';
   input.setAttribute('aria-label', 'Otsi toodet'); input.autocomplete = 'off';
   search.append(el('span', null, '⌕'), input);
   const mark = el('button', `outline-button sold-out-toggle${S.markSoldOut ? ' active' : ''}`, S.markSoldOut ? 'Valmis' : 'Märgi otsas');
@@ -1243,21 +1407,29 @@ function renderProductGrid(root) {
   if (S.markSoldOut) grid.classList.add('marking');
   wrapper.append(toolbar, note, cats, grid);
   root.append(wrapper);
-  const categories = ['Kõik', ...new Set(S.products.map((p) => p.category))];
+  // The groups stand as in the office; without a group of the office, by name and „Muud“ last.
+  const place = new Map();
+  for (const p of S.products) place.set(p.category, Math.min(place.get(p.category) ?? Infinity, p.category_place ?? Infinity));
+  const groups = [...place.keys()].sort((a, b) => (place.get(a) === place.get(b) ? 0 : place.get(a) - place.get(b))
+    || (a === 'Muud') - (b === 'Muud') || a.localeCompare(b, 'et'));
+  const categories = ['Kõik', ...groups];
+  if (!categories.includes(S.category)) S.category = 'Kõik';      // its last product is gone: no empty menu
   for (const c of categories) {
     const b = el('button', `category-btn${c === S.category ? ' active' : ''}`, c); b.type = 'button';
     b.addEventListener('click', () => { S.category = c; cats.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x.textContent === c)); filterProducts(); });
     cats.append(b);
   }
   const ids = new Set(S.products.map((p) => p.id));
-  for (const p of S.products) {
+  const tone = new Map(groups.map((g, i) => [g, ICONS[g]?.[1] || TONES[i % TONES.length]]));
+  let shown = null;
+  for (const p of [...S.products].sort((a, b) => groups.indexOf(a.category) - groups.indexOf(b.category) || a.name.localeCompare(b.name, 'et') || a.id - b.id)) {
     if (p.variant_of_id && ids.has(p.variant_of_id)) continue;   // chosen in the base product's dialog
-    const [icon, tone] = ICONS[p.category] || ICONS.Muud;
-    const b = el('button', 'product'); b.type = 'button';
+    if (p.category !== shown) { shown = p.category; const h = el('h3', 'menu-group', shown); h.dataset.category = shown; grid.append(h); }
+    const b = el('button', 'product'); b.dataset.tone = tone.get(p.category); b.type = 'button';
     b.dataset.product = String(p.id); b.dataset.category = p.category; b.dataset.name = p.name.toLocaleLowerCase('et');
     b.dataset.sku = (p.sku || '').toLocaleLowerCase('et');
-    const media = el('div', `product-media ${tone}`, icon); media.setAttribute('aria-hidden', 'true');
-    b.append(media, el('span', 'product-name', p.name), el('span', 'product-price'));
+    b.dataset.codes = [p, ...(p.variants ? variantsOf(p) : [])].flatMap((x) => x.barcodes).join(' ');
+    b.append(el('span', 'product-name', p.name), el('span', 'product-price'), el('span', 'product-left'));
     b.addEventListener('click', () => addProduct(p.id));
     grid.append(b);
     paintProduct(p, b);
@@ -1267,12 +1439,18 @@ function renderProductGrid(root) {
     if (event.key !== 'Enter' || event.isComposing || event.repeat) return;
     event.preventDefault();
     const q = input.value.trim().toLocaleLowerCase('et');
+    const named = () => S.products.some((p) => p.name.toLocaleLowerCase('et') === q || (p.sku || '').toLocaleLowerCase('et') === q);
+    if (S.products.some((p) => p.barcodes.includes(q)) || (/^\d{6,}$/.test(q) && !named())) {
+      addScanned(q);
+      if (document.activeElement === input) input.select();          // the next scan replaces this one
+      return;
+    }
     if (!q || S.markSoldOut || paymentLocked() || !$('modal').hidden || S.orderBusy ||
         (S.mode === 'tables' && !S.order)) return;
     // Never infer a sale from a partial match or an ambiguous name/code.
     const matches = [...grid.querySelectorAll('.product:not([hidden])')].filter((b) =>
       b.dataset.name === q || b.dataset.sku === q);
-    if (matches.length !== 1) { announce('Vali toode loendist või sisesta täpne nimi või SKU.'); return; }
+    if (matches.length !== 1) { announce('Vali toode loendist või sisesta täpne nimi, SKU või triipkood.'); return; }
     const tile = matches[0];
     const p = product(Number(tile.dataset.product));
     if (!p || p.sold_out) { announce('Toode ei ole müügis.'); return; }
@@ -1288,9 +1466,11 @@ function paintProduct(p, b = document.querySelector(`#product-grid .product[data
   const price = p.open_price ? 'Vaba summa' : p.variants ? `alates ${formatEuro(p.price_cents)}` : formatEuro(p.price_cents);
   b.classList.toggle('sold-out', Boolean(p.sold_out));
   b.querySelector('.product-price').textContent = p.sold_out ? `OTSAS · ${price}` : price;
+  const few = leftText(p); const badge = b.querySelector('.product-left');
+  badge.textContent = few; badge.hidden = !few; badge.classList.toggle('none', few === 'Laos 0');
   b.setAttribute('aria-label', S.markSoldOut
     ? `${p.sold_out ? 'Märgi jälle müüki' : 'Märgi otsas'}: ${p.name}`
-    : `Lisa ostukorvi: ${p.name}, ${price}${p.sold_out ? ' (otsas)' : ''}`);
+    : `Lisa ostukorvi: ${p.name}, ${price}${p.sold_out ? ' (otsas)' : ''}${few ? `, ${few.toLowerCase()}` : ''}`);
 }
 
 /** Re-read sold-out marks (another till may have changed them). */
@@ -1306,8 +1486,14 @@ function filterProducts() {
   const q = input.value.toLocaleLowerCase('et').trim();
   let visible = 0;
   document.querySelectorAll('#product-grid .product').forEach((b) => {
-    const ok = (S.category === 'Kõik' || S.category === b.dataset.category) && (b.dataset.name.includes(q) || b.dataset.sku.includes(q));
+    const ok = (S.category === 'Kõik' || S.category === b.dataset.category) && (b.dataset.name.includes(q) || b.dataset.sku.includes(q)
+      || (q.length >= 4 && b.dataset.codes.split(' ').some((c) => c.startsWith(q))));
     b.hidden = !ok; if (ok) visible++;
+  });
+  // A heading only where several groups stand together.
+  document.querySelectorAll('#product-grid .menu-group').forEach((h) => {
+    h.hidden = S.category !== 'Kõik' || $('category-bar').childElementCount < 3
+      || !document.querySelector(`#product-grid .product[data-category="${CSS.escape(h.dataset.category)}"]:not([hidden])`);
   });
   let empty = $('no-products');
   if (!visible && !empty) { empty = el('p', 'muted-p', 'Tooteid ei leitud. Proovi teist otsingut.'); empty.id = 'no-products'; $('product-module').append(empty); }
@@ -1315,6 +1501,32 @@ function filterProducts() {
 }
 
 function renderExpress() { const root = $('view-root'); root.replaceChildren(); renderProductGrid(root); }
+
+/** Redraw the menu under the cashier's hands: only the products change. The typed search, the message, the
+ * scrolling and the button or field in use stay (F79: also right after a tap, and also at a table).
+ * The same products again (the first word of the live stream, a new connection): the tiles under the hand stay. */
+function redrawMenu() {
+  const old = $('product-module');        // none: it waited for a press that opened another view
+  if (!old) return;
+  if (menuDrawn === menuShape()) { S.products.forEach((p) => paintProduct(p)); return; }
+  const typed = $('product-search'); const said = $('sold-out-note'); const cats = $('category-bar').scrollLeft;
+  const used = old.contains(document.activeElement) ? document.activeElement : null;
+  const fresh = document.createDocumentFragment();
+  renderProductGrid(fresh);
+  old.replaceWith(fresh);
+  const input = $('product-search'); const note = $('sold-out-note');
+  input.value = typed.value;
+  note.textContent = said.textContent; note.hidden = said.hidden;
+  $('category-bar').scrollLeft = cats;
+  filterProducts();
+  if (!used) return;
+  const now = $('product-module');
+  const same = used.id ? $(used.id)
+    : used.dataset.product ? now.querySelector(`.product[data-product="${used.dataset.product}"]`)
+      : [...now.querySelectorAll('.category-btn')].find((b) => b.textContent === used.textContent);
+  same?.focus({ preventScroll: true });
+  if (same === input) input.setSelectionRange(typed.selectionStart, typed.selectionEnd);
+}
 
 const identityNote = () => (AUTH.mode === 'server' ? '' : 'Ettevõte ja kassapidaja on DEMO päised, mitte sisselogimine (RFC-0002).');
 
@@ -1368,7 +1580,7 @@ function renderTableGrid() {
 function setOrderMessage(text, cls = '') {
   S.orderMsg = { text, cls };
   if (text) announce(text);
-  renderTableGrid();
+  drawTables();
 }
 
 /** Keep the table card's item count in step with our own edits until the next poll. */
@@ -1380,8 +1592,8 @@ function syncTableSummary() {
 
 function refreshTableView() {
   syncTableSummary();
-  if (S.mode === 'tables') renderTableGrid();
-  renderBasket(); scheduleQuote();
+  if (S.mode === 'tables') drawTables();
+  drawBasket(); scheduleQuote();
 }
 
 async function loadTables() {
@@ -1398,6 +1610,7 @@ async function reloadOrder() {
     if (!['open', 'partially_paid'].includes(data.status)) {
       S.order = null; S.tableId = null; S.orderGen++; saveView();
       setOrderMessage(data.status === 'merged' ? `${data.table_name}: arve liideti teise laua arvega (teises seadmes).`
+        : data.status === 'voided' ? `${data.table_name}: tühi arve on suletud ja laud vaba.`
         : `${data.table_name}: arve on tasutud (teises seadmes või aknas).`);
       return;
     }
@@ -1421,8 +1634,8 @@ async function refreshTables() {
   }
   if (S.mode !== 'tables') return;
   syncTableSummary();
-  renderTableGrid();
-  if (changed) { renderBasket(); scheduleQuote(); }
+  drawTables(); renderDeliveredButton();
+  if (changed) { drawBasket(); scheduleQuote(); }
 }
 
 /** Opening the bill goes through the same queue as edits, so taps made right
@@ -1449,6 +1662,51 @@ function selectTable(id) {
   }).catch(() => {});
 }
 
+/** An empty bill (a table tapped by mistake) is closed; queued like every edit, so an item just tapped stays. */
+/** F67: shown only while the kitchen has something ready for this bill (the server says so). */
+function renderDeliveredButton() {
+  const b = $('table-delivered-button');
+  const mine = S.mode === 'tables' && S.order && S.tables.find((x) => x.id === S.order.table_id)?.open_order;
+  b.hidden = !(mine && mine.id === S.order.id && mine.state === 'ready');
+  b.disabled = Boolean(S.deliverBusy);
+}
+
+async function tableDelivered() {
+  const o = S.order;
+  if (!o || S.deliverBusy) return;
+  S.deliverBusy = true; renderDeliveredButton();
+  try {
+    await api(`/api/v1/orders/${o.id}/delivered`, { method: 'POST' });   // safe to repeat: takes only what is ready
+    await loadTables();
+    if (S.order?.id === o.id) setOrderMessage(`${o.table_name}: toit on lauas.`);
+  } catch (e) {
+    if (S.order?.id === o.id) setOrderMessage(`Ei saanud märkida: ${e.message}`, 'error');
+  } finally { S.deliverBusy = false; drawTables(); renderDeliveredButton(); }
+}
+
+function releaseTable() {
+  const gen = S.orderGen;
+  S.orderQueue = S.orderQueue.then(async () => {
+    const o = S.order;
+    if (gen !== S.orderGen || !o || o.lines.length || paymentLocked()) return;
+    S.orderBusy = true; drawBasket();
+    try {
+      await api(`/api/v1/orders/${o.id}/release`, { method: 'POST', body: { version: o.version } });
+      S.orderGen++; S.order = null; S.tableId = null; saveView();
+      const tb = S.tables.find((x) => x.id === o.table_id);
+      if (tb) tb.open_order = null;
+      setOrderMessage(`${o.table_name} on vaba.`);
+    } catch (e) {
+      S.orderGen++;
+      await reloadOrder();   // the answer may be lost although the table is free
+      if (S.order) setOrderMessage(e instanceof ApiError && e.code === 'order_changed'
+        ? 'Arvet muudeti teises seadmes – näitan värsket arvet.' : `Lauda ei saanud vabastada: ${e.message}`, 'error');
+    } finally { S.orderBusy = false; }
+    refreshTableView();
+    loadTables().then(drawTables);
+  }).catch(() => { S.orderBusy = false; });
+}
+
 /**
  * Edits of the server bill are serialized: each queued edit is applied to the
  * LATEST order and sent with its version. A 409 means another device changed
@@ -1459,15 +1717,13 @@ function mutateOrder(apply, okMsg = '') {
   const gen = S.orderGen;
   S.orderQueue = S.orderQueue.then(async () => {
     if (gen !== S.orderGen || !S.order || paymentLocked()) return;
-    const cart = currentCart();
-    const prices = currentPrices();
-    const notes = currentNotes();
-    const courses = currentCourses();
-    if (!apply(cart, prices, notes, courses)) { refreshTableView(); return; }
-    const lines = Object.entries(cart).filter(([, q]) => q > 0).map(([pid, q]) => ({
-      ...withPrice(Number(pid), q, prices, notes), ...(courses[pid] ? { course: courses[pid] } : {}) }));
+    const changed = basketLines();
+    if (!apply(changed)) { refreshTableView(); return; }
+    // ``line_id`` keeps a line; a row without it is a new one.
+    const lines = changed.sort((a, b) => a.product_id - b.product_id).map((ln) => ({ ...lineBody(ln),
+      ...(ln.course ? { course: ln.course } : {}), ...(ln.line_id ? { line_id: ln.line_id } : {}) }));
     const order = S.order;
-    S.orderBusy = true; renderBasket();
+    S.orderBusy = true; drawBasket();
     try {
       const { data } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines } });
       if (S.order?.id === data.id) S.order = data;
@@ -1523,7 +1779,7 @@ function renderKitchen() {
 // Owner 08.12: the office sets when a ticket turns yellow / red at this place.
 async function loadTimers() {
   try { S.kdsTimers = (await api('/api/v1/kitchen/timers')).data; } catch { /* keep the defaults */ }
-  if (S.mode === 'kitchen') renderTicketGrid();
+  drawTickets();
 }
 
 const KDS_KITCHEN_KEY = 'axar.kds.kitchen';
@@ -1555,30 +1811,94 @@ function renderKitchenPicker() {
   }
 }
 
+// AION review #171: a list the server answered before a ticket action finished must not put
+// the old status back. Each ticket action stamps the ticket; a list started before that stamp
+// (or while the action is still in flight) keeps the screen's newer copy of that ticket.
+// Lists that come back out of order are dropped (only the newest started one is applied).
+const KDS = { pending: new Set(), touched: new Map(), clock: 0, loadSeq: 0, applied: 0 };
+
 async function loadTickets() {
   const q = S.kdsKitchen ? `?kitchen_id=${S.kdsKitchen}` : '';
-  try { S.tickets = (await api(`/api/v1/kitchen/tickets${q}`)).data; S.ticketsError = ''; } catch (e) { S.ticketsError = e.message; }
-  if (S.mode === 'kitchen') renderTicketGrid();
+  const seq = ++KDS.loadSeq; const startedAt = KDS.clock;
+  try {
+    const fresh = (await api(`/api/v1/kitchen/tickets${q}`)).data;
+    if (seq < KDS.applied) return;                     // a newer list is already on screen
+    KDS.applied = seq;
+    const mine = new Map(S.tickets.map((x) => [x.id, x]));
+    const newer = (id) => mine.has(id) && (KDS.pending.has(id) || (KDS.touched.get(id) ?? -1) > startedAt);
+    S.tickets = fresh.map((x) => (newer(x.id) ? mine.get(x.id) : x));
+    S.ticketsError = '';
+  } catch (e) { if (seq >= KDS.applied) S.ticketsError = e.message; }
+  drawTickets();
+}
+
+// #60 UX-4b: a failed tap on a ticket says WHICH ticket and WHAT did not happen; the same
+// button is the retry, and the message goes away once an action succeeds.
+const KDS_FAILED = { ready: 'ei märgitud valmis', start: 'ei läinud töösse', recall: 'ei tulnud tagasi', served: 'ei märgitud välja antuks' };
+const KDS_DONE = { ready: 'valmis', start: 'töös', recall: 'on tagasi ekraanil', served: 'välja antud' };
+
+const KDS_SEND = { // each endpoint is idempotent; paths stay literal (tests/test_quote_and_ui_assets.py)
+  ready: (tk, part) => api(`/api/v1/kitchen/tickets/${tk.id}/ready`, { method: 'POST', ...part }),
+  start: (tk, part) => api(`/api/v1/kitchen/tickets/${tk.id}/start`, { method: 'POST', ...part }),
+  recall: (tk, part) => api(`/api/v1/kitchen/tickets/${tk.id}/recall`, { method: 'POST', ...part }),
+  served: (tk) => api(`/api/v1/kitchen/tickets/${tk.id}/served`, { method: 'POST' }),
+};
+
+// AION review #171: the lock belongs to the TICKET, not to the tapped DOM button – a poll or
+// live refresh during the request re-draws the cards, and the new buttons stay locked until
+// the server answers. Other tickets stay usable; after an error the same button is the retry.
+/** part: the kitchen or the station on the screen when it was tapped. */
+async function ticketAction(tk, action, btn, part = {}) {
+  if (KDS.pending.has(tk.id)) return;
+  KDS.pending.add(tk.id);
+  const card = btn.closest('.ticket');        // locked where it stands; a list drawn meanwhile locks it by KDS.pending
+  card?.setAttribute('aria-busy', 'true');
+  (card || btn.parentElement).querySelectorAll('button').forEach((x) => { x.disabled = true; });
+  try {
+    const { data } = await KDS_SEND[action](tk, part);
+    S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
+    S.kdsActionError = '';
+    announce(`${tk.express && action === 'served' ? 'Tellimus' : 'Pilet'} #${tk.ticket_no} ${KDS_DONE[action]}`);
+  } catch (e) {
+    S.kdsActionError = `Pilet #${tk.ticket_no} ${KDS_FAILED[action]}: ${e.message} Proovi uuesti.`;
+  } finally {
+    KDS.pending.delete(tk.id);
+    KDS.touched.set(tk.id, ++KDS.clock);
+  }
+  drawTickets();
 }
 
 function renderTicketGrid() {
   const grid = $('kds-grid');
   if (!grid) return;
   grid.replaceChildren();
+  if (S.kdsActionError) grid.append(stateBox('error', S.kdsActionError));
   if (S.ticketsError) grid.append(stateBox('error', `Pileteid ei saanud serverist laadida: ${S.ticketsError}`));
   // Open tickets oldest first (cook in order), then the most recent ready ones.
   const st = S.kdsKitchen ? 'all' : S.kdsStation || 'all';   // a chosen kitchen already filters on the server
-  const mine = (tk) => st === 'all' || tk.lines.some((l) => (l.station || 'kitchen') === st);
-  const isDone = (x) => x.status === 'ready' || x.status === 'served';
+  const shows = (l) => st === 'all' || (l.station || 'kitchen') === st;
+  const mine = (tk) => tk.lines.some(shows);
+  // What this screen finishes is exactly what it shows: the bar never marks the kitchen's food.
+  const ownPart = S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : st === 'all' ? {} : { body: { station: st } };
+  // A station view has its own state, as a named kitchen has from the server.
+  const statusOf = (tk) => {
+    if (st === 'all' || ['ready', 'served'].includes(tk.status)) return tk.status;
+    const own = tk.lines.filter(shows);
+    return own.every((l) => l.ready) ? 'ready' : own.some((l) => l.started && !l.ready) ? 'in_progress' : 'new';
+  };
+  const isDone = (x) => ['ready', 'served'].includes(statusOf(x));
   const open = S.tickets.filter((x) => !isDone(x) && mine(x)).sort((a, b) => a.ticket_no - b.ticket_no);
   const ready = S.tickets.filter((x) => isDone(x) && mine(x)).slice(0, 12);
   if (!open.length && !ready.length && !S.ticketsError) grid.append(el('p', 'muted-p', st === 'bar' ? 'Baaril tellimusi pole.' : 'Köögipileteid pole.'));
   for (const tk of [...open, ...ready]) {
-    const done = tk.status === 'ready' || tk.status === 'served';
-    const served = tk.status === 'served';
-    const started = tk.status === 'in_progress';
+    const status = statusOf(tk);
+    const done = status === 'ready' || status === 'served';
+    const served = status === 'served';
+    const started = status === 'in_progress';
     const card = el('article', `ticket${done ? ' done' : ''}${started ? ' started' : ''}${tk.express ? ' counter' : ''}${tk.void ? ' void' : ''}`); card.dataset.ticket = String(tk.ticket_no);
-    card.dataset.status = tk.status;
+    card.dataset.status = status;
+    const busy = KDS.pending.has(tk.id);
+    if (busy) card.setAttribute('aria-busy', 'true');
     const mins = Math.max(0, Math.floor((Date.now() - Date.parse(tk.created_at)) / 60000));
     // Ticket timer colours like a kitchen display; the office sets the minutes (default 8 / 15).
     const { warn_min: warnMin = 8, late_min: lateMin = 15 } = S.kdsTimers || {};
@@ -1589,14 +1909,16 @@ function renderTicketGrid() {
     if (started) name.append(el('span', 'ticket-kind started', 'TÖÖS'));
     if (tk.express) { const k = el('span', 'ticket-kind', 'LETT'); name.append(k, `Tellimus #${tk.ticket_no}`); }
     else name.append(`${tk.table_name} · #${tk.ticket_no}`);
+    if (tk.moved_from) name.append(el('span', 'ticket-moved', `enne ${tk.moved_from}`));   // F66: the bill moved
     head.append(name, age);
     const list = el('ul', 'ticket-list');
     for (const it of tk.lines) {
-      if (st !== 'all' && (it.station || 'kitchen') !== st) continue;
+      if (!shows(it)) continue;
       const li = el('li', tk.void ? 'voided' : null, `${it.quantity} × ${it.name}`);
       if (it.kitchen && !S.kdsKitchen) li.append(el('span', 'station-tag kitchen-tag', it.kitchen.toUpperCase()));
       else if (it.station && !S.kdsKitchen) li.append(el('span', `station-tag ${it.station}`, it.station === 'bar' ? 'BAAR' : 'KÖÖK'));
       if (it.course) li.append(el('span', 'station-tag course-tag', `K${it.course}`));
+      if (it.to_table) li.append(el('span', 'station-tag to-table', `→ ${it.to_table}`));   // F66: these units moved
       if (it.ready && !done) li.classList.add('line-done');
       if (it.note) li.append(el('div', 'ticket-note', `↳ ${it.note}`));
       list.append(li);
@@ -1607,65 +1929,31 @@ function renderTicketGrid() {
       b.hidden = true;
       card.append(el('small', 'muted', 'Valmis märgib köök.'));
     }
-    b.addEventListener('click', async () => {
-      b.disabled = true;
-      try {
-        const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/ready`, { method: 'POST', // idempotent
-          ...(S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {}) });
-        S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
-        announce(`Pilet #${tk.ticket_no} valmis`);
-      } catch (e) { S.ticketsError = e.message; }
-      renderTicketGrid();
-    });
+    b.addEventListener('click', () => ticketAction(tk, 'ready', b, ownPart));
     card.append(head, list);
     // Owner 08.12 ("töös"): the cook takes the ticket; the waiter and the pickup screen see it.
-    if (tk.status === 'new' && !tk.void && can('kitchen.update')) {
+    if (status === 'new' && !tk.void && can('kitchen.update')) {
       const go = el('button', 'secondary-btn ticket-start', 'Alusta'); go.type = 'button';
       go.setAttribute('aria-label', `Alusta: pilet #${tk.ticket_no}`);
-      go.addEventListener('click', async () => {
-        go.disabled = true;
-        try {
-          const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/start`, { method: 'POST', // idempotent
-            ...(S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {}) });
-          S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
-          announce(`Pilet #${tk.ticket_no} töös`);
-        } catch (e) { S.ticketsError = e.message; }
-        renderTicketGrid();
-      });
+      go.addEventListener('click', () => ticketAction(tk, 'start', go, ownPart));
       card.append(go);
     }
     card.append(b);
     // Owner 08.12: "valmis" tapped by mistake – bring the ticket back (this kitchen's lines only).
     // Owner 08.12: a ready counter order handed to the customer leaves the pickup screen.
-    if (done && !served && tk.express && can('kitchen.update')) {
+    if (done && !served && tk.express && tk.ticket_status === 'ready' && can('kitchen.update')) {
       const give = el('button', 'primary-btn ticket-served', 'Välja antud'); give.type = 'button';
       give.setAttribute('aria-label', `Välja antud: tellimus #${tk.ticket_no}`);
-      give.addEventListener('click', async () => {
-        give.disabled = true;
-        try {
-          const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/served`, { method: 'POST' }); // idempotent
-          S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
-          announce(`Tellimus #${tk.ticket_no} välja antud`);
-        } catch (e) { S.ticketsError = e.message; }
-        renderTicketGrid();
-      });
+      give.addEventListener('click', () => ticketAction(tk, 'served', give));
       card.append(give);
     }
     if (done && !served && can('kitchen.update')) {
       const back = el('button', 'secondary-btn ticket-recall', 'Kutsu tagasi'); back.type = 'button';
       back.setAttribute('aria-label', `Kutsu tagasi: pilet #${tk.ticket_no}`);
-      back.addEventListener('click', async () => {
-        back.disabled = true;
-        try {
-          const { data } = await api(`/api/v1/kitchen/tickets/${tk.id}/recall`, { method: 'POST', // idempotent
-            ...(S.kdsKitchen ? { body: { kitchen_id: S.kdsKitchen } } : {}) });
-          S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
-          announce(`Pilet #${tk.ticket_no} on tagasi ekraanil`);
-        } catch (e) { S.ticketsError = e.message; }
-        renderTicketGrid();
-      });
+      back.addEventListener('click', () => ticketAction(tk, 'recall', back, ownPart));
       card.append(back);
     }
+    if (busy) card.querySelectorAll('button').forEach((x) => { x.disabled = true; });
     grid.append(card);
   }
 }
@@ -1743,6 +2031,7 @@ function liveFrame(frame) {
 
 async function applyLive() {
   const p = LIVE.pending; LIVE.pending = new Set();
+  askLeft({ again: true });     // any sale, bill or stock movement of this place may have changed it
   const all = p.has('snapshot');
   if ((all || p.has('tables')) && S.mode === 'tables') await refreshTables();
   if ((all || p.has('kitchen')) && S.mode === 'kitchen') await loadTickets();
@@ -1752,7 +2041,7 @@ async function applyLive() {
   if (all || p.has('catalog')) {
     try {
       await loadProducts();
-      if (S.mode === 'express' && !$('product-grid')?.contains(document.activeElement)) renderExpress();
+      whenReleased(redrawMenu);
       // loadProducts dropped the quote (prices may have changed): ask the server again, else the
       // basket waits on "Arvutan serveris…" with Pay disabled until the cashier changes it.
       if (S.mode === 'express' || S.mode === 'tables') cartChanged();
@@ -1812,7 +2101,7 @@ function renderPickupBoard() {
 
 async function renderManager() {
   const root = $('view-root'); root.replaceChildren();
-  if (AUTH.mode === 'demo') root.append(el('div', 'demo-banner', 'Tagastus kasutab DEMO juhi rolli (päis), mitte päris autentimist.'));
+  if (AUTH.mode === 'demo') root.append(el('div', 'demo-banner', 'Tagastus kasutab DEMO juhataja rolli (päis), mitte päris autentimist.'));
   const stats = el('div', 'stats-grid'); stats.id = 'report';
   const actions = el('div', 'manager-actions');
   const close = el('button', 'secondary-btn', 'Sulge vahetus ja loe raha'); close.type = 'button'; close.id = 'close-drawer';
@@ -1824,7 +2113,7 @@ async function renderManager() {
   stats.append(el('p', 'muted-p', 'Laadin aruannet…'));
   // The tenant-wide report needs a manager/owner; the sales list (for
   // refunds) is loaded independently so a cashier can still request refunds.
-  let bdate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(new Date());
+  let bdate = today();
   try {
     if (!can('reports')) {                       // do not even ask; show the cashier's own shift instead
       stats.replaceChildren();
@@ -1845,7 +2134,7 @@ async function renderManager() {
         ['Müük', formatEuro(rep.total_cents), `${rep.sale_count} tšekki`],
         ['Tagastused', formatEuro(rep.refund_total_cents), `${rep.refund_count} tagastust`],
         ['Sularaha neto', formatEuro(rep.net_cash_cents), 'laekunud − tagastatud'],
-        ['Käibemaks neto', formatEuro(rep.net_vat_cents), rep.business_date],
+        ['Käibemaks neto', formatEuro(rep.net_vat_cents), day(rep.business_date)],
       ]) {
         const d = el('div', 'stat'); d.append(el('small', null, label), el('strong', null, value), el('p', null, note)); stats.append(d);
       }
@@ -1853,7 +2142,7 @@ async function renderManager() {
   } catch (e) {
     if (S.mode !== 'manager') return;
     stats.replaceChildren(el('div', 'pay-state error', e instanceof ApiError && e.status === 403
-      ? 'Päevaaruannet näeb ainult juht või omanik.' : `Aruannet ei saanud laadida: ${e.message}`));
+      ? 'Päevaaruannet näeb ainult juhataja või omanik.' : `Aruannet ei saanud laadida: ${e.message}`));
   }
   try {
     const { data: sales } = await api(`/api/v1/sales?business_date=${encodeURIComponent(bdate)}`);
@@ -1899,17 +2188,14 @@ function receiptLookup() {
 }
 
 function salesTable(sales, { withDate = false } = {}) {
-  const table = el('table', 'sales-table');
+  const table = el('table', 'sales-table day-sales');
   const thead = el('thead'); const hr = el('tr');
   for (const [h, cls] of [['Tšekk', ''], [withDate ? 'Kuupäev' : 'Aeg', ''], ['Kassa', ''], ['Makse', ''], ['Summa', 'num'], ['', '']]) hr.append(el('th', cls, h));
   thead.append(hr);
   const tbody = el('tbody');
-  const fmt = new Intl.DateTimeFormat('et-EE', withDate
-    ? { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' }
-    : { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' });
   for (const sale of [...sales].reverse()) {
     const tr = el('tr'); tr.dataset.sale = sale.id;
-    const time = fmt.format(new Date(sale.created_at));
+    const time = (withDate ? when : clock)(sale.created_at);
     const reg = S.registers.find((r) => r.id === sale.register_id);
     const td = el('td'); const acts = el('div', 'sale-actions'); td.append(acts);
     const again = el('button', 'sale-receipt', 'Tšekk'); again.type = 'button';
@@ -1943,8 +2229,26 @@ function salesTable(sales, { withDate = false } = {}) {
 
 // ----------------------------------------------------------------------- modal
 
+// UX-4 (#60): while a dialog or the PIN screen is up, everything behind it is inert - Tab, Enter and a
+// barcode/keyboard wedge cannot add a product, switch view or open the drawer menu behind an open
+// payment (found: a product added behind the cash dialog vanished from the basket after the sale).
+// One observer covers every path that shows or hides them, including the recovery screen.
+function syncInert() {
+  const auth = !$('auth-screen').hidden;
+  const blocked = auth || !$('modal').hidden;
+  document.querySelector('.app-shell').inert = blocked;
+  $('mini-cart').inert = blocked;
+  $('modal').inert = auth;
+}
+new MutationObserver(syncInert).observe($('modal'), { attributes: true, attributeFilter: ['hidden'] });
+new MutationObserver(syncInert).observe($('auth-screen'), { attributes: true, attributeFilter: ['hidden'] });
+let modalOpener = null;
+const canFocus = (b) => b && b.isConnected && !b.disabled && !b.hidden && !b.closest('[inert]') && b.getClientRects().length > 0;
+
 function openModal(build) {
-  const overlay = $('modal'); overlay.hidden = false;
+  const overlay = $('modal');
+  if (overlay.hidden) { const a = document.activeElement; modalOpener = a && a !== document.body && !overlay.contains(a) ? a : null; }
+  overlay.hidden = false; syncInert();
   const content = $('modal-content'); content.replaceChildren();
   build(content);
   const focusable = content.querySelector('input, button.primary-btn, button');
@@ -1958,9 +2262,15 @@ function closeModal() {
   if (S.recovery) return; // recovery screen is blocking until resolved
   if (S.moving?.state === 'sending') return;
   S.moving = null;
-  $('modal').hidden = true;
+  $('modal').hidden = true; syncInert();
   renderBasket();
-  const pay = $('pay-button'); if (!pay.hidden && !pay.disabled) pay.focus();
+  // Focus goes back where the cashier was; if that button is gone (e.g. "Ava kassa" became the drawer
+  // menu), to the payment button, else the first product - never lost on <body>, never an input (a
+  // focused input pops the tablet keyboard up).
+  let opener = modalOpener; modalOpener = null;
+  if (opener?.id && !opener.isConnected) opener = $(opener.id);     // the same button, drawn anew behind the dialog
+  const next = [opener, $('pay-button'), document.querySelector('#product-grid .product:not([disabled])')].find(canFocus);
+  if (next) next.focus();
 }
 const stateBox = (cls, text) => { const d = el('div', `pay-state ${cls}`, text); d.setAttribute('role', cls === 'error' || cls === 'unconfirmed' ? 'alert' : 'status'); return d; };
 
@@ -1986,7 +2296,7 @@ function openDrawerDialog() {
         announce('Kassa avatud');
       } catch (e) {
         msg.textContent = e instanceof ApiError && e.code === 'day_closed'
-          ? 'Selle koha tänane päev on juba suletud (Z). Uut vahetust täna avada ei saa.' : e.message;
+          ? 'Selle koha tänane päev on juba suletud (Z). Uut vahetust täna avada ei saa.' : OFFLINE_MSG[e.code] || e.message;
         ok.disabled = false;
         if (e instanceof ApiError && e.code === 'drawer_already_open') { await refreshDrawer(); closeModal(); }
       }
@@ -2045,7 +2355,7 @@ async function closeDrawerDialog() {
             // Counted cash differs: a manager approves exactly this count (step-up).
             ap.needed = true;
             c.insertBefore(approvalFields(ap, () => {}), err);
-            err.textContent = 'Kassas on vahe – sulgemise peab kinnitama juht oma PIN-iga.';
+            err.textContent = 'Kassas on vahe – sulgemise peab kinnitama juhataja oma PIN-iga.';
           } else {
             if (e instanceof ApiError && e.code === 'approval_invalid') ap.approvalId = null;
             err.textContent = e.message;
@@ -2055,7 +2365,7 @@ async function closeDrawerDialog() {
       });
       if (ap.needed) {
         c.append(approvalFields(ap, () => {}));
-        err.textContent = 'Kassas on vahe – sulgemise kinnitab juht oma PIN-iga.';
+        err.textContent = 'Kassas on vahe – sulgemise kinnitab juhataja oma PIN-iga.';
       }
       c.append(err, confirm);
     });
@@ -2073,7 +2383,7 @@ async function refreshDrawer() {
     if (!(e instanceof NetworkError)) S.drawer = null;
     announce(e.message);
   }
-  renderDrawerStatus(); renderTotals();
+  whenReleased(renderDrawerStatus); renderTotals();
 }
 
 
@@ -2157,7 +2467,7 @@ async function submitCashMovement() {
         action:'drawer_cash_out', ...approverBody(m),
         request:{drawer_id:m.drawerId, ...body}}});
       m.approvalId = data.approval_id;
-    } catch (e) { m.error = 'Juhi kinnitust ei saanud: ' + e.message; m.state = retry ? 'unconfirmed' : 'error';
+    } catch (e) { m.error = 'Juhataja kinnitust ei saanud: ' + e.message; m.state = retry ? 'unconfirmed' : 'error';
       renderCashMovement($('modal-content')); return; }
     finally { m.approverPin = ''; }
   }
@@ -2390,7 +2700,13 @@ async function openExpressBill(method = 'card', split = false) {
     let { data: order } = await api(`/api/v1/registers/${S.registerId}/express-order`, { method: 'POST' });
     if (order.status === 'open') {
       if (!lines.length) throw new Error('ostukorv on tühi');
-      ({ data: order } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines } }));
+      // An earlier try may have left its lines on the hidden bill: each one is used again for a line of the same product.
+      const left = [...order.lines];
+      const named = lines.map((ln) => {
+        const at = left.findIndex((x) => x.product_id === ln.product_id);
+        return at < 0 ? ln : { ...ln, line_id: left.splice(at, 1)[0].line_id };
+      });
+      ({ data: order } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines: named } }));
     }
     S.expressOrderId = order.id;
     S.bill = newBill(order.id, `order:${order.id}`, method, split || order.status === 'partially_paid', 'loading');
@@ -2411,10 +2727,11 @@ async function loadBill({ background = false } = {}) {
     if (background && b.state === 'input' && b.data && JSON.stringify(b.data) === JSON.stringify(data)) return;
     b.data = data;
     if (b.state === 'loading') b.state = 'input';
-    if (b.state === 'input' && (b.amount == null || b.amount > data.remaining_cents)) b.amount = data.remaining_cents;
+    if (['input', 'error'].includes(b.state) && (b.amount == null || b.amount > data.remaining_cents)) b.amount = data.remaining_cents;
   } catch (e) {
     if (S.bill !== b) return;
-    if (b.state !== 'unconfirmed') { b.state = 'error'; b.error = e.message; }
+    // Never over a payment that is being sent, nor over the reason why one was refused (F126).
+    if (!['unconfirmed', 'sending'].includes(b.state) && !(b.state === 'error' && b.data)) { b.state = 'error'; b.error = e.message; }
   }
   if (!$('modal').hidden && S.bill === b && b.state !== 'sending') renderBill($('modal-content'));
 }
@@ -2670,7 +2987,8 @@ async function submitBillPayment() {
     b.state = 'error'; b.error = out.err.message; b.key = null; b.bodySig = null;
     if (out.err.code === 'no_open_drawer') refreshDrawer();
     if (out.err.code === 'bill_changed') b.error = 'arvet muudeti teises seadmes – kontrolli summat ja proovi uuesti';
-    if (['bill_changed', 'overpayment', 'bill_closed'].includes(out.err.code)) { b.state = 'input'; b.note = ''; await loadBill(); b.state = 'error'; b.error = b.error || out.err.message; }
+    // F126: the reason stands from the first moment; nothing is written after the wait, a new payment may be on its way by then.
+    if (['bill_changed', 'overpayment', 'bill_closed'].includes(out.err.code)) { b.note = ''; await loadBill(); }
   }
   if (!$('modal').hidden && S.bill === b) renderBill($('modal-content'));
   renderTotals();
@@ -2706,7 +3024,7 @@ async function billPaid(orderId, data, note = '') {
   if (payment.status === 'declined') { b.state = 'error'; b.error = 'kaart keeldus – küsi teist makseviisi'; }
   if ($('modal').hidden) openModal(renderBill); else renderBill($('modal-content'));
   announce(b.note || 'Kaart keeldus');
-  refreshTables().then(() => renderBasket());   // bill status + table card (also without the live stream)
+  refreshTables().then(drawBasket);   // bill status + table card (also without the live stream)
 }
 
 async function reconcileCard(paymentId, btn) {
@@ -2776,14 +3094,13 @@ function clearPaidCart(key) {
     const id = key.slice('order:'.length);
     if (S.order?.id === id) { S.order = null; S.tableId = null; S.orderGen++; saveView(); }
     S.tables.forEach((tb) => { if (tb.open_order?.id === id) tb.open_order = null; });
-    loadTables().then(() => { if (S.mode === 'tables') renderTableGrid(); });
+    loadTables().then(drawTables);
   } else if (key.startsWith('walkin:')) {
-    S.walkin[key.split(':')[1]] = {};
-    S.walkinNote[key.split(':')[1]] = {};
+    S.walkin[key.split(':')[1]] = [];
   } // legacy 'table:' keys (device-local demo bills of PR #12): nothing left to clean
   S.quote = null; S.quoteSig = '';
-  if (S.mode === 'tables') renderTableGrid();
-  renderBasket();
+  if (S.mode === 'tables') drawTables();
+  saveBasket(); drawBasket();
   return true;
 }
 
@@ -2797,12 +3114,14 @@ async function sendSaleToKitchen(sale, box) {
   box.replaceChildren(el('span', null, 'Saadan tellimust kööki…'));
   try {
     const { data } = await api(`/api/v1/sales/${sale.id}/kitchen`, { method: 'POST' });
+    await pressOver();                               // the words push „Järgmine klient“ down, away from under the finger
     const t = data.ticket;
     const where = stationWord(t.lines.map((l) => ({ product: { prep_station: l.station } })));
     const no = el('strong', null, `#${t.ticket_no}`); no.id = 'order-number';
     box.replaceChildren(el('span', null, 'Tellimus '), no, el('span', null, ` saadeti ${where}. Ütle kliendile number.`));
     announce(`Tellimus ${t.ticket_no} saadeti ${where}`);
   } catch (e) {
+    await pressOver();
     if (e instanceof ApiError && ['nothing_to_send', 'table_sale'].includes(e.code)) { box.remove(); return; }
     box.replaceChildren(el('span', null, `Kööki saatmine ebaõnnestus (${e.message}). `));
     const again = el('button', 'secondary-btn', 'Saada uuesti kööki'); again.type = 'button'; again.id = 'kitchen-retry';
@@ -2821,15 +3140,20 @@ async function showReceipt(sale, warning = '', opts = {}) {
   done.addEventListener('click', () => { S.payment = null; closeModal(); });
   c.append(title, el('p', 'muted', `Tšekk nr ${sale.receipt_label || sale.receipt_no} · server kinnitas makse.`), change);
   if (warning) c.append(stateBox('unconfirmed', warning));
+  // Above everything that arrives later (and the dialog hangs from the top): the button stands still from the first
+  // moment. Below the receipt it moved under the hand twice, and on a phone it was a scroll away.
+  c.append(done);
   let kitchen = null;
   if (opts.kitchen) { kitchen = el('div', 'kitchen-sent'); kitchen.id = 'kitchen-sent'; kitchen.setAttribute('role', 'status'); c.append(kitchen); }
-  c.append(receipt, done);
+  c.append(receipt);
   if (kitchen) await sendSaleToKitchen(sale, kitchen);
   announce(`Makse kinnitatud. Tagasi ${formatEuro(sale.change_cents)}`);
   try {
     const { data } = await api(`/api/v1/sales/${sale.id}/receipt.txt`);
+    await pressOver();
     receipt.textContent = data;
   } catch (e) {
+    await pressOver();
     receipt.textContent = `Makse on salvestatud, aga tšeki laadimine ebaõnnestus (${e.message}). Tšeki saab hiljem uuesti avada vaatest „Vahetus“ (nupp „Tšekk“).`;
   }
   done.focus();
@@ -2864,7 +3188,7 @@ function sendToKitchen(course = null) {
       S.kitchenPending = { orderId: o.id, version: o.version, course, key: newKey() };
     }
     const kp = S.kitchenPending;
-    S.orderBusy = true; renderBasket();
+    S.orderBusy = true; drawBasket();
     try {
       const { data } = await api(`/api/v1/orders/${o.id}/kitchen`, { method: 'POST', body: { version: kp.version, ...(kp.course ? { course: kp.course } : {}) }, headers: { 'Idempotency-Key': kp.key } });
       S.kitchenPending = null;
@@ -2917,7 +3241,7 @@ const refundNeedsManager = (r) => AUTH.mode === 'server'
 function renderRefund(c) {
   const r = S.refund;
   c.replaceChildren();
-  const title = el('h2', null, `Tagastus · tšekk #${r.sale.receipt_no}`); title.id = 'dialog-title';
+  const title = el('h2', null, `Tagastus · tšekk #${r.sale.receipt_label || r.sale.receipt_no}`); title.id = 'dialog-title';
   const kind = r.sale.payment_method === 'card'
     ? 'Raha läheb tagasi samale kaardile (simuleeritud terminal); kassast sularaha ei anta.'
     : r.sale.payment_method === 'transfer'
@@ -2925,11 +3249,18 @@ function renderRefund(c) {
       : r.sale.payment_method === 'mixed'
         ? 'Segamakse: raha läheb esmalt samale kaardile (kuni kaardiga makstud summani), ülejäänu antakse sularahas.'
         : 'Simuleeritud sularaha tagastus.';
+  if (r.sale.refund_at) {
+    // That till refunds without asking the centre: refunding here as well would pay the customer twice.
+    const box = stateBox('error', `See ost tehti kassas „${r.sale.refund_at}“ ja tagastatakse samas kassas. Kui seda kassat enam ei ole, tühistab juhataja selle seadme kontoris; siis saab tagastada siin.`);
+    box.id = 'refund-elsewhere';
+    c.append(title, box);
+    return;
+  }
   const free = r.sale.refund_free_left_cents || 0;
   const how = el('p', 'muted', `${kind} ${AUTH.mode !== 'server'
-    ? 'Juhi roll on DEMO (päis), mitte päris autentimine.'
-    : free > 0 ? `Selle tšeki pealt saad ise tagastada kuni ${formatEuro(free)}; suurema summa kinnitab juht oma PIN-iga.`
-      : 'Tagastuse kinnitab teine juht oma PIN-iga.'}`);
+    ? 'Juhataja roll on DEMO (päis), mitte päris autentimine.'
+    : free > 0 ? `Selle tšeki pealt saad ise tagastada kuni ${formatEuro(free)}; suurema summa kinnitab juhataja oma PIN-iga.`
+      : 'Tagastuse kinnitab teine juhataja oma PIN-iga.'}`);
   how.id = 'refund-how';
   c.append(title, how);
   const locked = r.state === 'sending' || r.state === 'unconfirmed';
@@ -2987,7 +3318,7 @@ async function submitRefund() {
   const lines = Object.entries(r.qty).filter(([, q]) => q > 0).map(([n, q]) => {
     const d = r.disp[n] || 'none';
     return { line_no: Number(n), quantity: q, ...(d === 'none' ? {} : { disposition: d }),
-      ...(d === 'waste' ? { waste_reason: r.reason.trim() } : {}) };
+      ...(d === 'waste' ? { waste_reason: [...r.reason.trim()].slice(0, WASTE_REASON_MAX).join('') } : {}) };
   });
   const body = { register_id: S.registerId, lines, reason: r.reason.trim() };
   const bodySig = JSON.stringify(body);
@@ -3008,7 +3339,7 @@ async function submitRefund() {
           request: { sale_id: r.saleId, ...body } } });
         r.approvalId = data.approval_id;
       } catch (e) {
-        r.state = retry ? 'unconfirmed' : 'error'; r.error = `juhi kinnitus ebaõnnestus: ${e.message}`;
+        r.state = retry ? 'unconfirmed' : 'error'; r.error = `juhataja kinnitus ebaõnnestus: ${e.message}`;
         if (!retry) { r.key = null; r.bodySig = null; }
         renderRefund($('modal-content')); return;
       } finally { r.approverPin = ''; }
@@ -3034,7 +3365,7 @@ async function submitRefund() {
     if (code === 'approval_required') r.forceManager = true;
     r.error = code === 'invoice_already_paid'
       ? 'Arve on juba (osaliselt) tasutud – makstud osa krediteerida ei saa. Raha tagasimakse kliendi pangakontole on hilisem samm.'
-      : code === 'approval_required' ? 'summa ületab kassapidaja piiri – juht kinnitab tagastuse oma PIN-iga (väljad allpool).'
+      : code === 'approval_required' ? 'summa ületab kassapidaja piiri – juhataja kinnitab tagastuse oma PIN-iga (väljad allpool).'
         : out.err.message;
   }
   renderRefund($('modal-content'));
@@ -3091,10 +3422,10 @@ function renderRecovery(c, note = '', cls = 'unconfirmed') {
   title.id = 'dialog-title';
   box.append(title);
   if (bad) {
-    box.append(stateBox('error', 'Seadmes on pooleli rahatehingu kirje, mida ei saa lugeda. Kontrolli juhi vaates tänaseid müüke ja tagastusi, enne kui kirjest loobud. Uut müüki enne seda ei tehta.'));
+    box.append(stateBox('error', 'Seadmes on pooleli rahatehingu kirje, mida ei saa lugeda. Kontrolli kontoris tänaseid müüke ja tagastusi, enne kui kirjest loobud. Uut müüki enne seda ei tehta.'));
     if (note) box.append(stateBox(cls, note));
     // DEMO: this is NOT a verified manager authorization (that needs #2).
-    const discard = el('button', 'secondary-btn', 'Loobu kirjest (DEMO – pole päris juhi kinnitus)'); discard.type = 'button'; discard.id = 'recover-discard';
+    const discard = el('button', 'secondary-btn', 'Loobu kirjest (DEMO – pole päris juhataja kinnitus)'); discard.type = 'button'; discard.id = 'recover-discard';
     discard.addEventListener('click', () => {
       discard.remove();
       const sure = el('button', 'primary-btn', 'Kinnitan: loobu loetamatust kirjest'); sure.type = 'button'; sure.id = 'recover-discard-confirm';
@@ -3114,7 +3445,7 @@ function renderRecovery(c, note = '', cls = 'unconfirmed') {
       : rec.op === 'sale'
       ? `${rec.body.lines ? `Kassamüük, ${rec.body.lines.length} rida` : 'Lauaarve tasumine'}. Kliendilt vastu võetud ${formatEuro(rec.body.tendered_cents)}.`
       : `Tagastus tšekist, ${rec.body.lines.length} rida. Põhjus: ${rec.body.reason}`;
-    box.append(el('p', 'muted', `${what} Alustatud ${new Date(rec.createdAt).toLocaleString('et-EE', { timeZone: 'Europe/Tallinn' })}.`));
+    box.append(el('p', 'muted', `${what} Alustatud ${when(rec.createdAt)}.`));
     box.append(stateBox(cls, note || 'Server võis selle tehingu juba salvestada. Ära võta raha uuesti vastu ega maksa välja. Vajuta „Proovi uuesti“ – sama tehingut ei registreerita kaks korda.'));
     // Informational only: the way out is still the same-key retry below.
     const st = el('p', 'muted', found.serverStatus === 'recorded' ? 'Serveri andmetel on see tehing salvestatud – „Proovi uuesti“ näitab selle tšekki.'
@@ -3126,7 +3457,7 @@ function renderRecovery(c, note = '', cls = 'unconfirmed') {
     if (AUTH.mode === 'server' && rec.registerId !== S.registerId) {
       box.append(stateBox('error',
         'See pooleli tehing kuulub teisele kassale. Turvalisuse huvides ei saa seda siin uuesti saata. ' +
-        'Ära võta raha teist korda vastu; palu juhil kontrollida algset kassat ja tehingu olekut.'));
+        'Ära võta raha teist korda vastu; palu juhatajal kontrollida algset kassat ja tehingu olekut.'));
     } else {
       box.append(retry);
     }
@@ -3195,17 +3526,17 @@ const approverBody = (st) => ({ ...(approverPinOnly() ? {} : { approver_id: st.a
 /** Manager step-up fields: a DIFFERENT manager of this location + their PIN. */
 function approvalFields(state, onChange) {
   const box = el('div', 'approval-box'); box.id = 'approval-box';
-  box.append(el('strong', null, 'Juhi kinnitus'));
+  box.append(el('strong', null, 'Juhataja kinnitus'));
   if (approverPinOnly()) {
-    box.append(el('p', 'muted', 'Teine juht sisestab siia oma PIN-i.'));
+    box.append(el('p', 'muted', 'Teine juhataja sisestab siia oma PIN-i.'));
     const pin = el('input'); pin.id = 'approver-pin'; pin.type = 'password'; pin.inputMode = 'numeric';
-    pin.autocomplete = 'off'; pin.maxLength = 8; pin.setAttribute('aria-label', 'Juhi PIN');
+    pin.autocomplete = 'off'; pin.maxLength = 8; pin.setAttribute('aria-label', 'Juhataja PIN');
     pin.addEventListener('input', () => { state.approverPin = pin.value; state.approvalId = null; onChange(); });
     box.append(pin);
     return box;
   }
-  const sel = el('select'); sel.id = 'approver-select'; sel.setAttribute('aria-label', 'Kinnitav juht');
-  sel.append(el('option', null, '– vali juht –'));
+  const sel = el('select'); sel.id = 'approver-select'; sel.setAttribute('aria-label', 'Kinnitav juhataja');
+  sel.append(el('option', null, '– vali juhataja –'));
   sel.firstChild.value = '';
   for (const st of AUTH.deviceInfo?.staff || []) {
     if (!st.can_approve || st.id === AUTH.me?.staff_id) continue;
@@ -3213,7 +3544,7 @@ function approvalFields(state, onChange) {
   }
   sel.value = state.approverId;
   const pin = el('input'); pin.id = 'approver-pin'; pin.type = 'password'; pin.inputMode = 'numeric';
-  pin.autocomplete = 'off'; pin.maxLength = 8; pin.setAttribute('aria-label', 'Juhi PIN');
+  pin.autocomplete = 'off'; pin.maxLength = 8; pin.setAttribute('aria-label', 'Juhataja PIN');
   sel.addEventListener('change', () => { state.approverId = sel.value; state.approvalId = null; onChange(); });
   pin.addEventListener('input', () => { state.approverPin = pin.value; state.approvalId = null; onChange(); });
   box.append(sel, pin);
@@ -3231,7 +3562,7 @@ function hideAuth() { $('auth-screen').hidden = true; }
 function showEnroll(note = '') {
   showAuth((c) => {
     const h = el('h2', null, 'Seadme registreerimine'); h.id = 'auth-title';
-    c.append(h, el('p', 'muted', 'Sisesta juhi loodud ühekordne registreerimiskood. Seade seotakse ettevõtte, asukoha ja kassaga.'));
+    c.append(h, el('p', 'muted', 'Sisesta juhataja loodud ühekordne registreerimiskood. Seade seotakse ettevõtte, koha ja kassaga.'));
     const input = el('input'); input.id = 'enroll-code'; input.autocomplete = 'off'; input.setAttribute('aria-label', 'Registreerimiskood');
     const msg = el('div', 'dialog-error', note); msg.setAttribute('role', 'alert');
     const ok = el('button', 'primary-btn', 'Registreeri seade'); ok.type = 'button'; ok.id = 'enroll-submit';
@@ -3243,17 +3574,52 @@ function showEnroll(note = '') {
         await showPinLogin();
       } catch (e) { msg.textContent = e.message; ok.disabled = false; }
     });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok.click(); });   // a disabled button ignores it
     c.append(input, msg, ok);
   });
 }
 
+// UX gate 17.12 (4c): the PIN screen could not reach the server (e.g. the till was locked during a
+// connection drop). It used to show only the reason, with no button and no retry, so the till stayed
+// dead until the page was reloaded. Now it keeps the reason, offers a retry and retries on its own.
+const PIN_RETRY_MS = 5000;
+const PIN_RETRY = { timer: null, busy: false, note: '' };
+
+function stopPinRetry() { clearTimeout(PIN_RETRY.timer); PIN_RETRY.timer = null; }
+
+function showPinLoadError(e, note) {
+  stopPinRetry();
+  PIN_RETRY.note = note;
+  showAuth((c) => {
+    const h = el('h2', null, 'Sisselogimine'); h.id = 'auth-title';
+    const box = stateBox('error', `Serveriga ei saanud ühendust: ${e.message} Kassa proovib ise uuesti iga ${PIN_RETRY_MS / 1000} s järel.`);
+    box.id = 'pin-load-error';
+    const retry = el('button', 'primary-btn', 'Proovi uuesti'); retry.type = 'button'; retry.id = 'pin-retry';
+    retry.addEventListener('click', retryPinLogin);
+    c.append(h, box, retry);
+  });
+  PIN_RETRY.timer = setTimeout(retryPinLogin, PIN_RETRY_MS);
+}
+
+/** One attempt at a time: the button, the timer and the `online` event must not start two. */
+async function retryPinLogin() {
+  if (PIN_RETRY.busy || !$('pin-retry')) return;
+  stopPinRetry();
+  PIN_RETRY.busy = true;
+  const btn = $('pin-retry'); btn.disabled = true; btn.textContent = 'Ühendun…';
+  try { await showPinLogin(PIN_RETRY.note); } finally { PIN_RETRY.busy = false; }
+}
+
+window.addEventListener('online', () => { if ($('pin-retry')) retryPinLogin(); });
+
 async function showPinLogin(note = '') {
+  stopPinRetry();
   try {
     AUTH.deviceInfo = (await api('/api/v1/auth/device')).data;
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) { // revoked or unknown device
       AUTH.device = null; writeStore(localStorage, LS_DEVICE, null); showEnroll('Seade pole registreeritud või registreering tühistati.');
-    } else showAuth((c) => c.append(stateBox('error', `Serveriga ei saanud ühendust: ${e.message}`)));
+    } else showPinLoadError(e, note);
     return;
   }
   const info = AUTH.deviceInfo;
@@ -3270,7 +3636,7 @@ async function showPinLogin(note = '') {
     if (note) c.append(stateBox('unconfirmed', note));
     if (info.register_ready === false) {      // #81: no bound, active register = no selling, no PIN entry
       const box = stateBox('error', 'Kassa ei ole sellele seadmele õigesti määratud. Teenindaja ei saa kassat valida. ' +
-        'Palu juhil kontrollida seadme sidumist AXAR OFFICE-is.');
+        'Palu juhatajal kontrollida seadme sidumist kontoris.');
       box.id = 'device-not-ready';
       c.append(box);
       return;
@@ -3282,7 +3648,7 @@ async function showPinLogin(note = '') {
       b.addEventListener('click', () => { chosen = st.id; grid.querySelectorAll('.staff-btn').forEach((x) => x.classList.toggle('selected', x === b)); pin.focus(); });
       grid.append(b);
     }
-    if (!pinOnly && !info.staff.length) grid.append(el('p', 'muted', 'Selles asukohas pole PIN-iga töötajaid. Lisa need juhi vaates.'));
+    if (!pinOnly && !info.staff.length) grid.append(el('p', 'muted', 'Selles kohas pole PIN-iga töötajaid. Lisa need kontoris: Kohad ja inimesed → Töötajad.'));
     const pin = el('input'); pin.id = 'pin-input'; pin.type = 'password'; pin.inputMode = 'numeric'; pin.autocomplete = 'off';
     pin.maxLength = 8; pin.setAttribute('aria-label', 'PIN');
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
@@ -3292,7 +3658,7 @@ async function showPinLogin(note = '') {
       if (busy) return;
       if (!pinOnly && !chosen) { msg.textContent = 'Vali enda nimi.'; return; }
       if (pin.value.length < 4) { msg.textContent = 'Sisesta oma PIN.'; return; }
-      busy = true; ok.disabled = true;
+      busy = true; ok.disabled = true; msg.textContent = ''; pin.readOnly = true;
       try {
         const body = pinOnly ? { pin: pin.value } : { staff_id: chosen, pin: pin.value };
         const { data } = await api('/api/v1/auth/pin-login', { method: 'POST', body });
@@ -3300,20 +3666,24 @@ async function showPinLogin(note = '') {
         pin.value = '';
         await afterLogin();
       } catch (e) {
-        pin.value = ''; ok.disabled = false; busy = false;
+        pin.value = ''; pin.readOnly = false; ok.disabled = false; busy = false;
         msg.textContent = e instanceof ApiError && e.status === 429 ? 'Liiga palju valesid PIN-e. Oota veidi ja proovi uuesti.'
-          : e instanceof ApiError && e.status === 401 ? 'Vale PIN.' : e.message;
+          : e instanceof ApiError && e.code === 'invalid_credentials' ? 'Vale PIN.'
+          : e instanceof NetworkError ? `${e.message} PIN-i ei kontrollitud – sisesta see uuesti, kui ühendus on tagasi.`
+          : PIN_LOGIN_MSG[e.code] || e.message;
+        pin.focus();
       }
     };
     ok.addEventListener('click', submit);
     pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-    pin.placeholder = pinOnly ? 'Sisesta oma PIN' : 'PIN';
+    pin.placeholder = pinOnly ? 'Sisesta oma PIN' : 'PIN'; // existing longer codes remain usable until deliberately renewed
     // Large on-screen keypad for shared touch tills (the field still accepts a keyboard).
     const pad = el('div', 'pin-pad');
     for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', '✓']) {
       const kb = el('button', `pin-key${k === '✓' ? ' ok' : ''}`, k); kb.type = 'button';
       kb.setAttribute('aria-label', k === '⌫' ? 'Kustuta' : k === '✓' ? 'Logi sisse' : k);
       kb.addEventListener('click', () => {
+        if (busy) return; // the preceding PIN decision must finish first
         if (k === '⌫') pin.value = pin.value.slice(0, -1);
         else if (k === '✓') submit();
         else if (pin.value.length < 8) pin.value += k;
@@ -3338,7 +3708,7 @@ async function lockTill() {
   await showPinLogin();
 }
 
-const ROLE_ET = { cashier: 'kassapidaja', waiter: 'teenindaja', kitchen: 'köök', manager: 'juht', owner: 'omanik' };
+const ROLE_ET = { cashier: 'kassapidaja', waiter: 'teenindaja', kitchen: 'köök', manager: 'juhataja', owner: 'omanik' };
 /** UI hint only; the server enforces every permission. */
 const can = (perm) => AUTH.mode === 'demo' || Boolean(AUTH.me?.permissions?.includes(perm));
 
@@ -3365,7 +3735,11 @@ async function afterLogin() {
  * register change and when the office publishes a price or product change. */
 async function loadProducts() {
   const q = S.registerId ? `?register_id=${S.registerId}` : '';
-  const { data } = await api(`/api/v1/products${q}`);
+  let marks, data;
+  do {              // a mark made here while the list was on its way is not in it: read again
+    marks = S.soldOutMarks;
+    ({ data } = await api(`/api/v1/products${q}`));
+  } while (marks !== S.soldOutMarks);
   S.products = data;
   S.quote = null; S.quoteSig = '';
 }
@@ -3376,10 +3750,20 @@ async function loadProducts() {
 // made are never affected; they sync when the connection returns.
 
 const OFFLINE_MSG = {
+  till_revoked: 'Juhataja on selle kassa kontoris tühistanud. Siin ei saa enam müüa ega raha tagasi anda. Sahtli saab kokku lugeda ja sulgeda.',
   offline_limit_exceeded: 'Kassa on lukus: keskserveriga pole ühendust olnud lubatud aja jooksul. Senised müügid on alles ja sünkroonitakse, kui ühendus taastub.',
   clock_moved_back: 'Kassa kell on tagasi keeratud – müük on peatatud. Paranda kassa kell.',
   authority_denied: 'Sul pole selles kassas selleks õigust. Midagi ei salvestatud. Küsi juhatajalt õigust või lase teha see kolleegil, kellel õigus on.',
   authority_missing: 'Kassa pole keskserverist töötajate õigusi saanud. Ühenda kassa korra internetti, siis saab müüa.',
+};
+// The same refusals before anyone is signed in (#81 O2b: a till that asks its centre about the PIN).
+const PIN_LOGIN_MSG = {
+  till_revoked: 'Juhataja on selle kassa kontoris tühistanud. Siin ei saa enam sisse logida.',
+  unauthorized: 'Keskserver ei luba seda kassat enam kasutada. Palu juhatajal seade kontoris üle vaadata.',
+  offline_limit_exceeded: 'Keskserveriga pole ühendust olnud lubatud aja jooksul. Sisse saab logida, kui ühendus taastub.',
+  clock_moved_back: 'Kassa kell on tagasi keeratud. Paranda kassa kell, siis saab sisse logida.',
+  authority_denied: 'Sul pole selles kassas töötamise õigust. Küsi seda juhatajalt.',
+  authority_missing: OFFLINE_MSG.authority_missing,
 };
 const OFFLINE_WARN_S = 12 * 3600;
 const OFFLINE = { edge: null, timer: null };
@@ -3406,9 +3790,24 @@ async function refreshOfflineBanner() {
     kind = 'blocked';
     text = st.reason === 'never_connected' ? 'Kassa pole veel keskserveriga ühendunud. Ühenda kassa korra internetti, siis saab müüa.'
       : OFFLINE_MSG[st.reason] || OFFLINE_MSG.offline_limit_exceeded;
+    if (st.reason === 'till_revoked' && st.queue?.pending) {
+      text += ` Keskserverisse jäi saatmata ${st.queue.pending} kirjet. Teata juhatajale, enne kui kassa andmed kustutatakse.`;
+    }
   } else if (st.remaining_s <= OFFLINE_WARN_S) {
     kind = 'warn';
     text = `Keskserveriga pole ühendust. Kassa lukustub ${fmtLeft(st.remaining_s)} pärast (piirang ${st.limit_hours} h), kui ühendus ei taastu. Müügid on alles.`;
+  }
+  if (!text && st.queue?.overdue) {         // signing in may work while the sales do not get through
+    kind = 'warn';
+    text = 'Osa selle kassa müükidest pole üle tunni aja keskserverisse jõudnud. Müüa saab edasi, müügid on kassas alles. Kontrolli internetti. Kui see töötab, teata juhatajale.';
+  }
+  if (!text && st.catalog_problem) {
+    kind = 'warn';
+    text = 'Uued hinnad ja tooted ei jõua sellesse kassasse. Müüa saab edasi, aga hind võib olla vana. Teata juhatajale.';
+  }
+  if (!st.blocked && st.queue?.stopped) {   // selling goes on, but nothing reaches the centre until a person looks
+    kind = 'blocked';
+    text = 'Selle kassa müügid ei jõua enam keskserverisse. Müügid on alles kassas. Teata kohe juhatajale.';
   }
   box.hidden = !text;
   box.className = `offline-banner ${kind}`;
@@ -3422,13 +3821,43 @@ function startOfflineBanner() {
   OFFLINE.timer = setInterval(refreshOfflineBanner, 60_000);
 }
 
+// UX gate 17.12 (L2): the server could not be reached while the till loads. One screen keeps the
+// reason and a retry; the till also retries on its own, so it comes back after an outage untouched.
+const BOOT_RETRY_MS = 5000;
+const BOOT = { ready: false, retry: null, timer: null, busy: false, wantMode: null };
+
+function showLoadError(e, fn) {
+  clearTimeout(BOOT.timer);
+  BOOT.retry = fn;
+  $('register-name').textContent = 'Serveriga ühendus puudub';
+  const retry = el('button', 'primary-btn', 'Proovi uuesti'); retry.type = 'button'; retry.id = 'boot-retry';
+  retry.addEventListener('click', () => runLoad(fn));
+  $('view-root').replaceChildren(
+    stateBox('error', `Serveriga ei saanud ühendust: ${e.message} Kassa proovib ise uuesti iga ${BOOT_RETRY_MS / 1000} s järel.`), retry);
+  BOOT.timer = setTimeout(() => runLoad(fn), BOOT_RETRY_MS);
+}
+
+function loadOk() { clearTimeout(BOOT.timer); BOOT.retry = null; }
+
+/** One load attempt at a time (a tap and the timer must not start two). */
+async function runLoad(fn) {
+  if (BOOT.busy) return;
+  clearTimeout(BOOT.timer);
+  BOOT.busy = true;
+  const btn = $('boot-retry');
+  if (btn) { btn.disabled = true; btn.textContent = 'Ühendun…'; }
+  try { await fn(); } finally {
+    BOOT.busy = false;
+    const b = $('boot-retry');
+    if (b) { b.disabled = false; b.textContent = 'Proovi uuesti'; }
+  }
+}
+
 async function boot() {
   try {
     AUTH.mode = (await api('/api/v1/auth/config')).data.mode;
   } catch (e) {
-    $('view-root').replaceChildren(stateBox('error', `Serveriga ei saanud ühendust: ${e.message}`));
-    const retry = el('button', 'primary-btn', 'Proovi uuesti'); retry.type = 'button'; retry.addEventListener('click', boot);
-    $('view-root').append(retry);
+    showLoadError(e, boot);
     return;
   }
   if (AUTH.mode === 'demo') { renderIdentity(); await loadWorkspace(); return; }
@@ -3446,16 +3875,15 @@ async function boot() {
 }
 
 async function loadWorkspace() {
+  BOOT.ready = false;                   // also after another person signed in: the last one's till is not loaded for them
   startOfflineBanner();
   const root = $('view-root');
-  root.replaceChildren(el('p', 'muted-p', 'Laadin tooteid ja kassasid serverist…'));
+  if (!BOOT.retry) root.replaceChildren(el('p', 'muted-p', 'Laadin tooteid ja kassasid serverist…'));
   try {
     const [{ data: products }, { data: registers }] = await Promise.all([api('/api/v1/products'), api('/api/v1/registers')]);
     S.products = products; S.registers = registers;
   } catch (e) {
-    root.replaceChildren(stateBox('error', `Serveriga ei saanud ühendust: ${e.message}`));
-    const retry = el('button', 'primary-btn', 'Proovi uuesti'); retry.type = 'button'; retry.addEventListener('click', loadWorkspace);
-    root.append(retry);
+    showLoadError(e, loadWorkspace);
     return;
   }
   if (!S.registers.length) { root.replaceChildren(stateBox('error', 'Sellel ettevõttel pole ühtegi kassat.')); return; }
@@ -3466,7 +3894,7 @@ async function loadWorkspace() {
     if (!Number.isInteger(bound) || !S.registers.some((r) => r.id === bound)) {
       root.replaceChildren(stateBox('error',
         'Kassa ei ole sellele seadmele õigesti määratud. Teenindaja ei saa kassat valida. ' +
-        'Palu juhil kontrollida seadme sidumist AXAR OFFICE-is.'));
+        'Palu juhatajal kontrollida seadme sidumist kontoris.'));
       return;
     }
     S.registerId = bound; // ONLY the server-authenticated device controls the till.
@@ -3476,7 +3904,9 @@ async function loadWorkspace() {
     if (byCode) { saved = byCode.id; try { localStorage.setItem(LS_REGISTER, String(saved)); } catch { /* ignore */ } }
     S.registerId = S.registers.some((r) => r.id === saved) ? saved : S.registers[0].id;
   }
-  await loadProducts();
+  // F128: the second read may be the one that is lost; the till must not stay on "Laadin…" for good.
+  try { await loadProducts(); } catch (e) { showLoadError(e, loadWorkspace); return; }
+  loadOk();
   const restored = restoreBasket();
   renderRegisterSelect();
   renderIdentity();
@@ -3484,14 +3914,27 @@ async function loadWorkspace() {
   S.locksOk = Boolean(globalThis.navigator?.locks && typeof navigator.locks.request === 'function');
   await refreshDrawer();
   const view = savedView();
-  activateMode(view?.mode || S.mode || 'express');
-  if (view?.tableId) await restoreTable(view.tableId);
+  BOOT.ready = true;
+  const want = BOOT.wantMode; BOOT.wantMode = null;      // a view tapped while loading wins over the saved one
+  renderNavPermissions();
+  activateMode(want || view?.mode || firstAllowedMode());
+  if (view?.tableId && (!want || want === view.mode)) await restoreTable(view.tableId);
   if (restored) { scheduleQuote(); announce(`Ostukorv taastati (${restored} toodet).`); }
   checkPendingJournal(); // crash/reload recovery before any new sale
   startLive();
 }
 
-document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => activateMode(b.dataset.mode)));
+document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+  if (!BOOT.ready) {
+    // Still loading (e.g. right after the PIN): the tap is kept and opens that view once the till has loaded.
+    BOOT.wantMode = b.dataset.mode;
+    document.querySelectorAll('.nav-item').forEach((x) => x.classList.toggle('active', x === b));
+    // L2: the load failed - a view would be empty and say "no products"; keep the reason and the retry.
+    if (BOOT.retry) { announce('Kassa ei ole veel serverist laaditud. Ootan ühendust.'); $('boot-retry')?.focus(); }
+    return;
+  }
+  activateMode(b.dataset.mode);
+}));
 // Tables: one-shot cash stays the quick path; a partially paid bill (or a
 // pending tender) always continues in the split-payment dialog.
 const startPayment = () => withKitchenFirst(() => (S.mode === 'tables' && (S.order?.status === 'partially_paid' || S.bill?.state === 'unconfirmed')
@@ -3513,6 +3956,8 @@ $('mini-view').addEventListener('click', () => $('checkout-panel').scrollIntoVie
 $('send-button').addEventListener('click', sendToKitchen);
 $('fire-course-button').addEventListener('click', (e) => sendToKitchen(Number(e.currentTarget.dataset.course)));
 $('table-move-button').addEventListener('click', openTableMoveDialog);
+$('table-delivered-button').addEventListener('click', tableDelivered);
+$('table-release-button').addEventListener('click', releaseTable);
 $('close-modal').addEventListener('click', closeModal);
 $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
 document.addEventListener('keydown', (e) => {
@@ -3536,7 +3981,11 @@ window.addEventListener('storage', (e) => {
   checkPendingJournal();
 });
 window.addEventListener('offline', () => setOnline(false));
-window.addEventListener('online', () => { setOnline(true); refreshDrawer(); });
+window.addEventListener('online', () => {
+  setOnline(true);
+  if (!BOOT.ready) { if (BOOT.retry) runLoad(BOOT.retry); return; }
+  refreshDrawer(); retryQuote();
+});
 $('local-clock').textContent = new Intl.DateTimeFormat('et-EE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' }).format(new Date());
 initGuide();
 boot();

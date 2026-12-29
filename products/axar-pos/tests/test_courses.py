@@ -114,11 +114,19 @@ def test_split_carries_the_course_and_merge_keeps_the_further_course(a, app):
     assert r11(app)["status"] == "ok", r11(app)
 
 
-def test_merge_refuses_the_same_item_in_different_courses(a):
+def test_a_merge_keeps_the_same_item_in_two_courses_apart(a, app):
+    """The coffee for now goes to the kitchen; the one for later still waits to be called."""
     o1 = put_lines(a, open_order(a, "A1"), [("KOHV", 1, None)]).json()
     o2 = put_lines(a, open_order(a, "A2"), [("KOHV", 1, 2)]).json()
     r = merge(a, o2, o1)
-    assert r.status_code == 409 and "course" in r.json()["message"]
+    assert r.status_code == 200, r.text
+    o = r.json()
+    assert [(ln["course"], ln["quantity"], ln["held"]) for ln in o["lines"]] == [(None, 1, False), (2, 1, True)]
+    r = send(a, o)
+    assert r.status_code == 201 and [ln["course"] for ln in r.json()["ticket"]["lines"]] == [None]
+    r = fire(a, r.json()["order"], 2)
+    assert r.status_code == 201 and [ln["course"] for ln in r.json()["ticket"]["lines"]] == [2]
+    assert r11(app)["status"] == "ok", r11(app)
 
 
 def test_another_tenant_cannot_call_a_course(a, b):
