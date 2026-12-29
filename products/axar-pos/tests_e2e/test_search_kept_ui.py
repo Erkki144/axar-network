@@ -1,15 +1,17 @@
-"""A menu refresh (another till changed a price, or the live stream reconnected) must not wipe
+"""A menu refresh (the office renamed a product or added one: the tiles are built anew) must not wipe
 what the cashier is typing in the product search."""
 
 from playwright.sync_api import expect
 
 from test_cashier_ui import open_drawer, wait_quote
 
-# Hold back every menu read after the two of the page load until the test lets it go.
+# Hold back every menu read after the two of the page load until the test lets it go; by then a product has another name
+# (the same menu again leaves everything standing, test_menu_stays_current_ui.py).
 HOLD = """(() => { const f = window.fetch; let n = 0; window.held = 0;
   const gate = new Promise((r) => { window.release = r; });
   window.fetch = async (u, o) => { const r = await f(u, o);
-    if (String(u).includes('/api/v1/products?') && ++n >= 3) { window.held++; await gate; } return r; }; })()"""
+    if (String(u).includes('/api/v1/products?') && ++n >= 3) { window.held++; await gate;
+      return Response.json((await r.json()).map((p) => (p.name === 'Kohv' ? { ...p, name: 'Kohv uus' } : p))); } return r; }; })()"""
 
 
 def test_menu_refresh_keeps_the_typed_search_its_focus_and_caret(browser, server):

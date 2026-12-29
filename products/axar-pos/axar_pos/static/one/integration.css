@@ -533,3 +533,5 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .top-right .guide-label, .location-dot { display: none; }
   .status-pill { letter-spacing: 0; }
 }
+/* The paid sale: what arrives later (kitchen number, receipt) grows downwards, „Järgmine klient“ stays where it is. */
+.overlay:has(#next-customer){align-items:start}

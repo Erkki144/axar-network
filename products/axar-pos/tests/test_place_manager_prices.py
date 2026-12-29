@@ -3,6 +3,8 @@ owner approves. Real sessions: the demo identity has every right. The two places
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from sqlalchemy import func, select
 
@@ -95,3 +97,44 @@ def test_a_till_worker_and_another_company_have_no_way_in(team, shop):  # noqa: 
     assert shop["till"].post(f"/api/v1/pricing/products/{t['pid']}/prices", body).status_code == 403
     other = t["w"].ids[("t-b", "L1")] if ("t-b", "L1") in t["w"].ids else 10**6
     assert ask(t, "mari", {"location_id": other, "price_cents": 700}).status_code in (403, 404)
+
+
+@pytest.mark.parametrize("who", ["adm", "boss"])
+def test_a_save_answers_with_the_card_the_same_person_reads(team, who):
+    """The card of a new product had no „yours“ until it was read again: the form drew other fields than after a reload."""
+    t = team
+    read = lambda pid: t[who].get(f"/api/v1/catalog/products/{pid}").json()          # noqa: E731
+    made = t[who].post("/api/v1/catalog/products", {"name": "Borš", "base_price_cents": 590}).json()["product"]
+    assert made == read(made["id"])
+    assert {tuple(x["id"] for x in r["places"]): r["yours"] for r in made["places"]} == {(t["one"],): True, (t["two"],): True}
+    saved = t[who].put(f"/api/v1/catalog/products/{made['id']}", {"version": made["version"], "name": "Boršš"})
+    assert saved.status_code == 200 and saved.json() == read(made["id"])
+    variant = t[who].post(f"/api/v1/catalog/products/{made['id']}/variants", {"label": "suur", "base_price_cents": 790})
+    assert variant.status_code == 201 and variant.json()["product"] == read(variant.json()["product"]["id"])
+    asked = t[who].post(f"/api/v1/pricing/products/{made['id']}/prices", {"prices": [
+        {"location_id": t["one"], "price_cents": 610}, {"location_id": t["two"], "price_cents": 620}]})
+    assert asked.status_code == 201, asked.text
+    by_id = lambda rows: {v["id"]: v for v in rows}                                   # noqa: E731
+    assert by_id(asked.json()).items() <= by_id(read(made["id"])["pending"]).items()
+
+
+@pytest.mark.parametrize("who,own", [("mari", "one"), ("jaan", "two")])
+def test_a_place_manager_saves_no_product_and_reads_back_the_own_proposal(team, who, own):
+    t = team
+    card = t[who].get(f"/api/v1/catalog/products/{t['pid']}").json()
+    assert {tuple(x["id"] for x in r["places"]): r["yours"] for r in card["places"]} == {(t["one"],): own == "one", (t["two"],): own == "two"}
+    path = f"/api/v1/catalog/products/{t['pid']}"
+    assert t[who].post("/api/v1/catalog/products", {"name": "Borš", "base_price_cents": 590}).status_code == 403
+    assert t[who].put(path, {"version": card["version"], "name": "Borš"}).status_code == 403
+    assert t[who].post(f"{path}/variants", {"label": "suur", "base_price_cents": 790}).status_code == 403
+    assert t[who].get(path).json() == card
+    asked = ask(t, who, {"location_id": t[own], "price_cents": 700}).json()
+    assert asked == t[who].get(path).json()["pending"]
+    assert asked == [
+        {k: v[k] for k in asked[0]} for v in t[who].get("/api/v1/pricing/prices/pending").json() if v["id"] == asked[0]["id"]]
+
+
+def test_every_product_card_leaves_through_one_door():
+    """A new route that answers with a bare card would miss what depends on the person."""
+    src = (Path(__file__).resolve().parents[1] / "axar_pos/api.py").read_text(encoding="utf-8")
+    assert src.count("catalog.product_card(") == 1 and src.count("card_for(who, s, ") == 4

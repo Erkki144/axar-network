@@ -589,6 +589,32 @@ def test_a_pin_shown_once_is_not_there_for_the_next_person(browser, auth_server)
     ctx.close()
 
 
+def test_the_next_person_finds_the_lists_whole(browser, auth_server):
+    """What one person ordered or looked for in a list is not there for the next one who signs in at the same open page."""
+    ctx = browser.new_context()
+    page = ctx.new_page()
+    answer = {}
+    page.on("response", lambda r: answer.update(body=r.text()) if r.url.endswith("/auth/login") and r.ok else None)
+    _office_login(page, auth_server)
+    page.click("#office-tab-catalog")
+    page.locator(".cat-products .list-by").first.click()
+    ordered = page.locator(".cat-products th[aria-sort=ascending], .cat-products th[aria-sort=descending]")
+    expect(ordered).to_have_count(1)
+    page.click("#office-tab-staff")
+    page.click("#office-tab-catalog")
+    expect(ordered).to_have_count(1)                                              # the same person still finds it
+    page.route("**/auth/logout", lambda r: r.fulfill(status=204))                 # the token is used again below
+    page.click("#office-logout")
+    page.route("**/auth/login", lambda r: r.fulfill(status=200, content_type="application/json", body=answer["body"]))
+    for x in ("tenant", "user", "password", "totp"):
+        page.fill(f"#login-{x}", "x")
+    page.click("#login-submit")
+    page.click("#office-tab-catalog")
+    expect(page.locator(".cat-products .list-by").first).to_be_visible()
+    expect(ordered).to_have_count(0)
+    ctx.close()
+
+
 @pytest.mark.parametrize("width", [1280, 390])
 def test_a_person_is_renamed_and_given_another_role_and_stays_signed_in(till, auth_server, width):
     """F112: the office could only add or deactivate. A typo or a promotion took a new person and a new PIN."""

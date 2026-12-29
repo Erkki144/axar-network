@@ -15,7 +15,7 @@ import { clock, day, setZone, today, when } from './dates.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
-import { whenReleased } from './press.mjs';
+import { pressOver, whenReleased } from './press.mjs';
 import { listenForScans } from './scan.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
@@ -372,7 +372,12 @@ function showLeft(left) {
   S.products.forEach((p) => paintProduct(p));
 }
 
-/** Asked again when the basket, the bill or the till changes, and (``again``) when the stock or another bill does. */
+const saleOnItsWay = () => paymentLocked() || S.bill?.state === 'sending'
+  || (S.bill?.state === 'unconfirmed' && S.bill.orderId === S.expressOrderId);
+
+/** Asked again when the basket, the bill or the till changes, and (``again``) when the stock or another bill does.
+ * Not while a payment is on its way: the server may have taken the sale already, and the basket still here would be
+ * taken off a second time („Jääb 2“ for 4). The number that stood stays until the payment is over. */
 function askLeft({ again = false } = {}) {
   if (!['express', 'tables'].includes(S.mode) || !S.registerId) return;
   const basket = S.mode === 'express' ? basketLines().map((ln) => `${ln.product_id}:${ln.quantity}`).join(',') : '';
@@ -382,9 +387,11 @@ function askLeft({ again = false } = {}) {
   const seq = ++LEFT.seq;     // an answer about an older basket is not shown
   clearTimeout(LEFT.timer);
   LEFT.timer = setTimeout(async () => {
+    if (saleOnItsWay()) { askLeft({ again: true }); return; }
     let left = {};
     try { ({ data: { left } } = await api(`/api/v1/registers/${S.registerId}/left?basket=${encodeURIComponent(basket)}`)); } catch { LEFT.sig = ''; }
-    if (seq === LEFT.seq) showLeft(left);
+    if (seq !== LEFT.seq) return;
+    if (saleOnItsWay()) askLeft({ again: true }); else showLeft(left);
   }, LEFT_WAIT_MS);
 }
 
@@ -1264,8 +1271,13 @@ function renderTotals() {
   split.disabled = pay.disabled && !resuming;
 }
 
+let drawerDrawn = '';
 function renderDrawerStatus() {
   const box = $('drawer-status');
+  const at = register();                                     // read again and the same: the button stays under the hand
+  const looks = JSON.stringify([at?.name, at?.location.name, can('drawer'), S.drawer?.id, S.drawer?.expected_cents]);
+  if (looks === drawerDrawn) return;
+  drawerDrawn = looks;
   const focused = box.contains(document.activeElement);      // the button drawn below takes the focus over (F131)
   box.replaceChildren();
   const reg = register();
@@ -1380,7 +1392,12 @@ function activateMode(next) {
   scheduleQuote();
 }
 
+/** What the tiles are built from. The price and „otsas“ are left out: paintProduct writes them on the tiles that stand. */
+const menuShape = () => JSON.stringify(S.products.map((p) => ({ ...p, price_cents: 0, sold_out: false })));
+let menuDrawn = '';
+
 function renderProductGrid(root) {
+  menuDrawn = menuShape();
   const wrapper = el('section'); wrapper.id = 'product-module';
   const toolbar = el('div', 'toolbar');
   const head = el('div'); head.append(el('div', 'section-label', 'Menüü'));
@@ -1541,10 +1558,12 @@ function filterProducts() {
 function renderExpress() { const root = $('view-root'); root.replaceChildren(); renderProductGrid(root); }
 
 /** Redraw the menu under the cashier's hands: only the products change. The typed search, the message, the
- * scrolling and the button or field in use stay (F79: also right after a tap, and also at a table). */
+ * scrolling and the button or field in use stay (F79: also right after a tap, and also at a table).
+ * The same products again (the first word of the live stream, a new connection): the tiles under the hand stay. */
 function redrawMenu() {
   const old = $('product-module');        // none: it waited for a press that opened another view
   if (!old) return;
+  if (menuDrawn === menuShape()) { S.products.forEach((p) => paintProduct(p)); return; }
   const typed = $('product-search'); const said = $('sold-out-note'); const cats = $('category-bar').scrollLeft;
   const used = old.contains(document.activeElement) ? document.activeElement : null;
   const fresh = document.createDocumentFragment();
@@ -2422,7 +2441,7 @@ async function refreshDrawer() {
     if (!(e instanceof NetworkError)) S.drawer = null;
     announce(e.message);
   }
-  renderDrawerStatus(); renderTotals();
+  whenReleased(renderDrawerStatus); renderTotals();
 }
 
 
@@ -3187,12 +3206,14 @@ async function sendSaleToKitchen(sale, box) {
   box.replaceChildren(el('span', null, 'Saadan tellimust kööki…'));
   try {
     const { data } = await api(`/api/v1/sales/${sale.id}/kitchen`, { method: 'POST' });
+    await pressOver();                               // the words push „Järgmine klient“ down, away from under the finger
     const t = data.ticket;
     const where = stationWord(t.lines.map((l) => ({ product: { prep_station: l.station } })));
     const no = el('strong', null, `#${t.ticket_no}`); no.id = 'order-number';
     box.replaceChildren(el('span', null, 'Tellimus '), no, el('span', null, ` saadeti ${where}. Ütle kliendile number.`));
     announce(`Tellimus ${t.ticket_no} saadeti ${where}`);
   } catch (e) {
+    await pressOver();
     if (e instanceof ApiError && ['nothing_to_send', 'table_sale'].includes(e.code)) { box.remove(); return; }
     box.replaceChildren(el('span', null, `Kööki saatmine ebaõnnestus (${e.message}). `));
     const again = el('button', 'secondary-btn', 'Saada uuesti kööki'); again.type = 'button'; again.id = 'kitchen-retry';
@@ -3211,15 +3232,20 @@ async function showReceipt(sale, warning = '', opts = {}) {
   done.addEventListener('click', () => { S.payment = null; closeModal(); });
   c.append(title, el('p', 'muted', `Tšekk nr ${sale.receipt_label || sale.receipt_no} · server kinnitas makse.`), change);
   if (warning) c.append(stateBox('unconfirmed', warning));
+  // Above everything that arrives later (and the dialog hangs from the top): the button stands still from the first
+  // moment. Below the receipt it moved under the hand twice, and on a phone it was a scroll away.
+  c.append(done);
   let kitchen = null;
   if (opts.kitchen) { kitchen = el('div', 'kitchen-sent'); kitchen.id = 'kitchen-sent'; kitchen.setAttribute('role', 'status'); c.append(kitchen); }
-  c.append(receipt, done);
+  c.append(receipt);
   if (kitchen) await sendSaleToKitchen(sale, kitchen);
   announce(`Makse kinnitatud. Tagasi ${formatEuro(sale.change_cents)}`);
   try {
     const { data } = await api(`/api/v1/sales/${sale.id}/receipt.txt`);
+    await pressOver();
     receipt.textContent = data;
   } catch (e) {
+    await pressOver();
     receipt.textContent = `Makse on salvestatud, aga tšeki laadimine ebaõnnestus (${e.message}). Tšeki saab hiljem uuesti avada vaatest „Tšekid ja vahetus“ (nupp „Tšekk“).`;
   }
   done.focus();
