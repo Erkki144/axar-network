@@ -520,6 +520,8 @@ td > .cnt-at { margin-left: 8px; }
 }
 
 /* PEOPLE: dense amounts remain legible; forms share the existing office design. */
+/* the desktop with a mouse makes controls 40 px; PEOPLE keeps 48 */
+:is(.people-form-grid,.people-quick,.people-table,.people-roster-filter,.people-settings-form) { --ctl:48px; }
 .people-report-scroll { overflow-x:auto; }
 .people-table { width:100%; table-layout:auto; }
 .people-table th { vertical-align:bottom; }
