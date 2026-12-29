@@ -1,7 +1,7 @@
 // Employee realm only. No Office/POS imports, no financial credentials.
 import {showSafe} from './people-safe.mjs';
 import {safeReadFailed,safeWrite} from '../ui-shared/safe-draft.mjs';
-import { clock as hour, day as brief, longDay, today as localDate } from '../ui-shared/dates.mjs';
+import { clock as hour, day as brief, longDay, setZone, today as localDate } from '../ui-shared/dates.mjs';
 const root=document.querySelector('#root'), logout=document.querySelector('#logout');
 const prefix='/api/v1/people';
 let token=null, day=null, mode='schedule', generation=0, busy=false;
@@ -12,7 +12,8 @@ function error(box,message){box.replaceChildren(E('p',message,'alert'));box.firs
 function friendly(e){return e.status===401?'Sisselogimine või kinnituskood ei kehti. Kontrolli andmeid.':e.status===409?'Graafikut muudeti. Värskenda ja vaata uus vahetus üle.':e.status===403?'Ligipääs ei ole lubatud. Võta ühendust juhatajaga.':e.status===429?'Liiga palju katseid. Proovi mõne aja pärast.':e.status===400?'Kontrolli andmeid. Parool peab olema piisavalt tugev.':'Andmeid ei õnnestunud laadida. Proovi uuesti.';}
 async function call(path,body=null,priv=true){
   const res=await fetch(prefix+path,{method:body===null?'GET':'POST',cache:'no-store',headers:{...(body===null?{}:{'Content-Type':'application/json'}),...(priv&&token?{Authorization:'Bearer '+token}:{})},...(body===null?{}:{body:JSON.stringify(body)})});
-  if(!res.ok){const e=new Error('request failed');e.status=res.status;throw e;}return res.json();
+  if(!res.ok){const e=new Error('request failed');e.status=res.status;throw e;}
+  const data=await res.json();setZone(data?.timezone);return data;
 }
 function wipe(){token=null;try{sessionStorage.removeItem('axar_people_session');}catch{};generation++;logout.hidden=true;root.replaceChildren();}
 let company='',email='';try{company=localStorage.getItem('axar_people_company')||'';}catch{}

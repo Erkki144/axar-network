@@ -3,19 +3,19 @@ import { inBox } from '../one/dates.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
 
 export const API = '/api/v1/admin/people';
-/** Estonian wall time of an instant: 2026-12-27T13:00:00. Empty stays empty. */
+/** Wall time of the business at an instant: 2026-12-27T13:00:00. Empty stays empty. */
 export const wall = (iso) => inBox(iso, true);
 export const dayOf = (iso) => wall(iso).slice(0, 10);
 export const clock = (iso) => wall(iso).slice(11).replace(/:00$/, '');
 
-/** The instant of an Estonian wall time. An hour that the clock change skips or repeats is never guessed. */
+/** The instant of a wall time of the business. An hour that the clock change skips or repeats is never guessed. */
 export function instant(value) {
   if (!value) return null;
   const full = value.length === 16 ? `${value}:00` : value;
   const naive = Date.parse(`${full}Z`);
   if (!Number.isFinite(naive)) throw Error('Vigane kuupäev või kellaaeg.');
   const found = [];
-  for (let offset = 60; offset <= 240; offset += 60) {
+  for (let offset = -720; offset <= 840; offset += 15) {          // every zone there is, also the half and quarter hours
     const at = new Date(naive - offset * 60000);
     if (wall(at.toISOString()) === full) found.push(at.toISOString());
   }

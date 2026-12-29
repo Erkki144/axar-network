@@ -143,7 +143,7 @@ def test_every_day_and_time_is_written_by_one_file():
     """A page that writes a date its own way shows „2026-12-28“, or the time of the wrong zone."""
     wrong = [(f.name, n) for f in STATIC.rglob("*.mjs") if f.name != "dates.mjs" for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1)
              if re.search(r"toLocale(Date|Time)String|DateTimeFormat|toLocaleString\([^)]*(dateStyle|timeZone)|new Date\([^)]*\)\.toLocaleString", line)
-             and "longDay" not in line and "local-clock" not in line]
+             and "longDay" not in line]
     assert not wrong, wrong
     raw = [(f.name, n) for f in STATIC.rglob("*.mjs") for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1)
            if re.search(r"el\([^)]*, \w+\.(business_date|doc_date|valid_from|due_date)\)", line)]

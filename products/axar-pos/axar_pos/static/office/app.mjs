@@ -12,7 +12,7 @@ import { createLive } from './office-live.mjs';
 import { createOffice } from './office.mjs';
 import { press } from './once.mjs';
 import { forgetLists } from './lists.mjs';
-import { sayDays } from '../one/dates.mjs';
+import { sayDays, setZone } from '../one/dates.mjs';
 
 const TIMEOUT_MS = 15000;
 const LS_TENANT = 'axar.office.tenant';                       // not secret: which company to sign in to
@@ -228,7 +228,7 @@ document.querySelectorAll('[data-area]').forEach((b) => b.addEventListener('clic
 $('office-logout').addEventListener('click', () => logout());
 
 (async function start() {
-  try { S.mode = (await api('/api/v1/auth/config')).data.mode; }
+  try { const { data } = await api('/api/v1/auth/config'); setZone(data.timezone); S.mode = data.mode; }
   catch (e) { $('office-root').replaceChildren(stateBox('error', `Serveriga ei saanud ühendust: ${e.message}`)); return; }
   if (S.mode === 'demo') { await signedIn(); return; }
   renderLogin();

@@ -1562,9 +1562,11 @@ def _transfer_out(s: Session, tenant_id: str, key: str) -> dict | None:
 
 
 def stage_transfer(s: Session, *, from_warehouse_id: int, to_warehouse_id: int,
-                   lines: list[TransferLine], key: str, now: datetime, bals: dict) -> int:
+                   lines: list[TransferLine], key: str, now: datetime, bals: dict, bdate: date | None = None) -> int:
     """Shared paired ledger mutation on already locked balances. Never commits.
-    Caller owns the transaction and audit/event recording. ``now`` = when the goods moved (F156)."""
+    Caller owns the transaction and audit/event recording. ``now`` = when the goods moved (F156), ``bdate`` = the
+    day of the books it belongs to (after midnight a UTC day is still yesterday's)."""
+    bdate = bdate or now.date()
     short = [ln.item_id for ln in lines if bals[(ln.item_id, from_warehouse_id)].qty_micro < ln.qty_micro
              # counted after they left: the number on the shelf is already without them
              and _counted_after(s, bals[(ln.item_id, from_warehouse_id)], now) is None]
@@ -1573,16 +1575,16 @@ def stage_transfer(s: Session, *, from_warehouse_id: int, to_warehouse_id: int,
     total = 0
     for i, ln in enumerate(lines, start=1):
         cost = _consume(s, bals[(ln.item_id, from_warehouse_id)], ln.qty_micro, kind="transfer_out",
-                        ref_type="transfer", ref_id=key, ref_line=i, bdate=now.date(), now=now, to_cogs=False)
+                        ref_type="transfer", ref_id=key, ref_line=i, bdate=bdate, now=now, to_cogs=False)
         _move(s, bals[(ln.item_id, to_warehouse_id)], kind="transfer_in", qty=ln.qty_micro, value=cost,
-              ref_type="transfer", ref_id=key, ref_line=i, bdate=now.date(), now=now)
+              ref_type="transfer", ref_id=key, ref_line=i, bdate=bdate, now=now)
         total += cost
     return total
 
 
 def transfer(s: Session, tenant_id: str, *, from_warehouse_id: int, to_warehouse_id: int,
              lines: list[TransferLine], key: str, now: datetime, happened_at: datetime | None = None,
-             before_commit: Callable[[int], None] | None = None) -> tuple[dict, bool]:
+             before_commit: Callable[[int], None] | None = None, bdate: date | None = None) -> tuple[dict, bool]:
     """#14: move goods between two warehouses of the tenant at moving-average cost.
 
     Both legs are written in one transaction; stock value is conserved and nothing goes to COGS.
@@ -1609,7 +1611,7 @@ def transfer(s: Session, tenant_id: str, *, from_warehouse_id: int, to_warehouse
     bals = _lock_balances(s, tenant_id, [(ln.item_id, w) for ln in lines for w in (from_warehouse_id, to_warehouse_id)])
     try:
         total = stage_transfer(s, from_warehouse_id=from_warehouse_id, to_warehouse_id=to_warehouse_id,
-                               lines=lines, key=key, now=moved, bals=bals)
+                               lines=lines, key=key, now=moved, bals=bals, bdate=bdate)
     except InvalidInventory:
         s.rollback()
         raise
@@ -1626,7 +1628,7 @@ def transfer(s: Session, tenant_id: str, *, from_warehouse_id: int, to_warehouse
         if again is None:
             raise
         return transfer(s, tenant_id, from_warehouse_id=from_warehouse_id, to_warehouse_id=to_warehouse_id,
-                        lines=lines, key=key, now=now, happened_at=happened_at, before_commit=before_commit)
+                        lines=lines, key=key, now=now, happened_at=happened_at, before_commit=before_commit, bdate=bdate)
     return _transfer_out(s, tenant_id, key), True
 
 

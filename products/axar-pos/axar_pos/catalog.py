@@ -26,7 +26,8 @@ Every change emits an event in the same transaction:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import func, null, or_, select
 from sqlalchemy.orm import Session
@@ -996,7 +997,7 @@ def _draft(s: Session, tenant_id: str, version_id: str) -> PriceVersion:
     return v
 
 
-def preview_price(s: Session, tenant_id: str, version_id: str, now: datetime) -> dict:
+def preview_price(s: Session, tenant_id: str, version_id: str, now: datetime, *, day_of: Callable[[datetime], date]) -> dict:
     """Impact before approving: the price each outlet charges now vs after."""
     v = s.scalar(select(PriceVersion).where(PriceVersion.tenant_id == tenant_id, PriceVersion.id == version_id))
     if v is None:
@@ -1011,7 +1012,7 @@ def preview_price(s: Session, tenant_id: str, version_id: str, now: datetime) ->
             (v.price_list_id is not None and loc.price_list_id == v.price_list_id)
         rows.append({"location_id": loc.id, "outlet": loc.name, "before_cents": before,
                      "after_cents": after if affected else before, "affected": affected})
-    rate = tax_rate_for(s, p.tax_category, effective.date())
+    rate = tax_rate_for(s, p.tax_category, day_of(effective))        # the day the till will sell it on
     return {"version": version_out(v), "product": _product_out(p), "effective_from": effective.isoformat(),
             "vat_rate_bp": rate, "outlets": rows, **preview_product_change(s, tenant_id, p.id)}
 

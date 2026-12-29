@@ -2346,7 +2346,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/auth/config")
     def auth_config():
         return {"mode": "demo" if settings.demo_identity else "server",
-                "back_office_login": box is not None}
+                "back_office_login": box is not None, "timezone": settings.business_timezone}
 
     @app.get("/api/v1/setup")
     def setup_status():
@@ -3251,7 +3251,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(413, f"CSV piir on {invoice_log.EXPORT_MAX} arvet ja sama palju kreeditarveid. Kitsenda perioodi või filtreid.")
             name = (f"arved-{first.isoformat()}-{last.isoformat()}.csv"
                     if not (receipt or "").strip() else "arved-otsing.csv")
-            return Response(content=invoice_log.invoice_log_csv(data), media_type="text/csv; charset=utf-8",
+            return Response(content=invoice_log.invoice_log_csv(data, ZoneInfo(settings.business_timezone)), media_type="text/csv; charset=utf-8",
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
         return data
 
@@ -4531,6 +4531,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s, who.tenant_id, from_warehouse_id=body.from_warehouse_id, to_warehouse_id=body.to_warehouse_id,
             lines=[inventory.TransferLine(x.item_id, x.qty_micro) for x in body.lines], key=idempotency_key,
             now=settings.clock(), happened_at=body.happened_at,
+            bdate=services.business_date_for(body.happened_at or settings.clock(), settings),
             before_commit=lambda value: changed_by(s, who, "stock.transferred", {
                 "transfer": idempotency_key, "from": body.from_warehouse_id, "to": body.to_warehouse_id,
                 "value_cents": value}))
@@ -5125,13 +5126,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def cat_import_preview(body: CatalogFileIn, who: CatalogWriter, s: Db):
         """What the file would change. Writes nothing."""
         tenant_wide(who)
-        return catalog_import.plan(s, who.tenant_id, body.text, actor=who.staff_id, now=settings.clock())
+        return catalog_import.plan(s, who.tenant_id, body.text, actor=who.staff_id, now=settings.clock(),
+                                   today=services.business_date_for(settings.clock(), settings))
 
     @app.post("/api/v1/catalog/import")
     def cat_import(body: CatalogFileApplyIn, who: CatalogWriter, s: Db):
         tenant_wide(who)
         done = catalog_import.apply(s, who.tenant_id, body.text, seen_hash=body.hash, actor=who.staff_id,
-                                    now=settings.clock())
+                                    now=settings.clock(), today=services.business_date_for(settings.clock(), settings))
         changed_by(s, who, "catalog.imported", {**done["counts"], "prices": done["prices"],
                                                 "new_groups": len(done["new_groups"])})
         s.commit()
@@ -5270,7 +5272,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/pricing/prices/{version_id}/preview")
     def price_preview(version_id: str, who: CatalogWriter, s: Db):
-        return catalog.preview_price(s, who.tenant_id, version_id, settings.clock())
+        return catalog.preview_price(s, who.tenant_id, version_id, settings.clock(),
+                                     day_of=lambda at: services.business_date_for(at, settings))
 
     @app.post("/api/v1/pricing/prices/approve")
     def prices_approve(body: PricesApproveIn, who: PriceApprover, s: Db):

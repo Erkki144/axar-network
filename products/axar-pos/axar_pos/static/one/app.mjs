@@ -11,7 +11,7 @@
 //   order version, so a stale device gets 409 and reloads instead of
 //   overwriting; paying a bill closes it in the same server transaction.
 import { clockPanel, clockUnsure } from './people-clock.mjs';
-import { clock, day, today, when } from './dates.mjs';
+import { clock, day, setZone, today, when } from './dates.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
@@ -3985,7 +3985,8 @@ async function runLoad(fn) {
 
 async function boot() {
   try {
-    AUTH.mode = (await api('/api/v1/auth/config')).data.mode;
+    const { data } = await api('/api/v1/auth/config');
+    setZone(data.timezone); AUTH.mode = data.mode; tellTime();
   } catch (e) {
     showLoadError(e, boot);
     return;
@@ -4120,6 +4121,8 @@ window.addEventListener('online', () => {
   if (!BOOT.ready) { if (BOOT.retry) runLoad(BOOT.retry); return; }
   refreshDrawer(); retryQuote();
 });
-$('local-clock').textContent = new Intl.DateTimeFormat('et-EE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' }).format(new Date());
+/** The clock in the bar goes on: before, it showed all day when the page had been opened. */
+function tellTime() { const now = when(new Date().toISOString()); if ($('local-clock').textContent !== now) $('local-clock').textContent = now; }
+setInterval(tellTime, 5000);
 initGuide();
 boot();

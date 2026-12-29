@@ -1,9 +1,12 @@
 // AXAR ONE — one way to write a day and a time, for the till, the office and the page of the employee.
 //
-// 28.12.2026 · 14:05 · 28.12.2026 14:05. A time is always the time in Estonia, whatever zone the computer is set to;
+// 28.12.2026 · 14:05 · 28.12.2026 14:05. A time is the time of the business (``AXAR_POS_TIMEZONE`` of the server,
+// Estonia unless it says otherwise), whatever zone the computer is set to;
 // a day of the books ("2026-12-28") is that day and never moves.
-const TZ = 'Europe/Tallinn';
-const PART = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const inZone = (timeZone) => new Intl.DateTimeFormat('en-GB', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+let PART = inZone('Europe/Tallinn');
+/** The zone the server counts its days in; every app says it before it shows a time. An unknown one is an error, not a guess. */
+export function setZone(name) { if (name) PART = inZone(name); }
 const parts = (iso) => Object.fromEntries(PART.formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
 
 /** "2026-12-28" (a day) or a moment → "28.12.2026" */
@@ -19,7 +22,7 @@ export function clock(iso) { if (!iso) return '–'; const p = parts(iso); retur
 export const when = (iso) => (iso ? `${day(iso)} ${clock(iso)}` : '–');
 /** A moment → the hour only when it was today, otherwise the day too. */
 export const lately = (iso) => (day(iso) === day(new Date().toISOString()) ? clock(iso) : when(iso));
-/** Today's date in Estonia, "2026-12-28", as a date box takes it. */
+/** Today's date where the business is, "2026-12-28", as a date box takes it. */
 export const today = (at = new Date()) => { const p = parts(at); return `${p.year}-${p.month}-${p.day}`; };
 /** A moment → "2026-12-28T14:05" (with ``seconds`` ":30" too), as a date-time box takes it. */
 export const inBox = (iso, seconds = false) => { if (!iso) return ''; const at = new Date(iso);
@@ -45,7 +48,7 @@ export function sayDays(root) {
   for (const kind of ['input', 'change']) root.addEventListener(kind, (e) => { if (e.target.matches?.(BOX)) say(e.target); });
   all();
 }
-/** "2026-12-28T10:05" typed in a box is that moment in Estonia. */
+/** "2026-12-28T10:05" typed in a box is that moment where the business is. */
 export function typedMoment(typed) {
   const asUtc = Date.parse(`${typed}Z`);
   const shown = (ms) => { const p = parts(ms); return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}Z`); };
