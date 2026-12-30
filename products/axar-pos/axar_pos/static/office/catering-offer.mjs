@@ -160,7 +160,7 @@ export function renderOffer(ui, body, { draftId, today, back }) {
           valid_until: until.value, starts: starts.value || null, ends: ends.value || null, venue: venue.value.trim(), service: kind.value || null,
           intro: intro.value.trim(), terms: terms.value.trim(), fees: extra, advance_bp: share, advance_until: share ? advanceDay.value || null : null,
           balance_days: later, change_reason: reason.value.trim() });
-        if (box.isConnected) { dirty = false; sheet(d, `Pakkumine ${d.number} v${d.revision} salvestatud.`); }
+        dirty = false; box.parentElement?.parentElement?.querySelector(':scope > .inv-kept')?.remove(); sheet(d, `Pakkumine ${d.number} v${d.revision} salvestatud.`);
       } catch (e) { said.textContent = e.message; const shut = e.input?.closest('details'); if (shut) shut.open = true; e.input?.focus(); }
     });
 
@@ -175,8 +175,8 @@ export function renderOffer(ui, body, { draftId, today, back }) {
     }
     async function count(asks) {
       const mine = ++turn;
-      try { const { data } = await call(`${P}/offers/look`, { method: 'POST', body: asks }); if (mine !== turn || !box.isConnected) return; sums = data; look.removeAttribute('aria-busy'); paint(); }
-      catch (e) { if (mine !== turn || !box.isConnected) return; asked = ''; sums = null; total.textContent = ''; look.replaceChildren(stateBox('error', errText(e)), button('Proovi uuesti', 'secondary-btn', null, draw)); }
+      try { const { data } = await call(`${P}/offers/look`, { method: 'POST', body: asks }); if (mine !== turn) return; sums = data; look.removeAttribute('aria-busy'); paint(); }
+      catch (e) { if (mine !== turn) return; asked = ''; sums = null; total.textContent = ''; look.replaceChildren(stateBox('error', errText(e)), button('Proovi uuesti', 'secondary-btn', null, draw)); }
     }
     function paint() {
       if (!sums) return;
@@ -352,5 +352,5 @@ export function renderOffer(ui, body, { draftId, today, back }) {
     paper.append(el('p', 'muted', `Prinditud seis: ${when(new Date().toISOString())}`));
     const head = el('div', 'catering-bar'); head.append(button('← Pakkumine', 'secondary-btn', 'kitchen-back', () => show(d.offer_id)), button('Prindi', 'primary-btn', 'kitchen-print', () => printPart(paper, paper.dataset.name))); box.replaceChildren(head, paper);
   }
-  return open();
+  open(); return { unsaved: () => dirty, resumed: () => {} };
 }
