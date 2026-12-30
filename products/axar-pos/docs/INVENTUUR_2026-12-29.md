@@ -54,7 +54,7 @@ tööjõukulu, SAFE, kassamenüü, cateringi sündmused, menüüd ja pakkumised,
 | T11 | Kõlblikkusaeg ja partii | mis läheb enne vanaks | hiljem, koos SAFE-ga |
 | T12 | Hinnasildid | pood ja vitriin | hiljem |
 | T13 | Kohtade võrdlus kõrvuti, eelarve | omaniku ülevaade | hiljem |
-| T14 | Tarnija hinna ajalugu ühes vaates | praegu ainult dokumentides | hiljem |
+| T14 | Tarnija hinna ajalugu ühes vaates | iga ost, ühiku hind ja muutus | tehtud 30.12 (Laoseis → kaup → Ostuhinnad) |
 | T15 | Kirja saatmine programmist | pakkumine ja arve kliendile | omanik: teenus ja aadress |
 | T16 | Puudumised, palgaandmed, lepingud | | PRIME (#398, #399) |
 

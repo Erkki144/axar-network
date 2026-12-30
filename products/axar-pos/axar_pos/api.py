@@ -4448,6 +4448,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Read-only: shown beside the price being typed, so a misplaced comma is seen at once."""
         return inventory.last_prices(s, who.tenant_id, item_id, warehouse_ids=_purchase_warehouses(s, who))
 
+    @app.get("/api/v1/inventory/items/{item_id}/price-history")
+    def inv_price_history(item_id: int, who: Stockkeeper, s: Db):
+        return inventory.price_history(s, who.tenant_id, item_id, warehouse_ids=_purchase_warehouses(s, who))
+
     @app.put("/api/v1/inventory/packs/{pack_id}")
     def inv_pack_update(pack_id: int, body: PackUpdateIn, who: Stockkeeper, s: Db):
         tenant_wide(who)                       # F125: it holds in every place
