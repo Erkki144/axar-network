@@ -209,3 +209,21 @@ def test_how_many_buttons_the_till_shows(browser, server, size, least):
     fits(page)
     page.reload()
     expect(page.locator("#tile-size")).to_have_attribute("aria-label", "Nuppude suurus: väikesed")                     # this till remembers
+
+
+def test_a_long_name_breaks_between_syllables_and_stays_one_word(browser, server):
+    """"Võicroissan t" stood on the phone (30.12). No piece of a word is cut by the edge of its button, and the name keeps its letters."""
+    for width in (360, 390):
+        page = browser.new_context(viewport={"width": width, "height": 844}).new_page()
+        page.goto(server.base)
+        page.wait_for_selector("#product-grid .product")
+        cut = page.evaluate("""() => [...document.querySelectorAll('#product-grid .product-name')].flatMap((n) => [...n.childNodes]
+            .filter((t) => { if (t.nodeType !== 3) return false; const r = document.createRange(); r.selectNodeContents(t);
+                             return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size > 1; }).map(() => n.textContent))""")
+        assert cut == []
+        assert page.locator(".product .soft").count() > 0
+        ends = [page.locator(q).evaluate("(e) => e.getBoundingClientRect().right") for q in ("#sold-out-mode", "#product-grid")]
+        assert ends[0] <= ends[1] + 0.5, ends                                            # the row above ends where the buttons end
+        assert "Võicroissant" in page.locator("#product-grid .product-name").all_text_contents()
+        assert "\u00ad" not in page.locator("#product-grid").aria_snapshot()
+        page.context.close()

@@ -152,3 +152,26 @@ def test_a_recipe_is_written_inside_a_catering_menu_and_the_cook_gets_the_event(
     expect(p.locator("#dish-times")).to_have_text("80 portsjonit")
     expect(p.locator("[data-good='Kartul'] strong")).to_have_text("16 kg")
     no_sideways(p)
+
+
+def test_a_recipe_is_drawn_whole_also_when_its_instructions_come_late(page):  # noqa: F811
+    """The heading stood there without a single ingredient until the instructions had arrived (30.12)."""
+    p = page
+    write_soup(p)
+    p.click("#recipe-save")
+    expect(p.locator("#recipe-editor")).to_contain_text("Kehtiv versioon 1")
+    p.evaluate("""() => { window.halves = 0; new MutationObserver(() => {
+        const e = document.querySelector('#recipe-editor');
+        if (e && e.textContent.includes('Kehtiv versioon') && !e.querySelector('.recipe-line')) window.halves += 1;
+    }).observe(document.body, { childList: true, subtree: true }); }""")
+    asked = []
+    def late(route):
+        asked.append(route.request.url)
+        p.wait_for_timeout(300)
+        route.continue_()
+    p.route("**/dish-card*", late)
+    tab(p, "items")
+    tab(p, "recipes")
+    expect(p.locator("#recipe-editor")).to_contain_text("Kehtiv versioon 1")
+    expect(p.locator("#recipe-lines .recipe-line .inv-qty").first).to_have_value("200")
+    assert asked and p.evaluate("window.halves") == 0
