@@ -121,6 +121,62 @@ SUMS = ("paid_seconds", "known_gross_cents", "known_employer_cost_cents", "missi
         "estimated_segments")
 
 
+def _totals(segments: list, shares: dict, days: list[date], now: datetime, settings) -> tuple[dict, set[str]]:
+    """The sums by carrier, day by day as the day's result counts them, and the shifts that have to be looked at again."""
+    totals: dict[wa.Carrier | None, dict] = {}
+    again: set[str] = set()
+    for day in days:
+        a, b = pa.business_window(day, settings)
+        for (_place, carrier), row in wa.labour_by_carrier(segments, shares, a, b, now.replace(microsecond=0)).items():
+            into = totals.setdefault(carrier, dict.fromkeys(SUMS, 0))
+            for name in SUMS:
+                into[name] += row[name]
+            again.update(row["to_review"])
+    return totals, again
+
+
+def of_event(s: Session, tenant: str, draft_id: str, now: datetime, settings) -> dict:
+    """What the approved working time gave to one event, over all its days: the same sums as in ``report``."""
+    named = select(Line.revision_id).where(Line.tenant_id == tenant, Line.draft_id == draft_id)
+    series = set(s.scalars(select(Revision.series_id).where(Revision.tenant_id == tenant, Revision.id.in_(named))))
+    work = {r.series_id: r for r in pa.latest_work(s, tenant, kind="attendance") if r.status != "cancelled"}
+    said = _latest(s, tenant, list(series & set(work)))
+    lines = _lines(s, tenant, [r.id for r in said.values()])
+    mine = {k: [x for x in lines.get(r.id, []) if x.draft_id == draft_id] for k, r in said.items()}
+    mine = {k: xs for k, xs in mine.items() if xs}
+    days = set()
+    for k in mine:
+        day, last = (services.business_date_for(t, settings) for t in (work[k].starts_at, work[k].ends_at or work[k].starts_at))
+        while day <= last:
+            days.add(day)
+            day += timedelta(days=1)
+    days = sorted(days)
+    out = {"totals": dict.fromkeys(SUMS, 0), "crew": [], "to_review": []}
+    if not mine:
+        return out
+    # A person's cents are rounded over their whole day, so the rest of these people's work of these days is needed as well.
+    staff = {work[k].staff_id for k in mine}
+    start, end = pa.business_window(days[0], settings)[0], pa.business_window(days[-1], settings)[1]
+    near = [r for r in work.values() if r.staff_id in staff and r.starts_at < end and (r.ends_at is None or r.ends_at > start)]
+    terms = {t.id: t for t in s.scalars(select(PeoplePayTerm).where(PeoplePayTerm.tenant_id == tenant,
+                                        PeoplePayTerm.id.in_({r.pay_term_id for r in near if r.pay_term_id})))}
+    told = _latest(s, tenant, [r.series_id for r in near])
+    all_lines = _lines(s, tenant, [r.id for r in told.values()])
+    shares = {k: [_share(x) for x in all_lines.get(r.id, [])] for k, r in told.items()}
+    totals, again = _totals([pa._segment(r, terms.get(r.pay_term_id)) for r in near], shares, days, now, settings)
+    out["totals"] = totals.get(wa.Carrier("event", draft_id), out["totals"])
+    people = dict(s.execute(select(Staff.id, Staff.display_name).where(Staff.tenant_id == tenant, Staff.id.in_(staff))).all())
+    crew: dict[str, int] = {}
+    for k, xs in mine.items():
+        if k in again:                                                  # the shift was corrected after it was divided
+            out["to_review"].append({"staff": people.get(work[k].staff_id), "business_date":
+                                     services.business_date_for(work[k].starts_at, settings).isoformat()})
+        else:
+            crew[work[k].staff_id] = crew.get(work[k].staff_id, 0) + sum(x.seconds for x in xs)
+    out["crew"] = sorted(({"staff": people.get(k), "seconds": n} for k, n in crew.items()), key=lambda x: (-x["seconds"], x["staff"] or ""))
+    return out
+
+
 def report(s: Session, tenant: str, first: date, days: int, now: datetime, settings) -> dict:
     last = first + timedelta(days=days - 1)
     start, end = pa.business_window(first, settings)[0], pa.business_window(last, settings)[1]
@@ -132,15 +188,7 @@ def report(s: Session, tenant: str, first: date, days: int, now: datetime, setti
     said = _latest(s, tenant, [r.series_id for r in work])
     lines = _lines(s, tenant, [r.id for r in said.values()])
     shares = {series: [_share(x) for x in lines.get(r.id, [])] for series, r in said.items()}
-    totals: dict[wa.Carrier | None, dict] = {}
-    again: set[str] = set()
-    for n in range(days):
-        a, b = pa.business_window(first + timedelta(days=n), settings)
-        for (_place, carrier), row in wa.labour_by_carrier(segments, shares, a, b, now.replace(microsecond=0)).items():
-            into = totals.setdefault(carrier, dict.fromkeys(SUMS, 0))
-            for name in SUMS:
-                into[name] += row[name]
-            again.update(row["to_review"])
+    totals, again = _totals(segments, shares, [first + timedelta(days=n) for n in range(days)], now, settings)
     people = dict(s.execute(select(Staff.id, Staff.display_name).where(Staff.tenant_id == tenant)).all())
     places = dict(s.execute(select(Location.id, Location.name).where(Location.tenant_id == tenant)).all())
     named = {x.draft_id for xs in lines.values() for x in xs if x.draft_id}

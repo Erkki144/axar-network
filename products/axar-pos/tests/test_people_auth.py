@@ -50,3 +50,23 @@ def test_a_session_that_runs_out_meanwhile_stops_the_rest(world, monkeypatch):
         {"request_key": f"runs-out-{h}", "staff_id": sid, "location_id": loc, "position": "kokk", "create_position": True, "kind": "plan",
          "starts_at": f"2026-03-16T{h:02d}:00:00Z", "ends_at": f"2026-03-16T{h + 1:02d}:00:00Z"} for h in (8, 10, 12)]}).json()
     assert len(out["saved"]) == 1 and [r["reason"] for r in out["refused"]] == ["your right to do this ended meanwhile"] * 2
+
+
+def test_an_events_work_shows_its_cost_to_the_owner_alone(world):
+    from test_event_result import estimate, event, planned
+    from axar_pos.models import CateringDraft
+    w=world; owner=w.admin()
+    event(w.app,"t-a","ev-rights"); planned(w.app,"t-a","ev-rights",estimate(),2)
+    with w.app.state.session_factory() as s:
+        here=s.get(CateringDraft,"ev-rights").location_id
+    there=next(i for i in (w.ids[("t-a","L1")],w.ids[("t-a","L2")]) if i!=here)
+    def manager(name,place):
+        sid=w.staff(owner,name,[("manager",place)],{here:"8133",there:"8134",None:"8135"}[place])
+        got=owner.put(f"/api/v1/admin/staff/{sid}/credentials",{"login":name.lower(),"password":MGR_PW}).json()
+        return w.admin(login=name.lower(),password=MGR_PW,secret=got["totp_secret"])
+    path="/api/v1/admin/catering/drafts/ev-rights/result"
+    assert owner.get(path).json()["money"] is True and "actual" in owner.get(path).json()
+    for who in (manager("Siin",here),manager("Kogu",None)):
+        seen=who.get(path); assert seen.status_code==200,seen.text
+        assert seen.json()["money"] is False and not {"actual","pay_missing","estimated"} & set(seen.json())
+    assert manager("Mujal",there).get(path).status_code==404

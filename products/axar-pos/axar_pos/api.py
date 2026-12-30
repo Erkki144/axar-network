@@ -3395,7 +3395,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         people_owner(who)
         return people_week.approve_clock(s, who, body, settings.clock)
 
-    from . import people_work_shares
+    from . import event_result, people_work_shares
 
     @app.get("/api/v1/admin/people/work-costs")
     def people_work_costs(date_from: date, who: Who, s: Db, days: Annotated[int, Query(ge=1, le=31)] = 1):
@@ -3404,6 +3404,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not 2000 <= date_from.year < 2099:
             raise HTTPException(422, "date is outside the calendar in use")
         return people_work_shares.report(s, who.tenant_id, date_from, days, settings.clock(), settings)
+
+    @app.get("/api/v1/admin/catering/drafts/{draft_id}/result")
+    def catering_event_result(draft_id: str, who: Who, s: Db):
+        """The saved estimate of an event beside the working time that was written for it. The hours are for whoever runs
+        the event's place, the cost of work for the owner alone: with one person at work it is that person's pay. Read-only."""
+        auth.require_admin(who, catering_drafts.draft(s, who, draft_id).location_id)
+        return event_result.result(s, who, draft_id, settings.clock(), settings, money=who.demo or "owner" in who.roles)
 
     @app.post("/api/v1/admin/people/work-shares", status_code=201)
     def people_work_share_save(body: people_work_shares.SharesIn, who: Who, s: Db):

@@ -376,7 +376,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
   }
 
   return {render,show,
-    openSection:(body,section)=>{view=HOME[section]||'week';target=section;return render(body);},
+    openSection:(body,section,d=null)=>{if(d){day=d;weekDay=d;}view=HOME[section]||'week';target=section;return render(body);},
     openWork:(body,series,d)=>{day=d||day;weekDay=day;view='work';
       pendingOpen=async(box,base)=>{const {data}=await call(API+'/work?business_date='+day);const row=data.find(r=>r.series_id===series&&r.status!=='cancelled');
         if(row&&box.isConnected)editor.open({host:box,data:base,row,day,saved:()=>saved('work')});};
