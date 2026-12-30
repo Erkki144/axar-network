@@ -8,11 +8,13 @@ P=axar-smoke-$$; WORK=$(mktemp -d); ENVF=$WORK/smoke.env; BK=$WORK/backups; PORT
 mkdir -p "$BK"
 rnd() { python3 -c 'import secrets;print(secrets.token_urlsafe(24))'; }
 KEY=$(python3 -c 'import base64,secrets;print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')
+BKEY=$(python3 -c 'import base64,secrets;print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')
 OWNERPW=$(rnd); APPPW=$(rnd)
 cat > "$ENVF" <<ENV
 AXAR_OWNER_DB_PASSWORD=$OWNERPW
 AXAR_APP_DB_PASSWORD=$APPPW
 AXAR_POS_SECRET_KEY=$KEY
+AXAR_BACKUP_KEY=$BKEY
 AXAR_PORT=$PORT
 AXAR_BACKUP_UID=$(id -u)
 AXAR_BACKUP_DIR=$BK
@@ -25,7 +27,7 @@ dc() { docker compose $AXAR_COMPOSE_ARGS "$@"; }
 pass=0; fail=0
 ok()  { pass=$((pass+1)); echo "PASS $1"; }
 bad() { fail=$((fail+1)); echo "FAIL $1"; }
-cleanup() { dc --profile tools --profile lan down -v --remove-orphans >/dev/null 2>&1 || true; docker image rm -f "axar-smoke:$$" axar-smoke:previous "axar-smoke-new:$$" "axar-smoke-bad:$$" >/dev/null 2>&1 || true; rm -rf "$WORK"; }
+cleanup() { dc --profile tools --profile lan down -v --remove-orphans >/dev/null 2>&1 || true; docker image rm -f "axar-smoke:$$" axar-smoke:previous "axar-smoke-new:$$" "axar-smoke-bad:$$" "axar-smoke-old:$$" "axar-smoke-keep:$$" >/dev/null 2>&1 || true; rm -rf "$WORK"; }
 trap cleanup EXIT
 
 if [ -z "${SMOKE_NO_BUILD:-}" ]; then dc build app; else docker image tag axar-pos:local "$AXAR_IMAGE"; fi
@@ -66,6 +68,26 @@ s=$(dc exec -T db psql -U axar_owner -d axar -tAc "select count(*) from tenants 
 ./backup.sh >"$WORK/bk.log" 2>&1 && ls "$BK"/*.dump.sha256 >/dev/null 2>&1 && ok "backup written with checksum" || bad "backup: $(tail -2 "$WORK/bk.log")"
 ./backup.sh drill >"$WORK/drill.log" 2>&1 && grep -q "restore drill OK" "$WORK/drill.log" && ok "restore drill OK" || bad "drill: $(tail -3 "$WORK/drill.log")"
 
+# the backup is encrypted, only its owner can read the files, and without the key it does not open
+f=$(ls -1 "$BK"/*.dump | head -1)
+[ "$(head -c 7 "$f")" = AXARBK1 ] && [ "$(head -c 7 "$f.manifest.json")" = AXARBK1 ] && ! grep -aqE 'PGDMP|Smoke' "$f" "$f.manifest.json" \
+  && ok "backup and manifest are encrypted" || bad "the backup is readable without the key"
+m=$(stat -c %a "$f" "$f.sha256" "$f.manifest.json" | sort -u)
+[ "$m" = 600 ] && ok "backup files are mode 600" || bad "backup file modes: $m"
+if dc --profile tools run --rm -e AXAR_POS_BACKUP_KEY= backup verify --dump "/backups/$(basename "$f")" >"$WORK/nokey.log" 2>&1; then bad "the backup opened without the key"
+else grep -q "is encrypted; set" "$WORK/nokey.log" && ok "without the key the backup does not open" || bad "no key: $(tail -1 "$WORK/nokey.log")"; fi
+
+# update.sh: a running version from before encrypted backups is not updated while a key is set
+printf 'FROM %s\nUSER root\nRUN sed -i "s/MAGIC/OLDER/g" /app/axar_pos/backup.py\nUSER axar\n' "$AXAR_IMAGE" | docker build -q -t "axar-smoke-old:$$" - >/dev/null
+docker image tag "$AXAR_IMAGE" "axar-smoke-keep:$$"; docker image tag "axar-smoke-old:$$" "$AXAR_IMAGE"
+dc up -d --no-build --wait --wait-timeout 120 app >/dev/null 2>&1
+n=$(ls -1 "$BK"/*.dump | wc -l); c=$(dc ps -q app)
+if AXAR_UPDATE_IMAGE="axar-smoke-keep:$$" ./update.sh >"$WORK/older.log" 2>&1; then bad "updated although going back was impossible"
+elif grep -q "Nothing was changed" "$WORK/older.log" && [ "$(dc ps -q app)" = "$c" ] && [ "$(ls -1 "$BK"/*.dump | wc -l)" = "$n" ]
+then ok "update refuses while the old version could not open the backup"; else bad "older version: $(tail -3 "$WORK/older.log")"; fi
+docker image tag "axar-smoke-keep:$$" "$AXAR_IMAGE"
+dc up -d --no-build --wait --wait-timeout 120 app >/dev/null 2>&1
+
 # update.sh: a good version comes in and the data stays; a bad one, which also spoils data, goes out again
 label() { docker inspect --format '{{index .Config.Labels "axar.smoke"}}' "$(dc ps -q app)"; }
 tenant() { dc exec -T db psql -U axar_owner -d axar -tAc "select name from tenants where id='smoke'"; }
@@ -104,7 +126,7 @@ else ok "LAN HTTPS untrusted without the root certificate"; fi
 rm -f axar-kohtvork-root.crt
 
 # 8 no secret appears in any container log
-if dc logs --no-color 2>&1 | grep -qF -e "$KEY" -e "$OWNERPW" -e "$APPPW"; then bad "a secret appears in logs"; else ok "no secret in logs"; fi
+if dc logs --no-color 2>&1 | grep -qF -e "$KEY" -e "$BKEY" -e "$OWNERPW" -e "$APPPW"; then bad "a secret appears in logs"; else ok "no secret in logs"; fi
 
 echo "smoke: $pass passed, $fail failed"
 [ "$fail" = 0 ]

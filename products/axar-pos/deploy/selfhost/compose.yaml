@@ -51,6 +51,7 @@ services:
     user: "${AXAR_BACKUP_UID:-10001}"
     environment:
       AXAR_POS_ADMIN_DATABASE_URL: postgresql+psycopg://axar_owner:${AXAR_OWNER_DB_PASSWORD}@db:5432/${AXAR_BACKUP_DB:-axar}
+      AXAR_POS_BACKUP_KEY: ${AXAR_BACKUP_KEY:-}      # set = backups are encrypted (README, "Varundus")
     volumes:
       - ${AXAR_BACKUP_DIR:-./backups}:/backups
     entrypoint: ["python", "-m", "axar_pos.backup"]
