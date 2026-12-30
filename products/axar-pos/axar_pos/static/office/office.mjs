@@ -721,7 +721,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const visible=TABS.filter(offered).map(([key,label])=>({key,label,group:officeGroup(key)||'Kontor'}));
     // Exact subview destinations, not a second registry; same owner/demo rules as the actual PEOPLE screen.
     if(offered(['people-costs'])) {
-      for(const [section,label] of [['week','Nädalagraafik'],['work','Tegelik tööaeg'],['pay','Palgatingimused'],['portal','Töötaja ligipääs'],['close','Päevatulemuse kinnitamine']])
+      for(const [section,label] of [['week','Nädalagraafik'],['work','Tegelik tööaeg'],['share','Milleks tööaeg kulus'],['pay','Palgatingimused'],['portal','Töötaja ligipääs'],['close','Päevatulemuse kinnitamine']])
         visible.push({key:'people:'+section,label,group:'Personal · '+officeLabel('people-costs'),tab:'people-costs',at:{peopleSection:section}});
       if(!me()?.demo&&me()?.roles?.includes('owner'))visible.push({key:'people:contracts',label:'Lepingud',group:'Personal · '+officeLabel('people-costs'),tab:'people-costs',at:{peopleSection:'contracts'}});
     }
