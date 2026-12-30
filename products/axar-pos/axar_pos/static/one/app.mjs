@@ -1881,6 +1881,29 @@ const menuShape = () => JSON.stringify([S.menuKnown, S.menu, S.menuProblem, S.pr
 let menuDrawn = '';
 let looseTiles = () => [];
 /** How big the product buttons of this till are: its screen and its hands decide, so the till keeps it, not the office. */
+/** A long word on a narrow button breaks between syllables, with a hyphen: "Kaneeli-saiake", not "Kaneelisaia ke".
+    The places are empty elements (the hyphen is drawn by the style sheet), so the name itself stays as it was written. */
+const VOWEL = 'aeiouõäöüy';
+function softBreaks(word) {
+  const w = word.toLocaleLowerCase('et'); const at = [];
+  if (w.length < 8 || !/^\p{L}+$/u.test(w)) return at;
+  for (let i = 2; i < w.length - 2; i += 1) {
+    if (VOWEL.includes(w[i]) || !VOWEL.includes(w[i + 1])) continue;               // a part begins with one consonant and a vowel …
+    const pair = /^[bcdfgkpt][lr]$/.test(w[i - 1] + w[i]) && VOWEL.includes(w[i - 2]) ? i - 1 : i;     // … or with cr, kl, pr
+    if (pair >= 2 && [...w.slice(0, pair)].some((x) => VOWEL.includes(x))) at.push(pair);
+  }
+  return at;
+}
+function softName(label) {
+  const name = el('span', 'product-name');
+  for (const piece of label.split(/(\s+|-)/)) {
+    let from = 0;
+    for (const i of softBreaks(piece)) { name.append(piece.slice(from, i), el('i', 'soft')); from = i; }
+    name.append(piece.slice(from));
+  }
+  return name;
+}
+
 const TILE_SIZES = [['small', 'väikesed'], ['medium', 'keskmised'], ['large', 'suured']];
 let chosenSize = null;
 const tileSize = () => {
@@ -1985,7 +2008,7 @@ function renderProductGrid(root) {
     }
     b.dataset.sku = (p.sku || '').toLocaleLowerCase('et');
     b.dataset.codes = [p, ...(p.variants ? variantsOf(p) : [])].flatMap((x) => x.barcodes).join(' ');
-    b.append(el('span', 'product-name', label), el('span', 'product-price'), el('span', 'product-left'));
+    b.append(softName(label), el('span', 'product-price'), el('span', 'product-left'));
     b.addEventListener('click', () => addProduct(p.id));
     paintProduct(p, b);
     return b;
