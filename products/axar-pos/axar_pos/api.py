@@ -1264,7 +1264,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise RuntimeError(f"unknown AXAR_POS_PROFILE {settings.profile!r}")
     if settings.profile == "pilot" and settings.pilot_problems():
         raise RuntimeError("refusing to start the pilot profile: " + "; ".join(settings.pilot_problems()))
-    admin_engine = make_engine(settings.admin_database_url or settings.database_url, settings.db_pool_timeout_s)
+    admin_engine = make_engine(settings.admin_database_url or settings.database_url, settings.db_pool_timeout_s,
+                               settings.local_key)
     admin_factory: sessionmaker[Session] = init_db(admin_engine)
     if settings.seed_demo_data:
         seed_demo(admin_factory)
