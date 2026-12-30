@@ -107,7 +107,8 @@ def test_a_changed_event_says_so_on_its_offer(page):
     page.click("#offer-save")
     page.wait_for_selector("#offer-sheet")
     page.click("#catering-offer-back")
-    page.fill("#catering-guests", "100")
+    expect(page.locator("#catering-guests")).to_have_value("96")          # loaded; until then the form is locked (inert),
+    page.fill("#catering-guests", "100")                                  # which stops a person but not ``fill``
     saved(page, 2)
     page.click("#catering-offer-open")
     expect(page.locator("#catering-offer")).to_contain_text("Sündmust on pärast seda pakkumist muudetud")
