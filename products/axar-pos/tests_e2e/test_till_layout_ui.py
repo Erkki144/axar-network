@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import expect
 
-from conftest import Server
+from conftest import Server, _page
 from test_cashier_ui import add, open_drawer, wait_quote
 
 PRODUCTS = ["Kohv", "Päevasupp", "Latte", "Tee", "Võileib", "Cappuccino", "Kaneelisaiake", "Raamat", "Õunamahl",
@@ -186,3 +186,20 @@ def test_a_table_order_shows_its_lines_beside_the_pay_buttons(browser, srv, w, h
     assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert p.evaluate("document.querySelector('.topbar').scrollWidth <= document.querySelector('.topbar').clientWidth")
     ctx.close()
+
+
+@pytest.mark.parametrize("width", [360, 390, 412])
+@pytest.mark.parametrize("locked_in", [False, True], ids=["demo", "signed-in"])
+def test_the_whole_heading_fits_a_phone(browser, server, width, locked_in):
+    """30.12: before the drawer was opened the help button was cut off at the edge of the screen."""
+    p = _page(browser, server, width, 800)
+    expect(p.locator("#open-drawer")).to_be_visible()
+    if locked_in:                                                  # what a signed-in cashier has there
+        p.evaluate("""() => { document.getElementById('lock-top').hidden = false;
+          document.getElementById('mode-pill').textContent = '● kassapidaja'; }""")
+    cut = p.evaluate("""() => [...document.querySelectorAll('.topbar button, .topbar .demo-pill, .topbar strong')]
+      .filter((e) => e.getClientRects().length)
+      .map((e) => [e.id, Math.round(e.getBoundingClientRect().left), Math.round(e.getBoundingClientRect().right)])
+      .filter(([, l, r]) => l < 0 || r > innerWidth)""")
+    assert cut == []
+    p.context.close()
