@@ -2226,7 +2226,7 @@ function renderProductGrid(root) {
 function comboTile(x, tone) {
   const b = el('button', 'product combo'); b.type = 'button'; b.dataset.tone = tone; b.dataset.group = b.dataset.category = 'komplektid'; b.dataset.combo = String(x.id);
   b.dataset.name = b.dataset.label = x.name.toLocaleLowerCase('et'); b.dataset.sku = b.dataset.codes = '';
-  b.append(el('span', 'product-name', x.name), el('span', 'product-price'));
+  b.append(softName(x.name), el('span', 'product-price'));
   b.addEventListener('click', () => addCombo(x.id));
   paintCombo(x, b);
   return b;
