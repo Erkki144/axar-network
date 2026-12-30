@@ -662,6 +662,38 @@ def last_prices_of(s: Session, tenant_id: str, item_ids: list[int], *,
             for r in s.execute(select(rows).where(rows.c.nth == 1).order_by(rows.c.place))]
 
 
+PRICE_HISTORY = 60
+
+
+def price_history(s: Session, tenant_id: str, item_id: int, *, warehouse_ids: set[int] | None = None) -> dict:
+    """Every purchase of these goods with a price, the newest first: the same prices as ``last_prices`` shows. A delivery
+    note and its invoice are one purchase (the invoice says the price). ``change_bp`` is against the purchase before from
+    the same supplier: two suppliers of the same goods do not make each other dearer."""
+    _item(s, tenant_id, item_id)
+    check, qty, net = _as_received(tenant_id)
+    rows = s.execute(select(SupplierDocument.id, SupplierDocument.matches_document_id, SupplierDocument.supplier_id, SupplierDocument.doc_no,
+                            SupplierDocument.doc_date, func.sum(net).label("net_cents"), func.sum(qty).label("qty_micro"))
+                     .join(SupplierDocumentLine, SupplierDocumentLine.document_id == SupplierDocument.id).outerjoin(*check)
+                     .where(SupplierDocument.tenant_id == tenant_id, SupplierDocumentLine.tenant_id == tenant_id,
+                            SupplierDocument.status == "posted", SupplierDocumentLine.item_id == item_id, net > 0, qty > 0,
+                            *_bought_for(tenant_id, warehouse_ids))
+                     .group_by(SupplierDocument.id)
+                     .order_by(SupplierDocument.doc_date.desc(), SupplierDocument.posted_at.desc(), SupplierDocument.id.desc())
+                     .limit(10 * PRICE_HISTORY)).all()
+    billed = {r.matches_document_id for r in rows} | set(s.scalars(select(SupplierInvoiceNote.note_id).where(
+        SupplierInvoiceNote.tenant_id == tenant_id, SupplierInvoiceNote.invoice_id.in_([r.id for r in rows]))))
+    out: list[dict] = []
+    before: dict[int, int] = {}
+    for r in reversed([r for r in rows if r.id not in billed]):
+        cost, old = _unit_cost_micro(r.net_cents, r.qty_micro), before.get(r.supplier_id)
+        out.append({"document_id": r.id, "supplier_id": r.supplier_id, "doc_no": r.doc_no, "doc_date": r.doc_date.isoformat(),
+                    "qty_micro": int(r.qty_micro), "net_cents": int(r.net_cents), "unit_cost_micro": cost,
+                    "change_bp": None if not old else round((cost - old) * 10_000 / old)})
+        before[r.supplier_id] = cost
+    out.reverse()
+    return {"rows": out[:PRICE_HISTORY], "more": len(out) > PRICE_HISTORY or len(rows) == 10 * PRICE_HISTORY}
+
+
 def update_pack(s: Session, tenant_id: str, pack_id: int, *, name: str | None = None,
                 active: bool | None = None) -> ItemPack:
     """Only the label and the active flag change; size, codes and item are history."""

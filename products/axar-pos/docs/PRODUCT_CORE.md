@@ -38,7 +38,7 @@ Tahud (mitte puu): tooteliik/sort, töötlemisvorm, säilitus, allergeenid – k
 | S2 | vastuvõtu kontroll rida-realt: OK / puudu / kahjustatud / üle, lattu läheb saabunu, pretensioon | programmeeritud, testitud (#199); originaal kõrval → koos OCR-iga |
 | **G1** | laokaupade rühmapuu (tooraine / pooltoode / müügikaup / pakend), kaubaregister „Kaubad“, hulgi ümberpaigutus eelvaatega | **programmeeritud, testitud (see haru)** |
 | G2 | müügi- ja aruandlusklassifikatsioon eraldi kassamenüüst (sama toode mitmes menüüs), rühma vaikeseaded kontrollitud pärilikkusega | kavandatud; vaikeseadete pärilikkus → **[OTSUS]** |
-| S3 | ostuhinna ajalugu tarnija + pakendi kaupa, hinnamuutuse mõju retseptidele | kavandatud |
+| S3 | ostuhinna ajalugu tarnija + pakendi kaupa, hinnamuutuse mõju retseptidele | ajalugu tarnija kaupa tehtud (laokaart); pakendi kaupa ja mõju retseptidele kavandatud |
 | S4 | toorainegrupid + retseptipõhine asendatavus | kavandatud, vajab **[OTSUS]** grupeerimise reeglid |
 | S5 | allergeenid/säilitus kaubakaardil (ühtne tootekaart) | kavandatud, toiduohutus → **[OTSUS]** |
 | S6 | duplikaatide avastus (sarnased kaubad meie registris) – ainult soovitused | kavandatud |

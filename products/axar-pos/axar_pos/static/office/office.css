@@ -90,6 +90,16 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .report-scroll { overflow-x: auto; }
 .report-table { width: 100%; max-width: 760px; border-collapse: collapse; font-size: 16px; margin-top: 10px; }
 .report-table th, .report-table td { padding: 10px 8px; border-bottom: 1px solid var(--page); text-align: left; vertical-align: top; }
+#sales-givers tbody :is(th, td) { vertical-align: middle; }
+.report-table tfoot :is(th, td) { font-weight: 700; border-top: 2px solid var(--line); }
+.inv-dearer { color: var(--bad); font-weight: 700; }
+.sales-now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0 0 8px; } .sales-now > p { margin: 0; }
+@media (max-width: 640px) {
+  .vat-table thead { display: none; } .vat-table tr { display: block; padding: 6px 0; }
+  .vat-table :is(tbody, tfoot) :is(th, td) { display: flex; justify-content: space-between; gap: 12px; padding: 4px 8px; border: 0; }
+  .vat-table td::before { content: attr(data-label); font-weight: 400; color: var(--muted); }
+  .vat-table tr + tr, .vat-table tfoot tr { border-top: 1px solid var(--line); }
+}
 .report-table thead th { font-size: 13px; color: var(--muted); }
 .report-table tbody th { font-weight: 600; overflow-wrap: anywhere; }
 .report-table small { display: block; font-weight: 400; color: var(--muted); }
@@ -309,6 +319,13 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .cnt-saved { display: block; min-height: 20px; margin: 0 0 8px; }
 .cnt-saved.bad { color: var(--bad); font-weight: 700; }
 .cnt-add { margin: 8px 8px 0 0; }
+.cnt-say { max-width: 760px; margin: 0 0 12px; } .cnt-say > .inv-field { width: 100%; }
+.cnt-say textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; }
+.cnt-heard { list-style: none; margin: 8px 0; padding: 0; }
+.cnt-heard li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.cnt-heard select { max-width: 100%; min-height: var(--ctl, 48px); }
+.cnt-why { color: var(--bad); }
+.cnt-ask { display: inline-flex; align-items: center; gap: 8px; min-height: var(--ctl, 48px); }
 .cnt-review { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
 .cnt-review .primary-btn { margin-top: 8px; }
 .cnt-largest { margin: 4px 0 12px; padding-left: 20px; line-height: 1.7; }
