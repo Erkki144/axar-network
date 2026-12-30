@@ -10,6 +10,7 @@
 //   of the tenant sees the same bill. Each edit is a compare-and-swap on the
 //   order version, so a stale device gets 409 and reloads instead of
 //   overwriting; paying a bill closes it in the same server transaction.
+import { TONES, groupTones } from '../ui-shared/menu-tones.mjs';
 import { clockPanel, clockUnsure } from './people-clock.mjs';
 import { clock, day, setZone, today, when } from './dates.mjs';
 import { createDishView } from './dish-view.mjs';
@@ -54,7 +55,6 @@ const VIEW_MODES = ['express', 'tables', 'kitchen', 'pickup', 'manager'];
 const PENDING_PATHS = [/^\/api\/v1\/sales\/cash$/, /^\/api\/v1\/sales\/[0-9a-f-]{36}\/refunds$/,
   /^\/api\/v1\/orders\/[0-9a-f-]{36}\/pay-cash$/, /^\/api\/v1\/orders\/[0-9a-f-]{36}\/payments$/,
   /^\/api\/v1\/drawer\/\d+\/movements$/];
-const TONES = ['sand', 'rose', 'sky', 'mint', 'lilac'];
 const ICONS = { Kohv: ['☕', 'sand'], Toit: ['🥐', 'rose'], Joogid: ['💧', 'sky'], Muud: ['📦', 'lilac'] };
 
 // ------------------------------------------------------------------ HTTP layer
@@ -1777,6 +1777,14 @@ function activateMode(next) {
 /** What the tiles are built from: also the published menu's own order and names, and its warning. The price and „otsas“ are left out: paintProduct writes them on the tiles that stand. */
 const menuShape = () => JSON.stringify([S.menuKnown, S.menu, S.menuProblem, S.products.map((p) => ({ ...p, price_cents: 0, sold_out: false }))]);
 let menuDrawn = '';
+let looseTiles = () => [];
+/** How big the product buttons of this till are: its screen and its hands decide, so the till keeps it, not the office. */
+const TILE_SIZES = [['small', 'väikesed'], ['medium', 'keskmised'], ['large', 'suured']];
+let chosenSize = null;
+const tileSize = () => {
+  if (chosenSize == null) { try { chosenSize = localStorage.getItem('axar.one.tiles'); } catch { /* not kept here */ } }
+  return TILE_SIZES.some(([k]) => k === chosenSize) ? chosenSize : 'medium';
+};
 
 function renderProductGrid(root) {
   menuDrawn = menuShape();
@@ -1790,7 +1798,14 @@ function renderProductGrid(root) {
   const mark = el('button', `outline-button sold-out-toggle${S.markSoldOut ? ' active' : ''}`, S.markSoldOut ? 'Lõpeta saadavuse muutmine' : 'Toodete saadavus');
   mark.type = 'button'; mark.id = 'sold-out-mode'; mark.setAttribute('aria-pressed', String(S.markSoldOut));
   mark.addEventListener('click', () => { S.markSoldOut = !S.markSoldOut; const r = $('product-module'); const parent = r.parentNode; r.remove(); renderProductGrid(parent); });
-  toolbar.append(head, search, mark);
+  const size = el('button', 'outline-button tile-size'); size.type = 'button'; size.id = 'tile-size';
+  const says = () => { const [, word] = TILE_SIZES.find(([k]) => k === tileSize()); size.replaceChildren(el('span', 'tile-size-icon', '▦'), el('span', 'tile-size-word', `Nupud: ${word}`)); size.setAttribute('aria-label', `Nuppude suurus: ${word}`); size.title = 'Nuppude suurus sellel kassal'; };
+  size.addEventListener('click', () => {
+    const at = TILE_SIZES.findIndex(([k]) => k === tileSize()); chosenSize = TILE_SIZES[(at + 1) % TILE_SIZES.length][0];
+    try { localStorage.setItem('axar.one.tiles', chosenSize); } catch { /* this till cannot keep it: it holds until the page is closed */ }
+    grid.dataset.size = chosenSize; says();
+  });
+  says(); toolbar.append(head, search, size, mark);
   const note = el('p', 'sold-out-note', S.markSoldOut ? 'Puuduta toodet, mis on otsas – või otsas toodet, mis on jälle müügis. Muudatus kehtib kõigis selle koha kassades.' : '');
   note.id = 'sold-out-note'; note.setAttribute('role', 'status'); note.hidden = !S.markSoldOut;
   const cats = el('div', 'category-bar'); cats.id = 'category-bar';
@@ -1807,8 +1822,7 @@ function renderProductGrid(root) {
     const retry = el('button', 'outline-button', 'Proovi uuesti'); retry.type = 'button';
     retry.addEventListener('click', refreshSoldOut); warning.append(retry);
   }
-  wrapper.append(toolbar, warning, note, cats, grid);
-  root.append(wrapper);
+  grid.dataset.size = tileSize(); root.append(wrapper);
   // A published menu says its own groups; without one the groups stand as in the office, those without a group
   // of the office by name and „Muud“ last. Either way the grid and the buttons keep the same order.
   const layout = S.menu ? new Map(S.menu.layout.groups.map(g => [g.key, g])) : null;
@@ -1822,21 +1836,33 @@ function renderProductGrid(root) {
   const goods = S.products.filter((p) => !p.extra), extras = S.markSoldOut ? S.products.filter((p) => p.extra) : [];
   for (const p of goods) place.set(p.category, Math.min(place.get(p.category) ?? Infinity, p.category_place ?? Infinity));
   const groups = layout
-    ? [...layout.values()].map(g => ({key: 'menu:' + g.key, label: ancestry(g.key).map(x => x.label).join(' › ')}))
+    ? [...layout.values()].map(g => ({key: 'menu:' + g.key, label: ancestry(g.key).map(x => x.label).join(' › '), short: g.label, under: g.parent_key == null ? null : 'menu:' + g.parent_key}))
     : [...place.keys()].sort((a, b) => (place.get(a) === place.get(b) ? 0 : place.get(a) - place.get(b))
       || (a === 'Muud') - (b === 'Muud') || a.localeCompare(b, 'et')).map(c => ({key: c, label: c}));
   if (extras.length) groups.push({key: 'lisandid', label: 'Lisandid'});
+  const byId = new Map(S.products.map(p => [p.id, p]));
   const categories = [{key: 'Kõik', label: 'Kõik'}, ...groups];
   if (!categories.some(c => c.key === S.category)) S.category = 'Kõik';      // its last product is gone: no empty menu
-  for (const c of categories) {
-    const b = el('button', `category-btn${c.key === S.category ? ' active' : ''}`, c.label); b.type = 'button';
-    b.dataset.groupKey = c.key;
-    b.addEventListener('click', () => { S.category = c.key; cats.querySelectorAll('button').forEach(x => x.classList.toggle('active', x.dataset.groupKey === c.key)); filterProducts(); });
-    cats.append(b);
-  }
-  const byId = new Map(S.products.map(p => [p.id, p]));
+  // The groups of the menu stand in one row; the groups inside the chosen one come under it.
+  const under = el('div', 'category-bar sub'); under.id = 'subcategory-bar';
+  const above = (key) => groups.find((g) => g.key === key)?.under ?? null;
+  const rootOf = (key) => { let k = key; while (above(k) != null) k = above(k); return k; };
+  const mark2 = () => {
+    const root = rootOf(S.category), kids = groups.filter((g) => g.under != null && g.under === (groups.some((x) => x.under === S.category) ? S.category : above(S.category)));
+    cats.querySelectorAll('button').forEach((x) => { x.classList.toggle('active', x.dataset.groupKey === root); x.setAttribute('aria-pressed', String(x.dataset.groupKey === root)); });
+    const up = kids[0]?.under;
+    under.replaceChildren(...(up ? [{ key: up, label: 'Kõik siin' }, ...kids.map((g) => ({ key: g.key, label: g.short }))] : []).map(tab)); under.hidden = !up;
+    under.querySelectorAll('button').forEach((x) => { x.classList.toggle('active', x.dataset.groupKey === S.category); x.setAttribute('aria-pressed', String(x.dataset.groupKey === S.category)); });
+  };
+  const tab = (c) => {
+    const b = el('button', 'category-btn', c.short && c.under == null ? c.short : c.label); b.type = 'button'; b.dataset.groupKey = c.key;
+    b.addEventListener('click', () => { S.category = c.key; mark2(); filterProducts(); });
+    return b;
+  };
+  cats.append(...categories.filter((c) => c.under == null).map(tab)); mark2();
   const at = new Map(groups.map((g, i) => [g.key, i]));
-  const tone = new Map(groups.map((g, i) => [g.key, ICONS[g.key]?.[1] || TONES[i % TONES.length]]));
+  const own = layout ? groupTones(S.menu.layout) : null;
+  const tone = new Map(groups.map((g, i) => [g.key, own?.get(g.key.slice(5)) || ICONS[g.key]?.[1] || TONES[i % TONES.length]]));
   // The order inside a group: as published, else by name. A product whose offer is gone has no tile (never invent a price).
   const entries = layout
     ? S.menu.layout.placements.map(placement => ({p: byId.get(placement.product_id), placement, group: 'menu:' + placement.group_key}))
@@ -1846,10 +1872,9 @@ function renderProductGrid(root) {
       .sort((a, b) => at.get(a.group) - at.get(b.group) || a.p.name.localeCompare(b.p.name, 'et') || a.p.id - b.p.id);
   entries.push(...extras.map(p => ({p, placement: null, group: 'lisandid'})));
   let shown = null;
-  for (const {p, placement, group} of entries) {
-    if (group !== shown) { shown = group; const h = el('h3', 'menu-group', groups[at.get(group)].label); h.dataset.group = group; grid.append(h); }
+  const tileOf = ({p, placement, group}) => {
     const label = placement ? placement.label : p.name;
-    const b = el('button', 'product'); b.dataset.tone = tone.get(group); b.dataset.group = group; b.type = 'button';
+    const b = el('button', 'product'); b.dataset.tone = placement?.tone || tone.get(group); b.dataset.group = group; b.type = 'button';
     b.dataset.product = String(p.id); b.dataset.category = placement ? p.category : group; b.dataset.name = p.name.toLocaleLowerCase('et');
     b.dataset.label = label.toLocaleLowerCase('et');
     if (placement) {
@@ -1860,9 +1885,20 @@ function renderProductGrid(root) {
     b.dataset.codes = [p, ...(p.variants ? variantsOf(p) : [])].flatMap((x) => x.barcodes).join(' ');
     b.append(el('span', 'product-name', label), el('span', 'product-price'), el('span', 'product-left'));
     b.addEventListener('click', () => addProduct(p.id));
-    grid.append(b);
     paintProduct(p, b);
+    return b;
+  };
+  for (const x of entries) {
+    if (x.group !== shown) { shown = x.group; const h = el('h3', 'menu-group', groups[at.get(shown)].label); h.dataset.group = shown; grid.append(h); }
+    grid.append(tileOf(x));
   }
+  // On sale here, but the office gave it no button: the search finds it, and its „otsas“ can be marked.
+  const placed = new Set(layout ? S.menu.layout.placements.map((x) => x.product_id) : []);
+  const loose = !layout ? [] : goods.filter((p) => !placed.has(p.id) && !(p.variant_of_id && byId.has(p.variant_of_id)))
+    .sort((a, b) => a.name.localeCompare(b.name, 'et') || a.id - b.id);
+  tone.set('nuputa', 'plain');
+  looseTiles = () => loose.map((p) => tileOf({ p, placement: null, group: 'nuputa' }));
+  wrapper.append(toolbar, warning, note, cats, under, grid);
   input.addEventListener('input', filterProducts);
   input.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || event.isComposing || event.repeat) return;
@@ -1925,9 +1961,11 @@ function filterProducts() {
   if (!input) return;
   const q = input.value.toLocaleLowerCase('et').trim();
   let visible = 0;
+  const wanted = Boolean(q) || S.markSoldOut, there = document.querySelectorAll('#product-grid .product[data-group="nuputa"]');
+  if (wanted && !there.length) $('product-grid').append(...looseTiles()); else if (!wanted) there.forEach((b) => b.remove());
   document.querySelectorAll('#product-grid .product').forEach((b) => {
     const inGroup = S.category === 'Kõik' || (S.menu ? (b.dataset.groupPath || b.dataset.group).split(' ').includes(S.category) : S.category === b.dataset.category);
-    const ok = inGroup && (b.dataset.name.includes(q) || b.dataset.label.includes(q) || b.dataset.sku.includes(q)
+    const ok = (inGroup || (b.dataset.group === 'nuputa' && q)) && (b.dataset.name.includes(q) || b.dataset.label.includes(q) || b.dataset.sku.includes(q)
       || (q.length >= 4 && b.dataset.codes.split(' ').some((c) => c.startsWith(q))));
     b.hidden = !ok; if (ok) visible++;
   });
