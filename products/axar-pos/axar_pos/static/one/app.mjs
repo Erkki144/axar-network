@@ -2444,6 +2444,8 @@ async function reloadOrder() {
     const { data } = await api(`/api/v1/orders/${cur.id}`);
     if (S.order?.id !== data.id) return;
     if (!['open', 'partially_paid'].includes(data.status)) {
+      // Closed by the payment that this till is making: the news of it may come before its own answer, which says what is next.
+      if (S.bill?.orderId === data.id && ['sending', 'unconfirmed'].includes(S.bill.state)) return;
       S.order = null; S.tableId = null; S.orderGen++; saveView();
       setOrderMessage(data.status === 'merged' ? `${data.table_name}: arve liideti teise laua arvega (teises seadmes).`
         : data.status === 'voided' ? `${data.table_name}: tühi arve on suletud ja laud vaba.`
