@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import allergens, catering_drafts, catering_offer, catering_preview, journal, services
+from . import allergens, catering_drafts, catering_offer, catering_preview, dishes, journal, services
 from .catering_drafts import canonical, digest
 from .models import CateringDraft, CateringDraftRevision, CateringOfferMark, CateringOfferRevision, Location, Staff, Tenant
 from .money import vat_from_gross
@@ -60,6 +60,13 @@ class Fee(Strict):
     name: Name
     gross_cents: Annotated[int, Field(strict=True, ge=1, le=100_000_000)]
     tax_category: Literal["standard", "reduced", "zero"] = "standard"
+
+
+class SumsIn(Strict):
+    """What the sums of an offer depend on; the rest of the page is words."""
+    options: Annotated[list[Option], Field(min_length=1, max_length=3)]
+    fees: Annotated[list[Fee], Field(max_length=10)] = Field(default_factory=list)
+    advance_bp: Annotated[int, Field(strict=True, ge=0, le=10_000)] = 0
 
 
 class OfferIn(Strict):
@@ -141,8 +148,8 @@ def _allergens(s: Session, tenant_id: str, estimate: dict, on: date) -> dict[int
             for p in allergens.overview(s, tenant_id, on)["products"] if p["product_id"] in ids}
 
 
-def _sheet(s: Session, who, body: OfferIn) -> tuple[dict, dict, int]:
-    """The client's page, what only we see of it, and the place."""
+def _sums(s: Session, who, body: OfferIn | SumsIn) -> tuple[dict, dict, int]:
+    """The options with every sum, what only we see of them, and the place."""
     if len({o.draft_id for o in body.options}) != len(body.options):
         raise services.Conflict("the same event is twice in the offer")
     found = [catering_drafts.detail(s, who, o.draft_id, o.revision) for o in body.options]
@@ -160,12 +167,14 @@ def _sheet(s: Session, who, body: OfferIn) -> tuple[dict, dict, int]:
     for ask, d in zip(body.options, found, strict=True):
         shown = catering_offer.offer(s, who, ask.draft_id, ask.revision)
         known = _allergens(s, who.tenant_id, d["estimate"], on)
+        looks = dishes.first_pictures(s, who.tenant_id, {r["product_id"] for r in d["estimate"]["menu"]})
         ids = {}
         for r in d["estimate"]["menu"]:
             ids.setdefault(r.get("section") or "other", []).append(r["product_id"])
         for sec in shown["sections"]:
             for line, pid in zip(sec["lines"], ids[sec["section"]], strict=True):
                 line["allergens"] = known.get(pid, {"contains": [], "known": False})
+                line["picture"] = looks.get(pid)
         by_rate = {v["vat_rate_bp"]: dict(v) for v in shown["vat"]}
         for f in fees:
             sums = by_rate.setdefault(f["vat_rate_bp"], {"vat_rate_bp": f["vat_rate_bp"], "net_cents": 0, "vat_cents": 0})
@@ -182,12 +191,22 @@ def _sheet(s: Session, who, body: OfferIn) -> tuple[dict, dict, int]:
         left = d["estimate"]["estimated_result_cents"]
         internal.append({"draft_id": ask.draft_id, "revision": ask.revision, "missing_costs": d["estimate"]["missing_costs"],
                          "result_cents": None if left is None else left + fee_net})
+    return {"event_date": found[0]["event_date"], "fees": fees, "options": options}, {"options": internal}, location_id
+
+
+def _sheet(s: Session, who, body: OfferIn) -> tuple[dict, dict, int]:
+    """The client's page, what only we see of it, and the place."""
+    sums, internal, location_id = _sums(s, who, body)
     given = body.model_dump(mode="json")
     sheet = {k: given[k] for k in ("client", "seller", "valid_until", "starts", "ends", "venue", "service", "intro", "terms",
                                    "advance_bp", "advance_until", "balance_days")}
-    sheet |= {"company": s.get(Tenant, who.tenant_id).name, "place": s.get(Location, location_id).name,
-              "event_date": found[0]["event_date"], "fees": fees, "options": options}
-    return sheet, {"options": internal}, location_id
+    sheet |= {"company": s.get(Tenant, who.tenant_id).name, "place": s.get(Location, location_id).name} | sums
+    return sheet, internal, location_id
+
+
+def look(s: Session, who, body: SumsIn) -> dict:
+    """The same sums as the saved offer will have, while it is being written. Nothing is kept."""
+    return _sums(s, who, body)[0]
 
 
 def _out(s: Session, who, r: CateringOfferRevision, rows, marks) -> dict:
@@ -333,6 +352,19 @@ def of_events(s: Session, who, draft_ids: list[str], today: date) -> dict[str, d
     return out
 
 
+def _clients(s: Session, who) -> list[dict]:
+    """Whom offers were made to before, the newest first and each name once: typed one time only."""
+    R, out = CateringOfferRevision, {}
+    stmt = select(R).where(R.tenant_id == who.tenant_id)
+    visible = who.visible_locations()
+    if visible is not None:
+        stmt = stmt.where(R.location_id.in_(visible))
+    for r in s.scalars(stmt.order_by(R.created_at.desc(), R.revision.desc(), R.id.desc()).limit(300)):
+        client = _payload(r)["request"]["client"]
+        out.setdefault(client["name"].strip().casefold(), client)
+    return list(out.values())
+
+
 def start(s: Session, who, draft_id: str, today: date) -> dict:
     """What a new offer begins with: the seller and the terms of the last offer of this place, so they are typed once."""
     d = catering_drafts.detail(s, who, draft_id, None)
@@ -344,7 +376,7 @@ def start(s: Session, who, draft_id: str, today: date) -> dict:
               for x in catering_drafts.listing(s, who, None, 200, when="upcoming", today=today)
               if x["location_id"] == d["location_id"] and x["event_date"] == d["event_date"] and x["draft_id"] != draft_id]
     return {"draft": {k: d[k] for k in ("draft_id", "revision", "title", "guests", "event_date", "gross_per_guest_cents")},
-            "same_day": others, "offer": of_events(s, who, [draft_id], today).get(draft_id),
+            "clients": _clients(s, who), "same_day": others, "offer": of_events(s, who, [draft_id], today).get(draft_id),
             "rates": {k: services.tax_rate_for(s, k, date.fromisoformat(d["event_date"])) for k in ("standard", "reduced", "zero")},
             "seller": was.get("seller") or {"name": s.get(Tenant, who.tenant_id).name},
             "terms": was.get("terms", ""), "intro": was.get("intro", ""), "advance_bp": was.get("advance_bp", 0),

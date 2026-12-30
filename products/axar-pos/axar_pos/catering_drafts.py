@@ -161,6 +161,21 @@ def listing(s: Session, who, q: str | None, limit: int, *, when: str = "all", to
     return [result(d,r,include_payload=False) for d,r in s.execute(stmt.order_by(*order).limit(limit))]
 
 
+def used_sections(s: Session, who) -> dict[int, str]:
+    """The course each dish stood in the last time an event had it: where it is offered to go the next time."""
+    R, D = CateringDraftRevision, CateringDraft
+    stmt = select(R).join(D, (D.tenant_id == R.tenant_id) & (D.id == R.draft_id)).where(R.tenant_id == who.tenant_id)
+    visible = who.visible_locations()
+    if visible is not None:
+        stmt = stmt.where(D.location_id.in_(visible))
+    out: dict[int, str] = {}
+    for r in s.scalars(stmt.order_by(R.created_at.desc(), R.revision.desc(), R.id.desc()).limit(100)):
+        for line in json.loads(r.payload_json).get("request", {}).get("lines", []):
+            if line.get("section"):
+                out.setdefault(line["product_id"], line["section"])
+    return out
+
+
 def detail(s: Session, who, ident: str, revision: int | None):
     d=draft(s,who,ident)
     if revision is None:

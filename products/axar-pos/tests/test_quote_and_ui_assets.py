@@ -102,7 +102,7 @@ def test_ui_has_no_client_side_money_authority():
         # CATERING (#408): figures to look at, an event's estimate, named menus; no money, stock or booking
         # a dish's steps and pictures (30.12): no stock, no money
         "`${P}/dish-card`", "`${P}/dish-pictures`", "`${P}/dish-pictures/${p}/${what}`",
-        "`${P}/preview`", "`${P}/drafts`", "`${P}/menus`", "`${P}/menus`",
+        "`${P}/offers/look`", "`${P}/preview`", "`${P}/drafts`", "`${P}/menus`", "`${P}/menus`",
         # PEOPLE office (API = /api/v1/admin/people): shifts, clock time, a new job name; working time, no money
         "`${API}/clock-approve`", "`${API}/clock-review`", "`${API}/positions`", "`${API}/work-batch`", "`${API}/work-batch`", "`${API}/work-shares`", "`${API}/work`", "`${API}/work`",
         # identity (RFC-0002): enrol, PIN login, logout, two step-up approvals

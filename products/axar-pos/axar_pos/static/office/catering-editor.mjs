@@ -13,7 +13,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   const box = el('div', 'catering-workspace'); box.id = 'catering';
   const rows = []; const costInputs = new Map();
   let saved = null;                                        // { id, revision } of the event on the server
-  let version = 0, estimate = null, dirty = false, saving = false, pendingSave = null, timer = 0, section = 'main', group = null, asking = null;
+  let version = 0, estimate = null, dirty = false, saving = false, pendingSave = null, timer = 0, section = '', group = null, asking = null;
 
   const input = (id, value, type = 'text') => { const i = el('input'); if (id) i.id = id; i.type = type; i.value = value; return i; };
   const select = (id, values, value) => {
@@ -27,10 +27,11 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   const title = input('catering-title', ''); title.maxLength = 160; title.placeholder = 'Näiteks: Kase 50. sünnipäev';
   title.addEventListener('input', () => { dirty = true; leaving = false; msg.textContent = ''; state(); });
   const guests = watch(input('catering-guests', '', 'number')); guests.min = '1'; guests.max = '10000'; guests.inputMode = 'numeric';
-  const date = watch(input('catering-day', meta.today, 'date')); date.min = meta.today;
+  const date = watch(input('catering-day', '', 'date')); date.min = meta.today;            // today is almost never the day of the party
   const warehouse = watch(select('catering-warehouse', warehouses.map((w) => [w.id, w.name]), (warehouses.find((w) => w.is_default) || warehouses[0])?.id));
   const about = el('div', 'catering-grid catering-about');
-  about.append(field('Sündmuse nimi', title), field('Kuupäev', date), field('Külalisi', guests), field('Ladu, kust kaup tuleb', warehouse));
+  const fromWhere = field('Ladu, kust kaup tuleb', warehouse); fromWhere.hidden = warehouses.length < 2;
+  about.append(field('Sündmuse nimi', title), field('Kuupäev', date), field('Külalisi', guests), fromWhere);
 
   // ------------------------------------------------------------ the menu
   const menu = el('div', 'catering-lines'); menu.id = 'catering-lines';
@@ -39,8 +40,8 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     const h = el('h3', null, label); part.append(h); menu.append(part); return [key, part];
   }));
   const heads = el('div', 'catering-line catering-heads'); heads.setAttribute('aria-hidden', 'true');
-  heads.append(...['Roog', 'Kogus', 'Arvestus', 'Ühiku hind KM-ga', 'Käik', ''].map((t) => el('span', null, t))); menu.prepend(heads);
-  const nothing = el('p', 'muted', 'Menüü on tühi. Vali menüümall või lisa roogi allpool.'); menu.append(nothing);
+  heads.append(...['Roog', 'Kogus', 'Arvestus', 'Hind KM-ga', 'Kokku', ''].map((t) => el('span', null, t))); menu.prepend(heads);
+  const nothing = el('p', 'muted', 'Menüü on tühi.'); menu.append(nothing);
 
   function place(model) { courses.get(model.section.value).append(model.row); shape(); }
   function shape() { for (const part of courses.values()) part.hidden = !part.querySelector('.catering-line'); nothing.hidden = rows.length > 0; heads.hidden = !rows.length; }
@@ -51,17 +52,24 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     const basis = watch(select(null, [['per_guest', 'inimese kohta'], ['fixed', 'kokku']], from?.basis));
     const price = watch(input(null, from?.proposed_unit_gross_cents == null ? '' : centsToInput(from.proposed_unit_gross_cents)));
     price.inputMode = 'decimal'; price.placeholder = p.price_cents ? centsToInput(p.price_cents) : 'Hind puudub';
-    const course = select(null, SECTIONS, from ? from.section || 'other' : section);
+    const course = select(null, SECTIONS, from ? from.section || 'other' : section || courseOf(p));
+    if (focus) { const same = rows.find((r) => r.p.id === p.id && r.section.value === course.value); if (same) { pickMsg.textContent = `${p.name} on juba menüüs. Muuda kogust.`; same.count.focus(); same.count.select(); return; } }
     const sum = el('span', 'catering-sum num'); const model = { p, count, basis, price, section: course, row, sum };
     course.addEventListener('change', () => { place(model); course.focus(); changed(); });
-    const off = button('✕', 'secondary-btn catering-off', null, () => { rows.splice(rows.indexOf(model), 1); row.remove(); shape(); changed(); });
+    const off = button('Eemalda', 'secondary-btn', null, () => { rows.splice(rows.indexOf(model), 1); row.remove(); shape(); changed(); });
     off.setAttribute('aria-label', `Eemalda: ${p.name}`);
-    const dish = el('div', 'catering-name'); dish.append(el('strong', null, p.name));
-    const how = button('Retsept ja pildid', 'link-btn row-link', null, () => dishDialog(p, how)); how.dataset.recipe = p.id; how.setAttribute('aria-label', `Retsept ja pildid: ${p.name}`); dish.append(how);
-    row.append(dish, field('Kogus', count), field('Arvestus', basis), field('Ühiku hind KM-ga', price), field('Käik', course), sum, off);
+    const rest = el('div', 'catering-rest'); rest.hidden = true; rest.append(field('Käik', course), off);
+    const more = button('⋯', 'secondary-btn catering-off', null, () => { rest.hidden = !rest.hidden; more.setAttribute('aria-expanded', String(!rest.hidden)); if (!rest.hidden) course.focus(); });
+    more.setAttribute('aria-label', `Käik või eemaldamine: ${p.name}`); more.setAttribute('aria-expanded', 'false'); more.title = 'Muuda käiku või eemalda';
+    const dish = el('div', 'catering-name');
+    const how = button(p.name, 'link-btn row-link', null, () => dishDialog(p, how)); how.dataset.recipe = p.id; how.setAttribute('aria-label', `Retsept ja pildid: ${p.name}`); dish.append(how);
+    row.append(dish, field('Kogus', count), field('Arvestus', basis), field('Hind KM-ga', price), sum, more, rest);
     rows.push(model); place(model); changed();
-    if (focus) pickMsg.textContent = `Lisatud: ${p.name}.`;
+    if (focus) pickMsg.textContent = `Lisatud: ${p.name} → ${SECTIONS.find(([k]) => k === course.value)[1]}.`;
   }
+
+  /** Where the dish stood the last time; a new one goes by its group and can be moved from its row. */
+  const courseOf = (p) => meta.sections?.[p.id] || (/joo[gk]|kohv|tee\b|vein|õlu|mahl/i.test(p.group || '') ? 'drinks' : /magus|kook|dessert/i.test(p.group || '') ? 'dessert' : /eelroa|salat|suupis/i.test(p.group || '') ? 'starter' : 'main');
 
   /** The recipe of a dish over the menu: the menu being written stays as it is underneath. */
   function dishDialog(p, from) {
@@ -106,10 +114,12 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     if (found.length > 40) matches.append(el('p', 'muted', `${found.length} rooga, näha 40. Täpsusta otsingut.`));
   }
   search.addEventListener('input', showMatches);
-  const picker = el('section', 'catering-card'); picker.id = 'catering-picker';
-  picker.append(el('h2', 'today-title', 'Lisa roogi'), field('Otsi', search));
+  const picker = el('section', 'catering-picker'); picker.id = 'catering-picker';
+  const into = select('catering-into', [['', 'Käik: pakub programm'], ...SECTIONS], ''); into.addEventListener('change', () => { section = into.value; });
+  const top = el('div', 'catering-find'); top.append(field('Lisa roog', search), field('Käik', into)); picker.append(top);
+  search.addEventListener('keydown', (e) => { if (e.key !== 'Enter' || !search.value.trim()) return; e.preventDefault(); const first = matches.querySelector('button'); if (first) { first.click(); search.select(); } });
   if (groups.length > 1) picker.append(chips('catering-chips', 'Tooterühm', [[null, 'Kõik'], ...groups.map((g) => [g, g])], null, (g) => { group = g; search.value = ''; showMatches(); }));
-  picker.append(el('p', 'catering-into', 'Lisa käiku'), chips('catering-chips', 'Käik, kuhu roog läheb', SECTIONS, section, (k) => { section = k; }), matches, pickMsg);
+  picker.append(matches, pickMsg);
 
   // ------------------------------------------------------------ menu templates
   const useMenu = select('catering-menu-select', [['', 'Vali menüümall…'], ...menus.map((m) => [m.menu_id, `${m.name} · ${m.lines.length} rooga`])]);
@@ -142,7 +152,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     } catch (e) { menuSaid.textContent = !e.status || e.status >= 500 ? 'Salvestuse vastus jäi saamata. Vajuta uuesti: teist malli ei teki.' : errText(e); }
   });
   const menuSaid = el('p', 'muted'); menuSaid.setAttribute('role', 'status'); menuSaid.id = 'catering-menu-said';
-  const keepMenu = el('details', 'catering-part'); keepMenu.id = 'catering-menu-keep';
+  const keepMenu = el('details', 'offer-fold'); keepMenu.id = 'catering-menu-keep';
   const keepForm = el('div', 'catering-grid'); keepForm.append(field('Malli nimi', menuName), field('Kellele', menuFor), menuSave);
   keepMenu.append(el('summary', null, 'Salvesta menüü mallina'), keepForm, menuSaid);
   const menuUse = field('Alusta mallist', useMenu); menuUse.hidden = !menus.length;
@@ -150,10 +160,17 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   // ------------------------------------------------------------ other costs
   const costs = el('div', 'catering-grid');
   for (const [key, label] of COSTS) {
-    const i = watch(input(`catering-cost-${key}`, '')); i.inputMode = 'decimal'; i.placeholder = 'Teadmata'; costInputs.set(key, i); costs.append(field(`${label} (€ KM-ta)`, i));
+    const i = watch(input(`catering-cost-${key}`, '')); i.inputMode = 'decimal'; i.placeholder = 'Teadmata'; costInputs.set(key, i); costs.append(field(label, i));
   }
   const zero = button('Teisi kulusid ei ole', 'secondary-btn', 'catering-zero-costs', () => { for (const i of costInputs.values()) if (!i.value.trim()) i.value = '0'; changed(); });
   zero.title = 'Kirjutab tühjadesse kulude lahtritesse 0';
+  const costNow = el('span', 'offer-holds'); const costHead = el('summary', null, 'Töö ja muud kulud'); costHead.append(costNow);
+  const costCard = el('details', 'offer-fold catering-card catering-costs'); costCard.id = 'catering-costs'; costCard.append(costHead, el('p', 'muted', 'Eurodes, käibemaksuta. Klient neid ei näe.'), costs, zero);
+  /** What the closed line holds: the sum of what is typed and how many are still unknown. */
+  function costsSaid() {
+    const all = [...costInputs.values()].map((i) => i.value.trim()); const known = all.filter(Boolean); const cents = known.map(parseEuroInput);
+    costNow.textContent = !known.length ? 'lisamata, ainult meile näha' : cents.includes(null) ? 'kontrolli summasid' : `${formatEuro(cents.reduce((a, b) => a + b, 0))}${known.length < all.length ? ` · ${all.length - known.length} teadmata` : ''}`;
+  }
 
   // ------------------------------------------------------------ the figures
   // On a phone the figures are below the menu: the main two stay at the lower edge and lead there.
@@ -220,41 +237,45 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     if (again) calc.append(' ', button('Proovi uuesti', 'secondary-btn', 'catering-calculate', () => calculate()));
   }
   function show(d) {
-    miniText.textContent = `${formatEuro(d.gross_per_guest_cents)} inimene · ${d.estimated_result_cents == null ? 'tulemus puudub' : `tulemus ${formatEuro(d.estimated_result_cents)}`}`; mini.hidden = false;
-    showResult({ el, stateBox, timezone: meta.timezone }, d, result); result.removeAttribute('aria-busy');
+    miniText.textContent = `${formatEuro(d.gross_per_guest_cents)} inimene ${d.estimated_result_cents == null ? '' : `· tulemus ${formatEuro(d.estimated_result_cents)}`}`.trim(); mini.hidden = false;
+    showResult({ el, stateBox, button, timezone: meta.timezone, addCosts: () => { costCard.open = true; costCard.scrollIntoView({ block: 'center' }); [...costInputs.values()].find((i) => !i.value.trim())?.focus({ preventScroll: true }); } }, d, result); result.removeAttribute('aria-busy');
     const left = [...rows];                                // the answer comes in the order the lines were asked
     for (const l of d.menu) {
       const at = left.findIndex((r) => r.p.id === l.product_id && (r.section.value === (l.section || 'other')) && whole(r.count) === l.count && r.basis.value === l.basis);
-      if (at >= 0) left.splice(at, 1)[0].sum.textContent = `${l.quantity} portsjonit · ${formatEuro(l.gross_cents)}`;
+      if (at >= 0) left.splice(at, 1)[0].sum.replaceChildren(el('strong', null, formatEuro(l.gross_cents)), el('small', 'muted', `${l.quantity} portsjonit`));
     }
   }
 
   // ------------------------------------------------------------ saving
-  const save = button('Salvesta sündmus', 'primary-btn', 'catering-draft-save', async () => {
+  const save = button('Salvesta', 'secondary-btn', 'catering-draft-save', () => saveNow());
+  /** True when the event on the screen is the saved one. */
+  async function saveNow() {
+    if (saving) return false;
     if (!pendingSave) {
-      if (!title.value.trim()) { msg.textContent = 'Kirjuta sündmusele nimi.'; title.focus(); return; }
+      if (!title.value.trim()) { msg.textContent = 'Kirjuta sündmusele nimi.'; title.focus(); return false; }
       const now = estimate || await calculate();
-      if (!now) { msg.textContent = calc.textContent || 'Andmed muutusid. Vajuta uuesti.'; return; }
+      if (!now) { msg.textContent = calc.textContent || 'Andmed muutusid. Vajuta uuesti.'; return false; }
       pendingSave = { draft_id: saved?.id ?? null, expected_revision: saved?.revision ?? 0, request_key: crypto.randomUUID(),
         title: title.value, preview: requestNow(), estimate_hash: now.estimate_hash };
     }
     saving = true; lock(true); msg.textContent = '';
     try {
       const { data: d } = await call(`${P}/drafts`, { method: 'POST', body: pendingSave });
-      if (!box.isConnected) return;
+      if (!box.isConnected) return false;
       pendingSave = null; dirty = false; identity(d.draft_id, d.revision); estimate = d.estimate; show(d.estimate); workDone.show(d);
       tell('ok', `Sündmus v${d.revision} salvestatud.`);
-      save.textContent = 'Salvesta sündmus'; lock(false);
+      save.textContent = 'Salvesta'; lock(false); return true;
     } catch (e) {
-      if (!box.isConnected) return;
+      if (!box.isConnected) return false;
       if (!e.status || e.status >= 500) {                  // nobody knows whether it was saved: the same request answers that
         msg.textContent = 'Salvestuse vastus jäi saamata. Proovi sama salvestust uuesti.'; save.textContent = 'Proovi salvestamist uuesti';
       } else {
-        const gone = pendingSave.draft_id; pendingSave = null; lock(false); save.textContent = 'Salvesta sündmus'; msg.textContent = errText(e);
+        const gone = pendingSave.draft_id; pendingSave = null; lock(false); save.textContent = 'Salvesta'; msg.textContent = errText(e);
         if (e.status === 409) await why409(gone);
       }
+      return false;
     } finally { saving = false; state(); }
-  });
+  }
   /** Refused: either somebody else saved this event, or prices and stock moved since the figures were worked out. */
   async function why409(id) {
     let newest = null;
@@ -267,8 +288,8 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   const history = createHistory({ call, el, stateBox, button, field, errText, timezone: meta.timezone, onScreen: () => box.isConnected,
     current: () => saved, back: () => historyOpen.focus() });
   const historyOpen = button('Versioonid', 'secondary-btn', 'catering-history-open', () => history.open());
-  const offerOpen = button('Kliendi pakkumine', 'secondary-btn', 'catering-offer-open', () => {
-    if (dirty) { msg.textContent = 'Salvesta enne: pakkumine tehakse salvestatud versioonist.'; return; }
+  const offerOpen = button('Salvesta ja tee pakkumine', 'primary-btn', 'catering-offer-open', async () => {
+    if ((dirty || pendingSave || !saved) && !await saveNow()) return;                                     // the offer is of a saved version: one press does both
     offer(saved.id);
   });
   const workDone = createWorkDone({ call, el, stateBox, button, errText, ownsPay }, { today: meta.today, openShares: (day) => {
@@ -290,16 +311,15 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   }
   function state() {
     status.textContent = `${saved ? `Salvestatud v${saved.revision}` : 'Salvestamata'}${saved && dirty ? ' · muudatused salvestamata' : ''} · sisemine arvestus`;
-    save.disabled = saving; for (const b of [historyOpen, offerOpen, copy]) b.hidden = !saved;
+    save.disabled = saving; offerOpen.disabled = saving; offerOpen.textContent = saved && !dirty && !pendingSave ? 'Kliendi pakkumine →' : 'Salvesta ja tee pakkumine'; for (const b of [historyOpen, copy]) b.hidden = !saved; costsSaid();
   }
 
   // ------------------------------------------------------------ the page
   const work = el('div', 'catering-work');
-  const menuCard = el('section', 'catering-card'); menuCard.append(el('h2', 'today-title', 'Menüü'), menuUse, menuMsg, menu, keepMenu);
-  const costCard = el('section', 'catering-card'); costCard.append(el('h2', 'today-title', 'Töö ja muud kulud'), costs, zero);
-  work.append(about, menuCard, picker, costCard);
+  const menuCard = el('section', 'catering-card'); menuCard.append(el('h2', 'today-title', 'Menüü'), menuUse, menuMsg, menu, picker, keepMenu); about.classList.add('catering-card');
+  work.append(about, menuCard, costCard);
   const side = el('aside', 'catering-side'); side.setAttribute('aria-label', 'Hind ja tulemus');
-  const actions = el('div', 'catering-actions'); actions.append(save, offerOpen, copy, historyOpen);
+  const actions = el('div', 'catering-actions'); actions.append(offerOpen, save, copy, historyOpen);
   side.append(calc, result, msg, actions, workDone.box);
   const head = el('div', 'catering-bar'); head.append(leave, status);
   const page = el('div', 'catering-page'); page.append(work, side);
@@ -309,8 +329,8 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   async function show_(body, start) {
     body.replaceChildren(box); showMatches(); identity(null, 0); shape();
     if (start.menu) { fillFrom(start.menu); }
-    if (!start.id) { dirty = false; state(); calc.textContent = 'Hind ja tulemus tulevad siia, kui külaliste arv ja menüü on olemas.'; clearTimeout(timer); title.focus(); return; }
-    lock(true); calc.textContent = 'Laadin sündmust…';
+    if (!start.id) { dirty = false; state(); calc.textContent = 'Hind tuleb siia, kui kuupäev, külaliste arv ja menüü on olemas.'; clearTimeout(timer); title.focus(); return; }
+    lock(true); actions.inert = true; calc.textContent = 'Laadin sündmust…';
     try {
       const { data: d } = await call(`${P}/drafts/${encodeURIComponent(start.id)}`);
       if (!box.isConnected) return;
@@ -321,7 +341,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
         || { id: ln.product_id, name: d.estimate.menu.find((x) => x.product_id === ln.product_id)?.name || 'Toodet enam ei müüda' }, ln);
       clearTimeout(timer); dirty = false; identity(d.draft_id, d.revision); show(d.estimate); workDone.show(d); calc.textContent = '';
       tell('empty', `Salvestatud arvestus v${d.revision}. Tänaste hindadega arvutan uuesti, kui midagi muudad.`);
-      estimate = null; lock(false);
+      estimate = null; lock(false); actions.inert = false;
     } catch (e) { if (box.isConnected) box.replaceChildren(stateBox('error', errText(e)), button('← Sündmused', 'secondary-btn', null, back)); }
   }
   return { show: show_ };

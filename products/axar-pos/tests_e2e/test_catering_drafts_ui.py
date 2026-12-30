@@ -1,4 +1,5 @@
 """Saved menu revisions through actual Office, synthetic data only."""
+from datetime import date, timedelta
 import httpx
 from playwright.sync_api import expect
 from conftest import HEADERS
@@ -20,9 +21,11 @@ def test_catering_save_lost_response_reopen_and_revise(page):
     page.click("#catering-draft-new")
     page.fill("#catering-title","Õhtu metsas")
     page.select_option("#catering-warehouse",str(wh))
+    page.fill("#catering-day",(date.today()+timedelta(days=7)).isoformat())
     page.fill("#catering-guests","80")
     page.fill("#catering-search","Kohv")
     page.locator("#catering-matches button").first.click()
+    page.click("#catering-costs summary")
     page.click("#catering-zero-costs")
     expect(page.locator("#catering-result")).to_contain_text("80 portsjonit")
     expect(page.locator("#catering-draft-save")).to_be_enabled()
@@ -71,9 +74,11 @@ def test_catering_history_keeps_current_editor_and_original_snapshots(page):
     page.click("#catering-draft-new")
     page.fill("#catering-title","Algne metsapidu")
     page.select_option("#catering-warehouse",str(wh))
+    page.fill("#catering-day",(date.today()+timedelta(days=7)).isoformat())
     page.fill("#catering-guests","80")
     page.fill("#catering-search","Kohv")
     page.locator("#catering-matches button").first.click()
+    page.click("#catering-costs summary")
     page.click("#catering-zero-costs")
     page.click("#catering-draft-save")
     expect(page.locator("#catering-result")).to_contain_text("v1 salvestatud")

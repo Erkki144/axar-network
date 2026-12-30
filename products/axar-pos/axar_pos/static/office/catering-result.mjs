@@ -24,22 +24,31 @@ const percent = (bp) => `${displayScaledInteger(bp, 2)} %`;
 export const missingWords = (missing, priced = true) =>
   [...missing.map((k) => NAMED[k] || k), ...(priced ? [] : ['müügihind'])].map((w) => w.toLowerCase()).join(', ');
 
-export function showResult({ el, stateBox, timezone }, d, target) {
+export function showResult({ el, stateBox, button, timezone, addCosts }, d, target) {
   const top = el('div', 'catering-metric catering-first');
   top.append(el('span', 'muted', 'Hind inimese kohta KM-ga'), el('strong', null, formatEuro(d.gross_per_guest_cents)),
     el('span', 'muted', `${d.guests} külalist · kokku ${formatEuro(d.gross_cents)}`));
   const figures = el('dl', 'catering-figures');
   const share = d.food_cost_bp != null ? percent(d.food_cost_bp) : null;
-  for (const [label, value, note] of [['Müük KM-ta', formatEuro(d.net_cents)], ['Käibemaks', formatEuro(d.vat_cents)],
-    ['Kaubakulu', formatEuro(d.food_cost_cents), share], ['Kõik kulud', formatEuro(d.total_cost_cents)],
+  for (const [label, value, note, known = true] of [['Müük KM-ta', formatEuro(d.net_cents)], ['Käibemaks', formatEuro(d.vat_cents)],
+    ['Kaubakulu', formatEuro(d.food_cost_cents), share, d.food_cost_cents != null], ['Kõik kulud', formatEuro(d.total_cost_cents), null, d.total_cost_cents != null],
     ['Eeldatav tulemus', formatEuro(d.estimated_result_cents),
-      d.margin_out_of_range ? 'väljaspool kuvapiiri' : d.margin_bp == null ? null : percent(d.margin_bp)]]) {
+      d.margin_out_of_range ? 'väljaspool kuvapiiri' : d.margin_bp == null ? null : percent(d.margin_bp), d.estimated_result_cents != null]]) {
+    if (!known) continue;                                  // what is missing is said once, below, and not as a row of dashes
     const row = el('div'); const dd = el('dd', null, value); if (note) dd.append(' ', el('small', 'muted', note));
     row.append(el('dt', null, label), dd); figures.append(row);
   }
   target.replaceChildren(top, figures);
-  if (d.missing_costs.length || d.net_cents === null) target.append(stateBox('error',
-    `Tulemust ei saa veel arvestada. Puudub: ${missingWords(d.missing_costs, d.net_cents !== null)}.`));
+  if (d.missing_costs.length || d.net_cents === null) {
+    // Nobody did anything wrong: the client's price is ready, only our own result still waits for something.
+    const ours = d.missing_costs.filter((k) => !COSTS.some(([c]) => c === k)); const costs = d.missing_costs.length - ours.length;
+    const box = el('div', 'catering-lacks'); const bare = d.menu.filter((l) => l.source_missing).map((l) => l.name);
+    box.append(el('strong', null, d.net_cents === null ? 'Mõnel roal puudub müügihind' : 'Meie tulemus on arvutamata'));
+    if (bare.length) box.append(el('p', null, `Retsept või laoseos puudub: ${[...new Set(bare)].join(', ')}.`));
+    const other = ours.filter((k) => k !== 'stock_source' || !bare.length); if (other.length) box.append(el('p', null, `Puudub: ${missingWords(other)}.`));
+    if (costs) { box.append(el('p', null, 'Töö ja muud kulud on lisamata.')); if (addCosts) box.append(button('Lisa kulud', 'secondary-btn', 'catering-costs-open', addCosts)); }
+    target.append(box);
+  }
   const short = d.goods.filter((g) => g.shortage_micro);
   const goods = el('div', 'catering-review');
   for (const g of [...short, ...d.goods.filter((x) => !x.shortage_micro)]) {
@@ -60,7 +69,7 @@ export function showResult({ el, stateBox, timezone }, d, target) {
         : [...new Set(l.components.map((c) => (c.recipe_version ? `retsept v${c.recipe_version}` : 'laokaup')))].join(', ')));
     menu.append(row);
   }
-  const part = (title, node, open) => { const x = el('details', 'catering-part'); x.open = open; x.append(el('summary', null, title), node); return x; };
+  const part = (title, node, open) => { const x = el('details', 'offer-fold'); x.open = open; x.append(el('summary', null, title), node); return x; };
   const about = el('div');
   about.append(el('p', 'muted', `Laoseisu ja omahinna arvutamise hetk: ${when(d.priced_at)} (${timezone}).`),
     el('p', 'muted', `Hinnakirja hetk: ${when(d.price_at)} (${timezone}); tulevase päeva korral keskpäev.`),

@@ -5289,6 +5289,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         visible = who.visible_locations()
         places = s.execute(select(Location.id, Location.name).where(Location.tenant_id == who.tenant_id).order_by(Location.name)).all()
         return {"today": local.date().isoformat(), "timezone": settings.business_timezone, "whole_company": visible is None,
+                "sections": catering_drafts.used_sections(s, who),
                 "places": [{"id": i, "name": n} for i, n in places if visible is None or i in visible]}
 
     @app.post("/api/v1/inventory/catering/preview")
@@ -5339,6 +5340,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def catering_offer_start(draft_id: str, who: Stockkeeper, s: Db):
         today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
         return catering_offers.start(s, who, draft_id, today)
+
+    @app.post("/api/v1/inventory/catering/offers/look")
+    def catering_offer_look(body: catering_offers.SumsIn, who: Stockkeeper, s: Db):
+        """Read-only: the sums of an offer that is still being written."""
+        return catering_offers.look(s, who, body)
 
     @app.post("/api/v1/inventory/catering/offers", status_code=201)
     def catering_offer_save(body: catering_offers.OfferIn, who: Stockkeeper, s: Db, response: Response):
