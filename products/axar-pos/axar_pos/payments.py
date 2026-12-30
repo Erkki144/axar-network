@@ -704,7 +704,7 @@ def _till_payment(s: Session, settings: Settings, p: Payment) -> dict:
 def _till_discount(ln, ol: OrderLine) -> dict:
     """EDGE: one discounted line as the centre needs it: how much, why, who gave it and who approved it."""
     return {"line_no": ln.line_no, "pct": ln.discount_pct, "discount_cents": ln.discount_cents, "reason": ln.discount_reason,
-            "text": ol.discount_text, "by": ol.discount_by, "approved_by": ol.discount_approved_by}
+            "text": ol.discount_text, **({"name": ln.discount_name} if ln.discount_name else {}), "by": ol.discount_by, "approved_by": ol.discount_approved_by}
 
 
 @dataclass
@@ -715,6 +715,7 @@ class TillDiscount:
     text: str | None
     by: str
     approved_by: str | None
+    name: str | None = None         # OFFICE's named discount, as the till knew it
 
 
 @dataclass
@@ -769,11 +770,13 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
 
     def given(line_no: int) -> dict:
         d = off.get(line_no)
-        return {} if d is None else {"discount_pct": d.pct, "discount_reason": d.reason, "discount_text": d.text,
+        return {} if d is None else {"discount_pct": d.pct, "discount_reason": d.reason, "discount_text": d.text, "discount_name": d.name,
                                      "discount_by": d.by, "discount_approved_by": d.approved_by}
 
     def with_it(line_no: int) -> str | None:
-        return extras.dump([extras.Extra(x.product_id, names[x.product_id], x.held_price_cents, x.priced_at)
+        dish = lines[line_no - 1].discount_pct
+        return extras.dump([extras.Extra(x.product_id, names[x.product_id], x.held_price_cents, x.priced_at,
+                                         None if x.discount_pct == dish else x.discount_pct or 0)
                             for x in lines if x.extra_of == line_no for _ in range(x.quantity // lines[line_no - 1].quantity)])
 
     from . import extras

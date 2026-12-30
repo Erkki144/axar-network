@@ -18,6 +18,10 @@ import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 const STATUS_ET = { draft: 'Ootab kinnitust', approved: 'Kinnitatud', rejected: 'Tagasi lükatud', withdrawn: 'Tagasi võetud' };
 const MANY = 500;                                  // the server approves so many at once
 const TAX_ET = { standard: 'Tavamäär', reduced: 'Vähendatud määr', zero: '0 %' };
+// The most a product may be put down at the till (owner 30.12); an empty one follows the group.
+const MOST_OFF = [['0', 'Ei ole lubatud'], ...[5, 10, 15, 20, 25, 30, 50].map((x) => [String(x), `Kuni ${x} %`]), ['100', 'Piiranguta']];
+const offText = (n) => (n === 0 ? 'ei ole lubatud' : n === 100 ? 'piiranguta' : `kuni ${n} %`);
+const offOptions = (now, above) => [['', above], ...MOST_OFF, ...(now != null && !MOST_OFF.some(([v]) => v === String(now)) ? [[String(now), `Kuni ${now} %`]] : [])];
 const COURSES = [['1', 'Kohe'], ['2', '2. käik, nt pearoog'], ['3', '3. käik, nt magustoit']];
 const STATION_OPTIONS = [['kitchen', 'Köök'], ['bar', 'Baar'], ['none', 'Ei kuhugi (valmis toode, nt pudelijook)']];
 
@@ -107,6 +111,8 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
   /** What the group gives a new product, in words: "Vähendatud määr · Baar". */
   /** The course of a group: its own word or the nearest group's above it. */
   const courseOf = (g) => { const seen = new Set(); let x = g; while (x && !x.course && !seen.has(x.id)) { seen.add(x.id); x = byId(x.parent_id); } return x?.course || 1; };
+  /** What a group says of discounts: its own word or the nearest group's above it. */
+  const offOf = (g) => { const seen = new Set(); let x = g; while (x && x.discount_max_pct == null && !seen.has(x.id)) { seen.add(x.id); x = byId(x.parent_id); } return x?.discount_max_pct ?? 100; };
   const courseText = (n) => (n > 1 ? `${n}. käik` : 'kohe');
   const givenText = (f) => [f?.tax && taxText(f.tax), f?.station && stationText(f.station)].filter(Boolean).join(' · ');
 
@@ -314,6 +320,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
   function groupHead(body, g, msg, mayAct) {
     const about = el('p', 'muted', givenText(g.for_new) ? `Uus toode saab siit: ${givenText(g.for_new)}. Olemasolevaid tooteid see ei muuda.` : 'Uuele tootele see rühm käibemaksu ega valmistamise kohta ette ei anna.');
     if (courseOf(g) > 1) about.append(` Laua arvel ootab: ${courseText(courseOf(g))}.`);
+    if (offOf(g) < 100) about.append(` Soodustus kassas: ${offText(offOf(g))}.`);
     about.id = 'group-gives';
     if (!mayAct) return [about];
     const beside = st.groups.filter((x) => (x.parent_id ?? null) === (g.parent_id ?? null));
@@ -367,13 +374,17 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     const active = el('input'); active.type = 'checkbox'; active.id = 'card-active'; active.checked = p.active;
     const codes = el('input'); codes.id = 'card-barcodes'; codes.value = p.barcodes.join(', '); scanCodes(codes);
     const station = select('card-station', STATION_OPTIONS, p.prep_station || 'none');
-    const fields = Object.entries({ name, short, group, tax, station, codes, hidden, active }).map(([key, node]) => {
+    const off = select('card-discount', [], '');
+    const offAbove = () => options(off, offOptions(p.discount_max_pct, p.variant_of_id ? 'Nagu põhitootel' : `Nagu rühmal: ${offText(offOf(byId(Number(group.value))))}`), off.dataset.set ? off.value : p.discount_max_pct == null ? '' : String(p.discount_max_pct));
+    off.addEventListener('change', () => { off.dataset.set = '1'; }); group.addEventListener('change', offAbove); offAbove();
+    const fields = Object.entries({ name, short, group, tax, station, codes, hidden, active, off }).map(([key, node]) => {
       const now = () => (node.type === 'checkbox' ? node.checked : node.value);
       return { key, node, now, was: now() };
     });
     for (const [key, value] of typed) {
       const { node } = fields.find((f) => f.key === key);
       if (node.type === 'checkbox') node.checked = value; else node.value = value;
+      if (node === group) offAbove(); if (node === off) off.dataset.set = '1';
     }
     st.card = { id, fields };
     // Another group on an existing product changes nothing else by itself; its values are one press away.
@@ -403,7 +414,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
           version: p.version, name: name.value.trim(), short_name: short.value.trim() || null,
           group_id: group.value ? Number(group.value) : null, tax_category: tax.value,
           hidden_at_till: hidden.checked, active: active.checked, prep_station: station.value,
-          barcodes: codesOf(codes) } });
+          discount_max_pct: off.value === '' ? null : Number(off.value), barcodes: codesOf(codes) } });
         announce('Tootekaart salvestati'); await openProduct(body, p.id);
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
@@ -414,12 +425,12 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     enterPresses([name, short], save);
     const form = el('div', 'cat-form');
     form.append(field('Nimi', name), field('Lühinimi (kassa nupul)', short), field('Rühm', group), field('Käibemaks', tax),
-      field('Valmistatakse (kuhu tellimus läheb)', station), field('Triipkoodid', codes));
+      field('Valmistatakse (kuhu tellimus läheb)', station), field('Soodustus kassas', off), field('Triipkoodid', codes));
     const said = st.notice ? [stateBox('ok', st.notice)] : []; st.notice = null;
     if (!wholeCompany()) {                                                 // words, not fields that cannot be filled
       const seen = el('table', 'cat-table'); seen.id = 'card-seen';
       for (const [k, v] of [['Lühinimi (kassa nupul)', p.short_name], ['Rühm', pathOf(p.group_id)], ['Käibemaks', taxText(p.tax_category)],
-        ['Valmistatakse', stationText(p.prep_station || 'none')], ['Triipkoodid', p.barcodes.join(', ')],
+        ['Valmistatakse', stationText(p.prep_station || 'none')], ['Soodustus kassas', offText(p.discount_max_now)], ['Triipkoodid', p.barcodes.join(', ')],
         ['Kassas', !p.active ? 'pole müügil' : p.hidden_at_till ? 'peidetud' : 'müügil']]) {
         const tr = el('tr'); tr.append(el('td', null, k), el('td', null, v || '—')); seen.append(tr);
       }
@@ -836,7 +847,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     });
     const parent = select(`${pre}-parent`, [['', '— ülemine tase —'], ...places.map((x) => [String(x.g.id), x.text])],
       g?.parent_id ? String(g.parent_id) : '');
-    const tax = select(`${pre}-tax`, [], ''); const station = select(`${pre}-station`, [], ''); const course = select(`${pre}-course`, [], '');
+    const tax = select(`${pre}-tax`, [], ''); const station = select(`${pre}-station`, [], ''); const course = select(`${pre}-course`, [], ''); const off = select(`${pre}-discount`, [], '');
     // "as above" says what that is: the person sees what a new product gets without counting levels
     const above = () => {
       const f = byId(Number(parent.value))?.for_new;
@@ -845,13 +856,15 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       options(station, [first(f?.station && stationText(f.station)), ...STATION_OPTIONS], station.dataset.set ? station.value : g?.default_station || '');
       options(course, [['', f ? `Nagu ülemrühmal: ${courseText(courseOf(byId(Number(parent.value))))}` : 'Kohe'], ...COURSES, ...(g?.course > 3 ? [[String(g.course), `${g.course}. käik`]] : [])],
         course.dataset.set ? course.value : g?.course ? String(g.course) : '');
+      options(off, offOptions(g?.discount_max_pct, parent.value ? `Nagu ülemrühmal: ${offText(offOf(byId(Number(parent.value))))}` : 'Piiranguta'), off.dataset.set ? off.value : g?.discount_max_pct == null ? '' : String(g.discount_max_pct));
     };
-    for (const s of [tax, station, course]) s.addEventListener('change', () => { s.dataset.set = '1'; });
+    for (const s of [tax, station, course, off]) s.addEventListener('change', () => { s.dataset.set = '1'; });
     parent.addEventListener('change', above); above();
     const active = el('input'); active.type = 'checkbox'; active.id = `${pre}-active`; active.checked = g?.active ?? true;
     const msg = el('div'); msg.id = `${pre}-msg`; msg.setAttribute('role', 'status');
     const values = () => ({ name: name.value.trim(), parent_id: parent.value ? Number(parent.value) : null,
-      default_tax: tax.value || null, default_station: station.value || null, course: course.value ? Number(course.value) : null });
+      default_tax: tax.value || null, default_station: station.value || null, course: course.value ? Number(course.value) : null,
+      discount_max_pct: off.value === '' ? null : Number(off.value) });
     const go = button(g ? 'Salvesta rühm' : 'Lisa rühm', 'secondary-btn', `${pre}-submit`, async () => {
       if (!name.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta rühma nimi.')); wrongField(name); return; }
       try {
@@ -867,7 +880,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     });
     enterPresses([name], go);
     const form = el('div', 'cat-form');
-    form.append(field('Nimi', name), field('Ülemrühm', parent), field('Uue toote käibemaks', tax), field('Uus toode valmistatakse', station), field('Laua arvel läheb kööki', course));
+    form.append(field('Nimi', name), field('Ülemrühm', parent), field('Uue toote käibemaks', tax), field('Uus toode valmistatakse', station), field('Laua arvel läheb kööki', course), field('Soodustus kassas', off));
     wrap.append(form);
     if (g) { const l = el('label', 'cat-check'); l.append(active, el('span', null, 'Kasutusel')); wrap.append(l); }
     wrap.append(saveBar(go), msg);

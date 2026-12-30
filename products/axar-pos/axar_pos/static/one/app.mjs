@@ -141,7 +141,8 @@ const S = {
   bill: null, // table bill payment dialog (C3)
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
   tickets: [], kitchens: [], kdsKitchen: null, ticketsError: '', kdsActionError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
-  off: null,                  // the counter sale's discount: { pct, reason, text, approved, sig, orderId, version }
+  off: null,                  // the counter sale's discount: { pct, id, name | reason, text, approved, sig, orderId, version }
+  discounts: [],              // the company's named discounts this till may give
   offLost: false,             // a manager had approved one and the basket changed after it
   away: false,                // the counter's next customer takes it along (owner 29.12)
   walkin: {},                 // registerId -> basket lines (see ``basketLines``); this tab's copy in SS_BASKET
@@ -261,13 +262,15 @@ const lineBody = (ln) => ({
   ...(ln.extras?.length ? { extras: extraIds(ln) } : {}),
 });
 // Quote lines carry the bill line's discount (owner 07.12) so the till shows the server's discounted price.
-const requestLines = (lines) => lines.map(({ line: ln }) => {
-  const off = ln.discount_pct ? ln : S.mode === 'express' && S.off ? { discount_pct: S.off.pct, discount_reason: S.off.reason } : null;
-  return off ? { ...lineBody(ln), discount_pct: off.discount_pct, discount_reason: off.discount_reason } : lineBody(ln);
-});
+const requestLines = (lines) => lines.map(({ line: ln }) => (
+  ln.discount_pct ? { ...lineBody(ln), discount_pct: ln.discount_pct, discount_reason: ln.discount_reason } : lineBody(ln)));
+/** A discount as the server is asked for it: by its name in the office, or a percentage with a reason. */
+const askBody = (o) => (o.id ? { pct: o.pct, discount_id: o.id } : { pct: o.pct, reason_code: o.reason, ...(o.reason === 'OTHER' ? { reason_text: o.text.trim() } : {}) });
+/** The counter's own discount: the server says what each product takes of it. */
+const counterOff = () => (S.mode === 'express' && S.off ? { discount: askBody(S.off) } : {});
 /** What the counter's hidden bill was written from: the goods and whether they are taken along. */
 const counterSig = () => JSON.stringify([S.registerId, S.away, (S.walkin[S.registerId] || []).map(lineBody)]);
-const cartSig = (lines) => JSON.stringify([S.registerId, S.mode === 'tables' ? [S.order?.id, S.order?.version] : null, requestLines(lines)]);
+const cartSig = (lines) => JSON.stringify([S.registerId, S.mode === 'tables' ? [S.order?.id, S.order?.version] : counterOff(), requestLines(lines)]);
 const paymentLocked = () => Boolean(
   (S.payment && ['sending', 'unconfirmed'].includes(S.payment.state))
   || (S.refund && ['sending', 'unconfirmed'].includes(S.refund.state))
@@ -507,6 +510,12 @@ function changeQuantity(p, lineId, delta) {
   });
 }
 
+/** The office took the counter's discount out of use: the sale goes on without it, and the person sees why the sum changed. */
+function dropOff() {
+  const name = S.off?.name;
+  S.off = null; S.offLost = false; soldOutNotice(`Soodustus${name ? ` „${name}“` : ''} siin enam ei kehti. Summa on nüüd ilma selleta.`); cartChanged();
+}
+
 function cartChanged() {
   if (S.off?.approved && S.off.sig !== counterSig()) { S.off = null; S.offLost = true; announce('Korv muutus: juhataja soodustus vajab uut kinnitust.'); }
   saveBasket(); drawBasket(); scheduleQuote(); }   // saved at once, drawn when no button is held
@@ -633,10 +642,28 @@ async function openExtrasDialog(p, lineId) {
 const DISCOUNT_PCTS = [5, 10, 15, 20, 25, 50, 100];
 const DISCOUNT_REASONS = [['STAFF', 'Töötaja'], ['REGULAR', 'Püsiklient'], ['COMPLAINT', 'Heastamine'],
   ['PROMO', 'Kampaania'], ['OTHER', 'Muu põhjus']];
-const discountLabel = (d) => (d.discount_reason === 'OTHER' && d.discount_text) || (DISCOUNT_REASONS.find(([c]) => c === d.discount_reason)?.[1] || '').toLowerCase();
+const discountLabel = (d) => d.discount_name || (d.discount_reason === 'OTHER' && d.discount_text) || (DISCOUNT_REASONS.find(([c]) => c === d.discount_reason)?.[1] || '').toLowerCase();
 const discountLimit = () => S.discounting?.order?.discount_free_pct ?? S.order?.discount_free_pct ?? 10;
-const discountNeedsApproval = (pct) => AUTH.mode === 'server' && pct > discountLimit()
-  && !(AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
+const isManager = () => (AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
+const needsManager = (d, pct) => AUTH.mode === 'server' && !isManager() && (d.named ? d.named.needs_manager : pct > discountLimit());
+/** The most the office lets a product be put down (owner 30.12): 0 = never. */
+const mostOff = (pid) => product(pid)?.discount_max_pct ?? 100;
+const isFor = (n, pid) => !n.product_ids || n.product_ids.includes(pid);
+/** The bill's own discount to show on its button: every line that may have it has the same one. */
+function billOff(lines) {
+  const given = lines.filter((x) => x.discount_pct); const top = given.sort((a, b) => b.discount_pct - a.discount_pct)[0];
+  if (!top) return null;
+  const same = (x) => (x.discount_name || null) === (top.discount_name || null) && x.discount_reason === top.discount_reason;
+  const named = S.discounts.find((n) => n.name === top.discount_name);
+  return lines.every((x) => (x.discount_pct ? same(x) && x.discount_pct === Math.min(top.discount_pct, mostOff(x.product_id))
+    : !mostOff(x.product_id) || (named && !isFor(named, x.product_id)))) ? top : null;
+}
+/** The named discounts that mean something here: on this line, or for at least one product of the bill. */
+const namedFor = (d) => S.discounts.filter((n) => (d.whole ? d.goods.some((pid) => mostOff(pid) && isFor(n, pid))
+  : isFor(n, d.product.id) && (n.up_to ? mostOff(d.product.id) > 0 : n.pct <= mostOff(d.product.id))));
+const namedOf = (line) => S.discounts.find((n) => n.name === line?.discount_name) || null;
+/** What the person has chosen, as ``askBody`` wants it. */
+const chosen = (d, pct) => ({ pct, id: d.named?.id, name: d.named?.name, reason: d.reason, text: d.text });
 
 function openDiscountDialog(p, lineId) {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne arve muutmist.'); return; }
@@ -644,7 +671,8 @@ function openDiscountDialog(p, lineId) {
   const cur = findLine(lineId);
   if (!cur) return;
   S.discounting = { orderId: S.order.id, product: p, lineId, name: lineName(p, cur), pct: cur.discount_pct || null, reason: cur.discount_reason || '',
-    text: cur.discount_text || '', approverId: '', approverPin: '', approvalId: null, state: 'edit', error: '', had: Boolean(cur.discount_pct) };
+    text: cur.discount_text || '', approverId: '', approverPin: '', approvalId: null, state: 'edit', error: '', had: Boolean(cur.discount_pct),
+    named: namedOf(cur), other: Boolean(cur.discount_pct && !cur.discount_name) };
   openModal((c) => renderDiscount(c));
 }
 
@@ -655,11 +683,11 @@ async function openBillDiscount() {
   const counter = S.mode === 'express';
   if (!counter && S.order?.status !== 'open') return;
   const lines = counter ? [] : S.order.lines;
-  const same = counter ? S.off && { discount_pct: S.off.pct, discount_reason: S.off.reason, discount_text: S.off.text }
-    : lines.every((x) => x.discount_pct && x.discount_pct === lines[0].discount_pct && x.discount_reason === lines[0].discount_reason) ? lines[0] : null;
+  const same = counter ? offLine() : billOff(lines);
   const d = { whole: true, counter, order: null, orderId: S.order?.id, pct: same?.discount_pct || null, reason: same?.discount_reason || '',
     text: same?.discount_text || '', approverId: '', approverPin: '', approvalId: null, state: 'edit', error: '',
-    replaces: !same && lines.some((x) => x.discount_pct), had: Boolean(same) || lines.some((x) => x.discount_pct) };
+    replaces: !same && lines.some((x) => x.discount_pct), had: Boolean(same) || lines.some((x) => x.discount_pct),
+    named: namedOf(same), other: Boolean(same && !same.discount_name), goods: [...new Set(cartLines().map(({ product: p }) => p.id))] };
   if (counter) {
     // The server's hidden bill of this counter: the discount and a manager's word are given on it.
     openModal((c) => c.replaceChildren(stateBox('busy', 'Valmistan arvet…')));
@@ -673,6 +701,8 @@ async function openBillDiscount() {
   openModal((c) => renderDiscount(c));
 }
 
+const offLine = () => S.off && { discount_pct: S.off.pct, discount_name: S.off.name, discount_reason: S.off.reason, discount_text: S.off.text };
+
 async function submitBillDiscount(pct) {
   const d = S.discounting;
   if (!d || d.state === 'sending') return;
@@ -680,8 +710,8 @@ async function submitBillDiscount(pct) {
   S.orderQueue = S.orderQueue.then(async () => {
     const o = d.counter ? d.order : S.order;
     if (!o || (!d.counter && o.id !== d.orderId)) { d.state = 'error'; d.error = 'arve on vahetunud'; draw(); return; }
-    const want = pct ? { version: o.version, pct, reason_code: d.reason, ...(d.reason === 'OTHER' ? { reason_text: d.text.trim() } : {}) } : { version: o.version, pct: null };
-    const asks = Boolean(pct) && discountNeedsApproval(pct);
+    const want = pct ? { version: o.version, ...askBody(chosen(d, pct)) } : { version: o.version, pct: null };
+    const asks = Boolean(pct) && needsManager(d, pct);
     d.state = 'sending'; d.error = ''; draw();
     S.orderBusy = true;
     try {
@@ -693,18 +723,19 @@ async function submitBillDiscount(pct) {
       }
       const { data } = await api(`/api/v1/orders/${o.id}/discount`, { method: 'PUT', body: want, headers });
       if (d.counter) {
-        S.off = pct ? { pct, reason: d.reason, text: d.reason === 'OTHER' ? d.text.trim() : '', approved: asks, sig: counterSig(), orderId: data.id, version: data.version } : null;
+        S.off = pct ? { ...chosen(d, pct), text: d.reason === 'OTHER' ? d.text.trim() : '', approved: asks, sig: counterSig(), orderId: data.id, version: data.version } : null;
         S.offLost = false;
       } else if (S.order?.id === data.id) S.order = data;
       S.discounting = null; closeModal();
-      const said = pct ? `Soodustus ${pct} % antud kogu arvele.` : 'Soodustus eemaldatud kogu arvelt.';
+      const without = [...new Set(data.lines.filter((x) => !x.discount_pct).map((x) => product(x.product_id)?.name).filter(Boolean))];
+      const said = pct ? `${d.named ? `${d.named.name} ${pct} %` : `Soodustus ${pct} %`} antud${without.length ? `. Soodustuseta: ${without.join(', ')}.` : ' kogu arvele.'}` : 'Soodustus eemaldatud kogu arvelt.';
       if (d.counter) { announce(said); cartChanged(); } else setOrderMessage(said, 'ok');
     } catch (e) {
       d.state = 'error'; d.error = e.message;
       if (e instanceof ApiError && e.code === 'order_changed') {
         d.error = 'arvet muudeti vahepeal – vaata summa üle ja proovi uuesti';
         if (d.counter) d.order = (await api(`/api/v1/orders/${o.id}`)).data; else { S.orderGen++; await reloadOrder(); }
-      }
+      } else if (await refusedOff(e, d)) return;
       draw();
     } finally { d.approverPin = ''; S.orderBusy = false; }
     if (!d.counter) refreshTableView();
@@ -718,13 +749,42 @@ function renderDiscount(c) {
   const busy = d.state === 'sending';
   const title = el('h2', null, d.counter ? 'Soodustus kogu müügile' : d.whole ? 'Soodustus kogu arvele' : `Soodustus: ${d.name}`); title.id = 'dialog-title';
   const limit = discountLimit();
-  c.append(title, el('p', 'muted', AUTH.mode === 'server' ? `Kuni ${limit} % annad ise, suurema soodustuse kinnitab teine juhataja.` : d.whole ? 'Soodustus kehtib kõigile praegustele ridadele.' : 'Soodustus kehtib selle rea kogu kogusele.'));
+  const most = d.whole ? 100 : mostOff(d.product.id); const named = namedFor(d);
+  c.append(title);
+  if (d.whole) {
+    const none = d.goods.filter((pid) => !mostOff(pid)).map((pid) => product(pid).name);
+    const less = d.goods.filter((pid) => mostOff(pid) > 0 && mostOff(pid) < 100).map((pid) => `${product(pid).name} kuni ${mostOff(pid)} %`);
+    const said = [none.length ? `Soodustuseta: ${none.join(', ')}.` : '', less.length ? `Piiriga: ${less.join(', ')}.` : ''].filter(Boolean).join(' ');
+    if (said) c.append(el('p', 'muted discount-less', said));
+  } else if (most < 100) c.append(el('p', 'muted discount-less', most ? `Sellele tootele on lubatud kuni ${most} %.` : 'Sellele tootele soodustust ei anta.'));
+  if (named.length) {
+    const list = el('div', 'discount-named'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Soodustused');
+    for (const n of named) {
+      const b = el('button', d.named?.id === n.id ? 'selected' : null); b.type = 'button'; b.dataset.discountId = String(n.id);
+      b.append(el('strong', null, n.name), el('span', null, `${n.up_to ? 'kuni ' : '−'}${n.pct} %`));
+      b.setAttribute('aria-pressed', String(d.named?.id === n.id)); b.disabled = busy;
+      b.addEventListener('click', () => {
+        d.named = n; d.other = false; d.reason = ''; d.approvalId = null; d.pct = n.up_to ? null : n.pct; d.state = 'edit';
+        if (!n.up_to && !needsManager(d, n.pct)) submit(n.pct); else renderDiscount(c);     // nothing left to say: one press gives it
+      });
+      list.append(b);
+    }
+    c.append(list);
+  }
+  const up = d.named?.up_to; const own = most > 0 && (!named.length || d.other);
+  if (named.length && most > 0 && !d.other) {
+    const b = el('button', 'secondary-btn', 'Muu soodustus'); b.type = 'button'; b.id = 'discount-other'; b.disabled = busy;
+    b.addEventListener('click', () => { d.other = true; d.named = null; d.pct = null; renderDiscount(c); });
+    c.append(b);
+  }
+  if (own) c.append(el('p', 'muted', AUTH.mode === 'server' ? `Kuni ${limit} % annad ise, suurema soodustuse kinnitab teine juhataja.` : d.whole ? 'Soodustus kehtib kõigile praegustele ridadele.' : 'Soodustus kehtib selle rea kogu kogusele.'));
   if (d.replaces) c.append(el('p', 'muted', 'Ridadel juba antud soodustused asendatakse sellega.'));
   const pcts = el('div', 'note-chips discount-pcts'); pcts.setAttribute('role', 'group'); pcts.setAttribute('aria-label', 'Protsent');
-  for (const v of DISCOUNT_PCTS) {
+  const roof = Math.min(most, up ? d.named.pct : 100);
+  for (const v of DISCOUNT_PCTS.includes(roof) ? DISCOUNT_PCTS.filter((x) => x <= roof) : [...DISCOUNT_PCTS.filter((x) => x < roof), roof]) {
     const b = el('button', d.pct === v ? 'selected' : null, v === 100 ? 'Tasuta (100 %)' : `${v} %`); b.type = 'button';
     b.dataset.pct = String(v); b.setAttribute('aria-pressed', String(d.pct === v)); b.disabled = busy;
-    b.addEventListener('click', () => { d.pct = v; d.approvalId = null; renderDiscount(c); });
+    b.addEventListener('click', () => { d.pct = v; d.approvalId = null; if (up && !needsManager(d, v)) submit(v); else renderDiscount(c); });
     pcts.append(b);
   }
   const reasons = el('div', 'note-chips discount-reasons'); reasons.setAttribute('role', 'group'); reasons.setAttribute('aria-label', 'Põhjus');
@@ -734,10 +794,11 @@ function renderDiscount(c) {
     b.addEventListener('click', () => { d.reason = code; d.approvalId = null; renderDiscount(c); });
     reasons.append(b);
   }
-  c.append(el('div', 'section-label', 'Protsent'), pcts, el('div', 'section-label', 'Põhjus (kohustuslik)'), reasons);
+  if (up) c.append(el('div', 'section-label', `${d.named.name}: vali protsent`), pcts);
+  if (own) c.append(el('div', 'section-label', 'Protsent'), pcts, el('div', 'section-label', 'Põhjus (kohustuslik)'), reasons);
   const ok = el('button', 'primary-btn', d.pct ? `Anna soodustus ${d.pct} %` : 'Vali protsent'); ok.type = 'button'; ok.id = 'discount-save';
-  const needs = () => discountNeedsApproval(d.pct || 0);
-  const valid = () => Boolean(d.pct) && Boolean(d.reason) && (d.reason !== 'OTHER' || d.text.trim().length >= 3)
+  const needs = () => Boolean(d.pct) && needsManager(d, d.pct);
+  const valid = () => Boolean(d.pct) && Boolean(d.named || d.reason) && (d.reason !== 'OTHER' || d.text.trim().length >= 3)
     && (!needs() || Boolean(d.approvalId) || approverReady(d));
   if (d.reason === 'OTHER') {
     const t = el('input', 'tender-input'); t.id = 'discount-text'; t.maxLength = 140; t.autocomplete = 'off';
@@ -750,12 +811,21 @@ function renderDiscount(c) {
   if (d.state === 'error') c.append(stateBox('error', `Soodustust ei salvestatud: ${d.error}`));
   ok.disabled = busy || !valid();
   ok.addEventListener('click', () => submit(d.pct));
-  c.append(ok);
+  if (own || needs()) c.append(ok);
   if (d.had) {
     const rm = el('button', 'secondary-btn', 'Eemalda soodustus'); rm.type = 'button'; rm.id = 'discount-remove'; rm.disabled = busy;
     rm.addEventListener('click', () => submit(null));
     c.append(rm);
   }
+}
+
+/** The office has changed what may be given since this till last asked: ask again and show what holds now. */
+async function refusedOff(e, d) {
+  if (!(e instanceof ApiError && e.code === 'discount_refused')) return false;
+  d.error = 'kontor on soodustusi muutnud. Vali uuesti'; d.named = null; d.pct = null; d.other = false; d.approvalId = null;
+  try { await loadProducts(); } catch { /* the refusal stands; the lists are asked again later */ }
+  if (S.discounting === d) renderDiscount($('modal-content'));
+  return true;
 }
 
 /** Setting the same discount twice changes nothing, so a retry is always safe. */
@@ -765,11 +835,11 @@ function submitDiscount(pct) {
   S.orderQueue = S.orderQueue.then(async () => {
     const o = S.order;
     if (!o || o.id !== d.orderId) { d.state = 'error'; d.error = 'arve on vahetunud'; renderDiscount($('modal-content')); return; }
-    const want = pct ? { pct, reason_code: d.reason, ...(d.reason === 'OTHER' ? { reason_text: d.text.trim() } : {}) } : { pct: null };
+    const want = pct ? askBody(chosen(d, pct)) : { pct: null };
     d.state = 'sending'; d.error = '';
     renderDiscount($('modal-content'));
     const headers = {};
-    if (pct && discountNeedsApproval(pct)) {
+    if (pct && needsManager(d, pct)) {
       if (!d.approvalId) {
         try {
           const { data } = await api('/api/v1/auth/approvals', { method: 'POST', body: {
@@ -787,11 +857,12 @@ function submitDiscount(pct) {
       const { data } = await api(`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`, { method: 'PUT', body: { version: o.version, line_id: d.lineId, ...want }, headers });
       if (S.order?.id === data.id) S.order = data;
       S.discounting = null; closeModal();
-      setOrderMessage(pct ? `Soodustus ${pct} % antud: ${d.name}.` : `Soodustus eemaldatud: ${d.name}.`, 'ok');
+      setOrderMessage(pct ? `${d.named?.name || 'Soodustus'} ${pct} % antud: ${d.name}.` : `Soodustus eemaldatud: ${d.name}.`, 'ok');
     } catch (e) {
       d.state = 'error'; d.error = e instanceof ApiError && e.code === 'order_changed' ? 'arvet muudeti teises seadmes – proovi uuesti' : e.message;
       d.approvalId = null;
       if (e instanceof ApiError && e.code === 'order_changed') { S.orderGen++; await reloadOrder(); }
+      if (await refusedOff(e, d)) return;
       if (S.discounting === d) renderDiscount($('modal-content'));
     } finally { S.orderBusy = false; }
     refreshTableView();
@@ -1146,11 +1217,12 @@ function scheduleQuote({ keep = false } = {}) {
   S.quoteTimer = setTimeout(async () => {
     try {
       const { data } = await api('/api/v1/sales/quote', { method: 'POST', body: { lines: requestLines(lines), register_id: S.registerId,
-        ...(S.mode === 'tables' && S.order ? { order_id: S.order.id } : {}) } });   // an open bill keeps its own prices
+        ...(S.mode === 'tables' && S.order ? { order_id: S.order.id } : counterOff()) } });   // an open bill keeps its own prices
       if (seq !== S.quoteSeq) return;
       S.quote = data; S.quoteSig = sig; S.quoteError = '';
     } catch (e) {
       if (seq !== S.quoteSeq) return;
+      if (S.off && e instanceof ApiError && e.code === 'discount_refused') { dropOff(); return; }
       S.quoteError = e.message;
       // Any basket change clears this timer and asks at once (scheduleQuote above).
       if (transient(e)) S.quoteTimer = setTimeout(retryQuote, QUOTE_RETRY_MS);
@@ -1247,7 +1319,7 @@ function putInBasket(rec) {
   S.walkin[S.registerId] = lines;
   S.away = lines.length > 0 && rec.away === true;
   const o = rec.off;
-  S.off = lines.length && o && isInt(o.pct, 1, 100) && DISCOUNT_REASONS.some(([c]) => c === o.reason) && typeof o.sig === 'string' ? o : null;
+  S.off = lines.length && o && isInt(o.pct, 1, 100) && (isInt(o.id, 1, 2147483647) || DISCOUNT_REASONS.some(([c]) => c === o.reason)) && typeof o.sig === 'string' ? o : null;
   S.expressOrderId = lines.length && UUID_RE.test(rec.orderId || '') ? rec.orderId : null;
   return lines.length;
 }
@@ -1425,10 +1497,10 @@ function renderBasket() {
     }
     const disc = line.discount_pct ? line : null;
     if (tableMode && S.order) {   // owner 07.12: % off this line with a reason
-      const db = el('button', `discount-btn${disc ? ' has-discount' : ''}`, disc ? `−${disc.discount_pct} %` : 'Soodustus'); db.type = 'button';
+      const db = el('button', `discount-btn${disc ? ' has-discount' : ''}`, disc ? `−${disc.discount_pct} %` : mostOff(p.id) ? 'Soodustus' : 'Soodustuseta'); db.type = 'button';
       db.dataset.discount = String(p.id);
       db.setAttribute('aria-label', `Soodustus: ${name}`);
-      db.disabled = S.orderBusy;
+      db.disabled = S.orderBusy || (!disc && !mostOff(p.id));
       db.addEventListener('click', () => openDiscountDialog(p, line.line_id));
       acts.append(db);
     }
@@ -1571,14 +1643,14 @@ function renderTotals() {
   split.textContent = partly ? 'Jäägi tasumine' : S.mode === 'tables' ? 'Jaga arve' : 'Osamaksed ja makseviisid';
   split.disabled = pay.disabled && !resuming;
   const all = S.mode === 'tables' ? S.order?.lines || [] : [];
-  const off = S.mode === 'express' ? S.off && { discount_pct: S.off.pct, discount_reason: S.off.reason, discount_text: S.off.text }
-    : all.length && all.every((x) => x.discount_pct && x.discount_pct === all[0].discount_pct) ? all[0] : null;
+  const off = S.mode === 'express' ? offLine() : billOff(all);
+  const none = !off && !all.some((x) => x.discount_pct) && lines.length > 0 && lines.every(({ product: p }) => !mostOff(p.id));
   drawParked();
   const give = $('bill-discount');
   give.hidden = !tills || !lines.length || partly || resuming || !can('orders');
-  give.disabled = S.orderBusy || paymentLocked();
+  give.disabled = S.orderBusy || paymentLocked() || none;
   give.classList.toggle('has-discount', Boolean(off));
-  give.textContent = off ? `−${off.discount_pct} % · ${discountLabel(off)}` : S.offLost && S.mode === 'express' ? 'Küsi soodustusele uus kinnitus' : 'Arve soodustus';
+  give.textContent = off ? `−${off.discount_pct} % · ${discountLabel(off)}` : S.offLost && S.mode === 'express' ? 'Küsi soodustusele uus kinnitus' : none ? 'Soodustuseta' : 'Arve soodustus';
 }
 
 let drawerDrawn = '';
@@ -3264,9 +3336,14 @@ async function writeCounterOrder() {
       throw new Error('arve muutus – juhataja peab soodustuse uuesti kinnitama');
     }
     if (off) {
-      ({ data: order } = await api(`/api/v1/orders/${order.id}/discount`, { method: 'PUT',
-        body: { version: order.version, pct: off.pct, reason_code: off.reason, ...(off.text ? { reason_text: off.text } : {}) } }));
-      Object.assign(off, { sig, orderId: order.id, version: order.version });
+      try {
+        ({ data: order } = await api(`/api/v1/orders/${order.id}/discount`, { method: 'PUT', body: { version: order.version, ...askBody(off) } }));
+        Object.assign(off, { sig, orderId: order.id, version: order.version });
+      } catch (e) {
+        if (!(e instanceof ApiError && e.code === 'discount_refused')) throw e;
+        // Nothing in the basket takes it: the sum shown was already without it. Otherwise the person looks at the new sum first.
+        if (S.quote?.lines.some((x) => x.discount_cents)) { dropOff(); throw new Error('soodustus enam ei kehti – vaata uus summa üle'); }
+      }
     }
   }
   S.expressOrderId = order.id;
@@ -4469,14 +4546,14 @@ async function loadProducts() {
   const current = () => seq === S.catalogLoad && reg === S.registerId && session === AUTH.session;
   const known = S.menuKnown && S.menuRegister === reg && S.menuSession === session;
   const q = reg ? `?register_id=${reg}` : '';
-  let marks, data, menu;
+  let marks, data, menu, named;
   try {
     do {
       marks = S.soldOutMarks;
-      const [offers, layout] = await Promise.all([api(`/api/v1/products${q}`),
-        api(`/api/v1/menu${q}&layout_only=true`)]);
+      const [offers, layout, discounts] = await Promise.all([api(`/api/v1/products${q}`),
+        api(`/api/v1/menu${q}&layout_only=true`), api(`/api/v1/discounts${q}`)]);
       if (!current()) return false;
-      data = offers.data;
+      data = offers.data; named = discounts.data;
       menu = checkedMenu(layout.data, locationId, known ? S.menu : null);
       if (!Array.isArray(data)) throw new Error('Toodete vastus on vigane.');
     } while (marks !== S.soldOutMarks);
@@ -4487,7 +4564,7 @@ async function loadProducts() {
     return true;
   }
   if (!current()) return false;
-  S.products = data; S.menu = menu; S.menuKnown = true;
+  S.products = data; S.menu = menu; S.menuKnown = true; S.discounts = Array.isArray(named) ? named : [];
   S.menuRegister = reg; S.menuSession = session; S.menuProblem = '';
   S.quote = null; S.quoteSig = '';
   return true;

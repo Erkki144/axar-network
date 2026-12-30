@@ -315,6 +315,13 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .discount-btn.has-discount { background: var(--ok-bright); color: var(--white); }
 .discount-btn:disabled { opacity: .5; cursor: not-allowed; }
 .cart-discount { color: var(--ok-bright); font-size: .9em; font-weight: 600; }
+/* Owner 30.12: the discounts the office has named, each one press */
+.discount-named { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; margin: 12px 0; }
+.discount-named button { display: grid; gap: 2px; min-height: 60px; padding: 8px 12px; text-align: left; border: 1px solid var(--ok-bright); border-radius: 12px;
+  background: var(--white); color: var(--ink); font-size: 16px; overflow-wrap: anywhere; }
+.discount-named button span { color: var(--ok-bright); font-size: 14px; font-weight: 700; }
+.discount-named button.selected { background: var(--ok-bright); color: var(--white); }
+.discount-named button.selected span { color: var(--white); }
 .discount-pcts button.selected, .discount-reasons button.selected { background: var(--ok-bright); color: var(--white); border-color: var(--ok-bright); }
 @media (prefers-color-scheme: dark) {
   .discount-btn { background: transparent; color: var(--ok-line); border-color: var(--ok-line); }

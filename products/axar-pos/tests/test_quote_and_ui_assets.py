@@ -137,6 +137,7 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/inventory/sell-item'",  # G8: which stock item an offer takes (no money moves)
         # the product card's stock part: a new ingredient or a ready item, its group, "takes nothing from stock"
         "'/api/v1/inventory/items'", "'/api/v1/inventory/item-groups'", "'/api/v1/inventory/sell-item'",
+        "`/api/v1/catalog/discounts/${d.id}`",  # 30.12: change a named discount or take it out of use
         "`/api/v1/catalog/products/${product.id}`",
         "'/api/v1/inventory/transfers'",  # #14 goods between warehouses (keyed, no money moves)
         # #60 S1: write-off (keyed; own place's warehouse; audited) and stocktake draft/lines/post/cancel
@@ -170,6 +171,7 @@ def test_ui_has_no_client_side_money_authority():
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`",
         "`/api/v1/catalog/products/${p.id}/extras`", "`/api/v1/catalog/extras/${x.link_id}/remove`",   # offered or not; a new one's price is a proposal
+        "'/api/v1/catalog/discounts'",  # 30.12: a named discount for the tills
         "'/api/v1/catalog/groups'", "'/api/v1/catalog/groups'", "`/api/v1/catalog/groups/${g.id}`",   # its own form, and beside a new product
         # products between groups (a look, then the same), the groups' order, headings made into groups: no price changes
         "'/api/v1/catalog/products/regroup'", "'/api/v1/catalog/groups/order'", "'/api/v1/catalog/old-headings/adopt'",

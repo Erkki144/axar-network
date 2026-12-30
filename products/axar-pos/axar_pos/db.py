@@ -321,6 +321,11 @@ def migrate(engine: Engine) -> None:
                     conn.exec_driver_sql(f"ALTER TABLE product_groups ADD COLUMN {col} VARCHAR({size})")
             if "course" not in have:                                # 0109: nobody gave a group a course before it
                 conn.exec_driver_sql("ALTER TABLE product_groups ADD COLUMN course INTEGER")
+            # 0111: before it nobody limited a product's discounts and no discount had a name.
+            for table, col, kind in (("products", "discount_max_pct", "INTEGER"), ("product_groups", "discount_max_pct", "INTEGER"),
+                                     ("order_lines", "discount_name", "VARCHAR(40)"), ("sale_lines", "discount_name", "VARCHAR(40)")):
+                if col not in {c["name"] for c in inspect(conn).get_columns(table)}:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
             _allow_a_product_on_several_lines(conn)
             # 0074: nobody has checked the goods made before it.
             if "allergens" not in {c["name"] for c in inspect(conn).get_columns("items")}:

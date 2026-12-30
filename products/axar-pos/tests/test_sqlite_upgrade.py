@@ -150,7 +150,9 @@ def test_a_till_of_last_week_gets_the_new_columns_too(tmp_path):
         c.exec_driver_sql("DROP INDEX uq_one_open_order_per_table")
         c.exec_driver_sql("CREATE UNIQUE INDEX uq_one_open_order_per_table ON orders (table_id) WHERE status IN ('open', 'partially_paid')")
         for table, col in (("order_lines", "extras"), ("kitchen_ticket_lines", "extras"), ("kitchen_ticket_lines", "crossed_at"), ("sale_lines", "extra_of"),
-                           ("orders", "away"), ("sales", "away"), ("kitchen_tickets", "away"), ("product_groups", "course")):
+                           ("orders", "away"), ("sales", "away"), ("kitchen_tickets", "away"), ("product_groups", "course"),
+                           ("products", "discount_max_pct"), ("product_groups", "discount_max_pct"),
+                           ("order_lines", "discount_name"), ("sale_lines", "discount_name")):
             c.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {col}")
     assert shape(new) != want
     db.migrate(new)

@@ -32,7 +32,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import func, null, or_, select
 from sqlalchemy.orm import Session
 
-from . import events
+from . import discounts, events
 from .models import (
     Device,
     Item,
@@ -199,7 +199,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
     for pid, code in s.execute(barcode_rows.order_by(ProductBarcode.id)):
         codes.setdefault(pid, []).append(code)
 
-    courses = group_courses(s, tenant_id)
+    courses, limits = group_courses(s, tenant_id), discounts.Limits(s, tenant_id)
     # An extra without an approved price here, hidden, or itself a choice of variants is not offered.
     rows_x = extras.links(s, tenant_id)
     offered = extras.offered(rows, rows_x, extras.group_parents(s, tenant_id)) if rows_x else {}
@@ -224,7 +224,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
             continue
         out.append({"id": p.id, "sku": p.sku, "name": p.name, "short_name": p.short_name,
                     "extra": p.kind == extras.EXTRA, "extras": [x for x in offered.get(p.id, []) if x in here],
-                    "course": courses.get(p.group_id),
+                    "course": courses.get(p.group_id), "discount_max_pct": limits.of(p),
                     "variants": chooser, "variant_of_id": p.variant_of_id, "variant_label": p.variant_label,
                     "open_price": open_price, "sold_out": p.id in gone,
                     "open_price_max_cents": limit if open_price else None,
@@ -305,7 +305,8 @@ def _active_group_path(known: dict[int, ProductGroup], group_id: int) -> None:
 
 def group_out(g: ProductGroup) -> dict:
     return {"id": g.id, "name": g.name, "parent_id": g.parent_id, "sort": g.sort, "active": g.active,
-            "default_tax": g.default_tax, "default_station": g.default_station, "course": g.course}
+            "default_tax": g.default_tax, "default_station": g.default_station, "course": g.course,
+            "discount_max_pct": g.discount_max_pct}
 
 
 def group_paths(s: Session, tenant_id: str) -> dict[int, str]:
@@ -449,11 +450,11 @@ def _emit_group(s: Session, g: ProductGroup, now: datetime, change: str) -> None
 
 def save_group(s: Session, tenant_id: str, *, now: datetime, name: str, parent_id: int | None = None,
                sort: int = 0, active: bool = True, group_id: int | None = None, **defaults) -> ProductGroup:
-    """``defaults``: default_tax / default_station / course; one that is left out stays as it is."""
+    """``defaults``: default_tax / default_station / course / discount_max_pct; one that is left out stays as it is."""
     name = (name or "").strip()
     if not name:
         raise InvalidCatalog("group name is required")
-    if set(defaults) - {"default_tax", "default_station", "course"}:
+    if set(defaults) - {"default_tax", "default_station", "course", "discount_max_pct"}:
         raise InvalidCatalog(f"unknown fields: {sorted(defaults)}")
     _validate({k: v for k, v in (("tax_category", defaults.get("default_tax")),
                                  ("prep_station", defaults.get("default_station"))) if v is not None})
@@ -541,7 +542,7 @@ def product_card(s: Session, tenant_id: str, product_id: int, now: datetime) -> 
     variants = [_product_out(v) for v in s.scalars(select(Product).where(
         Product.tenant_id == tenant_id, Product.variant_of_id == p.id).order_by(Product.id))]
     return {**_product_out(p), "barcodes": _barcodes(s, tenant_id, p.id), "prices": prices, "variants": variants,
-            "extras": card_extras(s, tenant_id, p, now),
+            "extras": card_extras(s, tenant_id, p, now), "discount_max_now": discounts.Limits(s, tenant_id).of(p),
             "places": place_prices(s, tenant_id, p, now),
             "pending": [version_out(v) for v in s.scalars(
                 select(PriceVersion).where(PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == p.id,
@@ -557,7 +558,7 @@ def _product_out(p: Product) -> dict:
             "kind": p.kind, "tax_category": p.tax_category, "stock_mode": p.stock_mode, "active": p.active,
             "hidden_at_till": p.hidden_at_till, "description": p.description, "version": p.version,
             "prep_station": p.prep_station or "none", "variant_of_id": p.variant_of_id,
-            "variant_label": p.variant_label}
+            "variant_label": p.variant_label, "discount_max_pct": p.discount_max_pct}
 
 
 def list_products(s: Session, tenant_id: str, *, group_id: int | None = None, ungrouped: bool = False,
@@ -846,7 +847,7 @@ def update_product(s: Session, tenant_id: str, product_id: int, *, now: datetime
     if p.version != expected_version:
         raise Conflict("someone else changed this product; reload it")
     allowed = {"name", "short_name", "group_id", "kind", "tax_category", "description", "hidden_at_till",
-               "active", "stock_mode", "prep_station"}
+               "active", "stock_mode", "prep_station", "discount_max_pct"}
     unknown = set(fields) - allowed
     if unknown:
         raise InvalidCatalog(f"unknown fields: {sorted(unknown)}")

@@ -666,6 +666,7 @@ class LineRequest:
     note: str | None = None               # kitchen note ("ilma sibulata"), not a price input
     discount_pct: int | None = None       # owner 07.12: % off this line (1..100), with a reason
     discount_reason: str | None = None
+    discount_name: str | None = None      # OFFICE's named discount
     held_price_cents: int | None = None   # F62: a bill line's own price; set by the server, never by a client
     priced_at: datetime | None = None
     extras: tuple = ()                    # extras.Extra on each unit; ``with_extras`` makes them lines
@@ -673,14 +674,19 @@ class LineRequest:
 
 
 def with_extras(lines: list[LineRequest]) -> list[LineRequest]:
-    """Every extra as a line of its own right after its dish, with the dish's discount. Already flat lines stay."""
+    """Every extra as a line of its own right after its dish, with the dish's discount (or its own smaller one).
+    Already flat lines stay."""
     out: list[LineRequest] = []
+
+    def off(ln: LineRequest, x) -> dict:
+        pct = ln.discount_pct if x.pct is None or not ln.discount_pct else x.pct
+        return {"discount_pct": pct, "discount_reason": ln.discount_reason, "discount_name": ln.discount_name} if pct else {}
     for ln in lines:
         out.append(dataclasses.replace(ln, extras=()) if ln.extras else ln)
         no, each = len(out), {}
         for x in ln.extras:
             each.setdefault(x.product_id, []).append(x)
-        out += [LineRequest(pid, ln.quantity * len(xs), discount_pct=ln.discount_pct, discount_reason=ln.discount_reason,
+        out += [LineRequest(pid, ln.quantity * len(xs), **off(ln, xs[0]),
                             held_price_cents=xs[0].held_price_cents, priced_at=xs[0].priced_at, extra_of=no)
                 for pid, xs in each.items()]
     return out
@@ -707,7 +713,7 @@ def line_request(ln) -> "LineRequest":
     """The pricing request for an order line (one place: payments, close, reconcile)."""
     from . import extras
     return LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
-                       getattr(ln, "discount_pct", None), getattr(ln, "discount_reason", None),
+                       getattr(ln, "discount_pct", None), getattr(ln, "discount_reason", None), getattr(ln, "discount_name", None),
                        getattr(ln, "held_price_cents", None), getattr(ln, "priced_at", None),
                        extras=tuple(extras.load(getattr(ln, "extras", None))))
 
@@ -781,6 +787,7 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             extra_of=req.extra_of,
             discount_pct=pct,
             discount_reason=req.discount_reason if pct else None,
+            discount_name=req.discount_name if pct else None,
             discount_cents=off,
             gross_cents=gross,
             tax_category=p.tax_category,
@@ -815,7 +822,7 @@ def quote_cash_sale(s: Session, *, tenant_id: str, lines: list[LineRequest],
             {"line_no": ln.line_no, "product_id": ln.product_id, "sku": ln.sku,
              "name": ln.name, "unit_price_cents": ln.unit_price_cents,
              "quantity": ln.quantity, "gross_cents": ln.gross_cents,
-             "discount_pct": ln.discount_pct, "discount_cents": ln.discount_cents,
+             "discount_pct": ln.discount_pct, "discount_name": ln.discount_name, "discount_cents": ln.discount_cents,
              "vat_rate_bp": ln.vat_rate_bp, "vat_cents": ln.vat_cents, "extra_of": ln.extra_of}
             for ln in priced
         ],
@@ -1812,7 +1819,7 @@ def goods_rows(lines, width: int) -> list[str]:
         off = ln.discount_cents or 0
         out.append(f"{qty}{format_eur(ln.gross_cents + off):>{width - len(qty)}}")
         if off:   # owner 07.12: the discount is shown, with its reason, under the line
-            why = f"  Soodustus {ln.discount_pct}% {DISCOUNT_LABELS.get(ln.discount_reason, '')}".rstrip()[:width - 12]
+            why = f"  Soodustus {ln.discount_pct}% {ln.discount_name or DISCOUNT_LABELS.get(ln.discount_reason, '')}".rstrip()[:width - 12]
             out.append(f"{why}{format_eur(-off):>{width - len(why)}}")
     return out
 

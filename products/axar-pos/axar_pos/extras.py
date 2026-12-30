@@ -39,16 +39,18 @@ class Extra:
     name: str
     held_price_cents: int | None = None
     priced_at: datetime | None = None
+    pct: int | None = None      # its own discount when its limit is smaller than the dish's (0 = none); None = the dish's
 
 
 def dump(extras: list[Extra]) -> str | None:
-    rows = [[x.product_id, x.name, x.held_price_cents, x.priced_at.isoformat() if x.priced_at else None]
+    rows = [[x.product_id, x.name, x.held_price_cents, x.priced_at.isoformat() if x.priced_at else None,
+             *([] if x.pct is None else [x.pct])]
             for x in sorted(extras, key=lambda x: x.product_id)]
     return json.dumps(rows, ensure_ascii=False) if rows else None
 
 
 def load(raw: str | None) -> list[Extra]:
-    return [Extra(i, n, c, datetime.fromisoformat(at) if at else None) for i, n, c, at in json.loads(raw)] if raw else []
+    return [Extra(i, n, c, datetime.fromisoformat(at) if at else None, *pct) for i, n, c, at, *pct in json.loads(raw)] if raw else []
 
 
 def ids(raw: str | None) -> tuple[int, ...]:

@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
+from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
 from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers
 from .config import Settings
@@ -179,15 +179,27 @@ class QuoteLineIn(SaleLineIn):
     discount_reason: Literal["STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER"] | None = None
 
 
+class QuoteDiscountIn(Strict):
+    pct: Annotated[int, Field(strict=True, ge=1, le=100)]
+    reason_code: Literal["STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER"] | None = None
+    reason_text: Annotated[str, Field(max_length=140)] | None = None
+    discount_id: Id | None = None
+
+
 class QuoteIn(Strict):
     lines: Annotated[list[QuoteLineIn], Field(min_length=1, max_length=200)]
     register_id: int | None = None  # outlet prices (P1-1a); till sessions use their own register
     order_id: Annotated[str | None, Field(max_length=36)] = None   # an open bill: its lines keep their own price (F62)
+    discount: QuoteDiscountIn | None = None      # for the whole counter sale; each product gets what it takes (owner 30.12)
 
 
 # ------------------------------------------------------------ catalog (P1-1a)
 
 PriceCents = Annotated[int, Field(strict=True, ge=0, le=10_000_000)]
+
+
+# The most a product may be put down (owner 30.12): 0 = no discounts, null = as the group (above) says.
+DiscountMax = Annotated[int, Field(strict=True, ge=0, le=100)] | None
 
 
 class GroupIn(Strict):
@@ -199,9 +211,10 @@ class GroupIn(Strict):
     default_tax: Literal["standard", "reduced", "zero"] | None = None
     default_station: Literal["kitchen", "bar", "none"] | None = None
     course: Annotated[int, Field(strict=True, ge=1, le=4)] | None = None      # 1 = at once; 2-4 waits at a table
+    discount_max_pct: DiscountMax = None
 
     def fields(self) -> dict:
-        return {k: v for k, v in self.model_dump().items() if not k.startswith(("default_", "course")) or k in self.model_fields_set}
+        return {k: v for k, v in self.model_dump().items() if not k.startswith(("default_", "course", "discount_")) or k in self.model_fields_set}
 
 
 class VariantCreateIn(Strict):
@@ -240,6 +253,7 @@ class ProductUpdateIn(Strict):
     stock_mode: Literal["none", "item", "recipe"] | None = None
     barcodes: Annotated[list[str] | None, Field(max_length=20)] = None
     prep_station: Literal["kitchen", "bar", "none"] | None = None
+    discount_max_pct: DiscountMax = None
 
 
 class PriceListIn(Strict):
@@ -471,6 +485,7 @@ class OrderDiscountIn(Strict):
     pct: Pct | None
     reason_code: DiscountReason | None = None
     reason_text: Annotated[str, Field(max_length=140)] | None = None
+    discount_id: Id | None = None               # a named discount of OFFICE; its reason is known
 
 
 class BillDiscountIn(Strict):
@@ -479,6 +494,21 @@ class BillDiscountIn(Strict):
     pct: Pct | None
     reason_code: DiscountReason | None = None
     reason_text: Annotated[str, Field(max_length=140)] | None = None
+    discount_id: Id | None = None               # a named discount of OFFICE; its reason is known
+
+
+class DiscountIn(Strict):
+    """Owner 30.12: a named discount the tills choose from."""
+    name: Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[^\x00-\x1f]+$")]
+    pct: Pct
+    up_to: bool = False                         # the seller chooses the per cent, at most ``pct``
+    reason_code: DiscountReason = "PROMO"
+    needs_manager: bool = False
+    location_id: Id | None = None               # null = every place
+    everything: bool = True                     # false = only the products and groups below
+    active: bool = True
+    product_ids: Annotated[list[Id], Field(max_length=2000)] = []
+    group_ids: Annotated[list[Id], Field(max_length=500)] = []
 
 
 class KitchenIn(Strict):
@@ -623,16 +653,18 @@ class DiscountApprovalRequest(Strict):
     product_id: Id
     line_id: Id | None = None   # the bill line; needed only when the product is on several lines
     pct: Pct
-    reason_code: DiscountReason
+    reason_code: DiscountReason | None = None
     reason_text: Annotated[str, Field(max_length=140)] | None = None
+    discount_id: Id | None = None
 
 
 class BillDiscountApprovalRequest(Strict):
     order_id: Annotated[str, Field(min_length=1, max_length=36)]
     version: Version
     pct: Pct
-    reason_code: DiscountReason
+    reason_code: DiscountReason | None = None
     reason_text: Annotated[str, Field(max_length=140)] | None = None
+    discount_id: Id | None = None
 
 
 class OrderVoidApprovalRequest(Strict):
@@ -1630,21 +1662,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/sales/quote")
     def quote_sale(body: QuoteIn, who: Catalog, s: Db):
         """Non-binding server price preview for the basket. Writes nothing."""
-        held = {}
+        held, own, place = {}, {}, outlet_of(who, s, body.register_id)
         if body.order_id is not None:
             on_bill = visible_order(s, who, body.order_id).lines
             held = {x.product_id: x.held_price_cents for ln in on_bill for x in extras.load(ln.extras)}
             held |= {ln.product_id: ln.held_price_cents for ln in on_bill}
-        return services.quote_cash_sale(
-            s,
-            tenant_id=who.tenant_id,
-            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
-                                        ln.discount_pct, ln.discount_reason, held.get(ln.product_id),
-                                        extras=tuple(extras.Extra(x, "", held.get(x)) for x in ln.extras)) for ln in body.lines],
-            settings=settings,
-            now=settings.clock(),
-            location_id=outlet_of(who, s, body.register_id),
-        )
+            own = {(ln.product_id, x.product_id): x.pct for ln in on_bill if ln.discount_pct for x in extras.load(ln.extras)}
+        lines = [services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
+                                      ln.discount_pct, ln.discount_reason, held_price_cents=held.get(ln.product_id),
+                                      extras=tuple(extras.Extra(x, "", held.get(x), pct=own.get((ln.product_id, x))) for x in ln.extras))
+                 for ln in body.lines]
+        if body.discount is not None:
+            lines = discounts.previewed(s, who.tenant_id, lines, discounts.asked(s, who.tenant_id, place, **body.discount.model_dump()))
+        return services.quote_cash_sale(s, tenant_id=who.tenant_id, lines=lines, settings=settings, now=settings.clock(), location_id=place)
 
     @app.post("/api/v1/sales/cash")
     def create_cash_sale(
@@ -1838,7 +1868,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "lines": [{"line_id": ln.id, "product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
                        "unit_price_cents": ln.unit_price_cents, "held_price_cents": ln.held_price_cents, "note": ln.note,
                        "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
-                       "discount_text": ln.discount_text, "course": ln.course,
+                       "discount_text": ln.discount_text, "discount_name": ln.discount_name, "course": ln.course,
                        "extras": [{"product_id": x.product_id, "name": x.name, "held_price_cents": x.held_price_cents}
                                   for x in extras.load(ln.extras)], "held": orders.held(o, ln)}
                       for ln in o.lines],
@@ -1967,45 +1997,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                      "ticket": ticket_out(ticket),
                                      "order": order_out(orders.get_order(s, who.tenant_id, order_id))})
 
-    def discount_word(s: Session, who, body, approval_id: str | None, now: datetime, action: str, asked):
-        """Who stands behind a discount: up to the POS limit the seller, above it a manager. (approved_by, before_commit)"""
-        if body.pct is not None and body.reason_code is None:
+    def discount_word(s: Session, who, order, body, approval_id: str | None, now: datetime, action: str, request_hash):
+        """What is asked for and who stands behind it: a named discount as OFFICE says, any other up to the POS limit
+        the seller, above it a manager. (ask, approved_by, before_commit)"""
+        if body.pct is None:
+            return None, None, None
+        if body.reason_code is None and body.discount_id is None:
             raise services.InvalidDiscount("a discount needs a reason")
-        if body.pct is None or body.pct <= orders.discount_free_pct(s, who.tenant_id):
-            return None, None
+        ask = discounts.asked(s, who.tenant_id, order.location_id, discount_id=body.discount_id, pct=body.pct,
+                              reason_code=body.reason_code, reason_text=body.reason_text)
+        asks = body.pct > orders.discount_free_pct(s, who.tenant_id) if ask.needs_manager is None else ask.needs_manager
+        if not asks:
+            return ask, None, None
         if who.demo or who.roles & set(auth.MANAGER_ROLES):
-            return who.staff_id or who.cashier_id, None
-        a = auth.peek_approval(s, who, approval_id, action, asked(), now)
-        return a.approver_id, lambda sess, used=a.id: auth.consume_approval(sess, used, now)
+            return ask, who.staff_id or who.cashier_id, None
+        a = auth.peek_approval(s, who, approval_id, action, request_hash(), now)
+        return ask, a.approver_id, lambda sess, used=a.id: auth.consume_approval(sess, used, now)
+
+    @app.get("/api/v1/discounts")
+    def till_discounts(who: Catalog, s: Db, register_id: Annotated[int | None, Query()] = None):
+        """The named discounts this till may choose from, and the products each is for (null = all)."""
+        return discounts.at_till(s, who.tenant_id, outlet_of(who, s, register_id))
 
     @app.put("/api/v1/orders/{order_id}/discount")
     def bill_discount(order_id: str, body: BillDiscountIn, who: Waiter, s: Db,
                       x_approval_id: Annotated[str | None, Header(max_length=36)] = None):
-        """% off the whole bill (owner 29.12), also a counter sale's. Above the POS limit a DIFFERENT manager
-        approves exactly this bill as it stands, percentage and reason (single use)."""
-        visible_order(s, who, order_id)
-        now = settings.clock()
-        approved_by, before_commit = discount_word(s, who, body, x_approval_id, now, "bill_discount", lambda: (
-            orders.bill_discount_hash(order_id, body.version, body.pct, body.reason_code, body.reason_text)))
+        """% off the whole bill (owner 29.12), also a counter sale's; each product gets what it takes. When a manager
+        has to stand behind it, a DIFFERENT one approves exactly this bill as it stands, percentage and reason (single use)."""
+        now, order = settings.clock(), visible_order(s, who, order_id)
+        ask, approved_by, before_commit = discount_word(s, who, order, body, x_approval_id, now, "bill_discount", lambda: (
+            orders.bill_discount_hash(order_id, body.version, body.pct, body.reason_code, body.reason_text, body.discount_id)))
         return order_out(orders.set_bill_discount(
-            s, who.tenant_id, order_id, body.version, pct=body.pct, reason_code=body.reason_code,
-            reason_text=body.reason_text, actor=who.staff_id or who.cashier_id, approved_by=approved_by, now=now,
-            before_commit=before_commit))
+            s, who.tenant_id, order_id, body.version, ask=ask, actor=who.staff_id or who.cashier_id, approved_by=approved_by,
+            now=now, before_commit=before_commit))
 
     @app.put("/api/v1/orders/{order_id}/lines/{product_id}/discount")
     def order_discount(order_id: str, product_id: int, body: OrderDiscountIn, who: Waiter, s: Db,
                        x_approval_id: Annotated[str | None, Header(max_length=36)] = None):
-        """% off one line (owner 07.12). Up to the POS limit the waiter decides; above it a
-        DIFFERENT manager approves exactly this line, percentage and reason (single use)."""
-        visible_order(s, who, order_id)
-        now = settings.clock()
-        approved_by, before_commit = discount_word(s, who, body, x_approval_id, now, "discount", lambda: (
-            orders.discount_request_hash(order_id, product_id, body.pct, body.reason_code, body.reason_text, body.line_id)))
-        o = orders.set_discount(s, who.tenant_id, order_id, body.version, product_id=product_id, line_id=body.line_id, pct=body.pct,
-                                reason_code=body.reason_code, reason_text=body.reason_text,
-                                actor=who.staff_id or who.cashier_id, approved_by=approved_by, now=now,
-                                before_commit=before_commit)
-        return order_out(o)
+        """% off one line (owner 07.12). When a manager has to stand behind it, a DIFFERENT one approves exactly this
+        line, percentage and reason (single use)."""
+        now, order = settings.clock(), visible_order(s, who, order_id)
+        ask, approved_by, before_commit = discount_word(s, who, order, body, x_approval_id, now, "discount", lambda: (
+            orders.discount_request_hash(order_id, product_id, body.pct, body.reason_code, body.reason_text, body.line_id, body.discount_id)))
+        return order_out(orders.set_discount(
+            s, who.tenant_id, order_id, body.version, product_id=product_id, line_id=body.line_id, ask=ask,
+            actor=who.staff_id or who.cashier_id, approved_by=approved_by, now=now, before_commit=before_commit))
 
     @app.post("/api/v1/orders/{order_id}/move")
     def order_move(order_id: str, body: OrderMoveIn, who: Waiter, s: Db):
@@ -2617,11 +2653,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif body.action == "discount":
             r = DiscountApprovalRequest.model_validate(body.request)
             visible_order(s, who, r.order_id)
-            req_hash = orders.discount_request_hash(r.order_id, r.product_id, r.pct, r.reason_code, r.reason_text, r.line_id)
+            req_hash = orders.discount_request_hash(r.order_id, r.product_id, r.pct, r.reason_code, r.reason_text, r.line_id, r.discount_id)
         elif body.action == "bill_discount":
             r = BillDiscountApprovalRequest.model_validate(body.request)
             visible_order(s, who, r.order_id)
-            req_hash = orders.bill_discount_hash(r.order_id, r.version, r.pct, r.reason_code, r.reason_text)
+            req_hash = orders.bill_discount_hash(r.order_id, r.version, r.pct, r.reason_code, r.reason_text, r.discount_id)
         elif body.action == "drawer_close":
             r = DrawerCloseApprovalRequest.model_validate(body.request)
             req_hash = drawer_close_hash(r.drawer_id, r.counted_cents)
@@ -5390,6 +5426,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return was
 
+    @app.get("/api/v1/catalog/discounts")
+    def cat_discounts(who: CatalogWriter, s: Db):
+        return discounts.listed(s, who.tenant_id)
+
+    def discount_saved(s: Session, who, discount_id: int | None, body: DiscountIn) -> dict:
+        tenant_wide(who)
+        was = next((x for x in discounts.listed(s, who.tenant_id) if x["id"] == discount_id), None)
+        now = discounts.save(s, who.tenant_id, now=settings.clock(), discount_id=discount_id, **body.model_dump())
+        if was != now:
+            changed_by(s, who, "catalog.discount_saved", {"discount": now["id"], "was": was, "now": now})
+        s.commit()
+        return now
+
+    @app.post("/api/v1/catalog/discounts", status_code=201)
+    def cat_discount_new(body: DiscountIn, who: CatalogWriter, s: Db):
+        return discount_saved(s, who, None, body)
+
+    @app.put("/api/v1/catalog/discounts/{discount_id}")
+    def cat_discount_save(discount_id: int, body: DiscountIn, who: CatalogWriter, s: Db):
+        return discount_saved(s, who, discount_id, body)
+
     @app.get("/api/v1/catalog/export")
     def cat_export(who: CatalogWriter, s: Db):
         now = settings.clock()
@@ -5434,12 +5491,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version = data.pop("version")
         barcodes = data.pop("barcodes", None)
         now = settings.clock()
-        mode = s.scalar(select(Product.stock_mode).where(Product.tenant_id == who.tenant_id, Product.id == product_id))
+        mode, most = s.execute(select(Product.stock_mode, Product.discount_max_pct).where(
+            Product.tenant_id == who.tenant_id, Product.id == product_id)).one_or_none() or (None, None)
         p = catalog.update_product(s, who.tenant_id, product_id, now=now, expected_version=version, fields=data,
                                    barcodes=barcodes)
         if p.stock_mode != mode:         # what a sale takes from stock: always known who changed it
             changed_by(s, who, "stock.offer_linked", {"product_id": p.id, "before": {"mode": mode},
                                                       "after": {"mode": p.stock_mode}}, now)
+        if p.discount_max_pct != most:
+            changed_by(s, who, "catalog.discount_limit", {"product": p.id, "was": most, "now": p.discount_max_pct}, now)
         s.commit()
         return card_for(who, s, product_id, now)
 

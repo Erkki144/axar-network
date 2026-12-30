@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "axar://events/catalog.discount.changed/1",
+  "title": "catalog.discount.changed v1 payload",
+  "description": "A named discount was created or changed. Tills re-read their catalog.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["discount_id", "active", "change"],
+  "properties": {
+    "discount_id": {"type": "integer", "minimum": 1},
+    "active": {"type": "boolean"},
+    "change": {"enum": ["created", "updated"]}
+  }
+}
