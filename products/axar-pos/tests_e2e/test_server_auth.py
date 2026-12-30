@@ -411,6 +411,30 @@ def test_office_generates_a_pin_and_limits_tills_and_the_till_obeys(till, auth_s
     office.close()
 
 
+def test_a_new_pin_locks_the_till_that_the_old_one_opened(till, auth_server):
+    """F197: somebody else knows Kati's PIN and stands at an open till. The office gives a new PIN: that till locks
+    without a press, the old PIN does not open it and Kati goes on with the new one."""
+    login(till, "Kati", "4829")
+    open_drawer(till)
+    add(till, "Kohv")
+    office = till.context.new_page()
+    _office_login(office, auth_server)
+    office.locator("#staff-list li", has_text="Kati").locator(".staff-gen-pin").click()
+    expect(office.locator("#staff-pin-once")).to_contain_text("sellega avatud kassad lukustuvad")
+    pin = office.locator("#staff-pin-value").inner_text()
+
+    expect(till.locator("#auth-title")).to_have_text("Sisselogimine", timeout=30_000)
+    login(till, "Kati", "4829")
+    expect(till.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
+    login(till, "Kati", pin)
+    expect(till.locator("#cashier-name")).to_have_text("Kati")
+    expect(till.locator("body")).to_contain_text("Ühendatud · reaalajas")     # the till is loaded
+    pay(till, "5,00")                                   # the coffee is still in the basket
+    expect(till.locator("#change-due")).to_have_text("Tagasi 2,50 €")
+    expect(office.locator("#staff-pin-value")).to_have_text(pin)       # the office itself stays signed in
+    office.close()
+
+
 def test_office_enrols_and_revokes_a_device_and_deactivates_a_person(till, auth_server, browser):
     """Button audit G4/G7: devices and leaving staff are managed from OFFICE and
     stay visible there (also after a reload); the tills obey at once."""

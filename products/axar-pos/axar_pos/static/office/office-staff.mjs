@@ -78,6 +78,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const pin = el('strong', 'pin-once'); pin.id = 'staff-pin-value'; pin.textContent = st.shownPin.pin;
     box.append(el('span', null, `Uus PIN töötajale ${st.shownPin.name}: `), pin,
       el('p', 'muted', 'Anna see töötajale isiklikult. Seda ei näidata enam kunagi ega salvestata loetaval kujul.'),
+      ...(st.shownPin.replaced ? [el('p', 'muted', 'Vana PIN ei kehti ja sellega avatud kassad lukustuvad. Ühenduseta kassa lukustub, kui ühendus taastub.')] : []),
       ...(st.shownPin.access ? [el('p', 'muted', 'Vana kontori ligipääs enam ei kehti. Vajaduse korral annab omanik uue.')] : []),
       button('Peida', 'secondary-btn', 'staff-pin-hide', () => { st.shownPin = null; box.remove(); }));
     return box;
@@ -272,7 +273,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const gen = button(s.has_pin ? 'Genereeri uus PIN' : 'Genereeri PIN', 'secondary-btn staff-gen-pin', null, async () => {
       try {
         const { data } = await call(`/api/v1/admin/staff/${s.id}/pin/generate`, { method: 'POST' });
-        st.shownPin = { name: s.display_name, pin: data.pin };
+        st.shownPin = { name: s.display_name, pin: data.pin, replaced: s.has_pin };
         await render(body);
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
