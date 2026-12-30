@@ -21,7 +21,7 @@ import json
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -732,21 +732,22 @@ def list_tickets(s: Session, tenant_id: str, location_id: int | None = None,
     if location_id is not None:
         base = base.where(KitchenTicket.location_id == location_id)
     if kitchen_id is None:
-        open_ = list(s.scalars(base.where(KitchenTicket.status.not_in(TICKET_DONE))
-                               .order_by(KitchenTicket.ticket_no.desc()).limit(OPEN_TICKET_CAP)))
-        done = list(s.scalars(base.where(KitchenTicket.status.in_(TICKET_DONE))
-                              .order_by(KitchenTicket.ticket_no.desc()).limit(READY_HISTORY)))
+        unfinished = base.where(KitchenTicket.status.not_in(TICKET_DONE))
+        finished = base.where(KitchenTicket.status.in_(TICKET_DONE))
     else:
         mine = (KitchenTicketLine.kitchen_id == kitchen_id) | KitchenTicketLine.kitchen_id.is_(None)
         waiting = select(KitchenTicketLine.ticket_id).where(KitchenTicketLine.tenant_id == tenant_id, mine,
                                                             KitchenTicketLine.ready_at.is_(None))
         touches = select(KitchenTicketLine.ticket_id).where(KitchenTicketLine.tenant_id == tenant_id,
                                                             KitchenTicketLine.kitchen_id == kitchen_id)
-        open_ = list(s.scalars(base.where(KitchenTicket.id.in_(waiting), KitchenTicket.status.not_in(TICKET_DONE))
-                               .order_by(KitchenTicket.ticket_no.desc()).limit(OPEN_TICKET_CAP)))
-        done = list(s.scalars(base.where(KitchenTicket.id.in_(touches), KitchenTicket.id.not_in(waiting))
-                              .order_by(KitchenTicket.ticket_no.desc()).limit(READY_HISTORY)))
-    return sorted(open_ + done, key=lambda t: t.ticket_no, reverse=True)
+        unfinished = base.where(KitchenTicket.id.in_(waiting), KitchenTicket.status.not_in(TICKET_DONE))
+        finished = base.where(KitchenTicket.id.in_(touches), KitchenTicket.id.not_in(waiting))
+    # Both parts in ONE statement (F198): read one after the other, a ticket finished in between came twice and one
+    # taken back in between did not come at all.
+    part = [q.with_only_columns(KitchenTicket.id).order_by(KitchenTicket.ticket_no.desc()).limit(n).subquery()
+            for q, n in ((unfinished, OPEN_TICKET_CAP), (finished, READY_HISTORY))]
+    return list(s.scalars(base.where(or_(*(KitchenTicket.id.in_(select(x.c.id)) for x in part)))
+                          .order_by(KitchenTicket.ticket_no.desc())))
 
 
 def get_ticket(s: Session, tenant_id: str, ticket_id: str) -> KitchenTicket:
@@ -956,16 +957,16 @@ def pickup_board(s: Session, tenant_id: str, location_id: int | None, now: datet
     """The customer display at the counter (owner 08.12): order numbers being made and ready
     to collect, of THIS place, from the last few hours. Numbers only – no names or items."""
     from datetime import timedelta
-    base = (select(KitchenTicket.ticket_no).where(KitchenTicket.tenant_id == tenant_id,
-                                                   KitchenTicket.kind == "counter",
-                                                   KitchenTicket.created_at >= now - timedelta(hours=PICKUP_WINDOW_H)))
+    q = select(KitchenTicket.ticket_no, KitchenTicket.status, KitchenTicket.ready_at).where(
+        KitchenTicket.tenant_id == tenant_id, KitchenTicket.kind == "counter",
+        KitchenTicket.created_at >= now - timedelta(hours=PICKUP_WINDOW_H),
+        KitchenTicket.status.in_(("new", "in_progress", "ready")))
     if location_id is not None:
-        base = base.where(KitchenTicket.location_id == location_id)
-    preparing = list(s.scalars(base.where(KitchenTicket.status.in_(("new", "in_progress")))
-                               .order_by(KitchenTicket.ticket_no).limit(PICKUP_MAX)))
-    ready = list(s.scalars(base.where(KitchenTicket.status == "ready")
-                           .order_by(KitchenTicket.ready_at.desc(), KitchenTicket.ticket_no.desc()).limit(PICKUP_MAX)))
-    return {"preparing": preparing, "ready": ready}
+        q = q.where(KitchenTicket.location_id == location_id)
+    rows = s.execute(q.order_by(KitchenTicket.ticket_no)).all()      # one reading, so a number is in one list (F198)
+    ready = sorted((r for r in rows if r.status == "ready"), key=lambda r: (r.ready_at or now, r.ticket_no), reverse=True)
+    return {"preparing": [r.ticket_no for r in rows if r.status != "ready"][:PICKUP_MAX],
+            "ready": [r.ticket_no for r in ready[:PICKUP_MAX]]}
 
 
 def pay_order_cash(s: Session, *, tenant_id: str, order_id: str, expected_version: int, register_id: int,
