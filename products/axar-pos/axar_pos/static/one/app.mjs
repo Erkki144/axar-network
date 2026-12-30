@@ -4878,7 +4878,7 @@ function showEnroll(note = '') {
         const { data } = await api('/api/v1/auth/devices/enroll', { method: 'POST', body: { code: input.value.trim() } });
         AUTH.device = data.device_token; writeStore(localStorage, LS_DEVICE, AUTH.device);
         await showPinLogin();
-      } catch (e) { msg.textContent = e.status === 401 ? 'See kood ei kehti: see on vale, juba kasutatud või aegunud. Loo kontoris uus kood.' : e.message; ok.disabled = false; }
+      } catch (e) { msg.textContent = e.status === 401 ? 'See kood ei kehti: see on vale, juba kasutatud või aegunud. Küsi juhatajalt uus kood või loo see kontoris.' : e.message; ok.disabled = false; }
     });
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok.click(); });   // a disabled button ignores it
     c.append(input, msg, ok);
