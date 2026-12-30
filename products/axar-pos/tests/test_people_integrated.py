@@ -6,6 +6,7 @@ from test_auth import world,settings  # noqa:F401
 from test_people_punch_store import punches, key,ok,P  # noqa:F401
 from test_people_portal import onboard,plan
 from axar_pos.models import PeopleContractRevision,PeoplePunchObservation,PeopleWorkRevision
+from conftest import migration_head
 
 A="/api/v1/admin/people"
 C=A+"/contracts"
@@ -47,7 +48,7 @@ def test_same_employee_contract_review_plan_clock_and_cost_no_implicit_signature
         with pytest.raises(RuntimeError,match="(Private contract|Raw time)"):
             _migrate(database_urls[1],"0086",down=True)
         with w.app.state.admin_engine.connect() as c:
-            assert c.scalar(text("SELECT version_num FROM alembic_version"))=="0101"
+            assert c.scalar(text("SELECT version_num FROM alembic_version"))==migration_head()
         with w.app.state.session_factory() as s:
             assert len(list(s.scalars(select(PeopleContractRevision))))==2
             assert len(list(s.scalars(select(PeoplePunchObservation))))==2
