@@ -108,7 +108,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
     errText: (e) => errText(e),
     open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } if (tab === 'intelligence') st.intelligenceTool=day; if (tab === 'people-costs') st.peopleSection=day; st.tab = tab; remember(tab); render(root); } });
-  const cateringUi = createCateringOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,recipePanel});
+  const cateringUi = createCateringOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,recipePanel,
+    ownsPay:()=>me()?.demo===true||Boolean(me()?.roles?.includes('owner')),
+    openShares:(day)=>{st.peopleSection='share';st.peopleDay=day;st.tab='people-costs';remember(st.tab);render(root);}});
   const invoicesUi = createInvoicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
 
@@ -137,9 +139,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'staff') await staffUi.render(body);
     else if (st.tab === 'team-board') await teamUi.render(body);
     else if (st.tab === 'people-costs') {
-      const target=st.teamWork, section=st.peopleSection;st.teamWork=null;st.peopleSection=null;
+      const target=st.teamWork, section=st.peopleSection, onDay=st.peopleDay;st.teamWork=null;st.peopleSection=null;st.peopleDay=null;
       if(target)await peopleCostsUi.openWork(body,target.series,target.day);
-      else if(section)await peopleCostsUi.openSection(body,section);else await peopleCostsUi.render(body);
+      else if(section)await peopleCostsUi.openSection(body,section,onDay);else await peopleCostsUi.render(body);
     }
     else if (st.tab === 'safe') await safeUi.render(body);
     else if (st.tab === 'intelligence') { const initial=st.intelligenceTool; st.intelligenceTool=null; await intelligenceUi.render(body,initial); }
@@ -721,7 +723,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const visible=TABS.filter(offered).map(([key,label])=>({key,label,group:officeGroup(key)||'Kontor'}));
     // Exact subview destinations, not a second registry; same owner/demo rules as the actual PEOPLE screen.
     if(offered(['people-costs'])) {
-      for(const [section,label] of [['week','Nädalagraafik'],['work','Tegelik tööaeg'],['pay','Palgatingimused'],['portal','Töötaja ligipääs'],['close','Päevatulemuse kinnitamine']])
+      for(const [section,label] of [['week','Nädalagraafik'],['work','Tegelik tööaeg'],['share','Milleks tööaeg kulus'],['pay','Palgatingimused'],['portal','Töötaja ligipääs'],['close','Päevatulemuse kinnitamine']])
         visible.push({key:'people:'+section,label,group:'Personal · '+officeLabel('people-costs'),tab:'people-costs',at:{peopleSection:section}});
       if(!me()?.demo&&me()?.roles?.includes('owner'))visible.push({key:'people:contracts',label:'Lepingud',group:'Personal · '+officeLabel('people-costs'),tab:'people-costs',at:{peopleSection:'contracts'}});
     }

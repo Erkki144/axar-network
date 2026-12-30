@@ -11,7 +11,7 @@ const WORDS = {
   'team-board': 'graafik tööplaan töötajad kohalolek ametid vahetused',
   'people-costs': 'päevatulemus kasum tööaeg töötunnid palk palgatingimused rent kulud personal',
   intelligence: 'abiline tehisintellekt soovitused',
-  'people:contracts': 'leping tööleping dokumendid personal', 'people:pay': 'palk tasu töötasu', 'people:work': 'tööaeg tunnid',
+  'people:contracts': 'leping tööleping dokumendid personal', 'people:pay': 'palk tasu töötasu', 'people:work': 'tööaeg tunnid', 'people:share': 'tööaja jaotus sündmuse tööjõukulu kulukandja catering',
   'people:week': 'töögraafik graafik', 'people:portal': 'iseteenindus töötaja konto', 'people:close': 'päevakinnitus',
   places: 'müügikoht register', devices: 'tahvel seade sidumine', tables: 'saaliplaan', kitchens: 'köök baar printer', recon: 'kontroll vead',
   quarantine: 'offline karantiin', log: 'ajalugu kes tegi', settings: 'allahindlus piirmäär offline',

@@ -1844,6 +1844,53 @@
           "minimum_cases": 1
         }
       ]
+    },
+    {
+      "id": "I15",
+      "rule": "What a shift was for divides its approved paid time and cost and adds none: the parts never exceed the shift, the carriers add up to the day's result to the cent, an event's result takes the same sums, and a missing pay rate is unknown, never zero.",
+      "failure_catalog_ids": [
+        "F205"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_people_work_shares.py::test_the_owners_eight_hours",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_work_shares.py::test_the_days_result_is_the_same_before_and_after",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_result.py::test_plan_stays_and_the_work_done_is_counted_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_result.py::test_a_half_cent_of_the_day_goes_where_the_costs_view_puts_it",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_result.py::test_a_missing_rate_and_a_shift_corrected_afterwards_are_said",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_auth.py::test_an_events_work_shows_its_cost_to_the_owner_alone",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_people_shares_ui.py::test_a_lost_answer_a_wrong_field_and_unsaved_work",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_event_result_ui.py::test_an_event_without_hours_leads_to_the_day_and_one_ahead_is_silent",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_event_result_ui.py::test_a_failed_answer_can_be_asked_again_and_no_right_hides_it",
+          "minimum_cases": 1
+        }
+      ]
     }
   ]
 }

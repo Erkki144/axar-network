@@ -104,7 +104,7 @@ def test_ui_has_no_client_side_money_authority():
         "`${P}/dish-card`", "`${P}/dish-pictures`", "`${P}/dish-pictures/${p}/${what}`",
         "`${P}/preview`", "`${P}/drafts`", "`${P}/menus`", "`${P}/menus`",
         # PEOPLE office (API = /api/v1/admin/people): shifts, clock time, a new job name; working time, no money
-        "`${API}/clock-approve`", "`${API}/clock-review`", "`${API}/positions`", "`${API}/work-batch`", "`${API}/work-batch`", "`${API}/work`", "`${API}/work`",
+        "`${API}/clock-approve`", "`${API}/clock-review`", "`${API}/positions`", "`${API}/work-batch`", "`${API}/work-batch`", "`${API}/work-shares`", "`${API}/work`", "`${API}/work`",
         # identity (RFC-0002): enrol, PIN login, logout, two step-up approvals
         "'/api/v1/auth/devices/enroll'", "'/api/v1/auth/pin-login'", "'/api/v1/auth/logout'",
         "'/api/v1/auth/approvals'",  # 29.12: a manager's word for a whole bill's discount

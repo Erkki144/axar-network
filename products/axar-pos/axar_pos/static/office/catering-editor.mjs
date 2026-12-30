@@ -1,6 +1,7 @@
 // One event: who and when, the menu by courses, the other costs; what it costs and leaves is always beside it.
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 import { createHistory } from './catering-history.mjs';
+import { createWorkDone } from './catering-work-done.mjs';
 import { COSTS, SECTIONS, showResult } from './catering-result.mjs';
 import { groupOrder } from './lists.mjs';
 
@@ -8,7 +9,7 @@ const P = '/api/v1/inventory/catering';
 const WAIT_MS = 350;                                       // after the last key, before the figures are asked again
 const whole = (input) => (/^\d+$/.test(input.value) && Number(input.value) > 0 && Number(input.value) <= 10000 ? Number(input.value) : null);
 
-export function createEditor({ call, el, stateBox, button, field, errText, recipePanel }, { offers, warehouses, meta, menus }, { back, offer }) {
+export function createEditor({ call, el, stateBox, button, field, errText, recipePanel, ownsPay, openShares }, { offers, warehouses, meta, menus }, { back, offer }) {
   const box = el('div', 'catering-workspace'); box.id = 'catering';
   const rows = []; const costInputs = new Map();
   let saved = null;                                        // { id, revision } of the event on the server
@@ -241,7 +242,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     try {
       const { data: d } = await call(`${P}/drafts`, { method: 'POST', body: pendingSave });
       if (!box.isConnected) return;
-      pendingSave = null; dirty = false; identity(d.draft_id, d.revision); estimate = d.estimate; show(d.estimate);
+      pendingSave = null; dirty = false; identity(d.draft_id, d.revision); estimate = d.estimate; show(d.estimate); workDone.show(d);
       tell('ok', `Sündmus v${d.revision} salvestatud.`);
       save.textContent = 'Salvesta sündmus'; lock(false);
     } catch (e) {
@@ -270,6 +271,10 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     if (dirty) { msg.textContent = 'Salvesta enne: pakkumine tehakse salvestatud versioonist.'; return; }
     offer(saved.id);
   });
+  const workDone = createWorkDone({ call, el, stateBox, button, errText, ownsPay }, { today: meta.today, openShares: (day) => {
+    if (dirty || pendingSave) { msg.textContent = 'Salvesta enne: sündmuse muudatused läheksid muidu kaotsi.'; return; }
+    openShares(day);
+  } });
   const copy = button('Tee koopia', 'secondary-btn', 'catering-copy', () => {
     identity(null, 0); title.value = `${title.value.trim()} – variant`.slice(0, 160); changed(); title.focus(); title.select();
   });
@@ -280,7 +285,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     back();
   });
   function identity(id, revision) {
-    if (saved?.id !== id) history.close();
+    if (saved?.id !== id) { history.close(); workDone.clear(); }
     saved = id ? { id, revision } : null; warehouse.disabled = Boolean(id); state();
   }
   function state() {
@@ -295,7 +300,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   work.append(about, menuCard, picker, costCard);
   const side = el('aside', 'catering-side'); side.setAttribute('aria-label', 'Hind ja tulemus');
   const actions = el('div', 'catering-actions'); actions.append(save, offerOpen, copy, historyOpen);
-  side.append(calc, result, msg, actions);
+  side.append(calc, result, msg, actions, workDone.box);
   const head = el('div', 'catering-bar'); head.append(leave, status);
   const page = el('div', 'catering-page'); page.append(work, side);
   box.append(head, history.panel, page, mini);
@@ -314,7 +319,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
       for (const [key, i] of costInputs) { const n = d.request.costs[key]; i.value = n == null ? '' : centsToInput(n); }
       for (const ln of d.request.lines) addLine(offers.find((x) => x.id === ln.product_id)
         || { id: ln.product_id, name: d.estimate.menu.find((x) => x.product_id === ln.product_id)?.name || 'Toodet enam ei müüda' }, ln);
-      clearTimeout(timer); dirty = false; identity(d.draft_id, d.revision); show(d.estimate); calc.textContent = '';
+      clearTimeout(timer); dirty = false; identity(d.draft_id, d.revision); show(d.estimate); workDone.show(d); calc.textContent = '';
       tell('empty', `Salvestatud arvestus v${d.revision}. Tänaste hindadega arvutan uuesti, kui midagi muudad.`);
       estimate = null; lock(false);
     } catch (e) { if (box.isConnected) box.replaceChildren(stateBox('error', errText(e)), button('← Sündmused', 'secondary-btn', null, back)); }

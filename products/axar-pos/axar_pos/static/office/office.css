@@ -695,6 +695,13 @@ td > .cnt-at { margin-left: 8px; }
 .open-bill-goods summary { min-height: 44px; display: list-item; padding: 12px 0; cursor: pointer; }
 @media (max-width: 700px) { .open-bills td.people-number { text-align: left; } }
 .open-bill-goods ul { margin: 0 0 8px; padding-left: 18px; }
+/* what a shift was for */
+.people-share-said { display: grid; gap: 2px; }
+.people-share-part > :first-child { grid-column: 1 / -1; }
+.people-breaks .people-share-part { grid-template-columns: 88px minmax(0, 1fr) auto; align-items: end; }
+.office-app .people-share-part > button { padding: 0; }
+.people-panel-actions .people-length { flex: 1 0 100%; }
+.people-over { color: var(--bad); font-weight: 600; }
 .people-breaks { display: grid; gap: 8px; }
 .people-break { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
 .people-also { display: flex; flex-wrap: wrap; gap: 6px; border: 0; margin: 0; padding: 0; min-width: 0; }
@@ -839,6 +846,15 @@ td > .cnt-at { margin-left: 8px; }
 .catering-figures { margin: 0; }
 .catering-figures > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--line); }
 .catering-figures dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.catering-done { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.catering-done h2, .catering-done p { margin: 0; }
+.catering-compare { width: 100%; border-collapse: collapse; }
+.catering-compare th, .catering-compare td { padding: 5px 0; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+.catering-compare th { font-weight: 400; }
+.catering-compare td { font-weight: 700; }
+.catering-compare tbody th { text-align: left; }
+.catering-crew { list-style: none; margin: 0; padding: 0; }
+.catering-crew li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
 .catering-part > summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
 .catering-review-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; border-bottom: 1px solid var(--line); padding: 7px 0; font-size: 14px; }
 .catering-shortage { color: var(--bad); }
