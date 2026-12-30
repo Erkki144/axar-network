@@ -65,3 +65,23 @@ def test_the_parts_of_the_browser_suite_are_together_every_test_once(tmp_path):
     flow = (ROOT.parents[1] / ".github/workflows/axar-pos.yml").read_text(encoding="utf-8")
     assert "part: [1, 2, 3]" in flow and "--axar-part=${{ matrix.part }}/3" in flow
     assert all(f"/axar-browser-{k}.xml" in flow for k in (1, 2, 3))
+
+
+def test_the_parts_of_the_postgres_suite_are_together_every_test_once():
+    """CI runs the server tests on PostgreSQL in two parts (30.12): together they are the whole suite, and both are read."""
+    import subprocess
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+
+    def collected(*args):
+        r = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-o", "addopts=", *args],
+                           cwd=ROOT, capture_output=True, text=True, timeout=100)
+        assert r.returncode == 0, r.stdout[-500:] + r.stderr[-500:]
+        return [x for x in r.stdout.splitlines() if "::" in x]
+
+    with ThreadPoolExecutor(2) as pool:
+        whole, *parts = pool.map(lambda a: collected(*a), [(), *((f"--axar-server-part={k}/2",) for k in (1, 2))])
+    assert sorted(parts[0] + parts[1]) == sorted(whole) and abs(len(parts[0]) - len(parts[1])) <= 1 and len(whole) > 2000
+    flow = (ROOT.parents[1] / ".github/workflows/axar-pos.yml").read_text(encoding="utf-8")
+    assert "part: [1, 2]\n" in flow and "--axar-server-part=${{ matrix.part }}/2" in flow
+    assert all(f"/axar-postgres-{k}.xml" in flow for k in (1, 2))
