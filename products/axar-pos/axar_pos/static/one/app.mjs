@@ -2339,11 +2339,46 @@ function renderTables() {
   const section = el('section');
   const msg = el('div', 'order-message'); msg.id = 'order-message'; msg.setAttribute('role', 'status');
   const grid = el('div', 'table-grid'); grid.id = 'table-grid';
-  section.append(msg, tableJump(), grid);
+  section.append(msg, tableJump(), openBillsButton(), grid);
   root.append(section);
   renderTableGrid();
   renderProductGrid(root);
   refreshTables();
+}
+
+/** Every open bill of the place in one list, oldest first, with what it still owes (owner 30.12). */
+function openBillsButton() {
+  const b = el('button', 'secondary-btn open-bills-btn'); b.type = 'button'; b.id = 'open-bills'; b.hidden = true;
+  b.addEventListener('click', showOpenBills); return b;
+}
+function drawOpenBillsButton() {
+  const b = $('open-bills'); if (!b) return;
+  const n = S.tables.reduce((m, t) => m + (t.open_order?.item_count ? t.open_order.bills || 1 : 0), 0);
+  b.hidden = !n; b.textContent = `Avatud arved (${n})`;
+}
+function showOpenBills() {
+  openModal(async (c) => {
+    const title = el('h2', null, 'Avatud arved'); title.id = 'dialog-title';
+    const list = el('div', 'parked-list'); list.id = 'open-bills-list'; const sum = el('p', 'muted'); sum.id = 'open-bills-sum'; sum.setAttribute('role', 'status'); sum.textContent = 'Laadin arveid…';
+    const again = el('button', 'secondary-btn', 'Proovi uuesti'); again.type = 'button'; again.hidden = true;
+    const back = el('button', 'secondary-btn', 'Tagasi'); back.type = 'button'; back.addEventListener('click', closeModal);
+    const read = async () => {
+      again.hidden = true;
+      try {
+        const { data } = await api('/api/v1/open-bills'); if (!list.isConnected) return;
+        sum.textContent = data.count ? `${data.count} ${data.count === 1 ? 'arve' : 'arvet'} · maksta ${formatEuro(data.remaining_cents)}${data.unknown ? ` · ${data.unknown} arvel puudub hind` : ''}` : 'Ühtegi avatud arvet ei ole.';
+        list.replaceChildren(...data.bills.map((x) => {
+          const b = el('button', 'parked-open open-bill'); b.type = 'button'; b.dataset.order = x.order_id;
+          const mins = Math.max(0, Math.floor((Date.now() - Date.parse(x.opened_at)) / 60000));
+          const top = el('strong'); top.append(el('span', null, `${x.table}${x.guest_bill ? ' · külalise arve' : ''}`), el('span', 'open-bill-sum', x.remaining_cents == null ? 'hind puudub' : formatEuro(x.remaining_cents)));
+          b.append(top, el('span', null, [{ ready: 'Valmis, vii lauda', kitchen: 'Köögis', open: '' }[x.state], x.paid_cents ? `tasutud ${formatEuro(x.paid_cents)}` : '', `${x.item_count} tk`, x.old ? 'eelmisest päevast' : mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)} h ${mins % 60} min`, x.opened_by || ''].filter(Boolean).join(' · ')));
+          b.addEventListener('click', () => { closeModal(); openAtTable(x.table_id, () => api(`/api/v1/orders/${x.order_id}`)); });
+          return b;
+        }));
+      } catch (e) { if (list.isConnected) { sum.textContent = `Arveid ei saanud laadida: ${e.message}`; again.hidden = false; } }
+    };
+    again.addEventListener('click', read); c.append(title, sum, list, again, back); await read(); list.querySelector('button')?.focus();
+  });
 }
 
 /** Many tables: the number and Enter open one, also when it stands far down the map. */
@@ -2371,6 +2406,7 @@ function tableJump() {
 }
 
 function renderTableGrid() {
+  drawOpenBillsButton();
   const jump = $('table-jump'); if (jump) jump.hidden = S.tables.length < MANY_TABLES;
   const grid = $('table-grid');
   if (!grid) return;

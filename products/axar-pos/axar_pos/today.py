@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import margin_guard, stock_order, sync
+from . import margin_guard, open_bills, stock_order, sync
 from .config import Settings
 from .models import DayClosure, DrawerSession, Location, PriceVersion, Product, ProductAvailability, Refund, Register, Sale, TimePrice
 from .sales_report import _ZERO, _add, _documents, _finish, change_pct
@@ -86,6 +86,7 @@ def today(s: Session, tenant_id: str, now: datetime, settings: Settings, places:
     drafts = select(func.count()).select_from(PriceVersion).where(PriceVersion.tenant_id == tenant_id,
                                                                   PriceVersion.status == "draft")
     hours = select(func.count()).select_from(TimePrice).where(TimePrice.tenant_id == tenant_id, TimePrice.status == "draft")
+    unpaid = open_bills.out(open_bills.rows(s, tenant_id, now, settings, places))
     nothing = dict(_ZERO, net_cents=0, net_vat_cents=0)
     rows = [{"location_id": k, "name": name, "net_cents": sold.get(k, nothing)["net_cents"],
              "sale_count": sold.get(k, nothing)["sale_count"],
@@ -100,7 +101,9 @@ def today(s: Session, tenant_id: str, now: datetime, settings: Settings, places:
                         "change_pct": change_pct(total["net_cents"], same["net_cents"])},
         "places": sorted(rows, key=lambda r: (-r["net_cents"], r["name"], r["location_id"])),
         "sold_out": sold_out,
+        "open_bills": {k: unpaid[k] for k in ("count", "remaining_cents", "unknown")},
         "waiting": {
+            "old_bills": unpaid["old"],
             "old_shifts": old_shifts,
             "unclosed_days": [{"business_date": d.isoformat(), "place": known[p]}
                               for d, p in _unclosed_days(s, tenant_id, day, places)],

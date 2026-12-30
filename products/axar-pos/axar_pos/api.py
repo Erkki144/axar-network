@@ -43,7 +43,7 @@ class NoCacheStatic(StaticFiles):
 
 from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, combos, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, time_prices, today as today_page
 from . import setup as first_run
-from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers
+from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers, open_bills
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
@@ -2011,6 +2011,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                      "versions": {o.id: o.version for o in there},      # a till sees that ANY bill of the table changed
                      **at_a_glance(there), "opened_at": min(o.created_at for o in there).isoformat()}} for t, there in rows]
 
+    @app.get("/api/v1/open-bills")
+    def open_bills_here(who: Waiter, s: Db):
+        """Bills open in this place, oldest first, with what each still owes. Read-only."""
+        places = None if who.location_id is None else {who.location_id}
+        return open_bills.out([r for r in open_bills.rows(s, who.tenant_id, settings.clock(), settings, places) if not r["counter"]])
+
     @app.post("/api/v1/tables/{table_id}/order")
     def table_order(table_id: int, who: Waiter, s: Db):
         """Get-or-create the table's open order (idempotent by design)."""
@@ -2939,6 +2945,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         what waits for a person. A location manager sees only their own places. Read-only."""
         scope = _z_scope(who)
         return today_page.today(s, who.tenant_id, settings.clock(), settings, scope, who.staff_id)
+
+    @app.get("/api/v1/admin/open-bills")
+    def admin_open_bills(who: Who, s: Db):
+        """Every bill that is open now, counters too. A location manager sees only their own places. Read-only."""
+        return open_bills.out(open_bills.rows(s, who.tenant_id, settings.clock(), settings, _z_scope(who)))
 
     @app.get("/api/v1/admin/search")
     def admin_search(who: Who, s: Db, q: Annotated[str, Query(max_length=100)]):

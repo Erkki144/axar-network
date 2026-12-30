@@ -7,7 +7,7 @@ const WORDS = {
   catering: 'catering peoteenus sündmus üritus menüümeister pakkumise kalkulatsioon inimeste arv',                                    // what people call it when they look for it
   safe: 'haccp toiduohutus enesekontroll temperatuur dokumendid puhastus',
   today: 'avaleht ülevaade', shifts: 'z aruanne päeva lõpetamine sahtel sularaha kassavahetus', sales: 'aruanne analüüs käive csv', invoices: 'tšekk arve number müügiarve',
-  receivables: 'pank maksed võlg kliendi arve', losses: 'tühistus maha kantud', margins: 'marginaal kallines', combos: 'päevapakkumine lõunapakkumine kombo komplekt ühe hinnaga', discounts: 'allahindlus protsent kampaania püsiklient tudeng töötaja soodukas', catalog: 'hind hinnakiri menüü käibemaks triipkood', staff: 'pin õigused inimesed personal töötajakaart',
+  'open-bills': 'maksmata laud lauad pooleli tellimused võlgu kinni', receivables: 'pank maksed võlg kliendi arve', losses: 'tühistus maha kantud', margins: 'marginaal kallines', combos: 'päevapakkumine lõunapakkumine kombo komplekt ühe hinnaga', discounts: 'allahindlus protsent kampaania püsiklient tudeng töötaja soodukas', catalog: 'hind hinnakiri menüü käibemaks triipkood', staff: 'pin õigused inimesed personal töötajakaart',
   'team-board': 'graafik tööplaan töötajad kohalolek ametid vahetused',
   'people-costs': 'päevatulemus kasum tööaeg töötunnid palk palgatingimused rent kulud personal',
   intelligence: 'abiline tehisintellekt soovitused',
