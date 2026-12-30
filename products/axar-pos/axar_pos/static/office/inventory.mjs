@@ -2984,6 +2984,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       editor.append((await dishCards.card({ product_id: offer.id }, offer.name)).node);
       return;
     }
+    const dish = await dishCards.card({ product_id: offer.id }, offer.name);     // asked first: the heading and its rows are drawn together
     editor.append(el('div', 'section-label', `Retsept: ${offer.name}`),
       el('p', 'muted', current ? `Kehtiv versioon ${current.version} (alates ${dayOf(current.valid_from)}). Salvestamine loob uue versiooni; vanad müügid ei muutu.${offer.stock_mode === 'recipe' ? '' : ' Praegu müük seda ei kasuta; salvestamine võtab selle kasutusse.'}` : 'Retsepti veel pole. Koostisosad ühe portsjoni kohta.'));
     const rows = el('div', 'inv-lines'); rows.id = 'recipe-lines';
@@ -3004,7 +3005,6 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       else addRow(made.id);
       (empty || rows.lastElementChild).querySelector('.inv-qty').focus();
     });
-    const dish = await dishCards.card({ product_id: offer.id }, offer.name);
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const save = el('button', 'primary-btn', 'Salvesta uus versioon'); save.type = 'button'; save.id = 'recipe-save';
     press(save, 'click', async () => {
@@ -3511,6 +3511,7 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
       costPreview(seen, () => ({ body: { yield_micro: current.yield_micro, lines: linesOf(current) } }), (data) => { showCost(seen)(data); seen.prepend(costLines(data)); })();
       area.append(produceForm(out, current, body), (await dishCards.card({ output_item_id: out.id }, out.name)).node); return;
     }
+    const dish = await dishCards.card({ output_item_id: out.id }, out.name);     // asked first: the heading and its rows are drawn together
     area.append(el('div', 'section-label', `Partii retsept: ${out.name}`),
       el('p', 'muted', current ? `Kehtiv versioon ${current.version} (alates ${dayOf(current.valid_from)}). Salvestamine loob uue versiooni; tehtud partiid ei muutu.`
         : 'Retsepti veel pole. Kirjuta, mis ühte partiisse kulub ja kui palju sellest valmib.'));
@@ -3528,7 +3529,6 @@ sel.append(option('', '– koostisosa –')); goodsSelect(sel, choices, { skip, 
     yieldIn.addEventListener('input', preview);
     const add = el('button', 'secondary-btn', '+ koostisosa'); add.type = 'button'; add.id = 'prod-add';
     add.addEventListener('click', () => addRow());
-    const dish = await dishCards.card({ output_item_id: out.id }, out.name);
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const save = el('button', 'secondary-btn', 'Salvesta retsept'); save.type = 'button'; save.id = 'prod-recipe-save';
     enterPresses([yieldIn], save);
