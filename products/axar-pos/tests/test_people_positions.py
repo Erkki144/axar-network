@@ -1,5 +1,6 @@
 """F142 configurable job identity and immutable historical labels."""
 from test_people_admin import people,term,work,ok,result,DAY,P,ts  # noqa:F401
+from conftest import migration_head
 
 def test_position_rename_keeps_frozen_rate_and_shift_history(people):
     m,x,y,_=people
@@ -70,7 +71,7 @@ def test_populated_upgrade_links_old_names_without_rewriting(people,app,database
             position="kokk",series_id="legacy-job-series",revision=1,kind="attendance",status="approved",
             starts_at=start,ends_at=end,unpaid_breaks_json="[]",correction_note="",pay_term_id="legacy-job-term",
             request_key="legacy-job-work-key",request_hash="same",created_by="test",created_at=clock()))
-    if database_urls[1]:assert _migrate(database_urls[1],"head")[0]=="0101"
+    if database_urls[1]:assert _migrate(database_urls[1],"head")[0]==migration_head()
     else:migrate(app.state.admin_engine)
     t=next(r for r in ok(m.get(P+"/terms"),200) if r["id"]=="legacy-job-term")
     w=next(r for r in ok(m.get(P+"/work",params={"business_date":DAY}),200) if r["id"]=="legacy-job-work")

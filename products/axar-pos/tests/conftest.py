@@ -285,3 +285,14 @@ def pytest_sessionfinish(session, exitstatus):
             tr.write_line(f"INPUT PATHS NEVER EXERCISED WITH SUCCESS ({len(missing)}): "
                           + ", ".join(f"{m} {p}" for m, p in missing), red=True)
         session.exitstatus = 1
+
+
+def migration_head() -> str:
+    """The newest migration, read from the files: a number written into a test went stale with the next one (30.12)."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from axar_pos.db import MIGRATIONS
+    cfg = Config()
+    cfg.set_main_option("script_location", str(MIGRATIONS))
+    return ScriptDirectory.from_config(cfg).get_current_head()
