@@ -25,6 +25,7 @@ import pytest
 from playwright.sync_api import Error, Locator, Page, TimeoutError, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+os.environ.setdefault("FONTCONFIG_FILE", str(Path(__file__).with_name("fonts.conf")))      # one width of letters everywhere
 MODULES = json.loads((Path(__file__).with_name("modules.json")).read_text(encoding="utf-8"))
 
 
@@ -33,6 +34,7 @@ MODULES = json.loads((Path(__file__).with_name("modules.json")).read_text(encodi
 def pytest_addoption(parser):
     parser.addoption("--axar-module", action="append", default=[],
                      help=f"run only browser tests of these modules: {', '.join(MODULES['modules'])}")
+    parser.addoption("--axar-part", default="", metavar="K/N", help="run part K of N: every Nth file, so the parts together are all tests")
 
 
 def pytest_configure(config):
@@ -52,9 +54,24 @@ def pytest_collection_modifyitems(config, items):
         for m in mods:
             it.add_marker(getattr(pytest.mark, m))
         (keep if not wanted or wanted & set(mods) else drop).append(it)
+    if part := config.getoption("--axar-part"):
+        k, n = map(int, part.split("/"))
+        if not 1 <= k <= n:
+            raise pytest.UsageError(f"--axar-part {part}: 1 to {n}")
+        files = sorted(MODULES["files"])                    # all of them (test_e2e_module_map.py), whatever is asked for
+        mine = set(files[k - 1::n])
+        drop += [it for it in keep if Path(str(it.fspath)).name not in mine]
+        keep = [it for it in keep if Path(str(it.fspath)).name in mine]
     if drop:
         config.hook.pytest_deselected(items=drop)
         items[:] = keep
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_logreport(report):
+    """Why a test failed is written at once: a job stopped by its time limit never comes to the summary (30.12)."""
+    if report.failed and "PYTEST_XDIST_WORKER" not in os.environ:
+        print(f"\n--- {report.nodeid}\n{report.longreprtext[-3000:]}\n---", file=sys.__stdout__, flush=True)
 
 
 def _wait_for_function(self, expression, *, arg=None, timeout=30_000, polling=None):

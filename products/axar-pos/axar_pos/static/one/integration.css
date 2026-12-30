@@ -182,6 +182,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .drawer-chip.closed{white-space:normal;max-width:118px;line-height:1.2}
   .workspace-body{padding-top:18px}
   .topbar{gap:8px}.top-right{gap:6px}.location-dot{display:none}.location-heading,.register-fixed-label{min-width:0}
+  .register-fixed-label :is(strong,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* The cashier knows the own role; the place and the lock need the room. DEMO is always said. */
+  .demo-pill.role{display:none}
 }
 
 /* X / Z closing reports (till modal and office) */
@@ -576,6 +579,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .top-right { gap: 8px; }
   .top-right .guide-label, .location-dot { display: none; }
   .status-pill { letter-spacing: 0; }
+  .app-shell:not(.no-checkout) .chip-label { display: none; }        /* the sum says that the shift is open */
+  .location-heading, .register-fixed-label { min-width: 0; }
+  .register-fixed-label :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 /* The paid sale: what arrives later (kitchen number, receipt) grows downwards, „Järgmine klient“ stays where it is. */
 .overlay:has(#next-customer){align-items:start}

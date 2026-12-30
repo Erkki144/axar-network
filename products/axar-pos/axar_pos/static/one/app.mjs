@@ -1776,7 +1776,7 @@ function renderDrawerStatus() {
     b.addEventListener('click', openDrawerDialog);
     box.append(b);
   } else {
-    const b = el('button', 'drawer-chip'); b.type = 'button'; b.id = 'drawer-menu';
+    const b = el('button', 'drawer-chip'); b.type = 'button'; b.id = 'drawer-menu'; b.setAttribute('aria-label', `Vahetus avatud, sahtlis ${formatEuro(S.drawer.expected_cents)}`);
     b.setAttribute('aria-haspopup', 'dialog');
     b.setAttribute('aria-label', `Kassavahetus avatud, sularaha kassas ${formatEuro(S.drawer.expected_cents)}. Ava kassavahetuse tegevused`);
     b.append(el('span', 'chip-label', 'Vahetus avatud · '), el('strong', null, formatEuro(S.drawer.expected_cents)), el('span', 'chip-caret', ' ▾'));
@@ -4667,6 +4667,7 @@ function renderIdentity() {
   const name = AUTH.mode === 'demo' ? 'DEMO kassapidaja' : me?.display_name || '';
   $('cashier-name').textContent = name;
   $('cashier-initials').textContent = name.split(/\s+/).map((x) => x[0] || '').join('').slice(0, 2).toUpperCase();
+  $('mode-pill').classList.toggle('role', AUTH.mode !== 'demo');
   $('mode-pill').textContent = AUTH.mode === 'demo' ? '● DEMO' : `● ${(me?.roles || []).map((r) => ROLE_ET[r] || r).join(', ')}`;
   $('lock-top').hidden = AUTH.mode !== 'server';
   $('lock-button').hidden = AUTH.mode !== 'server';
