@@ -82,11 +82,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-  test:
+  sqlite-part:
+    # In two parts: on a slow runner the whole suite reached 100 % at the 45-minute limit and was cancelled (30.12).
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45   # #404 reached 93% at the old 30-min cap; retain full suite + evidence + mutations
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     defaults:
       run:
         working-directory: products/axar-pos
@@ -99,11 +104,49 @@ jobs:
           cache-dependency-path: products/axar-pos/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       # -n 4: the runner's four cores. Every test has its own database; worksteal keeps all four busy to the end.
-      - run: python -m pytest -n 4 --dist worksteal -p no:cacheprovider --junitxml="$RUNNER_TEMP/axar-sqlite.xml"
-      - name: Product Core invariant evidence (SQLite)
-        run: python scripts/check_invariant_evidence.py --lane sqlite --report "$RUNNER_TEMP/axar-sqlite.xml"
+      - name: Tests
+        env:
+          AXAR_INPUT_COVERAGE_REPORT: ${{ runner.temp }}/axar-inputs-${{ matrix.part }}.json
+        run: python -m pytest --axar-server-part=${{ matrix.part }}/2 -n 4 --dist worksteal -p no:cacheprovider --junitxml="$RUNNER_TEMP/axar-sqlite-${{ matrix.part }}.xml"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axar-sqlite-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/axar-sqlite-${{ matrix.part }}.xml
+            ${{ runner.temp }}/axar-inputs-${{ matrix.part }}.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true         # a repeated part replaces its report
       - name: Money mutation guard (three independent counterexamples)
+        if: matrix.part == 1
         run: python scripts/check_money_mutations.py
+
+  test:
+    # The one name that a branch protection asks for. A part that failed, was cancelled or did not run is not a success.
+    needs: [changes, sqlite-part]
+    if: ${{ always() && needs.changes.outputs.pos == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: products/axar-pos
+    steps:
+      - name: Every part passed
+        working-directory: .
+        run: test "${{ needs.sqlite-part.result }}" = success
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: axar-sqlite-*
+          path: ${{ runner.temp }}/sqlite
+          merge-multiple: true
+      - name: Product Core invariant evidence (SQLite)
+        run: python scripts/check_invariant_evidence.py --lane sqlite --report "$RUNNER_TEMP"/sqlite/axar-sqlite-1.xml "$RUNNER_TEMP"/sqlite/axar-sqlite-2.xml
+      - name: Every write path of the server was exercised with success
+        run: python scripts/check_input_paths.py "$RUNNER_TEMP"/sqlite/axar-inputs-1.json "$RUNNER_TEMP"/sqlite/axar-inputs-2.json
 
   postgres-part:
     # Whole suite on PostgreSQL 16 as the non-owner, RLS-bound role axar_app,
