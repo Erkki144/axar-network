@@ -858,7 +858,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
         back.addEventListener('click', () => {
           const open = tb.querySelector(`tr.inv-return-row[data-doc="${CSS.escape(d.doc_no)}"]`);
           if (open) { open.remove(); return; }
-          tr.after(returnRow(d, body));
+          const row = returnRow(d, body); tr.after(row); row.scrollIntoView({ block: 'nearest' });       // with its button, also low in the list
         });
         td.append(back);
       }

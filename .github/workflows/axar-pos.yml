@@ -165,12 +165,17 @@ jobs:
           echo "backup/restore tests passed: $n"
           test "$n" -ge 5
 
-  browser-e2e:
-    # AXAR ONE cashier UI against a real local uvicorn (127.0.0.1 only).
+  browser-part:
+    # AXAR ONE cashier UI against a real local uvicorn (127.0.0.1 only). In three parts: 746 tests took over 40 min on a
+    # slow runner and the job was cancelled at 73 % (30.12). browser-e2e below says whether all of them passed.
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40   # 18-24 min green (27.12); 25 cancelled one at 85 % on a slow runner (#338)
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     services:
       postgres:             # only for the shared day below; every other browser test keeps SQLite, as on a till
         image: postgres:16
@@ -201,15 +206,46 @@ jobs:
       # stuck test with its stack instead of the job being cancelled with only dots in the log (14.12).
       - name: Install pinned free browser-local OCR assets
         run: python scripts/install_local_ocr.py
-      - run: python -m pytest tests_e2e -n 2 --dist worksteal -p no:cacheprovider -o addopts= -rA -vv --durations=10 --timeout=420 --junitxml="$RUNNER_TEMP/axar-browser.xml"
+      - run: python -m pytest tests_e2e --axar-part=${{ matrix.part }}/3 -n 2 --dist worksteal -p no:cacheprovider -o addopts= -rA -vv --durations=10 --timeout=420 --junitxml="$RUNNER_TEMP/axar-browser-${{ matrix.part }}.xml"
         env:
           AXAR_TEST_LOCAL_OCR: "1"
       - name: One shared working day on PostgreSQL, as in the cloud (row level security applies)
+        if: matrix.part == 1
         run: python -m pytest tests_e2e/test_shared_day_ui.py -k from_an_empty_install -p no:cacheprovider -o addopts= -rA --timeout=600
         env:
           AXAR_TEST_PG: postgresql+psycopg://axar_owner:ci_only_owner_pw@127.0.0.1:5432
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axar-browser-${{ matrix.part }}
+          path: ${{ runner.temp }}/axar-browser-${{ matrix.part }}.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true         # a repeated part replaces its report
+
+  browser-e2e:
+    # The one name that a branch protection asks for. A part that failed, was cancelled or did not run is not a success.
+    needs: [changes, browser-part]
+    if: ${{ always() && needs.changes.outputs.pos == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: products/axar-pos
+    steps:
+      - name: Every part passed
+        working-directory: .
+        run: test "${{ needs.browser-part.result }}" = success
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: axar-browser-*
+          path: ${{ runner.temp }}/browser
+          merge-multiple: true
       - name: Product Core invariant evidence (browser)
-        run: python scripts/check_invariant_evidence.py --lane browser --report "$RUNNER_TEMP/axar-browser.xml"
+        run: python scripts/check_invariant_evidence.py --lane browser --report "$RUNNER_TEMP"/browser/axar-browser-1.xml "$RUNNER_TEMP"/browser/axar-browser-2.xml "$RUNNER_TEMP"/browser/axar-browser-3.xml
 
   dependency-audit:
     # #34 SEC-3: known vulnerabilities in pinned Python dependencies (PyPI/OSV advisories).

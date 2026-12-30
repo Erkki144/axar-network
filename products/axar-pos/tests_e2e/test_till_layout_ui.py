@@ -196,10 +196,11 @@ def test_the_whole_heading_fits_a_phone(browser, server, width, locked_in):
     expect(p.locator("#open-drawer")).to_be_visible()
     if locked_in:                                                  # what a signed-in cashier has there
         p.evaluate("""() => { document.getElementById('lock-top').hidden = false;
-          document.getElementById('mode-pill').textContent = '● kassapidaja'; }""")
+          const pill = document.getElementById('mode-pill'); pill.textContent = '● kassapidaja'; pill.classList.add('role'); }""")
     cut = p.evaluate("""() => [...document.querySelectorAll('.topbar button, .topbar .demo-pill, .topbar strong')]
       .filter((e) => e.getClientRects().length)
       .map((e) => [e.id, Math.round(e.getBoundingClientRect().left), Math.round(e.getBoundingClientRect().right)])
       .filter(([, l, r]) => l < 0 || r > innerWidth)""")
     assert cut == []
+    assert p.locator("#location-name").evaluate("e => e.clientWidth") >= 60          # the name of the place can be told apart
     p.context.close()

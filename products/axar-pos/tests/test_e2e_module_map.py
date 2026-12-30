@@ -6,6 +6,8 @@ import json
 import re
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+
 E2E = Path(__file__).resolve().parents[1] / "tests_e2e"
 MAP = json.loads((E2E / "modules.json").read_text(encoding="utf-8"))
 REQUIRED = {"kassa", "kontor", "ladu", "retseptuur", "finantsid", "tootajad", "oigused", "kook", "offline"}
@@ -43,3 +45,23 @@ def test_the_self_scan_opens_every_view_of_the_office_menu():
     scan = ast.parse((E2E / "test_scout_self_scan.py").read_text(encoding="utf-8"))
     listed = next(ast.literal_eval(n.value) for n in scan.body if isinstance(n, ast.Assign) and n.targets[0].id == "OFFICE_TABS")
     assert [v for v in views if v not in ("Tegevuslogi", "Enesekontroll")] == listed          # these need a real login: not in the demo
+
+
+def test_the_parts_of_the_browser_suite_are_together_every_test_once(tmp_path):
+    """CI runs the browser tests in three parts (30.12): none may fall between them, and the job that sums up reads all three."""
+    import subprocess
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+
+    def collected(*args):
+        r = subprocess.run([sys.executable, "-m", "pytest", "tests_e2e", "--collect-only", "-q", "-p", "no:cacheprovider", "-o", "addopts=", *args],
+                           cwd=ROOT, capture_output=True, text=True, timeout=100)
+        assert r.returncode == 0, r.stdout[-500:] + r.stderr[-500:]
+        return [x for x in r.stdout.splitlines() if "::" in x]
+
+    with ThreadPoolExecutor(2) as pool:
+        whole, *parts = pool.map(lambda a: collected(*a), [(), *((f"--axar-part={k}/3",) for k in (1, 2, 3))])
+    assert sorted(x for p in parts for x in p) == sorted(whole) and all(parts) and len(whole) > 700
+    flow = (ROOT.parents[1] / ".github/workflows/axar-pos.yml").read_text(encoding="utf-8")
+    assert "part: [1, 2, 3]" in flow and "--axar-part=${{ matrix.part }}/3" in flow
+    assert all(f"/axar-browser-{k}.xml" in flow for k in (1, 2, 3))
