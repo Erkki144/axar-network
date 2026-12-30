@@ -339,6 +339,10 @@
   ],
   "test_release_table_ui.py": ["kassa"],
   "test_counter_line_discount_ui.py": ["kassa"],
+  "test_cash_then_card_ui.py": ["kassa"],
+  "test_counter_items_ui.py": ["kassa"],
+  "test_combos_ui.py": ["kassa", "kook", "kontor"],
+  "test_combos_office_ui.py": ["kontor", "kassa"],
   "test_table_guests_ui.py": [
    "kassa",
    "kook"

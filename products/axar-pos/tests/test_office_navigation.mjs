@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MENU, officeLabel, matchesOfficeView } from '../axar_pos/static/office/office-navigation.mjs';
 
-const original = ['today','intelligence','sales','invoices','receivables','shifts','losses','catering','catalog','discounts','margins','menu','places','tables','kitchens','devices','staff','team-board','people-costs','safe','recon','quarantine','log','settings',
+const original = ['today','intelligence','sales','invoices','receivables','shifts','losses','catering','catalog','combos','discounts','margins','menu','places','tables','kitchens','devices','staff','team-board','people-costs','safe','recon','quarantine','log','settings',
   // the store's views stand in the same menu
   ...['invoices','stock','recipes','counts','production','transfers','writeoffs','items','warehouses','allergens'].map(k=>'inventory:'+k)];
 const all = MENU.flatMap(([group, , views]) => views.map(([key,label]) => ({group,key,label})));

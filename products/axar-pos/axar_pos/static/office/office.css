@@ -1041,3 +1041,12 @@ td > .cnt-at { margin-left: 8px; }
 .inv-editor > .muted, .inv-editor > .muted-p { margin: 6px 0; font-size: 14px; line-height: 1.45; }
 .inv-editor > .dialog-error:empty { min-height: 0; margin: 0; }
 .inv-editor > .dialog-error:empty + .primary-btn { margin-top: 12px; }
+/* Combos (office-combos.mjs) */
+#combo-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px 16px; align-items: start; margin: 12px 0; } #combo-more { justify-self: start; }
+.combo-pick { min-width: 0; margin: 0; padding: 8px 12px 12px; border: 1px solid var(--edge); border-radius: 12px; } .combo-pick legend { padding: 0 6px; font-weight: 700; }
+.combo-found { display: grid; gap: 6px; } .office-app .combo-found .secondary-btn { justify-content: flex-start; margin: 0; text-align: left; overflow-wrap: anywhere; }
+#combo-form .cat-form { display: flex; flex-wrap: wrap; } #combo-form .cat-form .inv-field { flex: 1 1 180px; } #combo-form .cat-form .inv-field:has(.combo-days) { flex: 0 0 min(100%, 360px); }
+.combo-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(48px, 1fr)); gap: 3px; } .office-app .combo-days .menu-tab { padding: 0; margin: 0; }
+.office-app .combo-pick .people-chip { margin: 0; width: auto; } #combos .cat-box, #combo-list { margin-top: 20px; }
+#combo-sum { font-weight: 700; } #combo-sum.combo-bad { color: var(--bad); }
+#combo-list .q-actions, #combo-pending .q-actions { grid-column: 1 / -1; align-items: center; margin: 0 0 4px; }

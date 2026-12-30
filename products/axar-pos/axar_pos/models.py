@@ -203,6 +203,41 @@ class Discount(Base):
     __table_args__ = (CheckConstraint("pct BETWEEN 1 AND 100", name="ck_discount_pct"),)
 
 
+class Combo(Base):
+    """Several products sold together at one price (``combos.py``). What it is stands in its versions. Never deleted."""
+
+    __tablename__ = "combos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id"), nullable=True)   # NULL = every place
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+
+
+class ComboVersion(Base):
+    """What a combo is called, costs and holds. Never edited once decided: draft -> approved | rejected | withdrawn."""
+
+    __tablename__ = "combo_versions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    combo_id: Mapped[int] = mapped_column(ForeignKey("combos.id"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    price_cents: Mapped[int] = mapped_column(BigInteger)
+    parts: Mapped[str] = mapped_column(Text)                 # [{"name": "Jook", "products": [3, 8]}]: one of each part's products
+    days: Mapped[int] = mapped_column(Integer)               # bit 0 = Monday
+    turn: Mapped[int | None] = mapped_column(Integer, nullable=True)     # the approved ones of a combo, 1, 2, 3: the last one holds
+    status: Mapped[str] = mapped_column(String(12))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    __table_args__ = (CheckConstraint("price_cents > 0", name="ck_combo_version_price"),
+                      CheckConstraint("days BETWEEN 1 AND 127", name="ck_combo_version_days"),
+                      UniqueConstraint("combo_id", "turn", name="uq_combo_version_turn"))
+
+
 class DiscountScope(Base):
     """A product, or a group with its subgroups, that a named discount is for."""
 
@@ -567,6 +602,11 @@ class SaleLine(Base):
     reporting_group_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     reporting_group_source: Mapped[str | None] = mapped_column(String(8), nullable=True)
     extra_of: Mapped[int | None] = mapped_column(Integer, nullable=True)      # the line_no of the dish it was sold with
+    # A part of a combo (combos.py): which one on this bill, its approved words, and what each unit gives up of its price.
+    combo_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    combo_version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    combo_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    combo_off_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     sale: Mapped[Sale] = relationship(back_populates="lines")
 
@@ -933,6 +973,11 @@ class OrderLine(Base):
     discount_approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     course: Mapped[int | None] = mapped_column(Integer, nullable=True)   # 1–4; NULL = at once
     extras: Mapped[str | None] = mapped_column(Text, nullable=True)      # what it is ordered with, on each unit (extras.dump)
+    # A part of a combo (combos.py): which one on this bill, its approved words, and what each unit gives up of its price.
+    combo_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    combo_version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    combo_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    combo_off_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
@@ -981,6 +1026,7 @@ class KitchenTicketLine(Base):
     station: Mapped[str | None] = mapped_column(String(16), nullable=True)   # kitchen | bar
     note: Mapped[str | None] = mapped_column(String(140), nullable=True)     # "ilma sibulata"
     extras: Mapped[str | None] = mapped_column(Text, nullable=True)          # "+ Peekon, + 2 × Juust" on each unit
+    combo_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
     # Owner 08.12: the office decides which kitchen (and its printer) makes each line;
     # NULL = not routed (every screen of the place shows it, as before).
     kitchen_id: Mapped[int | None] = mapped_column(ForeignKey("kitchens.id"), nullable=True)

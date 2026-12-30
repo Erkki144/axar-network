@@ -165,7 +165,9 @@ def previewed(s: Session, tenant_id: str, lines: list, whole: Asked | None, own:
     out = []
     for i, ln in enumerate(lines):
         ask = own.get(i, whole)
-        if ask is None:
+        if ln.combo is not None and own.get(i) is not None:
+            raise DiscountRefused("a part of a combo takes no other discount")
+        if ask is None or ln.combo is not None:
             out.append(ln)
             continue
         giver = everyone if i not in own else Giver(s, tenant_id, ask)

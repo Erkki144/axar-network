@@ -18,6 +18,7 @@ const sections = [
   ['Tooted ja retseptid', 'dish', 'Tooted; Tooted ja menüüd; Köök', [
     ['catalog', 'Tooted ja hinnad', 'Tooted; Hinnakiri'],
     ['inventory:recipes', 'Retseptid', 'Roakaart; Koostis'],
+    ['combos', 'Komplektid', 'Päevapakkumised; Kombod'],
     ['discounts', 'Soodustused', 'Allahindlused; Kampaaniad'],
     ['margins', 'Toorainekulu ja müügikate', 'Toorainekulu; Marginaal'],
     ['menu', 'Kassamenüü', 'Kassa menüü'],

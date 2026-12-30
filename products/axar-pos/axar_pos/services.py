@@ -671,6 +671,7 @@ class LineRequest:
     priced_at: datetime | None = None
     extras: tuple = ()                    # extras.Extra on each unit; ``with_extras`` makes them lines
     extra_of: int | None = None           # such a line: the number of its dish's line, from 1
+    combo: object | None = None           # combos.Part: this line is a part of a combo
 
 
 def with_extras(lines: list[LineRequest]) -> list[LineRequest]:
@@ -711,11 +712,11 @@ def discount_cents(base_cents: int, pct: int | None) -> int:
 
 def line_request(ln) -> "LineRequest":
     """The pricing request for an order line (one place: payments, close, reconcile)."""
-    from . import extras
+    from . import combos, extras
     return LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
                        getattr(ln, "discount_pct", None), getattr(ln, "discount_reason", None), getattr(ln, "discount_name", None),
                        getattr(ln, "held_price_cents", None), getattr(ln, "priced_at", None),
-                       extras=tuple(extras.load(getattr(ln, "extras", None))))
+                       extras=tuple(extras.load(getattr(ln, "extras", None))), combo=combos.of_line(ln))
 
 
 def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: int,
@@ -729,6 +730,8 @@ def _request_hash(register_id: int, lines: list[LineRequest], tendered_cents: in
                   + ([{"note": ln.note}] if ln.note else [])   # only when present: old hashes unchanged
                   + ([{"discount": [ln.discount_pct, ln.discount_reason]}] if ln.discount_pct else [])
                   + ([{"extra_of": ln.extra_of}] if ln.extra_of else [])
+                  # what was asked for, not the cents worked out from it: a repeat after a new price is still the same request
+                  + ([{"combo": [ln.combo.no, ln.combo.combo_id or ln.combo.version_id]}] if ln.combo else [])
                   for ln in lines],
     }
     if extra:  # only added when present, so existing hashes are unchanged
@@ -747,11 +750,12 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
     price (F62) is sold at that. Returns unsaved
     SaleLine snapshots (never added to the session here).
     """
-    from . import availability, catalog  # local: both import this module
+    from . import availability, catalog, combos  # local: they import this module
 
     lines = with_extras(lines)
     at = at or datetime.now(timezone.utc)
     out: list[SaleLine] = []
+    goods: list[tuple] = []
     for i, req in enumerate(lines, start=1):
         p = s.scalar(
             select(Product).where(
@@ -767,11 +771,19 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
         typed = availability.check_open_price(s, tenant_id, p, req.unit_price_cents)
         unit = (typed if typed is not None else req.held_price_cents if req.held_price_cents is not None
                 else catalog.price_for(s, tenant_id, p, location_id, at, before=prices_before))
+        goods.append((req, p, rate, unit))
+    parts = combos.work_out(s, tenant_id, [(req.combo, p.id, unit, req.quantity) for req, p, _rate, unit in goods],
+                            location_id=location_id, day=bdate) if any(req.combo for req in lines) else [None] * len(goods)
+    for i, ((req, p, rate, unit), part) in enumerate(zip(goods, parts), start=1):
         pct = req.discount_pct or None
         if pct is not None:
             if not (isinstance(pct, int) and 1 <= pct <= 100) or req.discount_reason not in DISCOUNT_REASONS:
                 raise InvalidDiscount("a discount is 1-100 % with a known reason")
-        off = discount_cents(unit * req.quantity, pct)
+            if part is not None:
+                raise InvalidDiscount("a part of a combo takes no other discount")
+        if part is not None and not 0 <= part.off_cents <= unit:
+            raise combos.ComboRefused("the combo takes more off than the part costs")
+        off = part.off_cents * req.quantity if part is not None else discount_cents(unit * req.quantity, pct)
         gross = unit * req.quantity - off
         vat = vat_from_gross(gross, rate)
         out.append(SaleLine(
@@ -789,6 +801,7 @@ def _price_lines(s: Session, tenant_id: str, lines: list[LineRequest], bdate: da
             discount_reason=req.discount_reason if pct else None,
             discount_name=req.discount_name if pct else None,
             discount_cents=off,
+            **combos.on_line(part),
             gross_cents=gross,
             tax_category=p.tax_category,
             vat_rate_bp=rate,
@@ -823,7 +836,8 @@ def quote_cash_sale(s: Session, *, tenant_id: str, lines: list[LineRequest],
              "name": ln.name, "unit_price_cents": ln.unit_price_cents,
              "quantity": ln.quantity, "gross_cents": ln.gross_cents,
              "discount_pct": ln.discount_pct, "discount_name": ln.discount_name, "discount_cents": ln.discount_cents,
-             "vat_rate_bp": ln.vat_rate_bp, "vat_cents": ln.vat_cents, "extra_of": ln.extra_of}
+             "vat_rate_bp": ln.vat_rate_bp, "vat_cents": ln.vat_cents, "extra_of": ln.extra_of, "combo_no": ln.combo_no,
+             "combo_name": ln.combo_name}
             for ln in priced
         ],
         "binding": False,
@@ -831,9 +845,11 @@ def quote_cash_sale(s: Session, *, tenant_id: str, lines: list[LineRequest],
 
 
 def extra_lines(lines) -> dict:
-    """For a till's journal: which lines are extras of which. Only when there are any: old entries keep their shape."""
+    """For a till's journal: which lines are extras of which and which are parts of a combo, with the cents each unit
+    gave up. Only when there are any: old entries keep their shape."""
     rows = [[ln.line_no, ln.extra_of] for ln in lines if ln.extra_of]
-    return {"extra_of": rows} if rows else {}
+    parts = [[ln.line_no, ln.combo_no, ln.combo_version_id, ln.combo_off_cents] for ln in lines if ln.combo_version_id]
+    return {**({"extra_of": rows} if rows else {}), **({"combos": parts} if parts else {})}
 
 
 def _find_by_key(s: Session, tenant_id: str, key: str) -> Sale | None:
@@ -1235,7 +1251,13 @@ def refund_cash_due(s: Session, tenant_id: str, sale: Sale, cash_part: int, sett
     cash_gross_before = state.refunded_gross_cents - card_refunded_cents(s, tenant_id, sale.id)
     if cash_part == 0:
         return 0
-    return round_cash(cash_gross_before + cash_part, settings.cash_rounding_step_cents) - state.refunded_cash_cents
+    # A part in cash is taken to the cent: the last refund gives back exactly what was handed over, an earlier one no more.
+    gross, handed = cash_gross_before + cash_part, sale.cash_due_cents
+    taken = handed - sale.cash_rounding_cents
+    target = round_cash(gross, settings.cash_rounding_step_cents)
+    if gross <= taken:
+        target = handed if gross == taken else min(target, handed)
+    return target - state.refunded_cash_cents
 
 
 def refund_till(s: Session, tenant_id: str, sale: Sale) -> str | None:
@@ -1819,7 +1841,8 @@ def goods_rows(lines, width: int) -> list[str]:
         off = ln.discount_cents or 0
         out.append(f"{qty}{format_eur(ln.gross_cents + off):>{width - len(qty)}}")
         if off:   # owner 07.12: the discount is shown, with its reason, under the line
-            why = f"  Soodustus {ln.discount_pct}% {ln.discount_name or DISCOUNT_LABELS.get(ln.discount_reason, '')}".rstrip()[:width - 12]
+            why = (f"  Komplekt {ln.combo_name}" if ln.combo_version_id else
+                   f"  Soodustus {ln.discount_pct}% {ln.discount_name or DISCOUNT_LABELS.get(ln.discount_reason, '')}").rstrip()[:width - 12]
             out.append(f"{why}{format_eur(-off):>{width - len(why)}}")
     return out
 

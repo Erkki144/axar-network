@@ -19,7 +19,7 @@ from collections import Counter
 import hashlib
 import json
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -382,12 +382,54 @@ class _Want:
     course: int | None = None
     line_id: int | None = None
     extras: tuple[int, ...] | None = None      # None = the till says nothing about them: the line keeps its own
+    combo: tuple[int, int] | int | None = None  # (combo id, its number here); 0 = none, an ended one; None = as it was
     line: OrderLine | None = None
 
 
+def _combo_parts(order: Order, want: list[_Want], express: bool) -> list:
+    """What each wanted line is of a combo. A line on the bill keeps its combo or leaves it, and never joins one; a
+    counter basket is worked out anew each time."""
+    from . import combos
+
+    was = {ln.combo_no: [x.id for x in order.lines if x.combo_no == ln.combo_no] for ln in order.lines if ln.combo_version_id}
+    # The till's number only says which new lines go together: an ended combo keeps its own, and the till does not see it.
+    top, fresh = max((ln.combo_no or 0 for ln in order.lines), default=0), {}
+    out = []
+    for w in want:
+        mine = combos.of_line(w.line) if w.line else None
+        if w.combo is None:
+            part = mine if not express else None
+        elif not w.combo:
+            part = None
+        elif w.line is None or express:
+            if not express and w.combo[1] in was:
+                raise InvalidOrder("this number is another combo on the bill")
+            part = combos.Part(w.combo[1] if express else fresh.setdefault(w.combo[1], top + len(fresh) + 1), w.combo[0])
+        elif mine is None or mine.no != w.combo[1]:
+            raise InvalidOrder("a line on the bill does not join a combo")
+        else:
+            part = mine
+        if part is not None and w.line is not None and w.line.discount_pct and not express:
+            raise InvalidOrder("a part of a combo takes no other discount")
+        out.append(part)
+    if not express:
+        for no, ids in was.items():
+            left = [w.line.id for w, part in zip(want, out) if part is not None and part.no == no]
+            if left and sorted(left) != sorted(ids):
+                raise InvalidOrder("the lines of a combo go together: end the combo first")
+    return out
+
+
+def _put_combo(ln: OrderLine, part) -> None:
+    """An ended combo leaves its number, which keeps the line apart from a plain one of the same product."""
+    ln.combo_version_id, ln.combo_name, ln.combo_off_cents = (part.version_id, part.name, part.off_cents) if part else (None,) * 3
+    if part is not None:
+        ln.combo_no = part.no
+
+
 def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
-              lines: list[tuple], now: datetime, away: bool | None = None) -> Order:
-    """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents[, note[, course[, line_id[, extras]]]]])]``.
+              lines: list[tuple], now: datetime, away: bool | None = None, day: date | None = None) -> Order:
+    """Replace the order's lines with ``[(product_id, quantity[, unit_price_cents[, note[, course[, line_id[, extras[, combo]]]]]])]``.
 
     The third element is the typed amount of an open-price product ("vaba
     summa"), the fourth a kitchen note ("ilma sibulata"). A product marked sold
@@ -405,8 +447,11 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
     counter basket is written anew before it is paid, so it always takes the price of now
     and no discount: one given to an abandoned basket never reaches the next customer.
 
+    ``combo``: new lines with one number are the parts of one combo, in the order of its parts. Its lines stay
+    together and have the same quantity; 0 on each of them ends it, and what is left costs its own price again.
+
     ``away``: the customer takes it along. Only the counter's hidden bill says so."""
-    from . import availability, catalog
+    from . import availability, catalog, combos
 
     order = get_order(s, tenant_id, order_id)
     if away and order.table.kind != "express":
@@ -415,14 +460,18 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
     named = {w.product_id for w in want if w.line_id is not None}
     for w in want:
         w.note = (w.note or "").strip() or None
-        if w.line_id is not None or w.product_id not in named:
+        if w.line_id is not None or (w.product_id not in named and not w.combo):      # a new combo is always new lines
             w.line = _line(s, order, expected_version, w.product_id, w.line_id)
             if w.line is None and w.line_id is not None:
                 raise InvalidOrder("this line is not on the bill")
         w.extras = tuple(sorted(w.extras)) if w.extras is not None else extras.ids(w.line.extras) if w.line else ()
+    express = order.table.kind == "express"
+    parts = _combo_parts(order, want, express)
     kept = {w.line.id: w for w in want if w.line is not None}
     if (len(kept) != sum(w.line is not None for w in want)
-            or len({(w.product_id, w.note, w.course, w.unit_price_cents, w.extras) for w in want}) != len(want)):
+            or len({(w.product_id, w.note, w.course, w.unit_price_cents, w.extras,
+                     (parts[i].no, i) if parts[i] else w.line.combo_no if w.line and not express else None)
+                    for i, w in enumerate(want)}) != len(want)):              # "2 kohvi + kook": a combo may have a product twice
         raise InvalidOrder("the same item is listed twice: raise its quantity, or give the lines different notes")
     goods: dict[int, Product] = {}
     for w in want:
@@ -456,8 +505,11 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
         if p is None:
             raise NotFound(f"product {pid} not found")
         held_extras[pid] = extras.Extra(pid, p.name, catalog.price_for(s, tenant_id, p, order.location_id, now), now)
+    if any(parts):
+        parts = combos.work_out(s, tenant_id, [(part, w.product_id, w.unit_price_cents or prices[w.product_id][0] or 0, w.quantity)
+                                               for part, w in zip(parts, want)], location_id=order.location_id, day=day or now.date())
     _bump(s, tenant_id, order_id, expected_version, now)
-    if order.table.kind == "express":
+    if express:
         order.away = bool(away)
     for ln in order.lines:
         w = kept.get(ln.id)
@@ -477,7 +529,7 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
         if ln.id not in kept:
             s.delete(ln)
     limits = discounts.Limits(s, tenant_id) if any(ln.discount_pct for ln in order.lines) else None
-    for w in want:
+    for w, part in zip(want, parts):
         ln = w.line
         if ln is None:
             ln = OrderLine(order_id=order_id, tenant_id=tenant_id, product_id=w.product_id, sent_quantity=0)
@@ -486,6 +538,8 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
         ln.held_price_cents, ln.priced_at = prices[w.product_id]
         if order.table.kind == "express":
             _put_discount(ln)
+            ln.combo_no = None
+        _put_combo(ln, part)
         ln.extras = extras.dump(discounts.with_shares(limits, [held_extras[x] for x in w.extras], ln.discount_pct)
                                 if ln.discount_pct and w.extras else [dataclasses.replace(held_extras[x], pct=None) for x in w.extras])
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
@@ -573,7 +627,7 @@ def send_to_kitchen(s: Session, tenant_id: str, order_id: str, expected_version:
         name = s.scalar(select(Product.name).where(Product.id == ln.product_id))
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=name,
                                 quantity=ln.quantity - ln.sent_quantity, station=stations[ln.product_id],
-                                note=ln.note, extras=extras.on_line(ln.extras),
+                                note=ln.note, extras=extras.on_line(ln.extras), combo_name=ln.combo_name,
                                 kitchen_id=route(stations[ln.product_id]), course=ln.course))
         ln.sent_quantity = ln.quantity
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
@@ -671,7 +725,7 @@ def counter_ticket_in_tx(s: Session, tenant_id: str, sale_id: str, now: datetime
     s.add(ticket)
     for ln in made:
         s.add(KitchenTicketLine(ticket_id=ticket.id, tenant_id=tenant_id, product_id=ln.product_id, name=ln.name,
-                                quantity=ln.quantity, station=stations[ln.product_id], note=ln.note,
+                                quantity=ln.quantity, station=stations[ln.product_id], note=ln.note, combo_name=ln.combo_name,
                                 extras=extras.words([x.name for x in lines if x.extra_of == ln.line_no
                                                      for _ in range(x.quantity // ln.quantity)]),
                                 kitchen_id=route(stations[ln.product_id])))
@@ -1060,6 +1114,28 @@ def void_request_hash(order_id: str, product_id: int, quantity: int, reason_code
                   **({} if line_id is None else {"line_id": line_id})})
 
 
+def _end_combo(s: Session, order: Order, line: OrderLine, quantity: int) -> None:
+    """``quantity`` units of one part go away: as many combos end, and their other parts cost their own price again,
+    on lines of their own while some of the combos stay."""
+    others = [ln for ln in order.lines if ln.combo_no == line.combo_no and ln.combo_version_id and ln is not line]
+    if quantity >= line.quantity:
+        for ln in (line, *others):
+            _put_combo(ln, None)
+        return
+    no = 1 + max(ln.combo_no or 0 for ln in order.lines)
+    for ln in others:
+        sent = min(quantity, ln.sent_quantity)
+        ln.quantity -= quantity
+        ln.sent_quantity -= sent
+        order.lines.append(_copy(ln, order.id, quantity, sent, combo_no=no, combo_version_id=None, combo_name=None, combo_off_cents=None))
+
+
+def _copy(ln: OrderLine, order_id: str, quantity: int, sent: int, **other) -> OrderLine:
+    """Units of a line on a line of their own, with everything that is said of them."""
+    same = {c.name: getattr(ln, c.name) for c in OrderLine.__table__.columns if c.name not in ("id", "order_id", "quantity", "sent_quantity")}
+    return OrderLine(order_id=order_id, quantity=quantity, sent_quantity=sent, **{**same, **other})
+
+
 def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, *, product_id: int,
               quantity: int, reason_code: str, reason_text: str | None, actor: str,
               approved_by: str | None, approval_id: str | None, idempotency_key: str,
@@ -1113,6 +1189,8 @@ def void_sent(s: Session, tenant_id: str, order_id: str, expected_version: int, 
                   reason_text=text, voided_by=actor, approved_by=approved_by, approval_id=approval_id,
                   created_at=now)
     s.add(v)
+    if line.combo_version_id:
+        _end_combo(s, order, line, quantity)
     line.quantity -= quantity
     line.sent_quantity -= quantity
     if line.quantity <= 0:
@@ -1174,7 +1252,8 @@ def set_bill_discount(s: Session, tenant_id: str, order_id: str, expected_versio
     if not order.lines:
         raise InvalidOrder("order is empty")
     giver = discounts.Giver(s, tenant_id, ask) if ask else None
-    shares = {ln.id: giver.share(ln.product_id) for ln in order.lines if giver.holds(ln.product_id)} if giver else {}
+    # A combo has its price: what is taken off the bill passes its parts by.
+    shares = {ln.id: giver.share(ln.product_id) for ln in order.lines if giver.holds(ln.product_id) and not ln.combo_version_id} if giver else {}
     if giver and not any(shares.values()):
         raise discounts.DiscountRefused("nothing on this bill takes this discount")
     _bump(s, tenant_id, order_id, expected_version, now)       # open bill + version check
@@ -1210,6 +1289,8 @@ def set_discount(s: Session, tenant_id: str, order_id: str, expected_version: in
     line = _line(s, order, expected_version, product_id, line_id)
     if line is None:
         raise NotFound("this item is not on the bill")
+    if ask and line.combo_version_id:
+        raise discounts.DiscountRefused("a part of a combo takes no other discount")
     giver = discounts.Giver(s, tenant_id, ask) if ask else None
     if giver:
         giver.exactly(product_id)
@@ -1373,6 +1454,10 @@ def _partner(ln: OrderLine, there: list[OrderLine], doing: str) -> OrderLine | N
     their discount tells apart (``set_lines`` could not write them back), and a typed amount on both
     bills (the till adds the next amount to the line it finds)."""
     same = [x for x in there if x.product_id == ln.product_id]
+    if ln.combo_no is not None:                       # its lines stay beside each other, never inside others
+        joins = []
+    else:
+        joins = [x for x in same if x.combo_no is None]
     if same and ln.unit_price_cents is not None:
         raise LinesConflict("both bills have the same item with a typed amount: pay the bills separately")
     if any(x.held_price_cents != ln.held_price_cents for x in same):
@@ -1380,10 +1465,23 @@ def _partner(ln: OrderLine, there: list[OrderLine], doing: str) -> OrderLine | N
     paid = {e.product_id: e.held_price_cents for x in there for e in extras.load(x.extras)}
     if any(paid.get(e.product_id, e.held_price_cents) != e.held_price_cents for e in extras.load(ln.extras)):
         raise LinesConflict(f"{doing} would change the amount owed (an extra has different prices): pay the bills separately")
-    other = next((x for x in same if (x.note, x.course, extras.ids(x.extras)) == (ln.note, ln.course, extras.ids(ln.extras))), None)
+    other = next((x for x in joins if (x.note, x.course, extras.ids(x.extras)) == (ln.note, ln.course, extras.ids(ln.extras))), None)
     if other is not None and _given(other) != _given(ln):
         raise LinesConflict("the same item has a different discount on the two bills: align them first")
     return other
+
+
+def _new_numbers(coming: list[OrderLine], there: list[OrderLine]) -> dict[int, int]:
+    """The combos that come to a bill get numbers that no combo there has."""
+    last = max((ln.combo_no or 0 for ln in there), default=0)
+    return {no: last + i for i, no in enumerate(sorted({ln.combo_no for ln in coming} - {None}), start=1)}
+
+
+def _asked(ln: OrderLine, numbers: dict[int, int], quantity: int | None = None) -> services.LineRequest:
+    """The line as it is priced on the bill it comes to: two bills may each have a combo of the same number."""
+    ask = services.line_request(ln)
+    return dataclasses.replace(ask, quantity=ln.quantity if quantity is None else quantity,
+                               combo=ask.combo and dataclasses.replace(ask.combo, no=numbers[ask.combo.no]))
 
 
 def _lock_order(*bills: tuple[Order, int]) -> list[tuple[str, int]]:
@@ -1415,11 +1513,12 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
     def owed(reqs):
         return sum(x.gross_cents for x in services._price_lines(s, tenant_id, reqs, now.date(), None,
                                                                  location_id=dst.location_id, at=now))
+    numbers = _new_numbers(src.lines, dst.lines)
     joined = {ln.id: services.line_request(ln) for ln in dst.lines}
     for ln in src.lines:
         other = partner[ln.id]
         if other is None:
-            joined[ln.id] = services.line_request(ln)
+            joined[ln.id] = _asked(ln, numbers)
         else:
             joined[other.id] = dataclasses.replace(joined[other.id], quantity=joined[other.id].quantity + ln.quantity)
     before = owed([services.line_request(ln) for ln in src.lines]) + owed([services.line_request(ln) for ln in dst.lines])
@@ -1439,6 +1538,7 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
         moved += ln.quantity
         if other is None:
             ln.order_id = target_id
+            ln.combo_no = numbers.get(ln.combo_no)
         else:
             other.quantity += ln.quantity
             other.sent_quantity += ln.sent_quantity
@@ -1499,6 +1599,9 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
     if all(want.get(ln.id, 0) == ln.quantity for ln in src.lines):
         raise InvalidOrder("all items chosen: move the whole bill instead" if table_id is not None
                            else "all items chosen: pay the whole bill instead")
+    for no in {ln.combo_no for ln in src.lines if ln.combo_version_id}:
+        if len({want.get(ln.id, 0) for ln in src.lines if ln.combo_no == no}) != 1:
+            raise InvalidOrder("the lines of a combo go together: move the whole combo or end it first")
     dst = open_order_for_table(s, tenant_id, target.id) if table_id is not None else None
     if dst is not None and dst.status != "open":
         raise OrderNotOpen(f"{target.name}: a partly paid bill takes no items")
@@ -1519,7 +1622,8 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
         if partner[lid] is not None:
             came[partner[lid].id] = came.get(partner[lid].id, 0) + q
     dst_after = [dataclasses.replace(services.line_request(ln), quantity=ln.quantity + came.get(ln.id, 0)) for ln in there]
-    dst_after += [dataclasses.replace(services.line_request(have[lid]), quantity=q)
+    numbers = _new_numbers([have[lid] for lid in want], there)
+    dst_after += [_asked(have[lid], numbers, q)
                   for lid, q in want.items() if partner[lid] is None]
     stays, goes = owed(src_after), owed(dst_after)
     if stays + goes != owed(src_before) + owed(dst_before):
@@ -1543,7 +1647,7 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
         dst_version = 0
         _order_event(s, dst, "order.opened", now, version=1)
     touched: set[str] = set()
-    for lid, q in want.items():
+    for lid, q in sorted(want.items()):
         ln = have[lid]
         moved_sent = min(q, ln.sent_quantity)
         touched |= _move_units(s, tenant_id, order_id, dst.id, now, ln, moved_sent)
@@ -1554,12 +1658,7 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
             other.quantity += q
             other.sent_quantity += moved_sent
         else:
-            s.add(OrderLine(order_id=dst.id, tenant_id=tenant_id, product_id=ln.product_id, quantity=q,
-                            sent_quantity=moved_sent, unit_price_cents=ln.unit_price_cents, note=ln.note, course=ln.course,
-                            discount_pct=ln.discount_pct, discount_reason=ln.discount_reason,
-                            discount_text=ln.discount_text, discount_by=ln.discount_by, discount_name=ln.discount_name,
-                            discount_approved_by=ln.discount_approved_by,
-                            held_price_cents=ln.held_price_cents, priced_at=ln.priced_at, extras=ln.extras))
+            s.add(_copy(ln, dst.id, q, moved_sent, combo_no=numbers.get(ln.combo_no)))
         if ln.quantity <= 0:
             s.delete(ln)
         s.add(OrderLineMove(tenant_id=tenant_id, from_order_id=order_id, to_order_id=dst.id, product_id=ln.product_id,

@@ -22,7 +22,7 @@ from typing import Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import authority, discounts, edge_setup, edge_sync, events, menu_studio
+from . import authority, combos, discounts, edge_setup, edge_sync, events, menu_studio
 from .models import (Device, Location, MenuPublication, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductExtra, ProductGroup,
                      Register, TaxRate)
 
@@ -216,6 +216,7 @@ def store(s: Session, *, device: Device, goods: dict, now: datetime) -> int:
 
     n += edge_setup.put_courses(s, tid, goods)
     n += discounts.take_from_centre(s, tid, goods)
+    n += combos.take_from_centre(s, tid, goods)
 
     # A decided price never changes, so only new ones are added; prices of a list this place no longer uses do no harm.
     known = set(s.scalars(select(PriceVersion.id).where(PriceVersion.tenant_id == tid)))

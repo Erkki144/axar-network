@@ -508,6 +508,70 @@ def discount_change(w):
     return "#disc-save"
 
 
+def _part(w, no, words):
+    """Search and take: the words of a search are not kept, so they are not counted as written."""
+    w._at(f"#combo-find-{no}").fill(words)
+    w.hand += 1
+    w.tap(f"#combo-find-{no} >> xpath=ancestor::fieldset >> .combo-found button")
+
+
+def _combo(w, name, **kw):
+    ids = {p["name"]: p["id"] for p in w.api("GET", "/api/v1/catalog/products")}
+    return w.api("POST", "/api/v1/catalog/combos", {"name": name, "price_cents": 720, "location_id": w.here["id"],
+                                                    "parts": [{"products": [ids["Päevasupp"]]}, {"products": [ids["Kohv"]]}], **kw})
+
+
+def combo(w):
+    """Soup and coffee at one price: a name, the price and two products."""
+    office(w, "combos")
+    w.type("#combo-name", f"Lõuna {w.n}")
+    w.type("#combo-price", "7,20")
+    _part(w, 0, "supp")
+    _part(w, 1, "kohv")
+    return "#combo-save"
+
+
+def combo_change(w):
+    c = _combo(w, f"Eine {w.n}")
+    _approved(w, c["version_id"])
+    office(w, "combos")
+    w.go(f"#combo-list button >> text=Eine {w.n}")
+    w.type("#combo-price", "6,90")
+    return "#combo-save"
+
+
+def _approved(w, version):
+    """By a third person: the owner has proposed, the one at the office is about to change."""
+    if not getattr(w, "approver", None):
+        made = w.api("POST", "/api/v1/admin/staff", {"display_name": "Teine omanik", "roles": [{"role": "owner"}]})["id"]
+        secret = w.api("PUT", f"/api/v1/admin/staff/{made}/credentials", {"login": "teine", "password": PW})["totp_secret"]
+        r = httpx.post(f"{w.srv.base}/api/v1/auth/login", json={"tenant_id": "demo", "login": "teine", "password": PW,
+                                                                 "totp": auth.totp_at(secret, int(time.time()) // 30)}, timeout=10)
+        assert r.status_code == 200, r.text
+        w.approver = {"Authorization": f"Bearer {r.json()['token']}"}
+    w.api("POST", f"/api/v1/catalog/combos/versions/{version}/approve", {}, head=w.approver)
+
+
+def combo_approve(w):
+    _combo(w, f"Amps {w.n}")
+    office(w, "combos")
+    return w.p.locator(f"[data-waits='Amps {w.n}']").get_by_role("button", name="Kinnita")
+
+
+def combo_back(w):
+    """A place manager turns down what is meant for the own place."""
+    _combo(w, f"Ei {w.n}")
+    office(w, "combos")
+    return w.p.locator(f"[data-waits='Ei {w.n}']").get_by_role("button", name="Lükka tagasi")
+
+
+def combo_off(w):
+    c = _combo(w, f"Välja {w.n}")
+    _approved(w, c["version_id"])
+    office(w, "combos")
+    return w.p.locator(f"[data-combo='Välja {w.n}']").get_by_role("button", name="Võta müügilt")
+
+
 def variant(w):
     _card(w)
     w.type("#variant-label", f"suur {w.n}")
@@ -683,17 +747,17 @@ def bank_closed(w):
 
 
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, supplier_credit, goods, goods_edit, allergens, goods_group, pack, transfer,
-        write_off, count_start, recipe, dish_words, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, card_count, card_minimum, card_discount, discount, discount_change, variant, extra, price, cost_limit, margin_price,
+        write_off, count_start, recipe, dish_words, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, card_count, card_minimum, card_discount, discount, discount_change, combo, combo_change, combo_approve, combo_back, combo_off, variant, extra, price, cost_limit, margin_price,
         product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {card_discount, discount, discount_change, goods_edit, allergens, recipe, dish_words, swap_goods, ready_goods, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
+WHOLE_COMPANY = {card_discount, discount, discount_change, combo_approve, goods_edit, allergens, recipe, dish_words, swap_goods, ready_goods, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, supplier_credit: 4, goods: 2, goods_edit: 3, allergens: 2, goods_group: 2,
         pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, dish_words: 3, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
-        product_new_group: 5, product_card: 3, card_count: 3, card_minimum: 3, card_discount: 3, discount: 3, discount_change: 3, variant: 4, extra: 4, price: 3, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
+        product_new_group: 5, product_card: 3, card_count: 3, card_minimum: 3, card_discount: 3, discount: 3, discount_change: 3, combo: 7, combo_change: 2, combo_approve: 1, combo_back: 1, combo_off: 1, variant: 4, extra: 4, price: 3, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
 
 
@@ -730,7 +794,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 139
+SAVES = 143
 PARTS = 4
 
 

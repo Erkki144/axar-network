@@ -175,6 +175,8 @@ def test_ui_has_no_client_side_money_authority():
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`",
         "`/api/v1/catalog/products/${p.id}/extras`", "`/api/v1/catalog/extras/${x.link_id}/remove`",   # offered or not; a new one's price is a proposal
+        "'/api/v1/catalog/combos'", "`/api/v1/catalog/combos/${c.id}`", "`/api/v1/catalog/combos/${c.id}/active`",
+        "`/api/v1/catalog/combos/versions/${v.id}/${what}`",    # 30.12: a combo is proposed; its price holds once another person approves
         "'/api/v1/catalog/discounts'",  # 30.12: a named discount for the tills
         # 30.12, the product's card: a discount put on it or taken off, a shelf counted (a count like any other), a setting changed in the list
         "`/api/v1/catalog/products/${p.id}/discounts/${x.id}`", "`/api/v1/inventory/items/${x.item_id}/count`", "`/api/v1/catalog/products/${p.id}`",
