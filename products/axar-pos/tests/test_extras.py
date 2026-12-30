@@ -265,5 +265,11 @@ def test_a_till_s_entry_can_not_tie_an_extra_to_anything(offered, shop, till, ka
     for rows in ("x", [2, 1], [[2]], [[1, 1]], [[2, 2]], [[3, 1]], [[4, 1]], [[2, 1], [2, 1]], [[2, 1], [3, 2]], [[5, 1]], [[True, 1]]):
         with pytest.raises(sync._Quarantine):
             sync._extra_lines({"extra_of": rows}, good)
-    with pytest.raises(sync._Quarantine):                                  # a discount on the dish alone
-        sync._extra_lines({"extra_of": [[2, 1]]}, [line(1, 1, discount_pct=10, discount_reason="REGULAR"), line(5, 1)])
+    # 0111: an extra goes with its dish's discount or takes less (its product may take none), never more or another one.
+    off = {"discount_pct": 10, "discount_reason": "REGULAR"}
+    for mine in ({}, off, {**off, "discount_pct": 5}):
+        assert sync._extra_lines({"extra_of": [[2, 1]]}, [line(1, 1, **off), line(5, 1, **mine)]) == {2: 1}
+    for dish, mine in ((off, {**off, "discount_pct": 11}), (off, {**off, "discount_reason": "STAFF"}),
+                       (off, {**off, "discount_name": "Tudeng"}), ({}, off)):
+        with pytest.raises(sync._Quarantine):
+            sync._extra_lines({"extra_of": [[2, 1]]}, [line(1, 1, **dish), line(5, 1, **mine)])
