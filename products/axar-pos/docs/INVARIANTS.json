@@ -1592,6 +1592,10 @@
           "minimum_cases": 1
         },
         {
+          "node": "tests_e2e/test_office_today_ui.py::test_the_menu_stands_in_groups_at_the_side_and_slides_on_a_phone",
+          "minimum_cases": 1
+        },
+        {
           "node": "tests_e2e/test_office_menu_ui.py::test_at_the_side_of_a_computer",
           "minimum_cases": 3
         },
