@@ -30,6 +30,7 @@
   "test_catering_whole_job_ui.py": ["kontor","ladu","retseptuur","finantsid"],
   "test_safe_registers_ui.py": ["kontor","oigused","tootajad"],
   "test_safe_documents_ui.py": ["kontor","oigused","tootajad"],
+  "test_parked_sale_ui.py": ["kassa"],
   "test_people_access_template_ui.py": ["kontor","tootajad","oigused"],
   "test_people_delegated_time_ui.py": ["kassa","kontor","tootajad","oigused"],
   "test_people_access_ui.py": ["kontor","tootajad","oigused"],

@@ -446,6 +446,17 @@ Hinda ega käibemaksu see ei muuda. Laua arve on alati kohapeal.
 - Nimed ja rühmad on ühes failis `static/office/office-navigation.mjs`. Menüü ei anna õigusi: vaate näitab roll.
 - Rühma avamine ei lae ega kaota midagi; pooleli laotööd näitab sõna „pooleli“ vaate või suletud rühma juures.
 
+### 4.18 Tellimus ootele (30.12)
+
+Kes: kassapidaja leti ääres. Millal: klient otsib rahakotti või läheb midagi juurde võtma, järgmine on valmis maksma.
+„Pane ootele“ võtab korvi ekraanilt ühe vajutusega; „1 ootel“ toob selle tagasi. Kui praegu on korv täis, vahetavad kaks tellimust kohad.
+Alles jäävad kogused, märkused, lisandid, soodustus ja „Kaasa“. Juhataja kinnitatud soodustus küsitakse uuesti, kui vahepeal on kassas tehtud teine arve.
+
+* Midagi ei ole müüdud ega kööki saadetud, seega elab nimekiri ainult selles kassas (nagu korv ise), kuni 12 tundi ja kuni 12 tellimust.
+* Hind ja laoseis küsitakse serverilt uuesti, kui tellimus tuleb tagasi.
+* Osaliselt makstud arvet ootele panna ei saa. Kui server ei vasta, jääb arve ekraanile ja põhjus öeldakse.
+* Vahetuse sulgemisel öeldakse, mitu maksmata tellimust on ootel.
+
 ## 5. Nupustruktuur – põhimõtted, mida järgime
 
 1. **Üks peamine järgmine samm on alati kõige suurem nupp.** Ostukorvis on need Sularaha ja Kaart,

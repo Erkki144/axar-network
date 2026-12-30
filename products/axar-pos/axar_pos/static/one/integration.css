@@ -614,3 +614,13 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .checkout-heading{padding:8px 20px}.checkout-heading .eyebrow{display:none}
   .dining:not([hidden]){margin:4px 20px 0;padding:2px}
 }
+/* a counter basket put aside for the next guest */
+.parking{display:flex;align-items:center;gap:6px}.has-parked .parking{flex:1}.has-parked #parked-button{margin-right:auto}
+.has-parked>div:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}      /* the menu says „Kiirmüük“ already */
+.parking .text-btn,.parked-row .text-btn{min-height:48px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--white);color:var(--ink);font-size:14px;font-weight:700;white-space:nowrap}
+.parking #parked-button{border-color:var(--deep);background:var(--deep);color:var(--white)}
+.parked-list{display:grid;gap:8px;max-height:55vh;overflow-y:auto}
+.parked-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch}
+.parked-open{display:grid;gap:2px;min-height:56px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--white);color:var(--ink);font-size:16px;text-align:left}
+.parked-open span{font-size:14px;color:var(--quiet);overflow-wrap:anywhere}
+.parked-row .text-btn{min-height:56px;max-width:96px;white-space:normal}.parked-row .text-btn.sure{border-color:var(--bad);color:var(--bad)}

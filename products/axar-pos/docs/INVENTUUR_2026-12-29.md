@@ -21,7 +21,7 @@ rea soodustus, tühistus põhjuse ja PIN-iga, osa- ja segamaksed, tagastused, X/
 | K6 | Kombod ja päevapakkumine ühe hinnaga | supp + kohv ühe nupuga, käibemaks jaguneb õigesti | järgmine |
 | K7 | Ajahinnad ja kampaaniad | lõunahind, happy hour; praegu käsitsi soodustus | järgmine |
 | K8 | Soodustus letimüügis ja kogu arvele | tehtud harus: sama piir ja juhataja kinnitus | kontroll ja ühendamine |
-| K9 | Pooleli müügi ootele panek | järgmine klient, kui esimene otsib rahakotti | järgmine |
+| K9 | Pooleli müügi ootele panek | järgmine klient, kui esimene otsib rahakotti | tehtud harus, vt `POS_PRAKTIKA.md` 4.18 |
 | K10 | Jootraha | terminalil ja kassas, eraldi käibest | omaniku otsus maksustamise kohta |
 | K11 | Kinkekaart ja vautšer jäägiga | praegu ainult tooteliik | hiljem |
 | K12 | Püsiklient | praegu ainult soodustuse põhjus | hiljem, vajab andmekaitse otsust |

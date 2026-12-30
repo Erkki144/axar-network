@@ -17,6 +17,7 @@ import { centsToInput, formatEuro, parseEuroInput } from './format.mjs';
 import { checkoutAmounts } from './checkout-display.mjs';
 import { printReport, reportView, xMeta } from './closing-report.mjs';
 import { guideSetting, initGuide } from './guide.mjs';
+import { MOST_PARKED, park, readParked, take } from './parked.mjs';
 import { pressOver, whenReleased } from './press.mjs';
 import { listenForScans } from './scan.mjs';
 
@@ -1164,19 +1165,22 @@ function saveBasket() {
     // Said before the first product it stays; once a basket is emptied or paid the next customer starts at „Kohapeal“.
     if (!lines.length) { if (basketHad) { S.away = false; S.off = null; S.offLost = false; basketHad = false; } sessionStorage.removeItem(SS_BASKET); return; }
     basketHad = true;
-    // A product's first line is saved under its id, the next ones under "id:2", "id:3".
-    const qty = {}, price = {}, note = {}, extras = {}, seen = {};
-    for (const ln of lines) {
-      const n = seen[ln.product_id] = (seen[ln.product_id] || 0) + 1;
-      const k = n > 1 ? `${ln.product_id}:${n}` : String(ln.product_id);
-      qty[k] = ln.quantity;
-      if (ln.unit_price_cents != null) price[k] = ln.unit_price_cents;
-      if (ln.note) note[k] = ln.note;
-      if (ln.extras?.length) extras[k] = extraIds(ln);
-    }
-    sessionStorage.setItem(SS_BASKET, JSON.stringify({ v: 1, registerId: S.registerId, at: Date.now(), qty, price, note, extras, away: S.away, off: S.off,
-      orderId: S.expressOrderId }));
+    sessionStorage.setItem(SS_BASKET, JSON.stringify({ ...basketRecord(lines), orderId: S.expressOrderId }));
   } catch { /* private mode / full: the basket stays in memory as before */ }
+}
+
+function basketRecord(lines) {
+  // A product's first line is saved under its id, the next ones under "id:2", "id:3".
+  const qty = {}, price = {}, note = {}, extras = {}, seen = {};
+  for (const ln of lines) {
+    const n = seen[ln.product_id] = (seen[ln.product_id] || 0) + 1;
+    const k = n > 1 ? `${ln.product_id}:${n}` : String(ln.product_id);
+    qty[k] = ln.quantity;
+    if (ln.unit_price_cents != null) price[k] = ln.unit_price_cents;
+    if (ln.note) note[k] = ln.note;
+    if (ln.extras?.length) extras[k] = extraIds(ln);
+  }
+  return { v: 1, registerId: S.registerId, at: Date.now(), qty, price, note, extras, away: S.away, off: S.off };
 }
 
 /** Remember this tab's screen; only the same person on the same register gets it back. */
@@ -1209,6 +1213,10 @@ async function restoreTable(id, billId) {
 function restoreBasket() {
   let rec;
   try { rec = JSON.parse(sessionStorage.getItem(SS_BASKET) || 'null'); } catch { rec = null; }
+  return putInBasket(rec);
+}
+
+function putInBasket(rec) {
   if (!rec || rec.v !== 1 || rec.registerId !== S.registerId || typeof rec.at !== 'number'
       || Date.now() - rec.at > BASKET_MAX_AGE_MS || typeof rec.qty !== 'object' || !rec.qty) return 0;
   const lines = [];
@@ -1235,6 +1243,83 @@ function restoreBasket() {
   S.off = lines.length && o && isInt(o.pct, 1, 100) && DISCOUNT_REASONS.some(([c]) => c === o.reason) && typeof o.sig === 'string' ? o : null;
   S.expressOrderId = lines.length && UUID_RE.test(rec.orderId || '') ? rec.orderId : null;
   return lines.length;
+}
+
+// ------------------------------------------------------------------- a basket put aside
+const parkedHere = () => { try { return readParked(localStorage, S.registerId, Date.now(), BASKET_MAX_AGE_MS); } catch { return []; } };
+const pieces = (qty) => Object.values(qty).reduce((n, x) => n + x, 0);
+const parkedNames = (qty) => Object.entries(qty).map(([k, n]) => `${n > 1 ? `${n} × ` : ''}${product(Number(k.split(':')[0]))?.name || 'toode, mida enam ei müüda'}`).join(', ');
+
+/** Why the basket cannot leave the screen, or ''. Money already taken for it is known to the server only. */
+async function heldHere() {
+  if (saleOnItsWay() || S.orderBusy) return 'Makse on pooleli.';
+  if (!S.expressOrderId) return '';
+  try {
+    const { data } = await api(`/api/v1/orders/${S.expressOrderId}`);
+    return data.status === 'partially_paid' ? 'Osa sellest arvest on makstud. Lõpeta makse.' : '';
+  } catch { return 'Server ei vastanud, seega ei ole teada, kas arvest on osa makstud. Proovi uuesti.'; }
+}
+
+/** The basket on the screen steps aside, or changes places with a waiting one. Nothing leaves the screen before it is kept. */
+async function parkBasket(id = null) {
+  if (S.mode !== 'express' || S.parking) return;
+  S.parking = true;
+  try {
+    const registerId = S.registerId; const before = counterSig();
+    const lines = S.walkin[registerId] || [];
+    const why = lines.length ? await heldHere() : '';
+    if (S.registerId !== registerId || S.mode !== 'express' || counterSig() !== before || saleOnItsWay()) return;      // the person went on meanwhile
+    if (why) { soldOutNotice(why); return; }
+    const mine = lines.length ? { id: newKey(), at: Date.now(), basket: basketRecord(lines) } : null;
+    let back = null;
+    if (id) {
+      back = take(localStorage, registerId, id, Date.now(), BASKET_MAX_AGE_MS, mine);
+      if (!back) { soldOutNotice('Seda tellimust enam ootel ei ole.'); return; }
+    } else if (!mine) return;
+    else if (!park(localStorage, registerId, mine, BASKET_MAX_AGE_MS)) {
+      soldOutNotice(parkedHere().length >= MOST_PARKED ? `Ootel on juba ${MOST_PARKED} tellimust. Lõpeta või kustuta mõni.` : 'Seda ei saanud ootele panna. Tellimus jäi ekraanile.');
+      return;
+    }
+    S.walkin[registerId] = []; S.off = null; S.offLost = false; S.away = false; S.expressOrderId = null;
+    if (back) putInBasket(back.basket);
+    const n = $('sold-out-note'); if (n) n.hidden = true;
+    cartChanged();
+    announce(back ? 'Tellimus on tagasi ekraanil' : 'Tellimus on ootel');
+  } finally { S.parking = false; }
+}
+
+function showParked() {
+  const all = parkedHere();
+  if (all.length === 1 && !(S.walkin[S.registerId] || []).length) { parkBasket(all[0].id); return; }
+  openModal((c) => {
+    const title = el('h2', null, 'Ootel tellimused'); title.id = 'dialog-title';
+    const list = el('div', 'parked-list');
+    const draw = () => list.replaceChildren(...parkedHere().map((x) => {
+      const row = el('div', 'parked-row');
+      const open = el('button', 'parked-open'); open.type = 'button';
+      open.append(el('strong', null, `${clock(new Date(x.at).toISOString())} · ${pieces(x.basket.qty)} tk${x.basket.away ? ' · kaasa' : ''}`), el('span', null, parkedNames(x.basket.qty)));
+      open.addEventListener('click', () => { closeModal(); parkBasket(x.id); });
+      const drop = el('button', 'text-btn', 'Kustuta'); drop.type = 'button'; drop.setAttribute('aria-label', `Kustuta: ${parkedNames(x.basket.qty)}`);
+      drop.addEventListener('click', () => {
+        if (!drop.classList.contains('sure')) { drop.classList.add('sure'); drop.textContent = 'Kustuta kindlasti'; return; }
+        take(localStorage, S.registerId, x.id, Date.now(), BASKET_MAX_AGE_MS); drawBasket();
+        if (parkedHere().length) draw(); else closeModal();
+      });
+      row.append(open, drop); return row;
+    }));
+    draw();
+    const back = el('button', 'secondary-btn', 'Tagasi'); back.type = 'button'; back.addEventListener('click', closeModal);
+    c.append(title, ...((S.walkin[S.registerId] || []).length ? [el('p', 'muted', 'Praegune tellimus jääb valitu asemele ootele.')] : []), list, back);
+  });
+}
+
+function drawParked() {
+  const n = S.mode === 'express' && S.registerId ? parkedHere().length : 0;
+  const has = S.mode === 'express' && cartLines().length > 0;
+  $('park-button').hidden = !has; $('parked-button').hidden = !n;
+  $('park-button').disabled = $('parked-button').disabled = saleOnItsWay() || S.orderBusy;
+  $('parked-button').textContent = `${n} ootel`;
+  document.querySelector('.checkout-heading').classList.toggle('has-parked', n > 0);
 }
 
 // F75: while a finger or the mouse is on a button, the lists below are redrawn after it lifts (press.mjs).
@@ -1481,6 +1566,7 @@ function renderTotals() {
   const all = S.mode === 'tables' ? S.order?.lines || [] : [];
   const off = S.mode === 'express' ? S.off && { discount_pct: S.off.pct, discount_reason: S.off.reason, discount_text: S.off.text }
     : all.length && all.every((x) => x.discount_pct && x.discount_pct === all[0].discount_pct) ? all[0] : null;
+  drawParked();
   const give = $('bill-discount');
   give.hidden = !tills || !lines.length || partly || resuming || !can('orders');
   give.disabled = S.orderBusy || paymentLocked();
@@ -2669,6 +2755,8 @@ async function closeDrawerDialog() {
     const input = el('input'); input.id = 'counted-input'; input.inputMode = 'decimal';
     row.append(label, input);
     const info = el('p', 'muted', `Server ootab kassas ${formatEuro(d.expected_cents)} (vahetusraha ${formatEuro(d.opening_float_cents)} + müük ${formatEuro(d.cash_sales_cents)} − tagastused ${formatEuro(d.cash_refunds_cents)}).`);
+    const waiting = parkedHere().length;
+    if (waiting) info.append(` Ootel on veel ${waiting} ${waiting === 1 ? 'maksmata tellimus' : 'maksmata tellimust'}.`);
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const next = el('button', 'primary-btn', 'Edasi'); next.type = 'button'; next.id = 'close-next';
     next.addEventListener('click', () => {
@@ -4592,6 +4680,8 @@ $('bill-discount').addEventListener('click', openBillDiscount);
 $('split-button').addEventListener('click', () => withKitchenFirst(() => (S.mode === 'express' ? openExpressBill('cash', true) : openBillPayment('cash', true))));
 $('card-button').addEventListener('click', () => withKitchenFirst(() => (S.mode === 'express' ? openExpressBill('card') : openBillPayment('card'))));
 $('pay-button').addEventListener('click', startPayment);
+$('park-button').addEventListener('click', () => parkBasket());
+$('parked-button').addEventListener('click', showParked);
 $('lock-button').addEventListener('click', lockTill);
 $('lock-top').addEventListener('click', lockTill);
 $('mini-card').addEventListener('click', () => {
