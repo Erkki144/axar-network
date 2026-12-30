@@ -1109,6 +1109,9 @@ td > .cnt-at { margin-left: 8px; }
   .office-app .offer-foot .offer-see { display: inline-flex; align-items: center; justify-content: center; }
   .office-app .offer-foot :is(.primary-btn, .secondary-btn) { flex: 1 1 0; min-width: 0; padding: 0 10px; } .offer-now { flex: 1 1 100%; }
 }
+.event-stands { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0; font-size: 14px; }
+.event-stands[hidden] { display: none; }
+.event-stands .stands-warn { color: var(--warn); font-weight: 700; }
 .offer-state { align-self: center; border-radius: 999px; padding: 5px 12px; font-weight: 700; font-size: 14px; background: var(--page); color: var(--muted); }
 .offer-state[data-state="accepted"] { background: var(--ok-soft); color: var(--ok); }
 .offer-state[data-state="sent"], .offer-state[data-state="expired"] { background: var(--warn-soft); color: var(--warn); }

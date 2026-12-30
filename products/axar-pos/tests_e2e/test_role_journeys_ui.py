@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import os
+import time
+
 import httpx
 import pytest
 from playwright.sync_api import expect
 
+from axar_pos import auth
 from test_server_auth import auth_server, login  # noqa: F401  (auth_server: a fixture)
 
 P = "/api/v1/inventory/catering"
+CHIEF_PW = "salasona-1234-abcd"                                # synthetic, for this test server only
 
 
 def ok(r):
@@ -37,6 +42,8 @@ def confirmed(auth_server):  # noqa: F811
             ok(c.post(P + f"/offers/{o['offer_id']}/marks", json={"revision": 1, "request_key": f"journey-yes-{n}", "kind": "accepted",
                 "on_date": today, "draft_id": d["draft_id"], "person": "Mari Salajane"}))
         cook = ok(c.post("/api/v1/admin/staff", json={"display_name": "Kokk", "pin": "6284", "roles": [{"role": "kitchen", "location_id": here}]}))["id"]
+        chief = ok(c.post("/api/v1/admin/staff", json={"display_name": "Koht", "roles": [{"role": "manager", "location_id": here}]}))["id"]
+        auth_server.chief = ok(c.put(f"/api/v1/admin/staff/{chief}/credentials", json={"login": "koht", "password": CHIEF_PW}))["totp_secret"]
         regs = [x["id"] for x in ok(c.get("/api/v1/admin/registers"))]
         ok(c.put(f"/api/v1/admin/staff/{cook}/registers", json={"register_ids": regs}))
     return auth_server
@@ -73,4 +80,42 @@ def test_the_cook_signs_in_and_sees_todays_event_without_a_press(browser, confir
     expect(p.locator("#kds-events")).to_contain_text("Üritusi ei saanud laadida")
     expect(p.locator("body")).not_to_contain_text("Kase pidu")
     assert errors == [], errors
+    ctx.close()
+
+
+@pytest.mark.parametrize("width", [1366, 390])
+def test_the_place_manager_opens_todays_event_in_one_press_and_knows_the_client_has_said_yes(browser, confirmed, width):
+    b = confirmed.base
+    ctx = browser.new_context(viewport={"width": width, "height": 800})
+    p = ctx.new_page()
+    wrong = []
+    p.on("pageerror", lambda e: wrong.append(str(e)))
+    p.on("response", lambda r: wrong.append((r.status, r.url)) if r.status >= 400 else None)
+    p.goto(f"{b}/office/")
+    for f, v in (("tenant", "demo"), ("user", "koht"), ("password", CHIEF_PW), ("totp", auth.totp_at(confirmed.chief, int(time.time()) // 30))):
+        p.fill(f"#login-{f}", v)
+    p.click("#login-submit")
+    near = p.locator("#today-events-list")
+    expect(near).to_contain_text("Kase pidu")
+    expect(near).not_to_contain_text("Võõras")
+    near.get_by_text("Kase pidu").click()                      # the only press
+    said = p.locator("#catering-client")
+    expect(said).to_contain_text("Klient kinnitas")
+    expect(said).to_contain_text("Salajane OÜ")
+    expect(said).not_to_contain_text("Köök")                   # nothing is changed yet: no warning
+
+    p.fill("#catering-guests", "90")
+    expect(said).to_contain_text("Muudad kinnitatud sündmust. Köök teeb senise järgi")
+    p.click("#catering-draft-save")
+    expect(said).to_contain_text("Klient kinnitas versiooni v1. Köök teeb selle järgi")
+    assert p.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+    if os.environ.get("SHOTS"):
+        p.evaluate("window.scrollTo(0, 0)")
+        p.screenshot(path=f"{os.environ['SHOTS']}/kinnitatud-{width}.png")
+    p.click("#catering-back")
+    p.locator("#catering-events").get_by_text("Kase pidu").first.click()
+    expect(said).to_contain_text("Klient kinnitas versiooni v1.")
+    p.click("#catering-copy")                                  # a copy is a new event: nobody has confirmed it
+    expect(said).to_be_hidden()
+    assert wrong == [], wrong
     ctx.close()
