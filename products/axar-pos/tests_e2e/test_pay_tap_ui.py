@@ -83,7 +83,7 @@ def test_two_taps_while_settling_open_one_payment_and_make_one_sale(tablet, serv
 def test_a_real_block_still_disables_the_button(tablet, server):
     """Closed drawer and a price error are blocks, not "settling": the button stays disabled."""
     add(tablet, "Kohv")
-    expect(tablet.locator("#quote-state")).to_contain_text("Kassa on suletud")
+    expect(tablet.locator("#quote-state")).to_contain_text("Vahetus on suletud")
     expect(tablet.locator("#pay-button")).to_be_disabled()
     open_drawer(tablet)
     tablet.route("**/api/v1/sales/quote", lambda r: r.fulfill(status=503, json={"detail": "hoolduses"}))

@@ -430,7 +430,8 @@ function clearPending(key) {
 }
 
 /** On a narrow till the dot says it; trouble is always said in words. */
-const sayOnline = (pill, live) => pill.replaceChildren('● ', el('span', 'net-words', live ? 'Ühendatud · reaalajas' : 'Ühendatud'));
+const netWords = (live) => { const w = el('span', 'net-words', 'Ühendatud'); if (live) w.append(el('span', 'net-live', ' · reaalajas')); return w; };
+const sayOnline = (pill, live) => pill.replaceChildren('● ', netWords(live));
 
 function setOnline(on) {
   S.online = on;
@@ -1777,14 +1778,16 @@ function renderBasket() {
       acts.append(vb);
       if (minus.disabled) minus.title = 'Köök on selle juba saanud – kasuta „Tühista“';
     }
-    const detail = line.combo ? '' : p.open_price ? `vaba summa ${formatEuro(line.unit_price_cents)}` : `${formatEuro(line.held_price_cents ?? p.price_cents)} / tk${atTimePrice(p.id, line) ? ' · ajahind' : ''}`;
-    body.append(el('div', 'cart-name', p.name));
+    // The price of one is said when it is not the sum at the end of the row, or when it is not the price on the menu.
+    const one = p.open_price ? line.unit_price_cents : line.held_price_cents ?? p.price_cents;
+    const tell = quantity > 1 || disc || line.extras?.length || (!p.open_price && one !== p.price_cents);
+    const facts = line.combo ? [] : [p.open_price && 'vaba summa', tell && `${formatEuro(one)} / tk`, !p.open_price && atTimePrice(p.id, line) && 'ajahind'];
+    body.append(softName(p.name, 'div', 'cart-name'));
     for (const x of extraRows(line)) body.append(el('div', 'cart-extra', `+ ${extraText(x)} · ${formatEuro(x.price)}${x.n > 1 ? ' / tk' : ''}${product(x.id)?.sold_out ? ' · OTSAS' : ''}`));
     if (note) body.append(el('div', 'cart-note', `↳ ${note}`));
     if (disc) body.append(el('div', 'cart-discount', `Soodustus −${disc.discount_pct} % · ${discountLabel(disc)}`));
-    const waits = tableMode && line.held && quantity > sent ? ` · ootab käiku ${line.course}` : '';
-    const says = `${detail}${tableMode && sent ? ` · köögis ${sent}` : ''}${waits}${p.sold_out ? ' · OTSAS' : ''}`;
-    body.append(el('div', 'cart-detail', line.combo ? says.slice(3) : says), ctr);
+    facts.push(tableMode && sent && `köögis ${sent}`, tableMode && line.held && quantity > sent && `ootab käiku ${line.course}`, p.sold_out && 'OTSAS');
+    body.append(el('div', 'cart-detail', facts.filter(Boolean).join(' · ')), ctr);
     if (acts.childElementCount) body.append(acts);
     if (line.combo) {     // the parts stand inside their combo's card, which has the quantity and the sum of all
       const card = cards.get(line.combo.no) || comboCard(line.combo, quantity, tableMode && partsOf(S.order.lines, line.combo.no).some((x) => sentOf(x) >= quantity));
@@ -1827,7 +1830,7 @@ function renderBasket() {
   const hint = $('kitchen-hint');
   const counterStation = !tableMode && lines.filter((x) => x.product.prep_station);
   hint.hidden = !(counterStation && counterStation.length);
-  if (!hint.hidden) hint.textContent = `Pärast makset läheb tellimus ${stationWord(counterStation, 'le')}. Number on tšekil.`;
+  if (!hint.hidden) hint.textContent = `Läheb ${stationWord(counterStation, 'le')} · number tšekil`;
   renderTotals();
 }
 
@@ -1875,7 +1878,7 @@ function renderTotals() {
   if (!S.storageOk) state.textContent = 'Seadme salvestus ei tööta – makseid ei saa turvaliselt teha (topelttehingu oht).';
   else if (!S.locksOk) state.textContent = 'Brauser ei toeta akende lukustust – makseid ei saa turvaliselt teha.';
   else if (S.recovery) state.textContent = 'Pooleli tehing ootab lõpetamist.';
-  else if (!S.drawer) state.textContent = can('drawer') ? 'Kassa on suletud – ava kassa, et müüa.' : 'Kassa on suletud – kassa avab kassapidaja või juhataja.';
+  else if (!S.drawer) state.textContent = can('drawer') ? 'Vahetus on suletud. Ava kassavahetus, et müüa.' : 'Vahetus on suletud. Selle avab kassapidaja või juhataja.';
   else if (S.quoteError) state.textContent = `Hinda ei saanud serverist: ${S.quoteError}`;
   else if (lines.length && !ready) state.textContent = 'Arvutan serveris…';
   else if (ready) state.textContent = 'Summad arvutas server.';
@@ -2064,8 +2067,8 @@ function softBreaks(word) {
   }
   return at;
 }
-function softName(label) {
-  const name = el('span', 'product-name');
+function softName(label, tag = 'span', cls = 'product-name') {
+  const name = el(tag, cls);
   for (const piece of label.split(/(\s+|-)/)) {
     let from = 0;
     for (const i of softBreaks(piece)) { name.append(piece.slice(from, i), el('i', 'soft')); from = i; }
@@ -2329,12 +2332,10 @@ function redrawMenu() {
   if (same === input) input.setSelectionRange(typed.selectionStart, typed.selectionEnd);
 }
 
-const identityNote = () => (AUTH.mode === 'server' ? '' : 'Ettevõte ja kassapidaja on DEMO päised, mitte sisselogimine (RFC-0002).');
 
 function renderTables() {
   const root = $('view-root'); root.replaceChildren();
   const section = el('section');
-  if (AUTH.mode === 'demo') section.append(el('div', 'demo-banner', identityNote()));
   const msg = el('div', 'order-message'); msg.id = 'order-message'; msg.setAttribute('role', 'status');
   const grid = el('div', 'table-grid'); grid.id = 'table-grid';
   section.append(msg, tableJump(), grid);
@@ -2646,7 +2647,6 @@ function mutateOrder(apply, okMsg = '') {
 
 function renderKitchen() {
   const root = $('view-root'); root.replaceChildren();
-  if (AUTH.mode === 'demo') root.append(el('div', 'demo-banner', identityNote()));
   // Each station sees only what it makes (expo / manager: "Kõik").
   const filter = el('div', 'kds-filter'); filter.id = 'kds-filter'; filter.setAttribute('role', 'group'); filter.setAttribute('aria-label', 'Valmistuskoht');
   for (const [v, txt] of [['all', 'Kõik'], ['kitchen', 'Köök'], ['bar', 'Baar']]) {
@@ -3019,7 +3019,6 @@ function renderPickupBoard() {
 
 async function renderManager() {
   const root = $('view-root'); root.replaceChildren();
-  if (AUTH.mode === 'demo') root.append(el('div', 'demo-banner', 'Tagastus kasutab DEMO juhataja rolli (päis), mitte päris autentimist.'));
   const stats = el('div', 'stats-grid'); stats.id = 'report';
   const actions = el('div', 'manager-actions');
   const close = el('button', 'secondary-btn', 'Sulge kassavahetus'); close.type = 'button'; close.id = 'close-drawer';
@@ -4563,7 +4562,7 @@ function renderRefund(c) {
   }
   const free = r.sale.refund_free_left_cents || 0;
   const how = el('p', 'muted', `${kind} ${AUTH.mode !== 'server'
-    ? 'Juhataja roll on DEMO (päis), mitte päris autentimine.'
+    ? 'DEMO: juhataja PIN-i ei küsita.'
     : free > 0 ? `Selle tšeki pealt saad ise tagastada kuni ${formatEuro(free)}; suurema summa kinnitab juhataja oma PIN-iga.`
       : 'Tagastuse kinnitab teine juhataja oma PIN-iga.'}`);
   how.id = 'refund-how';
