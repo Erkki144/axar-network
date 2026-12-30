@@ -122,15 +122,16 @@ def test_every_split_adds_up_to_the_daily_report_the_invoice_log_and_both_csv_fi
     accountant = list(csv.DictReader(io.StringIO(m.get("/api/v1/admin/sales", params={
         "date_from": first, "date_to": last, "format": "csv"}).text.lstrip("\ufeff")), delimiter=";"))
     assert total(accountant) == t["net_cents"]
-    for by in ("product", "group", "hour", "person", "place"):
+    for by in ("product", "group", "hour", "person", "place", "vat"):
         rows = rep[f"by_{by}"]
         for key in ("sales_cents", "refunds_cents", "net_cents", "sales_vat_cents", "refunds_vat_cents", "net_vat_cents"):
             assert sum(r[key] for r in rows) == t[key], (by, key)
-        if by not in ("product", "group"):
+        if by not in ("product", "group", "vat"):
             assert sum(r["sale_count"] for r in rows) == t["sale_count"]
         *lines, last_row = sheet(m, first, last, by=by)
         assert total(lines) == total([last_row]) == t["net_cents"]
-        assert total(lines, "sh käibemaks €") == total([last_row], "sh käibemaks €") == t["net_vat_cents"]
+        tax = "Käibemaks €" if by == "vat" else "sh käibemaks €"
+        assert total(lines, tax) == total([last_row], tax) == t["net_vat_cents"]
 
 
 def test_each_place_matches_its_own_z(a, days):

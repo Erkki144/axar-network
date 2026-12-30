@@ -75,6 +75,7 @@
   "test_station_screen_ui.py": ["kook"],
   "test_kitchen_cross_off_ui.py": ["kook"],
   "test_recovery_note_disposition_ui.py": ["kassa", "ladu", "offline"],
+  "test_count_say_ui.py": ["ladu"],
   "test_easy_count_ui.py": ["ladu"],
   "test_stock_time_ui.py": ["ladu"],
   "test_move_many_ui.py": ["ladu"],
@@ -153,6 +154,9 @@
    "oigused",
    "kontor"
   ],
+  "test_discount_report_ui.py": ["kontor", "finantsid"],
+  "test_vat_month_ui.py": ["kontor", "finantsid"],
+  "test_price_history_ui.py": ["kontor", "ladu"],
   "test_discount_ui.py": [
    "kassa",
    "oigused"

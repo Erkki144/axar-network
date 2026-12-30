@@ -3440,7 +3440,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if fmt is not None and fmt != "csv":
             raise HTTPException(422, "format must be csv")
         if by not in sales_report.SPLITS:
-            raise HTTPException(422, "by must be product, group, hour, person or place")
+            raise HTTPException(422, f"by must be one of {', '.join(sales_report.SPLITS)}")
         scope = _z_scope(who)
         today = services.business_date_for(settings.clock(), settings)
         first, last = date_from or date_to or today, date_to or date_from or today
@@ -4447,6 +4447,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inv_last_prices(item_id: int, who: Stockkeeper, s: Db):
         """Read-only: shown beside the price being typed, so a misplaced comma is seen at once."""
         return inventory.last_prices(s, who.tenant_id, item_id, warehouse_ids=_purchase_warehouses(s, who))
+
+    @app.get("/api/v1/inventory/items/{item_id}/price-history")
+    def inv_price_history(item_id: int, who: Stockkeeper, s: Db):
+        return inventory.price_history(s, who.tenant_id, item_id, warehouse_ids=_purchase_warehouses(s, who))
 
     @app.put("/api/v1/inventory/packs/{pack_id}")
     def inv_pack_update(pack_id: int, body: PackUpdateIn, who: Stockkeeper, s: Db):

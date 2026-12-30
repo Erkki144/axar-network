@@ -110,3 +110,17 @@ tuleb senine teade ja nupp töötab uuesti.
 - `tests/test_stocktake_auth.py`: päris seansid. Kassapidaja ei tohi, teise asukoha juht ei tohi.
 - `tests_e2e/test_stocktake_ui.py`: moodul „ladu“.
 - `tests_e2e/test_stocktake_pending_ui.py`: laotöötleja käivitub ainult testi käsul, nii et ootamine on korratav.
+
+## Loendamine kirjutades või rääkides (T9, 30.12)
+
+Pooleli inventuuris „Kirjuta või räägi“: „limonaad kolm kasti viis, jahu 9,5 kg, sool null“. Programm näitab kirjutamise ajal,
+mida ta mõistis, ja üks vajutus kannab selged read samasse loendusse. Edasi kehtib kõik nagu trükitud kogusel: salvestamine,
+ühenduse katkemine, ülevaatus ja kinnitamine.
+
+- **Ei ole tehisaru ega teenus.** Reeglid on lehel endal (`count-text.mjs`). Rääkimiseks on telefoni klaviatuuri mikrofon; seda, kuhu
+  klaviatuur heli saadab, määrab telefoni seadistus, mitte AXAR. AXAR ise heli ei salvesta ega saada.
+- **Mõistab:** arvud numbrite ja sõnadega („kakskümmend viis“, „üheksa koma viis“, „kolm ja pool“), ühikud, kauba pakendid, käändes nimed,
+  järjekord „3 kasti limonaadi“, kauba triipkood, arv kauba nimes („Mineraalvesi 0,5 l 24“).
+- **Ootab inimest:** mitu sobivat kaupa või pakendit, nimi ainult osalt sama, kogus puudub, vale ühik, pool tükki, kaks arvu järjest, null.
+- **Juba loetud kaup:** inimene valib, kas kirjutada asemele või liita. Sama kaup kahel riiulil samas tekstis liidetakse.
+- Fotolt lugemist ei ole: see vajab tasulist tehisaru ja omaniku otsust.
