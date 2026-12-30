@@ -10,6 +10,7 @@ export const SAID = [
   [/menu for the whole company is saved by/, () => 'Kogu ettevõtte menüüd salvestab omanik või kõigi kohtade juhataja. Vali oma koht.'],
   [/save the menu in your own location/, () => 'Menüüd saad salvestada ainult oma kohta.'],
   [/catering offer not found/, () => 'Seda pakkumist enam ei leitud. Ava vaade uuesti.'],
+  [/catering (draft|revision) not found/, () => 'Seda sündmust ei leitud. Ava sündmuste nimekiri.'],
   [/catering offer evidence could not be verified/, () => 'Salvestatud pakkumine ei vasta oma kontrollsummale. Ära saada seda: teata süsteemi haldajale.'],
   [/same event is twice in the offer/, () => 'Sama sündmus on pakkumises kaks korda.'],
   [/options of one offer are at one place on one day/, () => 'Ühe pakkumise variandid peavad olema samas kohas ja samal päeval.'],

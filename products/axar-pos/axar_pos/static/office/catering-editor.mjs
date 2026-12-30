@@ -9,7 +9,7 @@ const P = '/api/v1/inventory/catering';
 const WAIT_MS = 350;                                       // after the last key, before the figures are asked again
 const whole = (input) => (/^\d+$/.test(input.value) && Number(input.value) > 0 && Number(input.value) <= 10000 ? Number(input.value) : null);
 
-export function createEditor({ call, el, stateBox, button, field, errText, recipePanel, ownsPay, openShares }, { offers, warehouses, meta, menus }, { back, offer }) {
+export function createEditor({ call, el, stateBox, button, field, errText, recipePanel, ownsPay, openShares }, { offers, warehouses, meta, menus }, { back, offer, saved: gotNumber, copied }) {
   const box = el('div', 'catering-workspace'); box.id = 'catering';
   const rows = []; const costInputs = new Map();
   let saved = null;                                        // { id, revision } of the event on the server
@@ -262,7 +262,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     try {
       const { data: d } = await call(`${P}/drafts`, { method: 'POST', body: pendingSave });
       box.parentElement?.parentElement?.querySelector(':scope > .inv-kept')?.remove();      // said true only until it is saved
-      pendingSave = null; dirty = false; identity(d.draft_id, d.revision); estimate = d.estimate; show(d.estimate); workDone.show(d);
+      pendingSave = null; dirty = false; identity(d.draft_id, d.revision); gotNumber(d.draft_id); estimate = d.estimate; show(d.estimate); workDone.show(d);
       tell('ok', `Sündmus v${d.revision} salvestatud.`);
       save.textContent = 'Salvesta'; lock(false); return true;
     } catch (e) {
@@ -296,7 +296,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     openShares(day);
   } });
   const copy = button('Tee koopia', 'secondary-btn', 'catering-copy', () => {
-    identity(null, 0); title.value = `${title.value.trim()} – variant`.slice(0, 160); changed(); title.focus(); title.select();
+    copied(); identity(null, 0); title.value = `${title.value.trim()} – variant`.slice(0, 160); changed(); title.focus(); title.select();
   });
   let leaving = false;
   const leave = button('← Sündmused', 'secondary-btn', 'catering-back', () => {

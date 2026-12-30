@@ -7,20 +7,25 @@ import { offerWords, renderOffer } from './catering-offer.mjs';
 import { missingWords } from './catering-result.mjs';
 
 export { displayScaledInteger } from './catering-result.mjs';
-const P = '/api/v1/inventory/catering';
+const P = '/api/v1/inventory/catering', OFFER = '/pakkumine';
 
 export function createCateringOffice(ui) {
   const { call, el, stateBox, button, field, errText } = ui;
   let when = 'upcoming', asked = '';
-  let now = null;                                          // what is being written: { page, work } where work knows if it is unsaved
+  let now = null;                                          // what is being written: { page, work, at } where work knows if it is unsaved
+  // Where the person is: null the list, 'uus' a new event, a number an event, number/pakkumine its offer. It stands in the
+  // address too, so Back on a phone goes one step back and a reload stays.
+  let place = null, made = null;                           // made: the event the last new one became
+  const go = (to, instead = false) => { place = to; if (now) now.at = to; ui.opened(to, instead); };
+  const saved = (id) => { if (place === 'uus') { made = id; go(id, true); } };
 
-  /** ``open``: an event to go straight to. */
-  async function render(body, open = null) {
+  /** ``open``: where to go straight to (see place). */
+  async function render(body, open = place) {
     // Looking at another view does not lose what was typed: the same page comes back, with what it had.
-    if (!open && now?.work.unsaved()) {
+    if (now?.work.unsaved()) {
       const { page, work } = now; const bar = el('div', 'inv-kept'); bar.id = 'catering-kept'; bar.setAttribute('role', 'status');
       bar.append(el('span', null, 'Sinu pooleli töö on alles. See ei ole veel salvestatud.'),
-        button('Loobu ja ava sündmused', 'secondary-btn', 'catering-start-over', () => { now = null; return render(body); }));
+        button('Loobu ja ava sündmused', 'secondary-btn', 'catering-start-over', () => { now = null; return render(body, null); }));
       body.replaceChildren(bar, page); work.resumed(); return;
     }
     now = null;
@@ -31,25 +36,29 @@ export function createCateringOffice(ui) {
         call(`${P}/meta`), call(`${P}/menus`)]);
       base = { offers: offers.data, warehouses: warehouses.data.filter((x) => x.can_receive), meta: meta.data, menus: menus.data };
     } catch (e) {
-      if (body.isConnected) body.replaceChildren(stateBox('error', errText(e)), button('Proovi uuesti', 'secondary-btn', 'catering-retry', () => render(body)));
+      if (body.isConnected) body.replaceChildren(stateBox('error', errText(e)), button('Proovi uuesti', 'secondary-btn', 'catering-retry', () => render(body, open)));
       return;
     }
-    if (body.isConnected) { if (open) edit(body, base, { id: open }); else await list(body, base); }
+    if (body.isConnected) { if (open) edit(body, base, open === 'uus' ? {} : open.endsWith(OFFER) ? { offer: open.slice(0, -OFFER.length) } : { id: open }); else await list(body, base); }
   }
 
   function edit(body, base, start) {
+    if (!start.id && !start.offer) made = null;
+    now = null; go(start.offer ? start.offer + OFFER : start.id || 'uus');
     const page = el('div'); body.replaceChildren(page);
     const leave = (id = null) => { const at = page.parentElement; now = null; if (at) render(at, id); };          // the page may stand in a newer body by now
     const offer = (id) => {
       page.parentElement?.querySelector(':scope > .inv-kept')?.remove();
-      now = { page, work: renderOffer(ui, page, { draftId: id, today: base.meta.today, back: () => leave(start.offer ? null : id) }) };
+      go(id + OFFER);
+      now = { page, at: place, work: renderOffer(ui, page, { draftId: id, today: base.meta.today, back: () => leave(start.offer ? null : id), backText: start.offer ? '← Sündmused' : '← Menüü ja hind' }) };
     };
     if (start.offer) { offer(start.offer); return null; }
-    const editor = createEditor(ui, base, { back: () => leave(), offer });
-    now = { page, work: editor }; return editor.show(page, start);
+    const editor = createEditor(ui, base, { back: () => leave(), offer, saved, copied: () => { made = null; go('uus'); } });
+    now = { page, at: place, work: editor }; return editor.show(page, start);
   }
 
   async function list(body, base) {
+    go(null);
     const box = el('div', 'catering-workspace'); box.id = 'catering';
     const add = button('+ Uus sündmus', 'primary-btn', 'catering-draft-new', () => edit(body, base, {}));
     const head = el('div', 'catering-bar'); head.append(el('h1', 'section-label', 'Catering · sündmused'), add);
@@ -118,7 +127,7 @@ export function createCateringOffice(ui) {
           try {
             await call(`${P}/menus`, { method: 'POST', body: { menu_id: m.menu_id, expected_revision: m.revision, request_key: key, location_id: m.location_id,
               name: m.name, active: false, lines: m.lines.map(({ name: _n, sold: _s, ...ln }) => ln) } });
-            await render(body);
+            await render(body, null);
           } catch (e) { said.textContent = errText(e); }
         });
         row.append(off, said);
@@ -127,5 +136,6 @@ export function createCateringOffice(ui) {
     }
     return box;
   }
-  return { render, unfinished: () => Boolean(now?.work.unsaved()) };
+  return { render, unfinished: () => Boolean(now?.work.unsaved()),
+    show: (to) => { place = to === 'uus' && made ? made : to; }, openId: () => (now?.work.unsaved() ? now.at : place) };
 }
