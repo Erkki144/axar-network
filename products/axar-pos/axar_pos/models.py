@@ -238,6 +238,38 @@ class ComboVersion(Base):
                       UniqueConstraint("combo_id", "turn", name="uq_combo_version_turn"))
 
 
+class TimePrice(Base):
+    """An approved price of a product between two times of some days (``time_prices.py``). Never edited once decided: draft
+    -> approved | rejected | withdrawn. An approved one holds until ``ended_at``."""
+
+    __tablename__ = "time_prices"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id"), nullable=True)   # NULL = every place
+    price_cents: Mapped[int] = mapped_column(BigInteger)
+    days: Mapped[int] = mapped_column(Integer)               # the days it starts on, bit 0 = Monday
+    from_minute: Mapped[int] = mapped_column(Integer)        # 660 = 11.00, held
+    to_minute: Mapped[int] = mapped_column(Integer)          # 840 = 14.00, not held any more; not after the start = the next day
+    first_day: Mapped[date | None] = mapped_column(nullable=True)
+    last_day: Mapped[date | None] = mapped_column(nullable=True)
+    timezone: Mapped[str] = mapped_column(String(64))        # whose clock: the centre and every till read the same one
+    replaces_id: Mapped[str | None] = mapped_column(String(36), nullable=True)     # ends when this one is approved
+    status: Mapped[str] = mapped_column(String(12))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    ended_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    __table_args__ = (CheckConstraint("price_cents > 0", name="ck_time_price_cents"),
+                      CheckConstraint("days BETWEEN 1 AND 127", name="ck_time_price_days"),
+                      CheckConstraint("from_minute BETWEEN 0 AND 1439 AND to_minute BETWEEN 0 AND 1440 AND from_minute <> to_minute",
+                                      name="ck_time_price_window"))
+
+
 class DiscountScope(Base):
     """A product, or a group with its subgroups, that a named discount is for."""
 

@@ -32,7 +32,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import func, null, or_, select
 from sqlalchemy.orm import Session
 
-from . import discounts, events
+from . import discounts, events, time_prices
 from .models import (
     Device,
     Item,
@@ -99,10 +99,30 @@ def _outlet_list(s: Session, tenant_id: str, location_id: int | None) -> int | N
     return s.scalar(select(Location.price_list_id).where(Location.tenant_id == tenant_id, Location.id == location_id))
 
 
-def resolve(s: Session, tenant_id: str, product: Product, location_id: int | None,
-            at: datetime, *, before: datetime | None = None) -> tuple[int | None, str, str | None]:
+def resolve(s: Session, tenant_id: str, product: Product, location_id: int | None, at: datetime, *,
+            before: datetime | None = None, timed: dict | None = None) -> tuple[int | None, str, str | None]:
+    """What the product is sold at: its time price while one holds (source ``time``), else its ``usual`` price. A product
+    that is not sold at the place stays unsold. ``timed``: ``time_prices.load`` for a caller with many products."""
+    cents, source, version = usual(s, tenant_id, product, location_id, at, before=before)
+    if cents is None:
+        return cents, source, version
+    rows = (time_prices.load(s, tenant_id, [product.id]) if timed is None else timed).get(product.id, [])
+    now = time_prices.holds(rows, location_id, at, before) if rows else None
+    return (cents, source, version) if now is None else (now.price_cents, "time", now.id)
+
+
+def at_time_price(s: Session, tenant_id: str, product_id: int, location_id: int | None, at: datetime | None, cents: int | None = None) -> bool:
+    """Was this product at a time price at ``at`` (and is ``cents`` that price)? Such a line takes no discount."""
+    if at is None or not (rows := time_prices.load(s, tenant_id, [product_id]).get(product_id)):
+        return False
+    now = time_prices.holds(rows, location_id, at)
+    return now is not None and cents in (None, now.price_cents)
+
+
+def usual(s: Session, tenant_id: str, product: Product, location_id: int | None,
+          at: datetime, *, before: datetime | None = None) -> tuple[int | None, str, str | None]:
     """``(price_cents | None, source, version_id)``; source = list | base | legacy | none.
-    ``None`` price = not sold at this outlet (or no approved price yet).
+    ``None`` price = not sold at this outlet (or no approved price yet). No time price is looked at.
     ``before``: only prices approved before that moment, i.e. what a till that has not heard of
     later approvals sells at ``at`` (sync.older_price)."""
     list_id = _outlet_list(s, tenant_id, location_id)
@@ -156,7 +176,8 @@ def was_price(s: Session, tenant_id: str, product: Product, location_id: int | N
         PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == product.id, PriceVersion.status == "approved",
         PriceVersion.valid_from != LEGACY_FROM, PriceVersion.decided_at <= at,
         PriceVersion.decided_at >= at - timedelta(hours=hours)).order_by(PriceVersion.decided_at.desc()).limit(50))
-    return any(resolve(s, tenant_id, product, location_id, at, before=c)[0] == cents for c in changes)
+    heard = {t for t in time_prices.news(time_prices.load(s, tenant_id, [product.id]).get(product.id, []), at) if t >= at - timedelta(hours=hours)}
+    return any(resolve(s, tenant_id, product, location_id, at, before=c)[0] == cents for c in {*changes, *heard})
 
 
 def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: datetime, *,
@@ -185,7 +206,10 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
     # Owner 08.12: a base product with a variant sold HERE is a chooser on the till, "from" the
     # lowest variant price; it is never sold itself (availability.require_available).
     # A variant whose price is still a draft changes nothing: the base sells as itself until then.
-    prices = {p.id: resolve(s, tenant_id, p, location_id, at)[0] for p in rows if p.kind != availability.OPEN_PRICE}
+    timed = time_prices.load(s, tenant_id)
+    found = {p.id: resolve(s, tenant_id, p, location_id, at, timed=timed) for p in rows if p.kind != availability.OPEN_PRICE}
+    prices = {pid: cents for pid, (cents, _source, _id) in found.items()}
+    ends = {pid: time_prices.at_till(v, location_id, at) for pid, v in timed.items()}
     sellable = {}
     for p in rows:
         if p.variant_of_id is not None and not p.hidden_at_till and prices.get(p.id) is not None:
@@ -228,7 +252,9 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
                     "variants": chooser, "variant_of_id": p.variant_of_id, "variant_label": p.variant_label,
                     "open_price": open_price, "sold_out": p.id in gone,
                     "open_price_max_cents": limit if open_price else None,
-                    "price_cents": price, "tax_category": p.tax_category, "barcodes": codes.get(p.id, []),
+                    "price_cents": price, "price_until": ends[p.id][0] if not chooser and found.get(p.id, (0, ""))[1] == "time" else None,
+                    "at_time_price": not chooser and found.get(p.id, (0, ""))[1] == "time",
+                    "price_changes_in_s": ends.get(p.id, (None, None))[1], "tax_category": p.tax_category, "barcodes": codes.get(p.id, []),
                     "category": groups.get(p.group_id) or p.category, "category_place": place.get(p.group_id), "version": p.version,
                     "stock_mode": stock_mode_of(p), "prep_station": p.prep_station})   # #48: the refund dialog offers only allowed dispositions
     return out
@@ -984,7 +1010,7 @@ def place_prices(s: Session, tenant_id: str, p: Product, now: datetime) -> list[
     for loc in s.scalars(select(Location).where(Location.tenant_id == tenant_id).order_by(Location.name, Location.id)):
         key = f"place-{loc.id}" if loc.price_list_id is None else f"list-{loc.price_list_id}"
         if key not in rows:
-            cents, source, _ = resolve(s, tenant_id, p, loc.id, now)
+            cents, source, _ = usual(s, tenant_id, p, loc.id, now)
             rows[key] = {"price_list_id": loc.price_list_id, "list_name": names.get(loc.price_list_id), "places": [],
                          "price_cents": cents, "own": source == "list", "late_tills": []}
         rows[key]["places"].append({"id": loc.id, "name": loc.name})
@@ -998,7 +1024,7 @@ def place_prices(s: Session, tenant_id: str, p: Product, now: datetime) -> list[
             v = _latest_approved(s, tenant_id, p.id, pid, now)
             own = v is not None and not v.follows_base
             rows[f"list-{pid}"] = {"price_list_id": pid, "list_name": name, "places": [], "own": own, "late_tills": [],
-                                   "price_cents": v.price_cents if own else resolve(s, tenant_id, p, None, now)[0]}
+                                   "price_cents": v.price_cents if own else usual(s, tenant_id, p, None, now)[0]}
     for key, row in rows.items():
         v = s.scalar(select(PriceVersion).where(
             PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == p.id, PriceVersion.status == "approved",
@@ -1123,10 +1149,10 @@ def preview_price(s: Session, tenant_id: str, version_id: str, now: datetime, *,
         raise NotFound(f"price version {version_id} not found")
     p = _product(s, tenant_id, v.product_id)
     effective = max(v.valid_from, now)
-    after = resolve(s, tenant_id, p, None, effective)[0] if v.follows_base else v.price_cents
+    after = usual(s, tenant_id, p, None, effective)[0] if v.follows_base else v.price_cents
     rows = []
     for loc in s.scalars(select(Location).where(Location.tenant_id == tenant_id).order_by(Location.name)):
-        before, src, _ = resolve(s, tenant_id, p, loc.id, effective)
+        before, src, _ = usual(s, tenant_id, p, loc.id, effective)
         affected = (v.price_list_id is None and src in ("base", "legacy", "none")) or \
             (v.price_list_id is not None and loc.price_list_id == v.price_list_id)
         rows.append({"location_id": loc.id, "outlet": loc.name, "before_cents": before,

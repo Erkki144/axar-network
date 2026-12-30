@@ -693,6 +693,11 @@ def with_extras(lines: list[LineRequest]) -> list[LineRequest]:
     return out
 
 
+class PriceMoved(Conflict):
+    """The till shows an older sum than the goods cost now: the cashier says the new one first."""
+    code = "price_changed"
+
+
 DISCOUNT_REASONS = ("STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER")
 DISCOUNT_LABELS = {"STAFF": "töötaja", "REGULAR": "püsiklient", "COMPLAINT": "heastamine",
                    "PROMO": "kampaania", "OTHER": ""}
@@ -889,6 +894,7 @@ def create_cash_sale(
     reporting_group_paths: list[str | None] | None = None,
     away: bool = False,
     entry=None,
+    expected_total_cents: int | None = None,
 ) -> tuple[Sale, bool]:
     """Create a cash sale on one register. Returns ``(sale, replayed)``.
 
@@ -903,6 +909,8 @@ def create_cash_sale(
     ``now`` stays the time of recording. None = made now.
 
     ``entry(sale, lines)``: what the journal entry says beside the sale itself (a bill: its table, tenders, discounts).
+
+    ``expected_total_cents``: what the till showed. Another total now (a time price began or ended) takes no money.
 
     ``printed_receipt``: (number, label) the till already gave the customer for such a sale.
     ``prices_before``: price it as a till that knew only the prices approved before this moment
@@ -944,6 +952,8 @@ def create_cash_sale(
     reporting_groups.attach(s, tenant_id, sale_lines, reporting_group_paths)
     total = sum(ln.gross_cents for ln in sale_lines)
     vat_total = sum(ln.vat_cents for ln in sale_lines)
+    if expected_total_cents not in (None, total):
+        raise PriceMoved(f"the total is {total} now, not {expected_total_cents}")
     cash_due = round_cash(total, settings.cash_rounding_step_cents)
     if tendered_cents < cash_due:
         raise InsufficientTender(

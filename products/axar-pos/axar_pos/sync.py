@@ -54,7 +54,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import auth, authority, card_refunds, catalog, combos, discounts, drawer_sync, journal, offline, orders, payments, services
+from . import auth, authority, card_refunds, catalog, combos, discounts, drawer_sync, journal, offline, orders, payments, services, time_prices
 from .journal import GENESIS, wire_hash_ok
 from .models import CardRefundAttempt, ComboVersion, Device, DeviceCursor, DeviceInbox, DrawerSession, Location, PriceVersion, Product, Register, Staff
 from .money import round_cash
@@ -526,7 +526,7 @@ def _unapproved(s: Session, tenant_id: str, device_id: str, entry_at: datetime |
                  if dish is not None else d.pct <= free)
         who = None if alone else authority.discount_manager(s, tenant_id=tenant_id, device_id=device_id, version=payload.get("authority_version"),
                                                             entry_at=entry_at, by=d.by, approved_by=d.approved_by)
-        most = limits.of(p) if p is not None else discounts.NO_LIMIT
+        most = _most(s, limits, p, place, payload, no, entry_at) if p is not None else discounts.NO_LIMIT
         if d.pct > most:
             out[no] = f"{d.pct} % off line {no}, but this product takes at most {most} %"
         elif not alone and who is None:
@@ -535,6 +535,19 @@ def _unapproved(s: Session, tenant_id: str, device_id: str, entry_at: datetime |
         else:
             d.approved_by = who             # the proven one; None when nobody had to approve it
     return out
+
+
+def _most(s: Session, limits: discounts.Limits, p: Product, place: int | None, payload: dict, no: int, at: datetime | None) -> int:
+    """The most this line takes: nothing at a time price, by the moment it was put on the bill."""
+    held = payload.get("held")
+    for row in held if isinstance(held, list) else []:
+        if isinstance(row, list) and len(row) == 3 and row[0] == no and isinstance(row[2], str):
+            try:
+                then = datetime.fromisoformat(row[2])
+            except ValueError:
+                break
+            return 0 if then.tzinfo and catalog.at_time_price(s, p.tenant_id, p.id, place, then, row[1]) else limits.of(p)
+    return 0 if catalog.at_time_price(s, p.tenant_id, p.id, place, at) else limits.of(p)
 
 
 def _check_discounts(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict,
@@ -1069,6 +1082,9 @@ def older_price(s: Session, row: DeviceInbox) -> dict | None:
         PriceVersion.status == "approved", PriceVersion.valid_from <= at, PriceVersion.valid_from != catalog.LEGACY_FROM,
         or_(PriceVersion.price_list_id.is_(None), PriceVersion.price_list_id == place.price_list_id))
         .distinct().order_by(PriceVersion.decided_at.desc()).limit(OLDER_PRICE_STEPS)).all()
+    rows = time_prices.load(s, row.tenant_id, [goods[x].id for x in fixed])
+    if heard := {t for v in rows.values() for t in time_prices.news(v, at)}:
+        changes = sorted({*changes, *heard}, reverse=True)[:OLDER_PRICE_STEPS]
     found = None
     for before in changes:
         prices = units(before)
@@ -1149,9 +1165,10 @@ def open_discounts(s: Session, row: DeviceInbox, settings) -> dict | None:
     people = dict(s.execute(select(Staff.id, Staff.display_name).where(
         Staff.tenant_id == row.tenant_id, Staff.id.in_({given[no].by for no in waits}))).all())
     limit, limits = orders.discount_free_pct(s, row.tenant_id), discounts.Limits(s, row.tenant_id)
-    most = {p.sku: limits.of(p) for p in s.scalars(select(Product).where(
-        Product.tenant_id == row.tenant_id, Product.sku.in_({x[0] for x in sold.values()})))}
-    over = {no: most[sold[no][0]] for no in waits if given[no].pct > most.get(sold[no][0], discounts.NO_LIMIT)}
+    known = {p.sku: p for p in s.scalars(select(Product).where(Product.tenant_id == row.tenant_id, Product.sku.in_({x[0] for x in sold.values()})))}
+    place = s.scalar(select(Register.location_id).where(Register.tenant_id == row.tenant_id, Register.code == payload.get("register_code")))
+    most = {no: _most(s, limits, known[x[0]], place, payload, no, row.entry_at) for no, x in sold.items() if x[0] in known}
+    over = {no: most[no] for no in waits if given[no].pct > most.get(no, discounts.NO_LIMIT)}
     shown = [[no, given[no].pct, given[no].cents, *([over[no]] if no in over else [])] for no in sorted(waits)]
     proof = hashlib.sha256(json.dumps([row.entry_id, row.payload_hash, limit, shown]).encode()).hexdigest()
     return {"limit_pct": limit, "proof": proof,

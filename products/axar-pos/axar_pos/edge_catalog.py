@@ -22,7 +22,7 @@ from typing import Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import authority, combos, discounts, edge_setup, edge_sync, events, menu_studio
+from . import authority, combos, discounts, edge_setup, edge_sync, events, menu_studio, time_prices
 from .models import (Device, Location, MenuPublication, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductExtra, ProductGroup,
                      Register, TaxRate)
 
@@ -56,7 +56,8 @@ def answer(s: Session, device: Device, have: str | None, secret_key: str, now: d
     version = hashlib.sha256(text.encode()).hexdigest()
     if version == have:
         now = now or datetime.now(timezone.utc)
-        told = max((datetime.fromisoformat(r["decided_at"]) for r in goods["prices"] if r["decided_at"]), default=None)
+        told = max((datetime.fromisoformat(t) for r in goods["prices"] + goods["time_prices"] for t in (r["decided_at"], r.get("ended_at")) if t),
+                   default=None)
         if (device.goods_at is None or now - device.goods_at >= GOODS_AT_EVERY      # not a write every half minute
                 or (told is not None and device.goods_at < told)):                  # but at once after a new price
             device.goods_at = now
@@ -217,6 +218,7 @@ def store(s: Session, *, device: Device, goods: dict, now: datetime) -> int:
     n += edge_setup.put_courses(s, tid, goods)
     n += discounts.take_from_centre(s, tid, goods)
     n += combos.take_from_centre(s, tid, goods)
+    n += time_prices.take_from_centre(s, tid, goods)
 
     # A decided price never changes, so only new ones are added; prices of a list this place no longer uses do no harm.
     known = set(s.scalars(select(PriceVersion.id).where(PriceVersion.tenant_id == tid)))

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from . import margin_guard, stock_order, sync
 from .config import Settings
-from .models import DayClosure, DrawerSession, Location, PriceVersion, Product, ProductAvailability, Refund, Register, Sale
+from .models import DayClosure, DrawerSession, Location, PriceVersion, Product, ProductAvailability, Refund, Register, Sale, TimePrice
 from .sales_report import _ZERO, _add, _documents, _finish, change_pct
 from .services import business_date_for
 
@@ -85,6 +85,7 @@ def today(s: Session, tenant_id: str, now: datetime, settings: Settings, places:
 
     drafts = select(func.count()).select_from(PriceVersion).where(PriceVersion.tenant_id == tenant_id,
                                                                   PriceVersion.status == "draft")
+    hours = select(func.count()).select_from(TimePrice).where(TimePrice.tenant_id == tenant_id, TimePrice.status == "draft")
     nothing = dict(_ZERO, net_cents=0, net_vat_cents=0)
     rows = [{"location_id": k, "name": name, "net_cents": sold.get(k, nothing)["net_cents"],
              "sale_count": sold.get(k, nothing)["sale_count"],
@@ -105,8 +106,8 @@ def today(s: Session, tenant_id: str, now: datetime, settings: Settings, places:
                               for d, p in _unclosed_days(s, tenant_id, day, places)],
             "till_entries": len(sync.quarantine(s, tenant_id, location_ids=places)),
             # Four eyes: one's own price waits for somebody else, so it is told apart.
-            "prices": s.scalar(drafts.where(PriceVersion.created_by != viewer)),
-            "own_prices": s.scalar(drafts.where(PriceVersion.created_by == viewer)),
+            "prices": s.scalar(drafts.where(PriceVersion.created_by != viewer)) + s.scalar(hours.where(TimePrice.created_by != viewer)),
+            "own_prices": s.scalar(drafts.where(PriceVersion.created_by == viewer)) + s.scalar(hours.where(TimePrice.created_by == viewer)),
             "to_order": len(stock_order.to_order(s, tenant_id, today=day, locations=places)["lines"]),
             # Prices hold in every place, so this waits only for whoever may change them.
             "over_cost": margin_guard.over(s, tenant_id, now=now, day=day) if places is None else [],

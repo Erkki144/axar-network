@@ -1793,6 +1793,57 @@
           "minimum_cases": 1
         }
       ]
+    },
+    {
+      "id": "I14",
+      "rule": "A price by the hour is an approved price: the till, the quote, the sale and the check agree to the minute; a table keeps the price of its order; money is never taken for the sum of another hour; no second discount and no two such prices at once.",
+      "failure_catalog_ids": [
+        "F196"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_time_prices.py::test_the_till_the_quote_and_the_sale_agree_to_the_minute",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_time_prices.py::test_a_table_pays_the_price_of_the_moment_it_ordered",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_time_prices.py::test_an_older_sum_takes_no_money_at_the_counter",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_time_prices.py::test_a_refusal_leaves_nothing_and_a_repeat_gets_its_payment",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_time_prices.py::test_a_time_price_takes_no_other_discount",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_time_prices.py::test_two_people_at_once_and_one_wins",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_time_prices_till.py::test_the_price_begins_and_ends_without_the_centre",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_place_manager_prices.py::test_time_prices_follow_the_same_rights",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_time_prices_ui.py::test_an_old_sum_on_the_screen_takes_no_money",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_time_prices_ui.py::test_the_till_changes_the_price_itself_at_the_minute",
+          "minimum_cases": 1
+        }
+      ]
     }
   ]
 }

@@ -2793,13 +2793,13 @@ def linked_numbers(s: Session, tenant_id: str, docs: list[SupplierDocument],
 
 
 def offer_gross_price(s: Session, tenant_id: str, product: Product, on: date) -> int:
-    """Base price valid at the end of ``on`` (catalog.resolve, P1-1a); 0 if none is approved yet."""
+    """Base price valid at the end of ``on`` (catalog.usual, P1-1a); 0 if none is approved yet."""
     from datetime import datetime, time, timezone
 
     from . import catalog
 
     at = datetime.combine(on, time(23, 59, 59), tzinfo=timezone.utc)
-    return catalog.resolve(s, tenant_id, product, None, at)[0] or 0
+    return catalog.usual(s, tenant_id, product, None, at)[0] or 0
 
 
 def offer_net_price(s: Session, tenant_id: str, product: Product, on: date) -> int:

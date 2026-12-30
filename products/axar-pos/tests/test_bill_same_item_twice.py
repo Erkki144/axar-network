@@ -403,15 +403,20 @@ def test_two_reasons_for_a_discount_are_not_made_one(a):
 
 
 def test_an_item_with_two_prices_is_not_put_on_one_bill_under_another_note(a, app, clock):
-    """F62: a bill has one price per item; the next edit would quietly re-price one of the two lines."""
+    """F62: the next edit may not quietly re-price one of the two lines. Since K7 (30.12) each line keeps its own price,
+    under its own note, instead of the bills being refused."""
     old = ok(put(a, open_order(a, "A2"), [("KOHV", 1, "suur tass"), ("SAI", 1, PLAIN)]))
     reprice(app, clock, 300)
     new = ok(put(a, open_order(a, "A1"), [("KOHV", 1, PLAIN)]))
     row = {"product_id": a.product_id("KOHV"), "quantity": 1}
-    for r in (merge(a, old, new), split(a, old, "A1", [row])):
-        assert r.status_code == 409 and r.json()["error"] == "lines_conflict" and "different prices" in r.text, r.text
-    assert order(a, old["id"]) == old and order(a, new["id"]) == new
-    assert bill(a, old["id"])["total_cents"] + bill(a, new["id"])["total_cents"] == 250 + 199 + 300
+    ok(split(a, old, "A1", [row]))
+    old, new = order(a, old["id"]), order(a, new["id"])
+    assert (bill(a, old["id"])["total_cents"], bill(a, new["id"])["total_cents"]) == (199, 550)
+    new = ok(a.put(f"/api/v1/orders/{new['id']}/lines", {"version": new["version"], "lines": [
+        {"product_id": x["product_id"], "quantity": x["quantity"] + 1, "line_id": x["line_id"], "note": x["note"]} for x in new["lines"]]}))
+    assert sorted((x["held_price_cents"], x["quantity"]) for x in new["lines"]) == [(250, 2), (300, 2)]
+    ok(merge(a, old, new))
+    assert bill(a, new["id"])["total_cents"] == 1100 + 199
 
 
 def test_a_typed_amount_on_both_bills_is_not_joined(a, app):

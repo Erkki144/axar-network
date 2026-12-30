@@ -1046,6 +1046,7 @@ td > .cnt-at { margin-left: 8px; }
 .combo-pick { min-width: 0; margin: 0; padding: 8px 12px 12px; border: 1px solid var(--edge); border-radius: 12px; } .combo-pick legend { padding: 0 6px; font-weight: 700; }
 .combo-found { display: grid; gap: 6px; } .office-app .combo-found .secondary-btn { justify-content: flex-start; margin: 0; text-align: left; overflow-wrap: anywhere; }
 #combo-form .cat-form { display: flex; flex-wrap: wrap; } #combo-form .cat-form .inv-field { flex: 1 1 180px; } #combo-form .cat-form .inv-field:has(.combo-days) { flex: 0 0 min(100%, 360px); }
+#time-prices { margin-top: 28px; } #time-form .cat-form { display: flex; flex-wrap: wrap; } #time-form .cat-form .inv-field { flex: 1 1 180px; } #time-form .cat-form .inv-field:has(.combo-days) { flex: 0 0 min(100%, 360px); }
 .combo-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(48px, 1fr)); gap: 3px; } .office-app .combo-days .menu-tab { padding: 0; margin: 0; }
 .office-app .combo-pick .people-chip { margin: 0; width: auto; } #combos .cat-box, #combo-list { margin-top: 20px; }
 #combo-sum { font-weight: 700; } #combo-sum.combo-bad { color: var(--bad); }

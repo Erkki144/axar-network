@@ -296,7 +296,7 @@ def _checked(s: Session, tenant_id: str, parts: list[dict], price_cents: int, lo
     if location_id and not places:
         raise NotFound("location not found")
     for loc in places:
-        cents = {pid: catalog.resolve(s, tenant_id, p, loc.id, now)[0] for pid, p in goods.items()}
+        cents = {pid: catalog.usual(s, tenant_id, p, loc.id, now)[0] for pid, p in goods.items()}
         choices = [[cents[pid] for pid in p["products"] if cents[pid] is not None] for p in out]
         if not all(choices):
             if location_id:
