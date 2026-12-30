@@ -112,7 +112,7 @@ export function createCateringOffice(ui) {
 
   /** The saved menus: what is in each, and one press to an event with it. */
   function menuList(body, base) {
-    const box = el('details', 'offer-fold catering-card catering-menus'); box.id = 'catering-menus';
+    const box = el('details', 'catering-card catering-menus'); box.id = 'catering-menus';
     box.append(el('summary', null, `Menüümallid (${base.menus.length})`));
     if (!base.menus.length) box.append(el('p', 'muted', 'Malle ei ole veel. Pane sündmuses menüü kokku ja vajuta „Salvesta menüü mallina“.'));
     for (const m of base.menus) box.append(menuRow(m, body, base));
