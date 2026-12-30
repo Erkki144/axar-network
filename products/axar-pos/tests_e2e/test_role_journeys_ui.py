@@ -119,3 +119,81 @@ def test_the_place_manager_opens_todays_event_in_one_press_and_knows_the_client_
     expect(said).to_be_hidden()
     assert wrong == [], wrong
     ctx.close()
+
+
+def test_the_waiter_on_a_phone_has_the_menu_right_after_choosing_a_table(browser, auth_server):
+    b = auth_server.base
+    with httpx.Client(base_url=b, headers=auth_server.owner_headers) as c:
+        here = ok(c.get("/api/v1/admin/locations"))["locations"][0]["id"]
+        w = ok(c.post("/api/v1/admin/staff", json={"display_name": "Teele", "pin": "5937", "roles": [{"role": "waiter", "location_id": here}]}))["id"]
+        k = ok(c.post("/api/v1/admin/staff", json={"display_name": "Köögi Kai", "pin": "6284", "roles": [{"role": "kitchen", "location_id": here}]}))["id"]
+        regs = [x["id"] for x in ok(c.get("/api/v1/admin/registers"))]
+        for who in (w, k):
+            ok(c.put(f"/api/v1/admin/staff/{who}/registers", json={"register_ids": regs}))
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+    p = ctx.new_page()
+    wrong = []
+    p.on("pageerror", lambda e: wrong.append(str(e)))
+    p.on("response", lambda r: wrong.append((r.status, r.url)) if r.status >= 400 else None)
+    p.goto(f"{b}/one/")
+    p.fill("#enroll-code", auth_server.enroll_code())
+    p.click("#enroll-submit")
+    login(p, "Teele", "5937")
+    p.click('[data-mode="tables"]')
+    cards = p.locator(".table-card:visible")
+    expect(cards).to_have_count(8)
+    expect(p.locator("#table-others")).to_be_hidden()
+    cards.last.click()                                         # the last one: the page was long, now it begins with the table
+    expect(cards).to_have_count(1)
+    expect(cards).to_contain_text("Terrass 04")
+    soup = p.locator("#product-grid .product").filter(has_text="Päevasupp")
+    expect(soup).to_be_in_viewport(ratio=1)                    # no scrolling between the table and the food
+    expect(cards).to_be_in_viewport(ratio=1)
+    soup.click()
+    expect(cards).to_contain_text("1 tk")
+    if os.environ.get("SHOTS"):
+        p.screenshot(path=f"{os.environ['SHOTS']}/teenindaja-laud.png")
+
+    p.click("#table-others")                                   # the whole room again, the bill stays chosen
+    expect(cards).to_have_count(8)
+    expect(p.locator("#table-others")).to_be_hidden()
+    p.locator(".table-card").first.click()
+    expect(cards).to_have_count(1)
+    expect(cards).to_contain_text("Laud 01")
+    p.reload()                                                 # a phone that slept: back at the same table
+    if p.locator("#auth-screen").is_visible():
+        login(p, "Teele", "5937")
+    expect(cards).to_have_count(1)
+    expect(cards).to_contain_text("Laud 01")
+    p.click('[data-mode="tables"]')                            # „Lauad“ is always the room
+    expect(cards).to_have_count(8)
+    p.set_viewport_size({"width": 1024, "height": 768})        # where there is room, nothing is folded
+    cards.first.click()
+    expect(p.locator("#basket-title")).to_contain_text("Laud 01")
+    expect(cards).to_have_count(8)
+
+    p.set_viewport_size({"width": 390, "height": 844})         # the food of the terrace is sent, cooked and called for
+    p.click('[data-mode="tables"]')
+    cards.filter(has_text="Terrass 04").click()
+    p.click("#send-button")
+    expect(cards).to_contain_text("Köögis")
+    p.click("#lock-top")
+    login(p, "Köögi Kai", "6284")
+    p.locator(".ticket-start").click()
+    p.locator(".ticket-ready").click()
+    expect(p.locator(".ticket-ready")).to_have_text("Valmis ✓")
+    p.click("#lock-top")
+    login(p, "Teele", "5937")
+    p.click('[data-mode="tables"]')
+    cards.filter(has_text="Laud 01").click()
+    others = p.locator("#table-others")
+    expect(others).to_have_text("Teised lauad · 1 valmis")     # said also while the waiter is at another table
+    if os.environ.get("SHOTS"):
+        p.screenshot(path=f"{os.environ['SHOTS']}/teenindaja-valmis.png")
+    others.click()
+    cards.filter(has_text="Valmis – vii lauda").click()
+    expect(cards).to_have_count(1)
+    expect(cards).to_contain_text("Terrass 04")
+    expect(others).to_have_text("Teised lauad")                # the waiter is at it now
+    assert wrong == [], wrong
+    ctx.close()

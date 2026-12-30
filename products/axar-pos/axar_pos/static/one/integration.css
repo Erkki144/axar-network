@@ -698,3 +698,16 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 #modal-content>:is(#bill-confirm,#confirm-payment,#cash-then-card,#split-pay){position:sticky;bottom:-21px;z-index:1;box-shadow:0 14px 0 6px var(--white)}
 .dialog:has(#bill-confirm,#confirm-payment,#cash-then-card,#split-pay){scroll-padding-bottom:96px}       /* the field being filled is not under it */
 @media(max-width:640px){#modal-content>:is(#bill-confirm,#confirm-payment,#cash-then-card,#split-pay){bottom:-14px}}
+
+/* A phone with a table chosen: that table, the way to the others, and the menu right under it. */
+.table-others{display:none}
+@media(max-width:640px){
+  .one-table{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap;margin-bottom:12px}
+  .one-table .order-message,.one-table .table-jump{flex:1 1 100%}
+  .one-table #table-grid{display:block;flex:1 1 150px;min-width:0;margin:0}
+  .one-table .table-card:not(.selected),.one-table .table-jump,.one-table .open-bills-btn{display:none}
+  .one-table #table-grid .table-card{width:100%;min-height:0;padding:10px 14px;gap:2px}
+  .one-table .table-card strong{font-size:18px}
+  .one-table .table-others{display:block;flex:0 1 auto;width:auto;margin:0;padding:0 14px}
+  .one-table .table-others.has-ready{background:var(--ok-soft);border-color:var(--brand-mid);color:var(--ok)}
+}
