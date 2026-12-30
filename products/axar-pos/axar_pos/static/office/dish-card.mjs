@@ -47,7 +47,7 @@ export function createDishCards({ api, el, announce, stateBox, errText, wholeCom
     }
 
     const file = el('input'); file.type = 'file'; file.accept = 'image/*'; file.multiple = true; file.id = 'dish-file';
-    const add = el('label', 'secondary-btn dish-add', '+ Lisa pilt'); add.append(file);
+    const add = el('label', 'secondary-btn dish-add'); add.append(el('span', null, '+ Lisa pilt'), file);
     press(file, 'change', async () => {
       const files = [...file.files]; let done = 0;
       if (!files.length) return;
