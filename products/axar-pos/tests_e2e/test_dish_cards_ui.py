@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import struct
 import zlib
 from datetime import date, timedelta
@@ -175,3 +177,75 @@ def test_a_recipe_is_drawn_whole_also_when_its_instructions_come_late(page):  # 
     expect(p.locator("#recipe-editor")).to_contain_text("Kehtiv versioon 1")
     expect(p.locator("#recipe-lines .recipe-line .inv-qty").first).to_have_value("200")
     assert asked and p.evaluate("window.halves") == 0
+
+
+def _cook_events(p, first, second, later):
+    """What the server says: one event today, one tomorrow, one later. Only the reading is made up here."""
+    def one(number, title, day, starts, changing=False):
+        return {"number": number, "title": title, "event_date": day, "starts": starts, "guests": 40, "changing": changing, "sections": []}
+    return [one("P-1", "Lõunasöök", first, "12:00"), one("P-2", "Kase pidu", second, "", True), one("P-3", "Hilisem", later, "18:00")]
+
+
+def test_the_kitchen_screen_itself_says_what_is_to_be_made_today_and_tomorrow(page):  # noqa: F811
+    p = page
+    said = {"now": "2027-03-10T10:00:00+02:00", "fail": False, "asked": 0}
+    p.clock.install(time=said["now"])
+    rows = _cook_events(p, "2027-03-10", "2027-03-11", "2027-03-12")
+
+    def answer(route):
+        said["asked"] += 1
+        if said["fail"]:
+            route.abort()
+        else:
+            route.fulfill(content_type="application/json", body=json.dumps(rows))
+    p.route("**/api/v1/kitchen/events", lambda route: answer(route))
+    p.set_viewport_size({"width": 390, "height": 844})
+    p.goto(p.srv.base + "/one/")
+    p.click('[data-mode="kitchen"]')
+    near = p.locator("#kds-events .kds-event")
+    expect(near).to_have_count(2)
+    expect(near.nth(0)).to_contain_text("Täna kell 12:00")
+    expect(near.nth(0)).to_contain_text("Lõunasöök · 40 külalist")
+    expect(near.nth(1)).to_contain_text("Homme")
+    expect(near.nth(1)).to_contain_text("Kontor muudab, küsi üle")
+    no_sideways(p)
+    if os.environ.get("SHOTS"):
+        for name, w, h in (("telefon", 390, 844), ("tahvel", 820, 1180), ("arvuti", 1366, 768)):
+            p.set_viewport_size({"width": w, "height": h})
+            p.screenshot(path=f"{os.environ['SHOTS']}/kook-{name}.png")
+        p.set_viewport_size({"width": 390, "height": 844})
+    assert all(h >= 44 for h in near.evaluate_all("(xs) => xs.map((x) => x.getBoundingClientRect().height)"))
+
+    near.nth(1).click()                                        # one press: this event is open, the others are not
+    expect(p.locator("[data-event='Kase pidu']")).to_have_attribute("open", "")
+    expect(p.locator("[data-event='Lõunasöök']")).not_to_have_attribute("open", "")
+    p.click("#close-modal")
+
+    # The connection is gone and comes back: what was read stays, and an unchanged row stays the same button.
+    near.nth(0).evaluate("(x) => { x.kept = true; }")
+    said["fail"], before = True, said["asked"]
+    p.clock.run_for(400_000)
+    p.wait_for_timeout(300)
+    assert said["asked"] > before
+    expect(near).to_have_count(2)
+    assert near.nth(0).evaluate("(x) => x.kept === true")
+
+    # After midnight tomorrow's event is today's.
+    said["fail"] = False
+    p.clock.set_system_time("2027-03-11T06:00:00+02:00")
+    p.clock.run_for(400_000)
+    expect(near).to_have_count(2)
+    expect(near.nth(0)).to_contain_text("Täna")
+    expect(near.nth(0)).to_contain_text("Kase pidu")
+
+
+def test_without_events_the_kitchen_screen_is_as_it_was_and_a_failure_is_said(page):  # noqa: F811
+    p = page
+    p.goto(p.srv.base + "/one/")
+    p.click('[data-mode="kitchen"]')
+    expect(p.locator("#kds-grid")).to_be_visible()
+    expect(p.locator("#kds-events")).to_be_hidden()
+    p.route("**/api/v1/kitchen/events", lambda route: route.abort())
+    p.reload()
+    p.click('[data-mode="kitchen"]')
+    expect(p.locator("#kds-events")).to_contain_text("Üritusi ei saanud laadida")
