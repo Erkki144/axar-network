@@ -462,7 +462,7 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
     width: 100%; min-width: 0; overflow-x: hidden; overflow-y: auto;
   }
   .office-app .office-page > .office-tabs > .category-btn {
-    width: 100%; max-width: 100%; min-height: 36px; height: auto;
+    width: 100%; max-width: 100%; min-height: 48px; height: auto;   /* 48: the touch target rule of UX-3 */
     white-space: normal; overflow-wrap: anywhere; line-height: 1.25;
     padding: 8px 12px; text-align: left; justify-content: flex-start;
   }
