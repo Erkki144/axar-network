@@ -178,7 +178,45 @@ class Product(Base):
     variant_of_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True, index=True)
     variant_label: Mapped[str | None] = mapped_column(String(60), nullable=True)
 
+    # The most it may be put down, in per cent (owner 30.12); 0 = no discounts, NULL = as its group says (discounts.py).
+    discount_max_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
+
+
+class Discount(Base):
+    """A discount OFFICE has set up and a till chooses by its name (``discounts.py``). Never deleted, only taken out of use."""
+
+    __tablename__ = "discounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(40))
+    pct: Mapped[int] = mapped_column(Integer)
+    up_to: Mapped[bool] = mapped_column(default=False, server_default=text("false"))          # the seller chooses, at most pct
+    reason_code: Mapped[str] = mapped_column(String(20))
+    needs_manager: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id"), nullable=True)   # NULL = every place
+    everything: Mapped[bool] = mapped_column(default=True, server_default=text("true"))       # else only what DiscountScope names
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+
+    __table_args__ = (CheckConstraint("pct BETWEEN 1 AND 100", name="ck_discount_pct"),)
+
+
+class DiscountScope(Base):
+    """A product, or a group with its subgroups, that a named discount is for."""
+
+    __tablename__ = "discount_scopes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    discount_id: Mapped[int] = mapped_column(ForeignKey("discounts.id"), index=True)
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("product_groups.id"), nullable=True)
+
+    __table_args__ = (UniqueConstraint("discount_id", "product_id", name="uq_discount_scope_product"),
+                      UniqueConstraint("discount_id", "group_id", name="uq_discount_scope_group"),
+                      CheckConstraint("(product_id IS NULL) <> (group_id IS NULL)", name="ck_discount_scope_one"))
 
 
 class ProductExtra(Base):
@@ -229,6 +267,7 @@ class ProductGroup(Base):
     default_station: Mapped[str | None] = mapped_column(String(16), nullable=True)     # kitchen | bar | none
     # Not a default but how the group is served now: 1 = at once, 2-4 = waits for its course; NULL = ask the group above.
     course: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    discount_max_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)      # as on a product; NULL = as the group above
 
 
 class MenuDraft(Base):
@@ -518,6 +557,7 @@ class SaleLine(Base):
     discount_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
     discount_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
     discount_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    discount_name: Mapped[str | None] = mapped_column(String(40), nullable=True)      # OFFICE's named discount, as it was called
     gross_cents: Mapped[int] = mapped_column(BigInteger)
     tax_category: Mapped[str] = mapped_column(String(32))
     vat_rate_bp: Mapped[int] = mapped_column(Integer)
@@ -849,6 +889,8 @@ class Order(Base):
     # Owner 29.12 (arve jagamine): a guest's own bill at a table points at the table's bill. NULL = the table's
     # bill itself. While any bill of a table is unpaid, exactly one of them is the table's (``orders.hand_over``).
     part_of: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
+    # Owner 30.12: how many sit at the table, on the table's own bill; NULL = nobody counted. No sum depends on it.
+    guests: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     lines: Mapped[list["OrderLine"]] = relationship(
         back_populates="order", order_by="OrderLine.id", lazy="selectin"
@@ -887,6 +929,7 @@ class OrderLine(Base):
     discount_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
     discount_text: Mapped[str | None] = mapped_column(String(140), nullable=True)
     discount_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    discount_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
     discount_approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     course: Mapped[int | None] = mapped_column(Integer, nullable=True)   # 1–4; NULL = at once
     extras: Mapped[str | None] = mapped_column(Text, nullable=True)      # what it is ordered with, on each unit (extras.dump)

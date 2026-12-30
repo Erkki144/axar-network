@@ -21,6 +21,7 @@ import { createTablesOffice } from './office-tables.mjs';
 import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
 import { createMarginsOffice } from './office-margins.mjs';
+import { createDiscountsOffice } from './office-discounts.mjs';
 import { createSalesOffice } from './office-sales.mjs';
 import { createTodayOffice } from './office-today.mjs';
 import { createSafeOffice } from './office-safe.mjs';
@@ -70,8 +71,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   }
   function field(label, input) { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; }
   const catalogUi = createCatalogOffice({ wholeCompany: () => me()?.whole_company !== false, call: (...a) => call(...a), stockPanel, el, stateBox, announce, button, field,
-    errText: (e) => errText(e), opened: (id) => { if (st.tab === 'catalog') at('catalog', id, labelOf('catalog')); } });
-  const menuUi = createMenuStudio({ call: (...a) => call(...a), el, stateBox, button, field, errText });
+    errText: (e) => errText(e), opened: (id) => { if (st.tab === 'catalog') at('catalog', id, labelOf('catalog')); }, openStock: (id) => openStock({ card: id }) });
+  const menuUi = createMenuStudio({ call: (...a) => call(...a), el, stateBox, button, field, errText, openProduct: (id) => go('catalog', { product: id }) });
   const staffUi = createStaffOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e),canPolicy:()=>!me()?.demo&&me()?.roles?.includes('owner') });
   const devicesUi = createDevicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
@@ -87,6 +88,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const lossesUi = createLossesOffice({ call: (...a) => call(...a), el, stateBox, button, field,
     errText: (e) => errText(e), openInvoice: (number) => go('invoices', { receipt: number }) });
   const marginsUi = createMarginsOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
+    errText: (e) => errText(e), openProduct: (id) => go('catalog', { product: id }) });
+  const discountsUi = createDiscountsOffice({ call: (...a) => call(...a), wholeCompany: () => me()?.whole_company !== false, el, stateBox, announce, button, field,
     errText: (e) => errText(e), openProduct: (id) => go('catalog', { product: id }) });
   const salesUi = createSalesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e), openProduct: (id) => go('catalog', { product: id }),
@@ -123,6 +126,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'catering') await cateringUi.render(body);
     else if (st.tab === 'catalog') await catalogUi.render(body);
     else if (st.tab === 'margins') await marginsUi.render(body);
+    else if (st.tab === 'discounts') await discountsUi.render(body);
     else if (st.tab === 'menu') await menuUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
     else if (st.tab === 'team-board') await teamUi.render(body);
@@ -674,7 +678,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         li.append(el('p', 'q-older', `Kassas anti soodustus üle piiri (${off.limit_pct} %) ja juhataja kinnitust ei saa tõendada. Klient on juba maksnud; kinnitus läheb kirja sinu nimele.`));
         const ul = el('ul', 'q-older-lines q-discount-lines');
         for (const x of off.lines) {
-          ul.append(el('li', null, `${x.quantity} × ${x.name}: −${x.pct} % (${formatEuro(x.discount_cents)}), ${DISCOUNT_ET[x.reason_code] || x.reason_code}${x.reason_text ? ` „${x.reason_text}“` : ''}, andis ${x.given_by || 'teadmata'}`));
+          ul.append(el('li', null, `${x.quantity} × ${x.name}: −${x.pct} % (${formatEuro(x.discount_cents)}), ${x.discount_name || DISCOUNT_ET[x.reason_code] || x.reason_code}${x.takes_at_most_pct != null ? ` (sellele tootele kõige rohkem ${x.takes_at_most_pct} %)` : ''}${x.reason_text ? ` „${x.reason_text}“` : ''}, andis ${x.given_by || 'teadmata'}`));
         }
         li.append(ul);
       }
@@ -722,7 +726,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     st.tab = tab; if (labelOf(tab)) remember(tab); st.receipt = at.receipt || null; st.row = at.row || null;
     if(tab==='intelligence')st.intelligenceTool=at.aiTool||null;
     st.peopleSection=tab==='people-costs'?at.peopleSection||null:null;
-    if (at.product !== undefined) catalogUi.show(at.product);
+    if (at.product !== undefined) catalogUi.show(at.product); else if (at.list && tab === 'catalog') catalogUi.toList();
     if (at.day) { st.shiftDay = at.day; st.shift = null; }
     if (at.sales) salesUi.look(at.sales);
     if (at.invoices) invoicesUi.look(at.invoices);

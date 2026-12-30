@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 import httpx
 import pytest
@@ -45,7 +46,8 @@ def few(phone, server):
 
 
 def tile(page, name):
-    return page.locator(f"#product-grid .product:has(.product-name:text-is('{name}'))")
+    # the whole name as a person reads it: a long one is written in syllables, each its own piece of text
+    return page.locator("#product-grid .product").filter(has=page.locator(".product-name", has_text=re.compile(f"^{re.escape(name)}$")))
 
 
 def shot(page, name):

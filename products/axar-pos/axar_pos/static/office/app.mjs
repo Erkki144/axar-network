@@ -145,7 +145,7 @@ const searchUi = createSearch({ box: $('office-search-box'), input: $('office-se
 const menu = createMenu({ box: $('office-menu'), opener: $('office-menu-open'), el,
   has: (key) => key.startsWith('inventory:') || officeUi.can(key),
   unfinished: (key) => key.startsWith('inventory:') && inventoryUi.unfinished(key.slice(10)),
-  go: (key) => (key.startsWith('inventory:') ? toInventory(key.slice(10)) : toOffice(key)) });
+  go: (key) => (key.startsWith('inventory:') ? toInventory(key.slice(10)) : toOffice(key, { list: true })) });
 
 setUpPrint({ button: $('office-print'), root: $('office-root'), me: () => S.me });
 

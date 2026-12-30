@@ -131,6 +131,47 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
   kui hiljem midagi lisatakse. Üle piiri antud soodustuse kinnitab juhataja **selle arve kohta, nagu see parajasti on**: kui
   korv muutub, kaob soodustus ja nupp palub uut kinnitust. Pooleli jäänud korvi soodustus ei jõua kunagi järgmise kliendini.
 - **Veel tegemata:** soodustuste aruanne päeva lõpus.
+- **Millised tooted soodustust saavad (30.12, omaniku otsus):** igal tootel ja tooterühmal on „Soodustus kassas“: piiranguta,
+  kuni nii mitu protsenti või üldse mitte. Toode ilma oma valikuta järgib rühma, variant põhitoodet, tasuline lisand oma valikut.
+  Kogu arve soodustus läheb ainult neile ridadele, mis seda taluvad; ülejäänud jäävad täishinnaga ja kassa ütleb, millised.
+- **Nimega soodustused (30.12):** kontoris (Tooted ja retseptid → Soodustused) saab teha mitu, nt „Tudeng 10 %“, „Personal
+  30 %“: kindel protsent või „kuni“, kõigile või valitud toodetele ja rühmadele, soovi korral alati juhataja PIN-iga. Kassas
+  on need nupud. Nimi läheb müügireale ja tšekile; nime või protsendi hilisem muutus vana müüki ei muuda.
+- **Mida veel ei ole:** summas (eurodes) antavad, kellaajalised, automaatsed ja sooduskoodiga soodustused; ühel real on üks
+  soodustus; letis üks soodustus kogu ostule; soodustuste aruannet päeva lõpus ei ole.
+- **Võrdlus:** Toast ja Lightspeed lubavad samuti määrata, millistele toodetele soodustus kehtib ja kas on vaja juhatajat
+  (support.toasttab.com „Basic Discount Configuration“, k-series-support.lightspeedhq.com „Adding discounts“). CompuCash 5
+  kohta on teada ainult otsingu väljavõtted (ektaco.ee „Soodustused“: toode, müügikoht, aeg, „protsent kuni“, sooduskood,
+  aruanne); nende lehti ennast me ei avanud.
+
+**Letimüügi üks rida (30.12).** „Arve soodustus“ → vali „Kogu müük“ või rida → nimega soodustus (üks vajutus) või protsent ja põhjus.
+
+- Rea oma soodustus kehtib kogu müügi soodustuse asemel. „Eemalda soodustus“ real jätab selle rea ilma, teised read jäävad nii nagu olid.
+- Kogu müügile antud soodustus asendab ridade omad; kassa ütleb seda enne.
+- Kassa näitab iga rea all, mis soodustus tal on. Summa arvutab server ja sama summa on arvel, mida makstakse.
+- Juhataja kinnitus kehtib müügile sellisena, nagu ta seda nägi. Kui korv muutub, küsitakse uus kinnitus; kassapidaja enda antud soodustused jäävad.
+- Lehe uuesti avamine ja „Pane ootele“ hoiavad soodustused alles. Pärast ootele panekut vajab juhataja kinnitatud soodustus uut kinnitust.
+
+### 4.2b Kassa nupud (30.12)
+
+- Kontoris „Kassamenüü“ on kassa pilt: vasakul lehed (rühmad), paremal selle lehe nupud. Tooteid saab lisada mitu
+  korraga, nupp liigub lohistades või nuppudega „Ettepoole“ ja „Tahapoole“, igal lehel on oma värv. Muudatus on mustand, kuni
+  see avaldatakse; kassad saavad selle siis ise.
+- Müügirühm (aruanne, käibemaks, soodustus) ja kassa leht on eri asjad: üks toode võib olla mitmel lehel, rühm jääb samaks.
+- Tooted, millel nuppu ei ole, leiab kassas otsinguga; need ei täida enam lehte.
+- Võrdlus: Square laseb samuti kohtadel oma nuppude ruudustiku kokku panna (squareup.com/help/us/en/article/8334), Toast annab
+  nuppudele värvid (doc.toasttab.com „platformButtonColors“). CompuCash 5 nupupaigutuse kohta me allikat ei leidnud.
+
+### 4.2c Tootekaart ja muutmine nimekirjas (30.12)
+
+- **Tootekaart** (Tooted ja retseptid → Tooted ja hinnad → toode) koondab ühe toote: üleval põhihind, toorainekulu, müügikate,
+  laoseis ja 7 päeva müük; all plokid Üldine, Soodustused, Hinnad müügikohtades, Laoseis, Retsept, Müügikohad ja nupud,
+  Variandid, Lisandid. Arvud on samad, mis marginaali, lao ja müügi vaates; teist arvutust ei ole.
+- Laoseisu plokis saab kohe panna miinimumi ja kirja panna loetud koguse („Loendatud“): see on tavaline inventuur ja jääb
+  inventuuride alla. Koha juhataja teeb seda oma laos, teiste kohtade seisu ta ainult näeb.
+- **Muuda nimekirjas:** käibemaks, valmistamise koht, soodustuse piir ja kassas nähtavus muutuvad otse toodete nimekirjas, iga
+  valik salvestub kohe. Hinda nimekirjas ei muudeta: selle kinnitab teine inimene.
+- **Veel ei ole:** kassa teated toote kohta, müügipiirangud (nt kogus ostu kohta) ja vormi lahtrite peitmine.
 
 ### 4.3 Laua tõstmine ja arvete ühendamine (07.12, PR pos-table-transfer)
 
@@ -496,3 +537,16 @@ Alles jäävad kogused, märkused, lisandid, soodustus ja „Kaasa“. Juhataja 
 
 Need allikad kirjeldavad üldlevinud funktsioone. Ühtegi tootjate disaini, nime ega koodi ei
 kopeeritud.
+
+### 4.19 Külalised laual ja laud numbriga (30.12)
+
+Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sales/point_of_sale/restaurant.html).
+
+- **Kes ja millal:** ettekandja laua avamisel või hiljem. Kassa ei küsi arvu ise ega peata tellimust.
+- **Klikid:** „Külalisi: –“ → number (1–9 või 10+ lahter). Kaks vajutust; „Eemalda“ võtab arvu maha.
+- **Kus arvu näeb:** laua kaardil, köögipiletil, makseaknas („4 külalist, igaüks 3,58 €“) ja arvel enne maksmist. „Võrdselt“ algab sellest arvust; kassapidaja muudetud arv jääb kehtima.
+- **Raha:** arv ei muuda ühtegi summat. Osa ühe külalise kohta arvutab server, ümardatud üles terve sendini. Pärast esimest makset või kui kellelgi on oma arve, seda ei näidata.
+- **Laua tõstmisel** liigub arv arvega. **Kaks lauda kokku:** arvud liidetakse, kui mõlemad on loetud, muidu on arv teadmata. Külalise oma arve näitab laua arvu, aga ei muuda seda.
+- **Kaks kassat korraga:** üks jääb kehtima, teine näeb värsket arvet ja valib uuesti.
+- **Laud numbriga:** kui laudu on vähemalt 12, on laudade kohal lahter: number ja Enter avab laua. Kui sama number on mitmel laual (Laud 01, Terrass 01), pakub kassa need nuppudena.
+- **Pole tehtud:** külaliste arv müügiaruandes (keskmine arve külalise kohta).

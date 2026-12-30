@@ -37,7 +37,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import case, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from . import events, services
 from .config import Settings
@@ -120,8 +120,20 @@ def bill_state(s: Session, tenant_id: str, order: Order, now: datetime, settings
     return BillState(total, captured, pend_tr, reserved, total - captured - pend_tr - reserved, rounding, pays)
 
 
+def each_owes(order: Order, st: BillState) -> int | None:
+    """What each guest pays when the whole bill is shared evenly, up to a whole cent; None when nobody counted, something
+    is paid or somebody already has a bill of their own. For the eye: nothing is charged by it."""
+    from . import orders
+    s, n = object_session(order), order.guests
+    if order.part_of is not None or not n or n < 2 or st.total <= 0 or st.remaining != st.total:
+        return None
+    if len(orders.bills_at(s, order.tenant_id, [order.table_id]).get(order.table_id, [])) > 1:
+        return None
+    return -(-st.total // n)
+
+
 def bill_out(order: Order, st: BillState) -> dict:
-    return {"order_id": order.id, "status": order.status, "version": order.version, "sale_id": order.sale_id,
+    return {"guests": order.guests, "each_cents": each_owes(order, st), "order_id": order.id, "status": order.status, "version": order.version, "sale_id": order.sale_id,
             "total_cents": st.total, "paid_cents": st.captured, "pending_transfer_cents": st.pending_transfer,
             "in_flight_cents": st.reserved, "remaining_cents": st.remaining,
             "cash_rounding_cents": st.rounding,
@@ -157,6 +169,9 @@ def render_bill_text(s: Session, settings: Settings, order: Order, tenant_name: 
     due = round_cash(st.remaining, settings.cash_rounding_step_cents)
     if due != st.remaining and not st.reserved:
         out.append(row("Sularahas", due))
+    each = each_owes(order, st)
+    if each is not None:
+        out.append(row(f"{order.guests} külalist, igaüks", each))
     return "\n".join(out)
 
 
@@ -704,7 +719,7 @@ def _till_payment(s: Session, settings: Settings, p: Payment) -> dict:
 def _till_discount(ln, ol: OrderLine) -> dict:
     """EDGE: one discounted line as the centre needs it: how much, why, who gave it and who approved it."""
     return {"line_no": ln.line_no, "pct": ln.discount_pct, "discount_cents": ln.discount_cents, "reason": ln.discount_reason,
-            "text": ol.discount_text, "by": ol.discount_by, "approved_by": ol.discount_approved_by}
+            "text": ol.discount_text, **({"name": ln.discount_name} if ln.discount_name else {}), "by": ol.discount_by, "approved_by": ol.discount_approved_by}
 
 
 @dataclass
@@ -715,6 +730,7 @@ class TillDiscount:
     text: str | None
     by: str
     approved_by: str | None
+    name: str | None = None         # OFFICE's named discount, as the till knew it
 
 
 @dataclass
@@ -769,11 +785,13 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
 
     def given(line_no: int) -> dict:
         d = off.get(line_no)
-        return {} if d is None else {"discount_pct": d.pct, "discount_reason": d.reason, "discount_text": d.text,
+        return {} if d is None else {"discount_pct": d.pct, "discount_reason": d.reason, "discount_text": d.text, "discount_name": d.name,
                                      "discount_by": d.by, "discount_approved_by": d.approved_by}
 
     def with_it(line_no: int) -> str | None:
-        return extras.dump([extras.Extra(x.product_id, names[x.product_id], x.held_price_cents, x.priced_at)
+        dish = lines[line_no - 1].discount_pct
+        return extras.dump([extras.Extra(x.product_id, names[x.product_id], x.held_price_cents, x.priced_at,
+                                         None if x.discount_pct == dish else x.discount_pct or 0)
                             for x in lines if x.extra_of == line_no for _ in range(x.quantity // lines[line_no - 1].quantity)])
 
     from . import extras

@@ -25,7 +25,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import events, extras, services
+from . import discounts, events, extras, services
 from .config import Settings
 from .models import (DiningTable, Kitchen, KitchenLineDelivery, KitchenLineMove, KitchenRoute, KitchenTicket, KitchenTicketLine, Order, OrderLine, OrderLineMove, OrderVoid, Payment, Product,
                      Refund, Register, Sale, SaleLine)
@@ -476,6 +476,7 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
     for ln in list(order.lines):
         if ln.id not in kept:
             s.delete(ln)
+    limits = discounts.Limits(s, tenant_id) if any(ln.discount_pct for ln in order.lines) else None
     for w in want:
         ln = w.line
         if ln is None:
@@ -484,8 +485,9 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
         ln.quantity, ln.unit_price_cents, ln.note, ln.course = w.quantity, w.unit_price_cents, w.note, w.course
         ln.held_price_cents, ln.priced_at = prices[w.product_id]
         if order.table.kind == "express":
-            _put_discount(ln, None)
-        ln.extras = extras.dump([held_extras[x] for x in w.extras])
+            _put_discount(ln)
+        ln.extras = extras.dump(discounts.with_shares(limits, [held_extras[x] for x in w.extras], ln.discount_pct)
+                                if ln.discount_pct and w.extras else [dataclasses.replace(held_extras[x], pct=None) for x in w.extras])
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     s.commit()
     return get_order(s, tenant_id, order_id)
@@ -1145,32 +1147,42 @@ def discount_free_pct(s: Session, tenant_id: str) -> int:
     return row.discount_free_pct if row is not None and row.discount_free_pct is not None else 10
 
 
-def discount_request_hash(order_id: str, product_id: int, pct: int, reason_code: str,
-                          reason_text: str | None, line_id: int | None = None) -> str:
-    """What a manager approves: this line, this percentage, this reason (not the bill version)."""
+def discount_request_hash(order_id: str, product_id: int, pct: int, reason_code: str | None,
+                          reason_text: str | None, line_id: int | None = None, discount_id: int | None = None) -> str:
+    """What a manager approves: this line, this percentage, this reason or named discount (not the bill version)."""
     return _hash({"order_id": order_id, "product_id": product_id, "pct": pct, "reason_code": reason_code,
                   "reason_text": (reason_text or "").strip() or None,
-                  **({} if line_id is None else {"line_id": line_id})})
+                  **({} if line_id is None else {"line_id": line_id}),
+                  **({} if discount_id is None else {"discount_id": discount_id})})
 
 
-def bill_discount_hash(order_id: str, version: int, pct: int, reason_code: str, reason_text: str | None) -> str:
+def bill_discount_hash(order_id: str, version: int, pct: int, reason_code: str | None, reason_text: str | None,
+                       discount_id: int | None = None) -> str:
     """What a manager approves on a whole bill: this bill as it stands (its version), this percentage, this reason."""
     return _hash({"order_id": order_id, "version": version, "whole_bill": True, "pct": pct, "reason_code": reason_code,
-                  "reason_text": (reason_text or "").strip() or None})
+                  "reason_text": (reason_text or "").strip() or None,
+                  **({} if discount_id is None else {"discount_id": discount_id})})
 
 
-def set_bill_discount(s: Session, tenant_id: str, order_id: str, expected_version: int, *, pct: int | None,
-                      reason_code: str | None, reason_text: str | None, actor: str, approved_by: str | None,
-                      now: datetime, before_commit=None) -> Order:
-    """The same percentage off every line now on the bill, in place of what the lines had; NULL takes
-    all of them away. Each line keeps its own cents, so a refund, a split and the report work as with a line's own."""
-    text = _discount_text(pct, reason_code, reason_text)
+def set_bill_discount(s: Session, tenant_id: str, order_id: str, expected_version: int, *, ask: discounts.Asked | None,
+                      actor: str, approved_by: str | None, now: datetime, before_commit=None) -> Order:
+    """The same discount on every line now on the bill, in place of what the line had; None takes all of them away.
+    Each line gets what its product takes (``discounts``): one without discounts none, one that a named discount is
+    not for keeps what it had. Each line keeps its own cents, so a refund, a split and the report work as with a
+    line's own."""
     order = get_order(s, tenant_id, order_id)
     if not order.lines:
         raise InvalidOrder("order is empty")
+    giver = discounts.Giver(s, tenant_id, ask) if ask else None
+    shares = {ln.id: giver.share(ln.product_id) for ln in order.lines if giver.holds(ln.product_id)} if giver else {}
+    if giver and not any(shares.values()):
+        raise discounts.DiscountRefused("nothing on this bill takes this discount")
     _bump(s, tenant_id, order_id, expected_version, now)       # open bill + version check
     for line in order.lines:
-        _put_discount(line, pct, reason_code, text, actor, approved_by)
+        if giver is None:
+            _put_discount(line)
+        elif line.id in shares or order.table.kind == "express":        # the counter has one discount at a time, as its till shows
+            _put_discount(line, ask, shares.get(line.id, 0), giver, actor, approved_by)
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     if before_commit is not None:
         before_commit(s)
@@ -1178,34 +1190,31 @@ def set_bill_discount(s: Session, tenant_id: str, order_id: str, expected_versio
     return get_order(s, tenant_id, order_id)
 
 
-def _discount_text(pct: int | None, reason_code: str | None, reason_text: str | None) -> str | None:
-    text = (reason_text or "").strip() or None
-    if pct is not None:
-        if not 1 <= pct <= 100 or reason_code not in services.DISCOUNT_REASONS:
-            raise services.InvalidDiscount("a discount is 1-100 % with a known reason")
-        if reason_code == "OTHER" and (text is None or len(text) < 3):
-            raise services.InvalidDiscount("describe the reason (at least 3 characters)")
-    return text
-
-
-def _put_discount(line: OrderLine, pct: int | None, reason_code: str | None = None, text: str | None = None,
+def _put_discount(line: OrderLine, ask: discounts.Asked | None = None, pct: int = 0, giver: discounts.Giver | None = None,
                   actor: str | None = None, approved_by: str | None = None) -> None:
-    if pct is None:
-        reason_code = text = actor = approved_by = None
-    line.discount_pct, line.discount_reason, line.discount_text = pct, reason_code, text
+    if not pct:
+        ask = actor = approved_by = None
+    line.discount_pct, line.discount_reason, line.discount_text, line.discount_name = (
+        (pct, ask.reason_code, ask.reason_text, ask.name) if ask else (None,) * 4)
     line.discount_by, line.discount_approved_by = actor, approved_by
+    if line.extras:
+        xs = extras.load(line.extras)
+        line.extras = extras.dump(discounts.with_shares(giver.limits, xs, pct) if ask else [dataclasses.replace(x, pct=None) for x in xs])
 
 
 def set_discount(s: Session, tenant_id: str, order_id: str, expected_version: int, *, product_id: int,
-                 pct: int | None, reason_code: str | None, reason_text: str | None, actor: str,
-                 approved_by: str | None, now: datetime, before_commit=None, line_id: int | None = None) -> Order:
-    text = _discount_text(pct, reason_code, reason_text)
+                 ask: discounts.Asked | None, actor: str, approved_by: str | None, now: datetime, before_commit=None,
+                 line_id: int | None = None) -> Order:
+    """One line's discount; None takes it away. More than the product takes is refused, never quietly made smaller."""
     order = get_order(s, tenant_id, order_id)
     line = _line(s, order, expected_version, product_id, line_id)
     if line is None:
         raise NotFound("this item is not on the bill")
+    giver = discounts.Giver(s, tenant_id, ask) if ask else None
+    if giver:
+        giver.exactly(product_id)
     _bump(s, tenant_id, order_id, expected_version, now)       # open bill + version check
-    _put_discount(line, pct, reason_code, text, actor, approved_by)
+    _put_discount(line, ask, ask.pct if ask else 0, giver, actor, approved_by)
     _order_event(s, order, "order.changed", now, version=expected_version + 1)
     if before_commit is not None:
         before_commit(s)
@@ -1289,6 +1298,45 @@ def move_order(s: Session, tenant_id: str, order_id: str, expected_version: int,
     return get_order(s, tenant_id, order_id)
 
 
+def set_guests(s: Session, tenant_id: str, order_id: str, expected_version: int, guests: int | None, now: datetime) -> Order:
+    """How many sit at the table; None = not counted. It stands on the table's own bill: a guest's part has none."""
+    o = get_order(s, tenant_id, order_id)
+    if o.part_of is not None:
+        raise InvalidOrder("guests are counted on the table's own bill")
+    if o.table.kind == "express":
+        raise InvalidOrder("a counter sale has no table to count guests at")
+    if o.guests == guests and o.version == expected_version and o.status == "open":
+        return o
+    _bump(s, tenant_id, order_id, expected_version, now)
+    s.execute(update(Order).where(Order.id == order_id, Order.tenant_id == tenant_id)
+              .values(guests=guests).execution_options(synchronize_session=False))
+    s.expire_all()
+    o = get_order(s, tenant_id, order_id)
+    _order_event(s, o, "order.changed", now)
+    s.commit()
+    return get_order(s, tenant_id, order_id)
+
+
+def guests_of(s: Session, o: Order) -> int | None:
+    """The guests of the table this bill is at, also asked from a guest's own bill."""
+    for _ in range(20):                                  # a merged bill lives on in the one it joined
+        up = o.merged_into if o.status == "merged" else o.part_of
+        if up is None:
+            break
+        o = s.get(Order, up)
+    return o.guests
+
+
+def bills_of(s: Session, tenant_id: str, tickets: list[KitchenTicket]) -> list[Order]:
+    """The bills the tickets came from; while the caller holds them, ``ticket_guests`` asks the database nothing."""
+    return list(s.scalars(select(Order).where(Order.tenant_id == tenant_id, Order.id.in_({t.order_id for t in tickets if t.order_id}))))
+
+
+def ticket_guests(s: Session, t: KitchenTicket) -> int | None:
+    bill = s.get(Order, t.order_id) if t.order_id and t.kind != "counter" else None
+    return guests_of(s, bill) if bill is not None else None
+
+
 def release_order(s: Session, tenant_id: str, order_id: str, expected_version: int, now: datetime) -> Order:
     """F63: a bill with nothing on it (a table tapped by mistake, or everything voided) is closed
     as ``voided`` and its table is free again. Its kitchen tickets and void records stay. A bill
@@ -1313,6 +1361,10 @@ def release_order(s: Session, tenant_id: str, order_id: str, expected_version: i
     return get_order(s, tenant_id, order_id)
 
 
+def _given(ln: OrderLine) -> tuple:
+    return ln.discount_pct, ln.discount_reason, ln.discount_name, [(x.product_id, x.pct) for x in extras.load(ln.extras)]
+
+
 def _partner(ln: OrderLine, there: list[OrderLine], doing: str) -> OrderLine | None:
     """The line of the other bill that ``ln`` joins (a merge or a split); None = it stays a line of its own.
 
@@ -1329,7 +1381,7 @@ def _partner(ln: OrderLine, there: list[OrderLine], doing: str) -> OrderLine | N
     if any(paid.get(e.product_id, e.held_price_cents) != e.held_price_cents for e in extras.load(ln.extras)):
         raise LinesConflict(f"{doing} would change the amount owed (an extra has different prices): pay the bills separately")
     other = next((x for x in same if (x.note, x.course, extras.ids(x.extras)) == (ln.note, ln.course, extras.ids(ln.extras))), None)
-    if other is not None and (other.discount_pct, other.discount_reason) != (ln.discount_pct, ln.discount_reason):
+    if other is not None and _given(other) != _given(ln):
         raise LinesConflict("the same item has a different discount on the two bills: align them first")
     return other
 
@@ -1374,6 +1426,11 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
     if owed(list(joined.values())) != before:
         raise LinesConflict("merging would change the amount owed (discount rounding): pay the bills separately")
     fired = max(src.fired_course, dst.fired_course)   # a course already called stays called
+    # Two tables that sit together are as many as both were; when one was never counted, nobody knows how many.
+    if src.part_of == dst.id or dst.part_of == src.id:
+        guests = dst.guests or src.guests
+    else:
+        guests = src.guests + dst.guests if src.guests and dst.guests and dst.part_of is None else None
     for oid, ver in _lock_order((src, source_version), (dst, target_version)):
         _bump(s, tenant_id, oid, ver, now)
     moved = 0
@@ -1390,7 +1447,7 @@ def merge_orders(s: Session, tenant_id: str, source_id: str, source_version: int
     s.execute(update(Order).where(Order.id == source_id, Order.tenant_id == tenant_id)
               .values(status="merged", merged_into=target_id).execution_options(synchronize_session=False))
     s.execute(update(Order).where(Order.id == target_id, Order.tenant_id == tenant_id)
-              .values(fired_course=fired).execution_options(synchronize_session=False))
+              .values(fired_course=fired, guests=guests).execution_options(synchronize_session=False))
     s.flush()
     s.expire_all()
     hand_over(s, tenant_id, source_id, now, to_id=target_id)
@@ -1500,7 +1557,7 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
             s.add(OrderLine(order_id=dst.id, tenant_id=tenant_id, product_id=ln.product_id, quantity=q,
                             sent_quantity=moved_sent, unit_price_cents=ln.unit_price_cents, note=ln.note, course=ln.course,
                             discount_pct=ln.discount_pct, discount_reason=ln.discount_reason,
-                            discount_text=ln.discount_text, discount_by=ln.discount_by,
+                            discount_text=ln.discount_text, discount_by=ln.discount_by, discount_name=ln.discount_name,
                             discount_approved_by=ln.discount_approved_by,
                             held_price_cents=ln.held_price_cents, priced_at=ln.priced_at, extras=ln.extras))
         if ln.quantity <= 0:

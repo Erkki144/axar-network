@@ -94,6 +94,7 @@ def test_the_office_offers_extras_and_takes_them_away(browser, server):
     box.locator(".extra-open").click()                                             # the extra's own card
     expect(p.locator("#cat-card")).to_contain_text("· lisand")
     expect(p.locator('#cat-extras [data-extra="Võileib"]')).to_be_visible()
+    p.click("#card-back")
     p.fill("#cat-search", "Juust")
     expect(p.locator("#cat-product-list tr", has_text="Juust")).to_contain_text("lisand")
     fits(p)

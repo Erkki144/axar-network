@@ -54,7 +54,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import auth, authority, card_refunds, catalog, drawer_sync, journal, offline, orders, payments, services
+from . import auth, authority, card_refunds, catalog, discounts, drawer_sync, journal, offline, orders, payments, services
 from .journal import GENESIS, wire_hash_ok
 from .models import CardRefundAttempt, Device, DeviceCursor, DeviceInbox, DrawerSession, Location, PriceVersion, Product, Register, Staff
 from .money import round_cash
@@ -215,9 +215,16 @@ def _held_prices(s: Session, tenant_id: str, location_id: int, payload: dict, ma
     return out
 
 
+def _goes_with(dish, extra) -> bool:
+    if not extra.discount_pct:
+        return True
+    return bool(dish.discount_pct) and extra.discount_pct <= dish.discount_pct and (
+        (dish.discount_reason, dish.discount_name) == (extra.discount_reason, extra.discount_name))
+
+
 def _extra_lines(payload: dict, lines: list) -> dict[int, int]:
     """{line_no: the dish's line_no} of a till's sale: right after the dish, a whole number on each unit, and with
-    the dish's discount. Nothing else is asked: the goods, their prices and the total are proved as for every line."""
+    the dish's discount or a smaller one (its product may take less). Nothing else is asked: the goods, their prices and the total are proved as for every line."""
     rows, out = payload.get("extra_of"), {}
     if rows is None:
         return out
@@ -230,7 +237,7 @@ def _extra_lines(payload: dict, lines: list) -> dict[int, int]:
         dish = _integer(row[1], "extra of line", minimum=1, maximum=no - 1)
         a, b = lines[dish - 1], lines[no - 1]
         if (no in out or dish in out or any(out.get(k) != dish for k in range(dish + 1, no)) or b.quantity % a.quantity
-                or b.unit_price_cents is not None or (a.discount_pct, a.discount_reason) != (b.discount_pct, b.discount_reason)):
+                or b.unit_price_cents is not None or not _goes_with(a, b)):
             raise _Quarantine("invalid payload: extras")
         out[no] = dish
     return out
@@ -257,7 +264,8 @@ def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dic
         if pid is None:
             raise _Quarantine(f"unknown or inactive product {sku!r}")
         off = (discounts or {}).get(len(lines) + 1)
-        lines.append(services.LineRequest(pid, qty, typed, discount_pct=off and off.pct, discount_reason=off and off.reason))
+        lines.append(services.LineRequest(pid, qty, typed, discount_pct=off and off.pct, discount_reason=off and off.reason,
+                                          discount_name=off and off.name))
     if not lines:
         raise _Quarantine("sale without lines")
     for no, dish in _extra_lines(payload, lines).items():
@@ -441,15 +449,16 @@ def _bill_discounts(payload: dict) -> dict[int, payments.TillDiscount]:
         if not isinstance(r, dict):
             raise _Quarantine("invalid payload: discounts")
         no = _integer(r.get("line_no"), "discount line_no", minimum=1, maximum=len(lines))
-        reason, text, by, approved_by = (r.get(k) for k in ("reason", "text", "by", "approved_by"))
+        reason, text, by, approved_by, name = (r.get(k) for k in ("reason", "text", "by", "approved_by", "name"))
         if (no in out or reason not in services.DISCOUNT_REASONS or not isinstance(by, str) or not 1 <= len(by) <= 64
                 or not (text is None or isinstance(text, str) and len(text) <= 140)
                 or not (approved_by is None or isinstance(approved_by, str) and 1 <= len(approved_by) <= 64)
+                or not (name is None or isinstance(name, str) and 1 <= len(name) <= 40)
                 or (reason == "OTHER" and len((text or "").strip()) < 3)):
             raise _Quarantine("invalid payload: discounts")
         out[no] = payments.TillDiscount(_integer(r.get("pct"), "discount pct", minimum=1, maximum=100),
                                         _integer(r.get("discount_cents"), "discount_cents", minimum=0, maximum=MAX_CENTS),
-                                        reason, text, by, approved_by)
+                                        reason, text, by, approved_by, name)
     return out
 
 
@@ -460,16 +469,33 @@ def _same_discounts(lines, discounts: dict[int, payments.TillDiscount] | None) -
 
 
 def _unapproved(s: Session, tenant_id: str, device_id: str, entry_at: datetime | None, payload: dict,
-                discounts: dict[int, payments.TillDiscount], settings) -> dict[int, str]:
-    """Discounts above the POS limit that no manager is proven to stand behind: line number -> why."""
-    if settings.demo_identity or not discounts:
+                given: dict[int, payments.TillDiscount], settings) -> dict[int, str]:
+    """Discounts that no manager is proven to stand behind though one should: line number -> why. Also one that is
+    more than OFFICE lets the product take now: the till may not have heard of it, so a manager looks at it."""
+    if settings.demo_identity or not given:
         return {}
-    limit, out = orders.discount_free_pct(s, tenant_id), {}
-    for no, d in discounts.items():
-        who = authority.discount_manager(s, tenant_id=tenant_id, device_id=device_id, version=payload.get("authority_version"),
-                                         entry_at=entry_at, by=d.by, approved_by=d.approved_by) if d.pct > limit else None
-        if d.pct > limit and who is None:
-            out[no] = f"{d.pct} % off line {no} is above the limit of {limit} % and no manager or owner is proven to have approved it"
+    free, limits, out = orders.discount_free_pct(s, tenant_id), discounts.Limits(s, tenant_id), {}
+    code = payload.get("register_code")
+    place = s.scalar(select(Register.location_id).where(Register.tenant_id == tenant_id, Register.code == code)) if isinstance(code, str) else None
+    rows, links = payload["lines"], payload.get("extra_of")
+    dish_of = {x[0]: x[1] for x in links if isinstance(x, list) and len(x) == 2 and all(type(i) is int for i in x)} if isinstance(links, list) else {}
+
+    def sold(no: int) -> Product | None:
+        row = rows[no - 1] if 1 <= no <= len(rows) else None
+        return (s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == row[0]))
+                if isinstance(row, list) and row and isinstance(row[0], str) else None)
+    for no, d in given.items():
+        p, dish = sold(no), sold(dish_of.get(no, no))           # an extra has the discount of its dish
+        alone = (discounts.given_alone(s, tenant_id, place, name=d.name, pct=d.pct, product_id=dish.id, free_pct=free)
+                 if dish is not None else d.pct <= free)
+        who = None if alone else authority.discount_manager(s, tenant_id=tenant_id, device_id=device_id, version=payload.get("authority_version"),
+                                                            entry_at=entry_at, by=d.by, approved_by=d.approved_by)
+        most = limits.of(p) if p is not None else discounts.NO_LIMIT
+        if d.pct > most:
+            out[no] = f"{d.pct} % off line {no}, but this product takes at most {most} %"
+        elif not alone and who is None:
+            out[no] = (f"{d.pct} % off line {no} is above the limit of {free} % and no manager or owner is proven to have approved it"
+                       if d.name is None else f"{d.name} ({d.pct} %) on line {no} needs a manager and none is proven to have approved it")
         else:
             d.approved_by = who             # the proven one; None when nobody had to approve it
     return out
@@ -1065,13 +1091,17 @@ def open_discounts(s: Session, row: DeviceInbox, settings) -> dict | None:
         Product.tenant_id == row.tenant_id, Product.sku.in_({x[0] for x in sold.values()}))).all())
     people = dict(s.execute(select(Staff.id, Staff.display_name).where(
         Staff.tenant_id == row.tenant_id, Staff.id.in_({given[no].by for no in waits}))).all())
-    limit = orders.discount_free_pct(s, row.tenant_id)
-    shown = [[no, given[no].pct, given[no].cents] for no in sorted(waits)]
+    limit, limits = orders.discount_free_pct(s, row.tenant_id), discounts.Limits(s, row.tenant_id)
+    most = {p.sku: limits.of(p) for p in s.scalars(select(Product).where(
+        Product.tenant_id == row.tenant_id, Product.sku.in_({x[0] for x in sold.values()})))}
+    over = {no: most[sold[no][0]] for no in waits if given[no].pct > most.get(sold[no][0], discounts.NO_LIMIT)}
+    shown = [[no, given[no].pct, given[no].cents, *([over[no]] if no in over else [])] for no in sorted(waits)]
     proof = hashlib.sha256(json.dumps([row.entry_id, row.payload_hash, limit, shown]).encode()).hexdigest()
     return {"limit_pct": limit, "proof": proof,
             "lines": [{"line_no": no, "name": goods.get(sold[no][0], sold[no][0]), "quantity": sold[no][1], "pct": given[no].pct,
                        "discount_cents": given[no].cents, "reason_code": given[no].reason, "reason_text": given[no].text,
-                       "given_by": people.get(given[no].by)} for no in sorted(waits)]}
+                       **({"discount_name": given[no].name} if given[no].name else {}),
+                       **({"takes_at_most_pct": over[no]} if no in over else {}), "given_by": people.get(given[no].by)} for no in sorted(waits)]}
 
 
 class DiscountsChanged(services.Conflict):

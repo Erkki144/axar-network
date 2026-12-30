@@ -51,7 +51,7 @@ def test_an_owner_has_the_whole_office_menu_in_sight(browser,auth_server):
     page.fill("#login-totp",auth.totp_at(auth_server.env["_TOTP"],int(time.time())//30+1));page.click("#login-submit")
     expect(page.locator("#today-figures")).to_be_visible()
     menu=page.locator("#office-menu");rows=menu.locator("button:visible")
-    expect(menu.locator('[id^="office-tab-"], [data-tab]')).to_have_count(33)
+    expect(menu.locator('[id^="office-tab-"], [data-tab]')).to_have_count(34)
     page.click('[data-group="Ladu"]')                     # the longest group
     for height in (720,800,1079,1080):
         page.set_viewport_size({"width":1280,"height":height})

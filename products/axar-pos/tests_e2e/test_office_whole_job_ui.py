@@ -459,6 +459,55 @@ def product_card(w):
     return "#card-save"
 
 
+def _drink(w):
+    """A bought thing that is sold as it is: its card shows the shelf."""
+    goods_ = w.api("POST", "/api/v1/inventory/items", {"name": f"Limps {w.n}", "kind": "resale", "uom": "pcs"})["id"]
+    made = w.api("POST", "/api/v1/catalog/products", {"name": f"Limonaad {w.n}", "base_price_cents": 250})["product"]
+    w.api("POST", "/api/v1/inventory/sell-item", {"product_id": made["id"], "item_id": goods_})
+    office(w, "catalog")
+    w.tap(w.p.locator("button.cat-open", has_text=f"Limonaad {w.n}").first)
+    w.p.wait_for_selector("#card-stock table")                             # a place manager has no card to save, but a shelf to count
+
+
+def card_count(w):
+    """A look at the shelf from the product's card: one number, booked as a count."""
+    _drink(w)
+    w.type("#card-stock input[aria-label*='loetud kogus'] >> nth=0", "7")
+    return "#card-stock .card-count >> visible=true"
+
+
+def card_minimum(w):
+    _drink(w)
+    w.type("#card-stock input[aria-label*='miinimum'] >> nth=0", "5")
+    return "#card-stock .card-min-save >> visible=true"
+
+
+def card_discount(w):
+    """A discount for some products gets this one as well."""
+    other = w.api("GET", "/api/v1/catalog/products")
+    d = w.api("POST", "/api/v1/catalog/discounts", {"name": f"Mõned {w.n}", "pct": 5, "everything": False,
+                                                    "product_ids": [next(x["id"] for x in other if x["name"] != "Kohv")]})
+    _card(w)
+    w.pick("#card-discount-pick", value=str(d["id"]))
+    return "#card-discount-add"
+
+
+def discount(w):
+    """A discount with a name for the tills; the products that take none stay out by themselves."""
+    office(w, "discounts")
+    w.type("#disc-name", f"Tudeng {w.n}")
+    w.type("#disc-pct", "10")
+    return "#disc-save"
+
+
+def discount_change(w):
+    d = w.api("POST", "/api/v1/catalog/discounts", {"name": f"Sõber {w.n}", "pct": 5})
+    office(w, "discounts")
+    w.go(f"#discount-list button >> text={d['name']}")
+    w.type("#disc-pct", "7")
+    return "#disc-save"
+
+
 def variant(w):
     _card(w)
     w.type("#variant-label", f"suur {w.n}")
@@ -634,17 +683,17 @@ def bank_closed(w):
 
 
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, supplier_credit, goods, goods_edit, allergens, goods_group, pack, transfer,
-        write_off, count_start, recipe, dish_words, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price,
+        write_off, count_start, recipe, dish_words, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, card_count, card_minimum, card_discount, discount, discount_change, variant, extra, price, cost_limit, margin_price,
         product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {goods_edit, allergens, recipe, dish_words, swap_goods, ready_goods, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
+WHOLE_COMPANY = {card_discount, discount, discount_change, goods_edit, allergens, recipe, dish_words, swap_goods, ready_goods, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, supplier_credit: 4, goods: 2, goods_edit: 3, allergens: 2, goods_group: 2,
         pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, dish_words: 3, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
-        product_new_group: 5, product_card: 3, variant: 4, extra: 4, price: 3, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
+        product_new_group: 5, product_card: 3, card_count: 3, card_minimum: 3, card_discount: 3, discount: 3, discount_change: 3, variant: 4, extra: 4, price: 3, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
 
 
@@ -681,7 +730,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 131
+SAVES = 139
 PARTS = 4
 
 
@@ -964,6 +1013,8 @@ def test_a_new_save_is_looked_at_here():
     shared price list (test_place_prices_ui.py; a second press finds it done).
     An offer to a client has its whole job, with a lost answer and a double press, in test_catering_offer_ui.py. Pictures of
     a dish (test_dish_cards_ui.py) and taking an extra away (test_extras_ui.py; a second press finds it done) are there.
+    The till's buttons (a draft is kept by its version, publishing twice changes nothing) are in test_till_buttons_ui.py.
+    A setting changed in the product list itself (saved at once, a refused one goes back) is in test_product_card_ui.py.
     PEOPLE (shifts, copy and publish of a week, clock time) has its whole jobs, with a lost answer and a double press,
     in test_people_week_ui.py and test_people_clock_ui.py.
     """

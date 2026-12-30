@@ -542,7 +542,7 @@ def test_signed_published_layout_is_used_by_the_real_offline_till_after_restart(
     r=httpx.put(url,json={'expected_version':1,'layout':doc},headers=headers); assert r.status_code==200,r.text
     r=httpx.post(url+'/publish',json={'version':2},headers=headers); assert r.status_code==200,r.text
     assert applied(1) and not applied(2)
-    o.click('#office-tab-menu')
+    o.click('#office-tab-menu'); o.click('#menu-more > summary')
     expect(o.locator('#menu-device-acks')).to_contain_text('Vanem versioon kinnitatud')
     expect(o.locator('#menu-device-acks')).to_contain_text('v1')
     o.fill('#menu-group-label','Salvestamata nimi')

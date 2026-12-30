@@ -470,3 +470,86 @@ def test_one_product_on_two_lines_keeps_the_discount_on_its_own_line(shop, till,
     assert sorted((x.quantity, x.discount_cents) for x in central(shop, SaleLine)) == want
     assert sorted((x.quantity, x.discount_pct or 0) for x in central(shop, OrderLine)) == [(q, 10 if c else 0) for q, c in want]
     assert failed_checks(shop) == []
+
+
+# ---------------------------------------------------- the company's named discounts (owner 30.12)
+
+
+def both(shop, till, change):
+    """The same change in OFFICE and on the till, as the till has heard it."""
+    for app in (shop["w"].app, till.app):
+        with app.state.session_factory.begin() as s:
+            change(s)
+
+
+def give_named(cl, order, discount_id, pct):
+    o = cl.get(f"/api/v1/orders/{order}").json()
+    r = cl.c.put(f"/api/v1/orders/{order}/discount", json={"version": o["version"], "pct": pct, "discount_id": discount_id}, headers=cl.h)
+    assert r.status_code == 200, r.text
+
+
+def test_a_named_discount_above_the_limit_needs_nobody_when_office_says_so(shop, till, kati):
+    from axar_pos import discounts
+    both(shop, till, lambda s: discounts.save(s, "t-a", now=shop["w"].clock(), name="Töötaja", pct=50, reason_code="STAFF"))
+    till.up = False
+    order = start_bill(kati, till)
+    give_named(kati, order, 1, 50)
+    tender(kati, till, order, "cash", 250, 250)
+    till.up = True
+    deliver(till)
+    assert waiting(shop) == [] and failed_checks(shop) == []
+    [ln], [ol] = central(shop, SaleLine), central(shop, OrderLine)
+    assert (ln.discount_pct, ln.discount_name, ln.gross_cents) == (50, "Töötaja", 250)
+    assert (ol.discount_name, ol.discount_by, ol.discount_approved_by) == ("Töötaja", shop["cashier"], None)
+
+
+@pytest.mark.parametrize("what", ["asks", "gone", "limit"])
+def test_office_changed_its_mind_before_the_till_heard(shop, till, kati, what):
+    """The guest has paid: the sale is not lost, a manager looks at it."""
+    from axar_pos import discounts
+    both(shop, till, lambda s: discounts.save(s, "t-a", now=shop["w"].clock(), name="Töötaja", pct=50, reason_code="STAFF"))
+    till.up = False
+    order = start_bill(kati, till)
+    give_named(kati, order, 1, 50)
+    tender(kati, till, order, "cash", 250, 250)
+    with shop["w"].app.state.session_factory.begin() as s:
+        if what == "limit":
+            s.scalar(select(Product).where(Product.sku == "KOHV")).discount_max_pct = 0
+        else:
+            discounts.save(s, "t-a", now=shop["w"].clock(), discount_id=1, name="Töötaja", pct=50, reason_code="STAFF", needs_manager=what == "asks", active=what != "gone")
+    till.up = True
+    deliver(till)
+    assert waiting(shop) == [("sale", "discount_approval")] and nothing_recorded(shop)
+    q = queue(shop)
+    [row] = q["discounts"]["lines"]
+    assert (row["discount_name"], row.get("takes_at_most_pct")) == ("Töötaja", 0 if what == "limit" else None)
+    assert accept(shop, q).status_code == 200 and failed_checks(shop) == []
+    assert [s.total_cents for s in central(shop, Sale)] == [250]
+
+
+def test_an_extra_that_takes_no_discount_is_recorded_as_it_was_sold(shop, till, kati):
+    from axar_pos.models import ProductExtra
+
+    def with_milk(s):
+        coffee = s.scalar(select(Product).where(Product.sku == "KOHV"))
+        milk = Product(tenant_id="t-a", sku="PIIM", name="Kaerapiim", price_cents=50, tax_category=coffee.tax_category,
+                       category=coffee.category, kind="extra", discount_max_pct=0)
+        s.add(milk)
+        s.flush()
+        s.add(ProductExtra(tenant_id="t-a", extra_id=milk.id, product_id=coffee.id))
+    both(shop, till, with_milk)
+    till.up = False
+    order = start_bill(kati, till)                                                     # 2 coffees, 5,00
+    o = kati.get(f"/api/v1/orders/{order}").json()
+    [ln] = o["lines"]
+    with till.f() as s:
+        milk = s.scalar(select(Product.id).where(Product.sku == "PIIM"))
+    r = kati.c.put(f"/api/v1/orders/{order}/lines", headers=kati.h, json={"version": o["version"], "lines": [
+        {"product_id": ln["product_id"], "quantity": 2, "line_id": ln["line_id"], "extras": [milk]}]})
+    assert r.status_code == 200, r.text
+    give(kati, till, order, 10)
+    tender(kati, till, order, "cash", 550, 550)                                         # 4,50 and the milk 1,00
+    till.up = True
+    deliver(till)
+    assert waiting(shop) == [] and failed_checks(shop) == []
+    assert [(x.sku, x.discount_pct, x.gross_cents) for x in central(shop, SaleLine)] == [("KOHV", 10, 450), ("PIIM", None, 100)]

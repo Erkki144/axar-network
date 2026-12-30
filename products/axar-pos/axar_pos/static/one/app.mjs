@@ -10,6 +10,7 @@
 //   of the tenant sees the same bill. Each edit is a compare-and-swap on the
 //   order version, so a stale device gets 409 and reloads instead of
 //   overwriting; paying a bill closes it in the same server transaction.
+import { TONES, groupTones } from '../ui-shared/menu-tones.mjs';
 import { clockPanel, clockUnsure } from './people-clock.mjs';
 import { clock, day, setZone, today, when } from './dates.mjs';
 import { createDishView } from './dish-view.mjs';
@@ -54,7 +55,6 @@ const VIEW_MODES = ['express', 'tables', 'kitchen', 'pickup', 'manager'];
 const PENDING_PATHS = [/^\/api\/v1\/sales\/cash$/, /^\/api\/v1\/sales\/[0-9a-f-]{36}\/refunds$/,
   /^\/api\/v1\/orders\/[0-9a-f-]{36}\/pay-cash$/, /^\/api\/v1\/orders\/[0-9a-f-]{36}\/payments$/,
   /^\/api\/v1\/drawer\/\d+\/movements$/];
-const TONES = ['sand', 'rose', 'sky', 'mint', 'lilac'];
 const ICONS = { Kohv: ['☕', 'sand'], Toit: ['🥐', 'rose'], Joogid: ['💧', 'sky'], Muud: ['📦', 'lilac'] };
 
 // ------------------------------------------------------------------ HTTP layer
@@ -142,7 +142,9 @@ const S = {
   bill: null, // table bill payment dialog (C3)
   expressOrderId: null,       // the register's hidden express bill while it is being paid (S1)
   tickets: [], kitchens: [], kdsKitchen: null, ticketsError: '', kdsActionError: '', kitchenPending: null, pollTimer: null, pollBusy: false, lastPoll: 0,
-  off: null,                  // the counter sale's discount: { pct, reason, text, approved, sig, orderId, version }
+  off: null,                  // the counter sale's discount: { pct, id, name | reason, text, approved, sig, orderId, version }
+  discounts: [],              // the company's named discounts this till may give
+  written: null,              // the server's hidden bill as this counter last wrote it: { sig, orderId, version, ids }
   offLost: false,             // a manager had approved one and the basket changed after it
   away: false,                // the counter's next customer takes it along (owner 29.12)
   walkin: {},                 // registerId -> basket lines (see ``basketLines``); this tab's copy in SS_BASKET
@@ -229,7 +231,7 @@ function changeUnits(lines, id, units, want) {
   const n = Math.min(units, free);
   const twin = twinOf(lines, ln, want);
   if (n === ln.quantity && !twin) { Object.assign(ln, want); return {}; }
-  if (ln.discount_pct || twin?.discount_pct) return { error: 'Soodustusega rida ei jagata ega liideta. Eemalda enne soodustus.' };
+  if (ln.discount_pct || twin?.discount_pct || ln.off || twin?.off) return { error: 'Soodustusega rida ei jagata ega liideta. Eemalda enne soodustus.' };
   if (twin && twin.quantity + n > 999) return { error: 'Ühel real saab olla kuni 999 tükki.' };
   if (twin) twin.quantity += n;
   else lines.push({ product_id: ln.product_id, quantity: n, unit_price_cents: ln.unit_price_cents, note: ln.note, course: ln.course, extras: ln.extras, ...want });
@@ -262,13 +264,22 @@ const lineBody = (ln) => ({
   ...(ln.extras?.length ? { extras: extraIds(ln) } : {}),
 });
 // Quote lines carry the bill line's discount (owner 07.12) so the till shows the server's discounted price.
-const requestLines = (lines) => lines.map(({ line: ln }) => {
-  const off = ln.discount_pct ? ln : S.mode === 'express' && S.off ? { discount_pct: S.off.pct, discount_reason: S.off.reason } : null;
-  return off ? { ...lineBody(ln), discount_pct: off.discount_pct, discount_reason: off.discount_reason } : lineBody(ln);
-});
+const requestLines = (lines) => lines.map(({ line: ln }) => (
+  ln.discount_pct ? { ...lineBody(ln), discount_pct: ln.discount_pct, discount_reason: ln.discount_reason }
+    : S.mode === 'express' && ln.off ? { ...lineBody(ln), own: ownBody(ln.off) } : lineBody(ln)));
+/** A discount as the server is asked for it: by its name in the office, or a percentage with a reason. */
+const askBody = (o) => (o.id ? { pct: o.pct, discount_id: o.id } : { pct: o.pct, reason_code: o.reason, ...(o.reason === 'OTHER' ? { reason_text: o.text.trim() } : {}) });
+/** A counter line's own discount (``line.off``), in place of the sale's; 0 % = this line goes without. */
+const ownBody = (o) => (o.pct ? askBody(o) : { pct: null });
+/** The counter's own discount: the server says what each product takes of it. */
+const counterOff = () => (S.mode === 'express' && S.off ? { discount: askBody(S.off) } : {});
 /** What the counter's hidden bill was written from: the goods and whether they are taken along. */
-const counterSig = () => JSON.stringify([S.registerId, S.away, (S.walkin[S.registerId] || []).map(lineBody)]);
-const cartSig = (lines) => JSON.stringify([S.registerId, S.mode === 'tables' ? [S.order?.id, S.order?.version] : null, requestLines(lines)]);
+const counterSig = () => JSON.stringify([S.registerId, S.away, (S.walkin[S.registerId] || []).map((ln) => JSON.stringify(lineBody(ln))).sort()]);
+/** The same with every discount in it: what has to be on the hidden bill before anybody pays it. */
+const saleSig = () => JSON.stringify([counterSig(), counterOff(), (S.walkin[S.registerId] || []).map((ln) => [ln.line_id, ln.off ? ownBody(ln.off) : null])]);
+const ownOffs = () => (S.walkin[S.registerId] || []).filter((ln) => ln.off);
+const anyOff = () => S.mode === 'express' && Boolean(S.off || ownOffs().length);
+const cartSig = (lines) => JSON.stringify([S.registerId, S.mode === 'tables' ? [S.order?.id, S.order?.version] : counterOff(), requestLines(lines)]);
 const paymentLocked = () => Boolean(
   (S.payment && ['sending', 'unconfirmed'].includes(S.payment.state))
   || (S.refund && ['sending', 'unconfirmed'].includes(S.refund.state))
@@ -508,8 +519,25 @@ function changeQuantity(p, lineId, delta) {
   });
 }
 
+/** The office took the counter's discount out of use: the sale goes on without it, and the person sees why the sum changed. */
+function dropOff() {
+  const own = ownOffs(), name = own.length ? null : S.off?.name;
+  S.off = null; S.offLost = false; for (const ln of own) delete ln.off;
+  soldOutNotice(own.length ? 'Kontor on soodustusi muutnud. Summa on nüüd ilma soodustuseta, vali vajadusel uuesti.'
+    : `Soodustus${name ? ` „${name}“` : ''} siin enam ei kehti. Summa on nüüd ilma selleta.`); cartChanged();
+}
+
+/** A manager's word was for the sale as it stood. */
+function loseApproved(gone) {
+  let lost = false;
+  if (S.mode === 'express' && S.off?.approved && gone(S.off)) { S.off = null; S.offLost = true; lost = true; for (const ln of ownOffs()) if (!ln.off.pct) delete ln.off; }
+  if (S.mode === 'express') for (const ln of ownOffs()) if (ln.off.approved && gone(ln.off)) { delete ln.off; S.offLost = true; lost = true; }
+  if (lost) announce('Korv muutus: juhataja soodustus vajab uut kinnitust.');
+  return lost;
+}
+
 function cartChanged() {
-  if (S.off?.approved && S.off.sig !== counterSig()) { S.off = null; S.offLost = true; announce('Korv muutus: juhataja soodustus vajab uut kinnitust.'); }
+  loseApproved((o) => o.sig !== counterSig());
   saveBasket(); drawBasket(); scheduleQuote(); }   // saved at once, drawn when no button is held
 
 // ------------------------------------------------- kitchen note per line
@@ -634,10 +662,28 @@ async function openExtrasDialog(p, lineId) {
 const DISCOUNT_PCTS = [5, 10, 15, 20, 25, 50, 100];
 const DISCOUNT_REASONS = [['STAFF', 'Töötaja'], ['REGULAR', 'Püsiklient'], ['COMPLAINT', 'Heastamine'],
   ['PROMO', 'Kampaania'], ['OTHER', 'Muu põhjus']];
-const discountLabel = (d) => (d.discount_reason === 'OTHER' && d.discount_text) || (DISCOUNT_REASONS.find(([c]) => c === d.discount_reason)?.[1] || '').toLowerCase();
+const discountLabel = (d) => d.discount_name || (d.discount_reason === 'OTHER' && d.discount_text) || (DISCOUNT_REASONS.find(([c]) => c === d.discount_reason)?.[1] || '').toLowerCase();
 const discountLimit = () => S.discounting?.order?.discount_free_pct ?? S.order?.discount_free_pct ?? 10;
-const discountNeedsApproval = (pct) => AUTH.mode === 'server' && pct > discountLimit()
-  && !(AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
+const isManager = () => (AUTH.me?.roles || []).some((r) => r === 'manager' || r === 'owner');
+const needsManager = (d, pct) => AUTH.mode === 'server' && !isManager() && (d.named ? d.named.needs_manager : pct > discountLimit());
+/** The most the office lets a product be put down (owner 30.12): 0 = never. */
+const mostOff = (pid) => product(pid)?.discount_max_pct ?? 100;
+const isFor = (n, pid) => !n.product_ids || n.product_ids.includes(pid);
+/** The bill's own discount to show on its button: every line that may have it has the same one. */
+function billOff(lines) {
+  const given = lines.filter((x) => x.discount_pct); const top = given.sort((a, b) => b.discount_pct - a.discount_pct)[0];
+  if (!top) return null;
+  const same = (x) => (x.discount_name || null) === (top.discount_name || null) && x.discount_reason === top.discount_reason;
+  const named = S.discounts.find((n) => n.name === top.discount_name);
+  return lines.every((x) => (x.discount_pct ? same(x) && x.discount_pct === Math.min(top.discount_pct, mostOff(x.product_id))
+    : !mostOff(x.product_id) || (named && !isFor(named, x.product_id)))) ? top : null;
+}
+/** The named discounts that mean something here: on this line, or for at least one product of the bill. */
+const namedFor = (d) => S.discounts.filter((n) => (d.whole ? d.goods.some((pid) => mostOff(pid) && isFor(n, pid))
+  : isFor(n, d.product.id) && (n.up_to ? mostOff(d.product.id) > 0 : n.pct <= mostOff(d.product.id))));
+const namedOf = (line) => S.discounts.find((n) => n.name === line?.discount_name) || null;
+/** What the person has chosen, as ``askBody`` wants it. */
+const chosen = (d, pct) => ({ pct, id: d.named?.id, name: d.named?.name, reason: d.reason, text: d.text });
 
 function openDiscountDialog(p, lineId) {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne arve muutmist.'); return; }
@@ -645,7 +691,8 @@ function openDiscountDialog(p, lineId) {
   const cur = findLine(lineId);
   if (!cur) return;
   S.discounting = { orderId: S.order.id, product: p, lineId, name: lineName(p, cur), pct: cur.discount_pct || null, reason: cur.discount_reason || '',
-    text: cur.discount_text || '', approverId: '', approverPin: '', approvalId: null, state: 'edit', error: '', had: Boolean(cur.discount_pct) };
+    text: cur.discount_text || '', approverId: '', approverPin: '', approvalId: null, state: 'edit', error: '', had: Boolean(cur.discount_pct),
+    named: namedOf(cur), other: Boolean(cur.discount_pct && !cur.discount_name) };
   openModal((c) => renderDiscount(c));
 }
 
@@ -656,11 +703,11 @@ async function openBillDiscount() {
   const counter = S.mode === 'express';
   if (!counter && S.order?.status !== 'open') return;
   const lines = counter ? [] : S.order.lines;
-  const same = counter ? S.off && { discount_pct: S.off.pct, discount_reason: S.off.reason, discount_text: S.off.text }
-    : lines.every((x) => x.discount_pct && x.discount_pct === lines[0].discount_pct && x.discount_reason === lines[0].discount_reason) ? lines[0] : null;
+  const same = counter ? offLine() : billOff(lines);
   const d = { whole: true, counter, order: null, orderId: S.order?.id, pct: same?.discount_pct || null, reason: same?.discount_reason || '',
     text: same?.discount_text || '', approverId: '', approverPin: '', approvalId: null, state: 'edit', error: '',
-    replaces: !same && lines.some((x) => x.discount_pct), had: Boolean(same) || lines.some((x) => x.discount_pct) };
+    replaces: counter ? ownOffs().length > 0 : !same && lines.some((x) => x.discount_pct), had: Boolean(same) || lines.some((x) => x.discount_pct) || (counter && ownOffs().length > 0),
+    named: namedOf(same), other: Boolean(same && !same.discount_name), goods: [...new Set(cartLines().map(({ product: p }) => p.id))] };
   if (counter) {
     // The server's hidden bill of this counter: the discount and a manager's word are given on it.
     openModal((c) => c.replaceChildren(stateBox('busy', 'Valmistan arvet…')));
@@ -674,6 +721,36 @@ async function openBillDiscount() {
   openModal((c) => renderDiscount(c));
 }
 
+/** At the counter the same dialog says what the discount is for: the whole sale or one line of it (owner 30.12). */
+function discountTargets(d, busy) {
+  const lines = cartLines(); if (!d.counter || lines.length < 2) return null;
+  const box = el('div', 'discount-for'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Millele soodustus antakse');
+  const one = (text, on, pick, off, can = true) => {
+    const b = el('button', on ? 'selected' : null); b.type = 'button'; b.setAttribute('aria-pressed', String(on)); b.disabled = busy || !can;
+    b.append(el('strong', null, text), ...(off ? [el('span', null, off)] : [])); b.addEventListener('click', pick); box.append(b); return b;
+  };
+  const go = (next) => { S.discounting = { ...d, pct: null, reason: '', text: '', named: null, other: false, approvalId: null, state: 'edit', error: '', ...next }; renderDiscount($('modal-content')); };
+  const fill = (o) => ({ pct: o?.discount_pct || null, reason: o?.discount_reason || '', text: o?.discount_text || '', named: namedOf(o), other: Boolean(o && !o.discount_name), had: Boolean(o) });
+  one('Kogu müük', d.whole, () => go({ whole: true, product: null, lineId: null, ...fill(offLine()), had: Boolean(S.off || ownOffs().length) }), S.off ? `−${S.off.pct} %` : '').dataset.for = 'all';
+  for (const { product: p, line, quantity } of lines) {
+    const off = counterLineOff(line), most = mostOff(p.id);
+    one(`${quantity > 1 ? `${quantity} × ` : ''}${lineName(p, line)}`, !d.whole && d.lineId === line.line_id,
+      () => go({ whole: false, product: p, lineId: line.line_id, name: lineName(p, line), ...fill(off) }), off ? `−${off.discount_pct} %` : most ? '' : 'soodustuseta', most > 0 || Boolean(off)).dataset.for = String(line.line_id);
+  }
+  return box;
+}
+
+const asLine = (o, pct = o.pct) => ({ discount_pct: pct, discount_name: o.name, discount_reason: o.reason, discount_text: o.text });
+/** What a counter line is put down by: its own discount, else its share of the sale's. */
+function counterLineOff(ln) {
+  if (ln.off) return ln.off.pct ? asLine(ln.off) : null;
+  const named = S.off?.id ? S.discounts.find((n) => n.id === S.off.id) : null;
+  const pct = S.off && (!named || isFor(named, ln.product_id)) ? Math.min(S.off.pct, mostOff(ln.product_id)) : 0;
+  return pct ? asLine(S.off, pct) : null;
+}
+
+const offLine = () => S.off && asLine(S.off);
+
 async function submitBillDiscount(pct) {
   const d = S.discounting;
   if (!d || d.state === 'sending') return;
@@ -681,8 +758,8 @@ async function submitBillDiscount(pct) {
   S.orderQueue = S.orderQueue.then(async () => {
     const o = d.counter ? d.order : S.order;
     if (!o || (!d.counter && o.id !== d.orderId)) { d.state = 'error'; d.error = 'arve on vahetunud'; draw(); return; }
-    const want = pct ? { version: o.version, pct, reason_code: d.reason, ...(d.reason === 'OTHER' ? { reason_text: d.text.trim() } : {}) } : { version: o.version, pct: null };
-    const asks = Boolean(pct) && discountNeedsApproval(pct);
+    const want = pct ? { version: o.version, ...askBody(chosen(d, pct)) } : { version: o.version, pct: null };
+    const asks = Boolean(pct) && needsManager(d, pct);
     d.state = 'sending'; d.error = ''; draw();
     S.orderBusy = true;
     try {
@@ -694,18 +771,20 @@ async function submitBillDiscount(pct) {
       }
       const { data } = await api(`/api/v1/orders/${o.id}/discount`, { method: 'PUT', body: want, headers });
       if (d.counter) {
-        S.off = pct ? { pct, reason: d.reason, text: d.reason === 'OTHER' ? d.text.trim() : '', approved: asks, sig: counterSig(), orderId: data.id, version: data.version } : null;
-        S.offLost = false;
+        S.off = pct ? { ...chosen(d, pct), text: d.reason === 'OTHER' ? d.text.trim() : '', approved: asks, sig: counterSig() } : null;
+        S.offLost = false; for (const ln of ownOffs()) delete ln.off;               // the server put it on every line
+        S.written = { ...S.written, sig: saleSig(), orderId: data.id, version: data.version };
       } else if (S.order?.id === data.id) S.order = data;
       S.discounting = null; closeModal();
-      const said = pct ? `Soodustus ${pct} % antud kogu arvele.` : 'Soodustus eemaldatud kogu arvelt.';
+      const without = [...new Set(data.lines.filter((x) => !x.discount_pct).map((x) => product(x.product_id)?.name).filter(Boolean))];
+      const said = pct ? `${d.named ? `${d.named.name} ${pct} %` : `Soodustus ${pct} %`} antud${without.length ? `. Soodustuseta: ${without.join(', ')}.` : ' kogu arvele.'}` : 'Soodustus eemaldatud kogu arvelt.';
       if (d.counter) { announce(said); cartChanged(); } else setOrderMessage(said, 'ok');
     } catch (e) {
       d.state = 'error'; d.error = e.message;
       if (e instanceof ApiError && e.code === 'order_changed') {
         d.error = 'arvet muudeti vahepeal – vaata summa üle ja proovi uuesti';
-        if (d.counter) d.order = (await api(`/api/v1/orders/${o.id}`)).data; else { S.orderGen++; await reloadOrder(); }
-      }
+        if (d.counter) d.order = await writeCounterOrder(); else { S.orderGen++; await reloadOrder(); }
+      } else if (await refusedOff(e, d)) return;
       draw();
     } finally { d.approverPin = ''; S.orderBusy = false; }
     if (!d.counter) refreshTableView();
@@ -717,15 +796,45 @@ function renderDiscount(c) {
   const submit = d.whole ? submitBillDiscount : submitDiscount;
   c.replaceChildren();
   const busy = d.state === 'sending';
-  const title = el('h2', null, d.counter ? 'Soodustus kogu müügile' : d.whole ? 'Soodustus kogu arvele' : `Soodustus: ${d.name}`); title.id = 'dialog-title';
+  const title = el('h2', null, d.counter ? (d.whole ? 'Soodustus kogu müügile' : `Soodustus: ${d.name}`) : d.whole ? 'Soodustus kogu arvele' : `Soodustus: ${d.name}`); title.id = 'dialog-title';
   const limit = discountLimit();
-  c.append(title, el('p', 'muted', AUTH.mode === 'server' ? `Kuni ${limit} % annad ise, suurema soodustuse kinnitab teine juhataja.` : d.whole ? 'Soodustus kehtib kõigile praegustele ridadele.' : 'Soodustus kehtib selle rea kogu kogusele.'));
-  if (d.replaces) c.append(el('p', 'muted', 'Ridadel juba antud soodustused asendatakse sellega.'));
+  const most = d.whole ? 100 : mostOff(d.product.id); const named = namedFor(d);
+  const targets = discountTargets(d, busy);
+  c.append(title, ...(targets ? [targets] : []));
+  if (d.whole) {
+    const none = d.goods.filter((pid) => !mostOff(pid)).map((pid) => product(pid).name);
+    const less = d.goods.filter((pid) => mostOff(pid) > 0 && mostOff(pid) < 100).map((pid) => `${product(pid).name} kuni ${mostOff(pid)} %`);
+    const said = [none.length ? `Soodustuseta: ${none.join(', ')}.` : '', less.length ? `Piiriga: ${less.join(', ')}.` : ''].filter(Boolean).join(' ');
+    if (said) c.append(el('p', 'muted discount-less', said));
+  } else if (most < 100) c.append(el('p', 'muted discount-less', most ? `Sellele tootele on lubatud kuni ${most} %.` : 'Sellele tootele soodustust ei anta.'));
+  if (named.length) {
+    const list = el('div', 'discount-named'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Soodustused');
+    for (const n of named) {
+      const b = el('button', d.named?.id === n.id ? 'selected' : null); b.type = 'button'; b.dataset.discountId = String(n.id);
+      b.append(el('strong', null, n.name), el('span', null, `${n.up_to ? 'kuni ' : '−'}${n.pct} %`));
+      b.setAttribute('aria-pressed', String(d.named?.id === n.id)); b.disabled = busy;
+      b.addEventListener('click', () => {
+        d.named = n; d.other = false; d.reason = ''; d.approvalId = null; d.pct = n.up_to ? null : n.pct; d.state = 'edit';
+        if (!n.up_to && !needsManager(d, n.pct)) submit(n.pct); else renderDiscount(c);     // nothing left to say: one press gives it
+      });
+      list.append(b);
+    }
+    c.append(list);
+  }
+  const up = d.named?.up_to; const own = most > 0 && (!named.length || d.other);
+  if (named.length && most > 0 && !d.other) {
+    const b = el('button', 'secondary-btn', 'Muu soodustus'); b.type = 'button'; b.id = 'discount-other'; b.disabled = busy;
+    b.addEventListener('click', () => { d.other = true; d.named = null; d.pct = null; renderDiscount(c); });
+    c.append(b);
+  }
+  if (own) c.append(el('p', 'muted', AUTH.mode === 'server' ? `Kuni ${limit} % annad ise, suurema soodustuse kinnitab teine juhataja.` : d.whole ? 'Soodustus kehtib kõigile praegustele ridadele.' : 'Soodustus kehtib selle rea kogu kogusele.'));
+  if (d.replaces && d.whole) c.append(el('p', 'muted', 'Ridadel juba antud soodustused asendatakse sellega.'));
   const pcts = el('div', 'note-chips discount-pcts'); pcts.setAttribute('role', 'group'); pcts.setAttribute('aria-label', 'Protsent');
-  for (const v of DISCOUNT_PCTS) {
+  const roof = Math.min(most, up ? d.named.pct : 100);
+  for (const v of DISCOUNT_PCTS.includes(roof) ? DISCOUNT_PCTS.filter((x) => x <= roof) : [...DISCOUNT_PCTS.filter((x) => x < roof), roof]) {
     const b = el('button', d.pct === v ? 'selected' : null, v === 100 ? 'Tasuta (100 %)' : `${v} %`); b.type = 'button';
     b.dataset.pct = String(v); b.setAttribute('aria-pressed', String(d.pct === v)); b.disabled = busy;
-    b.addEventListener('click', () => { d.pct = v; d.approvalId = null; renderDiscount(c); });
+    b.addEventListener('click', () => { d.pct = v; d.approvalId = null; if (up && !needsManager(d, v)) submit(v); else renderDiscount(c); });
     pcts.append(b);
   }
   const reasons = el('div', 'note-chips discount-reasons'); reasons.setAttribute('role', 'group'); reasons.setAttribute('aria-label', 'Põhjus');
@@ -735,10 +844,11 @@ function renderDiscount(c) {
     b.addEventListener('click', () => { d.reason = code; d.approvalId = null; renderDiscount(c); });
     reasons.append(b);
   }
-  c.append(el('div', 'section-label', 'Protsent'), pcts, el('div', 'section-label', 'Põhjus (kohustuslik)'), reasons);
+  if (up) c.append(el('div', 'section-label', `${d.named.name}: vali protsent`), pcts);
+  if (own) c.append(el('div', 'section-label', 'Protsent'), pcts, el('div', 'section-label', 'Põhjus (kohustuslik)'), reasons);
   const ok = el('button', 'primary-btn', d.pct ? `Anna soodustus ${d.pct} %` : 'Vali protsent'); ok.type = 'button'; ok.id = 'discount-save';
-  const needs = () => discountNeedsApproval(d.pct || 0);
-  const valid = () => Boolean(d.pct) && Boolean(d.reason) && (d.reason !== 'OTHER' || d.text.trim().length >= 3)
+  const needs = () => Boolean(d.pct) && needsManager(d, d.pct);
+  const valid = () => Boolean(d.pct) && Boolean(d.named || d.reason) && (d.reason !== 'OTHER' || d.text.trim().length >= 3)
     && (!needs() || Boolean(d.approvalId) || approverReady(d));
   if (d.reason === 'OTHER') {
     const t = el('input', 'tender-input'); t.id = 'discount-text'; t.maxLength = 140; t.autocomplete = 'off';
@@ -751,7 +861,7 @@ function renderDiscount(c) {
   if (d.state === 'error') c.append(stateBox('error', `Soodustust ei salvestatud: ${d.error}`));
   ok.disabled = busy || !valid();
   ok.addEventListener('click', () => submit(d.pct));
-  c.append(ok);
+  if (own || needs()) c.append(ok);
   if (d.had) {
     const rm = el('button', 'secondary-btn', 'Eemalda soodustus'); rm.type = 'button'; rm.id = 'discount-remove'; rm.disabled = busy;
     rm.addEventListener('click', () => submit(null));
@@ -759,22 +869,32 @@ function renderDiscount(c) {
   }
 }
 
+/** The office has changed what may be given since this till last asked: ask again and show what holds now. */
+async function refusedOff(e, d) {
+  if (!(e instanceof ApiError && e.code === 'discount_refused')) return false;
+  d.error = 'kontor on soodustusi muutnud. Vali uuesti'; d.named = null; d.pct = null; d.other = false; d.approvalId = null;
+  try { await loadProducts(); } catch { /* the refusal stands; the lists are asked again later */ }
+  if (S.discounting === d) renderDiscount($('modal-content'));
+  return true;
+}
+
 /** Setting the same discount twice changes nothing, so a retry is always safe. */
 function submitDiscount(pct) {
   const d = S.discounting;
   if (!d || d.state === 'sending') return;
   S.orderQueue = S.orderQueue.then(async () => {
-    const o = S.order;
-    if (!o || o.id !== d.orderId) { d.state = 'error'; d.error = 'arve on vahetunud'; renderDiscount($('modal-content')); return; }
-    const want = pct ? { pct, reason_code: d.reason, ...(d.reason === 'OTHER' ? { reason_text: d.text.trim() } : {}) } : { pct: null };
+    const o = d.counter ? d.order : S.order, ln = d.counter ? findLine(d.lineId) : null;
+    const lineId = d.counter ? S.written?.ids?.[d.lineId] : d.lineId;       // the counter's line on the server's hidden bill
+    if (!o || (!d.counter && o.id !== d.orderId) || (d.counter && (!ln || !lineId))) { d.state = 'error'; d.error = 'arve on vahetunud'; renderDiscount($('modal-content')); return; }
+    const want = pct ? askBody(chosen(d, pct)) : { pct: null }, asks = Boolean(pct) && needsManager(d, pct);
     d.state = 'sending'; d.error = '';
     renderDiscount($('modal-content'));
     const headers = {};
-    if (pct && discountNeedsApproval(pct)) {
+    if (asks) {
       if (!d.approvalId) {
         try {
           const { data } = await api('/api/v1/auth/approvals', { method: 'POST', body: {
-            action: 'discount', ...approverBody(d), request: { order_id: o.id, product_id: d.product.id, line_id: d.lineId, ...want } } });
+            action: 'discount', ...approverBody(d), request: { order_id: o.id, product_id: d.product.id, line_id: lineId, ...want } } });
           d.approvalId = data.approval_id;
         } catch (e) {
           d.state = 'error'; d.error = `juhataja kinnitus ebaõnnestus: ${e.message}`;
@@ -785,17 +905,26 @@ function submitDiscount(pct) {
     }
     S.orderBusy = true;
     try {
-      const { data } = await api(`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`, { method: 'PUT', body: { version: o.version, line_id: d.lineId, ...want }, headers });
-      if (S.order?.id === data.id) S.order = data;
+      const { data } = await api(`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`, { method: 'PUT', body: { version: o.version, line_id: lineId, ...want }, headers });
+      if (d.counter) {
+        if (pct) ln.off = { ...chosen(d, pct), text: d.reason === 'OTHER' ? d.text.trim() : '', approved: asks, sig: counterSig() };
+        else if (S.off) ln.off = { pct: 0 }; else delete ln.off;
+        S.offLost = false; S.written = { ...S.written, sig: saleSig(), orderId: data.id, version: data.version };
+      } else if (S.order?.id === data.id) S.order = data;
       S.discounting = null; closeModal();
-      setOrderMessage(pct ? `Soodustus ${pct} % antud: ${d.name}.` : `Soodustus eemaldatud: ${d.name}.`, 'ok');
+      const said = pct ? `${d.named?.name || 'Soodustus'} ${pct} % antud: ${d.name}.` : `Soodustus eemaldatud: ${d.name}.`;
+      if (d.counter) { S.orderBusy = false; announce(said); cartChanged(); } else setOrderMessage(said, 'ok');
     } catch (e) {
       d.state = 'error'; d.error = e instanceof ApiError && e.code === 'order_changed' ? 'arvet muudeti teises seadmes – proovi uuesti' : e.message;
       d.approvalId = null;
-      if (e instanceof ApiError && e.code === 'order_changed') { S.orderGen++; await reloadOrder(); }
+      if (e instanceof ApiError && e.code === 'order_changed') {
+        if (d.counter) { d.error = 'arvet muudeti vahepeal – proovi uuesti'; d.order = await writeCounterOrder().catch((x) => { d.error = x.message; return d.order; }); }
+        else { S.orderGen++; await reloadOrder(); }
+      }
+      if (await refusedOff(e, d)) return;
       if (S.discounting === d) renderDiscount($('modal-content'));
     } finally { S.orderBusy = false; }
-    refreshTableView();
+    if (!d.counter) refreshTableView();
   }).catch(() => { S.orderBusy = false; });
 }
 
@@ -1147,11 +1276,12 @@ function scheduleQuote({ keep = false } = {}) {
   S.quoteTimer = setTimeout(async () => {
     try {
       const { data } = await api('/api/v1/sales/quote', { method: 'POST', body: { lines: requestLines(lines), register_id: S.registerId,
-        ...(S.mode === 'tables' && S.order ? { order_id: S.order.id } : {}) } });   // an open bill keeps its own prices
+        ...(S.mode === 'tables' && S.order ? { order_id: S.order.id } : counterOff()) } });   // an open bill keeps its own prices
       if (seq !== S.quoteSeq) return;
       S.quote = data; S.quoteSig = sig; S.quoteError = '';
     } catch (e) {
       if (seq !== S.quoteSeq) return;
+      if (anyOff() && e instanceof ApiError && e.code === 'discount_refused') { dropOff(); return; }
       S.quoteError = e.message;
       // Any basket change clears this timer and asks at once (scheduleQuote above).
       if (transient(e)) S.quoteTimer = setTimeout(retryQuote, QUOTE_RETRY_MS);
@@ -1179,7 +1309,7 @@ function saveBasket() {
 
 function basketRecord(lines) {
   // A product's first line is saved under its id, the next ones under "id:2", "id:3".
-  const qty = {}, price = {}, note = {}, extras = {}, seen = {};
+  const qty = {}, price = {}, note = {}, extras = {}, offs = {}, ids = {}, seen = {};
   for (const ln of lines) {
     const n = seen[ln.product_id] = (seen[ln.product_id] || 0) + 1;
     const k = n > 1 ? `${ln.product_id}:${n}` : String(ln.product_id);
@@ -1187,8 +1317,11 @@ function basketRecord(lines) {
     if (ln.unit_price_cents != null) price[k] = ln.unit_price_cents;
     if (ln.note) note[k] = ln.note;
     if (ln.extras?.length) extras[k] = extraIds(ln);
+    if (ln.off) offs[k] = ln.off;
+    if (S.written?.ids?.[ln.line_id]) ids[k] = S.written.ids[ln.line_id];
   }
-  return { v: 1, registerId: S.registerId, at: Date.now(), qty, price, note, extras, away: S.away, off: S.off };
+  const w = S.written?.sig === saleSig() ? { orderId: S.written.orderId, version: S.written.version, ids } : null;
+  return { v: 1, registerId: S.registerId, at: Date.now(), qty, price, note, extras, away: S.away, off: S.off, offs, written: w };
 }
 
 /** Remember this tab's screen; only the same person on the same register gets it back. */
@@ -1227,7 +1360,8 @@ function restoreBasket() {
 function putInBasket(rec) {
   if (!rec || rec.v !== 1 || rec.registerId !== S.registerId || typeof rec.at !== 'number'
       || Date.now() - rec.at > BASKET_MAX_AGE_MS || typeof rec.qty !== 'object' || !rec.qty) return 0;
-  const lines = [];
+  const lines = [], ids = {}; let whole = true;             // whole: every line is back as it was written
+  const okOff = (o) => (isInt(o?.pct, 1, 100) && (isInt(o.id, 1, 2147483647) || DISCOUNT_REASONS.some(([c]) => c === o.reason)) && typeof o.sig === 'string' ? o : null);
   for (const [k, n] of Object.entries(rec.qty)) {
     const p = product(Number(k.split(':')[0]));
     if (!p || !Number.isInteger(n) || n < 1 || n > 999) continue;
@@ -1243,12 +1377,16 @@ function putInBasket(rec) {
     if (Array.isArray(xs)) ln.extras = xs.filter((x) => p.extras?.includes(x) && product(x)).slice(0, MAX_EXTRAS);
     if (twinOf(lines, ln)) continue;
     ln.line_id = --lineIds;
+    const own = rec.offs?.[k];
+    if (own && (own.pct === 0 || okOff(own))) ln.off = own;
+    if (rec.written?.ids?.[k]) ids[ln.line_id] = rec.written.ids[k]; else whole = false;
     lines.push(ln);
   }
   S.walkin[S.registerId] = lines;
   S.away = lines.length > 0 && rec.away === true;
-  const o = rec.off;
-  S.off = lines.length && o && isInt(o.pct, 1, 100) && DISCOUNT_REASONS.some(([c]) => c === o.reason) && typeof o.sig === 'string' ? o : null;
+  S.off = lines.length ? okOff(rec.off) : null;
+  S.written = whole && rec.written && UUID_RE.test(rec.written.orderId || '') && Number.isInteger(rec.written.version)
+    ? { sig: saleSig(), orderId: rec.written.orderId, version: rec.written.version, ids } : null;
   S.expressOrderId = lines.length && UUID_RE.test(rec.orderId || '') ? rec.orderId : null;
   return lines.length;
 }
@@ -1345,6 +1483,42 @@ function setAway(on) {
   S.away = on; cartChanged();
   announce(on ? 'Kaasa' : 'Kohapeal');
 }
+/** How many sit at the table (owner 30.12): two presses, asked by nobody. The kitchen sees it and an even share starts from it. */
+let guestsOpen = null;                          // the bill whose number is being chosen
+function drawGuests() {
+  const o = S.mode === 'tables' ? S.order : null, b = $('guests-button'), pick = $('guests-pick');
+  b.hidden = !o; if (!o) { guestsOpen = null; pick.hidden = true; return; }
+  if (guestsOpen !== o.id) guestsOpen = null;
+  const can = o.status === 'open' && !o.part_of && !paymentLocked();
+  b.textContent = `Külalisi: ${o.guests ?? '–'}`; b.disabled = !can; b.setAttribute('aria-expanded', String(Boolean(guestsOpen)));
+  if (!can) guestsOpen = null;
+  pick.hidden = !guestsOpen; if (pick.hidden || pick.dataset.for === `${o.id}:${o.guests}`) return;
+  pick.dataset.for = `${o.id}:${o.guests}`;
+  const one = (text, n, label) => { const x = el('button', null, text); x.type = 'button'; x.setAttribute('aria-label', label); x.setAttribute('aria-pressed', String(o.guests === n)); x.addEventListener('click', () => setGuests(n)); return x; };
+  const more = el('input'); more.id = 'guests-more'; more.inputMode = 'numeric'; more.maxLength = 3; more.autocomplete = 'off'; more.placeholder = '10+'; more.setAttribute('aria-label', 'Külaliste arv, kui neid on üle 9');
+  if (o.guests > 9) more.value = String(o.guests);
+  more.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); more.blur(); } });
+  more.addEventListener('change', () => { const n = Number(more.value.trim()); if (Number.isInteger(n) && n >= 1 && n <= 200) setGuests(n); else if (more.value.trim()) { more.value = ''; announce('Külalisi saab olla 1 kuni 200'); more.placeholder = '1–200'; } });
+  pick.replaceChildren(...Array.from({ length: 9 }, (_, i) => one(String(i + 1), i + 1, `${i + 1} külalist`)), more, ...(o.guests ? [one('Eemalda', null, 'Eemalda külaliste arv')] : []));
+}
+function setGuests(n) {
+  const gen = S.orderGen; guestsOpen = null; drawGuests();
+  S.orderQueue = S.orderQueue.then(async () => {
+    const o = S.order;
+    if (gen !== S.orderGen || !o || paymentLocked()) return;
+    S.orderBusy = true;
+    try {
+      const { data } = await api(`/api/v1/orders/${o.id}/guests`, { method: 'PUT', body: { version: o.version, guests: n } });
+      if (S.order?.id === data.id) S.order = data;
+      announce(n ? `Külalisi ${n}` : 'Külaliste arv eemaldatud');
+    } catch (e) {
+      S.orderGen++; await reloadOrder();                 // the answer may be lost although the number is written
+      if (S.order && S.order.guests !== n) setOrderMessage(e instanceof ApiError && e.code === 'order_changed'
+        ? 'Arvet muudeti teises seadmes – näitan värsket arvet. Vali külaliste arv uuesti.' : `Külaliste arvu ei salvestatud: ${e.message}`, 'error');
+    } finally { S.orderBusy = false; }
+    refreshTableView();
+  }).catch(() => { S.orderBusy = false; });
+}
 const drawBasket = () => whenReleased(renderBasket);
 const drawTables = () => whenReleased(renderTableGrid);
 const drawTickets = () => whenReleased(renderTicketGrid);
@@ -1361,7 +1535,7 @@ function renderBasket() {
   $('basket-title').textContent = !tableMode ? 'Kiirmüük'
     : S.order ? `${S.order.table_name} · arve` : S.tableId ? 'Avan arvet…' : 'Vali laud';
   $('basket-count').textContent = String(lines.reduce((n, x) => n + x.quantity, 0));
-  drawDining();
+  drawDining(); drawGuests();
   const box = $('basket-items');
   box.replaceChildren();
   if (!lines.length) {
@@ -1424,12 +1598,12 @@ function renderBasket() {
       }, `${name}: ${nextCourse(p.id, course) ? `käik ${nextCourse(p.id, course)} (ootab)` : 'kohe kööki'}`));
       acts.append(cb);
     }
-    const disc = line.discount_pct ? line : null;
+    const disc = tableMode ? (line.discount_pct ? line : null) : counterLineOff(line);
     if (tableMode && S.order) {   // owner 07.12: % off this line with a reason
-      const db = el('button', `discount-btn${disc ? ' has-discount' : ''}`, disc ? `−${disc.discount_pct} %` : 'Soodustus'); db.type = 'button';
+      const db = el('button', `discount-btn${disc ? ' has-discount' : ''}`, disc ? `−${disc.discount_pct} %` : mostOff(p.id) ? 'Soodustus' : 'Soodustuseta'); db.type = 'button';
       db.dataset.discount = String(p.id);
       db.setAttribute('aria-label', `Soodustus: ${name}`);
-      db.disabled = S.orderBusy;
+      db.disabled = S.orderBusy || (!disc && !mostOff(p.id));
       db.addEventListener('click', () => openDiscountDialog(p, line.line_id));
       acts.append(db);
     }
@@ -1572,14 +1746,14 @@ function renderTotals() {
   split.textContent = partly ? 'Jäägi tasumine' : S.mode === 'tables' ? 'Jaga arve' : 'Osamaksed ja makseviisid';
   split.disabled = pay.disabled && !resuming;
   const all = S.mode === 'tables' ? S.order?.lines || [] : [];
-  const off = S.mode === 'express' ? S.off && { discount_pct: S.off.pct, discount_reason: S.off.reason, discount_text: S.off.text }
-    : all.length && all.every((x) => x.discount_pct && x.discount_pct === all[0].discount_pct) ? all[0] : null;
+  const off = S.mode === 'express' ? offLine() : billOff(all);
+  const none = !off && !all.some((x) => x.discount_pct) && lines.length > 0 && lines.every(({ product: p }) => !mostOff(p.id));
   drawParked();
   const give = $('bill-discount');
   give.hidden = !tills || !lines.length || partly || resuming || !can('orders');
-  give.disabled = S.orderBusy || paymentLocked();
+  give.disabled = S.orderBusy || paymentLocked() || none;
   give.classList.toggle('has-discount', Boolean(off));
-  give.textContent = off ? `−${off.discount_pct} % · ${discountLabel(off)}` : S.offLost && S.mode === 'express' ? 'Küsi soodustusele uus kinnitus' : 'Arve soodustus';
+  give.textContent = off ? `−${off.discount_pct} % · ${discountLabel(off)}` : S.offLost && S.mode === 'express' ? 'Küsi soodustusele uus kinnitus' : none ? 'Soodustuseta' : 'Arve soodustus';
 }
 
 let drawerDrawn = '';
@@ -1706,6 +1880,37 @@ function activateMode(next) {
 /** What the tiles are built from: also the published menu's own order and names, and its warning. The price and „otsas“ are left out: paintProduct writes them on the tiles that stand. */
 const menuShape = () => JSON.stringify([S.menuKnown, S.menu, S.menuProblem, S.products.map((p) => ({ ...p, price_cents: 0, sold_out: false }))]);
 let menuDrawn = '';
+let looseTiles = () => [];
+/** How big the product buttons of this till are: its screen and its hands decide, so the till keeps it, not the office. */
+/** A long word on a narrow button breaks between syllables, with a hyphen: "Kaneeli-saiake", not "Kaneelisaia ke".
+    The places are empty elements (the hyphen is drawn by the style sheet), so the name itself stays as it was written. */
+const VOWEL = 'aeiouõäöüy';
+function softBreaks(word) {
+  const w = word.toLocaleLowerCase('et'); const at = [];
+  if (w.length < 8 || !/^\p{L}+$/u.test(w)) return at;
+  for (let i = 2; i < w.length - 2; i += 1) {
+    if (VOWEL.includes(w[i]) || !VOWEL.includes(w[i + 1])) continue;               // a part begins with one consonant and a vowel …
+    const pair = /^[bcdfgkpt][lr]$/.test(w[i - 1] + w[i]) && VOWEL.includes(w[i - 2]) ? i - 1 : i;     // … or with cr, kl, pr
+    if (pair >= 2 && [...w.slice(0, pair)].some((x) => VOWEL.includes(x))) at.push(pair);
+  }
+  return at;
+}
+function softName(label) {
+  const name = el('span', 'product-name');
+  for (const piece of label.split(/(\s+|-)/)) {
+    let from = 0;
+    for (const i of softBreaks(piece)) { name.append(piece.slice(from, i), el('i', 'soft')); from = i; }
+    name.append(piece.slice(from));
+  }
+  return name;
+}
+
+const TILE_SIZES = [['small', 'väikesed'], ['medium', 'keskmised'], ['large', 'suured']];
+let chosenSize = null;
+const tileSize = () => {
+  if (chosenSize == null) { try { chosenSize = localStorage.getItem('axar.one.tiles'); } catch { /* not kept here */ } }
+  return TILE_SIZES.some(([k]) => k === chosenSize) ? chosenSize : 'medium';
+};
 
 function renderProductGrid(root) {
   menuDrawn = menuShape();
@@ -1719,7 +1924,14 @@ function renderProductGrid(root) {
   const mark = el('button', `outline-button sold-out-toggle${S.markSoldOut ? ' active' : ''}`, S.markSoldOut ? 'Lõpeta saadavuse muutmine' : 'Toodete saadavus');
   mark.type = 'button'; mark.id = 'sold-out-mode'; mark.setAttribute('aria-pressed', String(S.markSoldOut));
   mark.addEventListener('click', () => { S.markSoldOut = !S.markSoldOut; const r = $('product-module'); const parent = r.parentNode; r.remove(); renderProductGrid(parent); });
-  toolbar.append(head, search, mark);
+  const size = el('button', 'outline-button tile-size'); size.type = 'button'; size.id = 'tile-size';
+  const says = () => { const [, word] = TILE_SIZES.find(([k]) => k === tileSize()); size.replaceChildren(el('span', 'tile-size-icon', '▦'), el('span', 'tile-size-word', `Nupud: ${word}`)); size.setAttribute('aria-label', `Nuppude suurus: ${word}`); size.title = 'Nuppude suurus sellel kassal'; };
+  size.addEventListener('click', () => {
+    const at = TILE_SIZES.findIndex(([k]) => k === tileSize()); chosenSize = TILE_SIZES[(at + 1) % TILE_SIZES.length][0];
+    try { localStorage.setItem('axar.one.tiles', chosenSize); } catch { /* this till cannot keep it: it holds until the page is closed */ }
+    grid.dataset.size = chosenSize; says();
+  });
+  says(); toolbar.append(head, search, size, mark);
   const note = el('p', 'sold-out-note', S.markSoldOut ? 'Puuduta toodet, mis on otsas – või otsas toodet, mis on jälle müügis. Muudatus kehtib kõigis selle koha kassades.' : '');
   note.id = 'sold-out-note'; note.setAttribute('role', 'status'); note.hidden = !S.markSoldOut;
   const cats = el('div', 'category-bar'); cats.id = 'category-bar';
@@ -1736,8 +1948,7 @@ function renderProductGrid(root) {
     const retry = el('button', 'outline-button', 'Proovi uuesti'); retry.type = 'button';
     retry.addEventListener('click', refreshSoldOut); warning.append(retry);
   }
-  wrapper.append(toolbar, warning, note, cats, grid);
-  root.append(wrapper);
+  grid.dataset.size = tileSize(); root.append(wrapper);
   // A published menu says its own groups; without one the groups stand as in the office, those without a group
   // of the office by name and „Muud“ last. Either way the grid and the buttons keep the same order.
   const layout = S.menu ? new Map(S.menu.layout.groups.map(g => [g.key, g])) : null;
@@ -1751,21 +1962,33 @@ function renderProductGrid(root) {
   const goods = S.products.filter((p) => !p.extra), extras = S.markSoldOut ? S.products.filter((p) => p.extra) : [];
   for (const p of goods) place.set(p.category, Math.min(place.get(p.category) ?? Infinity, p.category_place ?? Infinity));
   const groups = layout
-    ? [...layout.values()].map(g => ({key: 'menu:' + g.key, label: ancestry(g.key).map(x => x.label).join(' › ')}))
+    ? [...layout.values()].map(g => ({key: 'menu:' + g.key, label: ancestry(g.key).map(x => x.label).join(' › '), short: g.label, under: g.parent_key == null ? null : 'menu:' + g.parent_key}))
     : [...place.keys()].sort((a, b) => (place.get(a) === place.get(b) ? 0 : place.get(a) - place.get(b))
       || (a === 'Muud') - (b === 'Muud') || a.localeCompare(b, 'et')).map(c => ({key: c, label: c}));
   if (extras.length) groups.push({key: 'lisandid', label: 'Lisandid'});
+  const byId = new Map(S.products.map(p => [p.id, p]));
   const categories = [{key: 'Kõik', label: 'Kõik'}, ...groups];
   if (!categories.some(c => c.key === S.category)) S.category = 'Kõik';      // its last product is gone: no empty menu
-  for (const c of categories) {
-    const b = el('button', `category-btn${c.key === S.category ? ' active' : ''}`, c.label); b.type = 'button';
-    b.dataset.groupKey = c.key;
-    b.addEventListener('click', () => { S.category = c.key; cats.querySelectorAll('button').forEach(x => x.classList.toggle('active', x.dataset.groupKey === c.key)); filterProducts(); });
-    cats.append(b);
-  }
-  const byId = new Map(S.products.map(p => [p.id, p]));
+  // The groups of the menu stand in one row; the groups inside the chosen one come under it.
+  const under = el('div', 'category-bar sub'); under.id = 'subcategory-bar';
+  const above = (key) => groups.find((g) => g.key === key)?.under ?? null;
+  const rootOf = (key) => { let k = key; while (above(k) != null) k = above(k); return k; };
+  const mark2 = () => {
+    const root = rootOf(S.category), kids = groups.filter((g) => g.under != null && g.under === (groups.some((x) => x.under === S.category) ? S.category : above(S.category)));
+    cats.querySelectorAll('button').forEach((x) => { x.classList.toggle('active', x.dataset.groupKey === root); x.setAttribute('aria-pressed', String(x.dataset.groupKey === root)); });
+    const up = kids[0]?.under;
+    under.replaceChildren(...(up ? [{ key: up, label: 'Kõik siin' }, ...kids.map((g) => ({ key: g.key, label: g.short }))] : []).map(tab)); under.hidden = !up;
+    under.querySelectorAll('button').forEach((x) => { x.classList.toggle('active', x.dataset.groupKey === S.category); x.setAttribute('aria-pressed', String(x.dataset.groupKey === S.category)); });
+  };
+  const tab = (c) => {
+    const b = el('button', 'category-btn', c.short && c.under == null ? c.short : c.label); b.type = 'button'; b.dataset.groupKey = c.key;
+    b.addEventListener('click', () => { S.category = c.key; mark2(); filterProducts(); });
+    return b;
+  };
+  cats.append(...categories.filter((c) => c.under == null).map(tab)); mark2();
   const at = new Map(groups.map((g, i) => [g.key, i]));
-  const tone = new Map(groups.map((g, i) => [g.key, ICONS[g.key]?.[1] || TONES[i % TONES.length]]));
+  const own = layout ? groupTones(S.menu.layout) : null;
+  const tone = new Map(groups.map((g, i) => [g.key, own?.get(g.key.slice(5)) || ICONS[g.key]?.[1] || TONES[i % TONES.length]]));
   // The order inside a group: as published, else by name. A product whose offer is gone has no tile (never invent a price).
   const entries = layout
     ? S.menu.layout.placements.map(placement => ({p: byId.get(placement.product_id), placement, group: 'menu:' + placement.group_key}))
@@ -1775,10 +1998,9 @@ function renderProductGrid(root) {
       .sort((a, b) => at.get(a.group) - at.get(b.group) || a.p.name.localeCompare(b.p.name, 'et') || a.p.id - b.p.id);
   entries.push(...extras.map(p => ({p, placement: null, group: 'lisandid'})));
   let shown = null;
-  for (const {p, placement, group} of entries) {
-    if (group !== shown) { shown = group; const h = el('h3', 'menu-group', groups[at.get(group)].label); h.dataset.group = group; grid.append(h); }
+  const tileOf = ({p, placement, group}) => {
     const label = placement ? placement.label : p.name;
-    const b = el('button', 'product'); b.dataset.tone = tone.get(group); b.dataset.group = group; b.type = 'button';
+    const b = el('button', 'product'); b.dataset.tone = placement?.tone || tone.get(group); b.dataset.group = group; b.type = 'button';
     b.dataset.product = String(p.id); b.dataset.category = placement ? p.category : group; b.dataset.name = p.name.toLocaleLowerCase('et');
     b.dataset.label = label.toLocaleLowerCase('et');
     if (placement) {
@@ -1787,11 +2009,22 @@ function renderProductGrid(root) {
     }
     b.dataset.sku = (p.sku || '').toLocaleLowerCase('et');
     b.dataset.codes = [p, ...(p.variants ? variantsOf(p) : [])].flatMap((x) => x.barcodes).join(' ');
-    b.append(el('span', 'product-name', label), el('span', 'product-price'), el('span', 'product-left'));
+    b.append(softName(label), el('span', 'product-price'), el('span', 'product-left'));
     b.addEventListener('click', () => addProduct(p.id));
-    grid.append(b);
     paintProduct(p, b);
+    return b;
+  };
+  for (const x of entries) {
+    if (x.group !== shown) { shown = x.group; const h = el('h3', 'menu-group', groups[at.get(shown)].label); h.dataset.group = shown; grid.append(h); }
+    grid.append(tileOf(x));
   }
+  // On sale here, but the office gave it no button: the search finds it, and its „otsas“ can be marked.
+  const placed = new Set(layout ? S.menu.layout.placements.map((x) => x.product_id) : []);
+  const loose = !layout ? [] : goods.filter((p) => !placed.has(p.id) && !(p.variant_of_id && byId.has(p.variant_of_id)))
+    .sort((a, b) => a.name.localeCompare(b.name, 'et') || a.id - b.id);
+  tone.set('nuputa', 'plain');
+  looseTiles = () => loose.map((p) => tileOf({ p, placement: null, group: 'nuputa' }));
+  wrapper.append(toolbar, warning, note, cats, under, grid);
   input.addEventListener('input', filterProducts);
   input.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || event.isComposing || event.repeat) return;
@@ -1854,9 +2087,11 @@ function filterProducts() {
   if (!input) return;
   const q = input.value.toLocaleLowerCase('et').trim();
   let visible = 0;
+  const wanted = Boolean(q) || S.markSoldOut, there = document.querySelectorAll('#product-grid .product[data-group="nuputa"]');
+  if (wanted && !there.length) $('product-grid').append(...looseTiles()); else if (!wanted) there.forEach((b) => b.remove());
   document.querySelectorAll('#product-grid .product').forEach((b) => {
     const inGroup = S.category === 'Kõik' || (S.menu ? (b.dataset.groupPath || b.dataset.group).split(' ').includes(S.category) : S.category === b.dataset.category);
-    const ok = inGroup && (b.dataset.name.includes(q) || b.dataset.label.includes(q) || b.dataset.sku.includes(q)
+    const ok = (inGroup || (b.dataset.group === 'nuputa' && q)) && (b.dataset.name.includes(q) || b.dataset.label.includes(q) || b.dataset.sku.includes(q)
       || (q.length >= 4 && b.dataset.codes.split(' ').some((c) => c.startsWith(q))));
     b.hidden = !ok; if (ok) visible++;
   });
@@ -1907,14 +2142,39 @@ function renderTables() {
   if (AUTH.mode === 'demo') section.append(el('div', 'demo-banner', identityNote()));
   const msg = el('div', 'order-message'); msg.id = 'order-message'; msg.setAttribute('role', 'status');
   const grid = el('div', 'table-grid'); grid.id = 'table-grid';
-  section.append(msg, grid);
+  section.append(msg, tableJump(), grid);
   root.append(section);
   renderTableGrid();
   renderProductGrid(root);
   refreshTables();
 }
 
+/** Many tables: the number and Enter open one, also when it stands far down the map. */
+const MANY_TABLES = 12;
+function tableJump() {
+  const box = el('div', 'table-jump'); box.id = 'table-jump'; box.hidden = S.tables.length < MANY_TABLES;
+  const lab = el('label', null, 'Ava laud numbriga'); lab.htmlFor = 'table-nr';
+  const nr = el('input'); nr.id = 'table-nr'; nr.autocomplete = 'off'; nr.inputMode = 'numeric'; nr.maxLength = 20; nr.placeholder = 'nt 12';
+  const said = el('span', 'jump-found'); said.setAttribute('role', 'status');
+  nr.addEventListener('input', () => { said.textContent = ''; });
+  nr.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || ev.isComposing) return;
+    ev.preventDefault();
+    const q = nr.value.trim().toLowerCase(); if (!q) return;
+    const digits = (x) => x.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+    const exact = S.tables.filter((t) => t.name.toLowerCase() === q || t.code.toLowerCase() === q);
+    const found = exact.length ? exact : S.tables.filter((t) => /^\d+$/.test(q) && digits(t.name) === digits(q));
+    const go = (t) => { nr.value = ''; said.replaceChildren(); nr.blur(); selectTable(t.id); };
+    if (found.length === 1) { go(found[0]); return; }
+    // „Laud 1“ and „Terrass 1“: the waiter says which.
+    said.replaceChildren(...(found.length ? found.map((t) => { const b = el('button', 'secondary-btn', t.name); b.type = 'button'; b.addEventListener('click', () => go(t)); return b; }) : ['Sellist lauda pole']));
+    if (!found.length) nr.select();
+  });
+  box.append(lab, nr, said); return box;
+}
+
 function renderTableGrid() {
+  const jump = $('table-jump'); if (jump) jump.hidden = S.tables.length < MANY_TABLES;
   const grid = $('table-grid');
   if (!grid) return;
   grid.replaceChildren();
@@ -1939,7 +2199,7 @@ function renderTableGrid() {
     const word = [{ paying: 'Osaliselt tasutud', ready: 'Valmis – vii lauda', kitchen: 'Köögis', open: 'Arve avatud' }[state],
       state === 'ready' && o.cooking ? 'köögis veel' : '', paid && state !== 'paying' ? 'Osaliselt tasutud' : ''].filter(Boolean).join(' · ');
     const head = el('strong', null, tb.name);
-    b.append(head, el('small', null, o ? `${word} · ${o.bills > 1 ? `${o.bills} arvet · ` : ''}${count} tk${mins != null ? ` · ${mins} min` : ''}` : `Vaba${tb.seats ? ` · ${tb.seats} kohta` : ''}`));
+    b.append(head, el('small', null, o ? `${word} · ${o.bills > 1 ? `${o.bills} arvet · ` : ''}${o.guests ? `${o.guests} külalist · ` : ''}${count} tk${mins != null ? ` · ${mins} min` : ''}` : `Vaba${tb.seats ? ` · ${tb.seats} kohta` : ''}`));
     b.setAttribute('aria-label', `${tb.name}: ${o ? `${word}, ${count} toodet` : 'vaba'}${tb.seats ? `, ${tb.seats} kohta` : ''}`);
     b.addEventListener('click', () => selectTable(tb.id));
     grid.append(b);
@@ -1964,7 +2224,7 @@ function syncTableSummary() {
   if (!tb) return;
   const others = (S.order.bills || []).filter((x) => x.id !== S.order.id);    // guests' own bills at the same table
   const count = S.order.lines.reduce((n, l) => n + l.quantity, 0);
-  tb.open_order = { ...(tb.open_order || { state: 'open', opened_at: new Date().toISOString() }), versions: billVersions(S.order), bills: others.length + 1,
+  tb.open_order = { ...(tb.open_order || { state: 'open', opened_at: new Date().toISOString() }), versions: billVersions(S.order), bills: others.length + 1, guests: S.order.guests,
     ...(others.length ? {} : { id: S.order.id, version: S.order.version, status: S.order.status }),
     item_count: others.reduce((n, x) => n + x.item_count, count) };
 }
@@ -2349,6 +2609,7 @@ function renderTicketGrid() {
     if (started) name.append(el('span', 'ticket-kind started', 'TÖÖS'));
     if (tk.express) { const k = el('span', `ticket-kind${tk.away ? ' away' : ''}`, tk.away ? 'KAASA' : 'LETT'); name.append(k, `Tellimus #${tk.ticket_no}`); }
     else name.append(`${tk.table_name} · #${tk.ticket_no}`);
+    if (tk.guests) name.append(el('span', 'ticket-moved ticket-guests', `${tk.guests} külalist`));
     if (tk.moved_from) name.append(el('span', 'ticket-moved', `enne ${tk.moved_from}`));   // F66: the bill moved
     head.append(name, age);
     const list = el('ul', 'ticket-list');
@@ -3250,11 +3511,9 @@ async function openBillPayment(method = 'cash', split = false, how = 'sum') {
 
 /** The counter's basket on the server's hidden bill, with its discount. A partly paid bill keeps its frozen lines. */
 async function writeCounterOrder() {
-  const lines = cartLines().map(({ line }) => lineBody(line));
-  const sig = counterSig();
+  const mine = cartLines().map(({ line }) => line), lines = mine.map(lineBody);
   let { data: order } = await api(`/api/v1/registers/${S.registerId}/express-order`, { method: 'POST' });
-  const off = S.off;
-  const written = off && off.sig === sig && off.orderId === order.id && off.version === order.version;
+  const written = S.written && S.written.sig === saleSig() && S.written.orderId === order.id && S.written.version === order.version;
   if (order.status === 'open' && !written) {
     if (!lines.length) throw new Error('ostukorv on tühi');
     // An earlier try may have left its lines on the hidden bill: each one is used again for a line of the same product.
@@ -3264,15 +3523,38 @@ async function writeCounterOrder() {
       return at < 0 ? ln : { extras: [], ...ln, line_id: left.splice(at, 1)[0].line_id };
     });
     ({ data: order } = await api(`/api/v1/orders/${order.id}/lines`, { method: 'PUT', body: { version: order.version, lines: named, away: S.away } }));
-    if (off?.approved) {                       // the manager's word was for the bill as it stood
-      S.off = null; S.offLost = true; cartChanged();
+    // Which line of the hidden bill is which of ours: the same goods, note and extras.
+    const free = [...order.lines], ids = {};
+    const looks = (x) => JSON.stringify([x.product_id, x.quantity, x.unit_price_cents ?? null, x.note || null, extraIds(x)]);
+    for (const ln of mine) {
+      const at = free.findIndex((x) => looks(x) === looks(ln));
+      if (at < 0) throw new Error('arve ja ostukorv ei klapi – proovi uuesti');
+      ids[ln.line_id] = free.splice(at, 1)[0].line_id;
+    }
+    if (loseApproved(() => true)) {            // the manager's word was for the bill as it stood
+      cartChanged();
       throw new Error('arve muutus – juhataja peab soodustuse uuesti kinnitama');
     }
+    const off = S.off;
     if (off) {
-      ({ data: order } = await api(`/api/v1/orders/${order.id}/discount`, { method: 'PUT',
-        body: { version: order.version, pct: off.pct, reason_code: off.reason, ...(off.text ? { reason_text: off.text } : {}) } }));
-      Object.assign(off, { sig, orderId: order.id, version: order.version });
+      try {
+        ({ data: order } = await api(`/api/v1/orders/${order.id}/discount`, { method: 'PUT', body: { version: order.version, ...askBody(off) } }));
+      } catch (e) {
+        if (!(e instanceof ApiError && e.code === 'discount_refused')) throw e;
+        // Nothing in the basket takes it: the sum shown was already without it. Otherwise the person looks at the new sum first.
+        if (S.quote?.lines.some((x) => x.discount_cents)) { dropOff(); throw new Error('soodustus enam ei kehti – vaata uus summa üle'); }
+      }
     }
+    for (const ln of mine) {
+      if (!ln.off || (!ln.off.pct && !off)) continue;
+      try {
+        ({ data: order } = await api(`/api/v1/orders/${order.id}/lines/${ln.product_id}/discount`, { method: 'PUT', body: { version: order.version, line_id: ids[ln.line_id], ...ownBody(ln.off) } }));
+      } catch (e) {
+        if (!(e instanceof ApiError && e.code === 'discount_refused')) throw e;
+        dropOff(); throw new Error('soodustus enam ei kehti – vaata uus summa üle');
+      }
+    }
+    S.written = { sig: saleSig(), orderId: order.id, version: order.version, ids };
   }
   S.expressOrderId = order.id;
   saveBasket();
@@ -3406,6 +3688,7 @@ function renderBill(c) {
   const l1 = el('div'); l1.append('Arve kokku ', tot);
   const l2 = el('div'); l2.append('Tasutud ', paid);
   side.append(l1, l2);
+  if (d.each_cents) { const l3 = el('div'); const each = el('strong', null, formatEuro(d.each_cents)); each.id = 'bill-each'; l3.append(`${d.guests} külalist, igaüks `, each); side.append(l3); }
   hero.append(left, side);
   const sums = el('div', 'bill-sums'); sums.id = 'bill-sums';
   sums.append(hero);
@@ -3450,6 +3733,7 @@ function renderBill(c) {
       t.addEventListener('click', () => {
         if (b.how === v) return;
         b.how = v; b.done = 0; b.tendered = null; b.state = 'input'; b.error = ''; b.note = '';
+        if (v === 'even' && d.guests > 1 && !b.counted) { b.people = d.guests; b.counted = true; }      // counted at the table already
         b.amount = v === 'even' ? evenShare(b) : d.remaining_cents;
         renderBill(c);
       });
@@ -3484,7 +3768,7 @@ function renderBill(c) {
     const set = (n) => { b.people = n; b.amount = evenShare(b); b.tendered = null; renderBill(c); };
     const less = el('button', null, '−'); less.type = 'button'; less.id = 'people-less'; less.setAttribute('aria-label', 'Vähem inimesi');
     const more = el('button', null, '+'); more.type = 'button'; more.id = 'people-more'; more.setAttribute('aria-label', 'Rohkem inimesi');
-    less.disabled = locked || b.people <= Math.max(2, b.done + 1); more.disabled = locked || b.people >= 20;
+    less.disabled = locked || b.people <= Math.max(2, b.done + 1); more.disabled = locked || b.people >= Math.max(20, d.guests || 0);
     less.addEventListener('click', () => set(b.people - 1)); more.addEventListener('click', () => set(b.people + 1));
     const who = el('span', 'muted', `Praegu maksab ${b.done + 1}. inimene`); who.id = 'people-now';
     const many = el('strong', null, `${b.people} inimest`); many.id = 'people';
@@ -4475,14 +4759,14 @@ async function loadProducts() {
   const current = () => seq === S.catalogLoad && reg === S.registerId && session === AUTH.session;
   const known = S.menuKnown && S.menuRegister === reg && S.menuSession === session;
   const q = reg ? `?register_id=${reg}` : '';
-  let marks, data, menu;
+  let marks, data, menu, named;
   try {
     do {
       marks = S.soldOutMarks;
-      const [offers, layout] = await Promise.all([api(`/api/v1/products${q}`),
-        api(`/api/v1/menu${q}&layout_only=true`)]);
+      const [offers, layout, discounts] = await Promise.all([api(`/api/v1/products${q}`),
+        api(`/api/v1/menu${q}&layout_only=true`), api(`/api/v1/discounts${q}`)]);
       if (!current()) return false;
-      data = offers.data;
+      data = offers.data; named = discounts.data;
       menu = checkedMenu(layout.data, locationId, known ? S.menu : null);
       if (!Array.isArray(data)) throw new Error('Toodete vastus on vigane.');
     } while (marks !== S.soldOutMarks);
@@ -4493,7 +4777,7 @@ async function loadProducts() {
     return true;
   }
   if (!current()) return false;
-  S.products = data; S.menu = menu; S.menuKnown = true;
+  S.products = data; S.menu = menu; S.menuKnown = true; S.discounts = Array.isArray(named) ? named : [];
   S.menuRegister = reg; S.menuSession = session; S.menuProblem = '';
   S.quote = null; S.quoteSig = '';
   return true;
@@ -4704,7 +4988,7 @@ document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('clic
 // Tables: one-shot cash stays the quick path; a partially paid bill (or a
 // pending tender) always continues in the split-payment dialog.
 const startPayment = () => withKitchenFirst(() => (S.mode === 'tables' && (S.order?.status === 'partially_paid' || S.bill?.state === 'unconfirmed')
-  ? openBillPayment() : S.mode === 'express' && S.off ? openDiscountedCash() : openPayment()));
+  ? openBillPayment() : anyOff() ? openDiscountedCash() : openPayment()));
 $('bill-discount').addEventListener('click', openBillDiscount);
 $('split-button').addEventListener('click', () => withKitchenFirst(() => (S.mode === 'express' ? openExpressBill('cash', true) : openBillPayment('cash', true))));
 $('card-button').addEventListener('click', () => withKitchenFirst(() => (S.mode === 'express' ? openExpressBill('card') : openBillPayment('card'))));
@@ -4722,6 +5006,7 @@ $('mini-pay').addEventListener('click', () => {
   else $('checkout-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 $('dine-here').addEventListener('click', () => setAway(false));
+$('guests-button').addEventListener('click', () => { guestsOpen = guestsOpen ? null : S.order?.id || null; drawGuests(); });
 $('dine-away').addEventListener('click', () => setAway(true));
 $('mini-away').addEventListener('click', () => setAway(!S.away));
 $('mini-view').addEventListener('click', () => $('checkout-panel').scrollIntoView({ behavior: 'smooth', block: 'start' }));

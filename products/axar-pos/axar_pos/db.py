@@ -301,12 +301,12 @@ def migrate(engine: Engine) -> None:
             for col, kind in (("held_price_cents", "BIGINT"), ("priced_at", "DATETIME")):
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE order_lines ADD COLUMN {col} {kind}")
-            # 0105-0107, 0110: nothing sold before them had extras, was takeaway or was a guest's own bill at a table.
+            # 0105-0107, 0110, 0112: nothing sold before them had extras, was takeaway, was a guest's own bill or had its guests counted.
             for table, col, kind in (("order_lines", "extras", "TEXT"), ("kitchen_ticket_lines", "extras", "TEXT"),
                                      ("kitchen_ticket_lines", "crossed_at", "DATETIME"),
                                      ("sale_lines", "extra_of", "INTEGER"), ("orders", "away", "BOOLEAN NOT NULL DEFAULT 0"),
                                      ("sales", "away", "BOOLEAN NOT NULL DEFAULT 0"), ("kitchen_tickets", "away", "BOOLEAN NOT NULL DEFAULT 0"),
-                                     ("orders", "part_of", "VARCHAR(36) REFERENCES orders(id)")):
+                                     ("orders", "part_of", "VARCHAR(36) REFERENCES orders(id)"), ("orders", "guests", "INTEGER")):
                 if col not in {c["name"] for c in inspect(conn).get_columns(table)}:
                     conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
                     if col == "part_of":                # from now on one bill per table BESIDE its parts
@@ -321,6 +321,11 @@ def migrate(engine: Engine) -> None:
                     conn.exec_driver_sql(f"ALTER TABLE product_groups ADD COLUMN {col} VARCHAR({size})")
             if "course" not in have:                                # 0109: nobody gave a group a course before it
                 conn.exec_driver_sql("ALTER TABLE product_groups ADD COLUMN course INTEGER")
+            # 0111: before it nobody limited a product's discounts and no discount had a name.
+            for table, col, kind in (("products", "discount_max_pct", "INTEGER"), ("product_groups", "discount_max_pct", "INTEGER"),
+                                     ("order_lines", "discount_name", "VARCHAR(40)"), ("sale_lines", "discount_name", "VARCHAR(40)")):
+                if col not in {c["name"] for c in inspect(conn).get_columns(table)}:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
             _allow_a_product_on_several_lines(conn)
             # 0074: nobody has checked the goods made before it.
             if "allergens" not in {c["name"] for c in inspect(conn).get_columns("items")}:

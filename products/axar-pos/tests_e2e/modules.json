@@ -246,6 +246,9 @@
    "kontor"
   ],
   "test_bill_discount_ui.py": ["kassa"],
+  "test_named_discounts_ui.py": ["kassa"],
+  "test_till_buttons_ui.py": ["kassa"],
+  "test_product_card_ui.py": ["kassa"],
   "test_eat_in_or_away_ui.py": ["kassa", "kontor", "kook"],
   "test_extras_ui.py": ["kassa", "kontor", "kook"],
   "test_line_notes_ui.py": [
@@ -335,6 +338,11 @@
    "ladu"
   ],
   "test_release_table_ui.py": ["kassa"],
+  "test_counter_line_discount_ui.py": ["kassa"],
+  "test_table_guests_ui.py": [
+   "kassa",
+   "kook"
+  ],
   "test_bills_of_a_table_ui.py": [
    "kassa",
    "kook"

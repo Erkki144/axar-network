@@ -582,3 +582,50 @@ def test_link_and_detach_of_identical_layout_are_versioned(a,two_outlets):
     assert linked_confirm(m,dst,linked_preview(m,src,dst,1,'copy')).json()['version']==3
     assert m.get(dst).json()['basis'] is None
     assert m.get(src).json()['published']==published
+
+
+def test_a_colour_is_optional_and_an_uncoloured_layout_keeps_its_hash(a):
+    """Owner 30.12: a button and a group may have a colour. The tills check the hash of the text, so a layout without
+    colours must be written exactly as before."""
+    from axar_pos.menu_studio import LayoutIn, canonical
+    m = mgr(a, MARI); url = path(a); plain = layout(a.product_id('KOHV'))
+    assert 'tone' not in canonical(LayoutIn.model_validate(plain))
+    d = save(m, url, plain, 0)
+    assert save(m, url, d['layout'], 1)['version'] == 1                       # the same thing again is no change
+    d['layout']['placements'][0]['tone'] = 'mint'; d['layout']['groups'][2]['tone'] = 'sky'
+    d = save(m, url, d['layout'], 1)
+    assert publish(m, url, 2)['layout'] == d['layout']
+    seen = a.get('/api/v1/menu?register_id=' + str(a.register_id('R1'))).json()['published']['layout']
+    assert seen['placements'][0]['tone'] == 'mint' and 'tone' not in seen['placements'][1]
+    d['layout']['placements'][0]['tone'] = 'url(x)'
+    save(m, url, d['layout'], 2, 422)
+
+
+def test_a_product_no_longer_sold_stops_the_publication_not_the_work(a):
+    m = mgr(a, MARI); url = path(a); pid, tee = a.product_id('KOHV'), a.product_id('SAI')
+    doc = layout(pid); save(m, url, doc, 0)
+    for one in (pid, tee):
+        card = m.get(f'/api/v1/catalog/products/{one}').json()
+        assert m.put(f'/api/v1/catalog/products/{one}', {'version': card['version'], 'active': False}).status_code == 200
+    doc['groups'][2]['label'] = 'Varahommik'
+    assert save(m, url, doc, 1)['version'] == 2                               # the rest of the draft can be worked on
+    assert card['name'] and 'Kohv' in m.post(url + '/publish', {'version': 2}).text      # which one, by name
+    more = {**doc, 'placements': doc['placements'] + [{'key': 'tee', 'group_key': 'hot', 'product_id': tee, 'label': 'Leib'}]}
+    assert m.put(url, {'expected_version': 2, 'layout': more}).status_code == 422                               # but not put in now
+    assert m.get(url).json()['draft']['version'] == 2
+
+
+def test_rebase_merges_a_colour_on_either_side_and_never_guesses():
+    from axar_pos.menu_studio import rebase_layout
+    base = {'groups': [{'key': 'g', 'parent_key': None, 'label': 'G'}],
+            'placements': [{'key': 'p', 'group_key': 'g', 'product_id': 1, 'label': 'P'}]}
+    def with_tone(tone, **more):
+        return {**base, 'placements': [{**base['placements'][0], **({'tone': tone} if tone else {}), **more}]}
+    merged, wrong = rebase_layout(base, with_tone('mint'), with_tone(None, label='Uus'))
+    assert not wrong and merged['placements'][0] == {**base['placements'][0], 'tone': 'mint', 'label': 'Uus'}
+    merged, wrong = rebase_layout(base, with_tone(None, label='Uus'), with_tone('mint'))
+    assert not wrong and merged['placements'][0]['tone'] == 'mint'
+    merged, wrong = rebase_layout(with_tone('sky'), with_tone(None), with_tone('sky'))
+    assert not wrong and 'tone' not in merged['placements'][0]                # taken off here, unchanged there
+    merged, wrong = rebase_layout(base, with_tone('mint'), with_tone('sky'))
+    assert merged is None and wrong[0]['field'] == 'tone'

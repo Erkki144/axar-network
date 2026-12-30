@@ -249,8 +249,9 @@ def test_kitchen_workflow_end_to_end_within_tap_budget(browser, auth_server):  #
     op.step("table_ready_offline")
     kitchen.context.set_offline(True)
     op.tap(table_card.locator(".ticket-ready"))
-    err = kitchen.locator("#kds-grid .pay-state.error")
-    expect(err).to_contain_text("Pilet #2")                       # says WHICH ticket failed …
+    alerts = kitchen.locator("#kds-grid .pay-state.error")        # the list may say too that it can not be loaded: also true
+    err = alerts.filter(has_text="Pilet #2")
+    expect(err).to_have_count(1)                                  # says WHICH ticket failed …
     expect(err).to_contain_text("ei märgitud valmis")             # … and that it is NOT ready
     expect(table_card).to_have_attribute("data-status", "new")
     expect(table_card.locator(".ticket-ready")).to_be_enabled()   # the retry is the same button
@@ -258,7 +259,7 @@ def test_kitchen_workflow_end_to_end_within_tap_budget(browser, auth_server):  #
     kitchen.context.set_offline(False)
     op.tap(table_card.locator(".ticket-ready"))
     expect(table_card).to_have_attribute("data-status", "ready")
-    expect(err).to_have_count(0)                                  # no stale error after success
+    expect(alerts).to_have_count(0, timeout=10_000)               # no stale error after success
     op.done()
 
     # The waiter's till sees the food is ready without asking anyone.

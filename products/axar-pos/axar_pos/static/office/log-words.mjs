@@ -13,6 +13,7 @@ export const EVENT_ET = {
   'card.provider_mismatch': 'Kaardimakse lahknevus', 'sync.conflict': 'Võrguühenduseta kirje konflikt',
   'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.added_to_closed_shift': 'Ootel kirje lisati oma suletud vahetusse', 'sync.older_price_accepted': 'Kassa müük võeti vastu varasema kinnitatud hinnaga', 'sync.discount_accepted': 'Kassas antud soodustus kinnitati tagantjärele', 'sync.refund_without_stock': 'Kassa tagastus: raha kirjas, laoseis ei muutunud (müük ei võtnud laost)', 'sync.refund_money_only': 'Kassa tagastus võeti vastu ainult rahana, laoseis ei muutunud', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
   // products, prices and the till menu
+  'catalog.discount_saved': 'Soodustus salvestatud', 'catalog.discount_limit': 'Toote soodustuse piir muudetud',
   'catalog.extra_added': 'Lisand tootele lisatud', 'catalog.extra_removed': 'Lisand tootelt eemaldatud',
   'catalog.group_saved': 'Tooterühm salvestatud', 'catalog.groups_ordered': 'Tooterühmade järjekord muudetud', 'catalog.headings_adopted': 'Kassa pealkirjadest tehti rühmad',
   'catalog.products_regrouped': 'Tooted tõsteti teise rühma', 'pricing.cost_limit': 'Toorainekulu piir muudetud', 'pricing.lists_imported': 'Müügikohtade hinnad loetud sisse failist',

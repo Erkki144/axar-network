@@ -112,7 +112,14 @@ def test_a_published_menu_stands_in_its_own_groups_and_names(browser, srv):
         open_drawer(p)
     whole = ["[Toit]", "Tänane supp", "[Joogid]", "Kohv majale", "Latte", "[Joogid › Kaasa]", "Kohv kaasa"]
     assert p.evaluate(SEEN) == whole
-    assert p.locator(".category-btn").all_inner_texts() == ["Kõik", "Toit", "Joogid", "Joogid › Kaasa"]
+    assert p.locator("#category-bar .category-btn").all_inner_texts() == ["Kõik", "Toit", "Joogid"]
+    p.click("#category-bar .category-btn >> text=Joogid")               # a group under it stands on the second row
+    under = p.locator("#subcategory-bar .category-btn:visible")
+    expect(under.filter(has_text="Kaasa")).to_have_count(1)
+    under.filter(has_text="Kaasa").click()
+    assert p.evaluate(SEEN)[-1] == "Kohv kaasa" and "Tänane supp" not in p.evaluate(SEEN)
+    p.click("#category-bar .category-btn >> text=Kõik")
+    assert p.evaluate(SEEN) == whole
     p.fill("#product-search", "kaasa")
     assert p.evaluate(SEEN) == ["[Joogid › Kaasa]", "Kohv kaasa"]
     p.fill("#product-search", "")

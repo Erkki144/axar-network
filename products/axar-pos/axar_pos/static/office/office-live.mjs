@@ -13,6 +13,7 @@ const TOUCHES = {
   catalog: /^(catalog|pricing)\./,
   margins: /^(catalog|pricing|stock)\./,
   menu: /^catalog\./,
+  discounts: /^catalog\.(discount|group|product)\./,
   'team-board': /^people\./,
   'people-costs': /^people\./,
 };

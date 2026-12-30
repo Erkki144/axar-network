@@ -90,6 +90,8 @@ def test_ui_has_no_client_side_money_authority():
         "rec.path",
         # catering offers: a version, or what became of it (the sender takes its path; no money moves)
         "path",
+        # the till's buttons: a draft of how they stand, and its publication
+        "menu", "`${path()}/publish`",
         "'/api/v1/sales/quote'", "'/api/v1/drawer/open'", "`/api/v1/drawer/${d.id}/close`",
         "`/api/v1/tables/${id}/order`", "`/api/v1/orders/${order.id}/lines`",
         "`/api/v1/orders/${o.id}/kitchen`",
@@ -119,7 +121,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/inventory/packs/${x.id}`", "'/api/v1/inventory/receiving/match'",
         "'/api/v1/inventory/suppliers'",  # a new supplier typed on the order page
         "'/api/v1/inventory/orders'", "`/api/v1/inventory/orders/${o.id}`",  # what was asked from a supplier (audited; no money, no stock)
-        "'/api/v1/inventory/levels'",  # when goods are ordered, per warehouse (audited; no money, no stock)
+        "'/api/v1/inventory/levels'", "'/api/v1/inventory/levels'",  # when goods are ordered, per warehouse (audited; no money, no stock)
         # PRODUCT CORE S2: what arrived per line (append-only, audited; the invoice posts only that)
         "`/api/v1/inventory/documents/${d.id}/cancel`", "`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`",
         # PRODUCT CORE G1: stock item groups and moving items between them (master data, audited, no stock)
@@ -137,6 +139,7 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/inventory/sell-item'",  # G8: which stock item an offer takes (no money moves)
         # the product card's stock part: a new ingredient or a ready item, its group, "takes nothing from stock"
         "'/api/v1/inventory/items'", "'/api/v1/inventory/item-groups'", "'/api/v1/inventory/sell-item'",
+        "`/api/v1/catalog/discounts/${d.id}`",  # 30.12: change a named discount or take it out of use
         "`/api/v1/catalog/products/${product.id}`",
         "'/api/v1/inventory/transfers'",  # #14 goods between warehouses (keyed, no money moves)
         # #60 S1: write-off (keyed; own place's warehouse; audited) and stocktake draft/lines/post/cancel
@@ -156,8 +159,10 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/orders/${o.id}/void`",  # 07.12: void a sent item on an OPEN bill (no money moves)
         "`/api/v1/orders/${o.id}/discount`",  # 29.12: % off every line of an OPEN bill, also the counter's
         "`/api/v1/orders/${order.id}/discount`",  # the same discount again after the counter basket was written anew
+        "`/api/v1/orders/${order.id}/lines/${ln.product_id}/discount`",  # a counter line's own discount onto the hidden bill
         "`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`",  # 07.12: % off a line of an OPEN bill
         "`/api/v1/orders/${o.id}/move`", "`/api/v1/orders/${o.id}/merge`",  # 07.12: tables; no money moves
+        "`/api/v1/orders/${o.id}/guests`",  # how many sit at the table: no money depends on it
         "`/api/v1/orders/${o.id}/release`",  # F63: an EMPTY bill is closed; the server refuses goods or money
         "`/api/v1/orders/${o.id}/delivered`",  # F67: ready food is at the table; repeatable, no money moves
         "`/api/v1/orders/${o.id}/split`",  # 08.12: some items to another table; no money moves
@@ -170,6 +175,9 @@ def test_ui_has_no_client_side_money_authority():
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`",
         "`/api/v1/catalog/products/${p.id}/extras`", "`/api/v1/catalog/extras/${x.link_id}/remove`",   # offered or not; a new one's price is a proposal
+        "'/api/v1/catalog/discounts'",  # 30.12: a named discount for the tills
+        # 30.12, the product's card: a discount put on it or taken off, a shelf counted (a count like any other), a setting changed in the list
+        "`/api/v1/catalog/products/${p.id}/discounts/${x.id}`", "`/api/v1/inventory/items/${x.item_id}/count`", "`/api/v1/catalog/products/${p.id}`",
         "'/api/v1/catalog/groups'", "'/api/v1/catalog/groups'", "`/api/v1/catalog/groups/${g.id}`",   # its own form, and beside a new product
         # products between groups (a look, then the same), the groups' order, headings made into groups: no price changes
         "'/api/v1/catalog/products/regroup'", "'/api/v1/catalog/groups/order'", "'/api/v1/catalog/old-headings/adopt'",
@@ -239,7 +247,7 @@ def test_till_and_office_are_separate_applications():
     imports = [l for l in office_js.splitlines() if l.startswith("import ")]
     # Only individually approved, realm-neutral presentation helpers may cross app paths.
     shared = ("'../one/format.mjs'", "'../one/dates.mjs'", "'../one/closing-report.mjs'", "'../one/press.mjs'",
-              "'../ui-shared/safe-draft.mjs'", "'../ui-shared/allergen-words.mjs'", "'../ui-shared/pictures.mjs'")
+              "'../ui-shared/safe-draft.mjs'", "'../ui-shared/allergen-words.mjs'", "'../ui-shared/pictures.mjs'", "'../ui-shared/menu-tones.mjs'")
     assert all("'./" in l or any(s in l for s in shared) for l in imports), imports
     people_js = "\n".join(p.read_text(encoding="utf-8") for p in (STATIC_ONE.parent / "people").glob("*.mjs"))
     people_imports = [l for l in people_js.splitlines() if l.startswith("import ")]
@@ -247,8 +255,8 @@ def test_till_and_office_are_separate_applications():
     # The neutral helpers are a DOM-only, memory-only presentation guard and the one way to write a day and a time.
     # They may not import an application, invoke API/network code or persist credentials.
     neutral = STATIC_ONE.parent / "shared"
-    assert {p.name for p in neutral.iterdir() if p.is_file()} == {"safe-draft.mjs", "dates.mjs", "allergen-words.mjs", "pictures.mjs"}
-    helper = "\n".join((neutral / name).read_text(encoding="utf-8") for name in ("safe-draft.mjs", "dates.mjs", "allergen-words.mjs", "pictures.mjs"))
+    assert {p.name for p in neutral.iterdir() if p.is_file()} == {"safe-draft.mjs", "dates.mjs", "allergen-words.mjs", "pictures.mjs", "menu-tones.mjs"}
+    helper = "\n".join((neutral / name).read_text(encoding="utf-8") for name in ("safe-draft.mjs", "dates.mjs", "allergen-words.mjs", "pictures.mjs", "menu-tones.mjs"))
     assert not re.search(r"\b(import|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|localStorage|sessionStorage|indexedDB|document\s*\.\s*cookie|eval)\b", helper)
     assert "/api/" not in helper and "Authorization" not in helper
     assert "ui-shared/safe-draft.mjs" not in till_js

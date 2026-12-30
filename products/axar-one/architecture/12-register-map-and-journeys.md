@@ -33,7 +33,7 @@ Märgid tabelites: ✅ olemas koodis ja testitud · ◐ osaliselt · ☐ puudu (
 | **Product group** (tree) | CATALOG | parent, sort, default VAT / printer / station | product, reports, discounts | `catalog.group.changed` | ✅ P1-1a |
 | **Price list → price version** | PRICING | list scope (outlet, order type), price incl./excl. VAT, **valid from**, valid to | till, sale line snapshot, margin | `pricing.price.published` | ✅ P1-1a (four eyes, R14) |
 | **Recipe → recipe version** | RECIPES | components (item / sub-recipe), qty, loss %, from warehouse, per order type, **valid from** | stock consumption, cost, margin | `recipe.version.published` | ✅ versioned (C14), no event |
-| **Discount rule** | PRICING | manual / auto, %, amount, validity window, outlets, groups, combinable, role limit, customer-only | till, sale line, reports | `pricing.discount.changed` | ☐ |
+| **Discount rule** | PRICING | manual / auto, %, amount, validity window, outlets, groups, combinable, role limit, customer-only | till, sale line, reports | `pricing.discount.changed` | ◐ (manual, named, % per product/group; no amounts, times or auto) |
 | **Payment method** | PAYMENTS | type (cash / card / transfer / voucher / room), tip allowed, archived | tender, drawer, books | `payments.method.changed` | ◐ (hard-coded) |
 | **Order type** | ORDERS | dine-in / takeaway / delivery → price list, service charge, tax code | order, price lookup, reports | `orders.type.changed` | ☐ |
 | **POS layout** | CATALOG | register → panels → button grid (product / payment / discount / function) | till | `catalog.layout.published` | ☐ (seed) |

@@ -44,6 +44,7 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/admin/safe/documents/{document_id}/draft": OFFICE,
     # --- till: selling, tables, kitchen, drawer, payments, sync from edge tills
     "/api/v1/products": POS,
+    "/api/v1/discounts": POS,
     "/api/v1/menu": POS,
     "/api/v1/registers": POS,
     "/api/v1/registers/{register_id}/drawer": POS,
@@ -65,6 +66,7 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/orders/{order_id}/void": POS,
     "/api/v1/orders/{order_id}/move": POS,
     "/api/v1/orders/{order_id}/release": POS,
+    "/api/v1/orders/{order_id}/guests": POS,
     "/api/v1/orders/{order_id}/delivered": POS,
     "/api/v1/orders/{order_id}/merge": POS,
     "/api/v1/orders/{order_id}/split": POS,
