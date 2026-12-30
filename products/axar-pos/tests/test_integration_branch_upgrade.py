@@ -1,5 +1,6 @@
 """All accepted additive migration lineages must join without losing business settings."""
 import pytest
+from conftest import migration_head
 from sqlalchemy import create_engine, text
 
 from test_migration_late_cost_shares import PG_ONLY, _migrate
@@ -58,7 +59,7 @@ def test_join_existing_cost_or_people_lineage_preserves_data(previous, database_
                 query = "SELECT layout FROM menu_drafts WHERE tenant_id='integration-fixture'"
             before = conn.scalar(text(query))
         head, tables = _migrate(owner, 'head')
-        assert head == '0103'
+        assert head == migration_head()
         assert {'cost_limits', 'people_planning_settings', 'receiving_sources', 'stock_transfer_batches',
                 'stock_transfer_intents', 'supplier_invoice_notes', 'supplier_credits', 'menu_drafts', 'menu_publications', 'catering_drafts', 'catering_draft_revisions', 'catering_menu_revisions', 'catering_offer_revisions', 'catering_offer_marks'} <= tables
         with engine.connect() as conn:
@@ -70,6 +71,6 @@ def test_join_existing_cost_or_people_lineage_preserves_data(previous, database_
             if previous == '0100':                           # a price from before the join is a price, not "the base again"
                 assert conn.scalar(text("SELECT follows_base FROM price_versions")) is False
             assert conn.scalar(text("SELECT name FROM tenants WHERE id='integration-fixture'")) == 'Synthetic bistro'
-            assert set(conn.scalars(text('SELECT version_num FROM alembic_version'))) == {'0103'}
+            assert set(conn.scalars(text('SELECT version_num FROM alembic_version'))) == {migration_head()}
     finally:
         engine.dispose()
