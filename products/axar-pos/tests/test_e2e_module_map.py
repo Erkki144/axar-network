@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 E2E = Path(__file__).resolve().parents[1] / "tests_e2e"
 MAP = json.loads((E2E / "modules.json").read_text(encoding="utf-8"))
@@ -37,8 +42,24 @@ def test_no_browser_test_leaves_the_till_before_the_payment_is_answered():
 def test_the_self_scan_opens_every_view_of_the_office_menu():
     """27.12 (#379): a new view was missing from the list, and only the 24-minute browser job said so."""
     import ast
-    menu = (E2E.parent / "axar_pos/static/office/office.mjs").read_text(encoding="utf-8")
-    views = re.findall(r"\['[\w-]+', '([^']+)'\]", menu[menu.index("const GROUPS = ["):menu.index("const TABS =")])
+    office = E2E.parent / "axar_pos/static/office"
+    assert "import { OFFICE_GROUPS as GROUPS, officeLabel } from './office-navigation.mjs';" in (office / "office.mjs").read_text(encoding="utf-8")
+    menu = (office / "office-navigation.mjs").read_text(encoding="utf-8")          # the one list of views (#415)
+    views = re.findall(r"\['([\w-]+)',\s*'([^']+)'(?:,\s*'[^']*')?\]", menu[menu.index("const sections = ["):menu.index("export const OFFICE_GROUPS")])
     scan = ast.parse((E2E / "test_scout_self_scan.py").read_text(encoding="utf-8"))
     listed = next(ast.literal_eval(n.value) for n in scan.body if isinstance(n, ast.Assign) and n.targets[0].id == "OFFICE_TABS")
-    assert [v for v in views if v != "Tegevuste logi"] == listed          # the log needs a real login: not in the demo
+    not_in_demo = {"log", "safe"}                                                  # these two need a real login
+    assert not_in_demo <= {key for key, _ in views}
+    assert [label for key, label in views if key not in not_in_demo] == listed
+
+
+def test_the_office_navigation_module_passes_its_own_tests():
+    """30.12 (#416): tests/test_office_navigation.mjs was in the tree, but no job ran it."""
+    node = shutil.which("node")
+    if node is None:
+        assert not os.environ.get("CI"), "CI must run the navigation tests: node is missing"
+        pytest.skip("node is not installed")
+    run = subprocess.run([node, "--test", "--test-reporter=tap", str(E2E.parent / "tests/test_office_navigation.mjs")],
+                         capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert re.search(r"^# pass [1-9]", run.stdout, re.M), run.stdout
