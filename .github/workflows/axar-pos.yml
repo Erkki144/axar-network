@@ -105,13 +105,18 @@ jobs:
       - name: Money mutation guard (three independent counterexamples)
         run: python scripts/check_money_mutations.py
 
-  test-postgres:
+  postgres-part:
     # Whole suite on PostgreSQL 16 as the non-owner, RLS-bound role axar_app,
-    # plus PostgreSQL-only tests (RLS, grants, drift, real lock interleavings).
+    # plus PostgreSQL-only tests (RLS, grants, drift, real lock interleavings). In two parts: the job was cancelled at
+    # 90 % after 60 min without one failure (30.12). test-postgres below says whether both passed.
     needs: changes
     if: needs.changes.outputs.pos == 'true'
     runs-on: ubuntu-24.04   # pinned: needs postgresql-client-16 (not packaged on 26.04)
-    timeout-minutes: 60   # 27 min usually (23.12); on slow runners all 1356 tests passed in 39 min and the 40-min cap then cut the job (#254)
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     services:
       postgres:
         image: postgres:16
@@ -153,10 +158,16 @@ jobs:
                   c.execute(f"ALTER SYSTEM SET {name} = off")
               c.execute("SELECT pg_reload_conf()")
           PY
-      - run: python -m pytest -n 4 --dist worksteal -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/axar-postgres.xml"
-      - name: Product Core invariant evidence (PostgreSQL)
-        run: python scripts/check_invariant_evidence.py --lane postgres --report "$RUNNER_TEMP/axar-postgres.xml"
+      - run: python -m pytest --axar-server-part=${{ matrix.part }}/2 -n 4 --dist worksteal -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/axar-postgres-${{ matrix.part }}.xml"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axar-postgres-${{ matrix.part }}
+          path: ${{ runner.temp }}/axar-postgres-${{ matrix.part }}.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true         # a repeated part replaces its report
       - name: PostgreSQL-only tests must not be skipped (RLS/grants + backup/restore drill)
+        if: matrix.part == 1
         run: |
           # -rA lists every result ("PASSED tests/...", "SKIPPED [1] ...") even with addopts=-q
           python -m pytest tests/test_postgres.py tests/test_backup_restore.py -p no:cacheprovider -rA | tee pg.txt
@@ -164,6 +175,31 @@ jobs:
           n=$(grep -cE "^PASSED tests/test_backup_restore.py::" pg.txt || true)
           echo "backup/restore tests passed: $n"
           test "$n" -ge 5
+
+  test-postgres:
+    # The one name that a branch protection asks for. A part that failed, was cancelled or did not run is not a success.
+    needs: [changes, postgres-part]
+    if: ${{ always() && needs.changes.outputs.pos == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: products/axar-pos
+    steps:
+      - name: Every part passed
+        working-directory: .
+        run: test "${{ needs.postgres-part.result }}" = success
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: axar-postgres-*
+          path: ${{ runner.temp }}/postgres
+          merge-multiple: true
+      - name: Product Core invariant evidence (PostgreSQL)
+        run: python scripts/check_invariant_evidence.py --lane postgres --report "$RUNNER_TEMP"/postgres/axar-postgres-1.xml "$RUNNER_TEMP"/postgres/axar-postgres-2.xml
 
   browser-part:
     # AXAR ONE cashier UI against a real local uvicorn (127.0.0.1 only). In three parts: 746 tests took over 40 min on a
