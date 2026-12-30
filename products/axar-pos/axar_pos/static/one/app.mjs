@@ -1416,6 +1416,42 @@ function setAway(on) {
   S.away = on; cartChanged();
   announce(on ? 'Kaasa' : 'Kohapeal');
 }
+/** How many sit at the table (owner 30.12): two presses, asked by nobody. The kitchen sees it and an even share starts from it. */
+let guestsOpen = null;                          // the bill whose number is being chosen
+function drawGuests() {
+  const o = S.mode === 'tables' ? S.order : null, b = $('guests-button'), pick = $('guests-pick');
+  b.hidden = !o; if (!o) { guestsOpen = null; pick.hidden = true; return; }
+  if (guestsOpen !== o.id) guestsOpen = null;
+  const can = o.status === 'open' && !o.part_of && !paymentLocked();
+  b.textContent = `Külalisi: ${o.guests ?? '–'}`; b.disabled = !can; b.setAttribute('aria-expanded', String(Boolean(guestsOpen)));
+  if (!can) guestsOpen = null;
+  pick.hidden = !guestsOpen; if (pick.hidden || pick.dataset.for === `${o.id}:${o.guests}`) return;
+  pick.dataset.for = `${o.id}:${o.guests}`;
+  const one = (text, n, label) => { const x = el('button', null, text); x.type = 'button'; x.setAttribute('aria-label', label); x.setAttribute('aria-pressed', String(o.guests === n)); x.addEventListener('click', () => setGuests(n)); return x; };
+  const more = el('input'); more.id = 'guests-more'; more.inputMode = 'numeric'; more.maxLength = 3; more.autocomplete = 'off'; more.placeholder = '10+'; more.setAttribute('aria-label', 'Külaliste arv, kui neid on üle 9');
+  if (o.guests > 9) more.value = String(o.guests);
+  more.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); more.blur(); } });
+  more.addEventListener('change', () => { const n = Number(more.value.trim()); if (Number.isInteger(n) && n >= 1 && n <= 200) setGuests(n); else if (more.value.trim()) { more.value = ''; announce('Külalisi saab olla 1 kuni 200'); more.placeholder = '1–200'; } });
+  pick.replaceChildren(...Array.from({ length: 9 }, (_, i) => one(String(i + 1), i + 1, `${i + 1} külalist`)), more, ...(o.guests ? [one('Eemalda', null, 'Eemalda külaliste arv')] : []));
+}
+function setGuests(n) {
+  const gen = S.orderGen; guestsOpen = null; drawGuests();
+  S.orderQueue = S.orderQueue.then(async () => {
+    const o = S.order;
+    if (gen !== S.orderGen || !o || paymentLocked()) return;
+    S.orderBusy = true;
+    try {
+      const { data } = await api(`/api/v1/orders/${o.id}/guests`, { method: 'PUT', body: { version: o.version, guests: n } });
+      if (S.order?.id === data.id) S.order = data;
+      announce(n ? `Külalisi ${n}` : 'Külaliste arv eemaldatud');
+    } catch (e) {
+      S.orderGen++; await reloadOrder();                 // the answer may be lost although the number is written
+      if (S.order && S.order.guests !== n) setOrderMessage(e instanceof ApiError && e.code === 'order_changed'
+        ? 'Arvet muudeti teises seadmes – näitan värsket arvet. Vali külaliste arv uuesti.' : `Külaliste arvu ei salvestatud: ${e.message}`, 'error');
+    } finally { S.orderBusy = false; }
+    refreshTableView();
+  }).catch(() => { S.orderBusy = false; });
+}
 const drawBasket = () => whenReleased(renderBasket);
 const drawTables = () => whenReleased(renderTableGrid);
 const drawTickets = () => whenReleased(renderTicketGrid);
@@ -1432,7 +1468,7 @@ function renderBasket() {
   $('basket-title').textContent = !tableMode ? 'Kiirmüük'
     : S.order ? `${S.order.table_name} · arve` : S.tableId ? 'Avan arvet…' : 'Vali laud';
   $('basket-count').textContent = String(lines.reduce((n, x) => n + x.quantity, 0));
-  drawDining();
+  drawDining(); drawGuests();
   const box = $('basket-items');
   box.replaceChildren();
   if (!lines.length) {
@@ -2016,14 +2052,39 @@ function renderTables() {
   if (AUTH.mode === 'demo') section.append(el('div', 'demo-banner', identityNote()));
   const msg = el('div', 'order-message'); msg.id = 'order-message'; msg.setAttribute('role', 'status');
   const grid = el('div', 'table-grid'); grid.id = 'table-grid';
-  section.append(msg, grid);
+  section.append(msg, tableJump(), grid);
   root.append(section);
   renderTableGrid();
   renderProductGrid(root);
   refreshTables();
 }
 
+/** Many tables: the number and Enter open one, also when it stands far down the map. */
+const MANY_TABLES = 12;
+function tableJump() {
+  const box = el('div', 'table-jump'); box.id = 'table-jump'; box.hidden = S.tables.length < MANY_TABLES;
+  const lab = el('label', null, 'Ava laud numbriga'); lab.htmlFor = 'table-nr';
+  const nr = el('input'); nr.id = 'table-nr'; nr.autocomplete = 'off'; nr.inputMode = 'numeric'; nr.maxLength = 20; nr.placeholder = 'nt 12';
+  const said = el('span', 'jump-found'); said.setAttribute('role', 'status');
+  nr.addEventListener('input', () => { said.textContent = ''; });
+  nr.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || ev.isComposing) return;
+    ev.preventDefault();
+    const q = nr.value.trim().toLowerCase(); if (!q) return;
+    const digits = (x) => x.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+    const exact = S.tables.filter((t) => t.name.toLowerCase() === q || t.code.toLowerCase() === q);
+    const found = exact.length ? exact : S.tables.filter((t) => /^\d+$/.test(q) && digits(t.name) === digits(q));
+    const go = (t) => { nr.value = ''; said.replaceChildren(); nr.blur(); selectTable(t.id); };
+    if (found.length === 1) { go(found[0]); return; }
+    // „Laud 1“ and „Terrass 1“: the waiter says which.
+    said.replaceChildren(...(found.length ? found.map((t) => { const b = el('button', 'secondary-btn', t.name); b.type = 'button'; b.addEventListener('click', () => go(t)); return b; }) : ['Sellist lauda pole']));
+    if (!found.length) nr.select();
+  });
+  box.append(lab, nr, said); return box;
+}
+
 function renderTableGrid() {
+  const jump = $('table-jump'); if (jump) jump.hidden = S.tables.length < MANY_TABLES;
   const grid = $('table-grid');
   if (!grid) return;
   grid.replaceChildren();
@@ -2048,7 +2109,7 @@ function renderTableGrid() {
     const word = [{ paying: 'Osaliselt tasutud', ready: 'Valmis – vii lauda', kitchen: 'Köögis', open: 'Arve avatud' }[state],
       state === 'ready' && o.cooking ? 'köögis veel' : '', paid && state !== 'paying' ? 'Osaliselt tasutud' : ''].filter(Boolean).join(' · ');
     const head = el('strong', null, tb.name);
-    b.append(head, el('small', null, o ? `${word} · ${o.bills > 1 ? `${o.bills} arvet · ` : ''}${count} tk${mins != null ? ` · ${mins} min` : ''}` : `Vaba${tb.seats ? ` · ${tb.seats} kohta` : ''}`));
+    b.append(head, el('small', null, o ? `${word} · ${o.bills > 1 ? `${o.bills} arvet · ` : ''}${o.guests ? `${o.guests} külalist · ` : ''}${count} tk${mins != null ? ` · ${mins} min` : ''}` : `Vaba${tb.seats ? ` · ${tb.seats} kohta` : ''}`));
     b.setAttribute('aria-label', `${tb.name}: ${o ? `${word}, ${count} toodet` : 'vaba'}${tb.seats ? `, ${tb.seats} kohta` : ''}`);
     b.addEventListener('click', () => selectTable(tb.id));
     grid.append(b);
@@ -2073,7 +2134,7 @@ function syncTableSummary() {
   if (!tb) return;
   const others = (S.order.bills || []).filter((x) => x.id !== S.order.id);    // guests' own bills at the same table
   const count = S.order.lines.reduce((n, l) => n + l.quantity, 0);
-  tb.open_order = { ...(tb.open_order || { state: 'open', opened_at: new Date().toISOString() }), versions: billVersions(S.order), bills: others.length + 1,
+  tb.open_order = { ...(tb.open_order || { state: 'open', opened_at: new Date().toISOString() }), versions: billVersions(S.order), bills: others.length + 1, guests: S.order.guests,
     ...(others.length ? {} : { id: S.order.id, version: S.order.version, status: S.order.status }),
     item_count: others.reduce((n, x) => n + x.item_count, count) };
 }
@@ -2458,6 +2519,7 @@ function renderTicketGrid() {
     if (started) name.append(el('span', 'ticket-kind started', 'TÖÖS'));
     if (tk.express) { const k = el('span', `ticket-kind${tk.away ? ' away' : ''}`, tk.away ? 'KAASA' : 'LETT'); name.append(k, `Tellimus #${tk.ticket_no}`); }
     else name.append(`${tk.table_name} · #${tk.ticket_no}`);
+    if (tk.guests) name.append(el('span', 'ticket-moved ticket-guests', `${tk.guests} külalist`));
     if (tk.moved_from) name.append(el('span', 'ticket-moved', `enne ${tk.moved_from}`));   // F66: the bill moved
     head.append(name, age);
     const list = el('ul', 'ticket-list');
@@ -3516,6 +3578,7 @@ function renderBill(c) {
   const l1 = el('div'); l1.append('Arve kokku ', tot);
   const l2 = el('div'); l2.append('Tasutud ', paid);
   side.append(l1, l2);
+  if (d.each_cents) { const l3 = el('div'); const each = el('strong', null, formatEuro(d.each_cents)); each.id = 'bill-each'; l3.append(`${d.guests} külalist, igaüks `, each); side.append(l3); }
   hero.append(left, side);
   const sums = el('div', 'bill-sums'); sums.id = 'bill-sums';
   sums.append(hero);
@@ -3560,6 +3623,7 @@ function renderBill(c) {
       t.addEventListener('click', () => {
         if (b.how === v) return;
         b.how = v; b.done = 0; b.tendered = null; b.state = 'input'; b.error = ''; b.note = '';
+        if (v === 'even' && d.guests > 1 && !b.counted) { b.people = d.guests; b.counted = true; }      // counted at the table already
         b.amount = v === 'even' ? evenShare(b) : d.remaining_cents;
         renderBill(c);
       });
@@ -3594,7 +3658,7 @@ function renderBill(c) {
     const set = (n) => { b.people = n; b.amount = evenShare(b); b.tendered = null; renderBill(c); };
     const less = el('button', null, '−'); less.type = 'button'; less.id = 'people-less'; less.setAttribute('aria-label', 'Vähem inimesi');
     const more = el('button', null, '+'); more.type = 'button'; more.id = 'people-more'; more.setAttribute('aria-label', 'Rohkem inimesi');
-    less.disabled = locked || b.people <= Math.max(2, b.done + 1); more.disabled = locked || b.people >= 20;
+    less.disabled = locked || b.people <= Math.max(2, b.done + 1); more.disabled = locked || b.people >= Math.max(20, d.guests || 0);
     less.addEventListener('click', () => set(b.people - 1)); more.addEventListener('click', () => set(b.people + 1));
     const who = el('span', 'muted', `Praegu maksab ${b.done + 1}. inimene`); who.id = 'people-now';
     const many = el('strong', null, `${b.people} inimest`); many.id = 'people';
@@ -4825,6 +4889,7 @@ $('mini-pay').addEventListener('click', () => {
   else $('checkout-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 $('dine-here').addEventListener('click', () => setAway(false));
+$('guests-button').addEventListener('click', () => { guestsOpen = guestsOpen ? null : S.order?.id || null; drawGuests(); });
 $('dine-away').addEventListener('click', () => setAway(true));
 $('mini-away').addEventListener('click', () => setAway(!S.away));
 $('mini-view').addEventListener('click', () => $('checkout-panel').scrollIntoView({ behavior: 'smooth', block: 'start' }));

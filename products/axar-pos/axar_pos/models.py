@@ -889,6 +889,8 @@ class Order(Base):
     # Owner 29.12 (arve jagamine): a guest's own bill at a table points at the table's bill. NULL = the table's
     # bill itself. While any bill of a table is unpaid, exactly one of them is the table's (``orders.hand_over``).
     part_of: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
+    # Owner 30.12: how many sit at the table, on the table's own bill; NULL = nobody counted. No sum depends on it.
+    guests: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     lines: Mapped[list["OrderLine"]] = relationship(
         back_populates="order", order_by="OrderLine.id", lazy="selectin"

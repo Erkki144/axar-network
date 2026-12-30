@@ -644,3 +644,12 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .line-tick{position:absolute;left:0;top:0;width:48px;height:48px;border:2px solid var(--quiet);border-radius:12px;background:var(--white);color:var(--ok);font-size:22px;font-weight:800}
 .line-tick[aria-pressed="true"]{border-color:var(--ok);background:var(--ok-soft)}
 .has-tick.line-done{opacity:1;color:var(--quiet)}
+
+/* Guests at the table (app.mjs drawGuests) and opening a table by its number */
+.guests-button{width:auto;min-height:48px;margin:0;padding:0 14px;white-space:nowrap}
+.guests-pick:not([hidden]){display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:6px 20px}
+.guests-pick button,.guests-pick input{min-height:48px;min-width:0;border:1px solid var(--edge);border-radius:12px;background:var(--white);color:var(--ink);font-size:16px;font-weight:700;text-align:center}
+.guests-pick button[aria-pressed=true]{background:var(--deep);color:var(--white)}.guests-pick button:nth-of-type(10){grid-column:1/-1}
+.table-jump:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 10px}
+.table-jump input{width:110px;min-height:48px;padding:0 12px;border:1px solid var(--edge);border-radius:12px;background:var(--white);color:var(--ink);font-size:16px}
+.jump-found{display:flex;flex-wrap:wrap;gap:8px}.jump-found .secondary-btn{width:auto;min-height:48px;margin:0;padding:0 16px}

@@ -34,8 +34,9 @@
       <footer class="safe-note"><span aria-hidden="true">⊘</span> Kõik andmed tulevad AXAR POS serverist. Simuleeritud maksed – päris kaardi- ega pangamakseid ei töödelda.</footer>
     </main>
     <aside class="checkout" id="checkout-panel" aria-label="Ostukorv">
-      <div class="checkout-heading"><div><p class="eyebrow">TELLIMUS</p><h2 id="basket-title">Kiirmüük</h2></div><div class="parking"><button type="button" class="text-btn" id="parked-button" hidden></button><button type="button" class="text-btn" id="park-button" hidden>Pane ootele</button><span class="basket-count" id="basket-count">0</span></div></div>
+      <div class="checkout-heading"><div><p class="eyebrow">TELLIMUS</p><h2 id="basket-title">Kiirmüük</h2></div><div class="parking"><button type="button" class="secondary-btn guests-button" id="guests-button" aria-expanded="false" aria-controls="guests-pick" hidden>Külalisi: –</button><button type="button" class="text-btn" id="parked-button" hidden></button><button type="button" class="text-btn" id="park-button" hidden>Pane ootele</button><span class="basket-count" id="basket-count">0</span></div></div>
       <div class="dining" id="dining" role="group" aria-label="Kas klient sööb kohapeal või võtab kaasa" hidden><button type="button" id="dine-here" aria-pressed="true">Kohapeal</button><button type="button" id="dine-away" aria-pressed="false">Kaasa</button></div>
+      <div id="guests-pick" class="guests-pick" role="group" aria-label="Mitu külalist lauas" hidden></div>
       <div class="bill-chips" id="bill-chips" role="group" aria-label="Selle laua arved" hidden></div>
       <div class="basket-items" id="basket-items"></div>
       <div class="basket-footer">

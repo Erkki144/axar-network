@@ -616,6 +616,11 @@ class KitchenLineIn(KitchenReadyIn):
     done: Annotated[bool, Field(strict=True)] = True
 
 
+class OrderGuestsIn(Strict):
+    version: Version
+    guests: Annotated[int, Field(strict=True, ge=1, le=200)] | None
+
+
 class OrderReleaseIn(Strict):
     """F63: free a table whose bill has nothing on it."""
     version: Version
@@ -1874,7 +1879,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "id": o.id, "table_id": o.table_id, "table_name": o.table.name, "status": o.status,
             "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id, "merged_into": o.merged_into,
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
-            "fired_course": o.fired_course, "away": o.away, "part_of": o.part_of, "bills": bills_out(o),
+            "fired_course": o.fired_course, "away": o.away, "guests": orders.guests_of(object_session(o), o), "part_of": o.part_of, "bills": bills_out(o),
             "lines": [{"line_id": ln.id, "product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
                        "unit_price_cents": ln.unit_price_cents, "held_price_cents": ln.held_price_cents, "note": ln.note,
                        "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
@@ -1904,11 +1909,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         mine_started = any((ln.started_at or ln.crossed_at) is not None and ln.ready_at is None for ln in lines)
         status = t.status if kitchen_id is None or t.status == "served" else (
             "ready" if t.status == "ready" or mine_done else "in_progress" if mine_started else "new")
+        guests = orders.ticket_guests(object_session(t), t)
         return {"id": t.id, "ticket_no": t.ticket_no, "order_id": t.order_id, "table_name": table_name,
                 "moved_from": t.table_name if table_name != t.table_name else None,
                 "status": status, "ticket_status": t.status, "created_at": t.created_at.isoformat(),
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
-                "express": t.kind == "counter", "away": t.away, "void": t.kind == "void", "sale_id": t.sale_id,
+                "express": t.kind == "counter", "away": t.away, "guests": guests, "void": t.kind == "void", "sale_id": t.sale_id,
                 "lines": [{"line_id": ln.id, "product_id": ln.product_id, "name": ln.name, "quantity": quantity,
                            "station": ln.station, "note": ln.note, "extras": ln.extras, "kitchen_id": ln.kitchen_id, "course": ln.course,
                            "kitchen": kitchens[ln.kitchen_id].name if ln.kitchen_id in kitchens else None,
@@ -1933,7 +1939,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                  "seats": t.seats, "map_row": t.map_row, "map_col": t.map_col,
                  "open_order": None if not there else {
                      "id": there[0].id, "version": there[0].version, "status": there[0].status,
-                     "item_count": sum(ln.quantity for o in there for ln in o.lines), "bills": len(there),
+                     "item_count": sum(ln.quantity for o in there for ln in o.lines), "bills": len(there), "guests": there[0].guests,
                      "versions": {o.id: o.version for o in there},      # a till sees that ANY bill of the table changed
                      **at_a_glance(there), "opened_at": min(o.created_at for o in there).isoformat()}} for t, there in rows]
 
@@ -2060,6 +2066,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         orders.get_table(s, who.tenant_id, body.table_id)
         return order_out(orders.move_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
                                            now=settings.clock()))
+
+    @app.put("/api/v1/orders/{order_id}/guests")
+    def order_guests(order_id: str, body: OrderGuestsIn, who: Waiter, s: Db):
+        """How many sit at the table: for the kitchen and for sharing the bill evenly. No money depends on it."""
+        visible_order(s, who, order_id)
+        return order_out(orders.set_guests(s, who.tenant_id, order_id, body.version, body.guests, settings.clock()))
 
     @app.post("/api/v1/orders/{order_id}/release")
     def order_release(order_id: str, body: OrderReleaseIn, who: Waiter, s: Db):
@@ -2290,6 +2302,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         names = {k.id: k for k in s.scalars(select(Kitchen).where(Kitchen.tenant_id == who.tenant_id))}
         shown = orders.list_tickets(s, who.tenant_id, who.location_id, kitchen_id)
         places = orders.ticket_places(s, who.tenant_id, shown)
+        bills = orders.bills_of(s, who.tenant_id, shown)             # noqa: F841 - read at once, not one by one below
         return [ticket_out(t, kitchen_id, names, places) for t in shown]
 
     @app.get("/api/v1/kitchen/kitchens")

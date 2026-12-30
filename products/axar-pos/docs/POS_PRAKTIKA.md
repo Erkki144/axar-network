@@ -529,3 +529,16 @@ Alles jäävad kogused, märkused, lisandid, soodustus ja „Kaasa“. Juhataja 
 
 Need allikad kirjeldavad üldlevinud funktsioone. Ühtegi tootjate disaini, nime ega koodi ei
 kopeeritud.
+
+### 4.19 Külalised laual ja laud numbriga (30.12)
+
+Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sales/point_of_sale/restaurant.html).
+
+- **Kes ja millal:** ettekandja laua avamisel või hiljem. Kassa ei küsi arvu ise ega peata tellimust.
+- **Klikid:** „Külalisi: –“ → number (1–9 või 10+ lahter). Kaks vajutust; „Eemalda“ võtab arvu maha.
+- **Kus arvu näeb:** laua kaardil, köögipiletil, makseaknas („4 külalist, igaüks 3,58 €“) ja arvel enne maksmist. „Võrdselt“ algab sellest arvust; kassapidaja muudetud arv jääb kehtima.
+- **Raha:** arv ei muuda ühtegi summat. Osa ühe külalise kohta arvutab server, ümardatud üles terve sendini. Pärast esimest makset või kui kellelgi on oma arve, seda ei näidata.
+- **Laua tõstmisel** liigub arv arvega. **Kaks lauda kokku:** arvud liidetakse, kui mõlemad on loetud, muidu on arv teadmata. Külalise oma arve näitab laua arvu, aga ei muuda seda.
+- **Kaks kassat korraga:** üks jääb kehtima, teine näeb värsket arvet ja valib uuesti.
+- **Laud numbriga:** kui laudu on vähemalt 12, on laudade kohal lahter: number ja Enter avab laua. Kui sama number on mitmel laual (Laud 01, Terrass 01), pakub kassa need nuppudena.
+- **Pole tehtud:** külaliste arv müügiaruandes (keskmine arve külalise kohta).
