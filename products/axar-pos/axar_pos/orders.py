@@ -422,7 +422,7 @@ class _Prices:
             self.fresh[p.id, typed] = (cents, self.now) if source == "time" or p.id not in self.on_bill else self.on_bill[p.id]
         return self.fresh[p.id, typed]
 
-    def extra(self, product_id: int) -> extras.Extra:
+    def extra_price(self, product_id: int) -> extras.Extra:
         from . import catalog
 
         p = self.s.scalar(select(Product).where(Product.id == product_id, Product.tenant_id == self.tenant_id, Product.active.is_(True)))
@@ -437,7 +437,7 @@ class _Prices:
         own = None if self.express else w.line or (None if w.unit_price_cents is not None else self.moved_from(w, p))
         w.held = self.new(p, typed=w.unit_price_cents is not None) if own is None else (own.held_price_cents, own.priced_at)
         has = {x.product_id: x for x in extras.load(own.extras)} if own is not None else {}
-        w.priced = [has.get(x) or self.extra(x) for x in w.extras]
+        w.priced = [has.get(x) or self.extra_price(x) for x in w.extras]
 
     def moved_from(self, w: _Want, p: Product) -> OrderLine | None:
         """The line these units come from, when the clock has given the product another price since."""
@@ -455,7 +455,7 @@ class _Prices:
         return ln
 
     def extra_now(self, product_id: int) -> tuple:
-        x = self.extra(product_id)
+        x = self.extra_price(product_id)
         return x.held_price_cents, x.priced_at
 
     def moved(self, w: _Want, more: _Want) -> bool:
