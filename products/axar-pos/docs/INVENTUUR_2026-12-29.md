@@ -49,7 +49,7 @@ tööjõukulu, SAFE, kassamenüü, cateringi sündmused, menüüd ja pakkumised,
 | T6 | Käibemaksu kuu kokkuvõte | praegu käib müügiaruandest käsitsi | järgmine; vormi kontrollib raamatupidaja |
 | T7 | Andmed raamatupidamisprogrammi | praegu ainult järjekord ja CSV | omanik: milline programm |
 | T8 | Tarnija e-arve lugemine | vähem trükkimist vastuvõtul | omanik: operaator; otsus |
-| T9 | Inventuur teksti ja häälega | kiirem lugemine, inimene kinnitab iga koguse | järgmine, ilma tasulise AI-ta |
+| T9 | Inventuur teksti ja häälega | kiirem lugemine, inimene kinnitab iga koguse | ehitatud 30.12 ilma tasulise AI-ta (`STOCKTAKE_WRITE_OFF.md`); fotolt lugemine ootab omaniku otsust |
 | T10 | Inventuur fotolt | | omanik: tasulise AI luba |
 | T11 | Kõlblikkusaeg ja partii | mis läheb enne vanaks | hiljem, koos SAFE-ga |
 | T12 | Hinnasildid | pood ja vitriin | hiljem |
