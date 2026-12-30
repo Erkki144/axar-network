@@ -307,7 +307,8 @@ def owner_registers_devices(day, office):
         option = office.locator("#device-new-register option", has_text=till)
         office.select_option("#device-new-register", value=option.get_attribute("value"))
         office.click("#device-new-save")
-        expect(office.locator("#device-code-value")).to_be_visible()
+        # The code of the device before stays on the screen until the new one comes: wait for this device's own.
+        expect(office.locator("#device-code-once")).to_contain_text(f"Sidumiskood seadmele {name}:")
         page = day.page(*size)
         page.goto(f"{day.srv.base}/one/")
         page.fill("#enroll-code", office.locator("#device-code-value").inner_text())
