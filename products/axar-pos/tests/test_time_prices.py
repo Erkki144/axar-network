@@ -351,6 +351,19 @@ def test_four_eyes_and_one_decision(a, clock):
     assert step(a, tid).status_code == 409 and step(a, tid, "reject").status_code == 409
 
 
+@pytest.mark.parametrize("who, status", [("teine", "rejected"), ("esimene", "withdrawn")])
+def test_a_proposal_turned_down_changes_no_price_and_frees_the_hours(a, clock, who, status):
+    at(clock, "10.03 12:00")
+    tid = ok(ask(a), 201)["id"]
+    r = step(a, tid, "reject", who=who)
+    assert r.status_code == 200 and r.json()["status"] == status, r.text
+    assert price(a)["price_cents"] == 250
+    assert step(a, tid, "reject", who=who).status_code == 409 and step(a, tid, who="kolmas").status_code == 409
+    assert price(a)["price_cents"] == 250
+    on_sale(a, cents=200)                                                        # the same hours may be asked for again
+    assert price(a)["price_cents"] == 200
+
+
 def test_overlap_is_refused_by_name_and_neighbours_are_not(a, clock, lunch):
     r = ask(a, cents=200, frm=13 * H, to=15 * H, days=1)
     assert r.status_code == 409 and "overlaps 31 11.00-14.00 190 approved" in r.text
