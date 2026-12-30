@@ -489,7 +489,7 @@ td > .cnt-at { margin-left: 8px; }
   .inv-tools .day-nav .inv-field:has(> select) { flex: 0 1 160px; }
   .office-app .staff-create > .inv-field:has(> textarea) { display: block; width: 100%; max-width: 720px; }
   .office-app .staff-create > .inv-field:has(> input[type=file]) { width: 360px; }
-  .office-main .list-modes { flex-wrap: nowrap; } .office-main .list-mode { padding: 0 8px; gap: 4px; }
+  .office-main .list-mode { padding: 0 8px; gap: 4px; }
 }
 /* Groups beside a list (goods in stock, products on sale): the same tree, the same bar for the ticked rows. */
 .grp-mover { position: sticky; top: 8px; z-index: 3; padding: 10px 12px; margin: 8px 0; border: 1px solid var(--brand); border-radius: 12px; background: var(--white); }
@@ -1035,3 +1035,9 @@ td > .cnt-at { margin-left: 8px; }
   .card-stock-table tr:first-child { display: none; } .card-stock-table tr { display: block; padding: 8px 0; border-top: 1px solid var(--line); }
   .card-stock-table td { display: grid; grid-template-columns: 110px minmax(0, 1fr); padding: 4px 0; } .card-stock-table td::before { content: attr(data-label); font-size: 13px; color: var(--muted); } .card-stock-table td > * { grid-column: 2; }
 }
+
+/* Letters differ between computers: with wide ones (Windows, Linux) the button of a form is still inside a laptop's window. */
+.inv-return-row { scroll-margin-block: 72px 16px; }
+.inv-editor > .muted, .inv-editor > .muted-p { margin: 6px 0; font-size: 14px; line-height: 1.45; }
+.inv-editor > .dialog-error:empty { min-height: 0; margin: 0; }
+.inv-editor > .dialog-error:empty + .primary-btn { margin-top: 12px; }
