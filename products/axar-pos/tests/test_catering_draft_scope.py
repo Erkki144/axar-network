@@ -75,5 +75,9 @@ def test_an_offer_is_seen_only_at_its_place_and_company(world, shop):
     assert manager.post(url + "/marks", said("sent")).status_code == 404
     assert manager.post(P + "/offers", ask(other, key="place-offer-9")).status_code == 404
     assert manager.post(P + "/offers", ask(own, other, key="place-offer-8")).status_code == 404
+    sums = lambda *events: {k: v for k, v in ask(*events).items() if k in ("options", "fees", "advance_bp")}  # noqa: E731
+    assert manager.post(P + "/offers/look", sums(own)).status_code == 200
+    for wrong in ((other,), (own, other)):                       # the sums while writing are the other place's figures too
+        assert manager.post(P + "/offers/look", sums(*wrong)).status_code == 404
     assert manager.get(P + f"/drafts/{other['draft_id']}/offer-start").status_code == 404
     assert owner.post(P + "/offers", ask(own, other, key="place-offer-7")).status_code == 409
