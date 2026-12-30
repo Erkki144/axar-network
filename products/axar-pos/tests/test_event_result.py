@@ -15,7 +15,7 @@ COST = {"labour": 67200, "transport": 20000, "rental": 0, "packaging": 6000, "ot
 
 
 def estimate(**changes):
-    out = {"net_cents": 350000, "gross_per_guest_cents": 4340, "food_cost_cents": 90000, "other_costs_cents": dict(COST), "missing_costs": [],
+    out = {"net_cents": 350000, "gross_cents": 434000, "gross_per_guest_cents": 4340, "food_cost_cents": 90000, "other_costs_cents": dict(COST), "missing_costs": [],
            "total_cost_cents": 203200, "estimated_result_cents": 146800, **changes}
     return {**out, "estimate_hash": estimate_hash(out)}
 
