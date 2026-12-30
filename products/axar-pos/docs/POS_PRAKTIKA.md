@@ -144,6 +144,16 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
   kohta on teada ainult otsingu väljavõtted (ektaco.ee „Soodustused“: toode, müügikoht, aeg, „protsent kuni“, sooduskood,
   aruanne); nende lehti ennast me ei avanud.
 
+### 4.2b Kassa nupud (30.12)
+
+- Kontoris „Kassamenüü“ on kassa pilt: vasakul lehed (rühmad), paremal selle lehe nupud. Tooteid saab lisada mitu
+  korraga, nupp liigub lohistades või nuppudega „Ettepoole“ ja „Tahapoole“, igal lehel on oma värv. Muudatus on mustand, kuni
+  see avaldatakse; kassad saavad selle siis ise.
+- Müügirühm (aruanne, käibemaks, soodustus) ja kassa leht on eri asjad: üks toode võib olla mitmel lehel, rühm jääb samaks.
+- Tooted, millel nuppu ei ole, leiab kassas otsinguga; need ei täida enam lehte.
+- Võrdlus: Square laseb samuti kohtadel oma nuppude ruudustiku kokku panna (squareup.com/help/us/en/article/8334), Toast annab
+  nuppudele värvid (doc.toasttab.com „platformButtonColors“). CompuCash 5 nupupaigutuse kohta me allikat ei leidnud.
+
 ### 4.3 Laua tõstmine ja arvete ühendamine (07.12, PR pos-table-transfer)
 
 - Laua arve all on nupp **„⇄ Tõsta teise lauda / ühenda arved“**. See avab sama koha laudade valiku.
