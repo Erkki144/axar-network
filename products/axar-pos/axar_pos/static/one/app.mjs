@@ -65,6 +65,7 @@ class ApiError extends Error {
 class NetworkError extends Error {}
 
 async function api(path, { method = 'GET', body, headers = {}, noLock = false, binary = false } = {}) {
+  const asker = AUTH.session;                       // whose request this is: the person may change before the answer
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), binary ? 30_000 : TIMEOUT_MS);
   let res;
@@ -90,7 +91,7 @@ async function api(path, { method = 'GET', body, headers = {}, noLock = false, b
     if (data && OFFLINE_MSG[data.error]) { msg = OFFLINE_MSG[data.error]; refreshOfflineBanner(); }
     // Session expired / locked / revoked: lock the till. Pending money state
     // (journal) stays and is resumed with the SAME key after the next login.
-    if (res.status === 401 && AUTH.mode === 'server' && !noLock && !path.startsWith('/api/v1/auth/')) sessionLost();
+    if (res.status === 401 && AUTH.mode === 'server' && !noLock && asker === AUTH.session && !path.startsWith('/api/v1/auth/')) sessionLost();
     throw new ApiError(res.status, data?.error, msg);
   }
   return { data, status: res.status };
@@ -2441,6 +2442,7 @@ async function startLive() {
   try {
     const q = LIVE.cursor != null ? `?after=${LIVE.cursor}` : '';
     const res = await fetch(`/api/v1/events/stream${q}`, { headers: authHeaders(), signal: ctl.signal, cache: 'no-store' });
+    if (LIVE.ctl !== ctl) return;
     if (res.status === 401) { if (AUTH.mode === 'server') sessionLost(); return; }
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
     setLive(true); LIVE.backoff = 1000;
@@ -2483,6 +2485,8 @@ function liveFrame(frame) {
 }
 
 async function applyLive() {
+  if (!BOOT.ready) return;      // the till is being loaded, for the next person too: that reads everything anew
+  const session = AUTH.session;
   const p = LIVE.pending; LIVE.pending = new Set();
   askLeft({ again: true });     // any sale, bill or stock movement of this place may have changed it
   const all = p.has('snapshot');
@@ -2491,6 +2495,7 @@ async function applyLive() {
   if ((all || p.has('kitchen')) && S.mode === 'pickup') await loadPickup();
   if (all || p.has('drawer')) await refreshDrawer();
   if ((all || p.has('tables')) && S.bill && !$('modal').hidden && ['input', 'error'].includes(S.bill.state)) await loadBill({ background: true });
+  if (!BOOT.ready || session !== AUTH.session) return;
   if (all || p.has('catalog')) {
     try {
       if (!await loadProducts()) return;
@@ -4385,13 +4390,13 @@ async function showPinLogin(note = '') {
 
 function sessionLost() {
   if (!AUTH.session) return;
-  stopLive();
+  stopLive(); BOOT.run++; BOOT.ready = false; loadOk();
   AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null);
   showPinLogin('Sessioon lõppes (lukustus või aegumine). Logi uuesti sisse – pooleli tehing jätkub sama võtmega.');
 }
 
 async function lockTill() {
-  stopLive();
+  stopLive(); BOOT.run++; BOOT.ready = false; loadOk();
   try { await api('/api/v1/auth/logout', { method: 'POST' }); } catch { /* the session ends anyway */ }
   AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null);
   await showPinLogin();
@@ -4574,7 +4579,7 @@ function startOfflineBanner() {
 // UX gate 17.12 (L2): the server could not be reached while the till loads. One screen keeps the
 // reason and a retry; the till also retries on its own, so it comes back after an outage untouched.
 const BOOT_RETRY_MS = 5000;
-const BOOT = { ready: false, retry: null, timer: null, busy: false, wantMode: null };
+const BOOT = { run: 0, ready: false, retry: null, timer: null, busy: false, wantMode: null };
 
 function showLoadError(e, fn, context="") {
   clearTimeout(BOOT.timer);
@@ -4627,14 +4632,17 @@ async function boot() {
 
 async function loadWorkspace() {
   BOOT.ready = false;                   // also after another person signed in: the last one's till is not loaded for them
+  const run = ++BOOT.run, left = () => run !== BOOT.run;        // F195: a load left behind neither draws nor stops the next one
   startOfflineBanner();
   const root = $('view-root');
   if (!BOOT.retry) root.replaceChildren(el('p', 'muted-p', 'Laadin tooteid ja kassasid serverist…'));
   S.catalogLoad++; S.menu = null; S.menuKnown = false; S.menuProblem = ''; S.products = [];
   try {
     const { data: registers } = await api('/api/v1/registers');
+    if (left()) return;
     S.registers = registers;
   } catch (e) {
+    if (left()) return;
     showLoadError(e, loadWorkspace);
     return;
   }
@@ -4657,7 +4665,9 @@ async function loadWorkspace() {
     S.registerId = S.registers.some((r) => r.id === saved) ? saved : S.registers[0].id;
   }
   // F128: the second read may be the one that is lost; the till must not stay on "Laadin…" for good.
-  try { if (!await loadProducts()) return; } catch (e) { showLoadError(e, loadWorkspace, "Menüüd ei saanud laadida"); return; }
+  // Another reading of the menu may overtake this one: then it is asked again, for the load must not end without a menu.
+  try { while (!await loadProducts()) if (left()) return; } catch (e) { if (!left()) showLoadError(e, loadWorkspace, "Menüüd ei saanud laadida"); return; }
+  if (left()) return;
   loadOk();
   const restored = restoreBasket();
   renderRegisterSelect();
@@ -4665,6 +4675,7 @@ async function loadWorkspace() {
   S.storageOk = storageWorks();
   S.locksOk = Boolean(globalThis.navigator?.locks && typeof navigator.locks.request === 'function');
   await refreshDrawer();
+  if (left()) return;
   let view = savedView();
   if (view && !hasPermFor(view.mode)) view = null;      // a cook who used the clock comes back to the kitchen screen
   BOOT.ready = true;
