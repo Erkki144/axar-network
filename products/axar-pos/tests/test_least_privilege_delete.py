@@ -18,7 +18,8 @@ pytestmark = pytest.mark.skipif(not os.environ.get("AXAR_TEST_PG"), reason="Post
 
 # form_answers (F116): a refused save frees its key, and answers older than two days go
 # product_extras (0105): an extra taken off a product; dish_pictures (0108): a picture taken off or replaced
-LATER = {"form_answers", "product_extras", "dish_pictures"}                     # tables made after 0036
+# discount_scopes (0111): where a discount holds is written anew
+LATER = {"form_answers", "product_extras", "dish_pictures", "discount_scopes"}  # tables made after 0036
 APP_DELETES = LATER | {"kitchen_routes", "order_lines", "product_availability", "product_barcodes", "staff_register_grants"}
 REVOKED = ("approvals", "dining_tables", "drawer_sessions", "kitchen_tickets", "locations", "orders", "products",
            "refund_allocations", "sale_refund_state", "staff", "staff_roles", "tenant_counters", "registers")
