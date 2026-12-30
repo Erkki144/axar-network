@@ -102,7 +102,7 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: products/axar-pos/requirements-test.lock
-      - run: pip install --require-hashes --only-binary :all: -r requirements-test.lock
+      - run: pip install --require-hashes --only-binary=:all: -r requirements-test.lock
       # -n 4: the runner's four cores. Every test has its own database; worksteal keeps all four busy to the end.
       - name: Tests
         env:
@@ -183,7 +183,7 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: products/axar-pos/requirements-test.lock
-      - run: pip install --require-hashes --only-binary :all: -r requirements-test.lock
+      - run: pip install --require-hashes --only-binary=:all: -r requirements-test.lock
       - name: PostgreSQL 16 client tools (backup tests need pg_dump/pg_restore = server major)
         run: |
           if [ ! -x /usr/lib/postgresql/16/bin/pg_dump ]; then
@@ -276,7 +276,7 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: products/axar-pos/requirements-test.lock
-      - run: pip install --require-hashes --only-binary :all: -r requirements-test.lock
+      - run: pip install --require-hashes --only-binary=:all: -r requirements-test.lock
       - run: |
           # packages.microsoft.com answered apt 403 on 4 runs 15.12; Chromium deps come from Ubuntu
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
