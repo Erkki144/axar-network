@@ -41,6 +41,34 @@ def test_each_guest_pays_for_what_they_had(phone, server):
     assert sorted(x["total_cents"] for x in server.api("/api/v1/sales")) == [590, 840]
 
 
+def test_the_news_of_a_payment_before_its_own_answer_does_not_forget_the_table(phone, server):
+    """The till hears of every bill as it changes, its own payment too. When that came before the payment's answer, the till
+    said the bill was paid on another device and forgot who else sits at the table (F201)."""
+    dinner(phone)
+    phone.click("#split-button"); phone.click('[data-how="items"]')
+    pick(phone, "Päevasupp"); pick(phone, "Kohv")
+    phone.click("#split-pay")
+    expect(phone.locator("#bill-remaining")).to_have_text("8,40 €")
+    phone.click("#method-card")
+    paid = []
+
+    def late(route):
+        answer = route.fetch()                                                        # written on the server, the answer is still on its way
+        paid.append(answer.status)
+        phone.wait_for_timeout(1500)
+        said.append(phone.locator("body").inner_text())
+        route.fulfill(response=answer)
+
+    said = []
+    phone.route("**/api/v1/orders/*/payments", late)
+    phone.click("#bill-confirm")
+    expect(phone.locator("#receipt")).to_contain_text("8,40")
+    assert paid == [201] and "teises seadmes" not in said[0]
+    expect(phone.locator("#next-customer")).to_have_text("Järgmine maksja samas lauas")
+    phone.click("#next-customer")
+    expect(phone.locator("#bill-remaining")).to_have_text("5,90 €")
+
+
 def test_the_bills_of_a_table_side_by_side_and_back_together(laptop, server):
     dinner(laptop)
     laptop.click("#split-button"); laptop.click('[data-how="items"]')

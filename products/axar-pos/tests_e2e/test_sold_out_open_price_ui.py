@@ -103,12 +103,16 @@ def test_free_amount_keypad_sale(phone, server):
     expect(phone.locator("#free-amount")).to_have_value("12,40")
     shot(phone, "till-free-amount")
     phone.click("#free-amount-add")
-    expect(phone.locator("#basket-items")).to_contain_text("vaba summa 12,40 €")
+    line = phone.locator("#basket-items .cart-row", has_text="Vaba summa")
+    expect(line.locator(".cart-detail")).to_have_text("vaba summa")
+    expect(line.locator(".cart-price")).to_have_text("12,40 €")
     # a second amount adds up on the same line
     tile(phone, "Vaba summa").click()
     phone.fill("#free-amount", "1,60")
     phone.click("#free-amount-add")
-    expect(phone.locator("#basket-items")).to_contain_text("vaba summa 14,00 €")
+    line = phone.locator("#basket-items .cart-row", has_text="Vaba summa")
+    expect(line.locator(".cart-detail")).to_have_text("vaba summa")
+    expect(line.locator(".cart-price")).to_have_text("14,00 €")
     # over the POS limit (200,00 €) is refused before it is sent
     tile(phone, "Vaba summa").click()
     phone.fill("#free-amount", "500")

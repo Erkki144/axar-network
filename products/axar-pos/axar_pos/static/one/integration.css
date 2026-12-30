@@ -22,7 +22,6 @@
 .sales-table th,.sales-table td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--page)}
 .sales-table td.num,.sales-table th.num{text-align:right;font-variant-numeric:tabular-nums}
 .sales-table button{min-height:var(--ctl,48px);border-radius:12px;border:1px solid var(--brand-soft);background:var(--soft);color:var(--brand);font-weight:700;padding:0 12px}
-.demo-banner{background:var(--warn-soft);color:var(--warn);border:1px dashed var(--warn-line);border-radius:12px;padding:10px 14px;font-size:12px;margin-bottom:14px}
 .manager-actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
 .manager-actions .secondary-btn{width:auto;margin-top:0}
 /* Pause and end of work are never next to each other without a gap: one slip of a finger would end the day. */
@@ -266,10 +265,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .split-pick .on .pick{color:var(--brand)}
 .split-pick .n{min-width:52px;text-align:center;font-size:16px;font-weight:800}
 .split-pick .less{width:48px;height:48px;border:0;border-radius:8px;background:var(--page);color:var(--brand);font-size:22px;font-weight:800}
-.people{display:flex;align-items:center;gap:12px;margin:0 0 14px}
-.people button{width:48px;height:48px;border:0;border-radius:8px;background:var(--page);color:var(--brand);font-size:22px;font-weight:800}
+.people{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:0 0 14px}
+.people button{flex:none;width:48px;height:48px;border:0;border-radius:8px;background:var(--page);color:var(--brand);font-size:22px;font-weight:800}
 .people strong{min-width:96px;text-align:center;font-size:18px}
-.bill-steps{margin:0 0 10px;padding-left:18px;font-size:12px;color:var(--quiet);line-height:1.7}
+.bill-steps{margin:0 0 10px}
 .kitchen-sent{background:var(--sand);border:1px solid var(--warn-line);border-radius:12px;padding:10px 14px;margin:10px 0;color:var(--warn);font-weight:800}
 .kitchen-sent strong{font-size:22px}
 /* Kitchen display: station filter + tags */
@@ -389,7 +388,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .table-card.state-paying small { color: var(--info-strong); }
 /* UX-1b (#60 UX gate): on a short till screen (<=900px high, e.g. 1024x768, 1366x768, 1280x800) the
    heading and the payment block are tighter so the basket shows more lines. Touch targets stay >= 48px. */
-@media (min-width:981px) and (max-height:900px),(min-width:768px) and (min-height:600px) and (max-height:900px){
+@media (min-width:981px) and (max-height:900px),(min-width:768px) and (min-height:600px) and (max-height:900px),(min-width:768px) and (max-width:980px) and (min-height:600px){
   .checkout-heading{padding:14px 20px 10px}
   .checkout-heading .eyebrow{margin-bottom:4px}
   .checkout-heading h2{font-size:22px}
@@ -411,7 +410,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
    quantity row instead of a row of its own, so a 1024-1366 px wide till shows more basket lines. Only when
    the line is wide enough for both (container query); else the button wraps under, as before. */
 .cart-body.one-action{container-type:inline-size}
-@container (min-width:214px){
+@container (min-width:200px){
   .one-action>.cart-name{grid-row:1;grid-column:1/-1}
   .one-action>.cart-note{grid-row:2}
   .one-action>.cart-discount{grid-row:3}
@@ -424,12 +423,12 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
    white / #f8faf9; now >= 4.5:1 (#5a6e6a = 5.4:1 on white, 5.2:1 on #f8faf9; icons >= 3:1).
    Hues stay; sold-out / error reds keep their own, more specific rules. Every tap target >= 48 px. */
 .empty-basket strong{color:var(--quiet)}
-.empty-basket small,.payment-warning,.safe-note,.section-caption,.search-wrap span,.cart-detail,
+.empty-basket small,.payment-warning,.section-caption,.search-wrap span,.cart-detail,
 .dialog .muted,.register-fixed-label small,.summary-line,.quote-state,.date{color:var(--quiet)}
 .eyebrow{color:var(--quiet)}
 .product-price{color:var(--quiet)}
 .category-btn{color:var(--quiet)}
-.payment-warning,.safe-note,.cart-detail{font-size:12px}
+.payment-warning,.cart-detail{font-size:12px}
 .drawer-chip{min-height:var(--ctl,48px)}
 .sold-out-toggle{min-height:var(--ctl,48px)}
 /* Its words grow while it is on: on a phone the row then breaks instead of leaving the screen. */
@@ -554,7 +553,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .product-grid[data-size=small]{grid-template-columns:repeat(auto-fill,minmax(98px,1fr))}.product-grid[data-size=large]{grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
 .product-grid .product{min-height:60px}.product-grid[data-size=small] .product{min-height:52px;padding:5px 8px}.product-grid[data-size=large] .product{min-height:76px}.product-grid[data-size=small] .product-name{font-size:13px}.product-grid[data-size=small] .product-price{font-size:12px}
 .product-grid[data-size=large] .product-name{font-size:16px}
-.product-name .soft::before{content:"\00AD";content:"\00AD" / ""}
+:is(.product-name,.cart-name) .soft::before{content:"\00AD";content:"\00AD" / ""}
 .product-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;line-height:1.2}
 .category-bar.sub{padding-left:12px}.category-bar.sub[hidden]{display:none}.category-bar.sub .category-btn{font-size:13px}.tile-size{white-space:nowrap}.tile-size-icon{display:none}
 @media(max-width:980px){.tile-size-icon{display:inline;font-size:18px}.tile-size-word{display:none}.tile-size{min-width:48px;padding:0 10px}.category-bar{flex-wrap:nowrap;overflow-x:auto}.category-btn{flex:none}}
@@ -565,7 +564,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .product .product-left{top:-9px;right:6px;padding:1px 8px;border:1px solid var(--white)}
 .menu-group{grid-column:1/-1;margin:6px 0 0;font-size:14px;font-weight:700;color:var(--quiet)}
 .menu-group:first-child{margin-top:0}
-.cart-price{align-self:flex-start;font-size:14px;padding-top:0}.cart-name{font-size:14px;line-height:1.2}@media(min-width:981px) and (max-height:900px),(min-width:768px) and (min-height:600px) and (max-height:900px){.cart-detail{margin:1px 0 3px}}
+.cart-price{align-self:flex-start;font-size:14px;padding-top:0}.cart-name{font-size:14px;line-height:1.2}@media(min-width:981px) and (max-height:900px),(min-width:768px) and (min-height:600px) and (max-height:900px),(min-width:768px) and (max-width:980px) and (min-height:600px){.cart-detail{margin:1px 0 3px}}
 @media(max-width:640px){.toolbar .section-label{display:none}.toolbar .search-wrap{flex:1 1 120px;min-width:0;order:0;width:auto;margin:0}.product-grid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}.product-grid[data-size=small]{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}.product-grid[data-size=large]{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
 .product:hover{transform:none;box-shadow:none;border-color:var(--brand-mid)}.product:active{transform:scale(.98)}
 @media(max-width:640px){.toolbar>div:first-child{display:none}}
@@ -585,6 +584,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .app-shell:not(.no-checkout) .chip-label { display: none; }        /* the sum says that the shift is open */
   .location-heading, .register-fixed-label { min-width: 0; }
   .register-fixed-label :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .register-fixed-label strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.15; }
 }
 /* The paid sale: what arrives later (kitchen number, receipt) grows downwards, „Järgmine klient“ stays where it is. */
 .overlay:has(#next-customer){align-items:start}
@@ -631,11 +631,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 }
 /* Beside the menu the pay block stands at the bottom, so what is not needed is left out and the order shows more lines. */
 @media (min-width:981px),(min-width:768px) and (min-height:600px){
-  .quote-state.settled{position:absolute;width:1px;height:1px;min-height:0;margin:0;overflow:hidden;clip:rect(0 0 0 0)}
   .cart-row{position:relative}.cart-body:not(.one-action)>.cart-actions{margin-right:-52px}      /* under the price too */
   .cart-actions>button{flex:0 1 auto;padding:0 8px;letter-spacing:0}
 }
-@media (min-width:981px) and (max-height:900px),(min-width:768px) and (min-height:600px) and (max-height:900px){
+@media (min-width:981px) and (max-height:900px),(min-width:768px) and (min-height:600px) and (max-height:900px),(min-width:768px) and (max-width:980px) and (min-height:600px){
   .checkout-heading{padding:8px 20px}.checkout-heading .eyebrow{display:none}
   .dining:not([hidden]){margin:4px 20px 0;padding:2px}
 }
@@ -684,3 +683,16 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 /* An amount and its € stay together; a long name breaks before it pushes the buttons under the price */
 .pay-hero strong{white-space:nowrap}.pay-hero{flex-wrap:wrap}
 .cart-row{gap:8px}.cart-controls{gap:4px}.cart-body{grid-template-columns:minmax(0,1fr) auto}.cart-name{overflow-wrap:anywhere}
+
+/* That all is well is told to a screen reader; the room belongs to the lines (#417). */
+.quote-state.settled{position:absolute;width:1px;height:1px;min-height:0;margin:0;overflow:hidden;clip:rect(0 0 0 0)}
+.cart-detail:empty{display:none}
+.total-line strong{white-space:nowrap}
+.checkout-heading>div:first-child{min-width:0}.checkout-heading h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (min-width:641px) and (max-width:1200px){.app-shell:not(.no-checkout) .net-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
+@media (min-width:768px) and (max-width:980px) and (min-height:600px){.checkout-heading h2{font-size:18px}.checkout-heading .eyebrow{display:none}.one-action .note-btn{padding:0 6px}}
+#bill-simulate{min-height:48px}
+/* The button that takes the money is in sight without scrolling, however long the window is. */
+#modal-content>:is(#bill-confirm,#confirm-payment,#cash-then-card,#split-pay){position:sticky;bottom:-21px;z-index:1;box-shadow:0 14px 0 6px var(--white)}
+.dialog:has(#bill-confirm,#confirm-payment,#cash-then-card,#split-pay){scroll-padding-bottom:96px}       /* the field being filled is not under it */
+@media(max-width:640px){#modal-content>:is(#bill-confirm,#confirm-payment,#cash-then-card,#split-pay){bottom:-14px}}
