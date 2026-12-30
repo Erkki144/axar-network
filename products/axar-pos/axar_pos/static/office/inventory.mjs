@@ -3215,7 +3215,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       box.replaceChildren(head, stateBox('error', e instanceof ApiError && e.status === 403 ? 'Laoga sidumiseks on vaja lao õigust.' : `Laoandmeid ei saanud laadida: ${errText(e)}`));
       return;
     }
-    const redraw = (text, version) => { if (version) changed(version); return offerPanel(box, product, changed, stateBox('ok', text)); };
+    const redraw = (text, version) => { changed(version); return offerPanel(box, product, changed, stateBox('ok', text)); };
     const none = product.variant_of_id ? 'Nagu põhitoode' : 'Ei arvesta ladu';
     const ways = [['recipe', 'Retsept'], ['item', 'Laokaup'], ['none', none]];
     const pick = el('div', 'stock-ways'); pick.setAttribute('role', 'group'); pick.setAttribute('aria-label', 'Mida müük laost võtab');

@@ -154,6 +154,17 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 - Võrdlus: Square laseb samuti kohtadel oma nuppude ruudustiku kokku panna (squareup.com/help/us/en/article/8334), Toast annab
   nuppudele värvid (doc.toasttab.com „platformButtonColors“). CompuCash 5 nupupaigutuse kohta me allikat ei leidnud.
 
+### 4.2c Tootekaart ja muutmine nimekirjas (30.12)
+
+- **Tootekaart** (Tooted ja retseptid → Tooted ja hinnad → toode) koondab ühe toote: üleval põhihind, toorainekulu, müügikate,
+  laoseis ja 7 päeva müük; all plokid Üldine, Soodustused, Hinnad müügikohtades, Laoseis, Retsept, Müügikohad ja nupud,
+  Variandid, Lisandid. Arvud on samad, mis marginaali, lao ja müügi vaates; teist arvutust ei ole.
+- Laoseisu plokis saab kohe panna miinimumi ja kirja panna loetud koguse („Loendatud“): see on tavaline inventuur ja jääb
+  inventuuride alla. Koha juhataja teeb seda oma laos, teiste kohtade seisu ta ainult näeb.
+- **Muuda nimekirjas:** käibemaks, valmistamise koht, soodustuse piir ja kassas nähtavus muutuvad otse toodete nimekirjas, iga
+  valik salvestub kohe. Hinda nimekirjas ei muudeta: selle kinnitab teine inimene.
+- **Veel ei ole:** kassa teated toote kohta, müügipiirangud (nt kogus ostu kohta) ja vormi lahtrite peitmine.
+
 ### 4.3 Laua tõstmine ja arvete ühendamine (07.12, PR pos-table-transfer)
 
 - Laua arve all on nupp **„⇄ Tõsta teise lauda / ühenda arved“**. See avab sama koha laudade valiku.

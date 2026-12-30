@@ -121,7 +121,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/inventory/packs/${x.id}`", "'/api/v1/inventory/receiving/match'",
         "'/api/v1/inventory/suppliers'",  # a new supplier typed on the order page
         "'/api/v1/inventory/orders'", "`/api/v1/inventory/orders/${o.id}`",  # what was asked from a supplier (audited; no money, no stock)
-        "'/api/v1/inventory/levels'",  # when goods are ordered, per warehouse (audited; no money, no stock)
+        "'/api/v1/inventory/levels'", "'/api/v1/inventory/levels'",  # when goods are ordered, per warehouse (audited; no money, no stock)
         # PRODUCT CORE S2: what arrived per line (append-only, audited; the invoice posts only that)
         "`/api/v1/inventory/documents/${d.id}/cancel`", "`/api/v1/inventory/documents/${d.id}/lines/${lineNo}/check`",
         # PRODUCT CORE G1: stock item groups and moving items between them (master data, audited, no stock)
@@ -174,6 +174,8 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`",
         "`/api/v1/catalog/products/${p.id}/extras`", "`/api/v1/catalog/extras/${x.link_id}/remove`",   # offered or not; a new one's price is a proposal
         "'/api/v1/catalog/discounts'",  # 30.12: a named discount for the tills
+        # 30.12, the product's card: a discount put on it or taken off, a shelf counted (a count like any other), a setting changed in the list
+        "`/api/v1/catalog/products/${p.id}/discounts/${x.id}`", "`/api/v1/inventory/items/${x.item_id}/count`", "`/api/v1/catalog/products/${p.id}`",
         "'/api/v1/catalog/groups'", "'/api/v1/catalog/groups'", "`/api/v1/catalog/groups/${g.id}`",   # its own form, and beside a new product
         # products between groups (a look, then the same), the groups' order, headings made into groups: no price changes
         "'/api/v1/catalog/products/regroup'", "'/api/v1/catalog/groups/order'", "'/api/v1/catalog/old-headings/adopt'",

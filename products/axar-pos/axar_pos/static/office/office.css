@@ -993,3 +993,44 @@ td > .cnt-at { margin-left: 8px; }
 .menu-tile[data-tone=sand] { background: var(--sand); } .menu-tile[data-tone=rose] { background: var(--rose); } .menu-tile[data-tone=sky] { background: var(--sky); } .menu-tile[data-tone=mint] { background: var(--ok-soft); } .menu-tile[data-tone=lilac] { background: var(--lilac); }
 .menu-panel { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; } .menu-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .office-app .menu-acts > button { margin: 0; }
 .menu-more > summary { cursor: pointer; min-height: var(--ctl, 48px); display: flex; align-items: center; font-weight: 700; }
+/* The register as a sheet: the settings of many products changed in the list, each at once. */
+.cat-products.quick td { vertical-align: middle; } .office-app .office-main .cat-products.quick select { width: 100%; max-width: 200px; min-width: 0; min-height: 40px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 8px; background: var(--white); color: var(--ink); } .cat-products .quick-at { display: block; font-size: 13px; color: var(--muted); } .cat-products .quick-at.bad { color: var(--bad); }
+@media (min-width: 701px) {
+  .office-app .office-main .cat-products.quick { width: 100%; min-width: 0; table-layout: fixed; }
+  .office-app .office-main .cat-products.quick :is(td, th):not(:first-child) { padding: 6px; }
+  .cat-products.quick th:nth-child(1) { width: 25%; } .cat-products.quick th:nth-child(2) { width: 9%; } .cat-products.quick th:nth-child(3) { width: 11%; } .cat-products.quick th:nth-child(5) { width: 23%; }
+}
+@media (min-width: 701px) and (max-width: 1100px) { #cat-products .grp-wrap:has(.quick) { display: block; } .office-app .office-main .cat-products.quick select { padding: 0 2px; font-size: 14px; } }
+/* The product card (office-catalog.mjs, product-look.mjs): while it is open the register, the new-product form and the files make room. */
+#cat-products.card-open > .grp-wrap { display: block; }
+#cat-products.card-open > .grp-wrap > .grp-left, #cat-products.card-open > .grp-wrap > .grp-pane > :not(#cat-card) { display: none; }
+#office-body:has(> #cat-products.card-open) { display: flex; flex-direction: column; }
+#office-body:has(> #cat-products.card-open) > * { flex: none; }
+#office-body:has(> #cat-products.card-open) > :not(#cat-products, #cat-pending) { display: none; }
+#office-body:has(> #cat-products.card-open) > #cat-pending { order: 2; margin-top: 16px; }
+.card-top { position: sticky; top: 0; z-index: 3; padding: 8px 0; background: var(--page); }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .card-head .secondary-btn { width: auto; margin: 0; }
+#office-body:has(> #cat-products.card-open) > #cat-pending:has(> .muted:only-child) { display: none; }
+@media (min-width: 981px) { .office-app .office-main #cat-card .card-part .save-bar { background: var(--white); } }
+.card-head > .card-title { flex: 1 1 260px; margin: 0; font-size: 22px; line-height: 1.2; overflow-wrap: anywhere; } .card-head > .q-actions { margin: 0; flex-wrap: nowrap; }
+.card-state { display: inline-block; margin-left: 10px; padding: 3px 9px; border-radius: 999px; font-size: 13px; font-weight: 600; vertical-align: middle; color: var(--brand); background: var(--soft); } .card-state.off { color: var(--bad); }
+.office-app .card-step { min-width: 44px; padding: 0 12px; font-size: 18px; }
+.card-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 8px 0; }
+.card-fact { min-width: 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
+.card-fact dt { font-size: 13px; color: var(--muted); } .card-fact dd { margin: 2px 0; font-size: 18px; font-weight: 700; } .card-fact small { display: block; font-size: 13px; color: var(--muted); } .card-fact.bad dd, .card-stock-table .bad strong, .card-goods .bad { color: var(--bad); }
+.card-nav { display: flex; gap: 6px; margin: 8px 0 0; overflow-x: auto; } .office-main .card-nav .list-mode { flex: none; }
+.card-parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.card-part { min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); scroll-margin-top: 128px; }
+.card-part > * > .section-label:first-child, .card-part .cat-stock, .card-part .cat-prices, .card-part .cat-variants { margin-top: 0; }
+.card-part .cat-table { width: 100%; border-collapse: collapse; } .card-part .cat-table small { display: block; font-size: 13px; color: var(--muted); }
+.card-stock-table th { text-align: left; font-size: 13px; color: var(--muted); } .card-stock-table td, .card-stock-table th { padding: 5px 14px 5px 0; vertical-align: middle; }
+/* Nothing here may move when a field gets the cursor: the press that gave it would land beside its button. */
+.office-app .card-qty { width: 96px; min-height: 40px; margin-right: 6px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 12px; background: var(--white); color: var(--ink); font-size: 16px; } .card-line { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; } .card-line .inv-field { flex: 1 1 200px; margin: 0; }
+#card-stock:has(.card-goods) { flex-direction: row; flex-wrap: wrap; gap: 8px; } #card-stock > :is(.section-label, [role=status], .card-goods[open]) { flex: 1 1 100%; } .card-goods > summary strong { margin-left: 8px; }
+@media (min-width: 1200px) { .card-parts { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } .card-part.wide { grid-column: 1 / -1; } }
+@media (max-width: 700px) {
+  .cat-products.quick td { min-width: 0; } .office-app .office-main .cat-products.quick select { min-height: 48px; }
+  .office-app .card-qty { min-height: 48px; } .card-top { position: static; } .card-head > .q-actions { flex: 1 1 100%; flex-wrap: wrap; } .card-head #card-save { flex: 1 1 160px; } .card-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .card-stock-table tr:first-child { display: none; } .card-stock-table tr { display: block; padding: 8px 0; border-top: 1px solid var(--line); }
+  .card-stock-table td { display: grid; grid-template-columns: 110px minmax(0, 1fr); padding: 4px 0; } .card-stock-table td::before { content: attr(data-label); font-size: 13px; color: var(--muted); } .card-stock-table td > * { grid-column: 2; }
+}

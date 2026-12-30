@@ -247,6 +247,49 @@ def save(s: Session, tenant_id: str, *, now: datetime, discount_id: int | None =
     return out(d, Scope(products, groups))
 
 
+def of_product(s: Session, tenant_id: str, p: Product) -> list[dict]:
+    """The discounts in use as the product card tells them. ``by``: all | product | base | group; None = not for it."""
+    scopes, limits = _scopes(s, tenant_id), Limits(s, tenant_id)
+
+    def by(d: Discount) -> str | None:
+        scope = scopes.get(d.id, Scope())
+        if d.everything:
+            return "all"
+        if p.id in scope.products:
+            return "product"
+        if p.variant_of_id in scope.products:
+            return "base"
+        return "group" if scope.holds(p, limits.groups) else None
+    return [{"id": d.id, "name": d.name, "pct": d.pct, "up_to": d.up_to, "needs_manager": d.needs_manager,
+             "location_id": d.location_id, "by": by(d)} for d in rows(s, tenant_id, active_only=True)]
+
+
+def set_for_product(s: Session, tenant_id: str, discount_id: int, product_id: int, on: bool, *, now: datetime) -> tuple[dict, dict]:
+    """Adds one product to a discount or takes it off, whatever somebody else does to the rest of it meanwhile.
+    (before, after); the same when there was nothing to do."""
+    from .catalog import _turn
+
+    _turn(s, tenant_id, "discounts")
+    d = s.scalar(select(Discount).where(Discount.tenant_id == tenant_id, Discount.id == discount_id)
+                 .execution_options(populate_existing=True))
+    p = s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.id == product_id))
+    if d is None or p is None:
+        raise NotFound("discount or product not found")
+    if d.everything:
+        raise Conflict("this discount holds for every product")
+    scope = _scopes(s, tenant_id).get(d.id, Scope())
+    was = out(d, scope)
+    products = scope.products | {p.id} if on else scope.products - {p.id}
+    if products == scope.products:
+        return was, was
+    if not products and not scope.groups:
+        raise DiscountRefused("this is the only product of the discount")
+    _put_scope(s, tenant_id, d.id, products, scope.groups)
+    events.emit(s, tenant_id=tenant_id, type="catalog.discount.changed", aggregate_type="discount", aggregate_id=str(d.id),
+                aggregate_version=1, now=now, payload={"discount_id": d.id, "active": d.active, "change": "updated"})
+    return was, out(d, Scope(products, scope.groups))
+
+
 def _put_scope(s: Session, tenant_id: str, discount_id: int, products: set[int], groups: set[int]) -> int:
     want, n = {("p", i) for i in products} | {("g", i) for i in groups}, 0
     for r in list(s.scalars(select(DiscountScope).where(DiscountScope.tenant_id == tenant_id,

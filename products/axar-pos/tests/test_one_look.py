@@ -53,6 +53,14 @@ def test_the_faint_colour_is_never_used_for_words_people_read():
         assert [s for s in used if s != ".brand-name span"] == [], sheet          # the logo's second line, on dark
 
 
+def test_nothing_moves_when_a_field_gets_the_cursor():
+    """30.12: a bar that changed its place on focus slid away under the finger, and the press was lost."""
+    for sheet in SHEETS:
+        for rule, body in re.findall(r"([^{}]*:focus[^{}]*)\{([^{}]*)\}", _css(sheet)):
+            moved = re.findall(r"(?:^|;)\s*(position|display|float|order|margin[\w-]*|padding[\w-]*|width|height|font-size)\s*:", body)
+            assert not moved, (sheet, rule.strip(), moved)
+
+
 def test_nothing_there_yet_is_not_shown_as_a_success():
     """Green means done or in order. „Ühtegi kassat pole“ is neither."""
     for f in sorted((STATIC / "office").glob("*.mjs")):

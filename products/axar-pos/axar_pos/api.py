@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
+from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
 from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers
 from .config import Settings
@@ -847,6 +847,16 @@ class CountLineIn(Strict):
 
 class CountLinesIn(Strict):
     lines: Annotated[list[CountLineIn], Field(min_length=1, max_length=1000)]
+
+
+class CountOneIn(Strict):
+    warehouse_id: Id
+    counted_qty_micro: Annotated[int, Field(strict=True, ge=0, le=10**15)]
+    confirm_zero: bool = False
+
+
+class DiscountForProductIn(Strict):
+    on: bool
 
 
 class SupplierIn(Strict):
@@ -4905,6 +4915,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                       now=settings.clock())
         return inventory.count_out(s, c, blind=blind)
 
+    @app.post("/api/v1/inventory/items/{item_id}/count", status_code=201)
+    def inv_count_one(item_id: int, body: CountOneIn, who: Stockkeeper, s: Db, response: Response):
+        """One goods counted on the spot (the product card). A count like any other: same booking, same history."""
+        _own_warehouse(s, who, body.warehouse_id, "a count is made in your own location's warehouse")
+        c = inventory.create_count(s, who.tenant_id, warehouse_id=body.warehouse_id, as_of=None, note=None,
+                                   actor=who.staff_id, now=settings.clock())
+        count_id = c.id
+        try:
+            inventory.set_count_lines(s, who.tenant_id, count_id, [(item_id, body.counted_qty_micro, body.confirm_zero, 0)],
+                                      now=settings.clock())
+            return inv_count_post(count_id, who, s, response)
+        except services.DomainError:
+            s.rollback()
+            inventory.cancel_count(s, who.tenant_id, count_id)      # nothing half done is left to finish
+            raise
+
     @app.post("/api/v1/inventory/counts/{count_id}/cancel")
     def inv_count_cancel(count_id: str, who: Stockkeeper, s: Db):
         _own_count(s, who, count_id)
@@ -5473,6 +5499,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/catalog/products/{product_id}")
     def cat_product(product_id: int, who: CatalogWriter, s: Db):
         return card_for(who, s, product_id, settings.clock())
+
+    @app.get("/api/v1/catalog/products/{product_id}/overview")
+    def cat_product_overview(product_id: int, who: CatalogWriter, s: Db):
+        """What it earns, its stock, its sales of the last seven days and its discounts. Read-only."""
+        now = settings.clock()
+        return product_overview.overview(s, who.tenant_id, product_id, now=now, day=services.business_date_for(now, settings),
+                                         places=who.visible_locations(), with_stock=who.can("inventory"))
+
+    @app.post("/api/v1/catalog/products/{product_id}/discounts/{discount_id}")
+    def cat_product_discount(product_id: int, discount_id: int, body: DiscountForProductIn, who: CatalogWriter, s: Db):
+        tenant_wide(who)
+        was, now = discounts.set_for_product(s, who.tenant_id, discount_id, product_id, body.on, now=settings.clock())
+        if was != now:
+            changed_by(s, who, "catalog.discount_saved", {"discount": now["id"], "was": was, "now": now})
+        s.commit()
+        return now
 
     @app.get("/api/v1/catalog/products/{product_id}/menu-placements")
     def cat_product_menu_placements(product_id: int, who: CatalogWriter, s: Db):

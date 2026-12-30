@@ -120,6 +120,8 @@ def test_an_error_leads_to_its_field_and_nothing_is_lost(shop):  # noqa: F811
     assert names.count("Seljanka") == 1
     assert [g["name"] for g in second(srv, "GET", "/api/v1/catalog/groups")].count("Supid") == 1
 
+    p.click("#card-to-new")                                             # from the open card to the next one
+    expect(p.locator("#new-name")).to_be_focused()
     p.fill("#new-name", "Seljanka")                                    # the same again
     p.fill("#new-price", "6,50")
     p.press("#new-price", "Enter")
@@ -183,7 +185,7 @@ def test_a_product_at_the_end_of_a_long_list_opens_in_sight(shop):  # noqa: F811
     p.locator(".cat-open", has_text="Zz 39").click()
     expect(p.locator("#card-name")).to_have_value("Zz 39")
     expect(p.locator("#card-name")).to_be_in_viewport()
-    p.click("#cat-to-new")
+    p.click("#card-to-new")
     expect(p.locator("#new-name")).to_be_in_viewport()
     expect(p.locator("#new-name")).to_be_focused()
 

@@ -247,6 +247,7 @@
   "test_bill_discount_ui.py": ["kassa"],
   "test_named_discounts_ui.py": ["kassa"],
   "test_till_buttons_ui.py": ["kassa"],
+  "test_product_card_ui.py": ["kassa"],
   "test_eat_in_or_away_ui.py": ["kassa", "kontor", "kook"],
   "test_extras_ui.py": ["kassa", "kontor", "kook"],
   "test_line_notes_ui.py": [
