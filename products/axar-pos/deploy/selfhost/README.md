@@ -34,6 +34,17 @@ docker compose run --rm app python -m axar_pos.cli bootstrap \
 Server on väike arvuti restoranis. Kassad ja kontor ühenduvad sellega kohtvõrgus.
 Interneti katkemine müüki ei peata.
 
+**Kumb seadistus valida:**
+
+| | Kohapealne arvuti (see juhend) | Kassa oma andmebaasiga (`AXAR_POS_EDGE_STATE`) |
+|---|---|---|
+| Sobib | lauad, mitu kassat, köögiekraan | üks iseseisev letikassa |
+| Ilma internetita | kõik kassad näevad sama lauaarvet, tellimus jõuab kööki | ainult selle kassa enda müük; laudu ja teisi seadmeid ei näe |
+| Vaja on | et kohtvõrk ja kohapealne arvuti töötaksid | et see kassa töötaks |
+
+Kontrollitud brauseris nii, et iga ühendus väljapoole on kinni (`tests_e2e/test_venue_without_internet.py`, SQLite-iga): kaks kassat,
+köök, makse ja serveri järsk seiskumine. Kaarditerminal vajab oma ühendust; seda see proov ei kata.
+
 **Riistvara.** Soovitus, mitte mõõtmistulemus:
 - minikompuuter;
 - SSD;

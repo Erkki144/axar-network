@@ -4,6 +4,7 @@ from sqlalchemy import select
 from axar_pos.models import Staff, Location, PeoplePayTerm, PeopleWorkRevision
 from test_inventory import inv, deliver, recipe, run_worker, GROSS_10_NET
 import pytest
+from conftest import migration_head
 
 P="/api/v1/admin/people"
 DAY="2026-03-10"
@@ -196,14 +197,14 @@ def test_people_migration_refuses_destroying_recorded_evidence(people,app,databa
     _migrate(owner,"0054",down=True)
     with app.state.admin_engine.connect() as c:
         assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0054", "0060"}
-    assert _migrate(owner,"head")[0]=="0100"
+    assert _migrate(owner,"head")[0]==migration_head()
     with app.state.session_factory() as s:
         assert s.scalar(select(Staff.display_name).where(Staff.id=="people-1"))=="Synthetic worker"
     row=ok(term(m,"term-base001"))
     with pytest.raises(RuntimeError,match="PEOPLE evidence exists"):
         _migrate(owner,"0054",down=True)
     with app.state.admin_engine.connect() as c:
-        assert c.scalar(text("select version_num from alembic_version"))=="0100"
+        assert c.scalar(text("select version_num from alembic_version"))==migration_head()
     assert ok(m.get(P+"/terms"),200)[0]["id"]==row["id"]
 
 

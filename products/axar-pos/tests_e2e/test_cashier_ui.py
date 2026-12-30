@@ -140,6 +140,9 @@ def test_cash_rounding_shown_from_server(phone, server):
     add(phone, "Õunamahl")                    # 2,71 -> cash 2,70 (−0,01)
     wait_quote(phone)
     expect(phone.locator("#rounding")).to_have_text("−0,01 €")
+    expect(phone.locator("#subtotal")).to_have_text("2,71 €")
+    expect(phone.locator("#total-label")).to_have_text("Sularahas tasuda")
+    expect(phone.locator("#total")).to_have_text("2,70 €")
     pay(phone, "2,70")
     expect(phone.locator("#change-due")).to_have_text("Tagasi 0,00 €")
     rep = server.api("/api/v1/reports/daily")
@@ -240,7 +243,7 @@ def test_offline_is_visible_and_nothing_is_faked(phone, server):
     phone.context.set_offline(False)
     add(phone, "Kohv")
     wait_quote(phone)
-    expect(phone.locator("#net-status")).to_contain_text("Server ühendatud")
+    expect(phone.locator("#net-status")).to_contain_text("Ühendatud")
     assert sales(server) == []
 
 
@@ -256,7 +259,7 @@ def test_two_registers_are_isolated(phone, server):
     phone.goto(f"{server.base}/one/?kassa={regs[1]['code']}")     # demo/test start parameter; no picker in the UI
     phone.wait_for_selector("#product-grid .product")
     expect(phone.locator("#register-select")).to_have_count(0)
-    expect(phone.locator("#drawer-status")).to_contain_text("Kassa on suletud")
+    expect(phone.locator("#drawer-status")).to_contain_text("Kassavahetus on suletud")
     open_drawer(phone, "20,00")
     add(phone, "Latte")
     pay(phone, "3,80")

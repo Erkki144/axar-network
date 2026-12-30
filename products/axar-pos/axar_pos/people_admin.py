@@ -16,7 +16,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import people_costing as calc, services
+from . import events, people_costing as calc, services
 from .models import Location, Staff, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose
 from .config import Settings
 
@@ -102,6 +102,19 @@ def _bad(message: str):
     raise services.DomainError(message)
 
 
+def storable(body: BaseModel) -> None:
+    """Refuses by name what no calendar or PostgreSQL text can hold, before anything is compared or written."""
+    for value in body.model_dump().values():
+        for v in (list(value) if isinstance(value, list) else [value]):
+            for x in (v.values() if isinstance(v, dict) else [v]):
+                if isinstance(x, str) and "\x00" in x:
+                    _bad("text holds a sign that cannot be stored")
+                if isinstance(x, date) and not 2000 <= x.year < 2100:
+                    _bad("date is outside the calendar in use")
+                if isinstance(x, int) and abs(x) >= 2 ** 31:
+                    _bad("number is too large to be stored")
+
+
 def _uuid() -> str:
     return str(uuid.uuid4())
 
@@ -119,9 +132,10 @@ def _replay(s, tenant, model, body):
 
 
 def _staff(s, tenant, staff_id, *, active=True, lock=False):
+    """``lock="work"``: working time waits for working time and clock presses, but a sale only refers to the row and goes on."""
     q = select(Staff).where(Staff.tenant_id == tenant, Staff.id == staff_id)
     if lock:
-        q = q.with_for_update()
+        q = q.with_for_update(key_share=lock == "work")
     st = s.scalar(q)
     if st is None:
         raise services.NotFound("staff member not found")
@@ -132,7 +146,7 @@ def _staff(s, tenant, staff_id, *, active=True, lock=False):
 
 def _location(s, tenant, location_id, lock=False):
     q = select(Location).where(Location.tenant_id == tenant, Location.id == location_id)
-    row = s.scalar(q.with_for_update() if lock else q)
+    row = s.scalar(q.with_for_update(key_share=lock == "work") if lock else q)
     if row is None:
         raise services.NotFound("location not found")
     return row
@@ -266,11 +280,15 @@ def _segment(r, term):
         _as_rate(term), r.status == "approved")
 
 
-def save_work(s: Session, tenant: str, body: WorkIn, actor: str, now: datetime):
+def save_work(s: Session, tenant: str, body: WorkIn, actor: str, now: datetime, *, moving: frozenset = frozenset()):
+    """One version of one shift. Locks: the employee, then (actual time) the places in the order of their ids; the clock
+    takes them in the same order. ``moving``: planned shifts that the caller changes in this same transaction and checks
+    together afterwards (``check_plans``); where they stood before does not stand in the way."""
+    storable(body)
     old = _replay(s, tenant, PeopleWorkRevision, body)
     if old is not None:
         return old
-    _staff(s, tenant, body.staff_id, active=body.series_id is None, lock=True)
+    _staff(s, tenant, body.staff_id, active=body.series_id is None, lock="work")
     _location(s, tenant, body.location_id)
     old = _replay(s, tenant, PeopleWorkRevision, body)
     if old is not None:
@@ -281,7 +299,7 @@ def save_work(s: Session, tenant: str, body: WorkIn, actor: str, now: datetime):
     # Lock both old and new locations in a deterministic order for a relocation.
     if body.kind=="attendance":
         for ident in sorted({body.location_id,*([prev.location_id] if prev else [])}):
-            _location(s,tenant,ident,lock=True)
+            _location(s,tenant,ident,lock="work")
     if body.series_id is not None and prev is None:
         raise services.NotFound("work series not found")
     if body.expected_revision != (prev.revision if prev else 0):
@@ -324,12 +342,12 @@ def save_work(s: Session, tenant: str, body: WorkIn, actor: str, now: datetime):
         seg = calc.WorkSegment(series, body.staff_id, str(body.location_id), pos, start, end,
                                tuple((a,b) for a,b,paid in breaks if not paid), _as_rate(term), body.status == "approved")
         if body.status != "cancelled":
-            other = [_segment(r, None) for r in latest if r.series_id != series and r.status != "cancelled"]
+            other = [_segment(r, None) for r in latest if r.series_id != series and r.series_id not in moving and r.status != "cancelled"]
             calc.check_segments(other + [seg])
             if body.kind=="plan" and body.status=="approved":
                 from .people_portal import published
                 existing=[_segment(r,None) for r,_ in published(s,tenant,body.staff_id).values()
-                          if r.series_id!=series and r.status=="approved"]
+                          if r.series_id!=series and r.series_id not in moving and r.status=="approved"]
                 calc.check_segments(existing+[seg])
     except ValueError as exc:
         _bad(str(exc))
@@ -342,7 +360,19 @@ def save_work(s: Session, tenant: str, body: WorkIn, actor: str, now: datetime):
         created_by=actor, created_at=now)
     s.add(row); s.flush()
     jobs.link(s,tenant,body.staff_id,job.id,work_revision_id=row.id)
+    told(s,tenant,row.location_id,row.kind,row.series_id,row.revision,now)
     return row
+
+
+def check_plans(s, tenant, staff_id):
+    """Everything planned for the person, as it stands and as it is published, holds together."""
+    from .people_portal import published
+    for rows in ([r for r in latest_work(s, tenant, staff_id=staff_id, kind="plan") if r.status != "cancelled"],
+                 [r for r, _ in published(s, tenant, staff_id).values() if r.status == "approved"]):
+        try:
+            calc.check_segments([_segment(r, None) for r in rows])
+        except ValueError as exc:
+            _bad(str(exc))
 
 
 def work_out(r,position_id=_UNLOADED_JOB):
@@ -361,6 +391,12 @@ def cost_out(r):
     return {"id":r.id,"location_id":r.location_id,"business_date":r.business_date.isoformat(),
             "category":r.category,"revision":r.revision,"amount_cents":r.amount_cents,
             "status":r.status,"note":r.note}
+
+
+def told(s, tenant, location_id, kind, ref, version, now):
+    """Open views of the week and of the working time read themselves again. Never who, when or for how much."""
+    events.emit(s, tenant_id=tenant, type="people.work.changed", payload={"kind": kind}, aggregate_type="people.work",
+                aggregate_id=ref, aggregate_version=version, location_id=location_id, now=now)
 
 
 def save_day_cost(s, tenant, body: DayCostIn, actor, now):

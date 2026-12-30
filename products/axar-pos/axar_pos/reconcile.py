@@ -757,7 +757,8 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
                    reason="bill fully covered by payments but no receipt issued")
         if o.sale_id is not None:
             sale = s.get(Sale, o.sale_id)
-            want = sorted((ln.product_id, ln.quantity) for ln in o.lines if ln.quantity > 0)
+            want = sorted((ln.product_id, ln.quantity) for ln in services.with_extras(
+                [services.line_request(ln) for ln in o.lines if ln.quantity > 0]))
             got = sorted((ln.product_id, ln.quantity) for ln in sale.lines) if sale else None
             if got != want:
                 f.fail(order_id=o.id, sale_id=o.sale_id, order_lines=want, sale_lines=got)
@@ -812,11 +813,16 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
 
 def _held_unit(s: Session, sale: Sale, ln, product) -> bool:
     """F62: the price the goods were put on the bill at, proved from the approved prices of that moment."""
-    from . import catalog, offline
+    from . import catalog, extras, offline
 
     if product is None:
         return False
-    held_since = s.scalars(select(OrderLine.priced_at).join(Order, Order.id == OrderLine.order_id).where(
+    if ln.extra_of:
+        held_since = {x.priced_at for raw in s.scalars(select(OrderLine.extras).join(Order, Order.id == OrderLine.order_id).where(
+            Order.tenant_id == sale.tenant_id, Order.sale_id == sale.id, OrderLine.extras.is_not(None)))
+            for x in extras.load(raw) if (x.product_id, x.held_price_cents) == (ln.product_id, ln.unit_price_cents) and x.priced_at}
+    else:
+        held_since = s.scalars(select(OrderLine.priced_at).join(Order, Order.id == OrderLine.order_id).where(
         Order.tenant_id == sale.tenant_id, Order.sale_id == sale.id, OrderLine.product_id == ln.product_id,
         OrderLine.held_price_cents == ln.unit_price_cents, OrderLine.priced_at.is_not(None))
         .distinct().order_by(OrderLine.priced_at)).all()

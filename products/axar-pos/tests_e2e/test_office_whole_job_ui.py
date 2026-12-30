@@ -154,7 +154,7 @@ class Work:
             with self.p.expect_response("**/auth/login") as r:
                 self.p.click("#login-submit")
             self.session = r.value.text()
-        self.p.wait_for_selector("#office-nav:not([hidden])")
+        self.p.wait_for_selector("#office-menu [aria-current]", state="attached")
         self.settle()
 
     # ---------------------------------------------------------- the hand
@@ -189,11 +189,11 @@ class Work:
 
 
 def stock(w, tab):
-    w.go("#area-inventory", f"[data-tab={tab}]")
+    w.go(f"[data-tab={tab}]")
 
 
 def office(w, tab):
-    w.go("#area-office", f"#office-tab-{tab}")
+    w.go(f"#office-tab-{tab}")
 
 
 # ------------------------------------------------------------------ the jobs: each is filled and returns its button
@@ -331,6 +331,15 @@ def recipe(w):
     return "#recipe-save"
 
 
+def dish_words(w):
+    """How a dish is made is one page that later saves write over, so every round has a dish of its own."""
+    w.api("POST", "/api/v1/catalog/products", {"name": f"Roog {w.n}", "base_price_cents": 500})
+    stock(w, "recipes")
+    w.tap(f".inv-offer[data-offer='Roog {w.n}']")
+    w.type("#dish-steps", f"Keeda pehmeks {w.n}")
+    return "#dish-save"
+
+
 def swap_goods(w):
     """The old goods run out: the new ones take their place in every recipe, with the same quantities."""
     old, _ = [w.api("POST", "/api/v1/inventory/items", {"name": f"{x} {w.n}", "kind": "ingredient", "uom": "kg"}) for x in ("Vana", "Uus")]
@@ -455,6 +464,13 @@ def variant(w):
     w.type("#variant-label", f"suur {w.n}")
     w.type("#variant-price", "4,00")
     return "#variant-add"
+
+
+def extra(w):
+    _card(w)
+    w.type("#extra-name", f"Siirup {w.n}")
+    w.type("#extra-price", "0,50")
+    return "#extra-add"
 
 
 def price(w):
@@ -618,17 +634,17 @@ def bank_closed(w):
 
 
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, supplier_credit, goods, goods_edit, allergens, goods_group, pack, transfer,
-        write_off, count_start, recipe, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price, cost_limit, margin_price,
+        write_off, count_start, recipe, dish_words, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price,
         product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {goods_edit, allergens, recipe, swap_goods, ready_goods, product, product_new_group, product_card, variant, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
+WHOLE_COMPANY = {goods_edit, allergens, recipe, dish_words, swap_goods, ready_goods, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, supplier_credit: 4, goods: 2, goods_edit: 3, allergens: 2, goods_group: 2,
-        pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
-        product_new_group: 5, product_card: 3, variant: 4, price: 3, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
+        pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, dish_words: 3, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
+        product_new_group: 5, product_card: 3, variant: 4, extra: 4, price: 3, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
 
 
@@ -665,7 +681,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 111
+SAVES = 131
 PARTS = 4
 
 
@@ -720,14 +736,13 @@ def test_no_tab_of_the_office_opens_only_to_refuse(browser, auth_server, role): 
     w, wrong, seen = Work(browser, auth_server, role), [], 0
     w.visit()
     for area, tabs in (("office", "[id^=office-tab-]"), ("inventory", "[data-tab]")):
-        w.go(f"#area-{area}")
         for i in range(w.p.locator(tabs).count()):
             tab = w.p.locator(tabs).nth(i)
             tab.click()
             w.settle()
             seen += 1
             text = w.p.locator("main").inner_text()
-            for name, tab_id in (("Töötajad", "staff"), ("Seadmed", "devices"), ("Kassa seaded", "settings"), ("Ülekanded", "receivables")):
+            for name, tab_id in (("Töötajad", "staff"), ("Seadmed", "devices"), ("Kassaseaded", "settings"), ("Ülekandearved ja laekumised", "receivables")):
                 if area == "office" and f"({name})" in text and not w.p.locator(f"#office-tab-{tab_id}").count():
                     wrong.append(f"{tab.inner_text()}: sends the person to {name}, which they do not have")
             if said := w.p.evaluate(COMPLAINTS):
@@ -745,9 +760,51 @@ def test_a_place_manager_reads_the_product_and_gets_no_field_that_cannot_be_fill
     card = w.p.locator("#cat-card")
     expect(card).to_contain_text("Tavamäär (24 %)")
     expect(card).to_contain_text("2,50 €")
-    expect(card.locator("input, select")).to_have_count(0)
+    own = card.locator("#cat-prices")                                                       # owner 28.12: the price of the own place
+    expect(own.locator("tr[data-list]:not(.price-seen) .cat-new-price")).to_have_count(1)
+    expect(own.locator('tr[data-list="base"] input')).to_have_count(0)
+    expect(card.locator("input:not(#cat-prices *), select:not(#cat-prices *)")).to_have_count(0)
     expect(card.locator('[data-way="recipe"]').first).to_be_visible()                       # this one is the manager's own work
     expect(w.p.locator("#cat-to-new")).to_have_count(0)                                    # it led to a form that is not there
+    w.ctx.close()
+
+
+def test_a_place_manager_proposes_the_price_of_the_own_place(browser, auth_server):  # noqa: F811
+    """Owner 28.12: proposed at the place, decided by the whole company. Seen on a phone, from the card to the price."""
+    w = Work(browser, auth_server, "manager")
+    here, there = w.here["name"], w.there["name"]
+    w.visit()
+
+    def card():
+        office(w, "catalog")
+        w.go("button.cat-open >> text=KOHV · Kohv")
+        w.settle()
+        return w.p.locator("#cat-card")
+    c = card()
+    own, other = (c.locator("#cat-prices tr[data-list]", has_text=n) for n in (here, there))
+    expect(c.locator("#cat-prices tr[data-list]").nth(1)).to_contain_text(here)               # the own place first, after the base price
+    expect(other).to_contain_text("2,50 €")
+    expect(other.locator("input, select, button")).to_have_count(0)
+    own.locator(".cat-new-price").fill("2,90")
+    expect(own.locator(".price-mode")).to_have_value("own")
+    assert w.p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    if os.environ.get("AXAR_SHOTS"):
+        c.screenshot(path=f"{os.environ['AXAR_SHOTS']}/koha-hind.png")
+    w.p.locator("#price-submit").dblclick()
+    expect(w.p.locator("#price-msg")).to_contain_text("Esitatud 1 hind.")
+    waiting = w.api("GET", "/api/v1/pricing/prices/pending")
+    assert [(v["product_name"], v["price_cents"], v["places"]) for v in waiting] == [("Kohv", 290, [here])]
+    mine = w.p.locator("#cat-pending li[data-version]")
+    expect(mine).to_have_count(1)
+    expect(mine.locator(".cat-withdraw")).to_be_visible()
+    expect(w.p.locator(".cat-approve, .cat-reject, #cat-approve-many")).to_have_count(0)      # never a press that is refused
+    w.api("POST", f"/api/v1/pricing/prices/{waiting[0]['id']}/approve", {})
+    w.visit()
+    c = card()
+    expect(c.locator("#cat-prices tr[data-list]", has_text=here)).to_contain_text("2,90 €")
+    expect(c.locator("#cat-prices tr[data-list]", has_text=there)).to_contain_text("2,50 €")
+    expect(w.p.locator("#cat-pending")).to_have_count(0)
+    assert w.errors == []
     w.ctx.close()
 
 
@@ -902,7 +959,13 @@ def test_a_new_save_is_looked_at_here():
     place, till and kitchen; the receiving check; minimum levels; counted lines and closing a count; the link of a sold
     item and the batch recipe; grants, office access and leaving of staff; files; the bank statement; price approval;
     the approval of a discount given without the centre (walked in test_edge_setup_ui.py); closing a
-    shift or a day; receipt series; kitchen routes.
+    shift or a day; receipt series; kitchen routes; many goods moved to a group and headings made into groups
+    (test_groups_ui.py; a second press sets the same group again); a place leaves a
+    shared price list (test_place_prices_ui.py; a second press finds it done).
+    An offer to a client has its whole job, with a lost answer and a double press, in test_catering_offer_ui.py. Pictures of
+    a dish (test_dish_cards_ui.py) and taking an extra away (test_extras_ui.py; a second press finds it done) are there.
+    PEOPLE (shifts, copy and publish of a week, clock time) has its whole jobs, with a lost answer and a double press,
+    in test_people_week_ui.py and test_people_clock_ui.py.
     """
     from pathlib import Path
 

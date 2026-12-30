@@ -101,7 +101,7 @@ def _products(s: Session, tenant_id: str, raw: str) -> None:
     products = list(s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.id.in_(ids))))
     if {p.id for p in products} != ids:
         raise NotFound('Toodet ei leitud.')
-    if any(not p.active or p.hidden_at_till for p in products):
+    if any(not p.active or p.hidden_at_till or p.kind == 'extra' for p in products):
         raise catalog.InvalidCatalog('Menüüsse saab lisada ainult aktiivse kassas nähtava toote.')
 
 
@@ -429,7 +429,7 @@ def office_state(s: Session, tenant_id: str, location_id: int, now: datetime,
             'draft': _draft_out(draft), 'basis': link,
             'device_acks': device_acks(s, tenant_id, location_id),
             'published': _publication_out(_publication(s, tenant_id, location_id)),
-            'products': catalog.till_catalog(s, tenant_id, location_id, now)}
+            'products': [x for x in catalog.till_catalog(s, tenant_id, location_id, now) if not x['extra']]}
 
 
 def till_state(s: Session, tenant_id: str, location_id: int, now: datetime) -> dict:
@@ -442,6 +442,8 @@ def till_state(s: Session, tenant_id: str, location_id: int, now: datetime) -> d
     # Include eligible variants for placed base choosers (choices use same IDs).
     available = catalog.till_catalog(s, tenant_id, location_id, now)
     products = [x for x in available if x['id'] in ids or x['variant_of_id'] in ids]
+    with_it = {i for x in products for i in x['extras']} - {x['id'] for x in products}
+    products += [{**x, 'extra': True} for x in available if x['id'] in with_it]       # no button of their own
     return {'published': _publication_out(p), 'products': products,
             'unavailable_product_ids': sorted(ids - {x['id'] for x in products})}
 

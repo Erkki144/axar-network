@@ -301,11 +301,26 @@ def migrate(engine: Engine) -> None:
             for col, kind in (("held_price_cents", "BIGINT"), ("priced_at", "DATETIME")):
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE order_lines ADD COLUMN {col} {kind}")
+            # 0105-0107, 0110: nothing sold before them had extras, was takeaway or was a guest's own bill at a table.
+            for table, col, kind in (("order_lines", "extras", "TEXT"), ("kitchen_ticket_lines", "extras", "TEXT"),
+                                     ("kitchen_ticket_lines", "crossed_at", "DATETIME"),
+                                     ("sale_lines", "extra_of", "INTEGER"), ("orders", "away", "BOOLEAN NOT NULL DEFAULT 0"),
+                                     ("sales", "away", "BOOLEAN NOT NULL DEFAULT 0"), ("kitchen_tickets", "away", "BOOLEAN NOT NULL DEFAULT 0"),
+                                     ("orders", "part_of", "VARCHAR(36) REFERENCES orders(id)")):
+                if col not in {c["name"] for c in inspect(conn).get_columns(table)}:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+                    if col == "part_of":                # from now on one bill per table BESIDE its parts
+                        conn.exec_driver_sql("CREATE INDEX ix_orders_part_of ON orders (part_of)")
+                        conn.exec_driver_sql("DROP INDEX uq_one_open_order_per_table")
+                        conn.exec_driver_sql("CREATE UNIQUE INDEX uq_one_open_order_per_table ON orders (table_id) "
+                                             "WHERE status IN ('open', 'partially_paid') AND part_of IS NULL")
             # 0055: groups made before it say nothing about VAT or station; new products then get the usual ones.
             have = {c["name"] for c in inspect(conn).get_columns("product_groups")}
             for col, size in (("default_tax", 32), ("default_station", 16)):
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE product_groups ADD COLUMN {col} VARCHAR({size})")
+            if "course" not in have:                                # 0109: nobody gave a group a course before it
+                conn.exec_driver_sql("ALTER TABLE product_groups ADD COLUMN course INTEGER")
             _allow_a_product_on_several_lines(conn)
             # 0074: nobody has checked the goods made before it.
             if "allergens" not in {c["name"] for c in inspect(conn).get_columns("items")}:
@@ -313,6 +328,16 @@ def migrate(engine: Engine) -> None:
             # 0075: nobody gave a loss before it.
             if "loss_bp" not in {c["name"] for c in inspect(conn).get_columns("recipe_lines")}:
                 conn.exec_driver_sql("ALTER TABLE recipe_lines ADD COLUMN loss_bp INTEGER")
+            # 0087: counts begun before it keep their one moment (as_of) for every item.
+            if "as_you_go" not in {c["name"] for c in inspect(conn).get_columns("stock_counts")}:
+                conn.exec_driver_sql("ALTER TABLE stock_counts ADD COLUMN as_you_go BOOLEAN NOT NULL DEFAULT 0")
+            if "counted_at" not in {c["name"] for c in inspect(conn).get_columns("stock_count_lines")}:
+                conn.exec_driver_sql("ALTER TABLE stock_count_lines ADD COLUMN counted_at DATETIME")
+            # 0096: no price went back to the base price before it, and no till had said that it has every price.
+            if "follows_base" not in {c["name"] for c in inspect(conn).get_columns("price_versions")}:
+                conn.exec_driver_sql("ALTER TABLE price_versions ADD COLUMN follows_base BOOLEAN NOT NULL DEFAULT 0")
+            if "goods_at" not in {c["name"] for c in inspect(conn).get_columns("devices")}:
+                conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN goods_at DATETIME")
             _allow_an_invoice_twice_on_a_sale_line(conn)
             _allow_a_discount_beside_its_invoice(conn)
             _let_the_log_tell_the_whole(conn)

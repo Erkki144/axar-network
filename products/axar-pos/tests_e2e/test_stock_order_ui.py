@@ -136,7 +136,7 @@ def test_an_order_is_sent_comes_in_two_parts_and_is_not_asked_for_again(page):  
 
     # Half of it comes: number, one quantity, prices. The potatoes did not come.
     p.click("[data-act=invoice]")
-    expect(p.locator("[data-tab=invoices]")).to_have_attribute("aria-selected", "true")
+    expect(p.locator("[data-tab=invoices]")).to_have_attribute("aria-current", "page")
     expect(p.locator("#inv-no")).to_be_focused()
     assert (p.locator("#inv-supplier").input_value(), p.locator("#inv-supplier").is_disabled()) == (str(sup), True)
     rows = p.locator(".inv-line")

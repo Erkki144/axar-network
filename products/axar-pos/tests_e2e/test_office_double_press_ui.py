@@ -18,7 +18,7 @@ SLOW = """(() => { const real = window.fetch; window.sent = [];
 
 
 def group(p):
-    p.click("#office-tab-catalog"); p.fill("#group-name", "Hooaeg"); return "#group-submit"
+    p.click("#office-tab-catalog"); p.click("#group-new summary"); p.fill("#group-name", "Hooaeg"); return "#group-submit"
 
 
 def table(p):
@@ -36,11 +36,11 @@ def price_list(p):
 
 
 def item(p):
-    p.click("[data-area=inventory]"); p.click("[data-tab=items]"); p.fill("#item-new-name", "Nisujahu"); return "#item-new-add"
+    p.click("[data-tab=items]"); p.fill("#item-new-name", "Nisujahu"); return "#item-new-add"
 
 
 def item_group(p):
-    p.click("[data-area=inventory]"); p.click("[data-tab=items]"); p.fill("#grp-new-name", "Kuivained"); return "#grp-add"
+    p.click("[data-tab=items]"); p.fill("#grp-new-name", "Kuivained"); return "#grp-add"
 
 
 def named(srv, path, name):
@@ -81,7 +81,7 @@ def test_the_guard_lets_the_next_press_through_after_a_refusal(office):  # noqa:
     p = office
     p.add_init_script(SLOW)
     open_office(p)
-    p.click("[data-area=inventory]"); p.click("[data-tab=items]")
+    p.click("[data-tab=items]")
     p.click("#item-new-add")                                       # no name yet: refused on the page
     expect(p.locator("#grp-msg")).to_contain_text("Sisesta kauba nimi")
     p.fill("#item-new-name", "Nisujahu")

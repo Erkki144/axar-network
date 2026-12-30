@@ -20,10 +20,21 @@ from axar_pos.api import create_app
 from axar_pos.config import Settings
 from axar_pos.db import bind_tenant
 from axar_pos.edge_login import credential
-from axar_pos.models import (DeviceInbox, DeviceJournalEntry, EdgeSyncState, Location, PermissionSnapshot, Product,
+from axar_pos.models import (Base, DeviceInbox, DeviceJournalEntry, EdgeSyncState, Location, PermissionSnapshot, Product,
                              Register, Sale, Staff, SyncOutbox, Tenant)
 from axar_pos.sync_agent import SyncAgent
 from conftest import SalesOnlyTill
+
+TABLES_AT_0046 = set("""ai_proposals approvals auth_events auth_sessions bank_transactions books_deliveries card_refund_attempts
+customer_invoices day_closures device_cursors device_inbox device_journal devices dining_tables drawer_cash_movements
+drawer_sessions edge_sync_state enrollment_codes event_consumers event_dead_letters event_inbox export_queue
+item_groups item_packs items kitchen_routes kitchen_ticket_lines kitchen_tickets kitchens late_cost_shares locations
+mock_terminal_refunds mock_terminal_txns order_line_moves order_lines order_voids orders outbox_events payments
+pos_settings price_lists price_variances price_versions product_availability product_barcodes product_groups
+production_batches products receiving_checks recipe_lines recipes refund_allocations refund_lines refunds registers
+sale_consumption_plans sale_lines sale_refund_state sales staff staff_register_grants staff_roles stock_balances
+stock_count_lines stock_counts stock_movements stock_write_offs supplier_document_lines supplier_documents
+supplier_item_names supplier_returns suppliers sync_outbox tax_rates tenant_counters tenants warehouses""".split())
 
 PUBLIC = authority.public_key(TEST_KEY)
 
@@ -406,17 +417,9 @@ def test_snapshots_are_tenant_isolated_append_only_and_the_migration_goes_both_w
     url = database_urls[1]
     version, tables = _migrate(url, "head")
     old, before = _migrate(url, "0046", down=True)
-    assert (old, tables - before, before - tables) == ("0046", {"permission_snapshots", "kitchen_line_moves", "kitchen_line_deliveries",
-                                                        "stock_levels", "form_answers", "purchase_orders", "purchase_order_lines", "supplier_invoice_notes", "supplier_credits", "supplier_credit_lines", "cost_limits",
-                                                        "receiving_sources", "stock_transfer_batches", "stock_transfer_intents", "stock_opening_intents", "stock_opening_decisions", "menu_drafts", "menu_publications", "menu_device_acks", "sale_group_receipt_proofs", "sale_group_proofs",
-                                                        "product_stock_settings", "sales_warehouse_settings", "bank_line_decisions",
-                                                        "people_pay_terms", "people_work_revisions", "people_day_cost_revisions",
-                                                        "people_recurring_costs", "people_result_closes", "people_portal_invites",
-                                                        "people_schedule_acks", "people_shared_cost_revisions", "people_shared_cost_weights",
-                                                        "people_zero_work_reviews", "people_positions", "people_position_aliases",
-                                                        "people_position_links", "people_planning_settings", "people_punch_observations",
-                                                        "people_punch_reviews", "people_contract_revisions", "people_contract_acknowledgments",
-                                                        "people_access_revisions", "people_access_templates", "people_access_template_revisions", "safe_documents", "safe_form_revisions", "safe_publications", "safe_observations", "safe_deviation_events", "catering_drafts", "catering_draft_revisions"}, set())
+    # What stood at 0046 never changes; everything made since goes with its own migration, also a table made tomorrow.
+    assert (old, before - {"alembic_version"}) == ("0046", TABLES_AT_0046)
+    assert tables - {"alembic_version"} == set(Base.metadata.tables)
     assert _migrate(url, "head") == (version, tables)
     [row] = inbox(shop)
     assert row.status == "accepted" and row.entry_at is None    # the entry survives; only the new column was reset

@@ -20,7 +20,7 @@
         <button type="button" class="nav-item" data-mode="tables"><span aria-hidden="true">▤</span><small>Lauad</small></button>
         <button type="button" class="nav-item" data-mode="kitchen"><span aria-hidden="true">♨</span><small>Köök</small></button>
         <button type="button" class="nav-item" data-mode="pickup"><span aria-hidden="true">#</span><small>Väljastus</small></button>
-        <button type="button" class="nav-item" data-mode="manager"><span aria-hidden="true">▥</span><small>Vahetus</small></button>
+        <button type="button" class="nav-item" data-mode="manager"><span aria-hidden="true">▥</span><small>Tehingud ja vahetus</small></button>
       </nav>
       <div class="side-lower"><div class="avatar" id="cashier-initials" aria-hidden="true">KL</div><span id="cashier-name">Kassapidaja</span><button type="button" id="lock-button" class="lock-button" hidden>Lukusta</button></div>
     </aside>
@@ -34,30 +34,33 @@
       <footer class="safe-note"><span aria-hidden="true">⊘</span> Kõik andmed tulevad AXAR POS serverist. Simuleeritud maksed – päris kaardi- ega pangamakseid ei töödelda.</footer>
     </main>
     <aside class="checkout" id="checkout-panel" aria-label="Ostukorv">
-      <div class="checkout-heading"><div><p class="eyebrow">AKTIIVNE TELLIMUS</p><h2 id="basket-title">Kassamüük</h2></div><span class="basket-count" id="basket-count">0</span></div>
+      <div class="checkout-heading"><div><p class="eyebrow">TELLIMUS</p><h2 id="basket-title">Kiirmüük</h2></div><div class="parking"><button type="button" class="text-btn" id="parked-button" hidden></button><button type="button" class="text-btn" id="park-button" hidden>Pane ootele</button><span class="basket-count" id="basket-count">0</span></div></div>
+      <div class="dining" id="dining" role="group" aria-label="Kas klient sööb kohapeal või võtab kaasa" hidden><button type="button" id="dine-here" aria-pressed="true">Kohapeal</button><button type="button" id="dine-away" aria-pressed="false">Kaasa</button></div>
+      <div class="bill-chips" id="bill-chips" role="group" aria-label="Selle laua arved" hidden></div>
       <div class="basket-items" id="basket-items"></div>
       <div class="basket-footer">
-        <div class="summary-line"><span>Kaubad kokku</span><strong id="subtotal">0,00 €</strong></div>
-        <div class="summary-line"><span>Sisaldab KM</span><span id="vat">0,00 €</span></div>
-        <div class="summary-line rounding"><span>Sularaha ümardus</span><span id="rounding">0,00 €</span></div>
-        <div class="total-line"><span>Maksta</span><strong id="total">0,00 €</strong></div>
+        <div class="summary-line"><span>Arve kokku (ümardamata)</span><strong id="subtotal">0,00 €</strong></div>
+        <div class="summary-line" id="discount-line" hidden><span>Soodustus maha arvatud</span><span id="discount-sum"></span></div>
+        <div class="summary-line"><span>Sisaldab käibemaksu</span><span id="vat">0,00 €</span></div>
+        <div class="summary-line rounding" id="rounding-row"><span>Sularaha ümardus</span><span id="rounding">0,00 €</span></div>
+        <div class="total-line"><span id="total-label">Sularahas tasuda</span><strong id="total">0,00 €</strong></div>
         <p class="quote-state" id="quote-state" role="status"></p>
         <p class="kitchen-hint" id="kitchen-hint" hidden></p>
         <div class="tender-buttons" role="group" aria-label="Makseviis">
           <button id="pay-button" class="primary-btn tender-btn" disabled>Sularaha <span aria-hidden="true">€</span></button>
           <button id="card-button" class="primary-btn tender-btn card" type="button" disabled hidden>Kaart <span aria-hidden="true">▭</span></button>
         </div>
-        <button id="split-button" class="secondary-btn" type="button" hidden>Jaga arve · osa sularahas, osa kaardiga</button>
+        <div class="pay-more"><button id="split-button" class="secondary-btn" type="button" hidden>Osamaksed ja makseviisid</button><button id="bill-discount" class="secondary-btn" type="button" hidden>Arve soodustus</button></div>
         <button id="send-button" class="secondary-btn send-btn" hidden>Saada kööki <span aria-hidden="true">↗</span></button>
         <button id="fire-course-button" class="secondary-btn send-btn fire-btn" type="button" hidden>Saada käik 2 <span aria-hidden="true">↗</span></button>
         <button id="table-delivered-button" class="secondary-btn delivered-btn" type="button" hidden>Märgi toit lauda viiduks</button>
-        <button id="table-move-button" class="secondary-btn" type="button" hidden>⇄ Tõsta teise lauda / ühenda arved</button>
+        <div class="pay-more"><button id="show-bill" class="secondary-btn" type="button" hidden>Prindi arve</button><button id="table-move-button" class="secondary-btn" type="button" hidden>Tõsta või ühenda arve</button></div>
         <button id="table-release-button" class="secondary-btn" type="button" hidden>Vabasta laud</button>
-        <p class="payment-warning">Simuleeritud maksed (sularaha, DEMO-kaardi terminal, pank) – pärismakseid ei töödelda.</p>
+        <p class="payment-warning">DEMO: pärismakseid ei töödelda.</p>
       </div>
     </aside>
   </div>
-  <div id="mini-cart" class="mini-cart" hidden><button type="button" id="mini-view" class="mini-view"><span id="mini-count">0 toodet</span><strong id="mini-total">0,00 €</strong></button><button type="button" id="mini-card" class="mini-pay mini-card" disabled hidden>Kaart</button><button type="button" id="mini-pay" class="mini-pay">Sularaha</button></div>
+  <div id="mini-cart" class="mini-cart" hidden><button type="button" id="mini-view" class="mini-view"><span id="mini-count">0 toodet</span><strong id="mini-total">0,00 €</strong></button><button type="button" id="mini-away" class="mini-away" aria-pressed="false">Kaasa</button><button type="button" id="mini-card" class="mini-pay mini-card" disabled hidden>Kaart</button><button type="button" id="mini-pay" class="mini-pay">Sularaha</button></div>
   <div id="auth-screen" class="auth-screen" hidden><div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title"><div id="auth-content"></div></div></div>
   <div id="modal" class="overlay" hidden role="presentation"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title"><button id="close-modal" type="button" class="close-modal" aria-label="Sulge">×</button><div id="modal-content"></div></div></div>
   <div class="sr-only" id="announcer" aria-live="polite" aria-atomic="true"></div>

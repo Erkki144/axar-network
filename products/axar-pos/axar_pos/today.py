@@ -25,7 +25,7 @@ CLOSING_DAYS = 14           # how far back a day without its Z is looked for
 
 def _by_place(s: Session, tenant_id: str, day: date, places: set[int] | None, until: datetime | None = None) -> dict:
     out: dict[int, dict] = {}
-    for sale, at, _who, place, total, vat in _documents(s, tenant_id, day, day, places):
+    for sale, at, _who, place, total, vat, _away in _documents(s, tenant_id, day, day, places):
         if until is None or at <= until:
             _add(out.setdefault(place, dict(_ZERO)), sale, total, vat)
     return {k: _finish(v) for k, v in out.items()}
@@ -76,8 +76,9 @@ def today(s: Session, tenant_id: str, now: datetime, settings: Settings, places:
         if opened < day:
             old_shifts.append({"business_date": opened.isoformat(), "place": known[place], "register": till})
 
-    sold_out = [{"product": name, "place": known[place], "since": at.isoformat()} for name, place, at in s.execute(
-        select(Product.name, ProductAvailability.location_id, ProductAvailability.sold_out_at)
+    sold_out = [{"product": name, "product_id": pid, "place": known[place], "location_id": place,
+                 "since": at.isoformat()} for pid, name, place, at in s.execute(
+        select(Product.id, Product.name, ProductAvailability.location_id, ProductAvailability.sold_out_at)
         .join(Product, Product.id == ProductAvailability.product_id)
         .where(ProductAvailability.tenant_id == tenant_id, Product.active.is_(True))
         .order_by(ProductAvailability.sold_out_at, ProductAvailability.id)) if place in known]

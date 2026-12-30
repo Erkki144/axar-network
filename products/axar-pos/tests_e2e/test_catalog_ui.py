@@ -96,7 +96,7 @@ def test_new_product_four_eyes_live_till_and_outlet_price(shop):
     p.fill(f'#cat-prices tr[data-list="{sadam}"] .cat-new-price', "6,90")
     p.fill("#price-reason", "sadama hind")
     p.click("#price-submit")
-    expect(p.locator("#cat-pending")).to_contain_text("Seljanka · Sadam: 6,90 €")
+    expect(p.locator("#cat-pending")).to_contain_text("Seljanka · Sadama kohvik: 6,90 €")
     second(srv, "POST", f"/api/v1/pricing/prices/{pending(srv)[0]['id']}/approve", {})
 
     regs = {r["code"]: r["id"] for r in srv.api("/api/v1/registers")}

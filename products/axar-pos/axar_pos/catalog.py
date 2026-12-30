@@ -26,13 +26,15 @@ Every change emits an event in the same transaction:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import func, null, or_, select
 from sqlalchemy.orm import Session
 
 from . import events
 from .models import (
+    Device,
     Item,
     Location,
     Order,
@@ -46,7 +48,7 @@ from .models import (
 )
 from .services import Conflict, DomainError, Forbidden, NotFound, set_stock_mode, tax_rate_for
 
-PRODUCT_KINDS = ("standard", "system", "gift_card", "open_price")   # open_price: the cashier types the amount
+PRODUCT_KINDS = ("standard", "system", "gift_card", "open_price", "extra")   # open_price: the cashier types the amount
 STOCK_MODES = ("none", "item", "recipe")
 TAX_CATEGORIES = ("standard", "reduced", "zero")
 MAX_PRICE_CENTS = 10_000_000  # 100 000 € per unit: a typo guard, not a business rule
@@ -106,7 +108,7 @@ def resolve(s: Session, tenant_id: str, product: Product, location_id: int | Non
     list_id = _outlet_list(s, tenant_id, location_id)
     if list_id is not None:
         v = _latest_approved(s, tenant_id, product.id, list_id, at, before)
-        if v is not None:
+        if v is not None and not v.follows_base:
             return v.price_cents, "list", v.id
     v = _latest_approved(s, tenant_id, product.id, None, at, before)
     if v is not None:
@@ -125,12 +127,14 @@ def current_prices(s: Session, tenant_id: str, at: datetime, price_list_id: int 
             PriceVersion.tenant_id == tenant_id, PriceVersion.price_list_id.is_(None), PriceVersion.status == "approved")
         out = dict(s.execute(select(Product.id, Product.price_cents).where(      # _legacy_applies
             Product.tenant_id == tenant_id, Product.price_cents > 0, Product.id.not_in(decided))).all())
-    for pid, cents in s.execute(select(PriceVersion.product_id, PriceVersion.price_cents).where(
+    for pid, cents, base_again in s.execute(select(PriceVersion.product_id, PriceVersion.price_cents, PriceVersion.follows_base).where(
             PriceVersion.tenant_id == tenant_id, PriceVersion.status == "approved", PriceVersion.valid_from <= at,
             PriceVersion.price_list_id.is_(None) if price_list_id is None
             else PriceVersion.price_list_id == price_list_id)
             .order_by(PriceVersion.valid_from, PriceVersion.decided_at)):
         out[pid] = cents                                                        # the latest one stays
+        if base_again:
+            del out[pid]
     return out
 
 
@@ -160,10 +164,11 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
     """What a till may sell: active, not hidden, with an approved price here
     (an open-price product needs none: the cashier types the amount).
     ``sold_out``: marked "otsas" at this place."""
-    from . import availability
+    from . import availability, extras
 
     gone = availability.sold_out_ids(s, tenant_id, location_id)
     limit = availability.open_price_limit(s, tenant_id)
+    place = group_places(s, tenant_id)
     out = []
     product_rows = select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True))
     if product_ids is not None:
@@ -194,6 +199,16 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
     for pid, code in s.execute(barcode_rows.order_by(ProductBarcode.id)):
         codes.setdefault(pid, []).append(code)
 
+    courses = group_courses(s, tenant_id)
+    # An extra without an approved price here, hidden, or itself a choice of variants is not offered.
+    rows_x = extras.links(s, tenant_id)
+    offered = extras.offered(rows, rows_x, extras.group_parents(s, tenant_id)) if rows_x else {}
+    here = {p.id for p in rows if not p.hidden_at_till and prices.get(p.id) is not None and p.id not in has_variants}
+    if product_ids is not None and offered:
+        more = {x for xs in offered.values() for x in xs} - set(by_id)
+        here |= {p.id for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.id.in_(more), Product.active.is_(True)))
+                 if not p.hidden_at_till and p.kind != availability.OPEN_PRICE and resolve(s, tenant_id, p, location_id, at)[0] is not None}
+
     def stock_mode_of(p: Product) -> str:
         """A variant without stock settings of its own follows its base (services.stock_source)."""
         if p.stock_mode == "none" and p.variant_of_id in by_id:
@@ -208,11 +223,13 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
         if price is None and not open_price:
             continue
         out.append({"id": p.id, "sku": p.sku, "name": p.name, "short_name": p.short_name,
+                    "extra": p.kind == extras.EXTRA, "extras": [x for x in offered.get(p.id, []) if x in here],
+                    "course": courses.get(p.group_id),
                     "variants": chooser, "variant_of_id": p.variant_of_id, "variant_label": p.variant_label,
                     "open_price": open_price, "sold_out": p.id in gone,
                     "open_price_max_cents": limit if open_price else None,
                     "price_cents": price, "tax_category": p.tax_category, "barcodes": codes.get(p.id, []),
-                    "category": groups.get(p.group_id) or p.category, "version": p.version,
+                    "category": groups.get(p.group_id) or p.category, "category_place": place.get(p.group_id), "version": p.version,
                     "stock_mode": stock_mode_of(p), "prep_station": p.prep_station})   # #48: the refund dialog offers only allowed dispositions
     return out
 
@@ -248,6 +265,23 @@ def group_defaults(groups: dict[int, ProductGroup], group_id: int | None) -> dic
     return out
 
 
+def group_courses(s: Session, tenant_id: str) -> dict[int, int]:
+    """{group: 2-4}: the course its food waits for, from the nearest group going up that says it. At once = not here."""
+    rows = {i: (parent, course) for i, parent, course in s.execute(
+        select(ProductGroup.id, ProductGroup.parent_id, ProductGroup.course).where(ProductGroup.tenant_id == tenant_id))}
+    out = {}
+    if not any(course for _p, course in rows.values()):
+        return out
+    for gid in rows:
+        at, seen = gid, set()
+        while at in rows and at not in seen and rows[at][1] is None:
+            seen.add(at)
+            at = rows[at][0]
+        if at in rows and at not in seen and rows[at][1] > 1:
+            out[gid] = rows[at][1]
+    return out
+
+
 def groups_by_id(s: Session, tenant_id: str) -> dict[int, ProductGroup]:
     return {g.id: g for g in s.scalars(select(ProductGroup).where(ProductGroup.tenant_id == tenant_id)
                                       .execution_options(populate_existing=True))}
@@ -271,7 +305,130 @@ def _active_group_path(known: dict[int, ProductGroup], group_id: int) -> None:
 
 def group_out(g: ProductGroup) -> dict:
     return {"id": g.id, "name": g.name, "parent_id": g.parent_id, "sort": g.sort, "active": g.active,
-            "default_tax": g.default_tax, "default_station": g.default_station}
+            "default_tax": g.default_tax, "default_station": g.default_station, "course": g.course}
+
+
+def group_paths(s: Session, tenant_id: str) -> dict[int, str]:
+    """„Joogid › Kohv“ of every group: what a list is grouped by."""
+    known = groups_by_id(s, tenant_id)
+    out = {}
+    for gid in known:
+        names, at, seen = [], gid, set()
+        while at in known and at not in seen:              # a damaged tree ends here instead of going round
+            seen.add(at)
+            names.insert(0, known[at].name)
+            at = known[at].parent_id
+        out[gid] = " › ".join(names)
+    return out
+
+
+def group_places(s: Session, tenant_id: str) -> dict[int, int]:
+    """Where each group stands when the tree is read from top to bottom, as the office shows it."""
+    known = groups_by_id(s, tenant_id)
+    below: dict[int | None, list[ProductGroup]] = {}
+    for g in known.values():
+        below.setdefault(g.parent_id if g.parent_id in known else None, []).append(g)
+    out: dict[int, int] = {}
+
+    def walk(at: int | None) -> None:
+        for g in sorted(below.get(at, ()), key=lambda g: (g.sort, g.name.lower(), g.id)):
+            if g.id not in out:
+                out[g.id] = len(out)
+                walk(g.id)
+    walk(None)
+    return out
+
+
+PLAIN = "Muud"                                 # what the till calls a product that is in no group
+
+
+def shown_group(groups: dict[int, str], p: Product) -> str | None:
+    """The group a list puts the product under: its group, else the old till heading; None = in no group."""
+    return groups.get(p.group_id) or (p.category if p.category != PLAIN else None)
+
+
+def _below(known: dict[int, ProductGroup], group_id: int) -> set[int]:
+    """The group and every group under it."""
+    out, todo = set(), [group_id]
+    while todo:
+        at = todo.pop()
+        if at not in out:
+            out.add(at)
+            todo += [g.id for g in known.values() if g.parent_id == at]
+    return out
+
+
+def order_groups(s: Session, tenant_id: str, parent_id: int | None, ids: list[int], *, now: datetime) -> list[int]:
+    """The groups beside each other, in the order the office and the tills show them. ``ids`` names all of them:
+    a group that somebody added meanwhile is a conflict, not a group that jumps somewhere."""
+    _turn(s, tenant_id, "groups")
+    known = groups_by_id(s, tenant_id)
+    beside = {g.id for g in known.values() if g.parent_id == parent_id}
+    if len(ids) != len(set(ids)) or set(ids) != beside:
+        raise Conflict("the groups changed meanwhile; reload them")
+    was = [g.id for g in sorted((known[i] for i in ids), key=lambda g: (g.sort, g.name.lower(), g.id))]
+    if was != ids:
+        for n, gid in enumerate(ids, 1):
+            if known[gid].sort != n:
+                known[gid].sort = n
+                _emit_group(s, known[gid], now, "ordered")
+        s.flush()
+    return was
+
+
+def regroup_products(s: Session, tenant_id: str, product_ids: list[int], group_id: int | None, *, now: datetime,
+                     preview: bool) -> list[dict]:
+    """Put products into ``group_id`` (None = no group). Only the group changes: not the price, the VAT class or
+    where it is made. ``preview`` returns the same list and writes nothing."""
+    ids = list(dict.fromkeys(product_ids))
+    _turn(s, tenant_id, "groups")
+    if group_id is not None:
+        _active_group_path(groups_by_id(s, tenant_id), group_id)
+    rows = list(s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.id.in_(ids))
+                          .order_by(Product.id).with_for_update().execution_options(populate_existing=True)))
+    if len(rows) != len(ids):
+        raise NotFound("product not found")
+    moved = [p for p in rows if p.group_id != group_id]
+    changes = [{"item": p.id, "sku": p.sku, "name": p.name, "from": p.group_id, "to": group_id} for p in moved]
+    if not preview:
+        for p in moved:
+            p.group_id = group_id
+            p.version += 1
+            _emit_product(s, p, now, "updated")
+        s.flush()
+    return changes
+
+
+def old_headings(s: Session, tenant_id: str) -> list[dict]:
+    """Till headings that are only words on products, not groups: they cannot be ordered, renamed or filled."""
+    rows = s.execute(select(Product.category, func.count(Product.id))
+                     .where(Product.tenant_id == tenant_id, Product.active.is_(True), Product.group_id.is_(None),
+                            Product.category != PLAIN).group_by(Product.category).order_by(Product.category)).all()
+    return [{"name": name, "product_count": n} for name, n in rows]
+
+
+def adopt_headings(s: Session, tenant_id: str, *, now: datetime) -> list[dict]:
+    """Make groups of the old headings and put their products in: the till shows the same as before."""
+    _turn(s, tenant_id, "groups")
+    out = []
+    for h in old_headings(s, tenant_id):
+        g = next((g for g in groups_by_id(s, tenant_id).values()
+                  if g.parent_id is None and g.name.lower() == h["name"].lower()), None)
+        if g is None:
+            g = save_group(s, tenant_id, now=now, name=h["name"])
+        elif not g.active:
+            raise InvalidCatalog("the product group is archived")
+        ids = list(s.scalars(select(Product.id).where(Product.tenant_id == tenant_id, Product.active.is_(True),
+                                                      Product.group_id.is_(None), Product.category == h["name"])))
+        regroup_products(s, tenant_id, ids, g.id, now=now, preview=False)
+        out.append({"group": g.id, "name": g.name, "products": ids})
+    return out
+
+
+def _last_place(known: dict[int, ProductGroup], parent_id: int | None) -> int:
+    """A group that comes to groups put in order stands after them; where nobody ordered, names decide (0)."""
+    top = max((g.sort for g in known.values() if g.parent_id == parent_id), default=0)
+    return top + 1 if top else 0
 
 
 def list_groups(s: Session, tenant_id: str) -> list[dict]:
@@ -292,11 +449,11 @@ def _emit_group(s: Session, g: ProductGroup, now: datetime, change: str) -> None
 
 def save_group(s: Session, tenant_id: str, *, now: datetime, name: str, parent_id: int | None = None,
                sort: int = 0, active: bool = True, group_id: int | None = None, **defaults) -> ProductGroup:
-    """``defaults``: default_tax / default_station; one that is left out stays as it is."""
+    """``defaults``: default_tax / default_station / course; one that is left out stays as it is."""
     name = (name or "").strip()
     if not name:
         raise InvalidCatalog("group name is required")
-    if set(defaults) - {"default_tax", "default_station"}:
+    if set(defaults) - {"default_tax", "default_station", "course"}:
         raise InvalidCatalog(f"unknown fields: {sorted(defaults)}")
     _validate({k: v for k, v in (("tax_category", defaults.get("default_tax")),
                                  ("prep_station", defaults.get("default_station"))) if v is not None})
@@ -320,6 +477,7 @@ def save_group(s: Session, tenant_id: str, *, now: datetime, name: str, parent_i
                 raise NotFound("product group not found")
             gid = node.parent_id
     if group_id is None:
+        sort = sort or _last_place(known, parent_id)
         g = ProductGroup(tenant_id=tenant_id, name=name[:100], parent_id=parent_id, sort=sort, active=active, **defaults)
         s.add(g)
         s.flush()
@@ -377,11 +535,14 @@ def product_card(s: Session, tenant_id: str, product_id: int, now: datetime) -> 
                "version_id": base.id if base else None}]
     for pl in lists:
         v = _latest_approved(s, tenant_id, p.id, pl.id, now)
-        prices.append({"price_list_id": pl.id, "name": pl.name, "override": v is not None,
-                       "price_cents": v.price_cents if v else None, "version_id": v.id if v else None})
+        own = v is not None and not v.follows_base
+        prices.append({"price_list_id": pl.id, "name": pl.name, "override": own,
+                       "price_cents": v.price_cents if own else None, "version_id": v.id if own else None})
     variants = [_product_out(v) for v in s.scalars(select(Product).where(
         Product.tenant_id == tenant_id, Product.variant_of_id == p.id).order_by(Product.id))]
     return {**_product_out(p), "barcodes": _barcodes(s, tenant_id, p.id), "prices": prices, "variants": variants,
+            "extras": card_extras(s, tenant_id, p, now),
+            "places": place_prices(s, tenant_id, p, now),
             "pending": [version_out(v) for v in s.scalars(
                 select(PriceVersion).where(PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == p.id,
                                            PriceVersion.status == "draft").order_by(PriceVersion.created_at))],
@@ -399,17 +560,20 @@ def _product_out(p: Product) -> dict:
             "variant_label": p.variant_label}
 
 
-def list_products(s: Session, tenant_id: str, *, group_id: int | None = None, include_inactive: bool = False,
-                  query: str | None = None) -> list[dict]:
+def list_products(s: Session, tenant_id: str, *, group_id: int | None = None, ungrouped: bool = False,
+                  include_inactive: bool = False, query: str | None = None) -> list[dict]:
     q = select(Product).where(Product.tenant_id == tenant_id)
     if not include_inactive:
         q = q.where(Product.active.is_(True))
     if group_id is not None:
-        q = q.where(Product.group_id == group_id)
+        q = q.where(Product.group_id.in_(_below(groups_by_id(s, tenant_id), group_id)))
+    elif ungrouped:
+        q = q.where(Product.group_id.is_(None))
     if query:
         like = f"%{query.strip().lower()}%"
         q = q.where(func.lower(Product.name).like(like) | func.lower(Product.sku).like(like))
-    return [_product_out(p) for p in s.scalars(q.order_by(Product.name).limit(500))]
+    groups = group_paths(s, tenant_id)
+    return [{**_product_out(p), "group": shown_group(groups, p)} for p in s.scalars(q.order_by(Product.name).limit(500))]
 
 
 def _validate(fields: dict) -> None:
@@ -574,6 +738,94 @@ def create_variant(s: Session, tenant_id: str, base_id: int, *, actor: str, now:
     return p, v
 
 
+def card_extras(s: Session, tenant_id: str, p: Product, now: datetime) -> dict:
+    """The card's part about extras. A dish: what is offered with it and why (``product_id`` / ``group_id`` = where it
+    was said). An extra: with what it is offered."""
+    from . import extras
+
+    rows, parents = extras.links(s, tenant_id), extras.group_parents(s, tenant_id)
+    goods = {x.id: x for x in s.scalars(select(Product).where(
+        Product.tenant_id == tenant_id, Product.id.in_({i for r in rows for i in (r.extra_id, r.product_id) if i})))}
+    paths = group_paths(s, tenant_id)
+    base = goods.get(p.variant_of_id) or (_product(s, tenant_id, p.variant_of_id) if p.variant_of_id else None)
+
+    def row(r) -> dict:
+        x = goods[r.extra_id]
+        v = _latest_approved(s, tenant_id, x.id, None, now)
+        return {"link_id": r.id, "id": x.id, "name": x.name, "active": x.active, "kind": x.kind, "price_cents": v.price_cents if v else
+                x.price_cents if _legacy_applies(s, tenant_id, x) else None,
+                "product_id": r.product_id, "group_id": r.group_id,
+                "where": goods[r.product_id].name if r.product_id else paths.get(r.group_id, "")}
+    if p.kind == extras.EXTRA:
+        return {"with_it": [], "offered_with": [row(r) for r in rows if r.extra_id == p.id]}
+    places = [("product", p.id), *([("product", base.id)] if base else [])]
+    node, seen = p.group_id, set()
+    while node is not None and node not in seen:
+        seen.add(node)
+        places.append(("group", node))
+        node = parents.get(node)
+    mine = {place: [] for place in places}
+    for r in rows:
+        place = ("product", r.product_id) if r.product_id else ("group", r.group_id)
+        if place in mine and r.extra_id != p.id:
+            mine[place].append(row(r))
+    return {"with_it": [r for place in places for r in mine[place]],
+            "offered_with": [row(r) for r in rows if r.extra_id == p.id]}
+
+
+def add_extra(s: Session, tenant_id: str, product_id: int, *, actor: str, now: datetime, extra_id: int | None = None,
+              name: str | None = None, price_cents: int | None = None, group_id: int | None = None) -> tuple[Product, PriceVersion | None]:
+    """Offer an extra with this product, or (``group_id``) with every product of that group. A new one takes the
+    dish's VAT and group; its price is a draft (four eyes). Saying the same again changes nothing."""
+    from . import extras
+    from .models import ProductExtra
+
+    dish = _product(s, tenant_id, product_id)
+    if dish.kind == extras.EXTRA:
+        raise InvalidCatalog("an extra has no extras of its own")
+    if group_id is not None:
+        _group(s, tenant_id, group_id)
+    _turn(s, tenant_id, "extras")
+    rows, version = extras.links(s, tenant_id), None
+    if extra_id is None:
+        name = " ".join((name or "").split())
+        if not name or len(name) > 60:
+            raise InvalidCatalog("extra name is required, max 60 characters")
+        here = {x["id"] for x in card_extras(s, tenant_id, dish, now)["with_it"]}
+        if any(x.lower() == name.lower() for x in s.scalars(select(Product.name).where(Product.tenant_id == tenant_id, Product.id.in_(here)))):
+            raise Conflict("this product already has an extra with this name")
+        x, version = create_product(s, tenant_id, actor=actor, now=now, name=name, base_price_cents=price_cents or 0, kind=extras.EXTRA,
+                                    group_id=dish.group_id, tax_category=dish.tax_category, prep_station="none", reason="lisand")
+    else:
+        x = _product(s, tenant_id, extra_id)
+        if x.kind not in ("standard", extras.EXTRA) or x.id == dish.id or variant_children(s, tenant_id, x.id):
+            raise InvalidCatalog("this product cannot be an extra")
+    place = {"product_id": None, "group_id": group_id} if group_id is not None else {"product_id": dish.id, "group_id": None}
+    if not any((r.extra_id, r.product_id, r.group_id) == (x.id, place["product_id"], place["group_id"]) for r in rows):
+        s.add(ProductExtra(tenant_id=tenant_id, extra_id=x.id, **place))
+        s.flush()
+        _emit_product(s, dish, now, "updated")               # the tills read their menu again
+    return x, version
+
+
+def variant_children(s: Session, tenant_id: str, product_id: int) -> bool:
+    return s.scalar(select(Product.id).where(Product.tenant_id == tenant_id, Product.variant_of_id == product_id).limit(1)) is not None
+
+
+def remove_extra(s: Session, tenant_id: str, link_id: int, *, now: datetime) -> dict:
+    """No longer offered there. Open bills keep what they have; the extra itself and its sales stay."""
+    from .models import ProductExtra
+
+    r = s.scalar(select(ProductExtra).where(ProductExtra.tenant_id == tenant_id, ProductExtra.id == link_id))
+    if r is None:
+        raise NotFound(f"extra link {link_id} not found")
+    was = {"extra": r.extra_id, "product": r.product_id, "group": r.group_id}
+    s.delete(r)
+    s.flush()
+    _emit_product(s, _product(s, tenant_id, was["extra"]), now, "updated")
+    return was
+
+
 def preview_product_change(s: Session, tenant_id: str, product_id: int) -> dict:
     """Open bills that hold the product (shown before deactivating it)."""
     n = s.scalar(select(func.count(func.distinct(Order.id))).join(OrderLine, OrderLine.order_id == Order.id)
@@ -684,15 +936,17 @@ def assign_outlet(s: Session, tenant_id: str, *, location_id: int, price_list_id
 
 def version_out(v: PriceVersion) -> dict:
     return {"id": v.id, "product_id": v.product_id, "price_list_id": v.price_list_id, "price_cents": v.price_cents,
-            "valid_from": v.valid_from.isoformat(), "status": v.status, "reason": v.reason,
+            "follows_base": bool(v.follows_base), "valid_from": v.valid_from.isoformat(), "status": v.status, "reason": v.reason,
             "created_by": v.created_by, "created_at": v.created_at.isoformat(), "decided_by": v.decided_by,
             "decided_at": v.decided_at.isoformat() if v.decided_at else None, "decision_note": v.decision_note}
 
 
 def propose_price(s: Session, tenant_id: str, *, actor: str, now: datetime, product_id: int,
                   price_list_id: int | None, price_cents: int | None, valid_from: datetime | None = None,
-                  reason: str | None = None) -> PriceVersion:
+                  reason: str | None = None, follows_base: bool = False) -> PriceVersion:
     p = _product(s, tenant_id, product_id)
+    if follows_base and (price_list_id is None or price_cents is not None):
+        raise InvalidCatalog("only a price list goes back to the base price, and then it has no price of its own")
     if price_list_id is None and price_cents is None:
         raise InvalidCatalog("the base price cannot be 'not sold'; deactivate the product instead")
     if price_list_id is not None and s.scalar(select(PriceList.id).where(
@@ -701,11 +955,154 @@ def propose_price(s: Session, tenant_id: str, *, actor: str, now: datetime, prod
     if price_cents is not None and not (0 <= price_cents <= MAX_PRICE_CENTS):
         raise InvalidCatalog("price must be between 0 and 100 000 €")
     v = PriceVersion(id=str(uuid.uuid4()), tenant_id=tenant_id, product_id=p.id, price_list_id=price_list_id,
-                     price_cents=price_cents, valid_from=valid_from or now, status="draft",
+                     price_cents=price_cents, follows_base=follows_base, valid_from=valid_from or now, status="draft",
                      reason=(reason or None) and reason[:200], created_by=actor, created_at=now)
     s.add(v)
     s.flush()
     return v
+
+
+# ------------------------------------------------------------------ prices by place
+
+
+def _tills(s: Session, tenant_id: str) -> dict[int, list[Device]]:
+    """The tills of each place that sell from a database of their own: they take prices over by themselves."""
+    out: dict[int, list[Device]] = {}
+    for d in s.scalars(select(Device).where(Device.tenant_id == tenant_id, Device.revoked_at.is_(None),
+                                            Device.goods_at.is_not(None)).order_by(Device.name, Device.id)):
+        out.setdefault(d.location_id, []).append(d)
+    return out
+
+
+def place_prices(s: Session, tenant_id: str, p: Product, now: datetime) -> list[dict]:
+    """What the product costs at every place, why, what comes next, and which tills have not heard of it yet.
+    Places that share a price list share its prices: they are one row, so nobody changes another place unknowingly."""
+    names = {pl.id: pl.name for pl in s.scalars(select(PriceList).where(PriceList.tenant_id == tenant_id))}
+    rows: dict[str, dict] = {}
+    tills = _tills(s, tenant_id)
+    for loc in s.scalars(select(Location).where(Location.tenant_id == tenant_id).order_by(Location.name, Location.id)):
+        key = f"place-{loc.id}" if loc.price_list_id is None else f"list-{loc.price_list_id}"
+        if key not in rows:
+            cents, source, _ = resolve(s, tenant_id, p, loc.id, now)
+            rows[key] = {"price_list_id": loc.price_list_id, "list_name": names.get(loc.price_list_id), "places": [],
+                         "price_cents": cents, "own": source == "list", "late_tills": []}
+        rows[key]["places"].append({"id": loc.id, "name": loc.name})
+        lists = [PriceVersion.price_list_id.is_(None)] + ([PriceVersion.price_list_id == loc.price_list_id] if loc.price_list_id else [])
+        told = s.scalar(select(func.max(PriceVersion.decided_at)).where(
+            PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == p.id, PriceVersion.status == "approved", or_(*lists)))
+        rows[key]["late_tills"] += [{"name": d.name, "place": loc.name, "goods_at": d.goods_at.isoformat()}
+                                    for d in tills.get(loc.id, []) if told is not None and d.goods_at < told]
+    for pid, name in names.items():
+        if f"list-{pid}" not in rows:                      # prices prepared before a place opens
+            v = _latest_approved(s, tenant_id, p.id, pid, now)
+            own = v is not None and not v.follows_base
+            rows[f"list-{pid}"] = {"price_list_id": pid, "list_name": name, "places": [], "own": own, "late_tills": [],
+                                   "price_cents": v.price_cents if own else resolve(s, tenant_id, p, None, now)[0]}
+    for key, row in rows.items():
+        v = s.scalar(select(PriceVersion).where(
+            PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == p.id, PriceVersion.status == "approved",
+            PriceVersion.valid_from > now, PriceVersion.price_list_id == row["price_list_id"])
+            .order_by(PriceVersion.valid_from).limit(1)) if row["price_list_id"] else None
+        row["key"] = key
+        row["next"] = {"price_cents": v.price_cents, "follows_base": bool(v.follows_base),
+                       "valid_from": v.valid_from.isoformat()} if v else None
+    return list(rows.values())
+
+
+def _new_list(s: Session, tenant_id: str, name: str) -> PriceList:
+    """A price list named after its place; "Sadam 2" when the name is taken."""
+    taken = {x.lower() for x in s.scalars(select(PriceList.name).where(PriceList.tenant_id == tenant_id))}
+    n, free = 1, name[:100]
+    while free.lower() in taken:
+        n += 1
+        free = f"{name[:95]} {n}"
+    return create_price_list(s, tenant_id, name=free)
+
+
+def own_list(s: Session, tenant_id: str, location_id: int, *, actor: str, now: datetime) -> PriceList:
+    """The price list that only this place uses. Making one changes no price at any moment, past or future: a place
+    without a list gets an empty one (base prices go on), a place that shares one gets a copy of every decided price."""
+    _turn(s, tenant_id, "prices")
+    loc = s.scalar(select(Location).where(Location.tenant_id == tenant_id, Location.id == location_id)
+                   .with_for_update().execution_options(populate_existing=True))
+    if loc is None:
+        raise NotFound(f"outlet {location_id} not found")
+    old = loc.price_list_id
+    if old is not None:
+        if s.scalar(select(func.count(Location.id)).where(Location.tenant_id == tenant_id, Location.price_list_id == old)) == 1:
+            return s.get(PriceList, old)
+        if s.scalar(select(func.count(PriceVersion.id)).where(PriceVersion.tenant_id == tenant_id, PriceVersion.price_list_id == old,
+                                                              PriceVersion.status == "draft")):
+            raise Conflict("prices of the shared list wait for a decision; decide them first")
+    pl = _new_list(s, tenant_id, loc.name)
+    if old is not None:
+        for v in list(s.scalars(select(PriceVersion).where(PriceVersion.tenant_id == tenant_id, PriceVersion.price_list_id == old,
+                                                           PriceVersion.status == "approved"))):
+            s.add(PriceVersion(id=str(uuid.uuid4()), tenant_id=tenant_id, product_id=v.product_id, price_list_id=pl.id,
+                               price_cents=v.price_cents, follows_base=v.follows_base, valid_from=v.valid_from, status="approved",
+                               reason=v.reason, created_by=v.created_by, created_at=v.created_at, decided_by=v.decided_by,
+                               decided_at=v.decided_at, decision_note=v.decision_note))
+        s.flush()
+    assign_outlet(s, tenant_id, location_id=loc.id, price_list_id=pl.id, now=now, actor=actor)
+    return pl
+
+
+def _only_theirs(s: Session, tenant_id: str, wanted: list[dict], places: frozenset) -> None:
+    """Owner 28.12: the manager of a place may propose what that place charges, and nothing that reaches further:
+    not the base price, not another place, not a price list that another place uses too or that nobody uses."""
+    for w in wanted:
+        if w.get("price_list_id") is not None:
+            used_at = set(s.scalars(select(Location.id).where(Location.tenant_id == tenant_id,
+                                                              Location.price_list_id == w["price_list_id"])))
+        else:
+            used_at = {w["location_id"]} if w.get("location_id") is not None else set()
+        if not used_at or not used_at <= places:
+            raise Forbidden("the manager of a place proposes prices of the own place only")
+
+
+def propose_product_prices(s: Session, tenant_id: str, product_id: int, wanted: list[dict], *, actor: str, now: datetime,
+                           valid_from: datetime | None = None, reason: str | None = None,
+                           places: frozenset | None = None) -> list[PriceVersion]:
+    """Several prices of one product, all or none. Each of ``wanted`` is for the base (neither id), for a list
+    (``price_list_id``) or for a place that has no list yet (``location_id``), and says ``price_cents``, "not sold"
+    (None) or ``follows_base``. The person's own waiting proposal for the same place is replaced; another person's
+    must be decided first. Nothing here changes what a till charges: that takes the second person's approval.
+    ``places``: the places of a place manager; None = the whole company."""
+    _turn(s, tenant_id, "prices")
+    if places is not None:
+        _only_theirs(s, tenant_id, wanted, places)
+    p = _product(s, tenant_id, product_id)
+    out: list[PriceVersion] = []
+    seen: set[int | None] = set()
+    for w in wanted:
+        list_id = w.get("price_list_id")
+        if w.get("location_id") is not None:
+            if list_id is not None:
+                raise InvalidCatalog("a price is for a list or for a place, not for both")
+            loc = s.scalar(select(Location).where(Location.tenant_id == tenant_id, Location.id == w["location_id"])
+                           .execution_options(populate_existing=True))
+            if loc is None:
+                raise NotFound(f"outlet {w['location_id']} not found")
+            if loc.price_list_id is not None:                # somebody gave it a list after this page was opened
+                raise Conflict("the place has got a price list meanwhile; open the product again")
+            list_id = own_list(s, tenant_id, loc.id, actor=actor, now=now).id
+        if list_id in seen:
+            raise InvalidCatalog("the same price is there twice")
+        seen.add(list_id)
+        start = valid_from or now
+        for v in s.scalars(select(PriceVersion).where(
+                PriceVersion.tenant_id == tenant_id, PriceVersion.product_id == p.id, PriceVersion.status == "draft",
+                PriceVersion.price_list_id.is_(None) if list_id is None else PriceVersion.price_list_id == list_id)
+                .with_for_update()).all():
+            if max(v.valid_from, now) != max(start, now):
+                continue                                       # today's price and next month's are two decisions
+            if v.created_by != actor:
+                raise Conflict("another person's proposal for this price waits for a decision")
+            reject_price(s, tenant_id, v.id, actor=actor, now=now, note="asendatud uue ettepanekuga", withdraw=True)
+        out.append(propose_price(s, tenant_id, actor=actor, now=now, product_id=p.id, price_list_id=list_id,
+                                 price_cents=w.get("price_cents"), follows_base=bool(w.get("follows_base")),
+                                 valid_from=valid_from, reason=reason))
+    return out
 
 
 def _draft(s: Session, tenant_id: str, version_id: str) -> PriceVersion:
@@ -718,21 +1115,22 @@ def _draft(s: Session, tenant_id: str, version_id: str) -> PriceVersion:
     return v
 
 
-def preview_price(s: Session, tenant_id: str, version_id: str, now: datetime) -> dict:
+def preview_price(s: Session, tenant_id: str, version_id: str, now: datetime, *, day_of: Callable[[datetime], date]) -> dict:
     """Impact before approving: the price each outlet charges now vs after."""
     v = s.scalar(select(PriceVersion).where(PriceVersion.tenant_id == tenant_id, PriceVersion.id == version_id))
     if v is None:
         raise NotFound(f"price version {version_id} not found")
     p = _product(s, tenant_id, v.product_id)
     effective = max(v.valid_from, now)
+    after = resolve(s, tenant_id, p, None, effective)[0] if v.follows_base else v.price_cents
     rows = []
     for loc in s.scalars(select(Location).where(Location.tenant_id == tenant_id).order_by(Location.name)):
         before, src, _ = resolve(s, tenant_id, p, loc.id, effective)
         affected = (v.price_list_id is None and src in ("base", "legacy", "none")) or \
             (v.price_list_id is not None and loc.price_list_id == v.price_list_id)
         rows.append({"location_id": loc.id, "outlet": loc.name, "before_cents": before,
-                     "after_cents": v.price_cents if affected else before, "affected": affected})
-    rate = tax_rate_for(s, p.tax_category, effective.date())
+                     "after_cents": after if affected else before, "affected": affected})
+    rate = tax_rate_for(s, p.tax_category, day_of(effective))        # the day the till will sell it on
     return {"version": version_out(v), "product": _product_out(p), "effective_from": effective.isoformat(),
             "vat_rate_bp": rate, "outlets": rows, **preview_product_change(s, tenant_id, p.id)}
 
@@ -759,7 +1157,7 @@ def approve_price(s: Session, tenant_id: str, version_id: str, *, approver: str,
     s.flush()
     events.emit(s, tenant_id=tenant_id, type="pricing.price.published",
                 payload={"version_id": v.id, "product_id": p.id, "sku": p.sku, "price_list_id": v.price_list_id,
-                         "price_cents": v.price_cents, "valid_from": v.valid_from.isoformat(),
+                         "price_cents": v.price_cents, "follows_base": bool(v.follows_base), "valid_from": v.valid_from.isoformat(),
                          "proposed_by": v.created_by, "approved_by": approver},
                 aggregate_type="product_price", aggregate_id=str(p.id), aggregate_version=int(seq or 1), now=now)
     return v
@@ -797,9 +1195,11 @@ def pending_prices(s: Session, tenant_id: str, *, now: datetime, viewer: str) ->
     drafts = sorted(s.scalars(select(PriceVersion).where(PriceVersion.tenant_id == tenant_id,
                                                          PriceVersion.status == "draft")),
                     key=lambda v: (v.created_at, names.get(v.product_id, "").lower(), v.id))   # a file: all at one moment
-    prices = {i: current_prices(s, tenant_id, now, i) for i in {v.price_list_id for v in drafts}}
+    prices = {i: current_prices(s, tenant_id, now, i) for i in {None, *(v.price_list_id for v in drafts)}}
+    at = {pl["id"]: [o["name"] for o in pl["outlets"]] for pl in list_price_lists(s, tenant_id)}
     return [{**version_out(v), "product_name": names.get(v.product_id), "own": v.created_by == viewer,
-             "current_cents": prices[v.price_list_id].get(v.product_id),
+             "current_cents": prices[v.price_list_id].get(v.product_id), "base_cents": prices[None].get(v.product_id),
+             "places": at.get(v.price_list_id, []),
              "created_by_name": people.get(v.created_by, v.created_by),
              "price_list_name": lists.get(v.price_list_id) if v.price_list_id else "Põhihind"}
             for v in drafts]

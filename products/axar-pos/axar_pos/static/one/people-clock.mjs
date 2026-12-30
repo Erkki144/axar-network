@@ -1,10 +1,13 @@
 // Clock evidence is separate from the cash drawer, and online only.
 // The server picks the worker, location, instant and effective plan/pay source.
+const storageOf=scope=>'axar.one.clock.pending:'+scope;
+/** A press of this person whose answer never came: it is worked time that may be missing. */
+export function clockUnsure(scope){try{return !!scope&&!!sessionStorage.getItem(storageOf(scope));}catch{return false;}}
 export function clockPanel({api,el,stateBox,staffScope}) {
   const panel=el('section','manager-actions');panel.id='people-clock';
   const content=el('div');panel.append(el('h2','section-label','Minu tööaeg'),content);
   let busy=false,memoryPending=null;
-  const scope=staffScope(),storage='axar.one.clock.pending:'+scope;
+  const scope=staffScope(),storage=storageOf(scope);
   const pending=()=>{try{return JSON.parse(sessionStorage.getItem(storage)||'null')||memoryPending;}catch{return memoryPending;}};
   const keep=value=>{memoryPending=value;try{if(value)sessionStorage.setItem(storage,JSON.stringify(value));else sessionStorage.removeItem(storage);}catch{}};
   const labels={start:'Alusta tööd',break_start:'Alusta pausi',break_end:'Lõpeta paus',end:'Lõpeta töö'};

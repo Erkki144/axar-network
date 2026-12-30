@@ -69,12 +69,14 @@ def test_office_writes_off_counts_blind_and_posts_the_difference(page):  # noqa:
     expect(page.locator(".inv-count-lines thead")).not_to_contain_text("Arvel")   # blind: no book quantity
     row = page.locator('.inv-count-lines tr[data-item="LIMPS"]')
     row.locator(".cnt-qty").fill("7")
-    page.click("#cnt-save")
-    expect(page.locator("#inv-body")).to_contain_text("Laoseisu see veel ei muuda")
+    row.locator(".cnt-qty").press("Tab")                                            # nothing else to press: it is saved
+    expect(page.locator("#cnt-saved")).to_have_text("Kõik loetu on salvestatud.")
     assert stock_of(srv, item["id"]) == [(8_000_000, 800)]
     page.uncheck("#cnt-blind")
     expect(page.locator(".inv-count-lines thead")).to_contain_text("Arvel")
     expect(row.locator(".cnt-diff")).to_contain_text("−1 tk")
+    page.click("#cnt-check")
+    expect(page.locator("#cnt-review")).to_contain_text("Limonaad: arvel 8 tk, loetud 7 tk, vahe −1 tk")
     page.click("#cnt-post")
     expect(page.locator("#inv-body")).to_contain_text("puudujääk 1,00")
     expect(page.locator("#inv-body")).to_contain_text("Kinnitatud")
@@ -86,8 +88,9 @@ def test_office_writes_off_counts_blind_and_posts_the_difference(page):  # noqa:
     row = page.locator('.inv-count-lines tr[data-item="LIMPS"]')
     row.locator(".cnt-qty").fill("0")
     expect(row.locator(".cnt-zero")).to_be_visible()
-    page.click("#cnt-post")
+    page.click("#cnt-check")
     expect(page.locator("#cnt-view-msg")).to_contain_text("jah, 0")
+    expect(page.locator("#cnt-post")).to_have_count(0)
     page.click("#cnt-cancel")
     expect(page.locator("#inv-body")).to_contain_text("Inventuur tühistatud")
     expect(page.locator('.inv-counts tr[data-status="cancelled"]')).to_have_count(1)

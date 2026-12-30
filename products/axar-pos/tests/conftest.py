@@ -242,6 +242,21 @@ def _recording_request(self, method, url, *args, **kwargs):
 TestClient.request = _recording_request
 
 
+def pytest_addoption(parser):
+    parser.addoption("--axar-server-part", default="", metavar="K/N", help="run part K of N: every Nth test, so the parts together are all tests")
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    if part := config.getoption("--axar-server-part"):
+        k, n = map(int, part.split("/"))
+        if not 1 <= k <= n:
+            raise pytest.UsageError(f"--axar-server-part {part}: 1 to {n}")
+        mine = items[k - 1::n]
+        config.hook.pytest_deselected(items=[x for i, x in enumerate(items) if i % n != k - 1])
+        items[:] = mine
+
+
 @pytest.hookimpl(optionalhook=True)
 def pytest_testnodedown(node, error):
     """``pytest -n``: each process saw only its own tests; the main one adds them up."""
@@ -251,13 +266,13 @@ def pytest_testnodedown(node, error):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """Enforced only on a full, unfiltered run of tests/ (not with -k or one file)."""
+    """Enforced only on a full, unfiltered run of tests/ (not with -k, one file or one part of the suite)."""
     out = getattr(session.config, "workeroutput", None)
     if out is not None:                      # one of several processes: hand over, the main one decides
         out["axar_called"], out["axar_writes"] = sorted(map(list, _CALLED)), sorted(map(list, _ALL_WRITES))
         return
     opt = session.config.option
-    full = not opt.keyword and not opt.markexpr and not getattr(opt, "lf", False) \
+    full = not opt.keyword and not opt.axar_server_part and not opt.markexpr and not getattr(opt, "lf", False) \
         and all(os.path.basename(str(a).rstrip("/\\")) in ("tests", "") for a in (session.config.args or ["tests"]))
     report = os.environ.get("AXAR_INPUT_COVERAGE_REPORT")
     missing = sorted(_ALL_WRITES - _CALLED)
@@ -270,3 +285,14 @@ def pytest_sessionfinish(session, exitstatus):
             tr.write_line(f"INPUT PATHS NEVER EXERCISED WITH SUCCESS ({len(missing)}): "
                           + ", ".join(f"{m} {p}" for m, p in missing), red=True)
         session.exitstatus = 1
+
+
+def migration_head() -> str:
+    """The newest migration, read from the files: a number written into a test went stale with the next one (30.12)."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from axar_pos.db import MIGRATIONS
+    cfg = Config()
+    cfg.set_main_option("script_location", str(MIGRATIONS))
+    return ScriptDirectory.from_config(cfg).get_current_head()

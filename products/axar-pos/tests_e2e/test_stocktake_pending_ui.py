@@ -76,13 +76,13 @@ def counting(browser, tmp_path):
     expect(p.locator("#change-due")).to_have_text("Tagasi 40,10 €")
 
     p.goto(f"{srv.base}/office/")
-    p.click("#area-inventory")
+    p.click('[data-tab="invoices"]')
     p.click('[data-tab="counts"]')
     p.select_option("#cnt-wh", label=wh["name"])
     p.click("#cnt-new")
     p.locator('.inv-count-lines tr[data-item="LIMPS"] .cnt-qty').fill("6")
-    p.click("#cnt-save")
-    expect(p.locator("#inv-body")).to_contain_text("Laoseisu see veel ei muuda")
+    p.locator(".cnt-qty").first.press("Tab")
+    expect(p.locator("#cnt-saved")).to_have_text("Kõik loetu on salvestatud.")
     p.uncheck("#cnt-blind")
     expect(p.locator('.inv-count-lines tr[data-item="LIMPS"] .cnt-diff')).to_have_text("−4 tk")
     yield p
@@ -107,9 +107,10 @@ def test_preview_says_it_is_not_final_and_corrects_itself_without_losing_typing(
 
 def test_one_press_posts_the_count_once_as_soon_as_the_sales_are_booked(counting):
     p = counting
+    p.click("#cnt-check")
     p.click("#cnt-post")
     expect(p.locator("#cnt-view-msg")).to_contain_text(WAITING)
-    for held in ("#cnt-post", "#cnt-save", "#cnt-cancel", "#cnt-blind", ".cnt-qty"):
+    for held in ("#cnt-post", "#cnt-find", "#cnt-cancel", "#cnt-blind", ".cnt-qty"):
         expect(p.locator(held).first).to_be_disabled()              # what was confirmed is what gets posted
     assert stock_of(p.srv, p.item) == [(10_000_000, 1000)]          # nothing booked early
     run_worker(p.srv)
@@ -121,6 +122,7 @@ def test_one_press_posts_the_count_once_as_soon_as_the_sales_are_booked(counting
 
 def test_leaving_the_count_stops_the_waiting_and_posts_nothing(counting):
     p = counting
+    p.click("#cnt-check")
     p.click("#cnt-post")
     expect(p.locator("#cnt-view-msg")).to_contain_text(WAITING)
     p.click("#cnt-back")
@@ -134,6 +136,7 @@ def test_leaving_the_count_stops_the_waiting_and_posts_nothing(counting):
 
 def test_a_stopped_worker_ends_the_waiting_with_a_clear_message_and_a_working_button(counting):
     p = counting
+    p.click("#cnt-check")
     p.click("#cnt-post")
     expect(p.locator("#cnt-view-msg")).to_contain_text(WAITING)
     expect(p.locator("#cnt-view-msg")).to_contain_text("Proovi mõne hetke pärast uuesti", timeout=40_000)
@@ -146,25 +149,21 @@ def test_a_stopped_worker_ends_the_waiting_with_a_clear_message_and_a_working_bu
     assert stock_of(p.srv, p.item) == [(6_000_000, 600)]
 
 
-@pytest.mark.parametrize("then", ["shows the stock", "goes back", "opens another tab"])
+@pytest.mark.parametrize("then", ["goes back", "opens another tab"])
 def test_a_late_answer_never_replaces_what_was_opened_after_it(counting, then):
-    """F85: the reload after saving is still on its way when the person does the next thing. Before: the late
+    """F85: the blind list is still on its way when the person does the next thing. Before: the late
     answer hid the stock again, or put the count over the page that was opened meanwhile."""
     p = counting
-    p.check("#cnt-blind")
-    expect(p.locator(".cnt-diff")).to_have_count(0)
     held = []
     p.route("**/api/v1/inventory/counts/*blind=true", lambda route: held.append(route))
-    p.click("#cnt-save")
+    p.click("#cnt-blind")
     for _ in range(100):
         if held:
             break
         p.wait_for_timeout(50)
     (late,) = held
-    if then == "shows the stock":
-        p.uncheck("#cnt-blind")
-        opened = p.locator(".cnt-diff")
-    elif then == "goes back":
+    expect(p.locator("#cnt-blind")).to_be_disabled()                # one press is one choice until the list is here
+    if then == "goes back":
         p.click("#cnt-back")
         opened = p.locator('.inv-counts tr[data-status="draft"]')
     else:

@@ -1,25 +1,28 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: sales of a period by product, hour, person and place.
 //
 // Read only. Every amount comes from the server and matches the day closing (Z)
 // and the invoice log; this screen adds nothing up. The comparison is the same
 // weekdays earlier (a Monday against a Monday).
+import { clock, day, today as localDay, when } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
-const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht']];
+const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['dining', 'Kohapeal või kaasa']];
 
-export function createSalesOffice({ call, el, stateBox, announce, button, field, errText }) {
-  const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
+export function createSalesOffice({ call, el, stateBox, announce, button, field, errText, openProduct, openPerson, canOpenPerson = () => false }) {
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
-  const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
   const span = (r) => (r.from === r.to ? day(r.from) : `${day(r.from)}–${day(r.to)}`);
   const st = { from: null, to: null, place: '', split: 'product', places: null };
+  let again = () => {};                            // draws this view anew with the present choices
   let asked = 0;                                   // only the answer to the last question is shown
+  let drawing = false, missed = false;             // news during a load waits for its answer: it must not leave „Laadin…“ on the screen
 
   const query = (extra = {}) => new URLSearchParams({ date_from: st.from, date_to: st.to,
     ...(st.place ? { location_id: st.place } : {}), ...extra });
 
   async function render(body) {
-    const mine = ++asked;
+    again = () => render(body);
+    const mine = ++asked; drawing = true; missed = false;
     st.to = st.to || localDay(); st.from = st.from || st.to;
     const today = localDay();
     const set = (f, t) => { st.from = f; st.to = t; render(body); };
@@ -34,17 +37,35 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       button('7 päeva', 'secondary-btn', 'sales-week', () => set(shift(today, -6), today)),
       button('See kuu', 'secondary-btn', 'sales-month', () => set(`${today.slice(0, 8)}01`, today)));
     const out = el('div'); out.id = 'sales-out'; out.append(el('p', 'muted-p', 'Laadin…'));
-    body.replaceChildren(el('div', 'section-label', 'Müük'),
+    body.replaceChildren(el('div', 'section-label', officeLabel('sales')),
       el('p', 'muted', 'Müük koos käibemaksuga, tagastused maha arvatud. Tagastus kuulub päeva, mil raha tagasi anti.'), nav, out);
     try {
       st.places ??= (await call('/api/v1/admin/locations')).data.locations;
       const { data } = await call(`/api/v1/admin/sales-report?${query()}`);
       if (mine === asked) draw(body, nav, out, data);
     } catch (e) { if (mine === asked) out.replaceChildren(stateBox('error', errText(e))); }
+    if (mine === asked) { drawing = false; if (missed) { missed = false; await reread(body); } }
+  }
+
+  /** Something was sold meanwhile: the same period again, the chosen dates, place and split stay as they are. */
+  async function reread(body) {
+    const nav = body.querySelector('.day-nav'); const out = body.querySelector('#sales-out');
+    if (!nav || !out) return;
+    if (drawing) { missed = true; return; }
+    if (!st.places) return;
+    const mine = ++asked;
+    try {
+      const { data } = await call(`/api/v1/admin/sales-report?${query()}`);
+      if (mine !== asked || !out.isConnected) return;
+      const at = out.contains(document.activeElement) ? document.activeElement.id : null;
+      body.setAttribute('aria-live', 'off');                    // not read aloud after every sale
+      draw(body, nav, out, data);
+      if (at) document.getElementById(at)?.focus({ preventScroll: true });
+    } catch { /* the old numbers stay, with the time they are from */ }
   }
 
   function draw(body, nav, out, rep) {
-    if (st.places.length > 1) {
+    if (st.places.length > 1 && !nav.querySelector('#sales-place')) {
       const place = el('select'); place.id = 'sales-place';
       place.append(new Option('Kõik kohad', ''), ...st.places.map((p) => new Option(p.name, String(p.id))));
       place.value = st.place;
@@ -52,7 +73,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       nav.append(field('Müügikoht', place));
     }
     const t = rep.totals;
-    if (!t.sale_count && !t.refund_count) { out.replaceChildren(stateBox('ok', `${span(rep)}: müüki pole.`), compared(rep)); return; }
+    if (!t.sale_count && !t.refund_count) { out.replaceChildren(stateBox('none', `${span(rep)}: müüki pole.`), compared(rep)); return; }
     const dl = el('dl', 'shift-figures'); dl.id = 'sales-totals';
     const fig = (key, label, text) => { const w = el('div', 'fig'); w.dataset.fig = key; w.append(el('dt', null, label), el('dd', null, text)); dl.append(w); };
     fig('net', 'Müük kokku', formatEuro(t.net_cents));
@@ -68,14 +89,16 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
         const on = b.id === `sales-by-${key}`;
         b.setAttribute('aria-pressed', String(on)); b.classList.toggle('active', on);
       }
-      holder.replaceChildren(...(key === "group" ? [el("p","muted","Müügihetke rühmatee; tagastus järgib algset müüki. Kassaseadme kirje põhineb selle salvestatud rühmateel. Hilisem tõend võib täiendada rühmajaotust, mitte muuta tšekki ega rahasummat. Puuduvat rühma ei oletata.")] : []), table(rep, key));
+      holder.replaceChildren(...(key === "group" ? [el("p","muted","Müügihetke rühmatee; tagastus järgib algset müüki. Kassaseadme kirje põhineb selle salvestatud rühmateel. Hilisem tõend võib täiendada rühmajaotust, mitte muuta tšekki ega rahasummat. Puuduvat rühma ei oletata.")] : []),
+        ...(key === 'dining' ? [el('p', 'muted', 'Kaasa on ainult see letimüük, millele kassas nii märgiti. Lauaarved ja kõik muu müük on „Kohapeal“ all.')] : []), table(rep, key));
     };
     for (const [key, label] of SPLITS) {
       const b = button(label, 'category-btn', `sales-by-${key}`, () => show(key));
       b.setAttribute('aria-pressed', 'false'); splits.append(b);
     }
+    const at = el('p', 'muted', `Seis kell ${clock(new Date().toISOString())}.`); at.id = 'sales-at';
     splits.append(button('Laadi CSV', 'secondary-btn', 'sales-csv', download));
-    out.replaceChildren(dl, compared(rep), splits, holder);
+    out.replaceChildren(dl, compared(rep), at, splits, holder);
     show(st.split);
   }
 
@@ -103,12 +126,16 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     for (const r of rows) {
       const name = key === 'hour' ? `${String(r.hour).padStart(2, '0')}:00–${String((r.hour + 1) % 24).padStart(2, '0')}:00` : r.name;
       const tr = el('tr'); tr.dataset.row = name;
-      const th = el('th', null, name); th.scope = 'row';
+      const opens = key === 'product' ? () => openProduct(r.product_id)
+        : key === 'place' ? () => { st.place = String(r.location_id); st.split = 'product'; again(); }
+          : key === 'person' && r.staff_id && canOpenPerson() ? () => openPerson(r.staff_id) : null;
+      const th = el('th', null, opens ? null : name); th.scope = 'row';
+      if (opens) th.append(button(name, 'link-btn row-link', `sales-open-${r.product_id ?? r.location_id ?? r.staff_id}`, opens));
       if (key === 'group') { th.style.overflowWrap = 'anywhere'; th.style.maxWidth = 'min(65vw, 40rem)'; }
       if (key === 'group' && r.path?.length && rows.filter(x=>x.name===r.name).length>1)
         th.append(el('small',null,`Rühma ID-ahel: ${r.path.map(part=>part[0]).join(' › ')}`));
       if (key === "group" && r.late_evidence)
-        th.append(el("small", null, "Hilisem rühmatõend: müük " + formatEuro(r.late_sales_cents) + ", tagastused " + formatEuro(r.late_refunds_cents) + (r.last_evidence_at ? " · " + new Date(r.last_evidence_at).toLocaleString("et-EE", {timeZone:"Europe/Tallinn"}) : "")));
+        th.append(el("small", null, "Hilisem rühmatõend: müük " + formatEuro(r.late_sales_cents) + ", tagastused " + formatEuro(r.late_refunds_cents) + (r.last_evidence_at ? " · " + when(r.last_evidence_at) : "")));
       if (r.refunds_cents) {
         th.append(el('small', null, quantity
           ? `tagastatud ${r.refunded_qty} tk, ${formatEuro(r.refunds_cents)}` : `tagastusi ${r.refund_count}, ${formatEuro(r.refunds_cents)}`));
@@ -133,5 +160,8 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     } catch (e) { announce(errText(e)); }
   }
 
-  return { render };
+  /** Another view asks for these days and this place: what was chosen here before gives way. */
+  function look({ from, to = from, place = '' }) { st.from = from; st.to = to; st.place = String(place ?? ''); }
+
+  return { reread, render, look };
 }

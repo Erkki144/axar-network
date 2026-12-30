@@ -65,7 +65,7 @@ def registers(srv):
 def open_office(p):
     """#76: the office is its own application at /office/ (demo identity here)."""
     p.goto(f"{p.srv.base}/office/")
-    p.wait_for_selector("#office-tab-recon")
+    p.wait_for_selector("#office-tab-recon", state="attached")
 
 
 def test_reconciliation_screen_names_a_tampered_register_and_traces_a_sale(office):
@@ -133,7 +133,7 @@ def test_owner_sets_the_discount_limit_in_the_settings_screen(office):
     expect(p.locator("#settings-msg")).to_contain_text("0–100")
     p.fill("#discount-free-pct", "0")
     p.click("#settings-save")
-    expect(p.locator("#settings-msg")).to_contain_text("soodustus ilma juhita kuni 0 %")
+    expect(p.locator("#settings-msg")).to_contain_text("soodustus ilma juhatajata kuni 0 %")
     got = httpx.get(f"{srv.base}/api/v1/admin/pos-settings", headers=MANAGER, timeout=5).json()
     assert got["discount_free_pct"] == 0
 
@@ -147,7 +147,7 @@ def test_owner_sets_both_refund_limits_in_the_settings_screen(office):
     expect(p.locator("#refund-free-staff")).to_have_value("0,00")
     p.fill("#refund-free", "5,00")
     p.click("#settings-save")
-    expect(p.locator("#settings-msg")).to_contain_text("iga tagastus juhi kinnitusega")   # staff budget still 0
+    expect(p.locator("#settings-msg")).to_contain_text("iga tagastus juhataja kinnitusega")   # staff budget still 0
     p.fill("#refund-free-staff", "20000")
     p.click("#settings-save")
     expect(p.locator("#settings-msg")).to_contain_text("0,00–10000,00")
@@ -201,7 +201,7 @@ def test_a_shift_that_waits_is_named_and_opened_after_the_old_one_is_closed(offi
     rows = p.locator("#quarantine-list .recon-row")
     expect(rows).to_have_count(2)
     expect(rows.nth(0)).to_contain_text("Vahetuse avamine · väidetud kassa KASSA1 · algraha 50,00 € (kassa väide)")
-    expect(rows.nth(1)).to_contain_text("Sularaha välja · väidetud kassa KASSA1 · summa 7,00 € (kassa väide)")
+    expect(rows.nth(1)).to_contain_text("Sularaha väljamakse · väidetud kassa KASSA1 · summa 7,00 € (kassa väide)")
     post(srv, f"/api/v1/drawer/{old['id']}/close", {"counted_cents": 100}, key=False)
     rows.first.locator(".q-retry").click()
     expect(rows).to_have_count(1)

@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from conftest import migration_head
 from sqlalchemy import select
 
 from test_catalog_pricing import MARI, mgr, outlet_id, two_outlets, till  # noqa: F401
@@ -529,8 +530,8 @@ def test_legacy_menu_draft_upgrade_does_not_invent_source(a,app,database_urls,tw
     if engine.dialect.name=='postgresql':
         _migrate(database_urls[1],'0059',down=True)
         with app.state.admin_engine.connect() as c:
-            assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0059", "0085"}
-        assert _migrate(database_urls[1],'head')[0]=='0100'
+            assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0059", "0085", "0096"}
+        assert _migrate(database_urls[1],'head')[0]==migration_head()
     else:
         with engine.begin() as c:
             c.exec_driver_sql('ALTER TABLE menu_drafts RENAME TO legacy_menu_drafts')

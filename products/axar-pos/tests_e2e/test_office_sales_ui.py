@@ -9,6 +9,7 @@ import re
 import uuid
 
 import httpx
+import pytest
 from playwright.sync_api import expect
 
 from conftest import HEADERS
@@ -34,7 +35,7 @@ def sold(srv) -> dict:
         sales.append(post(srv, "/api/v1/sales/cash", {"register_id": reg["id"], "tendered_cents": 50000, "lines": [
             {"product_id": p["id"], "quantity": q} for p, q in lines]}, who))
     post(srv, f"/api/v1/sales/{sales[0]['id']}/refunds", {"register_id": regs[0]["id"], "reason": "klient tagastas",
-                                                          "lines": [{"line_no": 1, "quantity": 1}]}, "juht", "manager")
+                                                          "lines": [{"line_no": 1, "quantity": 1}]}, "juhataja", "manager")
     rep = httpx.get(f"{srv.base}/api/v1/admin/sales-report", headers=MGR, timeout=10).json()
     assert rep["totals"]["net_cents"] == 2 * first["price_cents"] + 3 * second["price_cents"]
     return {"rep": rep, "first": first, "second": second}
@@ -89,23 +90,48 @@ def test_the_same_money_by_product_hour_person_and_place_and_in_the_invoice_tab(
     expect(page.locator('#sales-totals [data-fig="net"] dd')).to_have_text(net)
 
 
-def test_a_late_answer_does_not_replace_the_period_asked_last(page):
+@pytest.mark.parametrize("news", [False, True, "between"])
+def test_a_late_answer_does_not_replace_the_period_asked_last(page, news):
+    """``news``: a sale is heard of just before the clicks, and the page rightly asks for today once more on its own.
+    That happened by itself now and then (the sales above are seconds old), so requests are told apart by their day.
+    ``between``: the same comes between the two answers, so the two requests are named before either is answered."""
     made = sold(page.srv)
     open_sales(page)
+    today = page.input_value("#sales-from")
     held = []
     page.route(re.compile(r"/admin/sales-report"), lambda r: held.append(r))
+
+    def one_more():
+        had = len(held)
+        reg = page.srv.api("/api/v1/registers")[0]
+        post(page.srv, "/api/v1/sales/cash", {"register_id": reg["id"], "tendered_cents": 50000, "lines": [
+            {"product_id": made["first"]["id"], "quantity": 1}]}, "anna")
+        made["rep"] = httpx.get(f"{page.srv.base}/api/v1/admin/sales-report", headers=MGR, timeout=10).json()
+        for _ in range(50):
+            if len(held) > had:
+                break
+            page.wait_for_timeout(200)
+        assert len(held) > had
+    if news is True:
+        one_more()
+    before = len(held)
     page.click("#sales-yesterday")
     expect(page.locator("#sales-out")).to_contain_text("Laadin")
     page.click("#sales-today")
     page.wait_for_timeout(200)
-    assert len(held) == 2
-    held[1].continue_()                                                 # today answers first
+    clicked = [f"date_from={today}&" in r.request.url for r in held[before:]]
+    assert clicked[-2:] == [False, True] and clicked.count(False) == 1  # yesterday, then today
+    yesterday, now = held[-2:]
+    now.continue_()                                                     # today answers first
     net = page.locator('#sales-totals [data-fig="net"] dd')
     expect(net).to_have_text(euro(made["rep"]["totals"]["net_cents"]))
+    shown = euro(made["rep"]["totals"]["net_cents"])
+    if news == "between":
+        one_more()
     with page.expect_response(re.compile(r"/admin/sales-report")):
-        held[0].continue_()                                             # yesterday comes late
+        yesterday.continue_()                                           # yesterday comes late
     page.wait_for_timeout(200)
-    expect(net).to_have_text(euro(made["rep"]["totals"]["net_cents"]))
+    expect(net).to_have_text(shown)
 
 
 def test_a_failure_is_said_and_the_screen_fits_a_phone(page):

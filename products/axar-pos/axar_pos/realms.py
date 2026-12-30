@@ -54,6 +54,7 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/drawer/{drawer_id}/movements": POS,
     "/api/v1/drawer/{drawer_id}/x-report": POS,
     "/api/v1/registers/{register_id}/sold-out": POS,
+    "/api/v1/registers/{register_id}/left": POS,
     "/api/v1/sales/quote": POS,
     "/api/v1/sales/cash": POS,
     "/api/v1/tables": POS,
@@ -67,6 +68,9 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/orders/{order_id}/delivered": POS,
     "/api/v1/orders/{order_id}/merge": POS,
     "/api/v1/orders/{order_id}/split": POS,
+    "/api/v1/orders/{order_id}/split/preview": POS,
+    "/api/v1/orders/{order_id}/bill.txt": POS,
+    "/api/v1/orders/{order_id}/discount": POS,
     "/api/v1/orders/{order_id}/lines/{product_id}/discount": POS,
     "/api/v1/sales/{sale_id}/kitchen": POS,      # counter sale: paid first, then made (owner 07.12)
     "/api/v1/orders/{order_id}/pay-cash": POS,
@@ -78,7 +82,12 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/kitchen/kitchens": POS,             # owner 08.12: which kitchen this screen is
     "/api/v1/kitchen/tickets/{ticket_id}/ready": POS,
     "/api/v1/kitchen/tickets/{ticket_id}/start": POS,   # owner 08.12: "töös"
+    "/api/v1/kitchen/tickets/{ticket_id}/lines/{line_id}/done": POS,   # one item is made, the rest still cooks
     "/api/v1/kitchen/timers": POS,
+    "/api/v1/kitchen/dishes": POS,               # owner 30.12: the cook sees how a dish is made
+    "/api/v1/kitchen/dish": POS,
+    "/api/v1/kitchen/pictures/{picture_id}": POS,
+    "/api/v1/kitchen/events": POS,
     "/api/v1/kitchen/tickets/{ticket_id}/recall": POS,
     "/api/v1/kitchen/tickets/{ticket_id}/served": POS,
     "/api/v1/kitchen/pickup": POS,

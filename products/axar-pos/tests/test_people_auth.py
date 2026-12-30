@@ -13,3 +13,30 @@ def test_owner_only_payroll_permissions(world):
     assert owner.get(P+"/terms").status_code==200
     assert mgr.get(P+"/terms").status_code==403
     assert mgr.get(P+"/day-result").status_code==403
+    assert owner.get(P+"/week?monday=2026-03-16").status_code==200
+    assert mgr.get(P+"/week?monday=2026-03-16").status_code==403
+    row={"request_key":"rights-row-1","staff_id":manager,"location_id":loc,"position":"kokk","create_position":True,"kind":"plan",
+         "starts_at":"2026-03-16T08:00:00Z","ends_at":"2026-03-16T12:00:00Z"}
+    assert mgr.post(P+"/work-batch",{"items":[row]}).status_code==403
+    proof={"request_key":"rights-row-2","source_id":"x","source_hash":"0"*64,"action":"attendance_draft"}
+    assert mgr.post(P+"/clock-approve",{"items":[proof]}).status_code==403
+
+
+def test_a_session_that_runs_out_meanwhile_stops_the_rest(world, monkeypatch):
+    from datetime import timedelta
+
+    from axar_pos import people_week
+    w = world
+    owner, loc = w.admin(), w.ids[("t-a", "L1")]
+    sid = w.staff(owner, "Kokk", [("kitchen", loc)], "8124")
+    real, at = people_week._alone, w.clock.at
+
+    def alone(*a):
+        out = real(*a)
+        w.clock.at = at + timedelta(days=3)
+        return out
+    monkeypatch.setattr(people_week, "_alone", alone)
+    out = owner.post(P + "/work-batch", {"items": [
+        {"request_key": f"runs-out-{h}", "staff_id": sid, "location_id": loc, "position": "kokk", "create_position": True, "kind": "plan",
+         "starts_at": f"2026-03-16T{h:02d}:00:00Z", "ends_at": f"2026-03-16T{h + 1:02d}:00:00Z"} for h in (8, 10, 12)]}).json()
+    assert len(out["saved"]) == 1 and [r["reason"] for r in out["refused"]] == ["your right to do this ended meanwhile"] * 2

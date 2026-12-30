@@ -169,3 +169,47 @@ def test_batch_stock_entries_stay_on_original_recipe_and_warehouse(kitchen, shop
     assert mgr.get(f"/api/v1/inventory/production/{remote.json()['id']}").status_code == 403
     assert world.admin(tenant="t-b").get(first_source).status_code == 404
     assert shop["till"].get(first_source).status_code in (401, 403)
+
+
+# ------------------------------------------------ a batch whose cost is not known (28.12: it was shown as „0,00 €")
+
+def _deliver(k, item, qty, net, no):
+    adm = k["adm"]
+    sup = adm.get("/api/v1/inventory/suppliers").json()[0]["id"]
+    doc = adm.post("/api/v1/inventory/documents", {
+        "supplier_id": sup, "doc_type": "delivery_note", "doc_no": no, "doc_date": "2026-03-10", "warehouse_id": k["w1"],
+        "freight_cents": 0, "matches_document_id": None,
+        "lines": [{"item_id": item, "qty_micro": qty, "net_cents": net, "vat_rate_bp": 2400}]}).json()
+    assert adm.post(f"/api/v1/inventory/documents/{doc['id']}/post").status_code == 200
+
+
+def _recipe_with(k, name, qty):
+    adm = k["adm"]
+    x = adm.post("/api/v1/inventory/items", {"sku": name.upper(), "name": name, "kind": "ingredient", "uom": "kg"}).json()["id"]
+    r = adm.post("/api/v1/inventory/recipes", {"output_item_id": k["soup"], "valid_from": "2026-01-02", "yield_micro": YIELD,
+                                               "lines": [{"item_id": k["pot"], "qty_micro": PER_BATCH}, {"item_id": x, "qty_micro": qty}]})
+    assert r.status_code == 201, r.text
+    return x
+
+
+def test_a_batch_names_the_ingredients_that_had_no_price(kitchen):
+    salt = _recipe_with(kitchen, "Sool", KG)
+    _deliver(kitchen, salt, 10 * KG, 0, "K-2")                         # a delivery note without a price
+    b = produce(kitchen["adm"], kitchen, 1).json()
+    assert b["no_price"] == ["Sool"] and b["cost_cents"] == COST // BATCHES
+    _deliver(kitchen, salt, 10 * KG, 1_000, "K-3")                     # the price comes later: only new batches know it
+    assert produce(kitchen["adm"], kitchen, 1).json()["no_price"] == []
+    first = [x for x in kitchen["adm"].get("/api/v1/inventory/production").json() if x["id"] == b["id"]][0]
+    assert first["no_price"] == ["Sool"]
+
+
+def test_a_pinch_that_rounds_to_nothing_has_a_price(kitchen):
+    pepper = _recipe_with(kitchen, "Pipar", 100)                       # 0,1 g of 10 €/kg = 0,1 cents
+    _deliver(kitchen, pepper, KG, 1_000, "K-4")
+    assert produce(kitchen["adm"], kitchen, 1).json()["no_price"] == []
+
+
+def test_a_price_known_only_in_another_warehouse_is_not_this_ones(kitchen, world):
+    _recipe_with(kitchen, "Sool", KG)
+    b = produce(kitchen["adm"], kitchen, 1).json()                     # never bought at all: short and without a price
+    assert (b["no_price"], b["short_ingredients"]) == (["Sool"], 1)

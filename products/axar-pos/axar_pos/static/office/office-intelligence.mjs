@@ -1,6 +1,8 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR Intelligence R2: a company owner can read actual AXAR data even when
 // the optional hosted planner is disabled. Browser code has no provider key.
 import { formatEuro } from '../one/format.mjs';
+import { when } from '../one/dates.mjs';
 import {transferAdvice} from './office-transfer-advice.mjs';
 import { sourceReview } from './office-receiving-source.mjs';
 
@@ -10,8 +12,8 @@ const LABELS = {
   stock: 'Laoseis', staffing: 'Tööjõud', order_advice: 'Tellimisvajadus',
 };
 const SOURCES = {
-  sales: 'Müügiaruanne', site_result: 'Töö ja kulud · päevatulemus',
-  stock: 'Ladu · laoseis', staffing: 'Töö ja kulud · töötajad',
+  sales: 'Müügiaruanne', site_result: 'Tööaeg ja töötasu · päevatulemus',
+  stock: 'Ladu · laoseis', staffing: 'Tööaeg ja töötasu · töötajad',
   order_advice: 'Ladu · tellimisvajadus',
 };
 const missing = 'Andmed puuduvad';
@@ -29,7 +31,7 @@ export function createIntelligenceOffice({call,el,stateBox,button,field,errText}
     const ownGeneration=++generation;
     body.replaceChildren();
     const h=el('div','inv-head');
-    h.append(el('div','section-label','AXAR Intelligence'),el('span','ai-status','Kontrollin ühendust…'));
+    h.append(el('div','section-label',officeLabel('intelligence')),el('span','ai-status','Kontrollin ühendust…'));
     body.append(h,el('p','muted','Küsi ettevõtte andmeid. Raha, kogused ja tööaeg arvutab AXAR, mitte AI.'));
     const statusBox=el('div','ai-provider-status');statusBox.id='ai-provider-status';
     const question=el('textarea','ai-question');question.id='ai-question';question.rows=2;question.maxLength=1000;
@@ -114,7 +116,7 @@ export function createIntelligenceOffice({call,el,stateBox,button,field,errText}
     function show(result){
       const data=result.data||{},rows=data.rows||[];
       output.replaceChildren(el('h3',null,LABELS[result.tool]||'AXARi andmed'));
-      output.append(el('p','muted','Allikas: '+(SOURCES[result.tool]||'AXAR')+' · '+new Date(result.as_of).toLocaleString('et-EE')+' · ainult lugemine'));
+      output.append(el('p','muted','Allikas: '+(SOURCES[result.tool]||'AXAR')+' · '+when(result.as_of)+' · ainult lugemine'));
       if(data.settlement)output.append(el('p','muted','Juhtimisarvestus, mitte lõplik palgaarvestus ega kinnitatud raamatupidamine.'));
       if(data.truncated)output.append(stateBox('warning','Näidatakse esimesi '+rows.length+' / '+data.total_rows+' rida. Täpsusta filtrit.'));
       if(result.tool==='staffing'&&!data.live_available)output.append(stateBox('warning','Reaalaja kohalolek on nähtav ainult tänase päeva kohta.'));

@@ -1,6 +1,6 @@
 # NOTE: no `from __future__ import annotations` here — FastAPI must resolve the
 # locally defined dependency aliases (Who, Db) at route-definition time.
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Iterator, Literal
 from zoneinfo import ZoneInfo
@@ -41,9 +41,9 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, margin_guard, menu_studio, offline, orders, payments, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
+from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
 from . import setup as first_run
-from . import people_admin, catering_preview, catering_drafts
+from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
@@ -65,12 +65,16 @@ class Strict(BaseModel):
 Note = Annotated[str, Field(min_length=1, max_length=140, pattern=r"^[^\x00-\x1f\x7f]*\S[^\x00-\x1f\x7f]*$")] | None
 
 
+Extras = Annotated[list[Annotated[int, Field(strict=True, ge=1)]], Field(max_length=10)]
+
+
 class SaleLineIn(Strict):
     product_id: Annotated[int, Field(strict=True, ge=1)]
     quantity: Qty
     # open-price product only ("vaba summa"); the server checks kind and limit
     unit_price_cents: Annotated[int, Field(strict=True, ge=1, le=10_000_000)] | None = None
     note: Note = None   # kitchen note ("ilma sibulata"); never changes the price
+    extras: Extras = []   # paid extras on each unit; the same one twice = two of them
 
 
 Id = Annotated[int, Field(strict=True, ge=1)]
@@ -86,6 +90,7 @@ class OrderLineIn(Strict):
     note: Note = None
     course: Annotated[int, Field(strict=True, ge=1, le=4)] | None = None   # owner 08.12: käik; None = at once
     line_id: Id | None = None   # an existing line of the bill; see ``orders.set_lines``
+    extras: Extras | None = None   # none given = the line keeps what it has (a till that does not know extras)
 
 
 class SoldOutIn(Strict):
@@ -95,6 +100,7 @@ class SoldOutIn(Strict):
 
 class OrderLinesIn(Strict):
     version: Version
+    away: Annotated[bool, Field(strict=True)] = False       # a counter sale only
     lines: Annotated[list[OrderLineIn], Field(max_length=200)]
 
 
@@ -153,6 +159,20 @@ class BankLineDecisionIn(Strict):
         return self
 
 
+class ExtraIn(Strict):
+    """An extra for a product: one that exists, or a new one with its price. ``group_id``: for the whole group."""
+    extra_id: Id | None = None
+    name: Annotated[str, Field(max_length=60)] | None = None
+    price_cents: Annotated[int, Field(strict=True, ge=0, le=10_000_000)] | None = None
+    group_id: Id | None = None
+
+    @model_validator(mode="after")
+    def one_of_two(self):
+        if (self.extra_id is None) == (self.name is None) or (self.name is None) != (self.price_cents is None):
+            raise ValueError("give extra_id, or name and price_cents")
+        return self
+
+
 class QuoteLineIn(SaleLineIn):
     # Preview of a table bill's discounted line (the discount itself lives on the bill line)
     discount_pct: Annotated[int, Field(strict=True, ge=1, le=100)] | None = None
@@ -178,9 +198,10 @@ class GroupIn(Strict):
     # what a new product of the group starts with; null = as the group above, left out = as it was
     default_tax: Literal["standard", "reduced", "zero"] | None = None
     default_station: Literal["kitchen", "bar", "none"] | None = None
+    course: Annotated[int, Field(strict=True, ge=1, le=4)] | None = None      # 1 = at once; 2-4 waits at a table
 
     def fields(self) -> dict:
-        return {k: v for k, v in self.model_dump().items() if not k.startswith("default_") or k in self.model_fields_set}
+        return {k: v for k, v in self.model_dump().items() if not k.startswith(("default_", "course")) or k in self.model_fields_set}
 
 
 class VariantCreateIn(Strict):
@@ -196,7 +217,7 @@ class ProductCreateIn(Strict):
     base_price_cents: PriceCents
     group_id: int | None = None
     tax_category: Literal["standard", "reduced", "zero"] | None = None          # none = the group's
-    kind: Literal["standard", "system", "gift_card", "open_price"] = "standard"
+    kind: Literal["standard", "system", "gift_card", "open_price", "extra"] = "standard"
     short_name: Annotated[str | None, Field(max_length=40)] = None
     description: Annotated[str | None, Field(max_length=500)] = None
     hidden_at_till: bool = False
@@ -212,7 +233,7 @@ class ProductUpdateIn(Strict):
     short_name: Annotated[str | None, Field(max_length=40)] = None
     group_id: int | None = None
     tax_category: Literal["standard", "reduced", "zero"] | None = None
-    kind: Literal["standard", "system", "gift_card", "open_price"] | None = None
+    kind: Literal["standard", "system", "gift_card", "open_price", "extra"] | None = None
     description: Annotated[str | None, Field(max_length=500)] = None
     hidden_at_till: bool | None = None
     active: bool | None = None
@@ -244,6 +265,20 @@ class CostLimitIn(Strict):
     product_id: Annotated[int | None, Field(strict=True, ge=1)] = None
 
 
+class PlacePriceIn(Strict):
+    """Neither id = the base price. ``price_cents`` None = not sold there, unless ``follows_base``."""
+    price_list_id: int | None = None
+    location_id: int | None = None
+    price_cents: PriceCents | None = None
+    follows_base: bool = False
+
+
+class ProductPricesIn(Strict):
+    prices: Annotated[list[PlacePriceIn], Field(min_length=1, max_length=500)]
+    valid_from: datetime | None = None
+    reason: Annotated[str | None, Field(max_length=200)] = None
+
+
 class DecisionIn(Strict):
     note: Annotated[str | None, Field(max_length=200)] = None
 
@@ -268,6 +303,7 @@ class ProposalApproveIn(Strict):
 
 class CashSaleIn(Strict):
     register_id: Id
+    away: Annotated[bool, Field(strict=True)] = False       # the customer takes it along
     lines: Annotated[list[SaleLineIn], Field(min_length=1, max_length=200)]
     tendered_cents: Cents
 
@@ -437,6 +473,14 @@ class OrderDiscountIn(Strict):
     reason_text: Annotated[str, Field(max_length=140)] | None = None
 
 
+class BillDiscountIn(Strict):
+    """Owner 29.12: % off every line now on the bill (null pct takes all discounts away)."""
+    version: Version
+    pct: Pct | None
+    reason_code: DiscountReason | None = None
+    reason_text: Annotated[str, Field(max_length=140)] | None = None
+
+
 class KitchenIn(Strict):
     """Owner 08.12: a kitchen / bar of a place and the printer its tickets print on."""
     location_id: Id
@@ -538,6 +582,10 @@ class KitchenReadyIn(Strict):
     station: Literal["kitchen", "bar"] | None = None   # the screen shows only this station's lines
 
 
+class KitchenLineIn(KitchenReadyIn):
+    done: Annotated[bool, Field(strict=True)] = True
+
+
 class OrderReleaseIn(Strict):
     """F63: free a table whose bill has nothing on it."""
     version: Version
@@ -556,9 +604,10 @@ class SplitLineIn(Strict):
 
 
 class OrderSplitIn(Strict):
-    """Owner 08.12: some items of this open bill go to ``table_id`` (a new bill there or its open bill)."""
+    """Owner 08.12: some items of this open bill go to ``table_id`` (a new bill there or its open bill).
+    Without ``table_id`` (owner 29.12) they get a bill of their own at this same table."""
     version: Version
-    table_id: Id
+    table_id: Id | None = None
     lines: Annotated[list[SplitLineIn], Field(min_length=1, max_length=200)]
 
 
@@ -578,6 +627,14 @@ class DiscountApprovalRequest(Strict):
     reason_text: Annotated[str, Field(max_length=140)] | None = None
 
 
+class BillDiscountApprovalRequest(Strict):
+    order_id: Annotated[str, Field(min_length=1, max_length=36)]
+    version: Version
+    pct: Pct
+    reason_code: DiscountReason
+    reason_text: Annotated[str, Field(max_length=140)] | None = None
+
+
 class OrderVoidApprovalRequest(Strict):
     order_id: Annotated[str, Field(min_length=1, max_length=36)]
     product_id: Id
@@ -588,7 +645,7 @@ class OrderVoidApprovalRequest(Strict):
 
 
 class ApprovalIn(Strict):
-    action: Literal["refund", "drawer_close", "drawer_cash_out", "order_void", "discount"]
+    action: Literal["refund", "drawer_close", "drawer_cash_out", "order_void", "discount", "bill_discount"]
     # #81: omit = the manager types only their PIN (the server finds them).
     approver_id: Annotated[str | None, Field(min_length=1, max_length=36)] = None
     pin: Annotated[str, Field(min_length=1, max_length=16)]
@@ -671,6 +728,17 @@ class ItemMoveIn(Strict):
     preview: bool = False
 
 
+class ProductMoveIn(Strict):
+    product_ids: Annotated[list[Id], Field(min_length=1, max_length=1000)]
+    group_id: Id | None = None
+    preview: bool = False
+
+
+class GroupOrderIn(Strict):
+    parent_id: Id | None = None
+    ids: Annotated[list[Id], Field(min_length=1, max_length=500)]
+
+
 class WarehouseIn(Strict):
     location_id: Id
     code: Annotated[str, Field(min_length=1, max_length=32)]
@@ -693,6 +761,7 @@ class TransferIn(Strict):
     from_warehouse_id: Id
     to_warehouse_id: Id
     lines: Annotated[list[TransferLineIn], Field(min_length=1, max_length=50)]
+    happened_at: datetime | None = None                       # booked later than it happened
 
 
 class WriteOffLineIn(Strict):
@@ -709,6 +778,7 @@ class WriteOffIn(Strict):
     reason: Literal["spoiled", "damaged", "expired", "staff", "sample", "other"]
     note: Annotated[str, Field(max_length=300)] | None = None
     lines: Annotated[list[WriteOffLineIn], Field(min_length=1, max_length=50)]
+    happened_at: datetime | None = None
 
 
 class OpeningLineIn(Strict):
@@ -730,7 +800,7 @@ class OpeningIn(Strict):
 
 
 class CountIn(Strict):
-    """#60 S1: a stocktake of one warehouse at the moment as_of (default now)."""
+    """#60 S1: a stocktake of one warehouse, counted as you go; as_of = all of it was counted at that moment."""
     warehouse_id: Id
     as_of: datetime | None = None
     note: Annotated[str, Field(max_length=300)] | None = None
@@ -740,6 +810,7 @@ class CountLineIn(Strict):
     item_id: Id
     counted_qty_micro: Annotated[int | None, Field(strict=True, ge=0, le=10**15)]
     confirm_zero: bool = False
+    counted_ago_s: Annotated[int, Field(strict=True, ge=0, le=7 * 86400)] = 0    # it waited for the connection this long
 
 
 class CountLinesIn(Strict):
@@ -957,6 +1028,12 @@ class ProduceIn(Strict):
     output_item_id: Id
     warehouse_id: Id
     batches: Annotated[int, Field(strict=True, ge=1, le=10_000)]
+    happened_at: datetime | None = None
+
+
+class DocumentPostIn(Strict):
+    """When the goods arrived, if they were on the shelf before the document is confirmed."""
+    happened_at: datetime | None = None
 
 
 class RecipePreviewIn(Strict):
@@ -982,6 +1059,7 @@ def _sale_out(sale: Sale) -> dict:
         "created_at": sale.created_at.isoformat(),
         "business_date": sale.business_date.isoformat(),
         "payment_method": sale.payment_method,
+        "away": sale.away,
         "simulated": True,
         "total_cents": sale.total_cents,
         "net_cents": sale.net_cents,
@@ -1004,6 +1082,7 @@ def _sale_out(sale: Sale) -> dict:
                 "vat_rate_bp": ln.vat_rate_bp,
                 "vat_cents": ln.vat_cents,
                 "net_cents": ln.net_cents,
+                "extra_of": ln.extra_of,
             }
             for ln in sale.lines
         ],
@@ -1413,12 +1492,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             out.append({
                 "id": r.id, "code": r.code, "name": r.name,
                 "location": {"id": r.location.id, "code": r.location.code, "name": r.location.name},
-                "open_drawer": _drawer_out(d) if d else None,
+                # the cash of a till is for those who sell or see sales (owner 29.12); without the key: not told, not "closed"
+                **({"open_drawer": _drawer_out(d) if d else None} if who.can("sales.read") else {}),
             })
         return out
 
     @app.get("/api/v1/registers/{register_id}/drawer")
-    def drawer_current(register_id: int, who: Catalog, s: Db):
+    def drawer_current(register_id: int, who: SalesReader, s: Db):      # not for the kitchen (owner 29.12)
         services.get_register(s, who.tenant_id, register_id)
         d = services.get_open_drawer(s, who.tenant_id, register_id)
         return {"drawer": _drawer_out(d) if d else None}
@@ -1536,17 +1616,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                           device_id=who.device_id, session_id=who.session_id)
         return {"product_id": body.product_id, "location_id": reg.location_id, "sold_out": state}
 
+    @app.get("/api/v1/registers/{register_id}/left")
+    def register_left(register_id: int, who: Catalog, s: Db,
+                      basket: Annotated[str, Query(max_length=4000, pattern=r"^(\d{1,9}:[1-9]\d{0,2}(,\d{1,9}:[1-9]\d{0,2})*)?$")] = ""):
+        """How many more of each offer the goods at this till's place are enough for, where it is few.
+        ``basket``: the counter sale being entered, as product:quantity,…; a table's bill is known to the server.
+        Advice: writes nothing and refuses nothing."""
+        till_register(who, register_id)
+        reg = services.get_register(s, who.tenant_id, register_id)
+        return {"left": portions.left(s, who.tenant_id, reg.location_id, [tuple(map(int, x.split(":"))) for x in basket.split(",") if x],
+                                      register_id=reg.id, day=services.business_date_for(settings.clock(), settings))}
+
     @app.post("/api/v1/sales/quote")
     def quote_sale(body: QuoteIn, who: Catalog, s: Db):
         """Non-binding server price preview for the basket. Writes nothing."""
         held = {}
         if body.order_id is not None:
-            held = {ln.product_id: ln.held_price_cents for ln in visible_order(s, who, body.order_id).lines}
+            on_bill = visible_order(s, who, body.order_id).lines
+            held = {x.product_id: x.held_price_cents for ln in on_bill for x in extras.load(ln.extras)}
+            held |= {ln.product_id: ln.held_price_cents for ln in on_bill}
         return services.quote_cash_sale(
             s,
             tenant_id=who.tenant_id,
             lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
-                                        ln.discount_pct, ln.discount_reason, held.get(ln.product_id)) for ln in body.lines],
+                                        ln.discount_pct, ln.discount_reason, held.get(ln.product_id),
+                                        extras=tuple(extras.Extra(x, "", held.get(x)) for x in ln.extras)) for ln in body.lines],
             settings=settings,
             now=settings.clock(),
             location_id=outlet_of(who, s, body.register_id),
@@ -1570,8 +1664,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             register_id=body.register_id,
             cashier_id=who.cashier_id,
             idempotency_key=idempotency_key,
-            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note) for ln in body.lines],
+            lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
+                                        extras=tuple(extras.Extra(x, "") for x in ln.extras)) for ln in body.lines],
             tendered_cents=body.tendered_cents,
+            away=body.away,
             settings=settings,
             now=sess_now,
             actor_device_id=who.device_id,
@@ -1722,6 +1818,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # ------------------------------------------------- tables / orders / kitchen
 
+    def bills_out(o) -> list[dict]:
+        """The unpaid bills of this bill's table with what each still owes; [] while the table has only one."""
+        s = object_session(o)
+        there = orders.bills_at(s, o.tenant_id, [o.table_id]).get(o.table_id, [])
+        now = settings.clock()
+        return [{"id": x.id, "version": x.version, "status": x.status, "item_count": sum(ln.quantity for ln in x.lines),
+                 "remaining_cents": payments.bill_state(s, o.tenant_id, x, now, settings).remaining}
+                for x in there] if len(there) > 1 else []
+
     def order_out(o) -> dict:
         # Product names/prices are resolved client-side from the catalog;
         # amounts come from the server quote and the sale.
@@ -1729,11 +1834,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "id": o.id, "table_id": o.table_id, "table_name": o.table.name, "status": o.status,
             "version": o.version, "opened_by": o.opened_by, "sale_id": o.sale_id, "merged_into": o.merged_into,
             "created_at": o.created_at.isoformat(), "updated_at": o.updated_at.isoformat(),
-            "fired_course": o.fired_course,
+            "fired_course": o.fired_course, "away": o.away, "part_of": o.part_of, "bills": bills_out(o),
             "lines": [{"line_id": ln.id, "product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
                        "unit_price_cents": ln.unit_price_cents, "held_price_cents": ln.held_price_cents, "note": ln.note,
                        "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
-                       "discount_text": ln.discount_text, "course": ln.course, "held": orders.held(o, ln)}
+                       "discount_text": ln.discount_text, "course": ln.course,
+                       "extras": [{"product_id": x.product_id, "name": x.name, "held_price_cents": x.held_price_cents}
+                                  for x in extras.load(ln.extras)], "held": orders.held(o, ln)}
                       for ln in o.lines],
             # the till shows the manager PIN fields above this line discount (owner 07.12)
             "discount_free_pct": orders.discount_free_pct(object_session(o), o.tenant_id),
@@ -1754,36 +1861,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         table_name = t.table_name if t.table_name in names or not names else names[0]
         lines = [ln for ln in t.lines if kitchen_id is None or ln.kitchen_id in (kitchen_id, None)]
         mine_done = bool(lines) and all(ln.ready_at is not None for ln in lines)
-        mine_started = any(ln.started_at is not None and ln.ready_at is None for ln in lines)
+        mine_started = any((ln.started_at or ln.crossed_at) is not None and ln.ready_at is None for ln in lines)
         status = t.status if kitchen_id is None or t.status == "served" else (
             "ready" if t.status == "ready" or mine_done else "in_progress" if mine_started else "new")
         return {"id": t.id, "ticket_no": t.ticket_no, "order_id": t.order_id, "table_name": table_name,
                 "moved_from": t.table_name if table_name != t.table_name else None,
                 "status": status, "ticket_status": t.status, "created_at": t.created_at.isoformat(),
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
-                "express": t.kind == "counter", "void": t.kind == "void", "sale_id": t.sale_id,
-                "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": quantity,
-                           "station": ln.station, "note": ln.note, "kitchen_id": ln.kitchen_id, "course": ln.course,
+                "express": t.kind == "counter", "away": t.away, "void": t.kind == "void", "sale_id": t.sale_id,
+                "lines": [{"line_id": ln.id, "product_id": ln.product_id, "name": ln.name, "quantity": quantity,
+                           "station": ln.station, "note": ln.note, "extras": ln.extras, "kitchen_id": ln.kitchen_id, "course": ln.course,
                            "kitchen": kitchens[ln.kitchen_id].name if ln.kitchen_id in kitchens else None,
                            "printer": kitchens[ln.kitchen_id].printer_name if ln.kitchen_id in kitchens else None,
                            "to_table": table if table != table_name else None,
                            "ready": ln.ready_at is not None,
-                           "started": ln.started_at is not None} for ln in lines for table, quantity in at[ln.id]]}
+                           "crossed": ln.crossed_at is not None,
+                           "started": (ln.started_at or ln.crossed_at) is not None} for ln in lines for table, quantity in at[ln.id]]}
 
     @app.get("/api/v1/tables")
     def tables(who: Waiter, s: Db):
-        rows = []
-        for t in orders.list_tables(s, who.tenant_id):
-            if who.location_id is not None and t.location_id != who.location_id:
-                continue
-            rows.append((t, orders.open_order_for_table(s, who.tenant_id, t.id)))
-        states = orders.floor_states(s, who.tenant_id, [o for _, o in rows if o is not None])
+        mine = [t for t in orders.list_tables(s, who.tenant_id) if who.location_id is None or t.location_id == who.location_id]
+        bills = orders.bills_at(s, who.tenant_id, [t.id for t in mine])
+        states = orders.floor_states(s, who.tenant_id, [o for there in bills.values() for o in there])
+        rows = [(t, bills.get(t.id, [])) for t in mine]
+
+        def at_a_glance(there: list) -> dict:
+            all_ = [states[o.id] for o in there]          # a guest's own bill never hides what the table waits for
+            return {"state": next(w for w in ("ready", "kitchen", "open") if any(x["state"] == w for x in all_)),
+                    "cooking": any(x["cooking"] for x in all_), "partly_paid": any(x["partly_paid"] for x in all_)}
         return [{"id": t.id, "code": t.code, "name": t.name, "location_id": t.location_id,
                  "seats": t.seats, "map_row": t.map_row, "map_col": t.map_col,
-                 "open_order": None if o is None else {
-                     "id": o.id, "version": o.version, "status": o.status,
-                     "item_count": sum(ln.quantity for ln in o.lines),
-                     **states[o.id], "opened_at": o.created_at.isoformat()}} for t, o in rows]
+                 "open_order": None if not there else {
+                     "id": there[0].id, "version": there[0].version, "status": there[0].status,
+                     "item_count": sum(ln.quantity for o in there for ln in o.lines), "bills": len(there),
+                     "versions": {o.id: o.version for o in there},      # a till sees that ANY bill of the table changed
+                     **at_a_glance(there), "opened_at": min(o.created_at for o in there).isoformat()}} for t, there in rows]
 
     @app.post("/api/v1/tables/{table_id}/order")
     def table_order(table_id: int, who: Waiter, s: Db):
@@ -1815,8 +1927,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def order_lines(order_id: str, body: OrderLinesIn, who: Waiter, s: Db):
         visible_order(s, who, order_id)
         o = orders.set_lines(s, who.tenant_id, order_id, body.version,
-                             [(x.product_id, x.quantity, x.unit_price_cents, x.note, x.course, x.line_id) for x in body.lines],
-                             settings.clock())
+                             [(x.product_id, x.quantity, x.unit_price_cents, x.note, x.course, x.line_id, x.extras)
+                              for x in body.lines],
+                             settings.clock(), away=body.away)
         return order_out(o)
 
     @app.post("/api/v1/orders/{order_id}/void")
@@ -1854,6 +1967,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                      "ticket": ticket_out(ticket),
                                      "order": order_out(orders.get_order(s, who.tenant_id, order_id))})
 
+    def discount_word(s: Session, who, body, approval_id: str | None, now: datetime, action: str, asked):
+        """Who stands behind a discount: up to the POS limit the seller, above it a manager. (approved_by, before_commit)"""
+        if body.pct is not None and body.reason_code is None:
+            raise services.InvalidDiscount("a discount needs a reason")
+        if body.pct is None or body.pct <= orders.discount_free_pct(s, who.tenant_id):
+            return None, None
+        if who.demo or who.roles & set(auth.MANAGER_ROLES):
+            return who.staff_id or who.cashier_id, None
+        a = auth.peek_approval(s, who, approval_id, action, asked(), now)
+        return a.approver_id, lambda sess, used=a.id: auth.consume_approval(sess, used, now)
+
+    @app.put("/api/v1/orders/{order_id}/discount")
+    def bill_discount(order_id: str, body: BillDiscountIn, who: Waiter, s: Db,
+                      x_approval_id: Annotated[str | None, Header(max_length=36)] = None):
+        """% off the whole bill (owner 29.12), also a counter sale's. Above the POS limit a DIFFERENT manager
+        approves exactly this bill as it stands, percentage and reason (single use)."""
+        visible_order(s, who, order_id)
+        now = settings.clock()
+        approved_by, before_commit = discount_word(s, who, body, x_approval_id, now, "bill_discount", lambda: (
+            orders.bill_discount_hash(order_id, body.version, body.pct, body.reason_code, body.reason_text)))
+        return order_out(orders.set_bill_discount(
+            s, who.tenant_id, order_id, body.version, pct=body.pct, reason_code=body.reason_code,
+            reason_text=body.reason_text, actor=who.staff_id or who.cashier_id, approved_by=approved_by, now=now,
+            before_commit=before_commit))
+
     @app.put("/api/v1/orders/{order_id}/lines/{product_id}/discount")
     def order_discount(order_id: str, product_id: int, body: OrderDiscountIn, who: Waiter, s: Db,
                        x_approval_id: Annotated[str | None, Header(max_length=36)] = None):
@@ -1861,20 +1999,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         DIFFERENT manager approves exactly this line, percentage and reason (single use)."""
         visible_order(s, who, order_id)
         now = settings.clock()
-        if body.pct is not None and body.reason_code is None:
-            raise services.InvalidDiscount("a discount needs a reason")
-        approved_by, before_commit = None, None
-        limit = orders.discount_free_pct(s, who.tenant_id)
-        if body.pct is not None and body.pct > limit:
-            if who.demo or who.roles & set(auth.MANAGER_ROLES):
-                approved_by = who.staff_id or who.cashier_id
-            else:
-                a = auth.peek_approval(s, who, x_approval_id, "discount", orders.discount_request_hash(
-                    order_id, product_id, body.pct, body.reason_code, body.reason_text, body.line_id), now)
-                approved_by = a.approver_id
-
-                def before_commit(sess, approval_id=a.id):
-                    auth.consume_approval(sess, approval_id, now)
+        approved_by, before_commit = discount_word(s, who, body, x_approval_id, now, "discount", lambda: (
+            orders.discount_request_hash(order_id, product_id, body.pct, body.reason_code, body.reason_text, body.line_id)))
         o = orders.set_discount(s, who.tenant_id, order_id, body.version, product_id=product_id, line_id=body.line_id, pct=body.pct,
                                 reason_code=body.reason_code, reason_text=body.reason_text,
                                 actor=who.staff_id or who.cashier_id, approved_by=approved_by, now=now,
@@ -1897,19 +2023,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/orders/{order_id}/delivered")
     def order_delivered(order_id: str, who: Waiter, s: Db):
-        """F67: the waiter took everything ready to this table. Safe to repeat."""
-        visible_order(s, who, order_id)
+        """F67: the waiter took everything ready to this table, also a guest's on a bill of their own. Safe to repeat."""
+        o = visible_order(s, who, order_id)
+        here = [order_id] + [x.id for x in orders.bills_at(s, who.tenant_id, [o.table_id]).get(o.table_id, []) if x.id != order_id]
         return {"order_id": order_id,
-                "delivered": orders.deliver_order(s, who.tenant_id, order_id, who.cashier_id, settings.clock())}
+                "delivered": sum(orders.deliver_order(s, who.tenant_id, oid, who.cashier_id, settings.clock()) for oid in here)}
 
     @app.post("/api/v1/orders/{order_id}/split")
     def order_split(order_id: str, body: OrderSplitIn, who: Waiter, s: Db):
-        """A guest's items go to another table (no money moves); returns this bill."""
+        """A guest's items go to another table or onto their own bill at this one (no money moves); returns
+        this bill and the id of the one that got the items."""
         visible_order(s, who, order_id)
-        orders.get_table(s, who.tenant_id, body.table_id)
-        return order_out(orders.split_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
-                                            lines=[(x.product_id, x.quantity, x.line_id) for x in body.lines],
-                                            actor=who.cashier_id, now=settings.clock()))
+        if body.table_id is not None:
+            orders.get_table(s, who.tenant_id, body.table_id)
+        o, to = orders.split_order(s, who.tenant_id, order_id, body.version, table_id=body.table_id,
+                                   lines=[(x.product_id, x.quantity, x.line_id) for x in body.lines],
+                                   actor=who.cashier_id, now=settings.clock())
+        return {**order_out(o), "split_to": to}
+
+    @app.post("/api/v1/orders/{order_id}/split/preview")
+    def order_split_preview(order_id: str, body: OrderSplitIn, who: Waiter, s: Db):
+        """What the chosen items and the rest would owe. Changes nothing."""
+        visible_order(s, who, order_id)
+        return orders.split_order(s, who.tenant_id, order_id, body.version, table_id=None,
+                                  lines=[(x.product_id, x.quantity, x.line_id) for x in body.lines],
+                                  actor=who.cashier_id, now=settings.clock(), dry=True)
+
+    @app.get("/api/v1/orders/{order_id}/bill.txt", response_class=PlainTextResponse)
+    def order_bill_text(order_id: str, who: Waiter, s: Db):
+        """The bill to show or print before paying (owner 29.12). Not a receipt: nothing is sold yet."""
+        o = visible_order(s, who, order_id)
+        return payments.render_bill_text(s, settings, o, who.tenant_name, settings.clock())
 
     @app.post("/api/v1/orders/{order_id}/merge")
     def order_merge(order_id: str, body: OrderMergeIn, who: Waiter, s: Db):
@@ -2111,6 +2255,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return [{"id": k.id, "name": k.name, "printer_name": k.printer_name, "location_id": k.location_id}
                 for k in s.scalars(q.order_by(Kitchen.name))]
 
+    def _dish_day():
+        return services.business_date_for(settings.clock(), settings)
+
+    def _jpeg(s, who, picture_id: str, small: bool) -> Response:
+        # a picture never changes under its id, so the device keeps it; nobody else's cache may
+        return Response(dishes.picture(s, who.tenant_id, picture_id, small), media_type="image/jpeg",
+                        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=86400, immutable"})
+
+    @app.get("/api/v1/kitchen/dishes")
+    def kitchen_dishes(who: KitchenReader, s: Db):
+        """The cook's book: every dish with a recipe, steps or a picture."""
+        return dishes.book(s, who.tenant_id, _dish_day())
+
+    @app.get("/api/v1/kitchen/dish")
+    def kitchen_dish(who: KitchenReader, s: Db, product_id: int | None = None, output_item_id: int | None = None,
+                     times: Annotated[int, Query(ge=1, le=10_000)] = 1):
+        """How one dish is made, with the goods for that many portions. No price, no cost."""
+        return dishes.for_cook(s, who.tenant_id, dishes.Dish(product_id=product_id, output_item_id=output_item_id), times, _dish_day())
+
+    @app.get("/api/v1/kitchen/pictures/{picture_id}")
+    def kitchen_picture(picture_id: str, who: KitchenReader, s: Db, small: bool = False):
+        return _jpeg(s, who, picture_id, small)
+
+    @app.get("/api/v1/kitchen/events")
+    def kitchen_events(who: KitchenReader, s: Db):
+        """Confirmed catering at this place from today on: what to make and how many."""
+        return catering_offers.for_cooks(s, who, settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date())
+
     @app.post("/api/v1/kitchen/tickets/{ticket_id}/ready")
     def kitchen_ready(ticket_id: str, who: KitchenUser, s: Db, body: KitchenReadyIn | None = None):
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
@@ -2123,6 +2295,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
         k, st = (body.kitchen_id, body.station) if body else (None, None)
         return ticket_out(orders.start_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k, station=st), k)
+
+    @app.post("/api/v1/kitchen/tickets/{ticket_id}/lines/{line_id}/done")
+    def kitchen_cross_off(ticket_id: str, line_id: int, body: KitchenLineIn, who: KitchenUser, s: Db):
+        """One item is made, the rest still cooks; the last one makes the ticket ready."""
+        same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
+        return ticket_out(orders.cross_off(s, who.tenant_id, ticket_id, line_id, settings.clock(), done=body.done,
+                                           kitchen_id=body.kitchen_id, station=body.station), body.kitchen_id)
 
     @app.get("/api/v1/kitchen/timers")
     def kitchen_timers(who: KitchenReader, s: Db):
@@ -2192,7 +2371,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 rows = events.events_after(s2, who.tenant_id, cur, 200)
                 head = rows[-1].recorded_seq if rows else cur  # also past events hidden by location
                 scope = who.visible_locations()  # current principal (refreshed on every re-check)
-                return head, [events.invalidation(e) for e in rows
+                return head, [events.invalidation(e, who.session_id) for e in rows
                               if scope is None or e.location_id is None or e.location_id in scope]
 
         def still_valid() -> bool:
@@ -2300,7 +2479,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/auth/config")
     def auth_config():
         return {"mode": "demo" if settings.demo_identity else "server",
-                "back_office_login": box is not None}
+                "back_office_login": box is not None, "timezone": settings.business_timezone}
 
     @app.get("/api/v1/setup")
     def setup_status():
@@ -2439,6 +2618,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             r = DiscountApprovalRequest.model_validate(body.request)
             visible_order(s, who, r.order_id)
             req_hash = orders.discount_request_hash(r.order_id, r.product_id, r.pct, r.reason_code, r.reason_text, r.line_id)
+        elif body.action == "bill_discount":
+            r = BillDiscountApprovalRequest.model_validate(body.request)
+            visible_order(s, who, r.order_id)
+            req_hash = orders.bill_discount_hash(r.order_id, r.version, r.pct, r.reason_code, r.reason_text)
         elif body.action == "drawer_close":
             r = DrawerCloseApprovalRequest.model_validate(body.request)
             req_hash = drawer_close_hash(r.drawer_id, r.counted_cents)
@@ -3062,6 +3245,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         row = people_save(s, lambda: people_admin.save_work(s, who.tenant_id, body, who.staff_id, settings.clock()))
         return people_admin.work_out(row)
 
+    @app.post("/api/v1/admin/people/work-batch", status_code=201)
+    def people_work_save_many(body: people_week.WorkBatchIn, who: Who, s: Db):
+        people_owner(who)
+        return people_week.save_many(s, who, body, settings.clock)
+
+    @app.post("/api/v1/admin/people/clock-approve", status_code=201)
+    def people_clock_approve(body: people_week.ClockBatchIn, who: Who, s: Db):
+        portal_enabled()
+        people_owner(who)
+        return people_week.approve_clock(s, who, body, settings.clock)
+
+    @app.get("/api/v1/admin/people/week")
+    def people_week_summary(monday: date, who: Who, s: Db):
+        people_owner(who)
+        if monday.weekday():
+            raise HTTPException(422, "a week starts on a Monday")
+        if not 2000 <= monday.year < 2100:
+            raise HTTPException(422, "date is outside the calendar in use")
+        return people_week.summary(s, who.tenant_id, monday, settings)
+
     @app.get("/api/v1/admin/people/day-costs")
     def people_costs(who: Who, s: Db, business_date: date | None = None):
         people_owner(who)
@@ -3185,7 +3388,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(413, f"CSV piir on {invoice_log.EXPORT_MAX} arvet ja sama palju kreeditarveid. Kitsenda perioodi või filtreid.")
             name = (f"arved-{first.isoformat()}-{last.isoformat()}.csv"
                     if not (receipt or "").strip() else "arved-otsing.csv")
-            return Response(content=invoice_log.invoice_log_csv(data), media_type="text/csv; charset=utf-8",
+            return Response(content=invoice_log.invoice_log_csv(data, ZoneInfo(settings.business_timezone)), media_type="text/csv; charset=utf-8",
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
         return data
 
@@ -3700,7 +3903,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tenant_id, device_id = caller
         if device_id is None or not settings.secret_key:
             raise services.Forbidden("only an enrolled till has a catalogue of its own")
-        out = edge_catalog.answer(s, s.get(auth.Device, device_id), body.have, settings.secret_key)
+        out = edge_catalog.answer(s, s.get(auth.Device, device_id), body.have, settings.secret_key, settings.clock())
         s.commit()
         return out
 
@@ -3835,9 +4038,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     _PIN_REASON = {"no_match": "PIN ei sobinud", "not_granted": "tal pole selles kassas õigust",
                    "staff_locked": "töötaja on ajutiselt lukus"}
-    _ROLE = {"cashier": "kassapidaja", "waiter": "teenindaja", "kitchen": "köök", "manager": "juht", "owner": "omanik"}
+    _ROLE = {"cashier": "kassapidaja", "waiter": "teenindaja", "kitchen": "köök", "manager": "juhataja", "owner": "omanik"}
 
-    def _readable(detail: str | None, names: dict[str, str], regs: dict[int, str], locs: dict[int, str]) -> str | None:
+    def _readable(detail: str | None, names: dict[str, str], regs: dict[int, str], locs: dict[int, str],
+                  things: dict[tuple[str, int], str]) -> str | None:
         """The audit detail in plain Estonian for OFFICE: names instead of ids;
         internal ids (approval) and modes left out. Unknown parts stay as they are."""
         if not detail:
@@ -3845,6 +4049,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if detail.startswith('{"target": ') and '"was": ' in detail:      # staff.renamed
             d = json.loads(detail)
             return f"kellele: {names.get(d['target'], d['target'])} · endine nimi: {d['was']}"
+        record = log_words.parse(detail)
+        if record is not None:
+            return log_words.say(record, things, locs, regs)
+        if ";" in detail and " " not in detail:                          # internal numbers only (food safety)
+            return None
         parts = re.findall(r"(\w+)=(\[[^\]]*\]|\S+)", detail)
         if not parts:
             return {"same person": "sama inimene ei saa ise kinnitada"}.get(detail, detail)
@@ -3860,7 +4069,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             elif k in ("roles", "before"):
                 def role(x: str) -> str:
                     name, _, at = x.partition("@")
-                    where = "" if not at else f" ({locs.get(int(at), at) if at.isdigit() else 'kõik asukohad'})"
+                    where = "" if not at else f" ({locs.get(int(at), at) if at.isdigit() else 'kõik kohad'})"
                     return _ROLE.get(name, name) + where
                 out.append(("rollid: " if k == "roles" else "enne: ") + ", ".join(role(r) for r in ids))
             elif k == "registers":
@@ -3869,7 +4078,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             elif k == "register":
                 out.append(f"kassa: {regs.get(int(v), v) if v.isdigit() else 'määramata'}")
             elif k == "location":
-                out.append(f"asukoht: {locs.get(int(v), v) if v.isdigit() else v}")
+                out.append(f"koht: {locs.get(int(v), v) if v.isdigit() else v}")
             else:
                 out.append(f"{k}={v}")
         return " · ".join(out)
@@ -3889,11 +4098,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         devices = dict(s.execute(select(auth.Device.id, auth.Device.name)
                                  .where(auth.Device.tenant_id == who.tenant_id)).all())
         regs = {r.id: r.name for r in services.list_registers(s, who.tenant_id)}
-        locs = {r.location_id: r.location.name for r in services.list_registers(s, who.tenant_id)}
+        locs = dict(s.execute(select(Location.id, Location.name).where(Location.tenant_id == who.tenant_id)).all())
+        things = log_words.names(s, who.tenant_id, [d for e in rows if (d := log_words.parse(e.detail))])
         return [{"at": e.at.isoformat(), "event": e.event, "outcome": e.outcome, "staff_id": e.staff_id,
                  "staff_name": names.get(e.staff_id) if e.staff_id else None,
                  "device_id": e.device_id, "device_name": devices.get(e.device_id) if e.device_id else None,
-                 "detail": e.detail, "detail_text": _readable(e.detail, names, regs, locs)} for e in rows]
+                 "detail": e.detail, "detail_text": _readable(e.detail, names, regs, locs, things)} for e in rows]
 
     # ------------------------------------------------------ inventory (#14)
 
@@ -3929,6 +4139,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if d.review:
             res["checked"] = sum(1 for ln in d.lines if ln.line_no in checks)
         return res
+
+    def _day_of(moment: datetime) -> date:
+        return services.business_date_for(moment, settings)
 
     def doc_with_checks(s: Session, d) -> dict:
         return doc_out(d, inventory.latest_checks(s, d.tenant_id, [d.id]).get(d.id) if d.review else None)
@@ -4310,10 +4523,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return receiving.list_names(s, who.tenant_id, supplier_id)
 
     @app.post("/api/v1/inventory/documents/{document_id}/post")
-    def inv_post(document_id: str, who: Stockkeeper, s: Db):
+    def inv_post(document_id: str, who: Stockkeeper, s: Db, body: DocumentPostIn | None = None):
         _own_purchase_document(s, who, document_id, check_source=True)
         return doc_with_checks(s, inventory.post_document(s, who.tenant_id, document_id, actor=who.staff_id,
-                                                          now=settings.clock()))
+                                                          now=settings.clock(), day_of=_day_of,
+                                                          happened_at=body.happened_at if body else None))
+
+    @app.get("/api/v1/inventory/documents/{document_id}/counted-since")
+    def inv_counted_since(document_id: str, who: Stockkeeper, s: Db):
+        """F156: goods of this draft that were counted on or after its date. Whoever confirms it says when they came."""
+        _own_purchase_document(s, who, document_id, check_source=True)
+        d = s.scalar(select(inventory.SupplierDocument).where(inventory.SupplierDocument.id == document_id,
+                                                              inventory.SupplierDocument.tenant_id == who.tenant_id))
+        return inventory.counted_since(s, d, _day_of)
 
     @app.post("/api/v1/inventory/documents/{document_id}/returns", status_code=201)
     def inv_return(document_id: str, body: ReturnIn, who: Stockkeeper, s: Db, response: Response):
@@ -4396,6 +4618,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return {"id": r.id, "version": r.version, "valid_from": r.valid_from.isoformat()}
 
+    @app.get("/api/v1/inventory/dish-card")
+    def inv_dish_card(who: Stockkeeper, s: Db, product_id: int | None = None, output_item_id: int | None = None):
+        return dishes.card(s, who.tenant_id, dishes.Dish(product_id=product_id, output_item_id=output_item_id))
+
+    @app.post("/api/v1/inventory/dish-card")
+    def inv_dish_card_save(body: dishes.CardIn, who: Stockkeeper, s: Db):
+        tenant_wide(who)                       # F125: like the recipe, it holds in every place
+        if dishes.save(s, who, body, settings.clock()):
+            changed_by(s, who, "stock.dish_card_saved", {"product": body.product_id, "output_item": body.output_item_id})
+        s.commit()
+        return dishes.card(s, who.tenant_id, body)
+
+    @app.post("/api/v1/inventory/dish-pictures", status_code=201)
+    def inv_dish_picture_add(body: dishes.PictureIn, who: Stockkeeper, s: Db, response: Response):
+        tenant_wide(who)
+        ident, new = dishes.add_picture(s, who, body, settings.clock())
+        if new:
+            changed_by(s, who, "stock.dish_picture_added", {"product": body.product_id, "output_item": body.output_item_id, "picture": ident})
+        else:
+            response.status_code = 200
+        s.commit()
+        return dishes.card(s, who.tenant_id, body)
+
+    @app.get("/api/v1/inventory/dish-pictures/{picture_id}")
+    def inv_dish_picture(picture_id: str, who: Stockkeeper, s: Db, small: bool = False):
+        return _jpeg(s, who, picture_id, small)
+
+    @app.post("/api/v1/inventory/dish-pictures/{picture_id}/remove")
+    def inv_dish_picture_remove(picture_id: str, who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        p = dishes.remove_picture(s, who.tenant_id, picture_id)
+        changed_by(s, who, "stock.dish_picture_removed", {"card": p.card_id, "picture": picture_id})
+        s.commit()
+        return {"removed": picture_id}
+
+    @app.post("/api/v1/inventory/dish-pictures/{picture_id}/first")
+    def inv_dish_picture_first(picture_id: str, who: Stockkeeper, s: Db):
+        tenant_wide(who)
+        dishes.first_picture(s, who.tenant_id, picture_id)
+        changed_by(s, who, "stock.dish_picture_first", {"picture": picture_id})
+        s.commit()
+        return {"first": picture_id}
+
     @app.get("/api/v1/inventory/items/{item_id}/used-in")
     def inv_used_in(item_id: int, who: Stockkeeper, s: Db):
         return recipe_use.used_in(s, who.tenant_id, item_id, services.business_date_for(settings.clock(), settings))
@@ -4452,7 +4717,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         out, created = inventory.transfer(
             s, who.tenant_id, from_warehouse_id=body.from_warehouse_id, to_warehouse_id=body.to_warehouse_id,
             lines=[inventory.TransferLine(x.item_id, x.qty_micro) for x in body.lines], key=idempotency_key,
-            now=settings.clock(), before_commit=lambda value: changed_by(s, who, "stock.transferred", {
+            now=settings.clock(), happened_at=body.happened_at,
+            bdate=services.business_date_for(body.happened_at or settings.clock(), settings),
+            before_commit=lambda value: changed_by(s, who, "stock.transferred", {
                 "transfer": idempotency_key, "from": body.from_warehouse_id, "to": body.to_warehouse_id,
                 "value_cents": value}))
         if not created:
@@ -4478,7 +4745,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         b, created = inventory.produce(
             s, who.tenant_id, output_item_id=body.output_item_id, warehouse_id=body.warehouse_id,
             batches=body.batches, idempotency_key=idempotency_key, actor=who.staff_id, now=now,
-            bdate=services.business_date_for(now, settings),
+            bdate=services.business_date_for(body.happened_at or now, settings), happened_at=body.happened_at,
             before_commit=lambda b: changed_by(s, who, "stock.produced", {
                 "batch": b.id, "item": b.output_item_id, "warehouse": b.warehouse_id, "batches": body.batches,
                 "cost_cents": b.cost_cents}, now))
@@ -4513,7 +4780,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         out, created = inventory.write_off(
             s, who.tenant_id, warehouse_id=body.warehouse_id, reason=body.reason, note=body.note,
             lines=[inventory.WriteOffLine(x.item_id, x.qty_micro, x.product_id, x.quantity) for x in body.lines],
-            key=idempotency_key, actor=who.staff_id, now=now, bdate=services.business_date_for(now, settings))
+            key=idempotency_key, actor=who.staff_id, now=now, happened_at=body.happened_at,
+            bdate=services.business_date_for(body.happened_at or now, settings))
         if created:
             auth.audit(s, now, "stock.written_off", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
                        device_id=who.device_id, session_id=who.session_id,
@@ -4596,7 +4864,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inv_count_lines(count_id: str, body: CountLinesIn, who: Stockkeeper, s: Db, blind: bool = False):
         _own_count(s, who, count_id)
         c = inventory.set_count_lines(s, who.tenant_id, count_id,
-                                      [(x.item_id, x.counted_qty_micro, x.confirm_zero) for x in body.lines])
+                                      [(x.item_id, x.counted_qty_micro, x.confirm_zero, x.counted_ago_s)
+                                       for x in body.lines],
+                                      now=settings.clock())
         return inventory.count_out(s, c, blind=blind)
 
     @app.post("/api/v1/inventory/counts/{count_id}/cancel")
@@ -4626,6 +4896,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/production")
     def inv_production(who: Stockkeeper, s: Db):
         return own_costs(s, who, inventory.list_production(s, who.tenant_id))
+
+    @app.get("/api/v1/inventory/production/plan")
+    def inv_production_plan(warehouse_id: int, who: Stockkeeper, s: Db, ahead: Annotated[int, Query(ge=0, le=1)] = 1):
+        """What to make for today (0) or tomorrow (1) in one own warehouse. Read-only advice; nothing is made."""
+        wh = _own_warehouse(s, who, warehouse_id, "goods are made in your own location's warehouse")
+        today = services.business_date_for(settings.clock(), settings)
+        return prep.plan(s, who.tenant_id, wh, today + timedelta(days=ahead), today=today)
 
     def _own_production_batch(s, who, batch_id: str):
         batch = s.scalar(select(inventory.ProductionBatch).where(
@@ -4825,9 +5102,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                         warehouse_ids=_purchase_warehouses(s, who))
 
     @app.get("/api/v1/inventory/catering/meta")
-    def catering_preview_meta(who: Stockkeeper):
+    def catering_preview_meta(who: Stockkeeper, s: Db):
         local = settings.clock().astimezone(ZoneInfo(settings.business_timezone))
-        return {"today": local.date().isoformat(), "timezone": settings.business_timezone}
+        visible = who.visible_locations()
+        places = s.execute(select(Location.id, Location.name).where(Location.tenant_id == who.tenant_id).order_by(Location.name)).all()
+        return {"today": local.date().isoformat(), "timezone": settings.business_timezone, "whole_company": visible is None,
+                "places": [{"id": i, "name": n} for i, n in places if visible is None or i in visible]}
 
     @app.post("/api/v1/inventory/catering/preview")
     def catering_menu_preview(body: catering_preview.PreviewIn, who: Stockkeeper, s: Db):
@@ -4850,8 +5130,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inventory/catering/drafts")
     def catering_draft_list(who: Stockkeeper, s: Db, q: Annotated[str | None, Query(max_length=100)] = None,
-                            limit: Annotated[int, Query(ge=1,le=200)] = 100):
-        return catering_drafts.listing(s, who, q, limit)
+                            limit: Annotated[int, Query(ge=1,le=200)] = 100,
+                            when: Literal["all", "upcoming", "past"] = "all"):
+        today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
+        rows = catering_drafts.listing(s, who, q, limit, when=when, today=today)
+        offers = catering_offers.of_events(s, who, [r["draft_id"] for r in rows], today)
+        return [{**r, "offer": offers.get(r["draft_id"])} for r in rows]
 
     @app.get("/api/v1/inventory/catering/drafts/{draft_id}")
     def catering_draft_detail(draft_id: str, who: Stockkeeper, s: Db,
@@ -4863,11 +5147,69 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                limit: Annotated[int, Query(ge=1,le=200)] = 100):
         return catering_drafts.history(s, who, draft_id, limit)
 
+    @app.get("/api/v1/inventory/catering/drafts/{draft_id}/offer")
+    def catering_client_offer(draft_id: str, who: Stockkeeper, s: Db,
+                              revision: Annotated[int | None, Query(ge=1, le=DB_INT_MAX)] = None):
+        """One exact saved version as the client may see it: no costs, margin, stock or staff."""
+        return catering_offer.offer(s, who, draft_id, revision)
+
+    @app.get("/api/v1/inventory/catering/drafts/{draft_id}/offer-start")
+    def catering_offer_start(draft_id: str, who: Stockkeeper, s: Db):
+        today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
+        return catering_offers.start(s, who, draft_id, today)
+
+    @app.post("/api/v1/inventory/catering/offers", status_code=201)
+    def catering_offer_save(body: catering_offers.OfferIn, who: Stockkeeper, s: Db, response: Response):
+        out, created = catering_offers.save(s, who, body, settings.clock(), settings.business_timezone)
+        if created:                                    # the log names the document, not the client
+            changed_by(s, who, "catering.offer_saved", {"offer": out["number"], "revision": out["revision"]})
+            s.commit()
+        else:
+            response.status_code = 200
+        return out
+
+    @app.get("/api/v1/inventory/catering/offers/{offer_id}")
+    def catering_offer_detail(offer_id: str, who: Stockkeeper, s: Db,
+                              revision: Annotated[int | None, Query(ge=1, le=DB_INT_MAX)] = None):
+        return catering_offers.detail(s, who, offer_id, revision)
+
+    @app.get("/api/v1/inventory/catering/offers/{offer_id}/kitchen")
+    def catering_offer_kitchen(offer_id: str, draft_id: str, who: Stockkeeper, s: Db):
+        return catering_offers.kitchen(s, who, offer_id, draft_id)
+
+    @app.post("/api/v1/inventory/catering/offers/{offer_id}/marks", status_code=201)
+    def catering_offer_mark(offer_id: str, body: catering_offers.MarkIn, who: Stockkeeper, s: Db, response: Response):
+        out, created = catering_offers.mark(s, who, offer_id, body, settings.clock(), settings.business_timezone)
+        if created:
+            changed_by(s, who, "catering.offer_marked", {"offer": out["number"], "revision": out["revision"], "status": body.kind})
+            s.commit()
+        else:
+            response.status_code = 200
+        return out
+
+    @app.get("/api/v1/inventory/catering/menus")
+    def catering_menu_list(who: Stockkeeper, s: Db):
+        return catering_menus.listing(s, who)
+
+    @app.post("/api/v1/inventory/catering/menus", status_code=201)
+    def catering_menu_save(body: catering_menus.MenuIn, who: Stockkeeper, s: Db, response: Response):
+        out, created = catering_menus.save(s, who, body, settings.clock())
+        if created:
+            changed_by(s, who, "catering.menu_saved", {"menu": out["menu_id"], "name": out["name"],
+                                                       "revision": out["revision"], "active": out["active"]})
+            s.commit()
+        else:
+            response.status_code = 200
+        return out
+
     @app.get("/api/v1/inventory/offers")
     def inv_offers(who: Stockkeeper, s: Db):
         on = services.business_date_for(settings.clock(), settings)
+        groups = catalog.group_paths(s, who.tenant_id)
+        uses = inventory.recipe_goods(s, who.tenant_id, on)
         return [{"id": p.id, "sku": p.sku, "name": p.name, "price_cents": inventory.offer_gross_price(s, who.tenant_id, p, on),
-                 "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id}
+                 "stock_mode": p.stock_mode, "stock_item_id": p.stock_item_id, "group": catalog.shown_group(groups, p),
+                 "uses": sorted(uses.get(p.id, ()))}
                 for p in services.list_products(s, who.tenant_id)]
 
     # ------------------------------------------------------------ catalog + pricing (P1-1a)
@@ -4947,6 +5289,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return catalog.group_out(g)
 
+    @app.get("/api/v1/catalog/old-headings")
+    def cat_old_headings(who: Catalog, s: Db):
+        return catalog.old_headings(s, who.tenant_id)
+
+    @app.post("/api/v1/catalog/old-headings/adopt")
+    def cat_headings_adopt(who: CatalogWriter, s: Db):
+        """The till headings that are only words on products become groups; the till shows the same as before."""
+        tenant_wide(who)
+        made = catalog.adopt_headings(s, who.tenant_id, now=settings.clock())
+        if made:
+            changed_by(s, who, "catalog.headings_adopted", {"groups": made})
+        s.commit()
+        return made
+
+    @app.post("/api/v1/catalog/groups/order")
+    def cat_group_order(body: GroupOrderIn, who: CatalogWriter, s: Db):
+        tenant_wide(who)
+        was = catalog.order_groups(s, who.tenant_id, body.parent_id, body.ids, now=settings.clock())
+        if was != body.ids:
+            changed_by(s, who, "catalog.groups_ordered", {"parent": body.parent_id, "was": was, "now": body.ids})
+        s.commit()
+        return catalog.list_groups(s, who.tenant_id)
+
+    @app.post("/api/v1/catalog/products/regroup")
+    def cat_products_regroup(body: ProductMoveIn, who: CatalogWriter, s: Db):
+        """Move products to a group (or out of every group). ``preview`` shows the same list, writes nothing."""
+        tenant_wide(who)
+        changes = catalog.regroup_products(s, who.tenant_id, body.product_ids, body.group_id, now=settings.clock(),
+                                           preview=body.preview)
+        if body.preview:
+            s.rollback()
+        else:
+            if changes:
+                changed_by(s, who, "catalog.products_regrouped", {"to": body.group_id, "products": [
+                    {"product": c["item"], "was": c["from"]} for c in changes]})
+            s.commit()
+        return {"preview": body.preview, "changes": changes}
+
     @app.put("/api/v1/catalog/groups/{group_id}")
     def cat_group_save(group_id: int, body: GroupIn, who: CatalogWriter, s: Db):
         tenant_wide(who)
@@ -4959,9 +5339,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/catalog/products")
     def cat_products(who: CatalogWriter, s: Db, group_id: Annotated[int | None, Query()] = None,
+                     ungrouped: Annotated[bool, Query()] = False,
                      q: Annotated[str | None, Query(max_length=100)] = None,
                      include_inactive: Annotated[bool, Query()] = False):
-        return catalog.list_products(s, who.tenant_id, group_id=group_id, query=q, include_inactive=include_inactive)
+        prices = catalog.current_prices(s, who.tenant_id, settings.clock())
+        return [{**p, "price_cents": prices.get(p["id"])}
+                for p in catalog.list_products(s, who.tenant_id, group_id=group_id, ungrouped=ungrouped, query=q,
+                                               include_inactive=include_inactive)]
+
+    def card_for(who: auth.Principal, s: Session, product_id: int, now: datetime) -> dict:
+        """The product card as this person sees it. A save answers with the same card as the read after it."""
+        card, mine = catalog.product_card(s, who.tenant_id, product_id, now), who.visible_locations()
+        for row in card["places"]:           # whose price this person may propose; the server checks it again
+            row["yours"] = mine is None or bool(row["places"]) and {x["id"] for x in row["places"]} <= mine
+        return card
 
     @app.post("/api/v1/catalog/products", status_code=201)
     def cat_product_new(body: ProductCreateIn, who: CatalogWriter, s: Db):
@@ -4969,7 +5360,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = settings.clock()
         p, v = catalog.create_product(s, who.tenant_id, actor=who.staff_id, now=now, **body.model_dump())
         s.commit()
-        return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v) if v else None}
+        return {"product": card_for(who, s, p.id, now), "price_draft": catalog.version_out(v) if v else None}
 
     @app.post("/api/v1/catalog/products/{product_id}/variants", status_code=201)
     def cat_variant_new(product_id: int, body: VariantCreateIn, who: CatalogWriter, s: Db):
@@ -4979,7 +5370,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         p, v = catalog.create_variant(s, who.tenant_id, product_id, actor=who.staff_id, now=now, label=body.label,
                                       price_cents=body.base_price_cents, sku=body.sku)
         s.commit()
-        return {"product": catalog.product_card(s, who.tenant_id, p.id, now), "price_draft": catalog.version_out(v) if v else None}
+        return {"product": card_for(who, s, p.id, now), "price_draft": catalog.version_out(v) if v else None}
+
+    @app.post("/api/v1/catalog/products/{product_id}/extras", status_code=201)
+    def cat_extra_new(product_id: int, body: ExtraIn, who: CatalogWriter, s: Db):
+        tenant_wide(who)
+        now = settings.clock()
+        x, v = catalog.add_extra(s, who.tenant_id, product_id, actor=who.staff_id, now=now, extra_id=body.extra_id,
+                                 name=body.name, price_cents=body.price_cents, group_id=body.group_id)
+        changed_by(s, who, "catalog.extra_added", {"extra": x.id, "product": None if body.group_id else product_id, "group": body.group_id})
+        s.commit()
+        return {"product": card_for(who, s, product_id, now), "price_draft": catalog.version_out(v) if v else None}
+
+    @app.post("/api/v1/catalog/extras/{link_id}/remove")
+    def cat_extra_off(link_id: int, who: CatalogWriter, s: Db):
+        tenant_wide(who)
+        was = catalog.remove_extra(s, who.tenant_id, link_id, now=settings.clock())
+        changed_by(s, who, "catalog.extra_removed", was)
+        s.commit()
+        return was
 
     @app.get("/api/v1/catalog/export")
     def cat_export(who: CatalogWriter, s: Db):
@@ -4991,13 +5400,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def cat_import_preview(body: CatalogFileIn, who: CatalogWriter, s: Db):
         """What the file would change. Writes nothing."""
         tenant_wide(who)
-        return catalog_import.plan(s, who.tenant_id, body.text, actor=who.staff_id, now=settings.clock())
+        return catalog_import.plan(s, who.tenant_id, body.text, actor=who.staff_id, now=settings.clock(),
+                                   today=services.business_date_for(settings.clock(), settings))
 
     @app.post("/api/v1/catalog/import")
     def cat_import(body: CatalogFileApplyIn, who: CatalogWriter, s: Db):
         tenant_wide(who)
         done = catalog_import.apply(s, who.tenant_id, body.text, seen_hash=body.hash, actor=who.staff_id,
-                                    now=settings.clock())
+                                    now=settings.clock(), today=services.business_date_for(settings.clock(), settings))
         changed_by(s, who, "catalog.imported", {**done["counts"], "prices": done["prices"],
                                                 "new_groups": len(done["new_groups"])})
         s.commit()
@@ -5005,7 +5415,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/catalog/products/{product_id}")
     def cat_product(product_id: int, who: CatalogWriter, s: Db):
-        return catalog.product_card(s, who.tenant_id, product_id, settings.clock())
+        return card_for(who, s, product_id, settings.clock())
 
     @app.get("/api/v1/catalog/products/{product_id}/menu-placements")
     def cat_product_menu_placements(product_id: int, who: CatalogWriter, s: Db):
@@ -5031,7 +5441,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             changed_by(s, who, "stock.offer_linked", {"product_id": p.id, "before": {"mode": mode},
                                                       "after": {"mode": p.stock_mode}}, now)
         s.commit()
-        return catalog.product_card(s, who.tenant_id, product_id, now)
+        return card_for(who, s, product_id, now)
 
     @app.get("/api/v1/pricing/lists")
     def price_lists(who: CatalogWriter, s: Db):
@@ -5088,6 +5498,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return catalog.version_out(v)
 
+    @app.post("/api/v1/pricing/products/{product_id}/prices", status_code=201)
+    def product_prices_propose(product_id: int, body: ProductPricesIn, who: CatalogWriter, s: Db):
+        """The base price and the prices of the places, all or none; a second person of the whole company approves
+        them. The manager of a place proposes prices of the own place only (owner 28.12)."""
+        if body.valid_from is not None and body.valid_from.tzinfo is None:
+            raise HTTPException(422, "valid_from needs a time zone")
+        done = catalog.propose_product_prices(s, who.tenant_id, product_id, [x.model_dump() for x in body.prices],
+                                              actor=who.staff_id, now=settings.clock(), valid_from=body.valid_from, reason=body.reason,
+                                              places=who.visible_locations())
+        changed_by(s, who, "pricing.prices_proposed", {"product": product_id, "versions": [v.id for v in done]})
+        s.commit()
+        return [catalog.version_out(v) for v in done]
+
+    @app.post("/api/v1/pricing/outlets/{location_id}/own-list", status_code=201)
+    def price_outlet_own_list(location_id: int, who: CatalogWriter, s: Db):
+        """Places that share a price list go apart. The prices stay the same until somebody changes one."""
+        tenant_wide(who)
+        pl = catalog.own_list(s, who.tenant_id, location_id, actor=who.staff_id, now=settings.clock())
+        changed_by(s, who, "pricing.own_list", {"location": location_id, "price_list": pl.id})
+        s.commit()
+        return {"id": pl.id, "name": pl.name}
+
     @app.get("/api/v1/pricing/prices/pending")
     def price_pending(who: CatalogWriter, s: Db):
         return catalog.pending_prices(s, who.tenant_id, now=settings.clock(), viewer=who.staff_id)
@@ -5111,7 +5543,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/pricing/prices/{version_id}/preview")
     def price_preview(version_id: str, who: CatalogWriter, s: Db):
-        return catalog.preview_price(s, who.tenant_id, version_id, settings.clock())
+        return catalog.preview_price(s, who.tenant_id, version_id, settings.clock(),
+                                     day_of=lambda at: services.business_date_for(at, settings))
 
     @app.post("/api/v1/pricing/prices/approve")
     def prices_approve(body: PricesApproveIn, who: PriceApprover, s: Db):

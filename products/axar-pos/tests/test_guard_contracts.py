@@ -136,6 +136,12 @@ TABLE_COVERAGE: dict[str, str] = {
     "price_versions": "R14.sale_prices", "products": "R14.sale_prices",
 }
 NOT_A_LEDGER: dict[str, str] = {
+    "dish_cards": "How a dish is made; what it takes from stock is its recipe",
+    "dish_pictures": "Pictures of a dish",
+    "product_extras": "Which extras are offered with which products; a sold extra is a sale line of its own",
+    "catering_menu_revisions": "Named menus: products and quantities, no money or stock",
+    "catering_offer_revisions": "An offer as printed; not a sale, invoice, reservation or stock move",
+    "catering_offer_marks": "What a person says became of an offer; no money or stock",
     "catering_drafts": "Internal event identity, not confirmed work or money",
     "catering_draft_revisions": "Immutable internal menu estimate; no financial or stock posting",
     "safe_deviation_events": "Append-only corrective and independent review evidence, no automatic release or ledger posting",

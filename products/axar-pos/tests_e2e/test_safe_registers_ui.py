@@ -4,6 +4,7 @@ import pytest
 from playwright.sync_api import expect
 from test_server_auth import auth_server, OWNER_PW  # noqa:F401
 from axar_pos import auth
+from people_views import go
 
 
 def test_safe_publish_owner_and_employee_mobile_measurement(browser,auth_server):
@@ -17,7 +18,7 @@ def test_safe_publish_owner_and_employee_mobile_measurement(browser,auth_server)
     expect(office.locator("#today-figures")).to_be_visible()
     # Existing private employee portal; no SAFE source access is granted.
     sid=auth_server.staff["Kati"]
-    office.click("#office-tab-people-costs");office.click("#people-nav-portal");office.select_option("#people-invite-staff",sid)
+    office.click("#office-tab-people-costs");go(office,"portal");office.select_option("#people-invite-staff",sid)
     office.fill("#people-invite-email","safe-browser@example.invalid");office.click("#people-invite-create")
     link=office.locator("#people-invite-link");expect(link).to_be_visible()
     worker.goto(link.input_value());worker.fill("#password","synthetic-worker-password-123");worker.click("#activate")
@@ -76,7 +77,7 @@ def test_safe_pending_measurement_preserves_other_actual_input(browser,auth_serv
     expect(office.locator("#today-figures")).to_be_visible()
     # Existing private employee portal; no SAFE source access is granted.
     sid=auth_server.staff["Kati"]
-    office.click("#office-tab-people-costs");office.click("#people-nav-portal");office.select_option("#people-invite-staff",sid)
+    office.click("#office-tab-people-costs");go(office,"portal");office.select_option("#people-invite-staff",sid)
     office.fill("#people-invite-email","safe-browser@example.invalid");office.click("#people-invite-create")
     link=office.locator("#people-invite-link");expect(link).to_be_visible()
     worker.goto(link.input_value());worker.fill("#password","synthetic-worker-password-123");worker.click("#activate")
@@ -164,7 +165,7 @@ def test_safe_committed_write_failed_refresh_retains_other_input(browser,auth_se
     expect(office.locator("#today-figures")).to_be_visible()
     # Existing private employee portal; no SAFE source access is granted.
     sid=auth_server.staff["Kati"]
-    office.click("#office-tab-people-costs");office.click("#people-nav-portal");office.select_option("#people-invite-staff",sid)
+    office.click("#office-tab-people-costs");go(office,"portal");office.select_option("#people-invite-staff",sid)
     office.fill("#people-invite-email","safe-browser@example.invalid");office.click("#people-invite-create")
     link=office.locator("#people-invite-link");expect(link).to_be_visible()
     worker.goto(link.input_value());worker.fill("#password","synthetic-worker-password-123");worker.click("#activate")

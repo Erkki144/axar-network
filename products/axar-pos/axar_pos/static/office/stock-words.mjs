@@ -2,6 +2,13 @@
 // tests/test_office_forms.py: every refusal of inventory.py and item_groups.py is here, and nothing else is.
 
 export const SAID = [
+  [/the dish card was changed meanwhile/, () => 'Keegi muutis seda juhist vahepeal. Kopeeri oma tekst, ava retsept uuesti ja vaata üle.'],
+  [/a dish has enough pictures/, () => 'Ühel roal on kuni 8 pilti. Eemalda enne mõni.'],
+  [/the picture is too large/, () => 'Pilt on liiga suur. Vali teine pilt.'],
+  [/not a JPEG picture/, () => 'Seda faili ei saa pildina avada. Vali JPEG- või PNG-pilt.'],
+  [/dish not found/, () => 'Seda toodet enam ei ole. Ava vaade uuesti.'],
+  [/one dish or one batch product/, () => 'Vali üks roog või üks pooltoode.'],
+  [/picture not found/, () => 'Seda pilti enam ei ole. Ava retsept uuesti.'],
   [/an item with this SKU exists/, () => 'Selle koodiga laokaup on juba olemas. Vaata ka „Kasutusest väljas“.'],
   [/goods with this name exist already: (.+)/, (m) => `Sellise nimega laokaup on juba olemas (kood ${m[1]}). Vali see nimekirjast või anna teine nimi.`],
   [/a warehouse with this code exists/, () => 'Sellise koodiga ladu on juba olemas.'],
@@ -98,6 +105,10 @@ export const SAID = [
   [/reason must be one of/, () => 'Vali põhjus.'],
   [/say what happened: a note is required/, () => 'Kirjuta, mis juhtus.'],
   [/as_of needs a time zone|a count cannot be at a moment in the future/, () => 'Loendushetk ei saa olla tulevikus. Kontrolli arvuti kella.'],
+  [/counted later in a count that is already posted: (.+)/, (m) => `Need on hiljem üle loetud ja juba kinnitatud teises inventuuris: ${m[1]}. Loe need uuesti või jäta lahter tühjaks.`],
+  [/goods cannot move at a moment in the future|happened_at needs a time zone/, () => 'See aeg on tulevikus. Kirjuta, millal see tegelikult toimus.'],
+  [/happened_at is more than (\d+) days ago/, (m) => `Tagasi saab kirjutada kuni ${m[1]} päeva.`],
+  [/^counted since: (.+)/, (m) => `Need kaubad on vahepeal üle loetud: ${m[1]}. Ütle, kas need olid siis juba kohal.`],
   [/confirm that nothing is left/, () => 'Kogus 0: märgi „jah, 0“, et laos tõesti midagi pole.'],
   [/a count of this warehouse at/, () => 'Selle lao hilisem inventuur on juba kinnitatud.'],
   [/this count is |a posted count cannot be cancelled/, () => 'Seda inventuuri enam muuta ei saa. Ava inventuuride nimekiri uuesti.'],
@@ -119,8 +130,23 @@ export const SAID = [
   [/the group still has (\d+) active items/, (m) => `Rühmas on veel ${m[1]} aktiivset kaupa – tõsta need enne ära.`],
   [/the group still has active subgroups/, () => 'Rühmas on veel aktiivseid alamrühmi.'],
   [/choose 1 to (\d+) items/, (m) => `Vali 1 kuni ${m[1]} kaupa.`],
+  [/this warehouse already has an opening balance/, () => 'Sellel laol on algseis juba kinnitatud.'],
+  [/opening stock requires a warehouse with no existing movements|opening stock requires empty balances/, () => 'Selles laos on juba liikumisi. Algseis on ainult uuele laole; kasuta tavalist inventuuri.'],
+  [/stock events are pending/, () => 'Mõni müük on alles laoseisu jõudmas. Proovi mõne hetke pärast uuesti.'],
+  [/enter positive base quantity and explicit value/, () => 'Kirjuta kogus (üle 0) ja väärtus. Kui kaup on tõesti väärtuseta, märgi see.'],
+  [/piece quantities must be whole/, () => 'Tükikauba kogus on täisarv.'],
+  [/item must be active and cost must fit/, () => 'Kaup ei ole kasutusel või väärtus on koguse kohta liiga suur.'],
+  [/opening stock value exceeds/, () => 'Algseisu koguväärtus on liiga suur. Kontrolli summasid.'],
+  [/enter source and a cutover time no later than now/, () => 'Kirjuta väärtuse allikas ja algseisu aeg, mis ei ole tulevikus.'],
+  [/this opening request was used for another document|opening request conflict/, () => 'See algseis salvestati juba teise sisuga. Ava alginventuuride nimekiri uuesti.'],
+  [/opening stock was already decided/, () => 'See algseis on juba kinnitatud või tühistatud. Ava alginventuuride nimekiri uuesti.'],
+  [/opening stock item identity changed|opening stock document total differs/, () => 'Kaup on vahepeal muutunud. Tühista mustand ja koosta uus.'],
+  [/these goods were counted after the opening moment: (.+)/, (m) => `Kaup „${m[1]}“ on pärast algseisu aega juba inventuuris üle loetud. Kasuta tavalist inventuuri või vali hilisem aeg.`],
   [/^Viga 422$/, () => 'Mõni lahter on tühi, vigane või liiga pikk. Kontrolli andmeid.'],
 ];
+
+/** Which goods a refused move was short of (their numbers), so the form can show the lines. */
+export const shortOf = (e) => (/not enough stock to move for item\(s\) ([\d, ]+)/.exec(e.message)?.[1] || '').split(', ').filter(Boolean).map(Number);
 
 /** The refusal in Estonian; what is not known here is shown as it came. */
 export function said(e) {

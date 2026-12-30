@@ -215,6 +215,27 @@ def _held_prices(s: Session, tenant_id: str, location_id: int, payload: dict, ma
     return out
 
 
+def _extra_lines(payload: dict, lines: list) -> dict[int, int]:
+    """{line_no: the dish's line_no} of a till's sale: right after the dish, a whole number on each unit, and with
+    the dish's discount. Nothing else is asked: the goods, their prices and the total are proved as for every line."""
+    rows, out = payload.get("extra_of"), {}
+    if rows is None:
+        return out
+    if not isinstance(rows, list):
+        raise _Quarantine("invalid payload: extras")
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 2:
+            raise _Quarantine("invalid payload: extras")
+        no = _integer(row[0], "extra line", minimum=2, maximum=len(lines))
+        dish = _integer(row[1], "extra of line", minimum=1, maximum=no - 1)
+        a, b = lines[dish - 1], lines[no - 1]
+        if (no in out or dish in out or any(out.get(k) != dish for k in range(dish + 1, no)) or b.quantity % a.quantity
+                or b.unit_price_cents is not None or (a.discount_pct, a.discount_reason) != (b.discount_pct, b.discount_reason)):
+            raise _Quarantine("invalid payload: extras")
+        out[no] = dish
+    return out
+
+
 def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
                prices_before: datetime | None = None, discounts: dict[int, payments.TillDiscount] | None = None,
                accepted_by: tuple[str, frozenset[int]] | None = None) -> tuple[Register, list, datetime, datetime | None, list[int]]:
@@ -239,6 +260,8 @@ def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dic
         lines.append(services.LineRequest(pid, qty, typed, discount_pct=off and off.pct, discount_reason=off and off.reason))
     if not lines:
         raise _Quarantine("sale without lines")
+    for no, dish in _extra_lines(payload, lines).items():
+        lines[no - 1] = dataclasses.replace(lines[no - 1], extra_of=dish)
     held = _held_prices(s, tenant_id, reg.location_id, payload, made_at)
     lines = [dataclasses.replace(ln, held_price_cents=held[i][0], priced_at=held[i][1]) if i in held else ln
              for i, ln in enumerate(lines, start=1)]
@@ -338,6 +361,9 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
     tendered = None if bill else _integer(payload.get("tendered_cents"), "tendered_cents", minimum=0, maximum=MAX_CENTS)
     expected_total, expected_cash = _expect_money(payload, "cash_due_cents")
     printed = _printed_receipt(payload)
+    away = payload.get("away", False)
+    if not isinstance(away, bool):
+        raise _Quarantine("invalid payload: away")
     closed_shift = _closed_shift(s, tenant_id, device_id, w, late)
 
     def check_then_record(sess: Session, sale) -> None:
@@ -369,14 +395,16 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
                 made_at=made_at, total_cents=expected_total, cashier_id=cashier, before_commit=check_then_record,
                 discounts=discounts,
                 printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift,
-                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths)
+                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths,
+                away=away)
         else:
             sale, replayed = services.create_cash_sale(
                 s, tenant_id=tenant_id, register_id=reg.id, cashier_id=cashier,
                 idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=tendered,
                 settings=settings, now=now, occurred_at=made_at, before_commit=check_then_record,
                 printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift, hash_extra={"edge_device": device_id},
-                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths)
+                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths,
+                away=away)
     except services.DomainError as e:
         s.rollback()
         raise _Quarantine(f"{e.code}: {e}") from None
@@ -487,7 +515,9 @@ def _bill_tenders(s: Session, tenant_id: str, device_id: str, payload: dict, reg
         method, by = r.get("method"), r.get("by")
         if method not in ("cash", "card") or r.get("status") != "captured":
             raise _Quarantine("invalid payload: a bill payment must be captured cash or card")
-        amount = _integer(r.get("amount_cents"), "amount_cents", minimum=1, maximum=MAX_CENTS)
+        # Nothing is taken only for a bill that is wholly on the house.
+        amount = _integer(r.get("amount_cents"), "amount_cents", maximum=MAX_CENTS,
+                          minimum=0 if total == 0 and method == "cash" and len(payload["payments"]) == 1 else 1)
         rounding = _integer(r.get("rounding_cents"), "rounding_cents", minimum=-MAX_CENTS, maximum=MAX_CENTS)
         tendered, change = (_integer(r.get(k), k, minimum=0, maximum=MAX_CENTS) for k in ("tendered_cents", "change_cents"))
         if not isinstance(by, str) or not 1 <= len(by) <= 64:

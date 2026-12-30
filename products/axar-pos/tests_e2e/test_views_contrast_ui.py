@@ -11,17 +11,17 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import expect
 
-from conftest import Server
+from conftest import Server, office_views
 from test_cashier_ui import add, open_drawer, wait_quote
 from test_till_contrast_ui import LOW_CONTRAST
 
-TARGETS = r"""() => [...document.querySelectorAll('button, [role=button], a[href], input:not([type=hidden]), select, textarea, summary')]
+TARGETS = r"""(low) => [...document.querySelectorAll('button, [role=button], a[href], input:not([type=hidden]), select, textarea, summary')]
   .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !e.closest('[hidden]')
     && getComputedStyle(e).visibility !== 'hidden'; })
   .map((e) => { const box = (e.type === 'checkbox' || e.type === 'radio') && e.closest('label') ? e.closest('label') : e;
     const r = box.getBoundingClientRect();
     return [(e.getAttribute('aria-label') || e.textContent || e.id).trim().slice(0, 30), Math.round(r.width), Math.round(r.height)]; })
-  .filter(([, w, h]) => w < 48 || h < 48)"""
+  .filter(([, w, h]) => w < low || h < low)"""
 
 
 @pytest.fixture(scope="module")
@@ -31,8 +31,8 @@ def srv(tmp_path_factory):
     s.stop()
 
 
-def check(page, where, seen):
-    seen[where] = (page.evaluate(LOW_CONTRAST), page.evaluate(TARGETS))
+def check(page, where, seen, low=48):
+    seen[where] = (page.evaluate(LOW_CONTRAST), page.evaluate(TARGETS, low))
 
 
 def settle(page):
@@ -82,20 +82,17 @@ def test_till_tables_kitchen_pickup_and_shift_views(browser, srv, w, h):
     ctx.close()
 
 
-@pytest.mark.parametrize("w,h", [(1280, 800), (390, 844)])
-def test_every_office_tab(browser, srv, w, h):
-    ctx = browser.new_context(viewport={"width": w, "height": h})
+@pytest.mark.parametrize("w,h,touch", [(1280, 800, False), (1280, 800, True), (390, 844, False)])
+def test_every_office_tab(browser, srv, w, h, touch):
+    """48 px for a finger on any screen; a mouse on a wide screen has the tighter office (owner 28.12), 32 px or more."""
+    ctx = browser.new_context(viewport={"width": w, "height": h}, has_touch=touch, is_mobile=touch)
     p = ctx.new_page()
     p.goto(f"{srv.base}/office/")
-    p.wait_for_selector("#office-tab-recon")
-    tabs = p.locator('[id^="office-tab-"]')
-    ids = [tabs.nth(i).get_attribute("id") for i in range(tabs.count())]
-    assert len(ids) >= 10, ids
     seen = {}
-    for tab in ids:
-        p.click(f"#{tab}")
-        expect(p.locator(f"#{tab}")).to_have_attribute("aria-selected", "true")
+    for tab in office_views(p):
+        p.click(tab)
+        expect(p.locator(tab)).to_have_attribute("aria-current", "page")
         settle(p)
-        check(p, tab, seen)
+        check(p, tab, seen, 48 if touch or w < 981 else 32)
     assert_clean(seen, (w, h))
     ctx.close()

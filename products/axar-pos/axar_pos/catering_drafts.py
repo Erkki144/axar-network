@@ -73,6 +73,8 @@ def result(d: CateringDraft, r: CateringDraftRevision, *, include_payload: bool 
            "status": "estimate_draft", "snapshot_hash": r.payload_hash,
            "created_by": r.created_by, "created_at": r.created_at.isoformat(),
            "net_cents": payload["estimate"]["net_cents"],
+           "gross_per_guest_cents": payload["estimate"]["gross_per_guest_cents"],
+           "missing_costs": payload["estimate"]["missing_costs"],
            "estimated_result_cents": payload["estimate"]["estimated_result_cents"]}
     if include_payload:
         out.update({"request": payload["request"], "estimate": payload["estimate"]})
@@ -139,7 +141,7 @@ def save(s: Session, who, body: SaveIn, wh: Warehouse, now: datetime, timezone: 
     return result(d,rec),True
 
 
-def listing(s: Session, who, q: str | None, limit: int):
+def listing(s: Session, who, q: str | None, limit: int, *, when: str = "all", today=None):
     R,D=CateringDraftRevision,CateringDraft
     latest=select(R.draft_id,func.max(R.revision).label("revision")).where(
         R.tenant_id==who.tenant_id).group_by(R.draft_id).subquery()
@@ -151,8 +153,12 @@ def listing(s: Session, who, q: str | None, limit: int):
         stmt=stmt.where(D.location_id.in_(visible))
     if q and q.strip():
         stmt=stmt.where(R.title_search.contains(q.strip().casefold(),autoescape=True))
-    return [result(d,r,include_payload=False) for d,r in s.execute(
-        stmt.order_by(R.created_at.desc(),R.id.desc()).limit(limit))]
+    order=(R.created_at.desc(),R.id.desc())
+    if when=="upcoming":                       # the nearest event first: it is the one being worked on
+        stmt,order=stmt.where(R.event_date>=today),(R.event_date,R.title_search,R.id)
+    elif when=="past":
+        stmt,order=stmt.where(R.event_date<today),(R.event_date.desc(),R.title_search,R.id)
+    return [result(d,r,include_payload=False) for d,r in s.execute(stmt.order_by(*order).limit(limit))]
 
 
 def detail(s: Session, who, ident: str, revision: int | None):

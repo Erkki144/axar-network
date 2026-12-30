@@ -7,6 +7,8 @@ recipe (2 kg potatoes -> 10 portions), and "Toota" for N batches. Expected numbe
 
 from __future__ import annotations
 
+import os
+
 import httpx
 from playwright.sync_api import expect
 
@@ -69,7 +71,7 @@ def test_batch_recipe_and_produce(page):  # noqa: F811
     assert qty(p.srv, "Supp portsjon") == (20.0, 2000)
 
     p.reload()                                                       # stored, not just shown
-    p.click("#area-inventory")
+    p.click('[data-tab="invoices"]')
     p.locator('[data-tab="production"]').click()
     batch = p.locator("table.inv-batches tbody tr")
     expect(batch).to_have_count(1)
@@ -117,3 +119,29 @@ def test_batch_recipe_and_produce(page):  # noqa: F811
     p.locator("tr[data-item]").filter(has_text="Supp portsjon").first.get_by_role("button", name="Laokaart").click()
     p.locator(".inv-card tr[data-kind='production_output']").filter(has_text="20 tk").get_by_text("Tootmispartii", exact=True).click()
     expect(older).to_contain_text("partii omahind 20,00 €")
+
+
+def test_a_batch_without_a_price_does_not_claim_a_cost(page):  # noqa: F811
+    p = page
+    p.set_viewport_size({"width": 390, "height": 844})
+    r = httpx.post(p.srv.base + "/api/v1/inventory/items", headers=MGR, timeout=5,
+                   json={"sku": "JAHU", "name": "Jahu", "kind": "ingredient", "uom": "kg"})
+    assert r.status_code == 201, r.text
+    open_inventory(p)
+    p.locator('[data-tab="production"]').click()
+    p.select_option("#prod-item", "new")
+    p.fill("#prod-new-name", "Leib")
+    p.select_option("#prod-new-uom", "pcs")
+    p.click("#prod-new-save")
+    row = p.locator("#prod-lines .recipe-line").first
+    row.locator(".inv-item").select_option(label="Jahu (kg)")
+    row.locator(".inv-qty").fill("1")
+    p.fill("#prod-yield", "4")
+    p.click("#prod-recipe-save")
+    p.click("#prod-go")
+    expect(p.locator("#inv-body")).to_contain_text("omahind teadmata, ostuhind puudub: Jahu")
+    expect(p.locator("#inv-body")).to_contain_text("hind puudub")
+    expect(p.locator("#inv-body")).not_to_contain_text("0,00 €")
+    if os.environ.get("AXAR_SHOTS"):
+        p.locator("#prod-done, .pay-state").first.scroll_into_view_if_needed()
+        p.screenshot(path=f"{os.environ['AXAR_SHOTS']}/no-price-390.png")

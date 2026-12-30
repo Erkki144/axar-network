@@ -9,6 +9,7 @@ from sqlalchemy.exc import ProgrammingError
 
 from axar_pos.models import PeoplePunchObservation, PeopleWorkRevision, AppendOnlyViolation
 from test_auth import world, settings  # noqa:F401
+from conftest import migration_head
 
 P="/api/v1/people/punches"
 OWNER="/api/v1/admin/people/punches"
@@ -110,5 +111,22 @@ def test_punch_migrated_rls_append_only_and_data_bearing_rollback_refused(punche
     with pytest.raises(RuntimeError,match="Raw time observations"):
         _migrate(database_urls[1],"0086",down=True)
     with w.app.state.admin_engine.connect() as c:
-        assert c.scalar(text("SELECT version_num FROM alembic_version"))=="0100"
+        assert c.scalar(text("SELECT version_num FROM alembic_version"))==migration_head()
         assert c.scalar(text("SELECT count(*) FROM people_punch_observations"))==1
+
+
+def test_a_press_and_a_shift_are_told_without_who_or_when(punches):
+    """An open week and an open list of working time hear that something changed; a repeated press is no news."""
+    import json
+    from axar_pos.models import OutboxEvent
+    w,owner,sid,l1,l2,a,b=punches
+    req={"request_key":key(),"kind":"start"}
+    ok(a.post(P,req)); ok(a.post(P,req))
+    start=w.clock()+timedelta(days=2)
+    ok(owner.post("/api/v1/admin/people/work",{"request_key":key(),"staff_id":sid,"location_id":l2,"position":"Kokk",
+        "create_position":True,"kind":"plan","status":"draft","starts_at":start.isoformat(),
+        "ends_at":(start+timedelta(hours=4)).isoformat()}))
+    with w.app.state.session_factory() as s:
+        told=list(s.scalars(select(OutboxEvent).where(OutboxEvent.type=="people.work.changed").order_by(OutboxEvent.recorded_seq)))
+        assert [(json.loads(e.payload),e.location_id) for e in told]==[({"kind":"clock"},l1),({"kind":"plan"},l2)]
+        assert all(sid not in (e.payload+str(e.aggregate_id)) for e in told)

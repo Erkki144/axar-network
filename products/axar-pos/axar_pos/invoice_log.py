@@ -44,7 +44,6 @@ STATUS_ET = {"paid": "Kehtiv", "partially_refunded": "Osaliselt tagastatud",
              "refunded": "Täielikult tagastatud"}
 
 _RECEIPT_NO = re.compile(r"#?(\d{1,9})")
-_TALLINN = ZoneInfo("Europe/Tallinn")
 
 
 def _filters(tenant_id: str, *, receipt: str | None, date_from: date, date_to: date,
@@ -243,11 +242,11 @@ def _euro(cents: int) -> str:
     return f"{sign}{cents // 100},{cents % 100:02d}"
 
 
-def _local_parts(iso: str) -> tuple[str, str]:
+def _local_parts(iso: str, zone: ZoneInfo) -> tuple[str, str]:
     at = datetime.fromisoformat(iso)
     if at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
-    local = at.astimezone(_TALLINN)
+    local = at.astimezone(zone)
     return local.strftime("%d.%m.%Y"), local.strftime("%H:%M")
 
 
@@ -259,7 +258,7 @@ def _csv_text(value: str | None) -> str:
     return text
 
 
-def invoice_log_csv(data: dict) -> str:
+def invoice_log_csv(data: dict, zone: ZoneInfo) -> str:
     """The invoices and credit notes as a semicolon CSV (UTF-8 with BOM) for the accountant, newest first.
 
     An invoice row names its credit notes but not their sum: that is in the credit notes' own rows."""
@@ -273,7 +272,7 @@ def invoice_log_csv(data: dict) -> str:
     for x, original in sorted(documents, key=lambda d: datetime.fromisoformat(d[0]["created_at"]), reverse=True):
         business_day = date.fromisoformat(x["business_date"]).strftime("%d.%m.%Y")
         if original:
-            day, clock = _local_parts(x["created_at"])
+            day, clock = _local_parts(x["created_at"], zone)
             w.writerow([
                 _csv_text(x["refund_label"]) or str(x["refund_no"]), str(x["refund_no"]), day, clock,
                 _csv_text(x["location"]["name"]), _csv_text(x["register"]["name"]), _csv_text(x["cashier_name"]),
@@ -283,7 +282,7 @@ def invoice_log_csv(data: dict) -> str:
                 "", "", "", "", "Kreeditarve", business_day,
             ])
             continue
-        day, clock = _local_parts(x["created_at"])
+        day, clock = _local_parts(x["created_at"], zone)
         refunds = x["refunds"]
         invoices = x["customer_invoices"]
         w.writerow([

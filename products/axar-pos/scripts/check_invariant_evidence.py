@@ -47,15 +47,16 @@ def requirements(manifest, lane):
                     yield iid, node, minimum, f"{match[1]}.{match[2]}", match[3]
 
 
-def verify(manifest, lane, report):
+def verify(manifest, lane, *reports):
     wanted = list(requirements(manifest, lane))
-    root = ET.parse(report).getroot()
-    if root.tag not in ("testsuites", "testsuite"):
-        raise ValueError("not a JUnit testsuite report")
     indexed = defaultdict(list)
-    for case in root.iter("testcase"):
-        name = case.get("name", "")
-        indexed[(case.get("classname"), name.split("[", 1)[0])].append(case)
+    for report in reports:                 # the browser tests run in parts, each with a report of its own
+        root = ET.parse(report).getroot()
+        if root.tag not in ("testsuites", "testsuite"):
+            raise ValueError("not a JUnit testsuite report")
+        for case in root.iter("testcase"):
+            name = case.get("name", "")
+            indexed[(case.get("classname"), name.split("[", 1)[0])].append(case)
     errors = []
     actual = 0
     for iid, node, minimum, classname, name in wanted:
@@ -87,7 +88,7 @@ def baseline_errors(old, new):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lane", choices=LANES)
-    parser.add_argument("--report", type=Path)
+    parser.add_argument("--report", type=Path, nargs="+")
     parser.add_argument("--baseline", type=Path, help="compare proposed registry with the exact base commit")
     args = parser.parse_args()
     if args.baseline is not None:
@@ -104,7 +105,7 @@ def main():
                 return 1
             print("Invariant evidence floor: not reduced relative to base")
             return 0
-        errors, selectors, cases = verify(manifest, args.lane, args.report)
+        errors, selectors, cases = verify(manifest, args.lane, *args.report)
     except (OSError, ValueError, KeyError, TypeError, ET.ParseError) as exc:
         print(f"Invariant evidence invalid: {exc}", file=sys.stderr)
         return 1

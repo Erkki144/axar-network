@@ -69,7 +69,7 @@ def test_buy_in_packs_scan_and_retire(page):
     line.locator(".inv-qty").fill("4")
     save_and_post(p, "A-2001")
     p.locator('[data-tab="stock"]').click()
-    potato = p.locator("tr[data-item]:has(td:text-is('Kartul'))")
+    potato = p.locator("tr[data-item]:has(:text-is('Kartul'))")
     expect(potato).to_contain_text("100 kg")
     expect(potato).to_contain_text("200,00 €")
     expect(potato).to_contain_text("2,00 €/kg")
@@ -133,11 +133,11 @@ def test_buy_in_packs_scan_and_retire(page):
     save_and_post(p, "A-2002")
     p.locator('[data-tab="stock"]').click()
     p.click("#inv-start-over")                                             # the refused pack was still waiting on its card
-    expect(p.locator("tr[data-item]:has(td:text-is('Kartul'))")).to_contain_text("131 kg")
-    expect(p.locator("tr[data-item]:has(td:text-is('Kartul'))")).to_contain_text("230,80 €")
+    expect(p.locator("tr[data-item]:has(:text-is('Kartul'))")).to_contain_text("131 kg")
+    expect(p.locator("tr[data-item]:has(:text-is('Kartul'))")).to_contain_text("230,80 €")
 
     # 4) retire the bag: it is no longer offered on a line, the net still is
-    p.locator("tr[data-item]:has(td:text-is('Kartul')) button").click()
+    p.locator("tr[data-item]:has(:text-is('Kartul')) button").click()
     p.locator("#inv-packs summary").click()
     p.locator("#inv-packs li[data-pack='Kott 25 kg'] button").click()
     expect(p.locator("#inv-packs li[data-pack='Kott 25 kg']")).to_contain_text("(ei kasutata)")
@@ -163,7 +163,7 @@ def test_a_pack_saved_during_a_live_redraw_stays_on_the_screen(page):  # noqa: F
     line.locator(".inv-net").fill("10,00")
     save_and_post(p, "A-3001")
     p.locator('[data-tab="stock"]').click()
-    p.locator("tr[data-item]:has(td:text-is('Kartul')) button").click()
+    p.locator("tr[data-item]:has(:text-is('Kartul')) button").click()
     p.locator("#inv-packs summary").click()
     p.evaluate("""() => { const f = window.fetch; window.held = 0;
         const gate = new Promise((r) => { window.letGo = r; });

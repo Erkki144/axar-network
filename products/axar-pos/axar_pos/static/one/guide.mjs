@@ -22,7 +22,7 @@ const firstVisible = (sels) => sels.map((s) => [...document.querySelectorAll(s)]
 const basketCount = () => Number($('#basket-count')?.textContent || 0);
 
 // Steps shared by the sale guides.
-const drawerOpen = { text: 'Ava kassa: vajuta „Ava kassa“ ja sisesta vahetusraha.', target: ['#confirm-open-drawer', '#open-drawer'],
+const drawerOpen = { text: 'Ava kassavahetus: vajuta „Ava kassavahetus“ ja sisesta vahetusraha.', target: ['#confirm-open-drawer', '#open-drawer'],
   done: () => !document.querySelector('#open-drawer') && !shown('#confirm-open-drawer') };
 const express = { text: 'Ava „Kiirmüük“ vasakult menüüst.', target: ['[data-mode="express"]'], done: () => shown('#product-grid') };
 const addProduct = { text: 'Vajuta tootekaarti. Toode läheb paremale ostukorvi.', target: ['#product-grid button.product'],
@@ -45,11 +45,11 @@ export const TASKS = [
       done: () => shown('#next-customer') },
     nextCustomer,
   ] },
-  { id: 'refund', title: 'Tagastus', available: () => shown('[data-mode="manager"]'), steps: [
-    { text: 'Ava „Vahetus“ vasakult menüüst.', target: ['[data-mode="manager"]'], done: () => shown('#sales-list .sales-table') },
+  { id: 'refund', title: 'Tagastus', available: () => shown('[data-mode="manager"]:not([data-clock-only])'), steps: [
+    { text: 'Ava menüüst „Tehingud ja vahetus“.', target: ['[data-mode="manager"]'], done: () => shown('#sales-list .sales-table') },
     { text: 'Leia tšekk ja vajuta selle real „Tagasta…“. Kaardimüük läheb tagasi samale kaardile.',
       target: ['#sales-list .sale-actions button:not(.sale-receipt)'], done: () => shown('#confirm-refund') || shown('#refund-paid') },
-    { text: 'Vali „+“ abil tagastatav kogus, kirjuta põhjus ja vajuta „Kinnita tagastus“. Vajadusel kinnitab juht PIN-iga.',
+    { text: 'Vali „+“ abil tagastatav kogus, kirjuta põhjus ja vajuta „Kinnita tagastus“. Vajadusel kinnitab juhataja PIN-iga.',
       target: ['#confirm-refund'], done: () => shown('#refund-paid') },
     { text: 'Tagastus on tehtud. Anna raha või tšekk ja vajuta „Valmis“.', target: ['#refund-paid ~ button.primary-btn', '#modal-content button.primary-btn'],
       done: () => !modalOpen() },
@@ -139,7 +139,7 @@ export function setGuideHidden(hidden) {
   const b = $('#guide-button');
   if (b) b.hidden = hidden;
   const say = $('#announcer');
-  if (say) say.textContent = hidden ? 'Juhendi nupp on peidetud. Tagasi saab vaatest Vahetus.' : 'Juhendi nupp on päises.';
+  if (say) say.textContent = hidden ? 'Juhendi nupp on peidetud. Tagasi saab vaatest „Tehingud ja vahetus“.' : 'Juhendi nupp on päises.';
 }
 
 function checkRow(id, text, checked, onChange, cls = 'guide-check') {

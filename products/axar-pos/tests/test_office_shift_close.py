@@ -121,10 +121,10 @@ def test_a_manager_of_another_place_may_not(shop, till, kati):  # noqa: F811
     clients = {}
     for loc in ("L1", "L2"):
         adm = w.admin()
-        sid = w.staff(adm, f"Juht {loc}", [("manager", w.ids[("t-a", loc)])], None)
-        r = adm.put(f"/api/v1/admin/staff/{sid}/credentials", {"login": f"juht-{loc.lower()}", "password": MGR_PW})
+        sid = w.staff(adm, f"Juhataja {loc}", [("manager", w.ids[("t-a", loc)])], None)
+        r = adm.put(f"/api/v1/admin/staff/{sid}/credentials", {"login": f"juhataja-{loc.lower()}", "password": MGR_PW})
         assert r.status_code == 200, r.text
-        clients[loc] = w.admin("t-a", login=f"juht-{loc.lower()}", password=MGR_PW, secret=r.json()["totp_secret"])
+        clients[loc] = w.admin("t-a", login=f"juhataja-{loc.lower()}", password=MGR_PW, secret=r.json()["totp_secret"])
     assert office_close(clients["L2"], d.id, 1_000).status_code == 403
     assert [x.status for x in shifts(shop)] == ["open"]
     assert office_close(clients["L1"], d.id, 1_000).status_code == 200

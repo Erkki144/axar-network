@@ -8,7 +8,7 @@ def test_cash_in_out_buttons_update_only_physical_cash(phone, server):
     phone.click("#confirm-open-drawer")
     expect(phone.locator("#cash-in")).to_have_count(0)        # the order panel is only for the order
     phone.click("#drawer-menu")                                  # top row: Kassa ja vahetus
-    expect(phone.locator("#dialog-title")).to_have_text("Kassa ja vahetus")
+    expect(phone.locator("#dialog-title")).to_have_text("Kassavahetus")
     expect(phone.locator("#cash-out")).to_be_visible()
     expect(phone.locator("#menu-close-drawer")).to_be_visible()
     phone.click("#cash-in")
@@ -93,7 +93,7 @@ def test_a_closed_shift_and_its_cash_movements_are_viewable_in_office_after_relo
 
     office = phone.context.new_page()
     office.goto(f"{server.base}/office/")
-    office.wait_for_selector("#office-tab-shifts")
+    office.wait_for_selector("#office-tab-shifts", state="attached")
     office.reload()                                            # viewable after a reload, not only in memory
     office.click("#office-tab-shifts")
     row = office.locator("#shift-list .recon-row").first
@@ -122,5 +122,5 @@ def test_office_shift_day_buttons_move_one_day_and_back_to_today(phone, server):
     assert office.locator("#shift-day").input_value() == today
     expect(office.locator("#shift-today")).to_have_count(0)
     office.reload()                                                    # the office reopens on the last tab
-    expect(office.locator("#office-tab-shifts")).to_have_attribute("aria-selected", "true")
+    expect(office.locator("#office-tab-shifts")).to_have_attribute("aria-current", "page")
     office.close()

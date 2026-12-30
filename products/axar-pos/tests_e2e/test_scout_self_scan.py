@@ -22,9 +22,15 @@ from axar_scout.explore import explore, run_flows  # noqa: E402
 from axar_scout.target import load  # noqa: E402
 from conftest import Server  # noqa: E402
 
-TILL_MENU = ["Kiirmüük", "Lauad", "Köök", "Väljastus", "Vahetus"]
-OFFICE_TABS = ["Täna", "AI abiline", "Müük", "Müügiarved", "Ülekanded", "Kassavahetused", "Kaod", "Menüümeister", "Tooted ja hinnad", "Toorainekulu", "Kassamenüü", "Kohad ja kassad", "Lauad", "Köögid", "Seadmed",
-               "Töötajad", "Meeskond", "Töö ja kulud", "Kooskõla", "Võrguühenduseta kirjed", "Kassa seaded"]
+TILL_MENU = ["Kiirmüük", "Lauad", "Köök", "Väljastus", "Tehingud ja vahetus"]
+OFFICE_TABS = ["Ülevaade", "AI-assistent", "Müügiaruanded", "Müügiarved", "Ülekandearved ja laekumised", "Kassavahetused", "Müügikaod",
+               "Sündmused ja kalkulatsioonid", "Tooted ja hinnad", "Toorainekulu ja müügikate", "Kassamenüü", "Töötajad",
+               "Meeskond ja graafikud", "Tööaeg ja töötasu", "Müügikohad ja kassad", "Saaliplaan ja lauad", "Köögid", "Seadmed",
+               "Kassaseaded", "Registrite kontroll", "Sünkroonimise erandid"]
+STOCK_TABS = ["Retseptid", "Allergeenid", "Laoseis", "Inventuur", "Ostuarved", "Tootmine", "Liikumised", "Mahakandmine", "Kaubad", "Laod"]
+# What stands in the menu before anything is opened: two views, six groups that open, and the catering.
+MENU = ["Ülevaade", "AI-assistent", "Müük ja finantsid", "Catering", "Tooted ja retseptid", "Ladu", "Personal", "Müügikohad ja seadmed",
+        "Süsteem ja seadistused"]
 
 
 @pytest.fixture
@@ -64,21 +70,18 @@ def test_till_every_menu_screen_opens_without_errors(scanned):
 
 def test_office_every_area_and_tab_opens_without_errors(scanned):
     m = scanned("axar-one-office")
-    tabs = [n["name"] for n in m["states"][0]["nav"] if n["group"] == "" and n["tag"] == "button"
-            and n["name"] not in ("Kontor", "Ladu")]
-    assert tabs == OFFICE_TABS
+    assert [n["name"] for n in m["states"][0]["nav"] if n["tag"] == "button"] == MENU
+    # Every view is found by opening its group and pressing its name, as a person does.
     reached = {" > ".join(s["clicks"]) for s in m["states"]}
-    assert set(OFFICE_TABS[1:]) <= reached
-    # All actual warehouse screens, including the default Arved view reached
-    # by entering Ladu. Repeated global tabs are not different screens.
-    assert {"Ladu", "Ladu > Laoseis", "Ladu > Kaubad", "Ladu > Liikumised",
-            "Ladu > Mahakandmine", "Ladu > Inventuur", "Ladu > Retseptid",
-            "Ladu > Tootmine", "Ladu > Laod"} <= reached
+    last = {s["clicks"][-1] for s in m["states"] if s["clicks"]}
+    named = {"Sündmused ja kalkulatsioonid": "Catering"}
+    assert {named.get(v, v) for v in OFFICE_TABS[1:] + STOCK_TABS} <= last, sorted(last)
+    assert {"Ladu > Laoseis", "Tooted ja retseptid > Retseptid", "Müük ja finantsid > Müügiaruanded"} <= reached
     assert not m["truncated"] and not m["stopped_by_time"], m["seconds"]
     assert m["root_navigation_revisits_pruned"] > 0
-    people = next(s for s in m["states"] if s["clicks"] == ["Töö ja kulud"])
-    disabled = {n["name"] for n in people["nav"] if n.get("disabled")}
-    assert {"Nädalagraafik", "Tegelik tööaeg", "Palgatingimused", "Töötaja ligipääs"} <= disabled
+    # PEOPLE: one question per view, and each view is reached with one press
+    assert {f"Personal > Tööaeg ja töötasu > {v}" for v in ("Tööaeg", "Palk ja lepingud", "Päevatulemus", "Kulud", "Seadistused")} <= reached, \
+        sorted(r for r in reached if r.startswith("Personal"))
     assert m["page_errors"] == [], m["page_errors"]
     assert m["blocked_requests"] == []
 

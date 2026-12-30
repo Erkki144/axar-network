@@ -1,10 +1,10 @@
 """#48 in the browser with real logins: the cashier refunds alone up to the POS limit per receipt;
 above it the manager's PIN is asked. Worked by hand (Latte 3,80, sale of 2 = 7,60, cash):
 
-  owner sets "tagastus ilma juhita" 5,00
-  1st Latte (3,80 ≤ 5,00): no PIN field, "Välja 3,80 €", receipt says "kassapiir, ilma juhita"
+  owner sets "tagastus ilma juhatajata" 5,00
+  1st Latte (3,80 ≤ 5,00): no PIN field, "Välja 3,80 €", receipt says "kassapiir, ilma juhatajata"
   2nd Latte (3,80 > 5,00 − 3,80 = 1,20 left): the PIN field is shown; Mart's PIN → "Välja 3,80 €"
-  X report: Tagastused (2) −7,60; "sh ilma juhita, kassapiiris (1)" −3,80
+  X report: Tagastused (2) −7,60; "sh ilma juhatajata, kassapiiris (1)" −3,80
   the limit lowered to 0 while a dialog is open: the server refuses (approval_required), nothing
   is paid, the till asks for the PIN in the same dialog and the refund then goes through
 """
@@ -69,7 +69,7 @@ def test_cashier_refunds_alone_within_the_limit_and_the_manager_above_it(till, a
     expect(till.locator("#approver-pin")).to_have_count(0)                     # no PIN within the limit
     till.click("#confirm-refund")
     expect(till.locator("#refund-paid")).to_have_text("Välja 3,80 €")
-    expect(till.locator("#refund-receipt")).to_contain_text("kassapiir, ilma juhita")
+    expect(till.locator("#refund-receipt")).to_contain_text("kassapiir, ilma juhatajata")
     till.locator("#modal-content button", has_text="Valmis").click()
 
     start_refund(till, "teine tagastus")
@@ -86,7 +86,7 @@ def test_cashier_refunds_alone_within_the_limit_and_the_manager_above_it(till, a
     x = till.locator("#closing-report")
     cells(x, "refunds", "−7,60 €")
     cells(x, "refunds-free", "−3,80 €")
-    expect(x.locator('[data-row="refunds-free"]')).to_contain_text("sh ilma juhita, kassapiiris (1)")
+    expect(x.locator('[data-row="refunds-free"]')).to_contain_text("sh ilma juhatajata, kassapiiris (1)")
 
 
 def test_limit_lowered_meanwhile_the_server_refuses_and_the_till_asks_for_the_pin(till, auth_server):

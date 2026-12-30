@@ -21,6 +21,7 @@ Envelope v2 columns (`recorded_seq`, aggregate, actor, location, causation) are 
 | Type | v | Producer | Schema |
 | --- | --- | --- | --- |
 | `drawer.opened` / `drawer.closed` | 1 | `services.open_drawer/close_drawer` | `contracts/events/drawer.*.v1.schema.json` |
+| `people.work.changed` | 1 | `people_admin.told` (shift, working time, clock press) | `contracts/events/people.work.changed.v1.schema.json` |
 | `order.opened` / `order.changed` / `order.closed` | 1 | `orders.py` | `contracts/events/order.*.v1.schema.json` |
 | `kitchen.ticket.created` / `kitchen.ticket.ready` | 1 | `orders.py` | `contracts/events/kitchen.ticket.*.v1.schema.json` |
 

@@ -42,7 +42,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from . import auth, authority, edge_sync, journal, sync
-from .models import (Device, DeviceInbox, Location, PosSettings, PriceList, PriceVersion, Product, ProductBarcode,
+from .models import (Device, DeviceInbox, Location, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductExtra,
                      ProductGroup, Register, Sale, TaxRate, Tenant)
 from .services import Conflict, DomainError
 
@@ -72,6 +72,7 @@ _GROUP = ("id", "parent_id", "name", "sort", "active")
 _PRODUCT = ("id", "sku", "name", "price_cents", "tax_category", "category", "active", "stock_mode", "group_id",
             "short_name", "kind", "hidden_at_till", "description", "version", "prep_station", "variant_of_id",
             "variant_label")
+_EXTRA = ("id", "extra_id", "product_id", "group_id")
 _PRICE = ("id", "product_id", "price_list_id", "price_cents", "valid_from", "decided_at")
 _TAX = ("category", "rate_bp", "valid_from", "valid_to")
 _LIMITS = ("offline_limit_hours", "open_price_max_cents", "discount_free_pct", "refund_free_cents",
@@ -79,9 +80,26 @@ _LIMITS = ("offline_limit_hours", "open_price_max_cents", "discount_free_pct", "
 _RULES = ("business_timezone", "business_day_cutoff_hour", "cash_rounding_step_cents")
 
 
+def put_courses(s: Session, tid: str, goods: dict) -> int:
+    """What the centre says of the courses; an older centre does not speak of them and nothing changes."""
+    if "courses" not in goods:
+        return 0
+    said, n = {r["id"]: r["course"] for r in goods["courses"]}, 0
+    s.flush()
+    for g in s.scalars(select(ProductGroup).where(ProductGroup.tenant_id == tid)):
+        if g.course != said.get(g.id):
+            g.course, n = said.get(g.id), n + 1
+    return n
+
+
 def _out(row, fields) -> dict:
     values = ((f, getattr(row, f)) for f in fields)
     return {f: v.isoformat() if isinstance(v, date) else v for f, v in values}
+
+
+def _price(v: PriceVersion) -> dict:
+    """``follows_base`` is there only when it is so: an older till reads every other price as before."""
+    return {**_out(v, _PRICE), **({"follows_base": True} if v.follows_base else {})}
 
 
 def _last_claimed_number(s: Session, tenant_id: str, register_id: int) -> int:
@@ -139,7 +157,12 @@ def goods(s: Session, device: Device) -> dict:
         "groups": rows(ProductGroup, _GROUP),
         "products": rows(Product, _PRODUCT),
         "barcodes": rows(ProductBarcode, ("id", "product_id", "code")),
-        "prices": rows(PriceVersion, _PRICE, PriceVersion.status == "approved", here),
+        "extras": rows(ProductExtra, _EXTRA),
+        # beside the groups, not in them: a till of an older version takes a group's fields as they come
+        "courses": [{"id": i, "course": c} for i, c in s.execute(select(ProductGroup.id, ProductGroup.course).where(
+            ProductGroup.tenant_id == tid, ProductGroup.course.is_not(None)).order_by(ProductGroup.id))],
+        "prices": [_price(v) for v in s.scalars(select(PriceVersion).where(
+            PriceVersion.tenant_id == tid, PriceVersion.status == "approved", here).order_by(PriceVersion.id))],
         "limits": _out(limits, _LIMITS) if limits else None,
     }
 
@@ -266,17 +289,17 @@ def _ask(settings, code: str) -> dict:
         return data
     error = data.get("error") if isinstance(data, dict) else None
     if status == 401 and error == "invalid_credentials":
-        raise auth.InvalidCredentials("Kood on vale, aegunud või juba kasutatud. Küsi juhilt uus kood.")
+        raise auth.InvalidCredentials("Kood on vale, aegunud või juba kasutatud. Küsi juhatajalt uus kood.")
     if status == 429 and error == "locked":
         raise auth.Locked("Liiga palju katseid. Oota mõni minut ja proovi uuesti.")
     if error == "node_needs_register":
-        raise SetupRefused("See kood ei ole seotud ühegi kassaga. Palu juhil teha OFFICE-is kood, kus kassa on valitud.")
+        raise SetupRefused("See kood ei ole seotud ühegi kassaga. Palu juhatajal teha kontoris kood, kus kassa on valitud.")
     if error == "node_other_register":
-        raise SetupRefused("See kood on teise kassa jaoks. See seade on OFFICE-is juba teise kassaga seotud. Küsi "
-                           "juhilt kood sellele kassale, millega seade on seotud. Kui seade peab minema teise kassasse, "
-                           "tuleb see OFFICE-is tühistada ja uuesti paigaldada.")
+        raise SetupRefused("See kood on teise kassa jaoks. See seade on kontoris juba teise kassaga seotud. Küsi "
+                           "juhatajalt kood sellele kassale, millega seade on seotud. Kui seade peab minema teise kassasse, "
+                           "tuleb see kontoris tühistada ja uuesti paigaldada.")
     if error == "device_revoked":
-        raise SetupRefused("See kassa on OFFICE-is tühistatud. Kassa tuleb uuesti paigaldada.")
+        raise SetupRefused("See kassa on kontoris tühistatud. Kassa tuleb uuesti paigaldada.")
     if status == 422:
         raise SetupRefused("Keskserver ei saanud kassast aru: kassa ja keskserveri versioon on erinevad.")
     raise CentreUnreachable("Keskserver ei vasta. Kontrolli internetiühendust ja proovi sama koodiga uuesti.")
@@ -318,6 +341,8 @@ def _store(s: Session, *, device: dict, node: dict, token: str, now: datetime) -
                 made[r["id"]].prep_station = None   # an insert would fill in the default kitchen
         s.flush()
     s.add_all(ProductBarcode(tenant_id=tid, **r) for r in node["barcodes"])
+    s.add_all(ProductExtra(tenant_id=tid, **r) for r in node.get("extras", []))
+    put_courses(s, tid, node)
     s.add_all(price_row(tid, r) for r in node["prices"])
     if node["limits"]:
         s.add(PosSettings(tenant_id=tid, updated_at=now, updated_by="central", **node["limits"]))
