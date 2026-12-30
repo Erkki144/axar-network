@@ -46,7 +46,7 @@ tööjõukulu, SAFE, kassamenüü, cateringi sündmused, menüüd ja pakkumised,
 | T3 | Kinnitatud sündmus → kaup, köök, inimesed | ostulist, ettevalmistus, graafik | järgmine, #408 |
 | T4 | Sündmuse arve ja tegelik tulemus | ettemaks, lõpparve, plaan ja tegelik | pärast T3 |
 | T5 | Müügiarve kohustuslikud andmed | arve teisele ettevõttele | #294, PRIME ja omanik |
-| T6 | Käibemaksu kuu kokkuvõte | praegu käib müügiaruandest käsitsi | järgmine; vormi kontrollib raamatupidaja |
+| T6 | Käibemaksu kuu kokkuvõte | müügi pool määrade kaupa | tehtud 30.12 (Müügiaruanded → Käibemaks); ostude pool puudub, vormi kontrollib raamatupidaja |
 | T7 | Andmed raamatupidamisprogrammi | praegu ainult järjekord ja CSV | omanik: milline programm |
 | T8 | Tarnija e-arve lugemine | vähem trükkimist vastuvõtul | omanik: operaator; otsus |
 | T9 | Inventuur teksti ja häälega | kiirem lugemine, inimene kinnitab iga koguse | ehitatud 30.12 ilma tasulise AI-ta (`STOCKTAKE_WRITE_OFF.md`); fotolt lugemine ootab omaniku otsust |

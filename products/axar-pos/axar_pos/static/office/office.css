@@ -91,6 +91,14 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .report-table { width: 100%; max-width: 760px; border-collapse: collapse; font-size: 16px; margin-top: 10px; }
 .report-table th, .report-table td { padding: 10px 8px; border-bottom: 1px solid var(--page); text-align: left; vertical-align: top; }
 #sales-givers tbody :is(th, td) { vertical-align: middle; }
+.report-table tfoot :is(th, td) { font-weight: 700; border-top: 2px solid var(--line); }
+.sales-now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0 0 8px; } .sales-now > p { margin: 0; }
+@media (max-width: 640px) {
+  .vat-table thead { display: none; } .vat-table tr { display: block; padding: 6px 0; }
+  .vat-table :is(tbody, tfoot) :is(th, td) { display: flex; justify-content: space-between; gap: 12px; padding: 4px 8px; border: 0; }
+  .vat-table td::before { content: attr(data-label); font-weight: 400; color: var(--muted); }
+  .vat-table tr + tr, .vat-table tfoot tr { border-top: 1px solid var(--line); }
+}
 .report-table thead th { font-size: 13px; color: var(--muted); }
 .report-table tbody th { font-weight: 600; overflow-wrap: anywhere; }
 .report-table small { display: block; font-weight: 400; color: var(--muted); }

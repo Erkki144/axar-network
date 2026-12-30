@@ -7,7 +7,7 @@ import { officeLabel } from './office-navigation.mjs';
 import { clock, day, today as localDay, when } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
-const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['dining', 'Kohapeal või kaasa'], ['discount', 'Soodustused']];
+const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['dining', 'Kohapeal või kaasa'], ['discount', 'Soodustused'], ['vat', 'Käibemaks']];
 
 export function createSalesOffice({ call, el, stateBox, announce, button, field, errText, openProduct, openPerson, canOpenPerson = () => false }) {
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
@@ -35,7 +35,8 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       button('Täna', 'secondary-btn', 'sales-today', () => set(today, today)),
       button('Eile', 'secondary-btn', 'sales-yesterday', () => set(shift(today, -1), shift(today, -1))),
       button('7 päeva', 'secondary-btn', 'sales-week', () => set(shift(today, -6), today)),
-      button('See kuu', 'secondary-btn', 'sales-month', () => set(`${today.slice(0, 8)}01`, today)));
+      button('See kuu', 'secondary-btn', 'sales-month', () => set(`${today.slice(0, 8)}01`, today)),
+      button('Eelmine kuu', 'secondary-btn', 'sales-last-month', () => { const end = shift(`${today.slice(0, 8)}01`, -1); set(`${end.slice(0, 8)}01`, end); }));
     const out = el('div'); out.id = 'sales-out'; out.append(el('p', 'muted-p', 'Laadin…'));
     body.replaceChildren(el('div', 'section-label', officeLabel('sales')),
       el('p', 'muted', 'Müük koos käibemaksuga, tagastused maha arvatud. Tagastus kuulub päeva, mil raha tagasi anti.'), nav, out);
@@ -91,15 +92,15 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
         b.setAttribute('aria-pressed', String(on)); b.classList.toggle('active', on);
       }
       holder.replaceChildren(...(key === "group" ? [el("p","muted","Müügihetke rühmatee; tagastus järgib algset müüki. Kassaseadme kirje põhineb selle salvestatud rühmateel. Hilisem tõend võib täiendada rühmajaotust, mitte muuta tšekki ega rahasummat. Puuduvat rühma ei oletata.")] : []),
-        ...(key === 'dining' ? [el('p', 'muted', 'Kaasa on ainult see letimüük, millele kassas nii märgiti. Lauaarved ja kõik muu müük on „Kohapeal“ all.')] : []), ...(key === 'discount' ? discounts(rep.discounts) : [table(rep, key)]));
+        ...(key === 'dining' ? [el('p', 'muted', 'Kaasa on ainult see letimüük, millele kassas nii märgiti. Lauaarved ja kõik muu müük on „Kohapeal“ all.')] : []), ...(key === 'discount' ? discounts(rep.discounts) : key === 'vat' ? vat(rep) : [table(rep, key)]));
     };
     for (const [key, label] of SPLITS) {
       const b = button(label, 'category-btn', `sales-by-${key}`, () => show(key));
       b.setAttribute('aria-pressed', 'false'); splits.append(b);
     }
     const at = el('p', 'muted', `Seis kell ${clock(new Date().toISOString())}.`); at.id = 'sales-at';
-    splits.append(button('Laadi CSV', 'secondary-btn', 'sales-csv', download));
-    out.replaceChildren(dl, compared(rep), at, splits, holder);
+    const now = el('div', 'sales-now'); now.append(at, button('Laadi CSV', 'secondary-btn', 'sales-csv', download));
+    out.replaceChildren(dl, compared(rep), now, splits, holder);
     show(st.split);
   }
 
@@ -111,6 +112,23 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
         `${rep.complete ? '' : ' Tänane päev on veel pooleli.'}`;
     const e = el('p', 'muted', text); e.id = 'sales-compare';
     return e;
+  }
+
+  /** For the accountant: the sales by the VAT rate printed on the receipts. */
+  function vat(rep) {
+    const t = rep.totals, starts = rep.day_starts_hour;
+    const tb = el('table', 'report-table vat-table'); tb.id = 'sales-table';
+    const heads = ['Määr', 'Ilma käibemaksuta', 'Käibemaks', 'Kokku'];
+    const line = (tag, cells) => { const tr = el('tr'); cells.forEach((x, i) => { const c = el(i && tag === 'td' ? 'td' : 'th', i ? 'num' : null, x); if (tag === 'th') c.scope = 'col'; else if (!i) c.scope = 'row'; else c.dataset.label = heads[i]; tr.append(c); }); return tr; };
+    const thead = el('thead'), body = el('tbody'), foot = el('tfoot'); thead.append(line('th', heads));
+    for (const r of rep.by_vat) {
+      const tr = line('td', [r.name, formatEuro(r.untaxed_cents), formatEuro(r.net_vat_cents), formatEuro(r.net_cents)]); tr.dataset.row = r.name;
+      if (r.refunds_cents) tr.firstChild.append(el('small', null, `tagastused maha ${formatEuro(r.refunds_cents)}`));
+      body.append(tr);
+    }
+    foot.append(line('td', ['Kokku', formatEuro(t.net_cents - t.net_vat_cents), formatEuro(t.net_vat_cents), formatEuro(t.net_cents)]));
+    tb.append(thead, body, foot);
+    return [el('p', 'muted', `Ainult müük. Ostude käibemaksu siin ei ole. ${starts ? `Müük enne kella ${String(starts).padStart(2, '0')}.00 kuulub eelmisesse päeva, ka kuu vahetusel. ` : ''}Deklaratsiooni kontrollib raamatupidaja.`), tb];
   }
 
   /** What was given away: by the discount, then by who gave it. It is not a part of the sales, so the sales are not split by it. */

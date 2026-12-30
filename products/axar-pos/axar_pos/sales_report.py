@@ -26,7 +26,7 @@ from .models import Location, Product, Refund, RefundLine, Register, Sale, SaleG
 
 MAX_DAYS = 92
 SPLITS = {"product": "Toode", "group": "Müügirühm müügihetkel", "hour": "Tund", "person": "Inimene", "place": "Müügikoht",
-          "dining": "Kohapeal või kaasa", "discount": "Soodustus"}
+          "dining": "Kohapeal või kaasa", "discount": "Soodustus", "vat": "Käibemaksumäär"}
 REASONS = {"STAFF": "Töötaja", "REGULAR": "Püsiklient", "COMPLAINT": "Heastamine", "PROMO": "Kampaania"}
 _ZERO = {"sale_count": 0, "refund_count": 0, "sales_cents": 0, "sales_vat_cents": 0, "refunds_cents": 0,
          "refunds_vat_cents": 0}
@@ -150,6 +150,22 @@ def _by_group(s: Session, tenant_id: str, first: date, last: date, places: set[i
 
 
 
+def _by_vat(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> list[dict]:
+    """By the rate printed on the receipt. A refund goes under the rate its goods were sold with, on the day of the refund."""
+    rows: dict[int, dict] = {}
+    for kind, rate, q in (
+        ("sales", SaleLine.vat_rate_bp, select(SaleLine.vat_rate_bp, func.sum(SaleLine.gross_cents), func.sum(SaleLine.vat_cents))
+         .join(Sale, Sale.id == SaleLine.sale_id).join(Register, Register.id == Sale.register_id).where(*_in(Sale, tenant_id, first, last, places))),
+        ("refunds", RefundLine.vat_rate_bp, select(RefundLine.vat_rate_bp, func.sum(RefundLine.gross_cents), func.sum(RefundLine.vat_cents))
+         .join(Refund, Refund.id == RefundLine.refund_id).join(Register, Register.id == Refund.register_id).where(*_in(Refund, tenant_id, first, last, places)))):
+        for bp, gross, vat in s.execute(q.group_by(rate)):
+            row = rows.setdefault(bp, {"sales_cents": 0, "sales_vat_cents": 0, "refunds_cents": 0, "refunds_vat_cents": 0})
+            row[f"{kind}_cents"] += int(gross)
+            row[f"{kind}_vat_cents"] += int(vat)
+    return [{"vat_rate_bp": bp, "name": f"{bp / 100:g} %".replace(".", ","), **_finish(rows[bp]),
+             "untaxed_cents": rows[bp]["net_cents"] - rows[bp]["net_vat_cents"]} for bp in sorted(rows, reverse=True)]
+
+
 def _discounts(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None, names: dict[str, str]) -> dict:
     """What was given away: by the discount and by the person who sold. Not a part of the sales, so it has its own sum.
 
@@ -226,6 +242,7 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
         "by_place": sorted(({"location_id": k, "name": known.get(k, ""), **_finish(v)} for k, v in outlets.items()),
                            key=by_net),
         "by_dining": [{"away": k, "name": "Kaasa" if k else "Kohapeal", **_finish(dining[k])} for k in sorted(dining)],
+        "by_vat": _by_vat(s, tenant_id, first, last, places), "day_starts_hour": starts,
         "discounts": discounts,
         "previous": {"from": (first - back).isoformat(), "to": (last - back).isoformat(), "totals": before,
                      "change_cents": totals["net_cents"] - before["net_cents"],
@@ -242,6 +259,12 @@ def sales_report_csv(data: dict, split: str) -> str:
         w.writerow([SPLITS[split], "Müüke", "Antud €", "Tagastustega tagasi €", "Kokku €"])
         for name, r in (*((_csv_text(x["name"]), x) for x in data["discounts"]["by_discount"]), ("KOKKU", data["discounts"]["totals"])):
             w.writerow([name, r["sale_count"], _euro(r["given_cents"]), _euro(-r["returned_cents"]), _euro(r["net_cents"])])
+        return buf.getvalue()
+    if split == "vat":
+        w.writerow([SPLITS[split], "Ilma käibemaksuta €", "Käibemaks €", "Kokku €", "sh tagastused €"])
+        t = data["totals"]
+        for r in (*data["by_vat"], {**t, "name": "KOKKU", "untaxed_cents": t["net_cents"] - t["net_vat_cents"]}):
+            w.writerow([r["name"], _euro(r["untaxed_cents"]), _euro(r["net_vat_cents"]), _euro(r["net_cents"]), _euro(-r["refunds_cents"])])
         return buf.getvalue()
     product = split == "product"
     quantity = split in ("product", "group")
