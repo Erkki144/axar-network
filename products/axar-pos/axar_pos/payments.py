@@ -794,7 +794,7 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
                                          None if x.discount_pct == dish else x.discount_pct or 0)
                             for x in lines if x.extra_of == line_no for _ in range(x.quantity // lines[line_no - 1].quantity)])
 
-    from . import extras
+    from . import combos, extras
     names = dict(s.execute(select(Product.id, Product.name).where(
         Product.tenant_id == tenant_id, Product.id.in_({x.product_id for x in lines if x.extra_of}))).all())
     order = Order(id=order_id, tenant_id=tenant_id, location_id=register.location_id,
@@ -802,7 +802,7 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
                   opened_by=cashier_id, created_at=made_at, updated_at=made_at, away=away,
                   lines=[OrderLine(tenant_id=tenant_id, product_id=ln.product_id, quantity=ln.quantity,
                                    unit_price_cents=ln.unit_price_cents, held_price_cents=ln.held_price_cents,
-                                   priced_at=ln.priced_at, extras=with_it(no), **given(no))
+                                   priced_at=ln.priced_at, extras=with_it(no), **given(no), **combos.on_line(ln.combo))
                          for no, ln in enumerate(lines, start=1) if not ln.extra_of])
     s.add(order)
     s.flush()
