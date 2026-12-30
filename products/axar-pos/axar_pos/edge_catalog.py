@@ -214,6 +214,8 @@ def store(s: Session, *, device: Device, goods: dict, now: datetime) -> int:
         s.add_all(ProductExtra(tenant_id=tid, **r) for r in links.values())
         n += len(links)
 
+    n += edge_setup.put_courses(s, tid, goods)
+
     # A decided price never changes, so only new ones are added; prices of a list this place no longer uses do no harm.
     known = set(s.scalars(select(PriceVersion.id).where(PriceVersion.tenant_id == tid)))
     new = [edge_setup.price_row(tid, r) for r in goods["prices"] if r["id"] not in known]

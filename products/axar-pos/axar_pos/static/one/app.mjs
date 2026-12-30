@@ -203,10 +203,12 @@ function extraRows(ln) {
 }
 const extraText = (x) => (x.n > 1 ? `${x.n} × ${x.name}` : x.name);
 
+/** The course the office gave the product's group; the counter has no courses. */
+const courseFor = (pid) => (S.mode === 'tables' && product(pid)?.prep_station && product(pid).course) || null;
 /** The line a tap on the menu adds to: the plain one. A line with a note or extras grows only by its own "+". */
 function plainLine(lines, pid) {
   const plain = lines.filter((ln) => ln.product_id === pid && !ln.note && !ln.extras?.length);
-  return plain.find((ln) => !ln.course) || plain[0] || null;
+  return plain.find((ln) => (ln.course ?? null) === courseFor(pid)) || plain.find((ln) => !ln.course) || plain[0] || null;
 }
 /** Another line that says exactly the same, so the two are one line (the server refuses such pairs). */
 const twinOf = (lines, ln, { note = ln.note, course = ln.course, extras = ln.extras } = {}) => lines.find((x) => x.line_id !== ln.line_id
@@ -245,7 +247,12 @@ function nextHeldCourse(lines) {
   return { course, n, last: Math.max(...held.map((x) => x.line.course)) };
 }
 const MAX_EXTRAS = 10;   // on one item, as on the server
-const COURSE_CYCLE = { null: 2, 2: 3, 3: null, 4: null };
+/** One press: what the office set turns to "at once" first, otherwise at once → 2 → 3 → at once. */
+const COURSES = [null, 2, 3];
+function nextCourse(pid, now) {
+  const own = courseFor(pid); const round = own ? [own, ...COURSES.filter((c) => c !== own)] : COURSES;
+  return round[(round.indexOf(now ?? null) + 1) % round.length];
+}
 /** One line as every request names it. */
 const lineBody = (ln) => ({
   product_id: ln.product_id, quantity: ln.quantity,
@@ -441,9 +448,9 @@ function addProduct(id) {
   editLines((lines) => {
     const ln = plainLine(lines, id);
     if (ln?.quantity >= 999) return false;
-    if (ln) ln.quantity += 1; else lines.push({ product_id: id, quantity: 1 });
+    if (ln) ln.quantity += 1; else lines.push({ product_id: id, quantity: 1, ...(courseFor(id) ? { course: courseFor(id) } : {}) });
     return true;
-  }, `${p.name} lisatud`);
+  }, courseFor(id) ? `${p.name} lisatud, ${courseFor(id)}. käik` : `${p.name} lisatud`);
 }
 
 /** One edit of the lines, on the counter at once and on a table bill through the server.
@@ -1410,10 +1417,10 @@ function renderBasket() {
       if (sent > 0) cb.title = 'Köök on selle juba saanud – käiku ei saa muuta';
       cb.addEventListener('click', () => mutateOrder((all) => {
         const ln = all.find((x) => x.line_id === line.line_id);
-        const { error } = changeUnits(all, line.line_id, ln?.quantity, { course: COURSE_CYCLE[ln?.course ?? null] });
+        const { error } = changeUnits(all, line.line_id, ln?.quantity, { course: nextCourse(p.id, ln?.course) });
         if (error) setOrderMessage(error, 'error');
         return !error;
-      }, `${name}: ${COURSE_CYCLE[course] ? `käik ${COURSE_CYCLE[course]} (ootab)` : 'kohe kööki'}`));
+      }, `${name}: ${nextCourse(p.id, course) ? `käik ${nextCourse(p.id, course)} (ootab)` : 'kohe kööki'}`));
       acts.append(cb);
     }
     const disc = line.discount_pct ? line : null;
@@ -1464,7 +1471,7 @@ function renderBasket() {
     $('send-button').disabled = !S.order || S.orderBusy || !unsent.length;
     $('send-button').textContent = !lines.length ? 'Saada kööki ↗'
       : unsent.length ? `${retry && !S.kitchenPending.course ? 'Proovi uuesti: saada' : 'Saada'} ${stationWord(unsent)} (${unsent.reduce((n, x) => n + x.quantity - sentOf(x.line), 0)}) ↗`
-        : next ? 'Kohe-tooted saadetud ✓' : any ? 'Kõik tooted kööki saadetud ✓' : 'Pole köögi ega baari tooteid';
+        : next ? (lines.some((x) => sentOf(x.line)) ? 'Kohe-tooted saadetud ✓' : 'Kohe ei lähe midagi') : any ? 'Kõik tooted kööki saadetud ✓' : 'Pole köögi ega baari tooteid';
     const fb = $('fire-course-button');
     fb.hidden = !next;
     if (next) {

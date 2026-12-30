@@ -227,6 +227,8 @@ class ProductGroup(Base):
     active: Mapped[bool] = mapped_column(default=True)
     default_tax: Mapped[str | None] = mapped_column(String(32), nullable=True)
     default_station: Mapped[str | None] = mapped_column(String(16), nullable=True)     # kitchen | bar | none
+    # Not a default but how the group is served now: 1 = at once, 2-4 = waits for its course; NULL = ask the group above.
+    course: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class MenuDraft(Base):

@@ -80,6 +80,18 @@ _LIMITS = ("offline_limit_hours", "open_price_max_cents", "discount_free_pct", "
 _RULES = ("business_timezone", "business_day_cutoff_hour", "cash_rounding_step_cents")
 
 
+def put_courses(s: Session, tid: str, goods: dict) -> int:
+    """What the centre says of the courses; an older centre does not speak of them and nothing changes."""
+    if "courses" not in goods:
+        return 0
+    said, n = {r["id"]: r["course"] for r in goods["courses"]}, 0
+    s.flush()
+    for g in s.scalars(select(ProductGroup).where(ProductGroup.tenant_id == tid)):
+        if g.course != said.get(g.id):
+            g.course, n = said.get(g.id), n + 1
+    return n
+
+
 def _out(row, fields) -> dict:
     values = ((f, getattr(row, f)) for f in fields)
     return {f: v.isoformat() if isinstance(v, date) else v for f, v in values}
@@ -146,6 +158,9 @@ def goods(s: Session, device: Device) -> dict:
         "products": rows(Product, _PRODUCT),
         "barcodes": rows(ProductBarcode, ("id", "product_id", "code")),
         "extras": rows(ProductExtra, _EXTRA),
+        # beside the groups, not in them: a till of an older version takes a group's fields as they come
+        "courses": [{"id": i, "course": c} for i, c in s.execute(select(ProductGroup.id, ProductGroup.course).where(
+            ProductGroup.tenant_id == tid, ProductGroup.course.is_not(None)).order_by(ProductGroup.id))],
         "prices": [_price(v) for v in s.scalars(select(PriceVersion).where(
             PriceVersion.tenant_id == tid, PriceVersion.status == "approved", here).order_by(PriceVersion.id))],
         "limits": _out(limits, _LIMITS) if limits else None,
@@ -327,6 +342,7 @@ def _store(s: Session, *, device: dict, node: dict, token: str, now: datetime) -
         s.flush()
     s.add_all(ProductBarcode(tenant_id=tid, **r) for r in node["barcodes"])
     s.add_all(ProductExtra(tenant_id=tid, **r) for r in node.get("extras", []))
+    put_courses(s, tid, node)
     s.add_all(price_row(tid, r) for r in node["prices"])
     if node["limits"]:
         s.add(PosSettings(tenant_id=tid, updated_at=now, updated_by="central", **node["limits"]))

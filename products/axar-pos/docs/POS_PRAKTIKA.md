@@ -334,6 +334,12 @@ välja kutsub.
   real on `course`.
 - Migratsioon 0027 lisab väljad `orders.fired_course` (vaikimisi 1), `order_lines.course` ja
   `kitchen_ticket_lines.course`. Uusi õigusi vaja ei ole.
+- **Rühma käik (30.12, 0109):** kontoris määratakse tooterühmale käik ühe korra (*Laua arvel läheb kööki*:
+  kohe, 2. või 3. käik). Laua arvele lisatud toode saab selle käigu ise; alamrühm järgib ülemrühma, kuni tal on oma.
+  Teenindaja saab käiku real endiselt muuta, esimene vajutus paneb toote kohe minema. Letimüügis käike ei ole.
+  Muuta saab ainult kogu ettevõtte õigusega. Võrguta kassa saab käigud koos toodetega; vanem kassa või vanem
+  kontorileht ei kustuta neid. Eeskuju: Odoo tootekategooria käik
+  (odoo.com/documentation/20.0/applications/sales/point_of_sale/restaurant.html).
 
 ### 4.12 Saalikaart (09.12, PR pos-floor-map)
 

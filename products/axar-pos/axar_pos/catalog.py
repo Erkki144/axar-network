@@ -199,6 +199,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
     for pid, code in s.execute(barcode_rows.order_by(ProductBarcode.id)):
         codes.setdefault(pid, []).append(code)
 
+    courses = group_courses(s, tenant_id)
     # An extra without an approved price here, hidden, or itself a choice of variants is not offered.
     rows_x = extras.links(s, tenant_id)
     offered = extras.offered(rows, rows_x, extras.group_parents(s, tenant_id)) if rows_x else {}
@@ -223,6 +224,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
             continue
         out.append({"id": p.id, "sku": p.sku, "name": p.name, "short_name": p.short_name,
                     "extra": p.kind == extras.EXTRA, "extras": [x for x in offered.get(p.id, []) if x in here],
+                    "course": courses.get(p.group_id),
                     "variants": chooser, "variant_of_id": p.variant_of_id, "variant_label": p.variant_label,
                     "open_price": open_price, "sold_out": p.id in gone,
                     "open_price_max_cents": limit if open_price else None,
@@ -263,6 +265,23 @@ def group_defaults(groups: dict[int, ProductGroup], group_id: int | None) -> dic
     return out
 
 
+def group_courses(s: Session, tenant_id: str) -> dict[int, int]:
+    """{group: 2-4}: the course its food waits for, from the nearest group going up that says it. At once = not here."""
+    rows = {i: (parent, course) for i, parent, course in s.execute(
+        select(ProductGroup.id, ProductGroup.parent_id, ProductGroup.course).where(ProductGroup.tenant_id == tenant_id))}
+    out = {}
+    if not any(course for _p, course in rows.values()):
+        return out
+    for gid in rows:
+        at, seen = gid, set()
+        while at in rows and at not in seen and rows[at][1] is None:
+            seen.add(at)
+            at = rows[at][0]
+        if at in rows and at not in seen and rows[at][1] > 1:
+            out[gid] = rows[at][1]
+    return out
+
+
 def groups_by_id(s: Session, tenant_id: str) -> dict[int, ProductGroup]:
     return {g.id: g for g in s.scalars(select(ProductGroup).where(ProductGroup.tenant_id == tenant_id)
                                       .execution_options(populate_existing=True))}
@@ -286,7 +305,7 @@ def _active_group_path(known: dict[int, ProductGroup], group_id: int) -> None:
 
 def group_out(g: ProductGroup) -> dict:
     return {"id": g.id, "name": g.name, "parent_id": g.parent_id, "sort": g.sort, "active": g.active,
-            "default_tax": g.default_tax, "default_station": g.default_station}
+            "default_tax": g.default_tax, "default_station": g.default_station, "course": g.course}
 
 
 def group_paths(s: Session, tenant_id: str) -> dict[int, str]:
@@ -430,11 +449,11 @@ def _emit_group(s: Session, g: ProductGroup, now: datetime, change: str) -> None
 
 def save_group(s: Session, tenant_id: str, *, now: datetime, name: str, parent_id: int | None = None,
                sort: int = 0, active: bool = True, group_id: int | None = None, **defaults) -> ProductGroup:
-    """``defaults``: default_tax / default_station; one that is left out stays as it is."""
+    """``defaults``: default_tax / default_station / course; one that is left out stays as it is."""
     name = (name or "").strip()
     if not name:
         raise InvalidCatalog("group name is required")
-    if set(defaults) - {"default_tax", "default_station"}:
+    if set(defaults) - {"default_tax", "default_station", "course"}:
         raise InvalidCatalog(f"unknown fields: {sorted(defaults)}")
     _validate({k: v for k, v in (("tax_category", defaults.get("default_tax")),
                                  ("prep_station", defaults.get("default_station"))) if v is not None})

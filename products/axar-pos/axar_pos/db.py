@@ -318,6 +318,8 @@ def migrate(engine: Engine) -> None:
             for col, size in (("default_tax", 32), ("default_station", 16)):
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE product_groups ADD COLUMN {col} VARCHAR({size})")
+            if "course" not in have:                                # 0109: nobody gave a group a course before it
+                conn.exec_driver_sql("ALTER TABLE product_groups ADD COLUMN course INTEGER")
             _allow_a_product_on_several_lines(conn)
             # 0074: nobody has checked the goods made before it.
             if "allergens" not in {c["name"] for c in inspect(conn).get_columns("items")}:

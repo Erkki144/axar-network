@@ -18,6 +18,7 @@ import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 const STATUS_ET = { draft: 'Ootab kinnitust', approved: 'Kinnitatud', rejected: 'Tagasi lükatud', withdrawn: 'Tagasi võetud' };
 const MANY = 500;                                  // the server approves so many at once
 const TAX_ET = { standard: 'Tavamäär', reduced: 'Vähendatud määr', zero: '0 %' };
+const COURSES = [['1', 'Kohe'], ['2', '2. käik, nt pearoog'], ['3', '3. käik, nt magustoit']];
 const STATION_OPTIONS = [['kitchen', 'Köök'], ['bar', 'Baar'], ['none', 'Ei kuhugi (valmis toode, nt pudelijook)']];
 
 // The server's refusals a person can meet here, in their own words.
@@ -104,6 +105,9 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
   const taxOptions = () => Object.keys(TAX_ET).map((k) => [k, taxText(k)]);
   const stationText = (v) => (v === 'none' ? 'Ei kuhugi' : STATION_OPTIONS.find(([k]) => k === v)?.[1]);
   /** What the group gives a new product, in words: "Vähendatud määr · Baar". */
+  /** The course of a group: its own word or the nearest group's above it. */
+  const courseOf = (g) => { const seen = new Set(); let x = g; while (x && !x.course && !seen.has(x.id)) { seen.add(x.id); x = byId(x.parent_id); } return x?.course || 1; };
+  const courseText = (n) => (n > 1 ? `${n}. käik` : 'kohe');
   const givenText = (f) => [f?.tax && taxText(f.tax), f?.station && stationText(f.station)].filter(Boolean).join(' · ');
 
   let drawn = 0; let page = null;                    // the newest redraw wins; ``page`` is where it goes
@@ -309,6 +313,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
   /** The chosen group: what a new product gets from it, its place at the till, and its correction. */
   function groupHead(body, g, msg, mayAct) {
     const about = el('p', 'muted', givenText(g.for_new) ? `Uus toode saab siit: ${givenText(g.for_new)}. Olemasolevaid tooteid see ei muuda.` : 'Uuele tootele see rühm käibemaksu ega valmistamise kohta ette ei anna.');
+    if (courseOf(g) > 1) about.append(` Laua arvel ootab: ${courseText(courseOf(g))}.`);
     about.id = 'group-gives';
     if (!mayAct) return [about];
     const beside = st.groups.filter((x) => (x.parent_id ?? null) === (g.parent_id ?? null));
@@ -831,20 +836,22 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     });
     const parent = select(`${pre}-parent`, [['', '— ülemine tase —'], ...places.map((x) => [String(x.g.id), x.text])],
       g?.parent_id ? String(g.parent_id) : '');
-    const tax = select(`${pre}-tax`, [], ''); const station = select(`${pre}-station`, [], '');
+    const tax = select(`${pre}-tax`, [], ''); const station = select(`${pre}-station`, [], ''); const course = select(`${pre}-course`, [], '');
     // "as above" says what that is: the person sees what a new product gets without counting levels
     const above = () => {
       const f = byId(Number(parent.value))?.for_new;
       const first = (v) => ['', v ? `Nagu ülemrühmal: ${v}` : 'Määramata'];
       options(tax, [first(f?.tax && taxText(f.tax)), ...taxOptions()], tax.dataset.set ? tax.value : g?.default_tax || '');
       options(station, [first(f?.station && stationText(f.station)), ...STATION_OPTIONS], station.dataset.set ? station.value : g?.default_station || '');
+      options(course, [['', f ? `Nagu ülemrühmal: ${courseText(courseOf(byId(Number(parent.value))))}` : 'Kohe'], ...COURSES, ...(g?.course > 3 ? [[String(g.course), `${g.course}. käik`]] : [])],
+        course.dataset.set ? course.value : g?.course ? String(g.course) : '');
     };
-    for (const s of [tax, station]) s.addEventListener('change', () => { s.dataset.set = '1'; });
+    for (const s of [tax, station, course]) s.addEventListener('change', () => { s.dataset.set = '1'; });
     parent.addEventListener('change', above); above();
     const active = el('input'); active.type = 'checkbox'; active.id = `${pre}-active`; active.checked = g?.active ?? true;
     const msg = el('div'); msg.id = `${pre}-msg`; msg.setAttribute('role', 'status');
     const values = () => ({ name: name.value.trim(), parent_id: parent.value ? Number(parent.value) : null,
-      default_tax: tax.value || null, default_station: station.value || null });
+      default_tax: tax.value || null, default_station: station.value || null, course: course.value ? Number(course.value) : null });
     const go = button(g ? 'Salvesta rühm' : 'Lisa rühm', 'secondary-btn', `${pre}-submit`, async () => {
       if (!name.value.trim()) { msg.replaceChildren(stateBox('error', 'Sisesta rühma nimi.')); wrongField(name); return; }
       try {
@@ -860,7 +867,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     });
     enterPresses([name], go);
     const form = el('div', 'cat-form');
-    form.append(field('Nimi', name), field('Ülemrühm', parent), field('Uue toote käibemaks', tax), field('Uus toode valmistatakse', station));
+    form.append(field('Nimi', name), field('Ülemrühm', parent), field('Uue toote käibemaks', tax), field('Uus toode valmistatakse', station), field('Laua arvel läheb kööki', course));
     wrap.append(form);
     if (g) { const l = el('label', 'cat-check'); l.append(active, el('span', null, 'Kasutusel')); wrap.append(l); }
     wrap.append(saveBar(go), msg);

@@ -198,9 +198,10 @@ class GroupIn(Strict):
     # what a new product of the group starts with; null = as the group above, left out = as it was
     default_tax: Literal["standard", "reduced", "zero"] | None = None
     default_station: Literal["kitchen", "bar", "none"] | None = None
+    course: Annotated[int, Field(strict=True, ge=1, le=4)] | None = None      # 1 = at once; 2-4 waits at a table
 
     def fields(self) -> dict:
-        return {k: v for k, v in self.model_dump().items() if not k.startswith("default_") or k in self.model_fields_set}
+        return {k: v for k, v in self.model_dump().items() if not k.startswith(("default_", "course")) or k in self.model_fields_set}
 
 
 class VariantCreateIn(Strict):
