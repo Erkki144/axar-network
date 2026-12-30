@@ -46,7 +46,7 @@ export function showResult({ el, stateBox, button, timezone, addCosts }, d, targ
     box.append(el('strong', null, d.net_cents === null ? 'Mõnel roal puudub müügihind' : 'Meie tulemus on arvutamata'));
     if (bare.length) box.append(el('p', null, `Retsept või laoseos puudub: ${[...new Set(bare)].join(', ')}.`));
     const other = ours.filter((k) => k !== 'stock_source' || !bare.length); if (other.length) box.append(el('p', null, `Puudub: ${missingWords(other)}.`));
-    if (costs) { box.append(el('p', null, 'Töö ja muud kulud on lisamata.')); if (addCosts) box.append(button('Lisa kulud', 'secondary-btn', 'catering-costs-open', addCosts)); }
+    if (costs) { box.append(el('p', null, costs === COSTS.length ? 'Töö ja muud kulud on lisamata.' : `Veel teadmata: ${missingWords(d.missing_costs.filter((k) => COSTS.some(([c]) => c === k)))}.`)); if (addCosts) box.append(button('Lisa kulud', 'secondary-btn', 'catering-costs-open', addCosts)); }
     target.append(box);
   }
   const short = d.goods.filter((g) => g.shortage_micro);

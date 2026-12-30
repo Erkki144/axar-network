@@ -2,6 +2,7 @@
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 import { createHistory } from './catering-history.mjs';
 import { createWorkDone } from './catering-work-done.mjs';
+import { createWorkPlan } from './catering-work.mjs';
 import { COSTS, SECTIONS, showResult } from './catering-result.mjs';
 import { groupOrder } from './lists.mjs';
 
@@ -162,13 +163,20 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   for (const [key, label] of COSTS) {
     const i = watch(input(`catering-cost-${key}`, '')); i.inputMode = 'decimal'; i.placeholder = 'Teadmata'; costInputs.set(key, i); costs.append(field(label, i));
   }
-  const zero = button('Teisi kulusid ei ole', 'secondary-btn', 'catering-zero-costs', () => { for (const i of costInputs.values()) if (!i.value.trim()) i.value = '0'; changed(); });
+  // Planned hours give the cost of work; the plain field stays for who knows only the sum. Never both.
+  const labour = costInputs.get('labour'); const plan = createWorkPlan({ el, button, field }, { changed: () => { labourCents = undefined; byHours(); changed(); } });
+  let labourCents;                                         // the server's sum of the hours; undefined until it answers
+  const byHours = () => { labour.closest('.inv-field').hidden = plan.any(); };
+  const typed = () => [...costInputs].filter(([key]) => key !== 'labour' || !plan.any()).map(([, i]) => i);
+  const zero = button('Teisi kulusid ei ole', 'secondary-btn', 'catering-zero-costs', () => { for (const i of typed()) if (!i.value.trim()) i.value = '0'; changed(); });
   zero.title = 'Kirjutab tühjadesse kulude lahtritesse 0';
   const costNow = el('span', 'offer-holds'); const costHead = el('summary', null, 'Töö ja muud kulud'); costHead.append(costNow);
-  const costCard = el('details', 'offer-fold catering-card catering-costs'); costCard.id = 'catering-costs'; costCard.append(costHead, el('p', 'muted', 'Eurodes, käibemaksuta. Klient neid ei näe.'), costs, zero);
+  const costCard = el('details', 'offer-fold catering-card catering-costs'); costCard.id = 'catering-costs'; costCard.append(costHead, el('p', 'muted', 'Eurodes, käibemaksuta. Klient neid ei näe.'), plan.box, costs, zero);
   /** What the closed line holds: the sum of what is typed and how many are still unknown. */
   function costsSaid() {
-    const all = [...costInputs.values()].map((i) => i.value.trim()); const known = all.filter(Boolean); const cents = known.map(parseEuroInput);
+    if (plan.any() && labourCents === undefined) { costNow.textContent = 'arvutan'; return; }
+    const all = typed().map((i) => i.value.trim()); const known = all.filter(Boolean); const cents = known.map(parseEuroInput);
+    if (plan.any()) { all.push('hours'); if (labourCents !== null) { known.push('hours'); cents.push(labourCents); } }
     costNow.textContent = !known.length ? 'lisamata, ainult meile näha' : cents.includes(null) ? 'kontrolli summasid' : `${formatEuro(cents.reduce((a, b) => a + b, 0))}${known.length < all.length ? ` · ${all.length - known.length} teadmata` : ''}`;
   }
 
@@ -198,13 +206,14 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     if (!date.value) throw Error('Vali sündmuse kuupäev.');
     if (date.value < meta.today) throw Error('Sündmus on möödas: seda ei arvutata ümber. Näha on salvestatud arvestus.');
     const n = whole(guests); if (!n) throw Error('Kirjuta külaliste arv.');
-    const lines = linesNow(); const other = {};
+    const lines = linesNow(); const work = plan.now(); const other = {};
     for (const [key, i] of costInputs) {
+      if (key === 'labour' && work.length) { other[key] = null; continue; }
       const c = i.value.trim() ? parseEuroInput(i.value) : null;
       if (i.value.trim() && (c === null || c > 100000000)) throw Error('Kontrolli kulude summasid.');
       other[key] = c;
     }
-    return { warehouse_id: Number(warehouse.value), event_date: date.value, guests: n, lines, costs: other };
+    return { warehouse_id: Number(warehouse.value), event_date: date.value, guests: n, lines, costs: other, ...(work.length ? { work } : {}) };
   }
   function changed() {
     version++; dirty = true; estimate = null; leaving = false; note?.remove(); msg.textContent = ''; clearTimeout(timer); state();
@@ -238,7 +247,8 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   }
   function show(d) {
     miniText.textContent = `${formatEuro(d.gross_per_guest_cents)} inimene ${d.estimated_result_cents == null ? '' : `· tulemus ${formatEuro(d.estimated_result_cents)}`}`.trim(); mini.hidden = false;
-    showResult({ el, stateBox, button, timezone: meta.timezone, addCosts: () => { costCard.open = true; costCard.scrollIntoView({ block: 'center' }); [...costInputs.values()].find((i) => !i.value.trim())?.focus({ preventScroll: true }); } }, d, result); result.removeAttribute('aria-busy');
+    showResult({ el, stateBox, button, timezone: meta.timezone, addCosts: () => { costCard.open = true; costCard.scrollIntoView({ block: 'center' }); typed().find((i) => !i.value.trim())?.focus({ preventScroll: true }); } }, d, result); result.removeAttribute('aria-busy');
+    plan.show(d.work); if (d.work) labourCents = d.work.cost_cents; costsSaid();
     const left = [...rows];                                // the answer comes in the order the lines were asked
     for (const l of d.menu) {
       const at = left.findIndex((r) => r.p.id === l.product_id && (r.section.value === (l.section || 'other')) && whole(r.count) === l.count && r.basis.value === l.basis);
@@ -336,6 +346,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
       title.value = d.title; warehouse.value = String(d.warehouse_id); guests.value = String(d.guests); date.value = d.event_date;
       if (d.event_date < meta.today) date.min = d.event_date;
       for (const [key, i] of costInputs) { const n = d.request.costs[key]; i.value = n == null ? '' : centsToInput(n); }
+      plan.fill(d.request.work); byHours();
       for (const ln of d.request.lines) addLine(offers.find((x) => x.id === ln.product_id)
         || { id: ln.product_id, name: d.estimate.menu.find((x) => x.product_id === ln.product_id)?.name || 'Toodet enam ei müüda' }, ln);
       clearTimeout(timer); dirty = false; identity(d.draft_id, d.revision); show(d.estimate); workDone.show(d); calc.textContent = '';

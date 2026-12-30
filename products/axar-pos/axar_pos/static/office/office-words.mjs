@@ -20,6 +20,7 @@ export const SAID = [
   [/new draft must start at revision zero/, () => 'Uut sündmust ei saanud salvestada. Ava sündmuste nimekiri ja alusta uuesti.'],
   [/menu estimate changed; calculate again/, () => 'Hinnad või laoseis muutusid vahepeal. Vaata uued summad üle ja salvesta uuesti.'],
   [/estimate only supports today and future events/, () => 'Sündmus on möödas: seda ei arvutata ümber.'],
+  [/planned hours already give the cost of work/, () => 'Tööjõukulu tuleb juba töö etappidest. Jäta ainult üks: tunnid või summa.'],
   [/estimate outside exact display range|ingredient estimate outside supported range/, () => 'Summa on liiga suur. Kontrolli koguseid ja hindu.'],
   [/too many servings on one menu line|ingredient amount exceeds estimate limit/, () => 'Kogus on liiga suur. Kontrolli külaliste arvu ja roogade koguseid.'],
   [/recipe has unknown ingredient/, () => 'Ühe roa retseptis on tooraine, mida enam ei ole. Paranda retsept ja arvuta uuesti.'],
