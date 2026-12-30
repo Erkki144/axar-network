@@ -117,10 +117,10 @@ export function createProductLook({ call, el, stateBox, announce, button, field,
         const min = el('input', 'card-qty'); min.inputMode = 'decimal'; min.autocomplete = 'off'; min.value = w.min_qty_micro == null ? '' : inputQty(w.min_qty_micro);
         min.placeholder = 'pole'; min.setAttribute('aria-label', `${x.name}, ${w.name}: miinimum`);
         const keep = button('Salvesta', 'secondary-btn card-min-save', null, () => saveMin(x, w, min, msg, again)); keep.hidden = true;
-        min.addEventListener('input', () => { keep.hidden = min.value.trim() === (w.min_qty_micro == null ? '' : inputQty(w.min_qty_micro)); });
+        min.addEventListener('input', () => { keep.hidden = min.value.trim() === (w.min_qty_micro == null ? '' : inputQty(w.min_qty_micro)); inSight(keep); });
         const seen = el('input', 'card-qty'); seen.inputMode = 'decimal'; seen.autocomplete = 'off'; seen.setAttribute('aria-label', `${x.name}, ${w.name}: loetud kogus`);
         const book = button('Loendatud', 'secondary-btn card-count', null, () => count(x, w, seen, msg, again)); book.hidden = true;
-        seen.addEventListener('input', () => { book.hidden = !seen.value.trim(); });
+        seen.addEventListener('input', () => { book.hidden = !seen.value.trim(); inSight(book); });
         enterPresses([min], keep); enterPresses([seen], book);
         const a = el('td'), b = el('td'); a.append(min, keep); b.append(seen, book);
         tr.append(name, left, a, el('td', null, w.supplier || '—'), b);
@@ -133,6 +133,9 @@ export function createProductLook({ call, el, stateBox, announce, button, field,
     const head = el('summary'); head.append(el('span', null, x.name), el('strong', all <= 0 ? 'bad' : null, formatQty(all, x.uom)));
     det.append(head, table, more); return det;
   }
+
+  /** A button that appears while typing stands inside the window, not half under its edge. */
+  const inSight = (b) => { if (!b.hidden) b.scrollIntoView({ block: 'nearest' }); };
 
   async function saveMin(x, w, input, msg, again) {
     const typed = input.value.trim(), min = typed ? parseQty(typed) : null;

@@ -145,3 +145,21 @@ def test_every_size(shop, size):  # noqa: F811
         expect(p.locator("#card-save")).to_be_in_viewport()              # one press away wherever the person is
     if os.environ.get("SHOTS"):
         p.screenshot(path=f"{os.environ['SHOTS']}/pc-{size[0]}.png", full_page=size[0] == 390)
+
+
+def test_the_menu_leads_from_a_card_to_the_list_unless_something_is_typed(shop):  # noqa: F811
+    p = shop
+    p.goto(f"{p.srv.base}/office/"); p.click("#office-tab-catalog"); p.locator(".cat-open", has_text="Kohv").first.click()
+    expect(p.locator("#card-name")).to_be_visible()
+    p.fill("#card-short", "Must")                                        # not saved: the press in the menu loses nothing
+    p.click("#office-tab-catalog")
+    expect(p.locator("#card-short")).to_have_value("Must")
+    p.click("#card-save")
+    expect(p.locator("#announcer")).to_have_text("Tootekaart salvestati")
+    expect(p.locator("#card-facts")).to_be_visible()
+    p.click("#office-tab-today")
+    expect(p.locator("#today-figures")).to_be_visible()
+    p.click("#office-tab-catalog")
+    expect(p.locator("#card-name")).to_have_count(0)
+    expect(p.locator("#new-sku")).to_be_visible()                        # the form of a new product is back as well
+    expect(p.locator("#cat-product-list")).to_contain_text("Kohv")

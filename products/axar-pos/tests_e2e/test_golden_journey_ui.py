@@ -179,6 +179,7 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         # ---------------------------------------------------------------- 4. products and prices
         _new_product(office, "SUPP", "Päevasupp", "5,90", "kitchen")
         _new_product(office, "KOHV", "Kohv", "2,50", "bar")
+        office.click("#office-tab-catalog")                                          # the new product's card gives way to the list
         office.fill("#cat-search", "Kohv")
         office.locator(".cat-open", has_text="Kohv").first.click()
         for label, price in (("tavaline", "2,50"), ("kaerapiim", "3,00")):

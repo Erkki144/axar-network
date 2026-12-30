@@ -254,14 +254,14 @@ export function createMenuStudio({ call, el, stateBox, button, field, errText, o
       return b;
     };
     const row = el('div', 'menu-tabs'); row.append(...kidsOf(layout, null).map((g) => tab(g, g.key === root)));
-    const name = el('input'); name.id = 'menu-group-label'; name.maxLength = 100; name.placeholder = 'nt Hommik'; name.value = typed; name.setAttribute('aria-label', 'Uue rühma nimi');
+    const name = el('input'); name.id = 'menu-group-label'; name.maxLength = 100; name.placeholder = 'nt Hommik'; name.value = typed;
     const add = small('+ Rühm', 'menu-add-group', () => {
       const label = name.value.trim(); if (!label) { report('error', 'Kirjuta rühma nimi.'); name.focus(); return; }
       if (kidsOf(layout, null).some((g) => g.label.toLocaleLowerCase('et') === label.toLocaleLowerCase('et'))) { report('error', `Rühm „${label}“ on juba olemas.`); name.focus(); return; }
       const key = crypto.randomUUID(); name.value = ''; at = key; picked = null; open = null;
       edit({ ...layout, groups: [...layout.groups, { key, parent_key: null, label }] });
     });
-    enterPresses([name], add); const fresh = el('span', 'menu-new-group'); fresh.append(name, add); row.append(fresh); desk.append(row);
+    enterPresses([name], add); const fresh = el('span', 'menu-new-group'); fresh.append(field('Uue rühma nimi', name), add); row.append(fresh); desk.append(row);
     const under = root ? inside(layout, root).filter((k) => k !== root) : [];
     if (under.length) {
       const sub = el('div', 'menu-tabs sub'); sub.append(tab(layout.groups.find((g) => g.key === root), at === root, 'Rühma enda nupud'),

@@ -726,7 +726,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     st.tab = tab; if (labelOf(tab)) remember(tab); st.receipt = at.receipt || null; st.row = at.row || null;
     if(tab==='intelligence')st.intelligenceTool=at.aiTool||null;
     st.peopleSection=tab==='people-costs'?at.peopleSection||null:null;
-    if (at.product !== undefined) catalogUi.show(at.product);
+    if (at.product !== undefined) catalogUi.show(at.product); else if (at.list && tab === 'catalog') catalogUi.toList();
     if (at.day) { st.shiftDay = at.day; st.shift = null; }
     if (at.sales) salesUi.look(at.sales);
     if (at.invoices) invoicesUi.look(at.invoices);

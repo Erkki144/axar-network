@@ -308,7 +308,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       { key: 'none', label: 'Rühmata' }] }));
     if (mayAct) {
       const det = el('details', 'new-item'); det.id = 'group-new'; det.open = !!st.groupNew;
-      det.addEventListener('toggle', () => { st.groupNew = det.open; });
+      det.addEventListener('toggle', () => { st.groupNew = det.open; if (det.open) det.querySelector('#group-submit').scrollIntoView({ block: 'nearest' }); });
       det.append(el('summary', null, 'Uus rühm'), groupForm(body, null)); left.append(det);
     }
     const wrap = el('div', 'grp-wrap'); wrap.append(left, pane); box.append(wrap);
@@ -1006,6 +1006,8 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
   /** No product: the list alone. What was typed on a card and not saved waits there for its product. */
   function show(id) { if (id != null && st.card?.id !== id) st.card = null; st.product = id; }
   const openId = () => st.product ?? null;
+  /** A press in the menu: the list, unless the open card holds something typed and not saved. */
+  function toList() { if (!st.card?.fields.some((f) => f.now() !== f.was)) show(null); }
 
-  return { render, show, openId };
+  return { render, show, toList, openId };
 }
