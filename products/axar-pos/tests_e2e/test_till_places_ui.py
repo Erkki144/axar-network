@@ -34,5 +34,6 @@ def test_the_names_and_the_status_are_whole_and_receipts_are_named_in_the_menu(b
     p.locator('[data-mode="pickup"]').click()
     expect(p.locator(".pickup-col")).to_have_count(2)
     if width < 700:                                                       # both lists on one phone screen while they are short
-        low = p.locator(".pickup-col").last.bounding_box()
-        assert low["y"] + low["height"] < height - 74, low
+        # measured in one step: the screen draws itself again when a new list arrives
+        low = p.evaluate("() => [...document.querySelectorAll('.pickup-col')].at(-1).getBoundingClientRect().bottom")
+        assert 0 < low < height - 74, low
