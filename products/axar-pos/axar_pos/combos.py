@@ -80,9 +80,23 @@ def _current(s: Session, tenant_id: str, combo_ids=None) -> dict[int, ComboVersi
     return {v.combo_id: v for v in s.scalars(q.order_by(ComboVersion.turn))}
 
 
+def shares(lines: list[tuple[int, int]], price: int) -> list[int]:
+    """``split`` for lines of (product, unit price) in any order: a bill, a receipt and a repeat list them differently,
+    and the leftover cent may not depend on that."""
+    order = sorted(range(len(lines)), key=lambda i: (lines[i], i))
+    out = [0] * len(lines)
+    for i, off in zip(order, split([lines[i][1] for i in order], price)):
+        out[i] = off
+    return out
+
+
 def fits(v: ComboVersion, product_ids: list[int]) -> bool:
-    parts = parts_of(v)
-    return len(parts) == len(product_ids) and all(pid in part["products"] for part, pid in zip(parts, product_ids))
+    """One product for each part, whatever the order they are named in."""
+    def seat(parts: list[set], left: list[int]) -> bool:
+        return not parts or any(pid in parts[0] and seat(parts[1:], left[:i] + left[i + 1:]) for i, pid in enumerate(left)
+                                if pid not in left[:i])
+    parts = sorted((set(p["products"]) for p in parts_of(v)), key=len)
+    return len(parts) == len(product_ids) and seat(parts, list(product_ids))
 
 
 def ids_of(s: Session, tenant_id: str, version_ids: set[str]) -> dict[str, int]:
@@ -126,7 +140,7 @@ def work_out(s: Session, tenant_id: str, rows: list[tuple[Part | None, int, int,
         limits = limits or Limits(s, tenant_id)
         if any(limits.of_id(r[1]) == 0 for r in mine):
             raise ComboRefused("a product that takes no discount is not sold in a combo")
-        for i, off in zip(at, split([r[2] for r in mine], v.price_cents)):
+        for i, off in zip(at, shares([(r[1], r[2]) for r in mine], v.price_cents)):
             out[i] = Part(no, combo_id, v.id, v.name, off)
     return out
 
@@ -139,7 +153,9 @@ def proved(s: Session, tenant_id: str, lines) -> bool:
         v = s.scalar(select(ComboVersion).where(ComboVersion.tenant_id == tenant_id, ComboVersion.id == mine[0].combo_version_id))
         if (v is None or v.status != "approved" or len({(ln.combo_version_id, ln.quantity) for ln in mine}) != 1
                 or not fits(v, [ln.product_id for ln in mine]) or sum(ln.unit_price_cents for ln in mine) < v.price_cents
-                or [ln.combo_off_cents for ln in mine] != split([ln.unit_price_cents for ln in mine], v.price_cents)):
+                or sorted((ln.product_id, ln.unit_price_cents, ln.combo_off_cents) for ln in mine)
+                != sorted((ln.product_id, ln.unit_price_cents, off) for ln, off in zip(mine, shares(
+                    [(ln.product_id, ln.unit_price_cents) for ln in mine], v.price_cents)))):
             return False
     return True
 

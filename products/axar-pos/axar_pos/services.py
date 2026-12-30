@@ -1835,7 +1835,8 @@ def goods_rows(lines, width: int) -> list[str]:
         off = ln.discount_cents or 0
         out.append(f"{qty}{format_eur(ln.gross_cents + off):>{width - len(qty)}}")
         if off:   # owner 07.12: the discount is shown, with its reason, under the line
-            why = f"  Soodustus {ln.discount_pct}% {ln.discount_name or DISCOUNT_LABELS.get(ln.discount_reason, '')}".rstrip()[:width - 12]
+            why = (f"  Komplekt {ln.combo_name}" if ln.combo_version_id else
+                   f"  Soodustus {ln.discount_pct}% {ln.discount_name or DISCOUNT_LABELS.get(ln.discount_reason, '')}").rstrip()[:width - 12]
             out.append(f"{why}{format_eur(-off):>{width - len(why)}}")
     return out
 

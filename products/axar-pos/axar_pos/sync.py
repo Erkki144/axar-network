@@ -1039,7 +1039,7 @@ def older_price(s: Session, row: DeviceInbox) -> dict | None:
                for no, (u, x) in enumerate(zip(prices, lines), start=1)]
         for at_ in together.values():
             try:
-                each = combos.split([prices[i] for i in at_], cost[parts[at_[0] + 1].version_id])
+                each = combos.shares([(goods[lines[i][0]].id, prices[i]) for i in at_], cost[parts[at_[0] + 1].version_id])
             except combos.ComboRefused:
                 each = [-1] * len(at_)                       # with these prices nobody could have sold it
             for i, cents in zip(at_, each):

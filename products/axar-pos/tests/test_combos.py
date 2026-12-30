@@ -205,7 +205,7 @@ def test_a_counter_basket_takes_the_price_of_now(a):
 
 
 @pytest.mark.parametrize("lines", [
-    lambda a, c: [part(a, "KOHV", c)], lambda a, c: [part(a, "SAI", c), part(a, "KOHV", c)],
+    lambda a, c: [part(a, "KOHV", c)], lambda a, c: [part(a, "KOHV", c), part(a, "KOHV", c)],
     lambda a, c: [part(a, "KOHV", c, qty=2), part(a, "SAI", c)], lambda a, c: [part(a, "KOHV", c), part(a, "KOHV", c, note="x")],
     lambda a, c: [part(a, "KOHV", c), part(a, "SAI", 999)]])
 def test_half_a_combo_is_not_a_combo(a, lines):
@@ -231,6 +231,39 @@ def test_no_other_discount_on_a_combo(a):
     assert (r.status_code, r.json()["error"]) == (422, "discount_refused")
     only = table(a, combo, name="A2")
     assert off(a, only, 10).status_code == 422                                          # nothing on it takes one
+
+
+def test_two_coffees_and_a_bun_in_any_order(a):
+    """2,50 + 2,50 + 1,99 = 6,99 for 6,00: 0,99 off, by the prices 0,354 + 0,354 + 0,282; the leftover cents go to the coffee."""
+    a.open_drawer()
+    combo = make(a, cents=600, parts=(("SAI",), ("KOHV",), ("KOHV",)))
+    for lines in (["KOHV", "KOHV", "SAI"], ["KOHV", "SAI", "KOHV"], ["SAI", "KOHV", "KOHV"]):
+        q = ok(quote(a, [part(a, x, combo) for x in lines]))
+        assert sorted((x["name"], x["discount_cents"]) for x in q["lines"]) == [("Kohv", 35), ("Kohv", 36), ("Saiake", 28)]
+    o = ok(put(a, open_order(a, "A1"), [part(a, x, combo) for x in ("KOHV", "SAI", "KOHV")]))
+    o = ok(put(a, o, back(o, quantity=2)))
+    assert owed(a, o) == 1200
+    ok(cash(a, o, 1200), 201)
+    o = ok(put(a, counter(a, [("KOHV", 1)]), [part(a, x, combo) for x in ("SAI", "KOHV", "KOHV")]))
+    ok(cash(a, o, 600), 201)
+    assert right(a)
+
+
+def test_a_choice_that_only_one_part_has_is_not_taken_by_another(a):
+    a.open_drawer()
+    combo = make(a, cents=380, parts=(("KOHV", "SAI"), ("SAI",)))
+    for lines in (["KOHV", "SAI"], ["SAI", "KOHV"], ["SAI", "SAI"]):
+        assert ok(quote(a, [part(a, x, combo) for x in lines]))["total_cents"] == 380
+    assert quote(a, [part(a, "KOHV", combo), part(a, "KOHV", combo)]).status_code == 409
+
+
+def test_the_receipt_and_the_bill_name_the_combo(a):
+    a.open_drawer()
+    o = table(a, make(a))
+    before = a.get(f"/api/v1/orders/{o['id']}/bill.txt").text
+    sale = ok(cash(a, o, 400), 201)
+    for text in (before, a.get(f"/api/v1/sales/{sale['id']}/receipt.txt").text):
+        assert text.count("  Komplekt Hommik") == 2 and "None" not in text and "Soodustus" not in text
 
 
 # ------------------------------------------------------------------ a table's bill

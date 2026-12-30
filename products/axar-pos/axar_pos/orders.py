@@ -458,7 +458,7 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
     named = {w.product_id for w in want if w.line_id is not None}
     for w in want:
         w.note = (w.note or "").strip() or None
-        if w.line_id is not None or w.product_id not in named:
+        if w.line_id is not None or (w.product_id not in named and not w.combo):      # a new combo is always new lines
             w.line = _line(s, order, expected_version, w.product_id, w.line_id)
             if w.line is None and w.line_id is not None:
                 raise InvalidOrder("this line is not on the bill")
@@ -468,7 +468,8 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
     kept = {w.line.id: w for w in want if w.line is not None}
     if (len(kept) != sum(w.line is not None for w in want)
             or len({(w.product_id, w.note, w.course, w.unit_price_cents, w.extras,
-                     parts[i].no if parts[i] else w.line.combo_no if w.line else None) for i, w in enumerate(want)}) != len(want)):
+                     (parts[i].no, i) if parts[i] else w.line.combo_no if w.line and not express else None)
+                    for i, w in enumerate(want)}) != len(want)):              # "2 kohvi + kook": a combo may have a product twice
         raise InvalidOrder("the same item is listed twice: raise its quantity, or give the lines different notes")
     goods: dict[int, Product] = {}
     for w in want:
@@ -535,6 +536,7 @@ def set_lines(s: Session, tenant_id: str, order_id: str, expected_version: int,
         ln.held_price_cents, ln.priced_at = prices[w.product_id]
         if order.table.kind == "express":
             _put_discount(ln)
+            ln.combo_no = None
         _put_combo(ln, part)
         ln.extras = extras.dump(discounts.with_shares(limits, [held_extras[x] for x in w.extras], ln.discount_pct)
                                 if ln.discount_pct and w.extras else [dataclasses.replace(held_extras[x], pct=None) for x in w.extras])
