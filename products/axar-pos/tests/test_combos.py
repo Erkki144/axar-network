@@ -257,6 +257,18 @@ def test_a_choice_that_only_one_part_has_is_not_taken_by_another(a):
     assert quote(a, [part(a, "KOHV", combo), part(a, "KOHV", combo)]).status_code == 409
 
 
+def test_a_new_combo_after_an_ended_one_takes_any_number(a):
+    a.open_drawer()
+    combo = make(a)
+    o = table(a, combo)
+    o = ok(put(a, o, [{**x, "combo": None} for x in back(o)]))
+    assert owed(a, o) == 449
+    o = ok(put(a, o, [*back(o), part(a, "KOHV", combo), part(a, "SAI", combo)]))
+    assert owed(a, o) == 849 and len({x["combo"]["no"] for x in o["lines"] if x["combo"]}) == 1
+    ok(cash(a, o, 850), 201)
+    assert right(a)
+
+
 def test_the_receipt_and_the_bill_name_the_combo(a):
     a.open_drawer()
     o = table(a, make(a))

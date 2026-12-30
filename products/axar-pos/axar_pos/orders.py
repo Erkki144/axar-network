@@ -392,6 +392,8 @@ def _combo_parts(order: Order, want: list[_Want], express: bool) -> list:
     from . import combos
 
     was = {ln.combo_no: [x.id for x in order.lines if x.combo_no == ln.combo_no] for ln in order.lines if ln.combo_version_id}
+    # The till's number only says which new lines go together: an ended combo keeps its own, and the till does not see it.
+    top, fresh = max((ln.combo_no or 0 for ln in order.lines), default=0), {}
     out = []
     for w in want:
         mine = combos.of_line(w.line) if w.line else None
@@ -400,9 +402,9 @@ def _combo_parts(order: Order, want: list[_Want], express: bool) -> list:
         elif not w.combo:
             part = None
         elif w.line is None or express:
-            if not express and w.combo[1] in {ln.combo_no for ln in order.lines}:
+            if not express and w.combo[1] in was:
                 raise InvalidOrder("this number is another combo on the bill")
-            part = combos.Part(w.combo[1], w.combo[0])
+            part = combos.Part(w.combo[1] if express else fresh.setdefault(w.combo[1], top + len(fresh) + 1), w.combo[0])
         elif mine is None or mine.no != w.combo[1]:
             raise InvalidOrder("a line on the bill does not join a combo")
         else:
