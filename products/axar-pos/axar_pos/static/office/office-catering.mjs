@@ -40,10 +40,12 @@ export function createCateringOffice(ui) {
   function edit(body, base, start) {
     const page = el('div'); body.replaceChildren(page);
     const leave = (id = null) => { const at = page.parentElement; now = null; if (at) render(at, id); };          // the page may stand in a newer body by now
-    const editor = createEditor(ui, base, { back: () => leave(), offer: (id) => {
+    const offer = (id) => {
       page.parentElement?.querySelector(':scope > .inv-kept')?.remove();
-      now = { page, work: renderOffer(ui, page, { draftId: id, today: base.meta.today, back: () => leave(id) }) };
-    } });
+      now = { page, work: renderOffer(ui, page, { draftId: id, today: base.meta.today, back: () => leave(start.offer ? null : id) }) };
+    };
+    if (start.offer) { offer(start.offer); return null; }
+    const editor = createEditor(ui, base, { back: () => leave(), offer });
     now = { page, work: editor }; return editor.show(page, start);
   }
 
@@ -71,7 +73,7 @@ export function createCateringOffice(ui) {
       try {
         const { data } = await call(`${P}/drafts?when=${when}&q=${encodeURIComponent(asked)}`);
         if (mine !== turn || !rows.isConnected) return;
-        rows.replaceChildren(...data.map((d) => eventRow(d, () => edit(body, base, { id: d.draft_id }))));
+        rows.replaceChildren(...data.map((d) => eventRow(d, () => edit(body, base, { id: d.draft_id }), () => edit(body, base, { offer: d.draft_id }))));
         if (!data.length) rows.append(stateBox('empty', asked ? 'Sellise nimega sündmust ei leitud.'
           : when === 'past' ? 'Möödunud sündmusi ei ole.' : 'Tulevasi sündmusi ei ole. Alusta nupust „Uus sündmus“.'));
       } catch (e) { if (mine === turn && rows.isConnected) rows.replaceChildren(stateBox('error', errText(e)), button('Proovi uuesti', 'secondary-btn', null, load)); }
@@ -79,15 +81,24 @@ export function createCateringOffice(ui) {
     await load();
   }
 
-  function eventRow(d, open) {
-    const row = el('article', 'catering-event'); row.dataset.draft = d.draft_id;
-    const on = el('span', 'catering-day', shortDay(d.event_date)); on.title = dayText(d.event_date);
+  /** One event: when, what and for whom, what it is worth, how far its offer is, and the way straight to that offer. */
+  function eventRow(d, open, openOffer) {
+    const row = el('article', 'catering-event event-row'); row.dataset.draft = d.draft_id;
+    const on = el('span', 'event-date'); on.title = dayText(d.event_date); const [weekday, date] = shortDay(d.event_date).split(', '); on.append(el('strong', null, date), el('small', null, weekday));
     const name = button(d.title, 'row-link', null, open); name.dataset.open = d.draft_id;
     const priced = d.net_cents != null; const full = priced && !d.missing_costs.length;
-    row.append(on, name, el('span', null, `${d.guests} külalist`),
-      el('span', 'num', priced ? `${formatEuro(d.gross_per_guest_cents)} inimene` : 'Hind puudub'),
-      full ? el('span', 'num', `Tulemus ${formatEuro(d.estimated_result_cents)}`) : el('span', 'catering-lack', `Puudub: ${missingWords(d.missing_costs, priced)}`),
-      d.offer ? el('strong', 'offer-event-state', `${d.offer.number} · ${offerWords(d.offer)}`) : el('small', 'muted', 'Pakkumist ei ole'));
+    const what = el('div', 'event-what'); what.append(name, el('span', 'muted', [d.offer?.client, `${d.guests} külalist`].filter(Boolean).join(' · ')));
+    const worth = el('div', 'event-worth'); worth.append(el('strong', 'num', priced ? formatEuro(d.gross_cents) : 'Hind puudub'));
+    if (priced) worth.append(el('span', 'muted num', `${formatEuro(d.gross_per_guest_cents)} inimene`));
+    const ours = el('span', full ? 'event-ours num' : 'event-ours muted', full ? `Tulemus ${formatEuro(d.estimated_result_cents)}` : 'Tulemus arvutamata');
+    if (!full) ours.title = `Puudub: ${missingWords(d.missing_costs, priced)}`;
+    const stands = el('div', 'event-offer'); const o = d.offer;
+    if (o) {
+      const pill = el('span', 'offer-state', offerWords(o)); pill.dataset.state = o.expired ? 'expired' : o.state === 'accepted' && !o.chosen ? 'declined' : o.state;
+      stands.append(pill, el('small', 'muted', o.state === 'sent' && !o.expired ? `${o.number} · kehtib ${shortDay(o.valid_until)}` : o.number));
+    }
+    if (o || priced) { const go = button(o ? 'Ava pakkumine' : 'Tee pakkumine', 'secondary-btn', null, openOffer); go.dataset.offer = d.draft_id; go.setAttribute('aria-label', `${go.textContent}: ${d.title}`); row.append(on, what, worth, ours, stands, go); }
+    else row.append(on, what, worth, ours, stands, el('span'));
     return row;
   }
 

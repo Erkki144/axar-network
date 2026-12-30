@@ -72,7 +72,7 @@ def result(d: CateringDraft, r: CateringDraftRevision, *, include_payload: bool 
            "event_date": r.event_date.isoformat(), "guests": payload["request"]["guests"],
            "status": "estimate_draft", "snapshot_hash": r.payload_hash,
            "created_by": r.created_by, "created_at": r.created_at.isoformat(),
-           "net_cents": payload["estimate"]["net_cents"],
+           "net_cents": payload["estimate"]["net_cents"], "gross_cents": payload["estimate"]["gross_cents"],
            "gross_per_guest_cents": payload["estimate"]["gross_per_guest_cents"],
            "missing_costs": payload["estimate"]["missing_costs"],
            "estimated_result_cents": payload["estimate"]["estimated_result_cents"]}
