@@ -338,6 +338,10 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
 .office-app .cat-list .today-open { padding: 10px 14px; border-left: 4px solid var(--warn-strong); }
 .today-open strong, .today-open small { display: block; }
 .today-open small { color: var(--muted); margin-top: 2px; }
+.office-app .cat-list .today-event { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; text-align: left; padding: 10px 14px; }
+.today-event strong, .today-event small { display: block; overflow-wrap: anywhere; } .today-event small { color: var(--muted); margin-top: 2px; }
+.today-event-day { font-weight: 700; } .today-event > :last-child { font-size: 13px; }
+@media (max-width: 560px) { .office-app .cat-list .today-event { grid-template-columns: 76px minmax(0, 1fr); } .today-event > :last-child { grid-column: 2; justify-self: start; } }
 .today-list { margin: 0; padding-left: 20px; line-height: 1.8; }
 /* One search over the whole office. */
 .office-search { position: relative; flex: 1 1 240px; max-width: 520px; margin-right: auto; }

@@ -3,7 +3,7 @@
 import { formatEuro } from '../one/format.mjs';
 import { shortDay, day as dayText } from '../one/dates.mjs';
 import { createEditor } from './catering-editor.mjs';
-import { offerWords, renderOffer } from './catering-offer.mjs';
+import { offerPill, renderOffer } from './catering-offer.mjs';
 import { missingWords } from './catering-result.mjs';
 
 export { displayScaledInteger } from './catering-result.mjs';
@@ -103,8 +103,7 @@ export function createCateringOffice(ui) {
     if (!full) ours.title = `Puudub: ${missingWords(d.missing_costs, priced)}`;
     const stands = el('div', 'event-offer'); const o = d.offer;
     if (o) {
-      const pill = el('span', 'offer-state', offerWords(o)); pill.dataset.state = o.expired ? 'expired' : o.state === 'accepted' && !o.chosen ? 'declined' : o.state;
-      stands.append(pill, el('small', 'muted', o.state === 'sent' && !o.expired ? `${o.number} · kehtib ${shortDay(o.valid_until)}` : o.number));
+      stands.append(offerPill(el, o), el('small', 'muted', o.state === 'sent' && !o.expired ? `${o.number} · kehtib ${shortDay(o.valid_until)}` : o.number));
     }
     if (o || priced) { const go = button(o ? 'Ava pakkumine' : 'Tee pakkumine', 'secondary-btn', null, openOffer); go.dataset.offer = d.draft_id; go.setAttribute('aria-label', `${go.textContent}: ${d.title}`); row.append(on, what, worth, ours, stands, go); }
     else row.append(on, what, worth, ours, stands, el('span'));
