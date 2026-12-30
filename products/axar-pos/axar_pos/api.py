@@ -5545,6 +5545,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def cat_combos(who: CatalogWriter, s: Db):
         return combos.listed(s, who.tenant_id, viewer=who.staff_id, places=who.visible_locations())
 
+    @app.get("/api/v1/catalog/combos/choices")
+    def cat_combo_choices(who: CatalogWriter, s: Db):
+        return combos.for_form(s, who.tenant_id, now=settings.clock(), places=who.visible_locations())
+
     def combo_proposed(s: Session, who, body: ComboSaveIn, **where) -> dict:
         v = combos.propose(s, who.tenant_id, actor=who.staff_id, now=settings.clock(), places=who.visible_locations(),
                            **{**body.model_dump(), **where})

@@ -22,6 +22,7 @@ import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
 import { createMarginsOffice } from './office-margins.mjs';
 import { createDiscountsOffice } from './office-discounts.mjs';
+import { createCombosOffice } from './office-combos.mjs';
 import { createSalesOffice } from './office-sales.mjs';
 import { createTodayOffice } from './office-today.mjs';
 import { createSafeOffice } from './office-safe.mjs';
@@ -91,6 +92,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e), openProduct: (id) => go('catalog', { product: id }) });
   const discountsUi = createDiscountsOffice({ call: (...a) => call(...a), wholeCompany: () => me()?.whole_company !== false, el, stateBox, announce, button, field,
     errText: (e) => errText(e), openProduct: (id) => go('catalog', { product: id }) });
+  const combosUi = createCombosOffice({ call: (...a) => call(...a), wholeCompany: () => me()?.whole_company !== false, el, stateBox, announce, button, field,
+    mayApprove: () => me()?.whole_company !== false && (me()?.demo || me()?.permissions?.includes('pricing.approve')), errText: (e) => errText(e) });
   const salesUi = createSalesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e), openProduct: (id) => go('catalog', { product: id }),
     openPerson: (id) => go('staff', { row: ['staff', id] }), canOpenPerson: () => can('staff') });
@@ -127,6 +130,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'catalog') await catalogUi.render(body);
     else if (st.tab === 'margins') await marginsUi.render(body);
     else if (st.tab === 'discounts') await discountsUi.render(body);
+    else if (st.tab === 'combos') await combosUi.render(body);
     else if (st.tab === 'menu') await menuUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
     else if (st.tab === 'team-board') await teamUi.render(body);

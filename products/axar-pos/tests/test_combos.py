@@ -421,3 +421,32 @@ def test_the_daily_check_finds_a_combo_that_does_not_add_up(a, change):
         else:
             v.decided_by = v.created_by
     assert not right(a)
+
+
+def test_the_office_form_offers_only_what_a_combo_can_hold(m):  # noqa: F811
+    """Every offered product passes the check of the proposal; one that takes no discount or is sold by its variants does not come."""
+    limit(m, "SAI", 0)
+    got = m.get("/api/v1/catalog/combos/choices").json()
+    ids = {p["id"]: p for p in got["goods"]}
+    assert m.product_id("SAI") not in ids and ids[m.product_id("KOHV")]["price_cents"] == 250
+    assert all(p["yours"] for p in got["places"])
+    limit(m, "SAI", 100)
+    r = m.as_role("manager").post(f"/api/v1/catalog/products/{m.product_id('KOHV')}/variants", {"label": "kaerapiim", "base_price_cents": 290})
+    assert r.status_code == 201, r.text
+    ids = {p["id"] for p in m.get("/api/v1/catalog/combos/choices").json()["goods"]}
+    assert m.product_id("SAI") in ids and m.product_id("KOHV") not in ids
+    r = propose(m)
+    assert r.status_code == 422 and "choose one of its variants" in r.text
+
+
+def test_every_refusal_is_said_in_estonian_in_the_office():
+    """The form knows a refusal by its words: a new one, or a changed one, fails here and not before the person."""
+    import re
+
+    from test_office_forms import ROOT, _refusals
+    said = re.findall(r"^  \[/(.+?)/, \(", (ROOT / "static/office/office-combos.mjs").read_text(encoding="utf-8"), re.M)
+    till = ("two combos under", "the combo costs more", "the lines of a combo go", "this combo is not", "the combo 7 has changed", "a product that takes no discount is not")
+    server = [(n, w) for n, w in _refusals("combos.py") if not w.startswith(till)]
+    assert len(server) > 10
+    assert [x for x in server if not any(re.search(r, x[1]) for r in said)] == []
+    assert [r for r in said if not any(re.search(r, w) for _, w in server)] == []

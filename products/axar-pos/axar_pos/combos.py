@@ -246,6 +246,26 @@ def _combo(s: Session, tenant_id: str, combo_id: int, places: frozenset | None) 
     return c
 
 
+def _bases(s: Session, tenant_id: str) -> set[int]:
+    """Products sold only by their variants: „Latte“ asks which milk."""
+    return set(s.scalars(select(Product.variant_of_id).where(Product.tenant_id == tenant_id, Product.active.is_(True),
+                                                             Product.variant_of_id.is_not(None))))
+
+
+def for_form(s: Session, tenant_id: str, *, now: datetime, places: frozenset | None) -> dict:
+    """What the office form offers: the goods that ``_checked`` lets into a combo, at their usual price, and the places;
+    ``yours``: this person sets the combos of it."""
+    from . import catalog
+    from .discounts import Limits
+
+    limits, bases, prices = Limits(s, tenant_id), _bases(s, tenant_id), catalog.current_prices(s, tenant_id, now)
+    goods = s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True),
+                                            Product.kind.not_in(("open_price", "extra"))).order_by(Product.name, Product.id))
+    return {"goods": [{"id": p.id, "name": p.name, "price_cents": prices.get(p.id)} for p in goods if p.id not in bases and limits.of(p) > 0],
+            "places": [{"id": i, "name": n, "yours": places is None or i in places} for i, n in s.execute(
+                select(Location.id, Location.name).where(Location.tenant_id == tenant_id).order_by(Location.name))]}
+
+
 def _checked(s: Session, tenant_id: str, parts: list[dict], price_cents: int, location_id: int | None, now: datetime) -> list[dict]:
     """The parts as they are kept, or why they can not be: known goods at a price of their own, which take a discount,
     and in every place of the combo no choice of them cheaper than the combo."""
@@ -261,12 +281,14 @@ def _checked(s: Session, tenant_id: str, parts: list[dict], price_cents: int, lo
     goods = {p.id: p for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.id.in_(wanted)))}
     if len(goods) != len(wanted):
         raise NotFound("product not found")
-    limits = Limits(s, tenant_id)
+    limits, bases = Limits(s, tenant_id), _bases(s, tenant_id)
     for p in goods.values():
         if not p.active:
             raise ComboRefused(f"{p.name}: not on sale")
         if p.kind in ("open_price", "extra"):
             raise ComboRefused(f"{p.name}: has no price of its own")
+        if p.id in bases:
+            raise ComboRefused(f"{p.name}: choose one of its variants")
         if limits.of(p) == 0:
             raise ComboRefused(f"{p.name}: takes no discount")
     places = list(s.scalars(select(Location).where(Location.tenant_id == tenant_id,
