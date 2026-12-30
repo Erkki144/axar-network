@@ -111,30 +111,43 @@ export function createCateringOffice(ui) {
     return row;
   }
 
+  /** The saved menus: what is in each, and one press to an event with it. */
   function menuList(body, base) {
-    const box = el('details', 'catering-part'); box.id = 'catering-menus';
+    const box = el('details', 'offer-fold catering-card catering-menus'); box.id = 'catering-menus';
     box.append(el('summary', null, `Menüümallid (${base.menus.length})`));
     if (!base.menus.length) box.append(el('p', 'muted', 'Malle ei ole veel. Pane sündmuses menüü kokku ja vajuta „Salvesta menüü mallina“.'));
-    for (const m of base.menus) {
-      const row = el('div', 'catering-event');
-      row.append(el('strong', null, m.name), el('span', null, `${m.lines.length} rooga`), el('span', 'muted', m.location_name || 'Kogu ettevõte'),
-        button('Uus sündmus selle menüüga', 'secondary-btn', null, () => edit(body, base, { menu: m })));
-      if (m.may_change) {
-        const said = el('span', 'dialog-error'); said.setAttribute('role', 'alert');
-        const key = crypto.randomUUID(); let sure = false;
-        const off = button('Võta kasutusest', 'secondary-btn', null, async () => {
-          if (!sure) { sure = true; off.textContent = 'Kinnita: võta kasutusest'; return; }
-          try {
-            await call(`${P}/menus`, { method: 'POST', body: { menu_id: m.menu_id, expected_revision: m.revision, request_key: key, location_id: m.location_id,
-              name: m.name, active: false, lines: m.lines.map(({ name: _n, sold: _s, ...ln }) => ln) } });
-            await render(body, null);
-          } catch (e) { said.textContent = errText(e); }
-        });
-        row.append(off, said);
-      }
-      box.append(row);
-    }
+    for (const m of base.menus) box.append(menuRow(m, body, base));
     return box;
+  }
+
+  const SHOWN = 6;                                         // so many dishes are named in the list; the rest are counted
+  function menuRow(m, body, base) {
+    const row = el('article', 'saved-menu'); row.dataset.menu = m.menu_id;
+    const sold = m.lines.filter((l) => l.sold).map((l) => l.name); const gone = m.lines.filter((l) => !l.sold).map((l) => l.name);
+    const what = el('div', 'event-what');
+    what.append(el('strong', null, m.name), el('span', null, sold.slice(0, SHOWN).join(' · ') + (sold.length > SHOWN ? ` ja veel ${sold.length - SHOWN}` : '')));
+    if (gone.length) what.append(el('span', 'saved-menu-gone', `Enam ei müüda: ${gone.join(', ')}`));
+    if (m.location_name || base.meta.places.length > 1) what.append(el('span', 'muted', m.location_name || 'Kogu ettevõte'));
+    const acts = el('div', 'saved-menu-acts'); const said = el('span', 'dialog-error'); said.setAttribute('role', 'alert');
+    const start = button('Alusta sündmust', 'secondary-btn', null, () => edit(body, base, { menu: m })); start.setAttribute('aria-label', `Alusta sündmust menüüga: ${m.name}`);
+    start.disabled = !sold.length || !base.warehouses.length;
+    acts.append(start);
+    if (m.may_change) {
+      const key = crypto.randomUUID();
+      const keep = button('Jäta alles', 'secondary-btn', null, () => { ask(false); off.focus(); });
+      const sure = button('Eemalda mall', 'secondary-btn', null, async () => {
+        said.textContent = '';
+        try {
+          await call(`${P}/menus`, { method: 'POST', body: { menu_id: m.menu_id, expected_revision: m.revision, request_key: key, location_id: m.location_id,
+            name: m.name, active: false, lines: m.lines.map(({ name: _n, sold: _s, ...ln }) => ln) } });
+          await render(body, null); body.querySelector('#catering-menus').open = true;
+        } catch (e) { said.textContent = errText(e); }
+      });
+      const off = button('Eemalda…', 'secondary-btn', null, () => { ask(true); keep.focus(); }); off.setAttribute('aria-label', `Eemalda mall: ${m.name}`);
+      const ask = (on) => { start.hidden = off.hidden = on; sure.hidden = keep.hidden = !on; said.textContent = ''; };
+      acts.append(off, keep, sure); ask(false);
+    }
+    row.append(what, acts, said); return row;
   }
   return { render, unfinished: () => Boolean(now?.work.unsaved()),
     show: (to) => { place = to === 'uus' && made ? made : to; }, openId: () => (now?.work.unsaved() ? now.at : place) };
