@@ -827,7 +827,7 @@ td > .cnt-at { margin-left: 8px; }
 .event-worth strong { font-size: 16px; } .event-ours { font-size: 14px; }
 .event-offer .offer-state { font-size: 13px; padding: 3px 10px; }
 .event-row > .secondary-btn { width: 100%; margin: 0; grid-column: -2 / -1; }
-.catering-card.catering-menus { display: block; padding: 4px 16px; }
+.catering-card.catering-menus { display: block; padding: 12px 16px; }
 .saved-menu { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
 .saved-menu .event-what strong { font-size: 16px; } .saved-menu .event-what > span { overflow-wrap: anywhere; }
 .saved-menu-gone { color: var(--bad); }
